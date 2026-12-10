@@ -423,6 +423,15 @@ impl ShellApp {
         self.input.set_focus_owner(owner);
     }
 
+    /// Sets the owner the embedding application re-establishes after
+    /// a focus reset (the editor's project-screen re-assert). Edges
+    /// recorded after the reset carry this owner, so the one-poll
+    /// and split-poll streams agree (FA-18). The shell itself never
+    /// sets it; non-editor consumers leave it `None`.
+    pub fn set_focus_restore_owner(&mut self, owner: Option<FocusOwner>) {
+        self.input.set_focus_restore_owner(owner);
+    }
+
     /// The current focus owner (M2/M3) — the read side of the token.
     /// M3's hub reads the LIVE owner (not the polled snapshot,
     /// which this frame's events may have already transferred) to
@@ -490,12 +499,11 @@ impl ShellApp {
     /// shell's diagnostics at Info (Stage 1 corrective pass, review
     /// finding 4) — core input behavior is unchanged.
     pub fn frame(&mut self) -> InputSnapshot {
-        self.poll_events(|_| {})
+        self.poll_events(|_, _| {})
     }
 
-    fn poll_events(&mut self, mut observe: impl FnMut(&Event)) -> InputSnapshot {
+    fn poll_events(&mut self, mut observe: impl FnMut(&Event, &mut InputState)) -> InputSnapshot {
         for event in self.pump.poll_iter() {
-            observe(&event);
             if let Event::Window { win_event, .. } = &event {
                 match win_event {
                     WindowEvent::FocusLost => self.diag.log(
@@ -509,23 +517,30 @@ impl ShellApp {
                 }
             }
             self.input.process(&event);
+            observe(&event, &mut self.input);
         }
         self.input.poll()
     }
 
     /// Replaces the caller's snapshot with this frame's intents. Repeated
-    /// polls reuse its four edge buffers up to their respective high-water
-    /// marks. Drop the snapshot to release that storage.
+    /// polls reuse its edge buffers (key presses/releases, mouse
+    /// presses/releases, the ordered input-edge stream) and its text
+    /// buffer up to their respective high-water marks. Drop the snapshot
+    /// to release that storage.
     pub fn frame_into(&mut self, snapshot: &mut InputSnapshot) {
-        self.frame_into_with_events(snapshot, |_| {});
+        self.frame_into_with_events(snapshot, |_, _| {});
     }
 
     /// Collects the usual intents and exposes the same ordered events for
-    /// desktop UI input such as absolute clicks and committed text.
+    /// desktop UI input such as absolute clicks and committed text. The
+    /// observer runs AFTER each event enters the input state, with the
+    /// state itself, so an editor can resolve per-event draggability
+    /// (and the prospective-drag arm) before the NEXT event's cancel
+    /// cause is processed — the FA-18 ordering requirement.
     pub fn frame_into_with_events(
         &mut self,
         snapshot: &mut InputSnapshot,
-        observe: impl FnMut(&Event),
+        observe: impl FnMut(&Event, &mut InputState),
     ) {
         self.input.reuse_edge_buffers(snapshot);
         *snapshot = self.poll_events(observe);

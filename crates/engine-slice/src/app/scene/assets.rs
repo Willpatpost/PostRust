@@ -98,11 +98,12 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use engine_core::wire::MAX_BYTE_LEN;
-use engine_persist::hash::{Hash, hash_object};
+use engine_core::sha256::Sha256;
+use engine_core::wire::{MAX_BYTE_LEN, MAX_TAG_LEN};
+use engine_persist::hash::Hash;
 use engine_persist::{MediumError, StoredObject};
 
 use super::super::service::{ProjectService, SaveOutcome, ServiceError, ServiceResult};
@@ -127,6 +128,19 @@ const ASSET_DIR: &str = "assets";
 /// oversize file under an identity refuses typed without reserving
 /// resources proportional to an invalid length.
 const MAX_ASSET_BYTES: u64 = MAX_BYTE_LEN;
+
+/// The verification read's bounded buffer (FA-16): the hash is fed
+/// incrementally, so verify-only, reimport and staged-publication
+/// checks hold this much file content, never a second whole-asset
+/// copy. Decode callers that must return bytes retain exactly the
+/// file's own buffer.
+const VERIFY_BUFFER_BYTES: usize = 64 * 1024;
+
+/// The domain-tag prefix the staged-publication check needs: the
+/// u64 length prefix plus the largest admitted tag
+/// ([`MAX_TAG_LEN`]). The streaming verifier captures only this
+/// many leading bytes for the admission peek, never the file.
+const DOMAIN_PREFIX_BYTES: usize = 8 + MAX_TAG_LEN as usize;
 
 /// A typed asset-store refusal (the na3 lesson — never a panic,
 /// never a stringly error on the store's paths).
@@ -396,13 +410,21 @@ fn sync_assets_directory(dir: &Path) -> Result<DirectorySyncMethod, io::Error> {
     }
 }
 
-/// The stat-before-read bound plus the hash verification — the
-/// persistence layout's `load_object_at` pattern applied to the
-/// asset store: stat (NotFound → [`AssetError::Missing`], oversize
-/// → [`AssetError::Oversize`], both BEFORE any allocation trusts
-/// the length), read, hash-check against the identity (mismatch →
-/// [`AssetError::Corrupt`], never repaired).
-fn read_asset_verified(path: &Path, hash: &Hash) -> Result<Vec<u8>, AssetError> {
+/// One file's streamed observation (FA-16): the actual length, the
+/// existing hash domain fed incrementally, an optional bounded
+/// leading prefix for the admission peek, and — only for decode
+/// callers — the retained bytes.
+struct FileObservation {
+    len: u64,
+    hash: Hash,
+    prefix: Vec<u8>,
+    bytes: Option<Vec<u8>>,
+}
+
+/// Stats one asset file: the bound is enforced BEFORE any read
+/// allocates (the persistence layout's `load_object_at` pattern),
+/// preserving the store's typed Missing/Oversize/Io vocabulary.
+fn stat_asset(path: &Path, hash: &Hash) -> Result<u64, AssetError> {
     let metadata = fs::metadata(path).map_err(|source| match source.kind() {
         io::ErrorKind::NotFound => AssetError::Missing { hash: *hash },
         _ => AssetError::Io {
@@ -418,15 +440,106 @@ fn read_asset_verified(path: &Path, hash: &Hash) -> Result<Vec<u8>, AssetError> 
             max: MAX_ASSET_BYTES,
         });
     }
-    let bytes = fs::read(path).map_err(|source| AssetError::Io {
+    Ok(metadata.len())
+}
+
+/// Reads one asset file with a BOUNDED buffer, feeding the existing
+/// hash domain incrementally (FA-16). `retain` is the caller's
+/// explicit memory choice: verify-only/reimport/staged checks pass
+/// `false` and hold only the buffer (plus the optional prefix);
+/// decode callers pass `true` and retain the file's bytes. The
+/// actual read is capped at `MAX_ASSET_BYTES + 1` even if the file
+/// grows after the stat, and the prefix capture is capped by
+/// `prefix_cap` (zero for callers that do not inspect the tag).
+fn observe_file(
+    path: &Path,
+    hash: &Hash,
+    retain: bool,
+    prefix_cap: usize,
+    buffer_bytes: usize,
+) -> Result<FileObservation, AssetError> {
+    let declared = stat_asset(path, hash)?;
+    let mut file = fs::File::open(path).map_err(|source| AssetError::Io {
         op: "read the asset",
         path: path.display().to_string(),
         source,
     })?;
-    if hash_object(&bytes) != *hash {
+    let mut bytes = retain.then(|| Vec::with_capacity(declared as usize));
+    let mut prefix = Vec::with_capacity(prefix_cap.min(declared as usize));
+    let mut buffer = vec![0u8; buffer_bytes.max(1)];
+    let mut hasher = Sha256::new();
+    let mut len: u64 = 0;
+    loop {
+        // The read bound: at most one byte past the admitted ceiling
+        // is ever requested, even if the file grows after the stat.
+        let remaining = MAX_ASSET_BYTES + 1 - len;
+        if remaining == 0 {
+            break;
+        }
+        let want = (buffer.len() as u64).min(remaining) as usize;
+        let read = file
+            .read(&mut buffer[..want])
+            .map_err(|source| AssetError::Io {
+                op: "read the asset",
+                path: path.display().to_string(),
+                source,
+            })?;
+        if read == 0 {
+            break;
+        }
+        if prefix.len() < prefix_cap {
+            let take = (prefix_cap - prefix.len()).min(read);
+            prefix.extend_from_slice(&buffer[..take]);
+        }
+        hasher.update(&buffer[..read]);
+        if let Some(retained) = bytes.as_mut() {
+            retained.extend_from_slice(&buffer[..read]);
+        }
+        len += read as u64;
+    }
+    if len > MAX_ASSET_BYTES {
+        return Err(AssetError::Oversize {
+            hash: *hash,
+            len,
+            max: MAX_ASSET_BYTES,
+        });
+    }
+    let digest = hasher.finish();
+    let observed_hash = Hash::from_bytes(&digest).expect("the SHA-256 digest is 32 bytes");
+    Ok(FileObservation {
+        len,
+        hash: observed_hash,
+        prefix,
+        bytes,
+    })
+}
+
+/// Verifies a stored file's identity without retaining its bytes
+/// (FA-16): the verify-only and same-content reimport paths. The
+/// hash domain is the same one-shot `hash_object` form, fed
+/// incrementally over the bounded buffer.
+fn verify_stored_file(path: &Path, hash: &Hash, buffer_bytes: usize) -> Result<(), AssetError> {
+    let observed = observe_file(path, hash, false, 0, buffer_bytes)?;
+    if observed.hash != *hash {
         return Err(AssetError::Corrupt { hash: *hash });
     }
-    Ok(bytes)
+    Ok(())
+}
+
+/// Reads an asset's bytes AND verifies them (the decode caller — the
+/// one path that needs the bytes, so the one path that retains them).
+fn read_asset_verified(
+    path: &Path,
+    hash: &Hash,
+    buffer_bytes: usize,
+) -> Result<Vec<u8>, AssetError> {
+    let observed = observe_file(path, hash, true, 0, buffer_bytes)?;
+    if observed.hash != *hash {
+        return Err(AssetError::Corrupt { hash: *hash });
+    }
+    Ok(observed
+        .bytes
+        .expect("a retaining observation always carries its bytes"))
 }
 
 /// Publishes admitted bytes under their identity: STAGE on the same
@@ -479,12 +592,28 @@ fn publish_asset(
         // admission check, on a borrow), and the content identity. A
         // torn write refuses here, before anything is published.
         let observed =
-            fs::read(&temp).map_err(|source| io_error("verify the staged asset", source))?;
-        let mut peek = engine_core::Decoder::new(&observed);
-        let domain_admitted = peek
-            .read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")
-            .is_ok();
-        if observed.len() != payload.len() || !domain_admitted || hash_object(&observed) != *hash {
+            match observe_file(&temp, hash, false, DOMAIN_PREFIX_BYTES, VERIFY_BUFFER_BYTES) {
+                Ok(observed) => observed,
+                Err(AssetError::Io { source, .. }) => {
+                    return Err(io_error("verify the staged asset", source));
+                }
+                Err(AssetError::Missing { .. }) => {
+                    return Err(io_error(
+                        "verify the staged asset",
+                        io::Error::new(
+                            io::ErrorKind::NotFound,
+                            "the staged asset disappeared before verification",
+                        ),
+                    ));
+                }
+                Err(AssetError::Oversize { .. }) => {
+                    return Err(AssetError::Unverified { hash: *hash });
+                }
+                Err(other) => return Err(other),
+            };
+        let mut peek = engine_core::Decoder::new(&observed.prefix);
+        let domain_admitted = peek.read_str(MAX_TAG_LEN, "domain-tag").is_ok();
+        if observed.len != payload.len() as u64 || !domain_admitted || observed.hash != *hash {
             return Err(AssetError::Unverified { hash: *hash });
         }
         trip_publication_fault(PublicationFault::Publication)
@@ -640,7 +769,7 @@ impl ProjectService {
         // complete refuses rather than silently assuming the
         // obligation away.
         if path.exists() {
-            read_asset_verified(&path, &hash)?;
+            verify_stored_file(&path, &hash, VERIFY_BUFFER_BYTES)?;
             sync_assets_directory(&dir).map_err(|source| AssetError::Io {
                 op: "sync the assets directory",
                 path: dir.display().to_string(),
@@ -752,7 +881,11 @@ impl ProjectService {
     /// name refuses typed ([`AssetError::Corrupt`]) — never
     /// repaired.
     pub fn read_asset(&self, reference: &AssetRef) -> Result<Vec<u8>, AssetError> {
-        read_asset_verified(&asset_path(self.root(), &reference.hash), &reference.hash)
+        read_asset_verified(
+            &asset_path(self.root(), &reference.hash),
+            &reference.hash,
+            VERIFY_BUFFER_BYTES,
+        )
     }
 
     /// Verifies a reference's stored bytes against its identity —
@@ -761,7 +894,11 @@ impl ProjectService {
     /// bytes; `Missing` and `Corrupt` stay typed and the project
     /// remains usable.
     pub fn verify_asset(&self, reference: &AssetRef) -> Result<(), AssetError> {
-        self.read_asset(reference).map(|_| ())
+        verify_stored_file(
+            &asset_path(self.root(), &reference.hash),
+            &reference.hash,
+            VERIFY_BUFFER_BYTES,
+        )
     }
 }
 
@@ -773,7 +910,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use engine_core::Encoder;
-    use engine_persist::hash::Hash;
+    use engine_persist::hash::{Hash, hash_object};
     use engine_persist::{CanonicalMedium, SqliteMedium};
 
     use super::super::super::{ProjectRuntime, ProjectService};
@@ -2082,6 +2219,181 @@ mod tests {
             ],
             "only OUR temp was removed; their file and temp were never touched"
         );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // ═══════════════ FA-16: bounded streaming verification ═══════════════
+
+    /// FA-16 WITNESS (the same hash domain, every buffer size): the
+    /// existing one-shot `hash_object` identity is exactly the
+    /// streaming verifier's, for empty, small, chunk-boundary and
+    /// multi-buffer inputs, and a retaining (decode) observation
+    /// returns the same bytes while a verify-only observation holds
+    /// none.
+    #[test]
+    fn fa16_streaming_verification_matches_the_one_shot_identity() {
+        let root = scratch_root();
+        let cases: Vec<Vec<u8>> = vec![
+            Vec::new(),
+            admitted_bytes(b"fa16-one", 1),
+            admitted_bytes(b"fa16-boundary", 200),
+            admitted_bytes(b"fa16-multi", 100_000),
+        ];
+        for (case, bytes) in cases.iter().enumerate() {
+            let identity = hash_object(bytes);
+            for buffer in [1usize, 2, 3, 7, 63, 64, 65, 127, 128, 129, 4095, 65_536] {
+                let path = root.join(format!("case-{case}-{buffer}"));
+                fs::write(&path, bytes).unwrap();
+                let observed =
+                    observe_file(&path, &identity, false, 0, buffer).expect("the file observes");
+                assert_eq!(
+                    observed.len,
+                    bytes.len() as u64,
+                    "case {case} buffer {buffer}"
+                );
+                assert_eq!(
+                    observed.hash, identity,
+                    "the streaming domain equals hash_object (case {case}, buffer {buffer})"
+                );
+                assert!(observed.bytes.is_none(), "verify-only retains no bytes");
+                assert!(observed.prefix.is_empty(), "no prefix was requested");
+                verify_stored_file(&path, &identity, buffer).expect("verify-only passes");
+                // The decode caller retains exactly the file's bytes.
+                assert_eq!(
+                    read_asset_verified(&path, &identity, buffer).unwrap(),
+                    *bytes,
+                    "the decode path returns the same bytes"
+                );
+                // A wrong identity is the existing Corrupt refusal.
+                let wrong = Hash::from_bytes(&[0x42; 32]).unwrap();
+                assert!(matches!(
+                    verify_stored_file(&path, &wrong, buffer),
+                    Err(AssetError::Corrupt { hash }) if hash == wrong
+                ));
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// FA-16 WITNESS (the actual domain prefix): the staged
+    /// verifier's bounded prefix admits a legal tag at the
+    /// `MAX_TAG_LEN` boundary, refuses a tag one byte past it, and
+    /// needs only `8 + MAX_TAG_LEN` leading bytes even when the
+    /// payload is much larger — the prefix is the tag, never the
+    /// file.
+    #[test]
+    fn fa16_the_domain_prefix_is_bounded_and_exact() {
+        let root = scratch_root();
+        let legal_tag = "x".repeat(MAX_TAG_LEN as usize);
+        let mut encoder = Encoder::new();
+        encoder.write_str(&legal_tag);
+        encoder.write_bytes(&vec![0x5a; 200_000]);
+        let legal = encoder.into_bytes();
+        let identity = hash_object(&legal);
+        let path = root.join("legal-tag");
+        fs::write(&path, &legal).unwrap();
+        for buffer in [1usize, 7, 4096, 65_536] {
+            let observed = observe_file(&path, &identity, false, DOMAIN_PREFIX_BYTES, buffer)
+                .expect("the staged observation");
+            assert_eq!(
+                observed.prefix.len(),
+                DOMAIN_PREFIX_BYTES,
+                "the prefix is the u64 length plus the maximum tag"
+            );
+            assert_eq!(
+                engine_core::Decoder::new(&observed.prefix)
+                    .read_str(MAX_TAG_LEN, "domain-tag")
+                    .unwrap(),
+                legal_tag,
+                "the legal maximum-length tag decodes from the prefix"
+            );
+            assert_eq!(observed.hash, identity);
+        }
+
+        // One byte past the tag budget: the same bounded prefix
+        // refuses the domain peek (the staged publish path maps this
+        // to Unverified).
+        let over_tag = "y".repeat(MAX_TAG_LEN as usize + 1);
+        let mut encoder = Encoder::new();
+        encoder.write_str(&over_tag);
+        let over = encoder.into_bytes();
+        let over_path = root.join("over-tag");
+        fs::write(&over_path, &over).unwrap();
+        let observed = observe_file(
+            &over_path,
+            &hash_object(&over),
+            false,
+            DOMAIN_PREFIX_BYTES,
+            4096,
+        )
+        .unwrap();
+        assert_eq!(observed.prefix.len(), DOMAIN_PREFIX_BYTES);
+        assert!(
+            engine_core::Decoder::new(&observed.prefix)
+                .read_str(MAX_TAG_LEN, "domain-tag")
+                .is_err(),
+            "an over-budget tag refuses from the bounded prefix"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// FA-16 WITNESS (truncated input, working revision preserved):
+    /// a file truncated after registration verifies Corrupt exactly
+    /// as the old whole-file read did; verify and same-content
+    /// reimport both refuse without touching the scene's recorded
+    /// reference or the authored document, and restoring the file
+    /// heals the reference.
+    #[test]
+    fn fa16_a_failed_verify_or_reimport_preserves_the_working_revision() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"fa16-working-revision", 4096);
+        let registered = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        let reference = registered.reference;
+        project.attach_asset(reference).unwrap();
+        let document_before = project.load_document().unwrap();
+        let path = dir.join(ASSET_DIR).join(reference.hash.hex());
+
+        // Truncate the file: the identity no longer matches.
+        let full = fs::read(&path).unwrap();
+        fs::write(&path, &full[..full.len() / 2]).unwrap();
+        assert!(matches!(
+            project.verify_asset(&reference),
+            Err(AssetError::Corrupt { hash }) if hash == reference.hash
+        ));
+        assert!(matches!(
+            project.read_asset(&reference),
+            Err(AssetError::Corrupt { hash }) if hash == reference.hash
+        ));
+        assert!(matches!(
+            project
+                .register_asset(AssetKind::StaticMesh, bytes.clone())
+                .unwrap_err(),
+            AssetError::Corrupt { hash } if hash == reference.hash
+        ));
+        assert_eq!(
+            project.asset_references(),
+            &[reference],
+            "the failed verify/reimport left the recorded reference"
+        );
+        assert_eq!(
+            project.load_document().unwrap(),
+            document_before,
+            "the failed verify/reimport left the authored revision"
+        );
+
+        // Restoring the exact bytes heals the same identity.
+        fs::write(&path, &full).unwrap();
+        project.verify_asset(&reference).unwrap();
+        let reused = project
+            .register_asset(AssetKind::StaticMesh, bytes)
+            .unwrap();
+        assert_eq!(reused.reference, reference);
+        assert_eq!(reused.durability, AssetDurability::Reused);
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

@@ -171,24 +171,107 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     while !hub.quit {
         let target = Instant::now() + frame_interval;
         let frame_start = Instant::now();
-        app.frame_into_with_events(&mut snapshot, |event| {
+        // The probe's geometry is the frame-start geometry (the
+        // replay below re-reads the live extent/logical after the
+        // poll, exactly as before this lane).
+        let probe_extent = app.window().size_in_pixels();
+        let probe_logical = app.window_size();
+        // FA-18: the project screen re-asserts the viewport after a
+        // focus reset, so the shell records that owner on edges that
+        // follow a reset in the SAME poll — the owner a later poll
+        // would carry once the re-assert has run.
+        app.set_focus_restore_owner(if matches!(hub.screen, Screen::Project(_)) {
+            Some(edit::VIEWPORT)
+        } else {
+            None
+        });
+        // FA-18: the shell cannot know whether a press would begin a
+        // drag (it has no scene or camera), so the editor replays the
+        // poll's edges into a SHADOW edit machine per event and arms
+        // the shell's prospective-drag state from what the real
+        // replay will do. The next event's cancel cause therefore
+        // sees exactly the pending state a later poll would have —
+        // one-poll and split-poll streams agree even for presses the
+        // hub will ignore.
+        let mut probe = match &hub.screen {
+            Screen::Project(state) => {
+                let mut probe = state.edit.clone();
+                probe.begin_probe_frame();
+                Some(probe)
+            }
+            _ => None,
+        };
+        let mut probe_seen = 0usize;
+        let mut hud_press_edges: Vec<usize> = Vec::new();
+        let probe_layout = Layout::new(probe_extent);
+        app.frame_into_with_events(&mut snapshot, |event, input| {
+            // The HUD-consumed press shape the run loop filters from
+            // the edit machine's view (the never-fight pointer
+            // half). The probe must ignore the same press, or a
+            // HUD-only click would arm a phantom prospective drag.
+            let hud_consumed = match event {
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let position = [*x, *y];
+                    probe_layout
+                        .button_at(&*hub, probe_logical, position)
+                        .is_some()
+                        || matches!(
+                            &hub.screen,
+                            Screen::Project(state) if state.import.is_some()
+                        )
+                        || (matches!(hub.screen, Screen::Project(_))
+                            && probe_layout.over_project_panels(probe_logical, position))
+                }
+                _ => false,
+            };
             events.extend(HubInput::from_event(event, window));
+            if let Some(probe) = probe.as_mut() {
+                let post_poll_owner = Some(input.focus_owner().unwrap_or(edit::VIEWPORT));
+                let new_len = {
+                    let all = input.input_edges();
+                    if hud_consumed {
+                        // The press edge is the last one this event
+                        // appended; the edit replay drops exactly the
+                        // HUD-consumed presses, not every press in
+                        // the poll (the partition-independent form).
+                        if let Some(last) = all.len().checked_sub(1) {
+                            hud_press_edges.push(last);
+                        }
+                    } else {
+                        probe.probe_edges(
+                            &all[probe_seen..],
+                            post_poll_owner,
+                            probe_extent,
+                            probe_logical,
+                        );
+                    }
+                    all.len()
+                };
+                input.set_prospective_drag(probe.drag_in_flight());
+                probe_seen = new_len;
+            }
         });
         if snapshot.quit_requested {
             break;
         }
+        // The live geometry for this frame's replay and rendering
+        // (re-read after the poll, as before this lane).
         let extent = app.window().size_in_pixels();
         let logical = app.window_size();
         let layout = Layout::new(extent);
         let redraw = !events.is_empty() || view.extent != extent;
-        // M3: whether a pointer press this frame was consumed by a
-        // HUD surface (button, outliner row, inspector field or
-        // panel) — the machine's view of the frame's snapshot drops
-        // it (the never-fight contract's pointer half: the viewport
-        // never picks through a panel; RELEASES are never dropped —
-        // a drag's button-up commits wherever the pointer is, the
-        // m2c beyond-viewport discipline).
-        let mut hud_press = false;
+        // M3: the probe above records which press edges were
+        // HUD-consumed (button, outliner row, inspector field or
+        // panel) — those edges are dropped from the machine's view
+        // of the snapshot (the never-fight contract's pointer half:
+        // the viewport never picks through a panel; RELEASES are
+        // never dropped — a drag's button-up commits wherever the
+        // pointer is, the m2c beyond-viewport discipline).
         for event in events.drain(..) {
             match event {
                 HubInput::Key {
@@ -240,20 +323,6 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     let button = layout.button_at(hub, logical, position);
                     if down {
                         hub.pressed = button;
-                        // A press over a button, one of the
-                        // project screen's panels, or the live
-                        // import form (the modal sub-state — the
-                        // form owns the screen) is HUD-consumed
-                        // (the summary band is NOT a panel — the
-                        // crate behind it stays directly
-                        // draggable, the m2c form).
-                        hud_press = button.is_some()
-                            || matches!(
-                                &hub.screen,
-                                Screen::Project(state) if state.import.is_some()
-                            )
-                            || (matches!(hub.screen, Screen::Project(_))
-                                && layout.over_project_panels(logical, position));
                     } else if let Some(pressed) = hub.pressed.take()
                         && Some(pressed) == button
                     {
@@ -299,6 +368,12 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         } else if app.focus_owner().is_some() {
             app.set_focus_owner(None);
         }
+        // FA-18: the edit replay judges a press AFTER a same-poll
+        // focus reset by the owner the project screen just
+        // re-established — the owner a later poll would carry. The
+        // field is set for every frame (the shell leaves it None);
+        // the edit machine consults it only after a FocusLost edge.
+        snapshot.focus_owner_after_poll = app.focus_owner();
         // The edit machine steps even on minimized frames: the
         // cancel edge is per-poll and must never be missed (a
         // minimized window cancels the drag through the same edge).
@@ -310,15 +385,30 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         // the session stops.
         let mut translation_moved = false;
         let owned_view;
-        let machine_snapshot = if hud_press {
+        let machine_snapshot = if hud_press_edges.is_empty() {
+            &snapshot
+        } else {
             owned_view = {
                 let mut view = snapshot.clone();
+                // The HUD-consumed presses are dropped from the
+                // edit machine's view, one edge at a time — a
+                // non-HUD press in the same poll keeps its drag
+                // (the partition-independent form of the
+                // never-fight pointer rule). The raw snapshot keeps
+                // every edge (the shell's ordered stream).
+                let mut index = 0usize;
+                view.input_edges.retain(|edge| {
+                    let keep = !(matches!(edge, engine_shell::InputEdge::Press { .. })
+                        && hud_press_edges.contains(&index));
+                    index += 1;
+                    keep
+                });
+                // The legacy fallback must not resurrect a dropped
+                // HUD press if it was the poll's only edge.
                 view.mouse_pressed.clear();
                 view
             };
             &owned_view
-        } else {
-            &snapshot
         };
         let playing = hub.playing();
         let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
@@ -344,14 +434,15 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             } else {
                 let outcome = state.step_edit(machine_snapshot, extent, logical);
                 translation_moved = outcome.translation_moved;
-                match outcome.drive {
-                    edit::InteractionDrive::Begin => {
-                        app.begin_interaction(edit::VIEWPORT);
+                for drive in &outcome.drives {
+                    match drive {
+                        edit::InteractionDrive::Begin => {
+                            app.begin_interaction(edit::VIEWPORT);
+                        }
+                        edit::InteractionDrive::End => {
+                            app.end_interaction(edit::VIEWPORT);
+                        }
                     }
-                    edit::InteractionDrive::End => {
-                        app.end_interaction(edit::VIEWPORT);
-                    }
-                    edit::InteractionDrive::None => {}
                 }
             }
         }

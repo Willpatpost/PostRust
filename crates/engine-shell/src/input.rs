@@ -87,6 +87,52 @@ impl FocusOwner {
     }
 }
 
+/// One positioned pointer transition in event order (FA-18). The
+/// SDL event stream's order is preserved so an editor can replay a
+/// press/move/release sequence identically whether SDL delivered it
+/// in one poll or many. Every positioned edge carries the focus
+/// owner AT ITS EVENT POSITION — a press before a same-poll focus
+/// loss was made under the old owner, and a press after it under
+/// the new one, exactly as if the events had arrived in separate
+/// polls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InputEdge {
+    /// The pointer moved to a window position.
+    Motion {
+        position: (f32, f32),
+        focus_owner: Option<FocusOwner>,
+    },
+    /// A mouse button went down at a window position.
+    Press {
+        button: MouseButton,
+        position: (f32, f32),
+        focus_owner: Option<FocusOwner>,
+    },
+    /// A mouse button came up at a window position.
+    Release {
+        button: MouseButton,
+        position: (f32, f32),
+        focus_owner: Option<FocusOwner>,
+    },
+    /// Window focus ownership was cleared at this point in the
+    /// stream (focus loss or minimization). The editor uses it to
+    /// judge later presses by the owner the hub re-establishes
+    /// after the poll rather than by the cleared slot — the same
+    /// owner a later poll would carry.
+    FocusLost,
+    /// An abort cause occurred at this point in the stream (a fresh
+    /// Esc press, focus loss, minimization, or a focus
+    /// transfer/release) while a real or PROSPECTIVE interaction was
+    /// live — including the press that this same poll's edit replay
+    /// will turn into a drag. The edge's POSITION in the ordered
+    /// stream is what makes a cancel-before-release and a
+    /// release-before-cancel different, deterministic outcomes, and
+    /// its presence even before the shell's pending slot is armed
+    /// is what makes Press+Esc in one poll equal to Press | Esc in
+    /// two.
+    Cancel,
+}
+
 /// One poll's worth of input intents.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InputSnapshot {
@@ -112,6 +158,13 @@ pub struct InputSnapshot {
     pub mouse_pressed: Vec<MouseButton>,
     /// Mouse buttons released in this snapshot.
     pub mouse_released: Vec<MouseButton>,
+    /// The poll's positioned pointer edges and cancellation markers
+    /// in SDL EVENT ORDER (FA-18). `mouse_pressed`/`mouse_released`
+    /// stay the unordered per-button intent lists every existing
+    /// consumer reads; this ordered stream is the editor's
+    /// partition-independent gesture input (press, move, release,
+    /// and a cancel where it actually occurred).
+    pub input_edges: Vec<InputEdge>,
     /// Window resize reported in this snapshot. SDL delivers
     /// `Resized` in POINTS (the window's logical size; the pixel
     /// twin is `PixelSizeChanged`, unhandled here by design): the
@@ -172,19 +225,30 @@ pub struct InputSnapshot {
     /// loss and minimization. Compare against the consumer's own
     /// minted [`FocusOwner`] constant.
     pub focus_owner: Option<FocusOwner>,
+    /// The focus owner the EMBEDDING APPLICATION re-established
+    /// after this poll (the editor hub's project-screen re-assert).
+    /// The shell itself leaves this `None`; the hub fills it for
+    /// the edit replay so a press after a same-poll focus reset is
+    /// judged by the owner it will actually run under, exactly as
+    /// if the press had arrived in a later poll. `None` means "use
+    /// [`Self::focus_owner`]" (the direct-test and non-editor
+    /// shape).
+    pub focus_owner_after_poll: Option<FocusOwner>,
     /// The focus owner's one pending interaction (the gizmo's drag,
     /// the path field's entry) — at most one, so a drag and a text
     /// field never fight. Cleared by commit
     /// ([`InputState::end_interaction`]) or by any cancellation
     /// cause.
     pub pending_interaction: Option<FocusOwner>,
-    /// A pending interaction was aborted — by a fresh Esc press,
-    /// window focus loss, minimization, or focus transfer/release.
-    /// An EDGE, delivered exactly once per abort: true on the poll
-    /// that drained the aborting cause, false on the polls after it.
-    /// The abort never removes the raw causes from their own intent
-    /// fields (`keys_pressed` still carries the Esc press;
-    /// `focus_lost` still carries the focus loss).
+    /// A pending interaction — or a same-poll PROSPECTIVE drag (a
+    /// press the editor will replay into a drag after the poll) —
+    /// was aborted by a fresh Esc press, window focus loss,
+    /// minimization, or focus transfer/release. An EDGE, delivered
+    /// exactly once per abort: true on the poll that drained the
+    /// aborting cause, false on the polls after it. The abort never
+    /// removes the raw causes from their own intent fields
+    /// (`keys_pressed` still carries the Esc press; `focus_lost`
+    /// still carries the focus loss).
     pub cancelled: bool,
     /// A quit was requested (window close or SDL quit); sticky once set.
     pub quit_requested: bool,
@@ -203,6 +267,7 @@ pub struct InputState {
     key_repeats: u32,
     mouse_pressed: Vec<MouseButton>,
     mouse_released: Vec<MouseButton>,
+    input_edges: Vec<InputEdge>,
     /// SDL points (== pixels while the shell builds no high-DPI
     /// window — see [`InputSnapshot::resized`] for the contract).
     resized: Option<(u32, u32)>,
@@ -224,9 +289,29 @@ pub struct InputState {
     /// The current keyboard/text focus owner (M2 focus ownership);
     /// carried across polls, cleared by focus loss/minimization.
     focus_owner: Option<FocusOwner>,
+    /// The owner the embedding application re-establishes after a
+    /// focus reset (the editor hub's project-screen re-assert). The
+    /// shell records it on edges that follow a reset so a one-poll
+    /// stream matches the later poll that carries the re-asserted
+    /// owner. `None` for non-editor consumers.
+    focus_restore_owner: Option<FocusOwner>,
+    /// Whether a focus reset has occurred and the embedding
+    /// application has not re-asserted an owner yet.
+    focus_restore_pending: bool,
     /// The focus owner's one pending interaction; carried across
     /// polls, cleared by commit or cancellation.
     pending_interaction: Option<FocusOwner>,
+    /// Whether the embedding editor's per-event draggability replay
+    /// determined that the latest press would begin a drag (the
+    /// hub sets it through [`Self::set_prospective_drag`]; the
+    /// shell itself never infers it — it has no scene or camera).
+    /// The shell's `pending_interaction` slot is armed only AFTER
+    /// the poll (the hub applies the edit machine's drive), so a
+    /// cancel cause in the SAME poll must still be able to abort
+    /// this prospective interaction. Cleared by the poll, a
+    /// release, a cancel, a successful `begin_interaction`, or the
+    /// editor's next per-event update.
+    prospective_interaction: bool,
     /// A pending interaction was aborted this poll — an edge,
     /// cleared at poll.
     cancelled: bool,
@@ -250,6 +335,7 @@ impl InputState {
             key_repeats: 0,
             mouse_pressed: Vec::new(),
             mouse_released: Vec::new(),
+            input_edges: Vec::new(),
             resized: None,
             focus_gained: false,
             focus_lost: false,
@@ -259,7 +345,10 @@ impl InputState {
             pointer_position: None,
             text_input: String::new(),
             focus_owner: None,
+            focus_restore_owner: None,
+            focus_restore_pending: false,
             pending_interaction: None,
+            prospective_interaction: false,
             cancelled: false,
             quit_requested: false,
         }
@@ -273,6 +362,42 @@ impl InputState {
     /// ownership).
     pub fn focus_owner(&self) -> Option<FocusOwner> {
         self.focus_owner
+    }
+
+    /// The owner the embedding application re-establishes after a
+    /// focus reset (the editor's project-screen re-assert). Edges
+    /// recorded after a reset carry this owner, so a one-poll stream
+    /// matches the later poll that follows the re-assert. The shell
+    /// itself never sets it; non-editor consumers leave it `None`.
+    pub fn set_focus_restore_owner(&mut self, owner: Option<FocusOwner>) {
+        self.focus_restore_owner = owner;
+    }
+
+    /// The ordered edges accumulated so far in this poll (the
+    /// editor's per-event draggability replay reads the newly
+    /// appended suffix after each event).
+    pub fn input_edges(&self) -> &[InputEdge] {
+        &self.input_edges
+    }
+
+    /// The focus owner recorded on an edge at the current event
+    /// position: the re-assert owner while a reset is pending (the
+    /// owner a later poll would carry), otherwise the live owner.
+    fn recorded_focus_owner(&self) -> Option<FocusOwner> {
+        if self.focus_restore_pending {
+            self.focus_restore_owner
+        } else {
+            self.focus_owner
+        }
+    }
+
+    /// Sets the prospective-drag state the embedding editor's
+    /// per-event replay just computed for the latest press (FA-18).
+    /// The shell cannot know the editor's ray/scene; the editor owns
+    /// the decision, and this keeps a same-poll cancel cause exactly
+    /// as informed as a later poll's real pending slot.
+    pub fn set_prospective_drag(&mut self, armed: bool) {
+        self.prospective_interaction = armed;
     }
 
     /// Sets the keyboard/text focus owner — exclusive and
@@ -291,6 +416,7 @@ impl InputState {
         }
         self.cancel_pending();
         self.focus_owner = owner;
+        self.focus_restore_pending = false;
     }
 
     /// The current focus owner marks its interaction PENDING (M2):
@@ -301,6 +427,9 @@ impl InputState {
     pub fn begin_interaction(&mut self, owner: FocusOwner) -> bool {
         if self.focus_owner == Some(owner) && self.pending_interaction.is_none() {
             self.pending_interaction = Some(owner);
+            // The real pending slot now owns the interaction the
+            // press made prospective.
+            self.prospective_interaction = false;
             true
         } else {
             false
@@ -321,13 +450,26 @@ impl InputState {
         }
     }
 
-    /// Aborts the pending interaction: exactly one
+    /// Aborts the pending interaction (or the prospective drag a
+    /// same-poll press will create): exactly one
     /// [`InputSnapshot::cancelled`] edge on the poll that drains the
     /// aborting cause. A second cause in the same poll finds nothing
-    /// pending — the edge cannot double-fire.
+    /// pending — the edge cannot double-fire. The ordered Cancel
+    /// marker is emitted only when there was something to abort, so
+    /// an ordinary Esc with no interaction stays marker-free.
     fn cancel_pending(&mut self) {
-        if self.pending_interaction.take().is_some() {
+        let pending = self.pending_interaction.take().is_some();
+        let prospective = std::mem::take(&mut self.prospective_interaction);
+        if pending || prospective {
             self.cancelled = true;
+            // FA-18: the cancellation joins the ordered edge stream
+            // at the point it happened, so a release before a focus
+            // loss stays a commit while a release after it stays a
+            // cancelled drag — regardless of poll partitioning. The
+            // prospective arm covers the press whose drag the hub
+            // has not begun yet (it applies the drive after the
+            // poll), which is exactly the same-poll case.
+            self.input_edges.push(InputEdge::Cancel);
         }
     }
 
@@ -396,6 +538,10 @@ impl InputState {
                 // or not relative capture is on); the look-delta
                 // accumulation stays capture-gated.
                 self.pointer_position = Some((*x, *y));
+                self.input_edges.push(InputEdge::Motion {
+                    position: (*x, *y),
+                    focus_owner: self.recorded_focus_owner(),
+                });
                 if self.relative_capture {
                     self.look_delta.0 += *xrel;
                     self.look_delta.1 += *yrel;
@@ -410,12 +556,25 @@ impl InputState {
             } => {
                 self.pointer_position = Some((*x, *y));
                 self.mouse_pressed.push(*mouse_btn);
+                self.input_edges.push(InputEdge::Press {
+                    button: *mouse_btn,
+                    position: (*x, *y),
+                    focus_owner: self.recorded_focus_owner(),
+                });
             }
             Event::MouseButtonUp {
                 mouse_btn, x, y, ..
             } => {
                 self.pointer_position = Some((*x, *y));
                 self.mouse_released.push(*mouse_btn);
+                self.input_edges.push(InputEdge::Release {
+                    button: *mouse_btn,
+                    position: (*x, *y),
+                    focus_owner: self.recorded_focus_owner(),
+                });
+                if *mouse_btn == MouseButton::Left {
+                    self.prospective_interaction = false;
+                }
             }
             _ => {}
         }
@@ -444,9 +603,13 @@ impl InputState {
                 // keys), and text typed earlier in this same batch is
                 // discarded with the stale deltas. The pointer
                 // position survives: the OS cursor is still where it
-                // is.
+                // is. The ordered FocusLost marker records the reset's
+                // event position for the editor's post-poll focus
+                // re-assert.
+                self.input_edges.push(InputEdge::FocusLost);
                 self.cancel_pending();
                 self.focus_owner = None;
+                self.focus_restore_pending = true;
                 self.text_input.clear();
             }
             WindowEvent::Minimized => {
@@ -464,8 +627,10 @@ impl InputState {
                 // a window that no longer takes input.
                 self.keys_held.clear();
                 self.look_delta = (0.0, 0.0);
+                self.input_edges.push(InputEdge::FocusLost);
                 self.cancel_pending();
                 self.focus_owner = None;
+                self.focus_restore_pending = true;
                 self.text_input.clear();
             }
             WindowEvent::Restored => {
@@ -493,6 +658,7 @@ impl InputState {
         reuse(&mut self.keys_released, &mut previous.keys_released);
         reuse(&mut self.mouse_pressed, &mut previous.mouse_pressed);
         reuse(&mut self.mouse_released, &mut previous.mouse_released);
+        reuse(&mut self.input_edges, &mut previous.input_edges);
         // The text buffer rides the same reuse discipline: the drained
         // accumulator (empty since the last poll took it) swaps with
         // the previous snapshot's buffer, so a steady typing cadence
@@ -518,6 +684,7 @@ impl InputState {
             key_repeats: self.key_repeats,
             mouse_pressed: std::mem::take(&mut self.mouse_pressed),
             mouse_released: std::mem::take(&mut self.mouse_released),
+            input_edges: std::mem::take(&mut self.input_edges),
             resized: self.resized,
             focus_gained: self.focus_gained,
             focus_lost: self.focus_lost,
@@ -535,6 +702,7 @@ impl InputState {
             pointer_position: self.pointer_position,
             text_input: std::mem::take(&mut self.text_input),
             focus_owner: self.focus_owner,
+            focus_owner_after_poll: None,
             pending_interaction: self.pending_interaction,
             cancelled: self.cancelled,
             quit_requested: self.quit_requested,
@@ -547,6 +715,10 @@ impl InputState {
         self.minimized = false;
         self.restored = false;
         self.cancelled = false;
+        // The prospective press belongs to this poll's edit replay;
+        // if the consumer did not arm a real pending interaction, it
+        // must not leak into a later poll's cancel accounting.
+        self.prospective_interaction = false;
         snapshot
     }
 }
@@ -622,6 +794,18 @@ mod tests {
 
     fn button_down_at(x: f32, y: f32) -> Event {
         Event::MouseButtonDown {
+            timestamp: 0,
+            window_id: 0,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x,
+            y,
+        }
+    }
+
+    fn button_up_at(x: f32, y: f32) -> Event {
+        Event::MouseButtonUp {
             timestamp: 0,
             window_id: 0,
             which: 0,
@@ -924,5 +1108,169 @@ mod tests {
         assert_eq!(snapshot.text_input, "", "the batch's text is discarded");
         assert_eq!(snapshot.focus_owner, None);
         assert_eq!(snapshot.pending_interaction, None);
+    }
+
+    /// FA-18: the ordered positioned edge stream preserves SDL event
+    /// order across presses, motions and releases — the input the
+    /// editor needs to replay one gesture identically whatever the
+    /// poll partition. The legacy per-button vectors stay beside it.
+    #[test]
+    fn input_edges_preserve_positioned_event_order() {
+        let mut state = InputState::new();
+        state.process(&button_down_at(10.0, 20.0));
+        state.process(&motion_at(11.0, 21.0));
+        state.process(&button_up_at(12.0, 22.0));
+        state.process(&button_down_at(13.0, 23.0));
+        state.process(&button_up_at(14.0, 24.0));
+        let snapshot = state.poll();
+        assert_eq!(
+            snapshot.input_edges,
+            vec![
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (10.0, 20.0),
+                    focus_owner: None,
+                },
+                InputEdge::Motion {
+                    position: (11.0, 21.0),
+                    focus_owner: None,
+                },
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    position: (12.0, 22.0),
+                    focus_owner: None,
+                },
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (13.0, 23.0),
+                    focus_owner: None,
+                },
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    position: (14.0, 24.0),
+                    focus_owner: None,
+                },
+            ]
+        );
+        assert_eq!(
+            snapshot.mouse_pressed,
+            vec![MouseButton::Left, MouseButton::Left]
+        );
+        assert_eq!(
+            snapshot.mouse_released,
+            vec![MouseButton::Left, MouseButton::Left]
+        );
+        assert!(
+            state.poll().input_edges.is_empty(),
+            "the ordered stream drains per poll"
+        );
+    }
+
+    /// FA-18: a cancellation occupies its TRUE position in the
+    /// ordered stream — a release after focus loss is not a commit,
+    /// and a release before it is. The per-poll `cancelled` flag
+    /// stays exactly as before.
+    #[test]
+    fn a_cancel_edge_keeps_its_position_in_the_ordered_stream() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(VIEWPORT));
+        assert!(state.begin_interaction(VIEWPORT));
+        state.process(&button_down_at(10.0, 20.0));
+        state.process(&motion_at(11.0, 21.0));
+        state.process(&window(WindowEvent::FocusLost));
+        state.process(&button_up_at(12.0, 22.0));
+        let snapshot = state.poll();
+        assert!(snapshot.cancelled, "focus loss raised the cancel edge");
+        assert_eq!(
+            snapshot.input_edges,
+            vec![
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (10.0, 20.0),
+                    focus_owner: Some(VIEWPORT),
+                },
+                InputEdge::Motion {
+                    position: (11.0, 21.0),
+                    focus_owner: Some(VIEWPORT),
+                },
+                InputEdge::FocusLost,
+                InputEdge::Cancel,
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    position: (12.0, 22.0),
+                    focus_owner: None,
+                },
+            ],
+            "the cancel sits between the motion and the release"
+        );
+    }
+
+    /// FA-18 blocker (a), shell half: a press is PROSPECTIVE — the
+    /// hub arms the pending slot only after the poll — so an Esc
+    /// later in the SAME poll must still emit the ordered Cancel
+    /// marker and the `cancelled` edge. (The split-poll twin is the
+    /// existing pending-interaction cancel test.)
+    #[test]
+    fn a_same_poll_press_is_prospectively_cancelled() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(VIEWPORT));
+        state.process(&button_down_at(10.0, 20.0));
+        // The editor's per-event replay arms this when the press
+        // would begin a drag (the shell cannot ray-test).
+        state.set_prospective_drag(true);
+        state.process(&key_down(Keycode::Escape, false));
+        let snapshot = state.poll();
+        assert!(
+            snapshot.cancelled,
+            "the same-poll Esc aborted the prospective drag"
+        );
+        assert_eq!(
+            snapshot.input_edges,
+            vec![
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (10.0, 20.0),
+                    focus_owner: Some(VIEWPORT),
+                },
+                InputEdge::Cancel,
+            ],
+            "the cancel marker sits after the press it aborts"
+        );
+    }
+
+    /// FA-18 blocker (b), shell half: the release ends the
+    /// prospective interaction, so a LATER focus loss in the same
+    /// poll is not a cancel — while the release itself keeps the
+    /// focus owner that was live at its event position.
+    #[test]
+    fn a_release_before_same_poll_focus_loss_is_not_a_cancel() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(VIEWPORT));
+        state.process(&button_down_at(10.0, 20.0));
+        state.set_prospective_drag(true);
+        state.process(&button_up_at(12.0, 22.0));
+        state.process(&window(WindowEvent::FocusLost));
+        let snapshot = state.poll();
+        assert!(
+            !snapshot.cancelled,
+            "the release already ended the interaction"
+        );
+        assert_eq!(
+            snapshot.input_edges,
+            vec![
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (10.0, 20.0),
+                    focus_owner: Some(VIEWPORT),
+                },
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    position: (12.0, 22.0),
+                    focus_owner: Some(VIEWPORT),
+                },
+                InputEdge::FocusLost,
+            ],
+            "the release kept its event-position focus owner"
+        );
     }
 }

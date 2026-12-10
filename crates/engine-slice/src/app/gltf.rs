@@ -20,17 +20,20 @@
 //!
 //! ## The seam (the m5c contract)
 //!
-//! [`import`] is the whole surface: `bytes -> Result<SceneProgram,
-//! ImportRefusal>`. It is PURE (no clock, no filesystem, no network
-//! — the only input is the byte slice; the buffer data comes from
-//! the GLB BIN chunk or an embedded base64 data URI, never an
-//! external file), and it ADMITS before returning — the program's
-//! own [`SceneProgram::admit`] runs inside [`import`], so a file
-//! whose content crosses the renderer's admission boundary (a
-//! nonfinite vertex, an inverted range) refuses AT IMPORT TIME as
-//! [`ImportRefusal::Admission`], never later at attach. The m5c
-//! import action consumes this verbatim; the returned program hands
-//! straight to `attach_program`.
+//! [`import`] is the whole parse surface: `bytes ->
+//! Result<SceneProgram, ImportRefusal>`. It is PURE (no clock, no
+//! filesystem, no network — the only input is the byte slice; the
+//! buffer data comes from the GLB BIN chunk or an embedded base64
+//! data URI, never an external file), and it ADMITS before returning
+//! — the program's own [`SceneProgram::admit`] runs inside
+//! [`import`], so a file whose content crosses the renderer's
+//! admission boundary (a nonfinite vertex, an inverted range)
+//! refuses AT IMPORT TIME as [`ImportRefusal::Admission`], never
+//! later at attach. The m5c import action consumes this verbatim;
+//! the returned program hands straight to `attach_program`. The
+//! UI flow's ONE I/O companion is [`read_source`] (FA-14): it opens
+//! the path under the 64 MiB admission ceiling and hands the bounded
+//! bytes to `import`; the parse itself stays pure.
 //!
 //! ## The subset (fail-closed, typed — the admission discipline)
 //!
@@ -178,8 +181,12 @@
 //! Vulkan, no device — so the headless composition simply compiles
 //! without this module, exactly as it does without the viewport.
 
+use std::collections::HashSet;
 use std::fmt;
+use std::fs;
+use std::io::{self, Read as _};
 use std::ops::Range;
+use std::path::Path;
 
 use engine_renderer::lit_mesh::LitVertex;
 use engine_renderer::lit_scene::Material;
@@ -189,6 +196,121 @@ use engine_renderer::{
 };
 
 // ═══════════════════ the public seam ═══════════════════
+
+/// The import source's byte ceiling (the admitted-mesh envelope's
+/// documented 64 MiB bound). The UI's source read enforces it on the
+/// OPENED handle's metadata BEFORE any whole-file allocation, and the
+/// read itself is capped at this plus one so a file that grows after
+/// the metadata inspection cannot bypass the admission.
+pub const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Why the import flow's source read refused (FA-14): a missing or
+/// unreadable path, an over-ceiling file, or a file that changed size
+/// between the metadata inspection and the bounded read. The parser's
+/// own refusals stay [`ImportRefusal`]'s.
+#[derive(Debug)]
+pub enum SourceReadError {
+    /// The path could not be opened.
+    Open { path: String, source: io::Error },
+    /// The opened handle's metadata could not be read.
+    Metadata { path: String, source: io::Error },
+    /// The file is (or became) larger than the admission ceiling.
+    TooLarge { len: u64 },
+    /// The file's size changed between inspection and read.
+    Changed { declared: u64, read: u64 },
+    /// The bounded read itself failed.
+    Read { path: String, source: io::Error },
+}
+
+impl fmt::Display for SourceReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SourceReadError::Open { path, source }
+            | SourceReadError::Metadata { path, source }
+            | SourceReadError::Read { path, source } => {
+                write!(f, "read the mesh file {path}: {source}")
+            }
+            SourceReadError::TooLarge { .. } => {
+                f.write_str("the mesh file is larger than the M5 import ceiling")
+            }
+            SourceReadError::Changed { declared, read } => write!(
+                f,
+                "the mesh file changed size while it was being read \
+                 ({declared} bytes at inspection, {read} read)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SourceReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            SourceReadError::Open { source, .. }
+            | SourceReadError::Metadata { source, .. }
+            | SourceReadError::Read { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// Reads one import source under [`MAX_SOURCE_BYTES`] (FA-14): open
+/// first, inspect the OPENED handle's metadata, refuse an oversize
+/// file before allocating, and bound the actual read at
+/// `MAX_SOURCE_BYTES + 1` so a file that grows after the inspection
+/// cannot bypass the ceiling. A file that shrinks (or grows within
+/// the ceiling) between inspection and read is a typed refusal, not
+/// a silently truncated parse. The parser itself stays pure
+/// ([`import`] takes bytes); this is the UI flow's I/O boundary.
+pub fn read_source(path: &Path) -> Result<Vec<u8>, SourceReadError> {
+    let file = fs::File::open(path).map_err(|source| SourceReadError::Open {
+        path: path.display().to_string(),
+        source,
+    })?;
+    let declared = file
+        .metadata()
+        .map_err(|source| SourceReadError::Metadata {
+            path: path.display().to_string(),
+            source,
+        })?
+        .len();
+    if declared > MAX_SOURCE_BYTES {
+        return Err(SourceReadError::TooLarge { len: declared });
+    }
+    read_source_bounded(file, declared, path)
+}
+
+/// The bounded-read half of [`read_source`], split out so the
+/// truncation/growth arms are witnessable over an in-memory reader
+/// with the declared length the metadata call would have supplied.
+fn read_source_bounded(
+    reader: impl io::Read,
+    declared: u64,
+    path: &Path,
+) -> Result<Vec<u8>, SourceReadError> {
+    if declared > MAX_SOURCE_BYTES {
+        return Err(SourceReadError::TooLarge { len: declared });
+    }
+    let mut bytes = Vec::with_capacity(declared as usize);
+    let read = reader
+        .take(MAX_SOURCE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| SourceReadError::Read {
+            path: path.display().to_string(),
+            source,
+        })?;
+    if read as u64 > MAX_SOURCE_BYTES {
+        // The file grew past the ceiling after metadata inspection:
+        // the read stopped at ceiling + 1, never at the grown size.
+        return Err(SourceReadError::TooLarge { len: read as u64 });
+    }
+    if read as u64 != declared {
+        return Err(SourceReadError::Changed {
+            declared,
+            read: read as u64,
+        });
+    }
+    Ok(bytes)
+}
 
 /// Why a glTF input refused import — the typed, fail-closed refusal
 /// the m5c import action surfaces verbatim (never a panic on any
@@ -450,6 +572,32 @@ const JSON_MAX_DIGITS: u32 = 19;
 /// The folded-exponent bound — the table's extent (|10^E| ≤ 10^22).
 const JSON_MAX_EXPONENT: i32 = 22;
 
+// FA-23 test instrumentation: one count per per-object membership
+// operation (the replacement for the old O(N²) scan's comparisons)
+// and the membership set's final capacity for the growth/memory
+// record. Test-only; production carries no counter.
+#[cfg(test)]
+thread_local! {
+    static JSON_MEMBERSHIP_PROBES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static JSON_MEMBERSHIP_CAPACITY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Resets the membership-work counters (test-only).
+#[cfg(test)]
+fn reset_membership_work() {
+    JSON_MEMBERSHIP_PROBES.with(|count| count.set(0));
+    JSON_MEMBERSHIP_CAPACITY.with(|capacity| capacity.set(0));
+}
+
+/// The membership probes and final set capacity (test-only).
+#[cfg(test)]
+fn membership_work() -> (u64, u64) {
+    (
+        JSON_MEMBERSHIP_PROBES.with(|count| count.get()),
+        JSON_MEMBERSHIP_CAPACITY.with(|capacity| capacity.get()),
+    )
+}
+
 /// Parses a complete JSON document (one value, trailing whitespace
 /// only). Every malformation refuses with the byte position in the
 /// message.
@@ -554,8 +702,17 @@ impl JsonReader<'_> {
     /// Reads an object — `{` already consumed. Duplicate member names
     /// refuse (a DOM that could disagree with itself is a
     /// malformation, and the subset's lookups are by name).
+    ///
+    /// FA-23: duplicate detection is a PER-OBJECT membership set, not
+    /// a rescan of every preceding member. The set is membership-only
+    /// (never iterated), so its hash seed cannot reach any output —
+    /// acceptance, member order and the duplicate refusal stay exactly
+    /// the old scan's. The value is parsed BEFORE the membership
+    /// check, preserving the old error ordering (a malformed value
+    /// after a duplicate name still reports the value's error first).
     fn read_object(&mut self, depth: u32) -> Result<Vec<(String, Json)>, String> {
         let mut members: Vec<(String, Json)> = Vec::new();
+        let mut names: HashSet<String> = HashSet::new();
         self.skip_whitespace();
         if self.peek() == Some(b'}') {
             self.pos += 1;
@@ -581,16 +738,16 @@ impl JsonReader<'_> {
             }
             self.skip_whitespace();
             let value = self.read_value(depth + 1)?;
-            // The duplicate scan is O(n²) in this one object's member
-            // count — bounded by the input's own bytes (every member
-            // costs at least a quoted name), and the parse runs once
-            // per import, never per frame.
-            if members.iter().any(|(taken, _)| *taken == name) {
+            #[cfg(test)]
+            JSON_MEMBERSHIP_PROBES.with(|count| count.set(count.get() + 1));
+            if !names.insert(name.clone()) {
                 return Err(format!(
                     "the object declares the member '{name}' twice (duplicate members \
                      are a malformation)"
                 ));
             }
+            #[cfg(test)]
+            JSON_MEMBERSHIP_CAPACITY.with(|capacity| capacity.set(names.capacity() as u64));
             members.push((name, value));
             self.skip_whitespace();
             match self.advance()? {
@@ -3785,6 +3942,231 @@ mod tests {
             "Vulkan error: scene mesh vertex 0 carries a nonfinite component (position \
              [NaN, 0.0, 0.0], normal [0.0, 1.0, 0.0], uv [0.0, 0.0] — malformed \
              geometry reaches the shaders silently)"
+        );
+    }
+
+    /// FA-14 WITNESS (the source reader's boundary): limit−1 and
+    /// limit read completely; limit+1 refuses from the opened
+    /// handle's metadata; the actual read is capped even when the
+    /// file grows after inspection; a truncation between inspection
+    /// and read is typed, never a silently short parse.
+    #[test]
+    fn fa14_the_source_reader_bounds_the_opened_handle_and_the_actual_read() {
+        use std::io::Read as _;
+        let root = std::env::temp_dir().join(format!(
+            "postrust-fa14-source-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let sparse = |name: &str, len: u64| {
+            let path = root.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(len).unwrap();
+            path
+        };
+        for (name, len) in [
+            ("limit-minus-one.glb", MAX_SOURCE_BYTES - 1),
+            ("limit.glb", MAX_SOURCE_BYTES),
+        ] {
+            let path = sparse(name, len);
+            let bytes = read_source(&path).expect("within the ceiling");
+            assert_eq!(bytes.len() as u64, len, "the whole file is read");
+        }
+        let over = sparse("limit-plus-one.glb", MAX_SOURCE_BYTES + 1);
+        assert!(matches!(
+            read_source(&over),
+            Err(SourceReadError::TooLarge { len }) if len == MAX_SOURCE_BYTES + 1
+        ));
+        let empty = sparse("empty.glb", 0);
+        assert!(read_source(&empty).unwrap().is_empty());
+
+        // The read-side guard: a declared-small source that grows
+        // past the ceiling is stopped at ceiling + 1, never read
+        // whole. (The production metadata call supplies `declared`;
+        // this seam drives the same bounded-read half directly.)
+        let grown = read_source_bounded(
+            std::io::repeat(0x5a).take(MAX_SOURCE_BYTES + 4096),
+            1,
+            &root.join("grown.glb"),
+        );
+        assert!(matches!(
+            grown,
+            Err(SourceReadError::TooLarge { len }) if len == MAX_SOURCE_BYTES + 1
+        ));
+        // A growth that stays within the ceiling is still a typed
+        // refusal (the bytes are not what the metadata promised).
+        let grew_within = read_source_bounded(&b"abcd"[..], 2, &root.join("grew.glb"));
+        assert!(matches!(
+            grew_within,
+            Err(SourceReadError::Changed {
+                declared: 2,
+                read: 4
+            })
+        ));
+        // Truncation between inspection and read: typed, never a
+        // silently short parse.
+        let truncated = read_source_bounded(&b"abc"[..], 10, &root.join("truncated.glb"));
+        assert!(matches!(
+            truncated,
+            Err(SourceReadError::Changed {
+                declared: 10,
+                read: 3
+            })
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ═══════════════ FA-23: per-object membership ═══════════════
+
+    /// The corpus digest: the SHA-256 of the import result's Debug
+    /// rendering (accepted program or typed refusal), the same
+    /// bit-identity probe the base recorded before the membership
+    /// change.
+    fn corpus_digest(bytes: &[u8]) -> String {
+        let rendered = format!("{:?}", import(bytes));
+        engine_core::sha256::digest(rendered.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// FA-23 WITNESS (bit-identical acceptance corpus): accepted
+    /// programs and typed refusals match the base's recorded
+    /// digests exactly — the per-object membership set changed the
+    /// duplicate scan's cost, never its acceptance, member order,
+    /// error ordering or output bytes.
+    #[test]
+    fn fa23_membership_preserves_the_scan_acceptance_corpus() {
+        let sample = include_bytes!("../../../../sample/crate-mesh.glb");
+        let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+            (
+                "quad-glb",
+                glb(QUAD_GLB_JSON, &quad_payload()),
+                "4984b03f9c7f3a091eb231e36ebbde21e70a8ac983c121c9a38938ad28c19f83",
+            ),
+            (
+                "quad-text",
+                QUAD_GLTF_JSON.as_bytes().to_vec(),
+                "4984b03f9c7f3a091eb231e36ebbde21e70a8ac983c121c9a38938ad28c19f83",
+            ),
+            (
+                "triangle-glb",
+                glb(TRIANGLE_GLB_JSON, &triangle_payload()),
+                "f21316455b05a1d61178773539d44f6f649400961c2a7bf9928a5eeba8ac46d9",
+            ),
+            (
+                "sample",
+                sample.to_vec(),
+                "27f000025699b8ed7a99adb9d3f3e22001c8e9633b63a33f86e749dc380aab60",
+            ),
+            (
+                "duplicate-early",
+                br#"{"asset":{"version":"2.0","version":"2.1"}}"#.to_vec(),
+                "7f659b3b52e4f23e78af4bae2a4e7c0a0ea31aa0337701e8a9d08164c8216000",
+            ),
+            (
+                "duplicate-late",
+                br#"{"a":0,"b":1,"c":2,"d":3,"e":4,"f":5,"g":6,"h":7,"a":8}"#.to_vec(),
+                "61974aed947bd63f76a9743601df7ec3cf5f4b906fda871666df8dfdfeeba71d",
+            ),
+            (
+                "escaped-equivalent",
+                br#"{"asset":{"version":"2.0","vers\u0069on":"2.0"}}"#.to_vec(),
+                "7f659b3b52e4f23e78af4bae2a4e7c0a0ea31aa0337701e8a9d08164c8216000",
+            ),
+            (
+                "nested-repeat",
+                br#"{"asset":{"version":"2.0"},"a":{"k":1},"b":{"k":2}}"#.to_vec(),
+                "2f0c7a0c9e897503c24f7781fd393bc15de22b22222af61186e6850dc5939f03",
+            ),
+        ];
+        for (name, bytes, expected) in cases {
+            assert_eq!(corpus_digest(&bytes), expected, "corpus case {name}");
+        }
+    }
+
+    /// FA-23 WITNESS (membership work and budgets): at 8/16/32 and
+    /// larger key counts the parser performs ONE membership probe per
+    /// member, against the old scan's N(N−1)/2 comparisons. Unique
+    /// names, escaped-equivalent duplicates, early/late duplicates,
+    /// and repeated names in distinct objects keep their exact
+    /// behavior; the depth budget and the byte-bounded member count
+    /// are unchanged.
+    #[test]
+    fn fa23_membership_work_grows_linearly_and_keeps_the_budgets() {
+        for n in [8usize, 16, 32, 64, 256, 1024, 65_536] {
+            let mut text = String::from("{");
+            for index in 0..n {
+                if index > 0 {
+                    text.push(',');
+                }
+                text.push_str(&format!("\"k{index}\":{index}"));
+            }
+            text.push('}');
+            reset_membership_work();
+            let parsed = parse_json(&text).expect("unique names parse");
+            let (probes, capacity) = membership_work();
+            let Json::Object(members) = parsed else {
+                panic!("the root is an object");
+            };
+            assert_eq!(members.len(), n);
+            assert_eq!(probes, n as u64, "one membership probe per member");
+            let old_comparisons = n * (n - 1) / 2;
+            println!(
+                "FA23_KEYS n={n} probes={probes} set_capacity={capacity} \
+                 table_bytes~={} old_comparisons={old_comparisons}",
+                capacity as usize * std::mem::size_of::<String>()
+            );
+        }
+
+        // Escaped equivalent keys are the SAME key (the parser's key
+        // equality), so they refuse as a duplicate.
+        let parse_error = |text: &str| match parse_json(text) {
+            Err(error) => error,
+            Ok(_) => panic!("the malformed object must refuse"),
+        };
+        let escaped =
+            std::str::from_utf8(br#"{"asset":{"version":"2.0","vers\u0069on":"2.0"}}"#).unwrap();
+        assert_eq!(
+            parse_error(escaped),
+            "the object declares the member 'version' twice (duplicate members \
+             are a malformation)"
+        );
+        // Early and late duplicates keep the same refusal.
+        for text in [
+            r#"{"a":0,"a":1}"#,
+            r#"{"a":0,"b":1,"c":2,"d":3,"e":4,"f":5,"g":6,"h":7,"a":8}"#,
+        ] {
+            assert_eq!(
+                parse_error(text),
+                "the object declares the member 'a' twice (duplicate members are \
+                 a malformation)"
+            );
+        }
+        // The same spelling in DISTINCT objects is not a duplicate.
+        let distinct = parse_json(r#"{"a":{"k":1},"b":{"k":2}}"#).unwrap();
+        let Json::Object(members) = distinct else {
+            panic!("the root is an object");
+        };
+        assert_eq!(members.len(), 2);
+        // Error ordering: the value is parsed BEFORE the membership
+        // check, so a malformed value after a duplicate name reports
+        // the value's own error first (the old scan's order).
+        let malformed = parse_error(r#"{"a":0,"a": xyz}"#);
+        assert!(
+            malformed.starts_with("byte") && malformed.contains("does not start a JSON value"),
+            "the value error wins: {malformed}"
+        );
+        // The depth budget is unchanged.
+        let deep = format!("{{\"a\": {}{}}}", "[".repeat(70), "]".repeat(70));
+        assert_eq!(
+            parse_error(&deep),
+            "JSON nesting deeper than 64 levels — outside the M5 subset's \
+             exact-parse domain"
         );
     }
 }
