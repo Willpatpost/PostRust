@@ -360,9 +360,10 @@ pub(super) fn ray_hits_crate(origin: [f32; 3], direction: [f32; 3], translation:
 /// direction's magnitude). Deterministic: the same pixel yields
 /// the same ray bits. The rotation basis is bit-portable
 /// (engine-core's `sin_cos` through `math::camera_rotation`); the
-/// half-FOV `tan` and `waypoint_orientation`'s `atan2` remain host
-/// libm — the recorded residual, so cross-platform ray bits are
-/// stable wherever those two host calls agree.
+/// half-FOV `tan` and `waypoint_orientation`'s `atan2`/`hypot`
+/// remain host libm (LLVM lowers `f32::hypot` to libm `hypotf`) —
+/// the recorded residual, so cross-platform ray bits are stable only
+/// where all three host calls agree.
 pub(super) fn pointer_ray(pixel: [f32; 2], extent: (u32, u32)) -> ([f32; 3], [f32; 3]) {
     let offset = std::array::from_fn(|axis| EDITOR_TARGET[axis] - EDITOR_EYE[axis]);
     let (yaw, pitch) = waypoint_orientation(offset);
@@ -370,15 +371,16 @@ pub(super) fn pointer_ray(pixel: [f32; 2], extent: (u32, u32)) -> ([f32; 3], [f3
     let forward = crate::math::camera_forward(yaw, pitch, 0.0);
     let rotation = crate::math::camera_rotation(yaw, pitch, 0.0);
     let up = [rotation[1][0], rotation[1][1], rotation[1][2]];
-    // The same host `tan` route `math::perspective` uses — the
-    // projection/pick half-FOV identity (each spells the half-angle
-    // in its own operation order; the identity is the shared route,
-    // not a bit-equality of the two expressions — see that
-    // function's note). It stays on host libm deliberately:
-    // engine-core's route exposes `sin`/`cos` only, and an `s/c`
-    // quotient is not bit-identical to libm `tan`; changing it would
-    // move the projection and the pick together for no determinism
-    // gain unless both moved, a semantic change beyond this lane.
+    // The same host `tan` route `math::perspective` uses: the two
+    // half-angle spellings (`(deg/2).to_radians()` here,
+    // `deg.to_radians()/2` there) are bit-identical for f32, so both
+    // sites call the same host `tan` on the same bits — the
+    // projection/pick identity is the shared host call. It stays on
+    // host libm deliberately: engine-core's route exposes `sin`/`cos`
+    // only, and an `s/c` quotient is not bit-identical to libm `tan`;
+    // changing it would move the projection and the pick together for
+    // no determinism gain unless both moved, a semantic change beyond
+    // this lane.
     let half = (EDITOR_VERTICAL_FOV_DEGREES / 2.0).to_radians().tan();
     let aspect = extent.0 as f32 / extent.1 as f32;
     let ndc_x = pixel[0] / (extent.0 as f32 * 0.5) - 1.0;
@@ -1117,11 +1119,11 @@ mod tests {
     /// The pick ray's movable part is the bit-portable rotation
     /// basis: the yaw/pitch frame `pointer_ray` builds is exactly
     /// engine-core's `sin_cos` pair. The half-FOV `tan` and
-    /// `waypoint_orientation`'s `atan2` stay host libm (the recorded
-    /// residual), so this pins the basis, not the whole ray; the
-    /// lane's scripted pick/drag before/after probe pins the
-    /// consequence — zero save-byte movement on the editor's actual
-    /// orientation.
+    /// `waypoint_orientation`'s `atan2`/`hypot` stay host libm (the
+    /// recorded residual; `f32::hypot` lowers to libm `hypotf`), so
+    /// this pins the basis, not the whole ray; the lane's scripted
+    /// pick/drag before/after probe pins the consequence — zero
+    /// save-byte movement on the editor's actual orientation.
     #[test]
     fn pointer_ray_basis_pins_the_bit_portable_pair() {
         let offset = std::array::from_fn(|axis| EDITOR_TARGET[axis] - EDITOR_EYE[axis]);
@@ -1139,11 +1141,10 @@ mod tests {
         assert_eq!(crate::math::camera_rotation(yaw, pitch, 0.0), expected);
         // The half-FOV is the projection's focal identity, computed
         // through the same host `tan` route — the residual this lane
-        // documented and deliberately kept. (The two sites spell the
-        // half-angle differently — `(deg/2).to_radians()` here,
-        // `deg.to_radians()/2` in `perspective` — so the identity is
-        // the shared host-tan route, not a bit-equality of the two
-        // half-angle expressions.)
+        // documented and deliberately kept. The two half-angle
+        // spellings are bit-identical for f32, so both sites call the
+        // same host `tan` on the same bits; the identity is the
+        // shared host call, not a difference in the expressions.
         let projection = crate::math::perspective(
             EDITOR_VERTICAL_FOV_DEGREES.to_radians(),
             16.0 / 9.0,

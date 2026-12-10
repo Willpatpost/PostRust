@@ -694,6 +694,10 @@ pub fn run_collide_cell(obstacles: usize, queries: usize, seed: u64) {
     for query in 0..queries {
         let angle = (rng() % 360) as f32 * (std::f32::consts::TAU / 360.0);
         let radius = (rng() % 3200) as f32 / 100.0;
+        // Residual host trig, deliberately: these query origins are a
+        // measurement-fixture script (class D), not one of the
+        // residual-trig lane's assigned sites; the bit-portable route
+        // is available when this fixture is next touched.
         let origin = [radius * angle.cos(), 1.5, radius * angle.sin()];
         let target = [-origin[0], 1.5 + (query % 3) as f32 * 0.1, -origin[2]];
         let started = Instant::now();

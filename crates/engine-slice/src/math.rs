@@ -47,11 +47,12 @@ pub fn perspective(fov_y_radians: f32, aspect: f32, near: f32, far: f32) -> Mat4
     // exposes `sin`/`cos` only, and an `s/c` quotient is not
     // bit-identical to libm `tan` — swapping it would move the
     // projection (and the pick ray's shared half-fov) by a
-    // documented-but-unrequired amount. `pointer_ray` stays on this
-    // same host-tan route for its half-FOV, preserving the
-    // projection/pick identity (each spells the half-angle in its
-    // own operation order); the residual is recorded for a future
-    // bit-portable-tan decision.
+    // documented-but-unrequired amount. `pointer_ray` computes the
+    // same half-angle: `(deg/2).to_radians()` and
+    // `deg.to_radians()/2` are bit-identical for f32, so both sites
+    // call the same host `tan` on the same bits and the
+    // projection/pick identity is the shared host call; the residual
+    // is recorded for a future bit-portable-tan decision.
     let focal = 1.0 / (fov_y_radians / 2.0).tan();
     let mut matrix = [[0.0; 4]; 4];
     matrix[0][0] = focal / aspect;

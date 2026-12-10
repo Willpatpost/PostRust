@@ -2019,7 +2019,11 @@ mod tests {
     /// platform because nothing platform-variant is on the path. The
     /// pre-landing host-libm route agreed at every one of these yaws
     /// (the retained before/after probe), so this is a route pin, not
-    /// a value migration.
+    /// a value migration. The agreement is SAMPLED, not domain-wide:
+    /// other legal yaws can differ from the host route by 1 ulp (the
+    /// review's counter-example: yaw -1.2061721, engine cos
+    /// 0x3EB6_940B vs host 0x3EB6_940C). The engine route is the
+    /// deterministic authority; every existing fixed-yaw pin passes.
     #[test]
     fn yaw_frame_golden_bits_pin_the_bit_portable_route() {
         let cases: &[(u32, u32, u32)] = &[
