@@ -437,7 +437,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # persist (wave-1b) = 2111; the CI run on this merge head is the
 # verifier of record.
 
-aggregate_passed=2135
+aggregate_passed=2137
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
