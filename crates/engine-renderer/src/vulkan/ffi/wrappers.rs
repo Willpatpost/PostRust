@@ -29,8 +29,10 @@
 //!   two acquisition forms), `enumerate_instance_extension_properties`
 //!   (×2 sites: the loader-advertised scan + the validation-layer scan),
 //!   `create_instance` (×2 sites: the validation attempt + the fallback),
-//!   `instance_proc_addr` (the ash Instance veneer's proc chain — design
-//!   §9's raw-handle seam).
+//!   (the ash Instance veneer's proc chain rides
+//!   [`Instance::get_proc_addr`] — design §9's raw-handle seam; the
+//!   L2-era `instance_proc_addr` method was deleted at the L3f review —
+//!   zero callers, the seam audit's seventh finding).
 //! - [`Instance`] — `handle` (the raw-handle pass to SDL's surface
 //!   creation), `get_proc_addr` (the ash Instance veneer),
 //!   `get_device_proc_addr` (the DeviceTable loader + the ash Device
@@ -322,17 +324,6 @@ impl Entry {
         let table = EntryTable::load(gipa, &mut gipa_resolver(gipa, types::Instance::null()))
             .map_err(EntryError::Missing)?;
         Ok(Self { library, table })
-    }
-
-    /// The GIPA seam (design §9's raw-handle coexistence): resolves `name`
-    /// against `instance` — the ash Instance veneer's proc chain rides
-    /// this; the pointers are identical to what ash would load (the same
-    /// loader, the same table).
-    pub fn instance_proc_addr(&self, instance: types::Instance, name: &CStr) -> *mut c_void {
-        // SAFETY: the live loader's GIPA (fail-closed loaded at open);
-        // `instance` is a valid handle or NULL; `name` is NUL-terminated.
-        pfn_to_ptr(unsafe { (self.table.get_instance_proc_addr)(instance, name.as_ptr()) })
-            .map_or(null_mut(), core::ptr::NonNull::as_ptr)
     }
 
     /// `vkEnumerateInstanceExtensionProperties` — the loader-advertised

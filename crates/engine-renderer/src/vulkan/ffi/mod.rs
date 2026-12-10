@@ -29,6 +29,16 @@
 // empty, and it MUST NOT survive the final ash-removal landing (any item
 // still unconsumed there is dead by the census discipline and gets
 // deleted, not allowed). Never extended to per-item hollow allows.
+
+// INERT-PHASE ALLOW, dated 2026-12-09 (E-5 L2a; AUDITED at the L3f
+// review — the seam audit's seventh finding): the allow MASKED one
+// genuinely dead method (Entry::instance_proc_addr — deleted, zero
+// callers; the review's lesson: the allow must be AUDITED at every
+// landing, not just collapsed at the end). The remaining masked set is
+// the legitimate not-yet-consumed surface (verified by the masking
+// test: the instance-table fields awaiting the resources/textures
+// landings + the battery-only constants) — the collapse law below
+// stands. This module lands
 #![allow(dead_code)]
 
 pub(crate) mod platform;
