@@ -37,7 +37,7 @@ use super::inspector::{self, AXIS_NAMES, Inspector};
 use super::outliner::Outliner;
 use super::play::PlaySession;
 use super::preferences::{Preferences, PreferencesStore};
-use super::scene::{AssetKind, AssetRef};
+use super::scene::{AssetKind, AssetRef, translations_bit_identical};
 use super::viewport;
 
 const RECENT_PAGE_SIZE: usize = 4;
@@ -343,7 +343,11 @@ impl ProjectScreen {
     fn crate_gizmo(&self) -> bool {
         match self.composition.produced.as_ref() {
             None => true,
-            Some(_) => self.composition.at != self.edit.translation(),
+            // (The bit-exact move law, the #226 seam) A sign-only
+            // flip between the placed composition's translation and
+            // the working one is a REAL move — the gizmo shows, an
+            // `f32 !=` that equated the zeros would hide it.
+            Some(_) => !translations_bit_identical(&self.composition.at, &self.edit.translation()),
         }
     }
 
@@ -439,7 +443,12 @@ impl ProjectScreen {
         let before = self.edit.translation();
         let mut after = before;
         after[axis] = value;
-        if after == before {
+        // (The bit-exact move law, the #226 seam) A typed −0.0 over
+        // a +0.0 axis is a REAL edit — the wire bits differ — so it
+        // commits and records like any edit; an `f32 ==` that
+        // equated the zeros would swallow it whole (no restore, no
+        // history entry, no stale flag).
+        if translations_bit_identical(&before, &after) {
             return;
         }
         self.edit.restore(after);

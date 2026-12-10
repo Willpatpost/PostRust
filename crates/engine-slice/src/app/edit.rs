@@ -92,30 +92,13 @@
 
 use engine_shell::{FocusOwner, InputSnapshot, MouseButton};
 
+use super::scene::translations_bit_identical;
 use super::viewport;
 
 /// The viewport's focus-ownership identity — the m2b witness pair's
 /// viewport constant, minted here for production (the shell never
 /// reads the id back; no other consumer mints 1).
 pub(super) const VIEWPORT: FocusOwner = FocusOwner::new(1);
-
-/// Bit-exact translation equality — the edit machine's "did the
-/// value change" law, the save paths' own form (the #224 hotfix's
-/// `translations_bit_identical` in `service.rs`, mirrored here
-/// while that PR rides an open branch: MIRRORED, not forked — the
-/// law is ONE law, and the step-2 composition unifies the two
-/// spellings into one app-visible seam when the hotfix lands).
-/// `f32 ==` equates −0.0 and +0.0, but the wire writes `to_bits()`:
-/// a signed-zero flip is a REAL edit (the save bytes differ, the
-/// undo history must record it) — never an honest "not moved". The
-/// dirty flag, the frame's `translation_moved`, and the commit
-/// condition (the undo entry's own gate) all compare the bit
-/// patterns — the same identity the encoder writes.
-fn translations_bit_identical(before: &[f32; 3], after: &[f32; 3]) -> bool {
-    before[0].to_bits() == after[0].to_bits()
-        && before[1].to_bits() == after[1].to_bits()
-        && before[2].to_bits() == after[2].to_bits()
-}
 
 /// What the hub must drive through `ShellApp`'s passthroughs after a
 /// frame — the shell owns the ONE pending interaction, the machine

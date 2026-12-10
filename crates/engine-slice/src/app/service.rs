@@ -30,7 +30,8 @@ use engine_persist::{AppendOutcome, SqliteMedium};
 
 use super::ProjectRuntime;
 use super::scene::{
-    self, AssetRef, DocumentDecodeLimits, DocumentHead, SceneDefinition, SceneDocument, SceneObject,
+    self, AssetRef, DocumentDecodeLimits, DocumentHead, SceneDefinition, SceneDocument,
+    SceneObject, translations_bit_identical,
 };
 
 #[cfg(feature = "presentation")]
@@ -118,6 +119,50 @@ impl From<ServiceError> for String {
 /// The service result alias — ordinary operation errors and typed
 /// durability outcomes share one error channel.
 pub type ServiceResult<T> = Result<T, ServiceError>;
+
+/// Bit-exact document identity for the FA-24 no-op — every field
+/// the wire carries, compared the way the encoder writes it (the
+/// #224 hotfix's `documents_bit_identical`, carried to its
+/// COMPLETE form by the wave-1a lane: the hotfix was written
+/// against the pre-#221 `SceneObject` and did not compare the
+/// instance-reference field, the definition watermark, or the
+/// definitions collection — an incomplete form would wrongly no-op
+/// real definition-only and instance-only changes, silently
+/// dropping them from the journal; the complete form is the
+/// composition the orchestrator ruled this lane owns).
+/// Translations compare by bit pattern (see
+/// [`translations_bit_identical`] — `f32 ==` equates signed
+/// zeros); every other field is bit-exact by type. `PartialEq` on
+/// [`SceneDocument`] equates signed-zero translations, so the
+/// no-op condition must not use it: a candidate whose save bytes
+/// differ from the head's is a real revision, never a suppressed
+/// edit.
+fn documents_bit_identical(candidate: &SceneDocument, current: &SceneDocument) -> bool {
+    candidate.next_id() == current.next_id()
+        && candidate.next_definition_id() == current.next_definition_id()
+        && candidate.objects().len() == current.objects().len()
+        && candidate.definitions().len() == current.definitions().len()
+        && candidate
+            .objects()
+            .iter()
+            .zip(current.objects())
+            .all(|(candidate, current)| {
+                candidate.id == current.id
+                    && candidate.name == current.name
+                    && translations_bit_identical(&candidate.translation, &current.translation)
+                    && candidate.assets == current.assets
+                    && candidate.definition == current.definition
+            })
+        && candidate
+            .definitions()
+            .iter()
+            .zip(current.definitions())
+            .all(|(candidate, current)| {
+                candidate.id == current.id
+                    && candidate.name == current.name
+                    && candidate.assets == current.assets
+            })
+}
 
 /// One validated edit request for the D2 single-object authoring
 /// surface (FA-13: ONE command — the historical `SetTranslation`
@@ -405,7 +450,15 @@ impl ProjectService {
     /// store the document's bytes, so its first save is real).
     pub fn save_document(&mut self, document: &SceneDocument) -> ServiceResult<SaveOutcome> {
         self.ensure_writable()?;
-        if self.head_stores_document && document == &self.document {
+        // (The bit-exact no-op law) A candidate whose save bytes
+        // differ from the head's is a real revision, never a
+        // suppressed edit: translations compare by bit pattern (a
+        // signed-zero flip changes the bytes — `f32 ==` would
+        // equate it) and EVERY field the wire carries is compared
+        // (the #224 law, complete over the ladder's fields — see
+        // [`documents_bit_identical`]). `PartialEq` is not the
+        // condition: it equates signed-zero translations.
+        if self.head_stores_document && documents_bit_identical(document, &self.document) {
             return Ok(SaveOutcome {
                 changed: false,
                 durability: None,
@@ -550,7 +603,7 @@ impl ProjectService {
     fn record_saved_transition(&mut self, before: &SceneDocument, after: &SceneDocument) {
         if let ([before], [after]) = (before.objects(), after.objects())
             && before.id == after.id
-            && before.translation != after.translation
+            && !translations_bit_identical(&before.translation, &after.translation)
         {
             self.ops.commit(SceneOp {
                 object: after.id,
@@ -651,7 +704,9 @@ impl ProjectService {
         // is the v1 form, so the equal-value edit is the REQUIRED
         // first v1→v2 upgrade: a real revision, never suppressed.
         // Only already-stored VALUES may no-op.
-        if current.translation == translation && self.head_stores_document {
+        if translations_bit_identical(&current.translation, &translation)
+            && self.head_stores_document
+        {
             return Ok(EditOutcome {
                 object: id,
                 translation,
@@ -677,7 +732,7 @@ impl ProjectService {
         // translation — an undo pair with before == after would be
         // a phantom step (in-session depth disagreeing with the
         // reopen's walk, an undo that "restores" nothing).
-        if record_history && current.translation != translation {
+        if record_history && !translations_bit_identical(&current.translation, &translation) {
             self.ops.commit(SceneOp {
                 object: id,
                 field: SceneField::Translation,
@@ -912,7 +967,7 @@ impl ProjectService {
         after: [f32; 3],
     ) -> ServiceResult<()> {
         self.ensure_writable()?;
-        if before != after {
+        if !translations_bit_identical(&before, &after) {
             self.ops.commit(SceneOp {
                 object,
                 field: SceneField::Translation,
@@ -2721,6 +2776,295 @@ mod tests {
         // And the stored value now no-ops.
         let repeated = service.set_object_definition(id, None).unwrap();
         assert!(!repeated.changed);
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the unified bit-exact no-op law — the #224 hotfix's
+    /// P2-1 carried to its COMPLETE form over the ladder's fields):
+    /// a candidate whose save bytes differ from the head's is a
+    /// REAL revision, never a suppressed edit. RED at the
+    /// pre-unification tree on the signed-zero arm: `PartialEq` and
+    /// `f32 ==` equate −0.0/+0.0 while the wire writes `to_bits()`,
+    /// so a sign-only flip was swallowed by the no-op on BOTH doors
+    /// (the raw save and apply_edit). The composition arm guards
+    /// the #224 merge hazard: candidates differing ONLY in the
+    /// ladder's fields (the instance reference, the definitions
+    /// collection's values) are real revisions — an incomplete
+    /// bit-identity form would silently drop them from the journal.
+    #[test]
+    fn the_no_op_law_is_bit_exact_and_composition_complete() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        // The born translation is [0.0; 3] and the head stores it:
+        // a sign-only flip is a real revision through the raw-save
+        // door (RED at base: the no-op swallowed it).
+        let mut flipped = service.object().clone();
+        flipped.translation = [-0.0, 0.0, 0.0];
+        let edited = service.document().with_object(flipped).unwrap();
+        let saved = service.save_document(&edited).unwrap();
+        assert!(
+            saved.changed,
+            "a signed-zero flip is a real revision, never a no-op"
+        );
+        assert!(matches!(
+            saved.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        assert_eq!(service.object().translation, [-0.0, 0.0, 0.0]);
+        // The equal-BITS save still no-ops (the law's honest arm).
+        let repeated = service.save_document(&edited).unwrap();
+        assert!(!repeated.changed);
+        assert_eq!(repeated.durability, None);
+        // The edit door agrees: the flip back is real (RED at base:
+        // the equal-value no-op read the flipped bits as equal),
+        // and the equal-bits edit then no-ops.
+        let back = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [0.0, 0.0, 0.0],
+            })
+            .unwrap();
+        assert!(back.changed, "the flip back through the edit door is real");
+        let repeated = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [0.0, 0.0, 0.0],
+            })
+            .unwrap();
+        assert!(!repeated.changed);
+        service.close().unwrap();
+
+        // The composition arm: definition-only and instance-only
+        // changes are real revisions (an incomplete bit-identity
+        // form — the #224 hazard — would no-op them away).
+        let mut service = ProjectService::open(&dir).unwrap();
+        let reference = service
+            .register_asset(
+                AssetKind::StaticMesh,
+                admitted_asset("postrust/unify-guard/1", b"unify-guard-art"),
+            )
+            .unwrap()
+            .reference;
+        let definition = service
+            .create_definition("Kit".to_owned(), vec![reference])
+            .unwrap();
+        // A definition VALUE edit through the public seams: remove
+        // (not yet instantiated) + restore at the same id with a
+        // new name — two real structural revisions.
+        let removed = service.remove_definition(definition).unwrap();
+        let mut renamed = removed.clone();
+        renamed.name = "Renamed Kit".to_owned();
+        service.restore_definition(renamed).unwrap();
+        // An instance-reference-only change: a real revision.
+        let instantiated = service.set_object_definition(id, Some(definition)).unwrap();
+        assert!(
+            instantiated.changed,
+            "an instance-reference-only change is a real revision"
+        );
+        service.close().unwrap();
+        // Every real revision is durable — nothing was swallowed.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.object().translation, [0.0, 0.0, 0.0]);
+        assert_eq!(
+            reopened.object_with(id).unwrap().definition,
+            Some(definition)
+        );
+        assert_eq!(
+            reopened.definition_with(definition).unwrap().name,
+            "Renamed Kit"
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the definition half of the #224 hazard, pinned at
+    /// the raw-save door — the review's finding 2): a candidate
+    /// differing from the head ONLY in a definition's VALUE (the
+    /// rename) or ONLY in the definition watermark is NOT a no-op —
+    /// the value edit is a real revision the reopen carries, and
+    /// the watermark-only difference reaches the successor law's
+    /// TYPED structure refusal, never a silent swallow. The
+    /// structural seams (remove/restore/create) bypass
+    /// `save_document`'s no-op entirely, so only THIS door pins the
+    /// comparison's definition coverage: an incomplete
+    /// `documents_bit_identical` (the hotfix's pre-#221 form) would
+    /// no-op the rename away and swallow the watermark difference
+    /// where the law should refuse it loudly.
+    #[test]
+    fn definition_value_edits_through_the_raw_save_door_are_real_revisions() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let reference = service
+            .register_asset(
+                AssetKind::StaticMesh,
+                admitted_asset("postrust/definition-door/1", b"definition-door-art"),
+            )
+            .unwrap()
+            .reference;
+        service
+            .create_definition("Kit".to_owned(), vec![reference])
+            .unwrap();
+        let stored = service.document().clone();
+        service.close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        assert_eq!(service.document(), &stored);
+
+        // The rename candidate: the SAME construction replayed with
+        // the new name — identical ids, watermarks, and structure;
+        // the ONLY difference is the definition's value. Built by
+        // construction (the document's fields are private to its
+        // module; the replay is the value-level twin).
+        let mut renamed = SceneDocument::empty();
+        renamed.create("Crate".to_owned(), [0.0; 3]).unwrap();
+        renamed
+            .create_definition("Renamed Kit".to_owned(), vec![reference])
+            .unwrap();
+        assert_eq!(renamed.next_id(), stored.next_id());
+        assert_eq!(renamed.next_definition_id(), stored.next_definition_id());
+        let saved = service.save_document(&renamed).unwrap();
+        assert!(
+            saved.changed,
+            "a definition-value-only edit is a real revision, never a no-op"
+        );
+        assert!(matches!(
+            saved.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        // The reopen carries it — nothing was swallowed.
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.definition_with(1).unwrap().name,
+            "Renamed Kit",
+            "the rename is durable"
+        );
+        assert_eq!(reopened.document().definitions().len(), 1);
+        drop(reopened);
+
+        // The watermark arm: a candidate identical except the
+        // definition watermark (one extra mint, since removed — the
+        // same held collection) must NOT no-op; it reaches the
+        // successor law's typed structure refusal, the honest loud
+        // outcome an incomplete comparison would silence.
+        let mut watermark = SceneDocument::empty();
+        watermark.create("Crate".to_owned(), [0.0; 3]).unwrap();
+        watermark
+            .create_definition("Renamed Kit".to_owned(), vec![reference])
+            .unwrap();
+        watermark
+            .create_definition("Extra".to_owned(), vec![reference])
+            .unwrap();
+        watermark.remove_definition(2).unwrap();
+        assert_eq!(watermark.next_definition_id(), 3);
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        let refused = reopened.save_document(&watermark).unwrap_err();
+        assert!(
+            matches!(refused, ServiceError::Refusal(ref message) if message.contains("structure")),
+            "the watermark-only difference refuses loudly at the successor law: {refused:?}"
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the history consumers, isolated per site — the
+    /// review's finding 3): every "did the value change" decision
+    /// that MINTS history has its own witness, so a regression at
+    /// any one site fails its own test. The raw-save door's
+    /// transition (`record_saved_transition`): a signed-zero flip
+    /// saved through the raw door lands AND mints the undo pair.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_signed_zero_raw_save_mints_the_undo_transition() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let mut flipped = service.object().clone();
+        flipped.translation = [-0.0, 0.0, 0.0];
+        let edited = service.document().with_object(flipped).unwrap();
+        let saved = service.save_document(&edited).unwrap();
+        assert!(saved.changed, "the flip is a real revision");
+        assert_eq!(
+            service.in_session_undo_depth(),
+            1,
+            "the raw save's transition mints the undo pair for the flip"
+        );
+        let undone = service.undo().unwrap();
+        assert!(undone.applied);
+        assert_eq!(
+            undone.translation,
+            Some([0.0, 0.0, 0.0]),
+            "the pair's before-value is the pre-flip bits"
+        );
+        assert_eq!(service.object().translation, [0.0, 0.0, 0.0]);
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the history consumers, site 2): the edit door's own
+    /// pair (`apply_edit_inner`'s history mint) — a signed-zero flip
+    /// through `apply_edit` lands AND records, and the undo serves
+    /// the pre-flip bits.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_signed_zero_edit_mints_the_undo_pair() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let edited = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [-0.0, 0.0, 0.0],
+            })
+            .unwrap();
+        assert!(edited.changed, "the flip through the edit door is real");
+        assert_eq!(
+            service.in_session_undo_depth(),
+            1,
+            "the edit's history pair mints for the flip"
+        );
+        let undone = service.undo().unwrap();
+        assert_eq!(
+            undone.translation,
+            Some([0.0, 0.0, 0.0]),
+            "the pair's before-value is the pre-flip bits"
+        );
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the history consumers, site 3 — fully isolated at
+    /// base): the hub-gesture seam's own gate
+    /// (`record_completed_edit`): a sign-only flip between the
+    /// gesture's before and after RECORDS (the pre-fix `!=` read it
+    /// as no change — RED at base with no other site involved: the
+    /// seam is called directly with the pair).
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_signed_zero_gesture_records_its_history_entry() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        assert_eq!(service.in_session_undo_depth(), 0);
+        service
+            .record_completed_edit(id, [0.0, 0.0, 0.0], [-0.0, 0.0, 0.0])
+            .unwrap();
+        assert_eq!(
+            service.in_session_undo_depth(),
+            1,
+            "a sign-only flip between the gesture's before and after records"
+        );
+        let undone = service.undo().unwrap();
+        assert_eq!(
+            undone.translation,
+            Some([0.0, 0.0, 0.0]),
+            "the recorded pair's before-value is the pre-flip bits"
+        );
         service.close().unwrap();
         remove_scratch_root(&root);
     }
