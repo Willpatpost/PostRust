@@ -4,8 +4,16 @@
 before any package work. This file is the concise index; details live in the linked
 files. One status page, no monolithic log.
 
-**CURRENT STATUS (2026-12-07, at main `79d5b04` = PR #205):** the depelim
-campaign stands **4 of 5 targets landed** (E-4 the rusqlite elimination at
+**CURRENT STATUS (2026-12-10, at main `053f36d` = PR #227):** the
+development plan's FIRST INTEGRATION CYCLE IS COMPLETE — 17 PRs landed
+2026-12-08..10 (the full wave-1 pair incl. the FA-11 joint acceptance
+test; wave-2b/2d; the DE-4 capture harness; the E-5 L2 bootstrap + its
+first THREE consumer modules; the engine-wasm interpreter as the 7th
+workspace member; FA-17; the trig residuals; the schema ladder step 1 +
+the bit-exact unification; the owner's P1 fixes). The E-5 arc's mid band
+(capture → pipelines) is in flight; R4-1b (skin admission) is in review.
+Historical: the depelim campaign stood 4 of 5 targets landed (E-4 the
+rusqlite elimination at
 PR #202, lead-verified first-hand 2026-12-07 with zero discrepancies; census
 pinned **7/7/0/45/55**; local-only ZERO since E-2), with **E-5 (the ash arc)
 in flight pod-side** and **E-6 (the hand-rolled WGSL shader compiler) queued
