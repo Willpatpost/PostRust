@@ -70,7 +70,14 @@
 //!   — the L2a/L3b/L3c class, the census's duty once more):
 //!   `cmd_draw_indirect` (`cmd_bind_pipeline`/`cmd_bind_descriptor_sets`/
 //!   `cmd_bind_vertex_buffers`/`cmd_draw`/`destroy_buffer`/`free_memory`/
-//!   `unmap_memory` were already on the surface).
+//!   `unmap_memory` were already on the surface) + the L3e sync surface
+//!   the capture migration grew (design §8's MID BAND OPENER — the
+//!   module's measured receiver-typed set: FOUR methods across four call
+//!   sites, THREE already on the surface from L3b
+//!   (`unmap_memory`/`destroy_buffer`/`free_memory`); the survey's set
+//!   missed its fourth member riding the multiline chain
+//!   `ctx.device`⏎`.wait_for_fences(…)` — the L2a/L3b/L3c/L3d class,
+//!   caught once more): `wait_for_fences`
 //!   (`destroy_device`'s manifest sibling `destroy_pipeline_cache` and
 //!   `device_wait_idle` ride the ash Device veneer at their sites — the
 //!   table fields load regardless.)
@@ -1188,6 +1195,49 @@ impl Device {
         // contract — the sky state's release owns it); allocator null;
         // nothing references the allocation (the caller's ordering).
         unsafe { (self.table.free_memory)(self.handle, memory, null()) };
+    }
+
+    /// `vkWaitForFences` — blocks until the fences signal (L3e — the
+    /// capture migration's take-path fence wait: the take waits the
+    /// recording slot's submission fence, proving the recorded copy
+    /// complete before the readback reads it). The arguments are the
+    /// registry's own parameter list (the signatures.rs probe pins the
+    /// shape): `fenceCount` rides `fences.len()` (the L2b standing law —
+    /// each count IS the same slice's `len()` its pointer rides);
+    /// `waitAll` is the registry's VK_TRUE/VK_FALSE (1/0 — bool's cast
+    /// is the registry's own encoding); `timeout` is nanoseconds. The
+    /// Vulkan result rides to the caller UNMAPPED (the caller's
+    /// `RendererError` choke point keeps the device-loss typing — no
+    /// drift; the `create_pipeline_cache` shape). Vulkan contract (the
+    /// caller's documented safety): every fence in the slice is a live,
+    /// signalable fence of this device (the caller's slot contract — the
+    /// recording frame's own fence).
+    pub fn wait_for_fences(
+        &self,
+        fences: &[types::Fence],
+        wait_all: bool,
+        timeout: u64,
+    ) -> Result<(), types::Result> {
+        let f = self.table.wait_for_fences;
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `fences` is a caller-lived slice of valid live
+        // fences (the caller's documented contract); the count/pointer
+        // pair rides the slice itself; `waitAll` carries the registry's
+        // VK_TRUE/VK_FALSE values; the device is this context's own and
+        // live.
+        let result = unsafe {
+            (f)(
+                self.handle,
+                fences.len() as u32,
+                fences.as_ptr(),
+                wait_all as types::Bool32,
+                timeout,
+            )
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
     }
 
     /// `vkDestroyDevice` — the ONE device destruction (NO Drop on this

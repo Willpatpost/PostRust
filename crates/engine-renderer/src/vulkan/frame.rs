@@ -3041,11 +3041,17 @@ fn record_command_buffer(
                         height: extent.height,
                         depth: 1,
                     });
+                // Interior seam (design §9): the capture destination
+                // buffer is an ffi-typed extraction's private currency
+                // (capture.rs is migrated since L3e); this un-migrated
+                // file's ash currency rides — the handle round-trips
+                // value-identically here. Collapses at frame.rs's own
+                // migration (the design §8 mid band).
                 ctx.device.cmd_copy_image_to_buffer(
                     command,
                     image,
                     vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    frames.capture.buffer,
+                    vk::Buffer::from_raw(frames.capture.buffer.as_raw()),
                     &[copy],
                 );
                 // The transfer write must be visible to the host reader.
@@ -3055,7 +3061,11 @@ fn record_command_buffer(
                 let buffer_barrier = vk::BufferMemoryBarrier::default()
                     .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
                     .dst_access_mask(vk::AccessFlags::HOST_READ)
-                    .buffer(frames.capture.buffer)
+                    // Interior seam (design §9): the same ffi capture
+                    // destination handle as the copy above — converted
+                    // at this file's ash currency edge; collapses at
+                    // frame.rs's own migration.
+                    .buffer(vk::Buffer::from_raw(frames.capture.buffer.as_raw()))
                     .offset(0)
                     .size(frames.capture.byte_len as vk::DeviceSize)
                     .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
@@ -3150,7 +3160,11 @@ fn publish_recorded_captures(frames: &mut FrameState, recorded: RecordedCaptures
         frames.shadow_readback.pending = published.pending;
         frames.shadow_readback.ready = published.ready;
         frames.shadow_readback.slot = published.slot;
-        frames.shadow_readback.buffer = buffer;
+        // Interior seam (design §9): the recorded buffer is shadow_draw's
+        // readback_buffer() (the ash face — the LAST band); the ffi
+        // handshake state's field round-trips value-identically at this
+        // assignment. Collapses at shadow_draw.rs's own migration.
+        frames.shadow_readback.buffer = ftypes::Buffer::from_raw(buffer.as_raw());
     }
     if recorded.color {
         let published = capture_publication(

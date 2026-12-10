@@ -12,6 +12,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ash::vk;
+// The ash Handle trait — the interior seams' ash→ffi conversions read the
+// ash handles' `as_raw` through it (the ffi side's `from_raw` is inherent
+// on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 
 use super::RendererError;
 use super::WAIT_TIMEOUT_NS;
@@ -128,6 +132,13 @@ pub(super) unsafe extern "system" fn validation_callback(
 /// under-allocated and overwritten. The ordinary renderer's
 /// surface-format fallback behavior is untouched — only capture
 /// refuses.
+///
+/// Interior seam (design §9): the signature keeps the ash face — the
+/// module's only producer-side read is swapchain.rs's `swapchain.format`
+/// (swapchain.rs is the un-migrated mid-band neighbor; its format field
+/// rides the ash currency until its own landing, design §8). Collapses
+/// then — this signature flips to the ffi transcription or the
+/// conversion rides a caller edge, swapchain.rs's migration's choice.
 pub(crate) fn capture_format_footprint(format: vk::Format) -> Option<usize> {
     match format {
         vk::Format::B8G8R8A8_UNORM
@@ -221,13 +232,13 @@ impl CapturedFrame {
 /// layout barrier pair and a CopyImageToBuffer into the frame's own
 /// command buffer, so the slot's submission fence proves completion.
 pub(crate) struct CaptureState {
-    pub(super) buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    pub(super) buffer: types::Buffer,
+    memory: types::DeviceMemory,
     mapped: *mut core::ffi::c_void,
     pub(super) byte_len: usize,
     width: u32,
     height: u32,
-    format: vk::Format,
+    format: types::Format,
     /// A capture was requested for the next recorded frame (survives
     /// deferred frames — retried until a frame actually records).
     pub(super) pending: bool,
@@ -244,13 +255,13 @@ pub(crate) struct CaptureState {
 impl CaptureState {
     pub(super) fn dead() -> Self {
         Self {
-            buffer: vk::Buffer::null(),
-            memory: vk::DeviceMemory::null(),
+            buffer: types::Buffer::null(),
+            memory: types::DeviceMemory::null(),
             mapped: core::ptr::null_mut(),
             byte_len: 0,
             width: 0,
             height: 0,
-            format: vk::Format::UNDEFINED,
+            format: types::Format::UNDEFINED,
             pending: false,
             ready: false,
             slot: 0,
@@ -259,30 +270,33 @@ impl CaptureState {
     }
 
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {
-        // SAFETY: the pair and mapping are this capture state's
-        // own; both destroy sites are fence-proven idle — the
-        // frame-state teardown runs after the owning Renderer's
-        // device idle (the manifest's ladder), and the ensure
-        // reallocation runs only under the single-flight policy
+        // Owned by this state — the readback destination's ONE
+        // destruction owner (the L2 artifact §2's exactly-once
+        // discipline): both destroy sites run only while the device is
+        // idle — the frame-state teardown runs after the owning
+        // Renderer's device idle (the manifest's ladder), and the
+        // ensure reallocation runs only under the single-flight policy
         // (a pending request implies no published capture, and the
-        // last take waited its recording slot's fence), so no
-        // pending copy reads the mapping; the null resets below
-        // make the destroy exactly-once.
-        unsafe {
-            if self.buffer != vk::Buffer::null() {
-                if !self.mapped.is_null() {
-                    ctx.device.unmap_memory(self.memory);
-                }
-                ctx.device.destroy_buffer(self.buffer, None);
-                self.buffer = vk::Buffer::null();
+        // last take waited its recording slot's fence), so no pending
+        // copy reads the mapping. The ORDER is the ash-era order exactly
+        // (guarded unmap — then the pointer NULLED — buffer destroy,
+        // memory free, handles null; null resets make the destroy
+        // exactly-once); the ffi Device wrapper carries the unsafe
+        // inside, the contract above is its precondition (the
+        // corner.rs/proxy_draw release's exact form).
+        if self.buffer != types::Buffer::null() {
+            if !self.mapped.is_null() {
+                ctx.ffi_device().unmap_memory(self.memory);
             }
-            if self.memory != vk::DeviceMemory::null() {
-                ctx.device.free_memory(self.memory, None);
-                self.memory = vk::DeviceMemory::null();
-            }
-            self.mapped = core::ptr::null_mut();
-            self.ready = false;
+            ctx.ffi_device().destroy_buffer(self.buffer);
+            self.buffer = types::Buffer::null();
         }
+        if self.memory != types::DeviceMemory::null() {
+            ctx.ffi_device().free_memory(self.memory);
+            self.memory = types::DeviceMemory::null();
+        }
+        self.mapped = core::ptr::null_mut();
+        self.ready = false;
     }
 
     /// (Re)allocates for the current swapchain extent, OUTSIDE command
@@ -322,26 +336,39 @@ impl CaptureState {
                     .into(),
             ));
         }
-        if self.buffer != vk::Buffer::null()
+        // Interior seam (design §9): the format term compares the
+        // cached ffi format against swapchain.rs's ash currency value
+        // (the un-migrated mid-band neighbor) — the ash format converts
+        // to the same registry value here; collapses at swapchain.rs's
+        // landing.
+        if self.buffer != types::Buffer::null()
             && self.width == width
             && self.height == height
-            && self.format == swapchain.format
+            && self.format == types::Format::from_raw(swapchain.format.as_raw())
         {
             return Ok(());
         }
         self.destroy(ctx);
+        // Interior seam (design §9): create_mapped_buffer (resources.rs)
+        // is un-migrated — the ash usage flag rides its signature; the
+        // returned handles round-trip value-identically to ffi at the
+        // construction (the sky_draw seam #2's exact form). Collapses
+        // at resources.rs's own landing (the L3d-1 row's exact shape).
         let (buffer, memory, mapped) = create_mapped_buffer(
             ctx,
+            // The destination only ever holds the HOST copy the take
+            // reads back — TRANSFER_DST is what the copy-into command
+            // demands of it (the validation layer's bind contract).
             vk::BufferUsageFlags::TRANSFER_DST,
             needed as vk::DeviceSize,
         )?;
-        self.buffer = buffer;
-        self.memory = memory;
+        self.buffer = types::Buffer::from_raw(buffer.as_raw());
+        self.memory = types::DeviceMemory::from_raw(memory.as_raw());
         self.mapped = mapped;
         self.byte_len = needed;
         self.width = width;
         self.height = height;
-        self.format = swapchain.format;
+        self.format = types::Format::from_raw(swapchain.format.as_raw());
         Ok(())
     }
 
@@ -360,11 +387,17 @@ impl CaptureState {
         format: vk::Format,
         transfer_src: bool,
     ) -> bool {
-        self.buffer != vk::Buffer::null()
+        // Interior seam (design §9): the parameter keeps the ash face —
+        // the caller's source is swapchain.rs's `swapchain.format` (the
+        // un-migrated mid-band neighbor); the ash format converts to the
+        // same registry value here for the cached-ffi comparison.
+        // Collapses at frame.rs's own migration (its edge converts the
+        // then-ffi swapchain format back down until then).
+        self.buffer != types::Buffer::null()
             && transfer_src
             && self.width == width
             && self.height == height
-            && self.format == format
+            && self.format == types::Format::from_raw(format.as_raw())
     }
 }
 
@@ -421,7 +454,14 @@ pub(crate) fn take_shadow_readback(
     // the new one's fresh allocation would return undefined data.
     let shadows = match pipes.shadows.as_ref() {
         Some(shadows) => {
-            if shadows.readback_buffer() != frames.shadow_readback.buffer {
+            // Interior seam (design §9): shadow_draw's readback_buffer()
+            // is the ash face (shadow_draw.rs is un-migrated — the LAST
+            // band); the ffi state's recorded-buffer identity round-trips
+            // to the ash currency edge here. Collapses at
+            // shadow_draw.rs's own migration (the L3c-7 class).
+            if shadows.readback_buffer()
+                != vk::Buffer::from_raw(frames.shadow_readback.buffer.as_raw())
+            {
                 frames.shadow_readback.ready = false;
                 return Err(RendererError::CaptureDropped(
                     "the shadow state was replaced after the readback recorded — the recording buffer was destroyed with it".into(),
@@ -478,15 +518,29 @@ pub(crate) fn take_capture(
             capture.format,
         )
     };
-    // SAFETY: ash FFI — the fence is the recording slot's own (the
-    // take discipline's wait, the same fence the next frame on
-    // that slot waits); the wait is bounded by WAIT_TIMEOUT_NS and
-    // proves the recorded copy complete before the read below.
-    unsafe {
-        ctx.device
-            .wait_for_fences(&[frames.in_flight[slot]], true, WAIT_TIMEOUT_NS)
-            .map_err(|error| RendererError::vk(error, "wait_for_fences (capture)"))?;
-    }
+    // The fence is the recording slot's own (the take discipline's
+    // wait, the same fence the next frame on that slot waits); the wait
+    // is bounded by WAIT_TIMEOUT_NS and proves the recorded copy
+    // complete before the read below. Interior seam (design §9):
+    // frame.rs's `in_flight` is the ash face (frame.rs is the
+    // un-migrated mid-band neighbor), so the slot's fence rides its
+    // raw value into the ffi wrapper — same-typed handoff collapses at
+    // frame.rs's own migration.
+    let fences = [types::Fence::from_raw(frames.in_flight[slot].as_raw())];
+    ctx.ffi_device()
+        .wait_for_fences(&fences, true, WAIT_TIMEOUT_NS)
+        .map_err(|error| {
+            // Interior seam (L2b artifact's seam #9 shape): the wrapper
+            // returns the ffi Result; `RendererError::vk` still types
+            // the ash Result (the error surface's own migration is the
+            // final landing's). The conversion is the registry's own
+            // i32 code — value-identical both chains (the L2a parity
+            // battery pins the variant values).
+            RendererError::vk(
+                vk::Result::from_raw(error.as_raw()),
+                "wait_for_fences (capture)",
+            )
+        })?;
     let mut bytes = vec![0u8; byte_len];
     // SAFETY: the fence wait above proved this capture's copy
     // complete, so the mapping holds the frame's bytes; the source
@@ -502,8 +556,8 @@ pub(crate) fn take_capture(
     }
     frames.capture.ready = false;
     let format = match captured_format {
-        vk::Format::B8G8R8A8_UNORM | vk::Format::B8G8R8A8_SRGB => CaptureFormat::Bgra8,
-        vk::Format::R8G8B8A8_UNORM | vk::Format::R8G8B8A8_SRGB => CaptureFormat::Rgba8,
+        types::Format::B8G8R8A8_UNORM | types::Format::B8G8R8A8_SRGB => CaptureFormat::Bgra8,
+        types::Format::R8G8B8A8_UNORM | types::Format::R8G8B8A8_SRGB => CaptureFormat::Rgba8,
         _ => CaptureFormat::Other,
     };
     Ok(Some(CapturedFrame {
@@ -521,12 +575,16 @@ pub(crate) fn take_capture(
 /// readback records with that buffer's handle; `take` returns
 /// `CaptureDropped` if the buffer was destroyed (a replacement
 /// installed after the recording but before the take).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// The Debug derive is NOT carried: the handle transcription implements
+/// deliberately no Debug (types.rs), and ZERO consumers format this
+/// state (verified — the frame-state's fields are read by value, no
+/// formatter reaches through) — the L3d proxy bind structs' exact class.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ShadowReadbackState {
     pub(super) pending: bool,
     pub(super) ready: bool,
     pub(super) slot: usize,
-    pub(super) buffer: vk::Buffer,
+    pub(super) buffer: types::Buffer,
 }
 
 /// R1 (review-audit, lane `ee/review-g1`): one capture family's
@@ -792,16 +850,20 @@ mod policy_tests {
     /// FAILED before the fix (log cc-failfirst-defect1.log).
     #[test]
     fn capture_cache_reuse_validates_the_full_extent() {
+        use super::types as ftypes;
         use super::{CaptureState, capture_byte_len};
         use ash::vk;
-        use ash::vk::Handle;
 
         let cached = CaptureState {
-            buffer: vk::Buffer::from_raw(1),
+            // The state's handle/format fields are the ffi transcriptions
+            // since the L3e migration — the same handle value (1) and the
+            // same format code as the ash era wrote; the matches()
+            // argument keeps the kept ash face (the interior seam).
+            buffer: ftypes::Buffer::from_raw(1),
             byte_len: capture_byte_len(1280, 720, 4).expect("the cached size"),
             width: 1280,
             height: 720,
-            format: vk::Format::B8G8R8A8_UNORM,
+            format: ftypes::Format::B8G8R8A8_UNORM,
             ..CaptureState::dead()
         };
         // The defect's exact shape: same pixel count, different
@@ -832,15 +894,18 @@ mod policy_tests {
     #[test]
     fn capture_record_guard_requires_transfer_source() {
         use super::CaptureState;
+        use super::types as ftypes;
         use ash::vk;
-        use ash::vk::Handle;
 
         let cached = CaptureState {
-            buffer: vk::Buffer::from_raw(1),
+            // Same wiring adaptation as the defect-1 witness above: the
+            // ffi state fields carry the same handle value and format
+            // code; the matches() argument keeps the kept ash face.
+            buffer: ftypes::Buffer::from_raw(1),
             byte_len: super::capture_byte_len(1280, 720, 4).expect("the cached size"),
             width: 1280,
             height: 720,
-            format: vk::Format::B8G8R8A8_UNORM,
+            format: ftypes::Format::B8G8R8A8_UNORM,
             ..CaptureState::dead()
         };
         // The capability loss with an otherwise perfect match: the
