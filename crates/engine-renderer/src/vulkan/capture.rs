@@ -135,10 +135,11 @@ pub(super) unsafe extern "system" fn validation_callback(
 ///
 /// Interior seam (design §9): the signature keeps the ash face — the
 /// module's only producer-side read is swapchain.rs's `swapchain.format`
-/// (swapchain.rs is the un-migrated mid-band neighbor; its format field
-/// rides the ash currency until its own landing, design §8). Collapses
-/// then — this signature flips to the ffi transcription or the
-/// conversion rides a caller edge, swapchain.rs's migration's choice.
+/// (swapchain.rs MIGRATED at L3f; its format field is now the ffi
+/// currency — the caller edge converts at this signature's use sites,
+/// the L3e-recorded named seam). Collapses at the frame.rs band when
+/// the last ash-format caller migrates (this signature then flips to
+/// the ffi transcription — pub(crate), zero external consumers).
 pub(crate) fn capture_format_footprint(format: vk::Format) -> Option<usize> {
     match format {
         vk::Format::B8G8R8A8_UNORM
@@ -337,10 +338,10 @@ impl CaptureState {
             ));
         }
         // Interior seam (design §9): the format term compares the
-        // cached ffi format against swapchain.rs's ash currency value
-        // (the un-migrated mid-band neighbor) — the ash format converts
-        // to the same registry value here; collapses at swapchain.rs's
-        // landing.
+        // cached ffi format against the caller's converted value —
+        // swapchain.rs MIGRATED at L3f (its format field is now the ffi
+        // currency; the edge conversion is the L3e-recorded named seam);
+        // collapses at the frame.rs band.
         if self.buffer != types::Buffer::null()
             && self.width == width
             && self.height == height
@@ -388,11 +389,10 @@ impl CaptureState {
         transfer_src: bool,
     ) -> bool {
         // Interior seam (design §9): the parameter keeps the ash face —
-        // the caller's source is swapchain.rs's `swapchain.format` (the
-        // un-migrated mid-band neighbor); the ash format converts to the
-        // same registry value here for the cached-ffi comparison.
-        // Collapses at frame.rs's own migration (its edge converts the
-        // then-ffi swapchain format back down until then).
+        // the caller's source is the format value whose edge conversion
+        // the L3e record named (swapchain.rs MIGRATED at L3f; the frame
+        // band's callers convert at their edges until their own
+        // migration).
         self.buffer != types::Buffer::null()
             && transfer_src
             && self.width == width

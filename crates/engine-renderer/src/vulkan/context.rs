@@ -24,7 +24,7 @@ use super::corner;
 use super::descriptors::DescriptorFoundation;
 use super::ffi::types;
 use super::ffi::wrappers::{
-    DebugUtilsLoader, Device as FfiDevice, Instance as FfiInstance, SurfaceLoader,
+    DebugUtilsLoader, Device as FfiDevice, Instance as FfiInstance, SurfaceLoader, SwapchainLoader,
 };
 use super::resources::advance_target_fault_plan;
 use super::skinned_draw;
@@ -83,19 +83,21 @@ pub(crate) struct VulkanContext {
     /// context-internal (the validation attempt + the ladders + the
     /// teardown manifest).
     pub debug_utils: DebugUtilsLoader,
-    /// The ash VK_KHR_surface loader — KEPT for the CROSS-FILE consumers
-    /// (swapchain.rs's capabilities queries + `pick_surface_format`)
-    /// until swapchain.rs's own landing (design §9's seam, named + dated
-    /// in `docs/depelim-e5-l2-bootstrap.md`); it is rebuilt from an ash
-    /// Entry constructed on OUR GIPA pointer (no second dlopen).
-    pub surface_ext: khr::surface::Instance,
     /// OUR VK_KHR_surface loader (design §5-§6) — the creation
-    /// cluster's three surface queries (support/formats/present modes)
+    /// cluster's three surface queries (support/formats/present modes),
+    /// the capabilities L3f added (the swapchain migration's two probes),
     /// and EVERY `destroy_surface` site (the partial-init ladders + the
-    /// teardown manifest). The capabilities method does not land this
-    /// phase (swapchain.rs's landing adds it; the table field loads).
+    /// teardown manifest). The ash `surface_ext` loader that served the
+    /// cross-file capabilities sites died at L3f (the seam collapse —
+    /// `docs/depelim-e5-l2-bootstrap.md` §3's seam 3).
     pub surface_loader: SurfaceLoader,
-    pub swapchain_ext: khr::swapchain::Device,
+    /// OUR VK_KHR_swapchain loader (design §5 — LANDED at L3f, the
+    /// swapchain migration; the table resolves through this instance's
+    /// `vkGetDeviceProcAddr`, ash's exact device-level fetch path). It
+    /// serves swapchain.rs's lifecycle trio (create/images/destroy) and
+    /// frame.rs's acquire/present quintet; the ash `swapchain_ext` seam
+    /// field died with it (seam 4's collapse).
+    pub swapchain_loader: SwapchainLoader,
     pub physical_device: vk::PhysicalDevice,
     /// The ash Device veneer REBUILT FROM OUR PROC CHAIN (design §9's
     /// raw-handle seam — the device-level twin of `instance`: the
@@ -667,45 +669,6 @@ impl VulkanContext {
         // through it; the context field keeps the ash-typed handle).
         let surface_ffi = types::SurfaceKHR::from_raw(surface.as_raw());
 
-        // THE ASH SURFACE LOADER SEAM (design §9, named + dated in
-        // `docs/depelim-e5-l2-bootstrap.md`): the context's
-        // `surface_ext` field stays the ash VK_KHR_surface loader for
-        // the CROSS-FILE consumers (swapchain.rs's capabilities
-        // queries + `pick_surface_format`) until swapchain.rs's own
-        // landing. It is rebuilt from an ash Entry constructed on OUR
-        // GIPA pointer (ash's public `Entry::from_static_fn` + the
-        // public `StaticFn` field — both verified at source): no
-        // second dlopen, the pointers identical to what ash would
-        // load. Constructed FIRST of the loaders because it cannot
-        // fail (ash's posture: missing extension entries install
-        // guarded panic trampolines) — the fail-closed SurfaceLoader
-        // below needs an available `vkDestroySurfaceKHR` for its
-        // ladder's pathological arm (a spec-violating loader returning
-        // NULL for enabled extension functions; the named seam).
-        let surface_ext = {
-            let static_fn = ash::StaticFn {
-                // SAFETY: the transmute reinterprets our live GIPA
-                // pointer as ash's PFN shape — the ABI-identical
-                // registry signature (the L2a parity battery pins both
-                // shapes); the value is the SAME loader table entry
-                // ash would dlsym.
-                get_instance_proc_addr: unsafe {
-                    core::mem::transmute::<*mut core::ffi::c_void, ash::vk::PFN_vkGetInstanceProcAddr>(
-                        entry.bootstrap_gipa(),
-                    )
-                },
-            };
-            // SAFETY: `from_static_fn`'s contract — the `StaticFn`
-            // carries valid Vulkan 1.0 function pointers (our live
-            // loader's `vkGetInstanceProcAddr`, dlsym'd by our
-            // bootstrap) that remain valid for at least the lifetime
-            // of the returned Entry (the library handle — the
-            // context's `entry` field — outlives it). The Entry is
-            // TRANSIENT: the surface_ext loader holds only raw
-            // pointers + the handle, never this Entry.
-            let ash_entry = unsafe { ash::Entry::from_static_fn(static_fn) };
-            khr::surface::Instance::new(&ash_entry, &instance_veneer)
-        };
         // Our surface loader — constructed AFTER the window surface
         // exists: every surface extension depends on VK_KHR_surface,
         // so a live surface implies the extension implies all five
@@ -716,16 +679,40 @@ impl VulkanContext {
         let surface_loader = match SurfaceLoader::new(&instance) {
             Ok(loader) => loader,
             Err(error) => {
-                // The partial-init ladder (finding G) — the
-                // pathological arm: no path leaks. The surface
-                // releases through the ash loader (the only
-                // `vkDestroySurfaceKHR` available on this arm — the
-                // named seam above) and the instance through our
-                // chain, each exactly once.
-                // SAFETY: the surface is this scope's own (created
-                // above, alive); the instance is this scope's own;
-                // the error returns immediately.
-                unsafe { surface_ext.destroy_surface(surface, None) };
+                // The partial-init ladder (finding G) — the pathological
+                // arm (a spec-violating loader returning NULL for enabled
+                // extension functions; unreachable with a conforming
+                // loader), restated at L3f: the ash `surface_ext` loader
+                // that formerly owned `vkDestroySurfaceKHR` on this arm
+                // DIED (seam 3's collapse) — the one-shot destroy fn now
+                // resolves through OUR instance GIPA chain (the same
+                // path `SurfaceLoader::new` walks; the create-succeeded
+                // table-failed rungs' destroy-resolution precedent). If
+                // our own chain cannot even resolve the destroy entry
+                // (the loader also lies about this very command — a
+                // deeper violation), the surface cannot be released: the
+                // refusal is fully typed, and the gate artifact's rung-1b
+                // restatement records the bounded leak (the spec's object
+                // model wants children released before the parent — the
+                // arm remains unreachable with any conforming loader).
+                // The instance still dies EXACTLY ONCE (the exactly-once
+                // law holds: one destroy attempt, then the instance).
+                let destroy = instance.get_proc_addr(c"vkDestroySurfaceKHR");
+                if !destroy.is_null() {
+                    // SAFETY: the transmute reinterprets the loader's
+                    // void-function pointer as the transcribed PFN shape —
+                    // the ABI-identical registry signature (the L2a parity
+                    // battery pins both shapes; the same reinterpretation
+                    // as `create_instance`/`create_device`'s own destroy
+                    // resolutions).
+                    let destroy: types::PFN_vkDestroySurfaceKHR =
+                        unsafe { core::mem::transmute(destroy) };
+                    // SAFETY: the surface is this scope's own (created
+                    // above, alive); the instance is this scope's own;
+                    // the call runs exactly once on this rung (the error
+                    // returns immediately).
+                    unsafe { destroy(instance.handle(), surface_ffi, core::ptr::null()) };
+                }
                 instance.destroy_instance();
                 return Err(error);
             }
@@ -912,11 +899,11 @@ impl VulkanContext {
         // field is an ash veneer REBUILT FROM OUR PROC CHAIN — the
         // PUBLIC ash 0.38 constructor (`Device::load_with`, verified at
         // source); the closure rides our GDPA (ash's exact device-level
-        // fetch path); the pointers are identical to what ash would
-        // load. `swapchain_ext` stays ash's
-        // `khr::swapchain::Device::new` on the two veneers (its 8
-        // consumer sites are cross-file — swapchain.rs/frame.rs — and
-        // migrate at swapchain.rs's own landing).
+        // fetch path); the pointers are identical to what ash would load.
+        // It serves the un-migrated device-currency callers (staging,
+        // textures, the passes' remaining seams); the swapchain path does
+        // NOT ride it — L3f collapsed `swapchain_ext` into
+        // [`SwapchainLoader`] below.
         let device_handle = device.handle();
         // SAFETY: `load_with`'s contract — the loader closure resolves
         // every device-level name through our live GDPA (loaded through
@@ -930,7 +917,30 @@ impl VulkanContext {
                 vk::Device::from_raw(device_handle.as_raw()),
             )
         };
-        let swapchain_ext = khr::swapchain::Device::new(&instance_veneer, &device_veneer);
+        // The swapchain presentation rides OUR SwapchainLoader (L3f — the
+        // ash `swapchain_ext` seam field is dead; the loader's table
+        // resolves through this instance's `vkGetDeviceProcAddr` — ash's
+        // exact device-level fetch path for its extension loaders).
+        // Fail-closed: a missing KHR_swapchain entry refuses, and the
+        // refusal needs its own partial-init rung (a spec-violating
+        // loader — unreachable with a conforming one; VK_KHR_swapchain is
+        // enabled unconditionally by the device extension plan).
+        let swapchain_loader = match SwapchainLoader::new(&instance, &device) {
+            Ok(loader) => loader,
+            Err(error) => {
+                // The partial-init ladder (finding G) — reverse creation
+                // order (messenger, device, surface, instance), each
+                // exactly once; no swapchain exists yet (the rung is
+                // pre-construction).
+                if !messenger.is_null() {
+                    debug_utils.destroy_debug_utils_messenger(messenger);
+                }
+                device.destroy_device();
+                surface_loader.destroy_surface(surface_ffi);
+                instance.destroy_instance();
+                return Err(error);
+            }
+        };
         // The device-lifetime pipeline cache (the batch-3 review's
         // lifecycle finding 2): created once with the context, so
         // every pipeline build — initial, swapchain-recreation, and
@@ -974,9 +984,8 @@ impl VulkanContext {
             instance: instance_veneer,
             messenger: vk::DebugUtilsMessengerEXT::from_raw(messenger.as_raw()),
             debug_utils,
-            surface_ext,
             surface_loader,
-            swapchain_ext,
+            swapchain_loader,
             physical_device: vk::PhysicalDevice::from_raw(physical_device.as_raw()),
             device: device_veneer,
             // The SAME creation's our-wrapper (the handle + the table
@@ -2289,17 +2298,30 @@ fn device_query_failed(step: &'static str, error: types::Result) -> RendererErro
 pub(crate) fn pick_surface_format(
     ctx: &VulkanContext,
 ) -> Result<(vk::Format, vk::ColorSpaceKHR), RendererError> {
-    // SAFETY: ash FFI — an instance-level surface query on the
-    // context's own live handles (the manifest's Lifetime
-    // invariant); the failure is typed at the map below.
-    let formats = unsafe {
-        ctx.surface_ext
-            .get_physical_device_surface_formats(ctx.physical_device, ctx.surface)
-    }
-    .map_err(|error| RendererError::vk(error, "surface formats"))?;
+    // The formats query rides OUR SurfaceLoader (L3f — the ash
+    // `surface_ext` loader that served this site died with seam 3's
+    // collapse; the wrapper carries the FFI contract). The offered pairs
+    // convert to the decision function's ash-typed currency at the
+    // boundary (value-identical raw round-trips — design §9's face-hold;
+    // `textures::surface_format_decision` and the return stay ash until
+    // their own landings).
+    let formats = ctx
+        .surface_loader
+        .get_physical_device_surface_formats(
+            types::PhysicalDevice::from_raw(ctx.physical_device.as_raw()),
+            types::SurfaceKHR::from_raw(ctx.surface.as_raw()),
+        )
+        .map_err(|error| {
+            RendererError::vk(vk::Result::from_raw(error.as_raw()), "surface formats")
+        })?;
     let offered: Vec<(vk::Format, vk::ColorSpaceKHR)> = formats
         .iter()
-        .map(|format| (format.format, format.color_space))
+        .map(|format| {
+            (
+                vk::Format::from_raw(format.format.as_raw()),
+                vk::ColorSpaceKHR::from_raw(format.color_space.as_raw()),
+            )
+        })
         .collect();
     let (format, color_space, _transfer) = super::textures::surface_format_decision(&offered)?;
     Ok((format, color_space))

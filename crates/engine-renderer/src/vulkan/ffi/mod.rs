@@ -8,9 +8,11 @@
 //!   registry tag v1.3.281, cross-checked against ash 0.38.0+1.3.281
 //!   (never transcribed from it).
 //! - [`tables`] — the function-pointer tables (§3): Entry/Instance/Device/
-//!   Surface/DebugUtils, fail-closed loaders over the resolver seam.
-//! - [`wrappers`] — the Entry/Instance/Device wrappers + the two extension
-//!   loaders (§5-§6): the thin owned surfaces the creation path rides.
+//!   Surface/Swapchain/DebugUtils, fail-closed loaders over the resolver
+//!   seam (the SwapchainTable landed at L3f — design §5's deferred loader).
+//! - [`wrappers`] — the Entry/Instance/Device wrappers + the three extension
+//!   loaders (§5-§6: Surface, Swapchain, DebugUtils): the thin owned
+//!   surfaces the creation path and the migrated consumers ride.
 //!
 //! The ABI parity battery lives in the `abi` test module. This tree sits
 //! under `vulkan.rs`'s scoped `#![allow(unsafe_code)]` — the crate's only
@@ -27,6 +29,16 @@
 // empty, and it MUST NOT survive the final ash-removal landing (any item
 // still unconsumed there is dead by the census discipline and gets
 // deleted, not allowed). Never extended to per-item hollow allows.
+
+// INERT-PHASE ALLOW, dated 2026-12-09 (E-5 L2a; AUDITED at the L3f
+// review — the seam audit's seventh finding): the allow MASKED one
+// genuinely dead method (Entry::instance_proc_addr — deleted, zero
+// callers; the review's lesson: the allow must be AUDITED at every
+// landing, not just collapsed at the end). The remaining masked set is
+// the legitimate not-yet-consumed surface (verified by the masking
+// test: the instance-table fields awaiting the resources/textures
+// landings + the battery-only constants) — the collapse law below
+// stands. This module lands
 #![allow(dead_code)]
 
 pub(crate) mod platform;

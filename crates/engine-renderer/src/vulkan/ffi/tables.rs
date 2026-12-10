@@ -7,10 +7,10 @@
 //! split: [`EntryTable`] (the bootstrap proc address + the 2 entry
 //! commands), [`InstanceTable`] (the 9 instance commands + the device-level
 //! fetch path), [`DeviceTable`] (the 74 device commands), [`SurfaceTable`]
-//! (VK_KHR_surface, 5), [`DebugUtilsTable`] (VK_EXT_debug_utils, 2). The
-//! swapchain table (5 commands) does NOT land in this phase — its consumers
-//! are cross-file (swapchain.rs/frame.rs) and migrate at swapchain.rs's own
-//! landing.
+//! (VK_KHR_surface, 5), [`DebugUtilsTable`] (VK_EXT_debug_utils, 2),
+//! [`SwapchainTable`] (VK_KHR_swapchain, 5 — LANDED at L3f, the swapchain
+//! migration: fetched via `vkGetDeviceProcAddr(device, name)`, ash's exact
+//! device-level fetch path for its generated extension loaders).
 //!
 //! **The bootstrap chain** (design §2, spec-verified against the registry's
 //! `vkGetInstanceProcAddr` behavior table):
@@ -430,6 +430,33 @@ pub(crate) struct DebugUtilsTable {
     /// `vkDestroyDebugUtilsMessengerEXT` — the registry PFN (loaded-then-null-checked data;
     /// the fail-closed law refuses construction on a missing entry).
     pub destroy_debug_utils_messenger_ext: types::PFN_vkDestroyDebugUtilsMessengerEXT,
+}
+
+/// The VK_KHR_swapchain table (design §5, landed at L3f — the
+/// swapchain migration): the five measured swapchain commands, ALL
+/// fetched via `vkGetDeviceProcAddr(device, name)` — ash's exact
+/// device-level fetch path (its generated extension loaders' `Device::new`
+/// rides the instance's get_device_proc_addr; verified at source).
+/// REQUIRED at load (fail-closed): swapchain creation/presentation is
+/// unconditional once the device serves a surface (VK_KHR_swapchain is
+/// enabled with the device — the extension plan's own requirement).
+#[derive(Debug)]
+pub(crate) struct SwapchainTable {
+    /// `vkCreateSwapchainKHR` — the registry PFN (loaded-then-null-checked data;
+    /// the fail-closed law refuses construction on a missing entry).
+    pub create_swapchain_khr: types::PFN_vkCreateSwapchainKHR,
+    /// `vkGetSwapchainImagesKHR` — the registry PFN (loaded-then-null-checked data;
+    /// the fail-closed law refuses construction on a missing entry).
+    pub get_swapchain_images_khr: types::PFN_vkGetSwapchainImagesKHR,
+    /// `vkAcquireNextImageKHR` — the registry PFN (loaded-then-null-checked data;
+    /// the fail-closed law refuses construction on a missing entry).
+    pub acquire_next_image_khr: types::PFN_vkAcquireNextImageKHR,
+    /// `vkQueuePresentKHR` — the registry PFN (loaded-then-null-checked data;
+    /// the fail-closed law refuses construction on a missing entry).
+    pub queue_present_khr: types::PFN_vkQueuePresentKHR,
+    /// `vkDestroySwapchainKHR` — the registry PFN (loaded-then-null-checked data;
+    /// the fail-closed law refuses construction on a missing entry).
+    pub destroy_swapchain_khr: types::PFN_vkDestroySwapchainKHR,
 }
 
 impl EntryTable {
@@ -856,6 +883,44 @@ impl SurfaceTable {
     }
 }
 
+impl SwapchainTable {
+    /// Loads the table through `resolve` (the production chain binds
+    /// GIPA/GDPA to the live handles; the battery injects a synthetic
+    /// resolver). Fail-closed: a missing entry refuses construction with
+    /// the typed refusal naming the command (design §3).
+    pub(crate) fn load(
+        resolve: &mut impl FnMut(&CStr) -> Option<NonNull<c_void>>,
+    ) -> Result<Self, RendererError> {
+        Ok(Self {
+            create_swapchain_khr: load_field!(
+                resolve,
+                c"vkCreateSwapchainKHR",
+                types::PFN_vkCreateSwapchainKHR
+            ),
+            get_swapchain_images_khr: load_field!(
+                resolve,
+                c"vkGetSwapchainImagesKHR",
+                types::PFN_vkGetSwapchainImagesKHR
+            ),
+            acquire_next_image_khr: load_field!(
+                resolve,
+                c"vkAcquireNextImageKHR",
+                types::PFN_vkAcquireNextImageKHR
+            ),
+            queue_present_khr: load_field!(
+                resolve,
+                c"vkQueuePresentKHR",
+                types::PFN_vkQueuePresentKHR
+            ),
+            destroy_swapchain_khr: load_field!(
+                resolve,
+                c"vkDestroySwapchainKHR",
+                types::PFN_vkDestroySwapchainKHR
+            ),
+        })
+    }
+}
+
 impl DebugUtilsTable {
     /// Loads the table through `resolve`. OPTIONAL law: a missing entry
     /// loads a guarded panic trampoline instead of refusing (the extension
@@ -934,7 +999,8 @@ unsafe extern "system" fn missing_destroy_debug_utils_messenger_ext(
 mod tests {
     use super::{
         DebugUtilsTable, DeviceTable, EntryTable, InstanceTable, RendererError, SurfaceTable,
-        missing_create_debug_utils_messenger_ext, missing_destroy_debug_utils_messenger_ext, types,
+        SwapchainTable, missing_create_debug_utils_messenger_ext,
+        missing_destroy_debug_utils_messenger_ext, types,
     };
     use core::ffi::{CStr, c_void};
     use core::ptr::NonNull;
@@ -1652,6 +1718,57 @@ mod tests {
         );
     }
 
+    /// WITNESS (the table roundtrip): every swapchain_table field loads under its
+    /// OWN registry name — the sentinel match ties each field to the exact
+    /// command the loader asked for, and the asked-set check pins that NO
+    /// command is asked twice and none is skipped (the 'corrupted loader
+    /// name' class the RED doctors attack).
+    #[test]
+    fn the_swapchain_table_roundtrip_places_every_command_under_its_registry_name() {
+        let mut resolver = RecordingResolver::new();
+        let table = SwapchainTable::load(&mut |name| resolver.resolve(name))
+            .expect("the synthetic resolver supplies every entry");
+        let mut expected: Vec<String> = vec![
+            "vkCreateSwapchainKHR".into(),
+            "vkGetSwapchainImagesKHR".into(),
+            "vkAcquireNextImageKHR".into(),
+            "vkQueuePresentKHR".into(),
+            "vkDestroySwapchainKHR".into(),
+        ];
+        expected.sort();
+        let mut asked_set = resolver.asked.clone();
+        asked_set.sort();
+        assert_eq!(
+            asked_set, expected,
+            "the asked-command set drifts from the table assignment"
+        );
+        assert_eq!(
+            field_ptr!(table.create_swapchain_khr),
+            sentinel(c"vkCreateSwapchainKHR"),
+            "`vkCreateSwapchainKHR` did not land in `create_swapchain_khr`"
+        );
+        assert_eq!(
+            field_ptr!(table.get_swapchain_images_khr),
+            sentinel(c"vkGetSwapchainImagesKHR"),
+            "`vkGetSwapchainImagesKHR` did not land in `get_swapchain_images_khr`"
+        );
+        assert_eq!(
+            field_ptr!(table.acquire_next_image_khr),
+            sentinel(c"vkAcquireNextImageKHR"),
+            "`vkAcquireNextImageKHR` did not land in `acquire_next_image_khr`"
+        );
+        assert_eq!(
+            field_ptr!(table.queue_present_khr),
+            sentinel(c"vkQueuePresentKHR"),
+            "`vkQueuePresentKHR` did not land in `queue_present_khr`"
+        );
+        assert_eq!(
+            field_ptr!(table.destroy_swapchain_khr),
+            sentinel(c"vkDestroySwapchainKHR"),
+            "`vkDestroySwapchainKHR` did not land in `destroy_swapchain_khr`"
+        );
+    }
+
     /// WITNESS (the optional-capability law): the debug-utils table loads
     /// UNCONDITIONALLY — even with both entries missing — as the guarded
     /// trampolines (the field comparison proves a missing entry lands as
@@ -1749,6 +1866,23 @@ mod tests {
         };
         assert!(
             message.contains("vkDestroySurfaceKHR"),
+            "the refusal names the missing command: {message}"
+        );
+    }
+
+    /// WITNESS (the fail-closed law, design §3): a missing entry refuses
+    /// swapchain_table construction with the typed refusal NAMING the command —
+    /// never a null-deref path, never a silent skip.
+    #[test]
+    fn a_missing_swapchain_table_entry_refuses_construction_naming_the_command() {
+        let mut resolver = RecordingResolver::denying(&["vkCreateSwapchainKHR"]);
+        let error = SwapchainTable::load(&mut |name| resolver.resolve(name))
+            .expect_err("a missing entry must refuse");
+        let RendererError::Vulkan(message) = error else {
+            panic!("the refusal is the typed Vulkan arm: {error:?}")
+        };
+        assert!(
+            message.contains("vkCreateSwapchainKHR"),
             "the refusal names the missing command: {message}"
         );
     }

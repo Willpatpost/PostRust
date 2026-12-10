@@ -1249,21 +1249,27 @@ fn acquire_with_retry(
     } else if ctx.take_acquire_out_of_date() {
         Err(vk::Result::ERROR_OUT_OF_DATE_KHR)
     } else {
-        // SAFETY: ash FFI — the swapchain and acquire-semaphore
-        // handles are the live states' own; the semaphore is
-        // unsignaled at this call (the slot's previous acquire's
-        // signal was consumed by that frame's submit-wait or its
-        // release disposition — the CA-10 drain/replacement proof;
+        // L3f seam (design §9 — the raw-handle conversion at the seam
+        // site): the acquire command rides OUR SwapchainLoader (the ash
+        // `swapchain_ext` seam field DIED — this is one of its five
+        // collapsed consumers); the state handles are still frame.rs's
+        // own ash currency — the value-identical conversions collapse
+        // same-typed at frame.rs's own migration. Vulkan contract (the
+        // replaced call's safety, unchanged): the swapchain and
+        // acquire-semaphore handles are the live states' own; the
+        // semaphore is unsignaled at this call (the slot's previous
+        // acquire's signal was consumed by that frame's submit-wait or
+        // its release disposition — the CA-10 drain/replacement proof;
         // a fresh slot's semaphore starts unsignaled), and the null
         // fence means no fence signal to reconcile on error.
-        unsafe {
-            ctx.swapchain_ext.acquire_next_image(
-                swapchain.swapchain,
+        ctx.swapchain_loader
+            .acquire_next_image(
+                ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw()),
                 100_000_000,
-                frames.image_available[slot],
-                vk::Fence::null(),
+                ftypes::Semaphore::from_raw(frames.image_available[slot].as_raw()),
+                ftypes::Fence::null(),
             )
-        }
+            .map_err(|error| vk::Result::from_raw(error.as_raw()))
     };
     let mut recreated = false;
     if let Err(vk::Result::ERROR_OUT_OF_DATE_KHR) = acquire_result {
@@ -1285,21 +1291,21 @@ fn acquire_with_retry(
                 // original arm reported it on the outcome (the public
                 // recreated contract: callers learn the generation changed).
                 recreated = true;
-                // Retry acquire after preparation.
-                // SAFETY: ash FFI — the same handle discipline on
-                // the recreated chain (the prepare helper installed
-                // it and its images); the semaphore is still
-                // unsignaled — the out-of-date acquire signaled
-                // nothing (the driver contract the injected knob
-                // models verbatim).
-                acquire_result = unsafe {
-                    ctx.swapchain_ext.acquire_next_image(
-                        swapchain.swapchain,
+                // Retry acquire after preparation — L3f seam (design §9,
+                // as the first site above): the same handle discipline on
+                // the recreated chain (the prepare helper installed it and
+                // its images); the semaphore is still unsignaled — the
+                // out-of-date acquire signaled nothing (the driver contract
+                // the injected knob models verbatim).
+                acquire_result = ctx
+                    .swapchain_loader
+                    .acquire_next_image(
+                        ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw()),
                         100_000_000,
-                        frames.image_available[slot],
-                        vk::Fence::null(),
+                        ftypes::Semaphore::from_raw(frames.image_available[slot].as_raw()),
+                        ftypes::Fence::null(),
                     )
-                };
+                    .map_err(|error| vk::Result::from_raw(error.as_raw()));
             }
         }
     }
@@ -1604,23 +1610,40 @@ fn dispose_failed_acquisition(
     let mut replace_present_semaphore = false;
     let semaphore_trusted = if !first_use_release_needs_transition(ever_presented) {
         // THE PREVIOUSLY-PRESENTED ARM — today's direct release.
-        let present_wait_semaphores = [frames.image_available[slot]];
-        let present_swapchains = [swapchain.swapchain];
+        // L3f seam (design §9 — the raw-handle conversion at the seam
+        // site): the present rides OUR SwapchainLoader (the ash
+        // `swapchain_ext` seam field DIED); the info's waits/swapchains/
+        // indices construct MANUALLY with each count stated from the SAME
+        // slice its pointer rides (the L2b count/pointer-pair law — the
+        // ash builder sugar died with the seam field). Vulkan contract
+        // (the replaced call's safety, unchanged): the WSI-canonical
+        // release present — the swapchain and image index are the
+        // acquired live ones, and the wait consumes the acquire
+        // semaphore's signal at the presentation (the
+        // sync-validation-proven idiom); a rejected or failed present
+        // leaves the semaphore untrusted and the replacement arm below
+        // handles it.
+        let present_wait_semaphores = [ftypes::Semaphore::from_raw(
+            frames.image_available[slot].as_raw(),
+        )];
+        let present_swapchains = [ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw())];
         let present_image_indices = [image_index];
-        let present_info = vk::PresentInfoKHR::default()
-            .wait_semaphores(&present_wait_semaphores)
-            .swapchains(&present_swapchains)
-            .image_indices(&present_image_indices);
-        // SAFETY: ash FFI — the WSI-canonical release present: the
-        // swapchain and image index are the acquired live ones, and
-        // the wait consumes the acquire semaphore's signal at the
-        // presentation (the sync-validation-proven idiom); a
-        // rejected or failed present leaves the semaphore
-        // untrusted and the replacement arm below handles it.
-        match unsafe {
-            ctx.swapchain_ext
-                .queue_present(ctx.graphics_queue, &present_info)
-        } {
+        let present_info = ftypes::PresentInfoKHR {
+            wait_semaphore_count: present_wait_semaphores.len() as u32,
+            p_wait_semaphores: present_wait_semaphores.as_ptr(),
+            swapchain_count: present_swapchains.len() as u32,
+            p_swapchains: present_swapchains.as_ptr(),
+            p_image_indices: present_image_indices.as_ptr(),
+            ..Default::default()
+        };
+        match ctx
+            .swapchain_loader
+            .queue_present(
+                ftypes::Queue::from_raw(ctx.graphics_queue.as_raw()),
+                &present_info,
+            )
+            .map_err(|error| vk::Result::from_raw(error.as_raw()))
+        {
             Ok(suboptimal) => {
                 if suboptimal {
                     mark_suboptimal(&mut frames.needs_recreate);
@@ -1748,23 +1771,34 @@ fn dispose_failed_acquisition(
         // ACQUIRE semaphore is trusted (the drain below completes
         // the submission). The present now waits the PRESENT
         // semaphore the transition signaled.
-        let present_wait_semaphores = [present_semaphore];
-        let present_swapchains = [swapchain.swapchain];
+        // L3f seam (design §9 — as the direct-release arm above): the
+        // present rides OUR SwapchainLoader; the info counts state each
+        // slice's own length (the L2b count/pointer-pair law). Vulkan
+        // contract (the replaced call's safety, unchanged): the
+        // first-use arm's release present — it waits the PRESENT
+        // semaphore the transition submit just signaled (the acquire
+        // wait was consumed inside that submit), on the acquired live
+        // swapchain and index; the rejection arms below never leave a
+        // semaphore silently trusted (the replacement flags).
+        let present_wait_semaphores = [ftypes::Semaphore::from_raw(present_semaphore.as_raw())];
+        let present_swapchains = [ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw())];
         let present_image_indices = [image_index];
-        let present_info = vk::PresentInfoKHR::default()
-            .wait_semaphores(&present_wait_semaphores)
-            .swapchains(&present_swapchains)
-            .image_indices(&present_image_indices);
-        // SAFETY: ash FFI — the first-use arm's release present: it
-        // waits the PRESENT semaphore the transition submit just
-        // signaled (the acquire wait was consumed inside that
-        // submit), on the acquired live swapchain and index; the
-        // rejection arms below never leave a semaphore silently
-        // trusted (the replacement flags).
-        match unsafe {
-            ctx.swapchain_ext
-                .queue_present(ctx.graphics_queue, &present_info)
-        } {
+        let present_info = ftypes::PresentInfoKHR {
+            wait_semaphore_count: present_wait_semaphores.len() as u32,
+            p_wait_semaphores: present_wait_semaphores.as_ptr(),
+            swapchain_count: present_swapchains.len() as u32,
+            p_swapchains: present_swapchains.as_ptr(),
+            p_image_indices: present_image_indices.as_ptr(),
+            ..Default::default()
+        };
+        match ctx
+            .swapchain_loader
+            .queue_present(
+                ftypes::Queue::from_raw(ctx.graphics_queue.as_raw()),
+                &present_info,
+            )
+            .map_err(|error| vk::Result::from_raw(error.as_raw()))
+        {
             Ok(suboptimal) => {
                 if suboptimal {
                     mark_suboptimal(&mut frames.needs_recreate);
@@ -3253,22 +3287,32 @@ fn present_image(
     present_semaphore: vk::Semaphore,
     outcome: &mut FrameOutcome,
 ) -> Result<(), RendererError> {
-    let present_wait_semaphores = [present_semaphore];
-    let present_swapchains = [swapchain.swapchain];
+    // L3f seam (design §9 — as the replacement arm above): the present
+    // rides OUR SwapchainLoader; the info counts state each slice's own
+    // length (the L2b count/pointer-pair law). Vulkan contract (the
+    // replaced call's safety, unchanged): it waits the image's present
+    // semaphore (signaled by the submission above) on the acquired live
+    // swapchain and index; the result arms below never touch
+    // synchronization state (the deferred out-of-date discipline — this
+    // frame's fence still signals normally).
+    let present_wait_semaphores = [ftypes::Semaphore::from_raw(present_semaphore.as_raw())];
+    let present_swapchains = [ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw())];
     let present_image_indices = [image_index];
-    let present_info = vk::PresentInfoKHR::default()
-        .wait_semaphores(&present_wait_semaphores)
-        .swapchains(&present_swapchains)
-        .image_indices(&present_image_indices);
-    // SAFETY: ash FFI — the frame's present: it waits the image's
-    // present semaphore (signaled by the submission above) on the
-    // acquired live swapchain and index; the result arms below
-    // never touch synchronization state (the deferred out-of-date
-    // discipline — this frame's fence still signals normally).
-    let result = unsafe {
-        ctx.swapchain_ext
-            .queue_present(ctx.graphics_queue, &present_info)
+    let present_info = ftypes::PresentInfoKHR {
+        wait_semaphore_count: present_wait_semaphores.len() as u32,
+        p_wait_semaphores: present_wait_semaphores.as_ptr(),
+        swapchain_count: present_swapchains.len() as u32,
+        p_swapchains: present_swapchains.as_ptr(),
+        p_image_indices: present_image_indices.as_ptr(),
+        ..Default::default()
     };
+    let result = ctx
+        .swapchain_loader
+        .queue_present(
+            ftypes::Queue::from_raw(ctx.graphics_queue.as_raw()),
+            &present_info,
+        )
+        .map_err(|error| vk::Result::from_raw(error.as_raw()));
     record_present_result(
         result,
         outcome,
