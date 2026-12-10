@@ -45,10 +45,12 @@
 //!   `&ash::Instance` (renderer.rs:789 passes `&ctx.instance`) — the
 //!   L3g audit's finding, folded: the wrapper's zero-caller method
 //!   deleted per the cleanliness law; the table field loads regardless.
-//!   `get_physical_device_image_format_properties` ×2 and
-//!   `get_physical_device_memory_properties` ×1 ride the ash veneer at
-//!   their cross-file sites — textures.rs/resources.rs — until their
-//!   landings; the table fields load regardless. L3g record: the
+//!   `get_physical_device_image_format_properties` ×2 (textures.rs —
+//!   until its landing) and `get_physical_device_memory_properties` ×1
+//!   (the resources.rs site, landed at L3g as an INTERIOR seam — the
+//!   query rides the veneer until the CONTEXT-RESIDUE landing, the
+//!   L3g record's named collapse point) ride the ash veneer; the table
+//!   fields load regardless. L3g record: the
 //!   resources.rs site (@ `find_memory_type`) is an INTERIOR seam under
 //!   the lead's L3c ruling — our Instance wrapper carries no
 //!   memory-properties method and the context exposes no hand-rolled
