@@ -99,6 +99,11 @@ pub(super) mod tests {
         assert!(matches!(hub.screen, Screen::Project(_)));
         measure(&hub, "editor", MENU_SIZE);
         measure(&hub, "editor compact", (560, 320));
+        assert!(matches!(
+            hub.project_press(None, Some(0), None),
+            ProjectPress::Hud
+        ));
+        measure(&hub, "editor compact selected", (560, 320));
         hub.apply(Action::Import);
         hub.text("missing workshop asset.glb");
         hub.apply(Action::ConfirmImport);

@@ -2940,13 +2940,18 @@ jobs:
           # workflow's own awk); ignored 53 and result lines 61
           # unmoved; the heavy sum control moves 1201 -> 1212 in
           # step.
-          expected=849
+          # The responsive editor adds 16 platform-independent library
+          # witnesses for layout, text, ordered input, and overlay reuse.
+          # Windows measured 862/53/61 on 663bbb6 with the command pair
+          # above (both exit 0). The same +16 composes onto Linux's measured
+          # baseline of 849. The heavy sum rises from 1212 to 1228.
+          expected=865
           # (wave-1b, 2026-12-09) Windows runs 2 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=846 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=862 ;;
           esac
           expected_ignored=53
           expected_results=61
