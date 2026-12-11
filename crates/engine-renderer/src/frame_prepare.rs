@@ -377,11 +377,6 @@ fn ensure_extent_targets(
         width: swapchain.extent.width,
         height: swapchain.extent.height,
     };
-    let views: Vec<vk::ImageView> = swapchain
-        .views
-        .iter()
-        .map(|view| vk::ImageView::from_raw(view.as_raw()))
-        .collect();
     // THE B14/R5 COORDINATED STALE RELEASE: post bundle, reflection
     // bundle, then the shared depth images (every family framebuffer
     // and depth view dies before the images it views — the
@@ -405,6 +400,21 @@ fn ensure_extent_targets(
     if plan.uses.post
         && let Some(post_state) = &mut pipes.post
     {
+        // The views convert INSIDE the ensure arm (the L3l CI fix —
+        // the allocation census caught the eager form): the collected
+        // Vec allocates once per call, and the steady-key no-op path
+        // (every ordinary frame) never reaches this conversion — only
+        // the recreation-gated rebuild does. The ash era passed
+        // &swapchain.views by reference (zero allocations on the
+        // steady frame); the migration must not regress it. The
+        // ZERO-ALLOCATION DISCIPLINE (AGENTS.md priority 6): no
+        // conversion on a hot path may allocate where the ash era
+        // did not.
+        let views: Vec<vk::ImageView> = swapchain
+            .views
+            .iter()
+            .map(|view| vk::ImageView::from_raw(view.as_raw()))
+            .collect();
         post_state.ensure_targets(
             ctx,
             extent,
