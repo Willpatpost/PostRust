@@ -420,6 +420,24 @@ tests.**
   remaining seam atomically (design §9).
 ---
 
+### §4b — the law's second extension (2026-12-11, the L3j smoke catch)
+
+The CI offscreen smoke SEGV'd on the L3j head (exit 139, no validation
+error — a raw crash): the atlas binding's manual transcription left
+`descriptor_count` at Default (0) while `p_immutable_samplers` rode a
+1-sampler array. **ash's `immutable_samplers(&slice)` builder derives
+`descriptor_count = slice.len()`** (definitions.rs:3537-3538 — the
+`queue_priorities` sugar's exact twin), so the original binding was
+descriptorCount=1; the landing's "the builder left it unset" reading
+was a rationalization, and the crash was the proof. **The
+count/pointer-pair law EXTENDS to every BUILDER-DERIVED count in
+NESTED structs** — not just create-info-level pairs: any field a slice
+pointer rides, in any struct of the construction, states its count
+explicitly from that slice's len (immutable_samplers now joins
+queue_priorities and the descriptor-write pairs). The other two
+binding sites of the landing were verified correct (corner states 1
+explicitly; shadow's converter copies the builder-derived value).
+
 ## 5. The Ergo review round (2026-12-09) — the four findings and their fixes
 
 The review of PR #216 returned REQUEST-CHANGES with three code defects and

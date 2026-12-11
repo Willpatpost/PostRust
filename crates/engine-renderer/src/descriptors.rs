@@ -37,15 +37,19 @@ impl DescriptorFoundation {
         // handles are pointer-sized in both transcriptions (the L2a
         // size/align battery pins the layout parity).
         let samplers = [ftypes::Sampler::from_raw(sampler.as_raw())];
-        // The ash-era builder left the binding's descriptor count unset
-        // (ash's Default: 0 — no registry-v1.3.281 valid usage reads it
-        // for this shape); the migration preserves the exact bits.
+        // The count/pointer-pair law, EXTENDED to the binding's nested
+        // pair (the CI smoke's SEGV caught the miss — the same class as
+        // the L2 queueCount finding): ash's `immutable_samplers(&slice)`
+        // builder derives descriptor_count = slice.len()
+        // (definitions.rs:3537-3538, the queue_priorities sugar's twin).
+        // The original binding was descriptorCount=1; this transcription
+        // states it explicitly.
         let bindings = [ftypes::DescriptorSetLayoutBinding {
             binding: 0,
             descriptor_type: ty,
+            descriptor_count: samplers.len() as u32,
             stage_flags: ftypes::ShaderStageFlags::FRAGMENT,
             p_immutable_samplers: samplers.as_ptr(),
-            ..Default::default()
         }];
         let sizes = [ftypes::DescriptorPoolSize {
             ty,
