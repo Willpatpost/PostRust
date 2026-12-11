@@ -73,6 +73,35 @@ const MATERIAL_COUNT: usize = crate::scene_description::PASS_FAMILY_MATERIAL_COU
 /// negotiated, for this package's one-cascade scope.
 const SHADOW_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
 
+/// Named seam (design §9 — the L3j consumer-edge class): this file is
+/// un-migrated, so the ash binding construction converts at each
+/// `create_sets` call edge to the migrated descriptors.rs face — a
+/// value-identical raw round-trip (the enums carry the registry's own
+/// bits; the `p_immutable_samplers` array rides pointer-identically:
+/// dispatchable handles are pointer-sized in both transcriptions, the
+/// L2a size/align battery pins the parity). Collapses at
+/// shadow_draw.rs's own migration (design §8's LAST band).
+fn ffi_binding(b: vk::DescriptorSetLayoutBinding<'_>) -> types::DescriptorSetLayoutBinding {
+    types::DescriptorSetLayoutBinding {
+        binding: b.binding,
+        descriptor_type: types::DescriptorType::from_raw(b.descriptor_type.as_raw()),
+        descriptor_count: b.descriptor_count,
+        stage_flags: types::ShaderStageFlags::from_raw(b.stage_flags.as_raw()),
+        p_immutable_samplers: b.p_immutable_samplers.cast::<types::Sampler>(),
+    }
+}
+
+/// Named seam (design §9) — the pool-size sibling of [`ffi_binding`]:
+/// the same value-identical raw round-trip at the
+/// `create_sets`/`create_sets_sized` call edges. Collapses at
+/// shadow_draw.rs's own migration.
+fn ffi_pool_size(s: vk::DescriptorPoolSize) -> types::DescriptorPoolSize {
+    types::DescriptorPoolSize {
+        ty: types::DescriptorType::from_raw(s.ty.as_raw()),
+        descriptor_count: s.descriptor_count,
+    }
+}
+
 /// The extended FrameParams block the shadowed lit shader reads (the
 /// unshadowed shader reads only the 112-byte prefix; the light
 /// matrix repeats at the region's aligned tail for the depth pass's
@@ -489,13 +518,16 @@ impl ShadowResources {
                 ty,
                 descriptor_count: set_count,
             });
+        let ffi_bindings = shadowed_bindings.map(ffi_binding);
+        let ffi_sizes = shadowed_sizes.map(ffi_pool_size);
         let (shadowed_pool, shadowed_set_layout, shadowed_sets) =
-            create_sets::<{ MATERIAL_COUNT * 2 }>(
-                ctx,
-                &shadowed_bindings,
-                &shadowed_sizes,
-                set_count,
-            )?;
+            create_sets::<{ MATERIAL_COUNT * 2 }>(ctx, &ffi_bindings, &ffi_sizes, set_count)?;
+        // L3j named seam (design §9): the returns carry the migrated
+        // face — the value-identical handoffs join this file's ash
+        // currency here; collapses at shadow_draw.rs's own migration.
+        let shadowed_pool = vk::DescriptorPool::from_raw(shadowed_pool.as_raw());
+        let shadowed_set_layout = vk::DescriptorSetLayout::from_raw(shadowed_set_layout.as_raw());
+        let shadowed_sets = shadowed_sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
         self.shadowed_pool = shadowed_pool;
         self.shadowed_set_layout = shadowed_set_layout;
         for material in 0..material_count as usize {
@@ -557,8 +589,16 @@ impl ShadowResources {
             ty: dynamic,
             descriptor_count: 1,
         }];
+        let ffi_depth_bindings = depth_bindings.map(ffi_binding);
+        let ffi_depth_sizes = depth_sizes.map(ffi_pool_size);
         let (depth_pool, depth_set_layout, [depth_set]) =
-            create_sets(ctx, &depth_bindings, &depth_sizes, 1)?;
+            create_sets(ctx, &ffi_depth_bindings, &ffi_depth_sizes, 1)?;
+        // L3j named seam (design §9): the same value-identical
+        // handoffs as the shadowed family above; collapses at
+        // shadow_draw.rs's own migration.
+        let depth_pool = vk::DescriptorPool::from_raw(depth_pool.as_raw());
+        let depth_set_layout = vk::DescriptorSetLayout::from_raw(depth_set_layout.as_raw());
+        let depth_set = vk::DescriptorSet::from_raw(depth_set.as_raw());
         self.depth_pool = depth_pool;
         self.depth_set_layout = depth_set_layout;
         self.depth_set = depth_set;

@@ -159,6 +159,19 @@
 //!   `cmd_copy_buffer_to_image` — every table field + signature probe +
 //!   roundtrip witness pre-existed as L2 material; the four wrapper
 //!   methods were the only missing piece.
+//! - Plus the L3j record surface the descriptors migration grew (design
+//!   §8's MID BAND — the smallest remaining mid-band module: 29 `vk::`
+//!   lines measured at the census, the inventory's figure EXACT): SIX
+//!   methods across 15 device call sites — the pool/layout/set creation,
+//!   the set allocation, the atlas-set write, and the ladder's destroy
+//!   siblings; THREE were already on the surface from L3b (the
+//!   destroy/update trio: `update_descriptor_sets`,
+//!   `destroy_descriptor_pool`, `destroy_descriptor_set_layout`); the
+//!   THREE grown here take the SIX create/allocate sites — every table
+//!   field + signature probe + roundtrip witness pre-existed as L2
+//!   material (the 99-command surface); the wrapper methods were the
+//!   only missing piece: `create_descriptor_set_layout`,
+//!   `create_descriptor_pool`, `allocate_descriptor_sets`.
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -1233,6 +1246,96 @@ impl Device {
         unsafe {
             (self.table.destroy_descriptor_set_layout)(self.handle, descriptor_set_layout, null())
         };
+    }
+
+    /// `vkCreateDescriptorSetLayout` — creates the immutable set layout
+    /// (L3j — the descriptors migration grew the creation/allocate trio
+    /// beside the L3b destroy siblings: the foundation's layout and the
+    /// per-family layouts). The Vulkan result rides to the caller
+    /// UNMAPPED (the caller's choke point keeps the device-loss typing —
+    /// no drift). Vulkan contract (the caller's documented safety):
+    /// `create_info` references caller-owned locals alive across the
+    /// call (the binding slice lives through it); allocation callbacks
+    /// null (ash parity); the layout is the caller's own from creation
+    /// until its ONE destruction site (the state's release owns it).
+    pub fn create_descriptor_set_layout(
+        &self,
+        create_info: &types::DescriptorSetLayoutCreateInfo,
+    ) -> Result<types::DescriptorSetLayout, types::Result> {
+        let mut layout = types::DescriptorSetLayout::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references caller-owned locals
+        // (the binding/pool-size arrays outlive the call); allocation
+        // callbacks null; the layout is the caller's own from creation.
+        let result = unsafe {
+            (self.table.create_descriptor_set_layout)(self.handle, create_info, null(), &mut layout)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(layout)
+    }
+
+    /// `vkCreateDescriptorPool` — creates the descriptor pool (L3j — the
+    /// descriptors migration's creation trio: the pool is the ONE
+    /// destruction owner of its sets — the destroy siblings' docs state
+    /// the ownership). The Vulkan result rides to the caller UNMAPPED
+    /// (the caller's choke point keeps the device-loss typing — no
+    /// drift). Vulkan contract (the caller's documented safety):
+    /// `create_info` references caller-owned locals alive across the
+    /// call (the pool-size slice lives through it); allocation callbacks
+    /// null (ash parity); the pool is the caller's own from creation
+    /// until its ONE destruction site.
+    pub fn create_descriptor_pool(
+        &self,
+        create_info: &types::DescriptorPoolCreateInfo,
+    ) -> Result<types::DescriptorPool, types::Result> {
+        let mut pool = types::DescriptorPool::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references caller-owned locals
+        // (the pool-size array outlives the call); allocation callbacks
+        // null; the pool is the caller's own from creation.
+        let result = unsafe {
+            (self.table.create_descriptor_pool)(self.handle, create_info, null(), &mut pool)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(pool)
+    }
+
+    /// `vkAllocateDescriptorSets` — allocates the layout's sets from the
+    /// pool (L3j — the descriptors migration's creation trio; the result
+    /// is the ONE allocation owner of the returned sets — destroying
+    /// their pool releases them). The Vulkan result rides to the caller
+    /// UNMAPPED (the caller's choke point keeps the device-loss typing —
+    /// no drift). Vulkan contract (the caller's documented safety):
+    /// `allocate_info` references caller-owned locals alive across the
+    /// call (the layout array lives through it); allocation callbacks
+    /// null (ash parity).
+    pub fn allocate_descriptor_sets(
+        &self,
+        allocate_info: &types::DescriptorSetAllocateInfo,
+    ) -> Result<Vec<types::DescriptorSet>, types::Result> {
+        let count = allocate_info.descriptor_set_count as usize;
+        // Null-seeded slots: the PFN overwrites every one on success (the
+        // registry's contract — it writes all `descriptor_set_count`
+        // handles); on failure the Err arm drops the vector unobserved
+        // (the L3g allocate_command_buffers' shape — the same
+        // count-from-the-info discipline).
+        let mut sets = vec![types::DescriptorSet::null(); count];
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `allocate_info` references a caller-owned local
+        // (its count IS the caller's declared allocation — the vector
+        // holds exactly that many initialized slots for the call to
+        // write); the pool is live and from this device.
+        let result = unsafe {
+            (self.table.allocate_descriptor_sets)(self.handle, allocate_info, sets.as_mut_ptr())
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(sets)
     }
 
     /// `vkDestroyBuffer` — the buffer's ONE destruction (L3b — the

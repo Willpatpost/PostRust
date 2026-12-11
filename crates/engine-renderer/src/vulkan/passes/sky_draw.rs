@@ -173,24 +173,26 @@ impl SkyResources {
         self.frame_memory = frame_memory;
         self.frame_mapped = frame_mapped;
         self.frame_stride = frame_stride;
-        // The binding + pool-size arrays feed the un-migrated
-        // descriptors::create_sets (design §9 interior seam: ash-typed
-        // construction + ash-typed results; collapses at descriptors.rs's
-        // own landing).
-        let dynamic = vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
-        let bindings = [vk::DescriptorSetLayoutBinding::default()
-            .binding(2)
-            .descriptor_type(dynamic)
-            .descriptor_count(1)
-            .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)];
-        let sizes = [vk::DescriptorPoolSize {
+        // The binding + pool-size arrays feed descriptors::create_sets —
+        // migrated at L3j: the faces are this module's ftypes currency
+        // (the interior seam of design §9 COLLAPSED here — the L3b
+        // truth-up law; the same-typed construction + handoffs).
+        let dynamic = ftypes::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
+        let bindings = [ftypes::DescriptorSetLayoutBinding {
+            binding: 2,
+            descriptor_type: dynamic,
+            descriptor_count: 1,
+            stage_flags: ftypes::ShaderStageFlags::VERTEX | ftypes::ShaderStageFlags::FRAGMENT,
+            ..Default::default()
+        }];
+        let sizes = [ftypes::DescriptorPoolSize {
             ty: dynamic,
             descriptor_count: 1,
         }];
         let (sky_pool, sky_set_layout, [sky_set]) = create_sets(ctx, &bindings, &sizes, 1)?;
-        self.sky_pool = ftypes::DescriptorPool::from_raw(sky_pool.as_raw());
-        self.sky_set_layout = ftypes::DescriptorSetLayout::from_raw(sky_set_layout.as_raw());
-        self.sky_set = ftypes::DescriptorSet::from_raw(sky_set.as_raw());
+        self.sky_pool = sky_pool;
+        self.sky_set_layout = sky_set_layout;
+        self.sky_set = sky_set;
         let buffer = [ftypes::DescriptorBufferInfo {
             buffer: self.frame_buffer,
             offset: 0,
@@ -199,7 +201,9 @@ impl SkyResources {
         let writes = [ftypes::WriteDescriptorSet {
             dst_set: self.sky_set,
             dst_binding: 2,
-            descriptor_type: ftypes::DescriptorType::from_raw(dynamic.as_raw()),
+            // The identity round-trip the seam-era carried is folded
+            // into the same-typed handoff (the L3b truth-up law).
+            descriptor_type: dynamic,
             // The count/pointer-pair law: descriptor_count IS the same
             // slice's len() its pointer rides.
             descriptor_count: buffer.len() as u32,
