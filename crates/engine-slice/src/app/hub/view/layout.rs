@@ -198,7 +198,7 @@ impl Layout {
         };
         split(
             Rect::new(panel.x + 8.0, panel.y + top, panel.w - 16.0, height),
-            3,
+            TRANSFORM_GROUPS.len(),
             index,
         )
     }
@@ -446,6 +446,14 @@ mod tests {
             );
             assert!(layout.inspector().bottom() < layout.editor_status().y);
             assert!(layout.inspector_field(2).bottom() <= layout.inspector().bottom());
+            let inspector = layout.inspector();
+            let mut previous_right = inspector.x;
+            for index in 0..TRANSFORM_GROUPS.len() {
+                let group = layout.inspector_group(index);
+                assert!(previous_right < group.x && group.right() < inspector.right());
+                assert!(inspector.y < group.y && group.bottom() < layout.inspector_field(0).y);
+                previous_right = group.right();
+            }
         }
     }
 

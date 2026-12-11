@@ -472,7 +472,7 @@ impl HubView {
             self.rect(layout, Rect::new(row.x, row.y, 3.0, row.h), ACCENT);
         }
         let id = object.id.to_string();
-        let id_region = Rect::new(row.x + 8.0, row.y + 5.0, 36.0, 18.0);
+        let id_region = Rect::new(row.x + 8.0, row.y, 36.0, row.h);
         self.line(layout, id_region, 1.0, &id, MUTED);
         self.line(
             layout,
