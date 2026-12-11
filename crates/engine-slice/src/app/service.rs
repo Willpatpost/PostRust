@@ -31,7 +31,7 @@ use engine_persist::{AppendOutcome, SqliteMedium};
 use super::ProjectRuntime;
 use super::scene::{
     self, AssetRef, DocumentDecodeLimits, DocumentHead, SceneDefinition, SceneDocument,
-    SceneObject, translations_bit_identical,
+    SceneObject, triples_bit_identical,
 };
 
 #[cfg(feature = "presentation")]
@@ -129,10 +129,15 @@ pub type ServiceResult<T> = Result<T, ServiceError>;
 /// definitions collection — an incomplete form would wrongly no-op
 /// real definition-only and instance-only changes, silently
 /// dropping them from the journal; the complete form is the
-/// composition the orchestrator ruled this lane owns).
-/// Translations compare by bit pattern (see
-/// [`translations_bit_identical`] — `f32 ==` equates signed
-/// zeros); every other field is bit-exact by type. `PartialEq` on
+/// composition the orchestrator ruled this lane owns. The ladder's
+/// step 2 carries the same law to the transform triples: the
+/// rotation and scale fields compare by bit pattern through the
+/// one seam, so a rotation-only or scale-only change — including a
+/// signed-zero flip or a return to the default that drops the
+/// section — is a REAL revision, never a suppressed edit).
+/// Translations, rotations, and scales compare by bit pattern (see
+/// [`triples_bit_identical`] — `f32 ==` equates signed zeros);
+/// every other field is bit-exact by type. `PartialEq` on
 /// [`SceneDocument`] equates signed-zero translations, so the
 /// no-op condition must not use it: a candidate whose save bytes
 /// differ from the head's is a real revision, never a suppressed
@@ -149,7 +154,9 @@ fn documents_bit_identical(candidate: &SceneDocument, current: &SceneDocument) -
             .all(|(candidate, current)| {
                 candidate.id == current.id
                     && candidate.name == current.name
-                    && translations_bit_identical(&candidate.translation, &current.translation)
+                    && triples_bit_identical(&candidate.translation, &current.translation)
+                    && triples_bit_identical(&candidate.rotation, &current.rotation)
+                    && triples_bit_identical(&candidate.scale, &current.scale)
                     && candidate.assets == current.assets
                     && candidate.definition == current.definition
             })
@@ -507,8 +514,9 @@ impl ProjectService {
     /// existing object collection in place; structural changes and
     /// watermark movement belong to D3's create/remove operations.
     /// A raw document save may change the existing objects' values
-    /// and the existing definitions' values (names, reference
-    /// sets), but may not smuggle in a different collection, a
+    /// and the existing definitions' values (names, transforms —
+    /// translation, rotation, scale — and reference sets), but may
+    /// not smuggle in a different collection, a
     /// different instance wiring the value seams did not produce,
     /// or a lower persisted identity watermark — on EITHER
     /// watermark.
@@ -620,7 +628,7 @@ impl ProjectService {
     fn record_saved_transition(&mut self, before: &SceneDocument, after: &SceneDocument) {
         if let ([before], [after]) = (before.objects(), after.objects())
             && before.id == after.id
-            && !translations_bit_identical(&before.translation, &after.translation)
+            && !triples_bit_identical(&before.translation, &after.translation)
         {
             self.ops.commit(SceneOp {
                 object: after.id,
@@ -721,9 +729,7 @@ impl ProjectService {
         // is the v1 form, so the equal-value edit is the REQUIRED
         // first v1→v2 upgrade: a real revision, never suppressed.
         // Only already-stored VALUES may no-op.
-        if translations_bit_identical(&current.translation, &translation)
-            && self.head_stores_document
-        {
+        if triples_bit_identical(&current.translation, &translation) && self.head_stores_document {
             return Ok(EditOutcome {
                 object: id,
                 translation,
@@ -749,7 +755,7 @@ impl ProjectService {
         // translation — an undo pair with before == after would be
         // a phantom step (in-session depth disagreeing with the
         // reopen's walk, an undo that "restores" nothing).
-        if record_history && !translations_bit_identical(&current.translation, &translation) {
+        if record_history && !triples_bit_identical(&current.translation, &translation) {
             self.ops.commit(SceneOp {
                 object: id,
                 field: SceneField::Translation,
@@ -954,13 +960,7 @@ impl ProjectService {
         definition: Option<u64>,
     ) -> ServiceResult<SaveOutcome> {
         self.ensure_writable()?;
-        let Some(mut object) = self
-            .document
-            .objects()
-            .iter()
-            .find(|object| object.id == id)
-            .cloned()
-        else {
+        let Some(mut object) = self.settable_object(id) else {
             return Err(ServiceError::Refusal(format!(
                 "the scene has no object with ID {id}"
             )));
@@ -970,6 +970,75 @@ impl ProjectService {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
         self.save_document(&edited)
+    }
+
+    /// The schema ladder, step 2: sets one object's rotation — its
+    /// Euler-angle triple (radians). The edit rides the D2 value
+    /// seam ([`SceneDocument::with_object`]): the field-integrity
+    /// gate is the decoder's own one rule (a non-finite rotation
+    /// refuses typed, exactly as a non-finite translation does),
+    /// and the FA-24 no-op law carries through the bit-exact
+    /// document identity — setting the rotation to the value the
+    /// journal head already stores appends nothing
+    /// (`changed: false`), while the same edit on a v1 head is the
+    /// required first v1→v2 upgrade (a real revision, never
+    /// suppressed; the set_object_definition precedent). A value
+    /// equal to the no-rotation default BY BITS drops the section
+    /// from the successor's bytes — a real revision, exactly as a
+    /// sign-only flip is (the #226 law on the new triples). A
+    /// rotation change is not a translation move and records no
+    /// undo pair (the step-1 recorded choice for non-translation
+    /// value edits; the journal's translation pair-diff skips the
+    /// revision — no phantom step, the #211 lesson).
+    pub fn set_object_rotation(
+        &mut self,
+        id: u64,
+        rotation: [f32; 3],
+    ) -> ServiceResult<SaveOutcome> {
+        self.ensure_writable()?;
+        let Some(mut object) = self.settable_object(id) else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        object.rotation = rotation;
+        let edited = self.document.with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        self.save_document(&edited)
+    }
+
+    /// The schema ladder, step 2: sets one object's scale — its
+    /// per-axis triple. The same law [`Self::set_object_rotation`]
+    /// rides (the D2 value seam, the one field-integrity gate, the
+    /// bit-exact no-op law, the v1-upgrade law, no translation undo
+    /// pair); a value equal to the identity default BY BITS drops
+    /// the scale section from the successor's bytes.
+    pub fn set_object_scale(&mut self, id: u64, scale: [f32; 3]) -> ServiceResult<SaveOutcome> {
+        self.ensure_writable()?;
+        let Some(mut object) = self.settable_object(id) else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        object.scale = scale;
+        let edited = self.document.with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        self.save_document(&edited)
+    }
+
+    /// The step-2 value ops' shared object lookup: the held object
+    /// with this id, cloned for the field write — one lookup shape
+    /// for every single-object value seam (the instance-reference
+    /// door and the two transform doors address the same object
+    /// through it).
+    fn settable_object(&self, id: u64) -> Option<SceneObject> {
+        self.document
+            .objects()
+            .iter()
+            .find(|object| object.id == id)
+            .cloned()
     }
 
     /// Records a completed working edit in the undo history without
@@ -984,7 +1053,7 @@ impl ProjectService {
         after: [f32; 3],
     ) -> ServiceResult<()> {
         self.ensure_writable()?;
-        if !translations_bit_identical(&before, &after) {
+        if !triples_bit_identical(&before, &after) {
             self.ops.commit(SceneOp {
                 object,
                 field: SceneField::Translation,
@@ -2363,6 +2432,8 @@ mod tests {
                 id: 1,
                 name: "Imposter".to_owned(),
                 translation: [0.0; 3],
+                rotation: [0.0; 3],
+                scale: [1.0, 1.0, 1.0],
                 assets: Vec::new(),
                 definition: None,
             })
@@ -2377,6 +2448,8 @@ mod tests {
                 id: 7,
                 name: "Never Minted".to_owned(),
                 translation: [0.0; 3],
+                rotation: [0.0; 3],
+                scale: [1.0, 1.0, 1.0],
                 assets: Vec::new(),
                 definition: None,
             })
@@ -3747,6 +3820,304 @@ mod tests {
             );
             recovered.close().unwrap();
         }
+        remove_scratch_root(&root);
+    }
+    /// The schema ladder, step 2 (the transform value ops' no-op law
+    /// and history honesty — the set_object_definition twin): a
+    /// real rotation change is a real revision the reopen carries;
+    /// the same-value set appends NOTHING (the FA-24 law through
+    /// the bit-exact document identity); the same-value set on a
+    /// v1 head is the REQUIRED first v1→v2 upgrade (never
+    /// suppressed); an unknown id and a non-finite value refuse
+    /// typed appending nothing; and a transform change is not a
+    /// translation move — no undo pair in-session and no phantom
+    /// step after the reopen (the #211 lesson).
+    #[test]
+    fn transform_value_edits_follow_the_no_op_law_and_leave_history_honest() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+
+        // The unknown id and the non-finite value refuse typed
+        // (the one admission rule, mapped), appending nothing.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+        let unknown = service.set_object_rotation(9, [1.0, 0.0, 0.0]).unwrap_err();
+        assert_eq!(
+            unknown,
+            ServiceError::Refusal("the scene has no object with ID 9".to_owned())
+        );
+        let non_finite = service
+            .set_object_rotation(id, [f32::NAN, 0.0, 0.0])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            non_finite.contains("invalid-object"),
+            "the non-finite rotation is the field-integrity gate's own error: {non_finite}"
+        );
+        let non_finite_scale = service
+            .set_object_scale(id, [1.0, f32::INFINITY, 1.0])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            non_finite_scale.contains("invalid-object"),
+            "{non_finite_scale}"
+        );
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the refusals appended nothing");
+        drop(audit);
+
+        // The real rotation change: a real revision.
+        let rotated = service.set_object_rotation(id, [90.0, 0.0, 0.0]).unwrap();
+        assert!(rotated.changed);
+        assert!(matches!(
+            rotated.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        assert_eq!(service.object_with(id).unwrap().rotation, [90.0, 0.0, 0.0]);
+        // The scale beside it: a second real revision, and the
+        // head's content bytes are exactly the document's encode
+        // (save/reopen equality at the populated checkpoint).
+        let scaled = service.set_object_scale(id, [2.0, 2.0, 2.0]).unwrap();
+        assert!(scaled.changed);
+        let populated = service.document().clone();
+        service.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &populated);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            populated.encode(),
+            "the head content is exactly the document's bytes"
+        );
+        drop(audit);
+        assert_eq!(reopened.object_with(id).unwrap().rotation, [90.0, 0.0, 0.0]);
+        assert_eq!(reopened.object_with(id).unwrap().scale, [2.0, 2.0, 2.0]);
+
+        // The no-op: setting the SAME rotation and scale appends
+        // nothing (the FA-24 law, the same receipt shape).
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+        let no_op = reopened.set_object_rotation(id, [90.0, 0.0, 0.0]).unwrap();
+        assert!(!no_op.changed, "the equal-value rotation set is a no-op");
+        assert_eq!(no_op.durability, None);
+        let no_op = reopened.set_object_scale(id, [2.0, 2.0, 2.0]).unwrap();
+        assert!(!no_op.changed);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the no-ops appended nothing");
+        drop(audit);
+        // A value equal to the DEFAULT by bits is a real revision
+        // through this door too — the section DROPS from the
+        // successor's bytes (the absent-when-default law: the
+        // save bytes differ).
+        let defaulted = reopened.set_object_rotation(id, [0.0, 0.0, 0.0]).unwrap();
+        assert!(
+            defaulted.changed,
+            "returning to the no-rotation default is a real revision — the section drops"
+        );
+        assert!(matches!(
+            defaulted.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        assert_eq!(reopened.object_with(id).unwrap().rotation, [0.0; 3]);
+        reopened.close().unwrap();
+        let defaulted_reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            defaulted_reopened.object_with(id).unwrap().rotation,
+            [0.0; 3]
+        );
+        defaulted_reopened.close().unwrap();
+
+        // History honesty (the #211 lesson): a transform change is
+        // not a translation move — no undo pair in-session, and the
+        // reopened walk offers no phantom step (the surface is the
+        // presentation composition's; the headless build carries
+        // the same journal).
+        #[cfg(feature = "presentation")]
+        {
+            let mut service = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                service.undo_depth(),
+                0,
+                "the transform edits minted no translation pair"
+            );
+            service.set_object_scale(id, [3.0, 3.0, 3.0]).unwrap();
+            assert_eq!(
+                service.undo_depth(),
+                0,
+                "an in-session transform edit mints no pair either"
+            );
+            service.close().unwrap();
+            let reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                reopened.undo_depth(),
+                0,
+                "the reopened walk offers no phantom step for the transform edits"
+            );
+            assert_eq!(reopened.object_with(id).unwrap().scale, [3.0, 3.0, 3.0]);
+            reopened.close().unwrap();
+        }
+
+        // The v1-head leg: the same-value set on a migrated head is
+        // the REQUIRED first v1→v2 upgrade — a real revision (the
+        // FA-24 law through the new seams).
+        let v1_dir = root.join("v1-route");
+        create_v1_project(&v1_dir, &[[1.25, 0.0, -1.5]]);
+        let mut service = ProjectService::open(&v1_dir).unwrap();
+        let id = service.object().id;
+        let mut audit = SqliteMedium::open_read_only(v1_dir.join("store.db")).unwrap();
+        let v1_head = audit.head().unwrap();
+        drop(audit);
+        // The equal-DEFAULT set (None -> absent) on a v1 head: the
+        // upgrade revision lands.
+        let upgrade = service.set_object_rotation(id, [0.0, 0.0, 0.0]).unwrap();
+        assert!(upgrade.changed, "the v1 head's first scene event is real");
+        assert!(matches!(
+            upgrade.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        let mut audit = SqliteMedium::open_read_only(v1_dir.join("store.db")).unwrap();
+        assert_ne!(
+            audit.head().unwrap(),
+            v1_head,
+            "the equal-value set on a v1 head appended the upgrade revision"
+        );
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            service.document().encode(),
+            "the head content is now the v2 form"
+        );
+        drop(audit);
+        // And the stored value now no-ops.
+        let repeated = service.set_object_rotation(id, [0.0, 0.0, 0.0]).unwrap();
+        assert!(!repeated.changed);
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the unified bit-exact no-op law, the #226 hazard's
+    /// step-2 arm — pinned at the raw-save door): a candidate
+    /// differing from the head ONLY in a rotation or ONLY in a
+    /// scale is a REAL revision, never a suppressed edit — an
+    /// incomplete `documents_bit_identical` (one that omitted the
+    /// transform comparisons) would no-op them away and silently
+    /// drop them from the journal. The candidates are built through
+    /// the value seams (identical ids, watermarks, and structure —
+    /// the successor law admits a VALUE change on the existing
+    /// objects).
+    #[test]
+    fn transform_only_changes_are_real_revisions_through_the_raw_save_door() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        service.set_object_rotation(id, [45.0, 0.0, 0.0]).unwrap();
+        service.set_object_scale(id, [2.0, 1.0, 1.0]).unwrap();
+        let stored = service.document().clone();
+        service.close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        assert_eq!(service.document(), &stored);
+
+        // The rotation-only candidate: the SAME value construction
+        // replayed with one rotation axis moved — the ONLY
+        // difference is the rotation value.
+        let mut rotated = stored.clone();
+        let mut object = rotated.objects()[0].clone();
+        object.rotation = [90.0, 0.0, 0.0];
+        rotated = rotated.with_object(object).unwrap();
+        let saved = service.save_document(&rotated).unwrap();
+        assert!(
+            saved.changed,
+            "a rotation-only edit is a real revision, never a no-op"
+        );
+        assert!(matches!(
+            saved.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        // The scale-only candidate: the same shape on the scale.
+        let mut scaled = service.document().clone();
+        let mut object = scaled.objects()[0].clone();
+        object.scale = [2.0, 4.0, 1.0];
+        scaled = scaled.with_object(object).unwrap();
+        let saved = service.save_document(&scaled).unwrap();
+        assert!(
+            saved.changed,
+            "a scale-only edit is a real revision, never a no-op"
+        );
+        // The signed-zero arm (the #226 law's own class on the new
+        // triples): a sign-only flip on a rotation axis is REAL.
+        let mut flipped = service.document().clone();
+        let mut object = flipped.objects()[0].clone();
+        object.rotation = [90.0, -0.0, 0.0];
+        flipped = flipped.with_object(object).unwrap();
+        let saved = service.save_document(&flipped).unwrap();
+        assert!(
+            saved.changed,
+            "a signed-zero rotation flip is a real revision — the wire bits differ"
+        );
+        assert_eq!(service.object_with(id).unwrap().rotation, [90.0, -0.0, 0.0]);
+        // Every real revision is durable — nothing was swallowed.
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.object_with(id).unwrap().rotation,
+            [90.0, -0.0, 0.0]
+        );
+        assert_eq!(reopened.object_with(id).unwrap().scale, [2.0, 4.0, 1.0]);
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the ladder's step 2, save/reopen equality at the
+    /// value boundaries — the bounds measured from the wire form):
+    /// the f32 boundary values (±MAX, the smallest subnormal, the
+    /// signed zeros) set through the service's value ops save,
+    /// close, and reopen BIT-EXACTLY — the head's content bytes are
+    /// exactly the document's encode — and the signed-zero rotation
+    /// rides its section as a REAL value (the absent-when-default
+    /// law compares bits, never `f32 ==`).
+    #[test]
+    fn transform_boundaries_save_and_reopen_bit_exactly_through_the_service() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let rotation = [f32::MAX, f32::from_bits(1), -0.0];
+        let scale = [-f32::MAX, f32::MIN_POSITIVE, 1.0e-45];
+        assert!(service.set_object_rotation(id, rotation).unwrap().changed);
+        assert!(service.set_object_scale(id, scale).unwrap().changed);
+        let stored = service.document().clone();
+        service.close().unwrap();
+
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &stored);
+        let object = reopened.object_with(id).unwrap();
+        assert_eq!(
+            object.rotation.map(f32::to_bits),
+            rotation.map(f32::to_bits),
+            "the rotation boundary values reopen bit-exactly"
+        );
+        assert_eq!(
+            object.scale.map(f32::to_bits),
+            scale.map(f32::to_bits),
+            "the scale boundary values reopen bit-exactly"
+        );
+        assert_eq!(
+            object.rotation[2].to_bits(),
+            (-0.0f32).to_bits(),
+            "the signed zero survives the round trip as its own bits"
+        );
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            stored.encode(),
+            "the head content is exactly the document's bytes"
+        );
+        drop(audit);
+        reopened.close().unwrap();
         remove_scratch_root(&root);
     }
 }

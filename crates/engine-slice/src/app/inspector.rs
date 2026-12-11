@@ -48,6 +48,31 @@ pub(super) const INSPECTOR: FocusOwner = FocusOwner::new(3);
 /// The axes a field names, in error lines.
 pub(super) const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
 
+/// The transform group one inspector entry edits (the wave-1a
+/// schema ladder, step 2): the panel's three numeric fields address
+/// the selected object's translation, rotation, or scale — the
+/// group the panel's selector row chooses. The TRANSLATION group
+/// keeps the M3 working-edit flow (the same operation a completed
+/// drag commits — the owner's ruling); the step-2 groups commit
+/// through the service's value ops directly, the journaled seam
+/// the CLI's `move` already drives (there is no scale/rotation
+/// drag, so there is no working state to hold: the value is
+/// durable the moment it commits, and the dirty flag — the
+/// translation's own working-vs-saved derivation — never lies
+/// about it).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum TransformGroup {
+    /// The object's translation — the gizmo-dragged field (the M3
+    /// flow: working state, the dirty flag, the Save gesture).
+    #[default]
+    Translation,
+    /// The object's Euler-angle rotation (radians) — the rotation
+    /// section's value.
+    Rotation,
+    /// The object's per-axis scale — the scale section's value.
+    Scale,
+}
+
 /// The draft's insert cap: a numeric literal an author needs is a
 /// dozen characters; 32 admits any honest one and bounds the field
 /// (a seed from a displayed f32 can run longer — the display width
@@ -148,15 +173,23 @@ impl NumberField {
 
 /// The inspector's entry state: `None` when no field is being
 /// edited (the viewport owns the keyboard), one entry when a field
-/// is live.
+/// is live. The panel's selected transform group (the ladder's
+/// step 2) rides beside it: the group names WHICH triple the three
+/// fields address, and an entry belongs to the group that was
+/// selected when it began (a group switch ends the entry — the
+/// click-away rule, the draft discards).
 #[derive(Default)]
 pub(super) struct Inspector {
     entry: Option<Entry>,
+    group: TransformGroup,
 }
 
 impl Inspector {
     pub(super) fn new() -> Self {
-        Self { entry: None }
+        Self {
+            entry: None,
+            group: TransformGroup::Translation,
+        }
     }
 
     /// Whether a numeric entry owns the keyboard (the never-fight
@@ -164,6 +197,22 @@ impl Inspector {
     /// suspend while true).
     pub(super) fn is_active(&self) -> bool {
         self.entry.is_some()
+    }
+
+    /// The selected transform group — which triple the panel's
+    /// three fields address (the selector row's choice; the commit
+    /// routes by it).
+    pub(super) fn group(&self) -> TransformGroup {
+        self.group
+    }
+
+    /// Selects the transform group (the selector row's press). A
+    /// live entry does NOT survive the switch — the draft discards
+    /// under the click-away rule, exactly as a press anywhere else
+    /// outside the active field ends it.
+    pub(super) fn select_group(&mut self, group: TransformGroup) {
+        self.entry = None;
+        self.group = group;
     }
 
     /// The active entry's axis (0 = X, 1 = Y, 2 = Z).
@@ -205,13 +254,16 @@ impl Inspector {
     }
 
     /// Begins editing one axis: the draft SEEDS from the axis's
-    /// current value, fully selected so typing replaces it — the
-    /// untouched seed commits back to the exact bits it showed.
-    pub(super) fn begin(&mut self, axis: usize, translation: [f32; 3]) {
+    /// current value in the selected group's triple, fully selected
+    /// so typing replaces it — the untouched seed commits back to
+    /// the exact bits it showed (the caller supplies the group's
+    /// current value: the working translation for the translation
+    /// group, the durable rotation/scale for the step-2 groups).
+    pub(super) fn begin(&mut self, axis: usize, values: [f32; 3]) {
         self.entry = Some(Entry {
             axis,
             draft: NumberField {
-                value: format_axis(translation[axis]),
+                value: format_axis(values[axis]),
                 caret: 0,
                 select_all: true,
             },
@@ -395,5 +447,54 @@ mod tests {
             DRAFT_LIMIT,
             "the cap admits exactly 32"
         );
+    }
+
+    /// WITNESS (the ladder's step 2 — the group selector): the
+    /// panel's fields address the SELECTED group's triple: the
+    /// default group is the translation (the M3 flow unchanged),
+    /// a selector press switches the group, an entry seeds from
+    /// whichever triple the caller names (the hub passes the
+    /// selected group's current value), and a group switch ENDS a
+    /// live entry — the click-away rule, the draft discards, never
+    /// a surprise commit.
+    #[test]
+    fn the_group_selector_switches_the_triple_the_fields_address() {
+        let mut inspector = Inspector::new();
+        assert_eq!(
+            inspector.group(),
+            TransformGroup::Translation,
+            "the panel starts on the translation — the M3 flow unchanged"
+        );
+        // The translation entry seeds from the working triple.
+        inspector.begin(1, [1.25, 0.0, -1.5]);
+        assert_eq!(inspector.draft(), "0");
+        inspector.end();
+        // The rotation group: an entry seeds from the rotation
+        // triple the caller names (the durable value).
+        inspector.select_group(TransformGroup::Rotation);
+        assert_eq!(inspector.group(), TransformGroup::Rotation);
+        inspector.begin(0, [90.0, 0.0, 0.0]);
+        assert_eq!(inspector.draft(), "90");
+        // A group switch mid-entry discards the draft (the
+        // click-away rule) — the entry is gone and the keyboard
+        // returns to the viewport.
+        inspector.select_group(TransformGroup::Scale);
+        assert!(
+            !inspector.is_active(),
+            "the group switch ends the live entry — the draft discards"
+        );
+        assert_eq!(inspector.group(), TransformGroup::Scale);
+        inspector.begin(2, [1.0, 1.0, 2.5]);
+        assert_eq!(inspector.draft(), "2.5");
+        assert_eq!(
+            inspector.commit_value(),
+            Some(2.5),
+            "the untouched seed commits back to the exact bits it showed"
+        );
+        inspector.end();
+        // Switching back re-selects; nothing else changed.
+        inspector.select_group(TransformGroup::Translation);
+        assert_eq!(inspector.group(), TransformGroup::Translation);
+        assert!(!inspector.is_active());
     }
 }

@@ -32,11 +32,11 @@ use engine_shell::{Keycode, ShellApp};
 use super::ProjectService;
 use super::edit::{self, EditMachine, EditOutcome};
 use super::gltf;
-use super::inspector::{self, AXIS_NAMES, Inspector};
+use super::inspector::{self, AXIS_NAMES, Inspector, TransformGroup};
 use super::outliner::Outliner;
 use super::play::PlaySession;
 use super::preferences::{Preferences, PreferencesStore};
-use super::scene::{AssetKind, AssetRef, translations_bit_identical};
+use super::scene::{AssetKind, AssetRef, triples_bit_identical};
 use super::viewport;
 
 const RECENT_PAGE_SIZE: usize = 4;
@@ -346,7 +346,7 @@ impl ProjectScreen {
             // flip between the placed composition's translation and
             // the working one is a REAL move — the gizmo shows, an
             // `f32 !=` that equated the zeros would hide it.
-            Some(_) => !translations_bit_identical(&self.composition.at, &self.edit.translation()),
+            Some(_) => !triples_bit_identical(&self.composition.at, &self.edit.translation()),
         }
     }
 
@@ -433,32 +433,75 @@ impl ProjectScreen {
     }
 
     /// Commits one numeric field value — the inspector's Enter
-    /// gesture's decision half: the SAME operation a completed drag
-    /// commits (the owner's M3 ruling). One axis changes; the other
-    /// two hold the working translation's values. A value equal to
-    /// the axis's current one is a no-op (no op, like a click — no
-    /// redundant history).
-    fn commit_numeric(&mut self, axis: usize, value: f32) {
+    /// gesture's decision half: for the TRANSLATION group, the SAME
+    /// operation a completed drag commits (the owner's M3 ruling;
+    /// one axis changes, the other two hold the working
+    /// translation's values, and a value equal to the axis's
+    /// current one is a no-op — no op, like a click). For the
+    /// ladder's step-2 groups, the commit routes through the
+    /// service's value ops directly (the journaled seam — there is
+    /// no scale/rotation drag, so there is no working state to
+    /// hold: the value is durable the moment it commits, and the
+    /// service's own bit-exact no-op law makes an equal-value commit
+    /// append nothing). A typed refusal surfaces in the panel's
+    /// error line through the screen's refusal slot.
+    fn commit_numeric(&mut self, group: TransformGroup, axis: usize, value: f32) {
         let before = self.edit.translation();
-        let mut after = before;
-        after[axis] = value;
-        // (The bit-exact move law, the #226 seam) A typed −0.0 over
-        // a +0.0 axis is a REAL edit — the wire bits differ — so it
-        // commits and records like any edit; an `f32 ==` that
-        // equated the zeros would swallow it whole (no restore, no
-        // history entry, no stale flag).
-        if translations_bit_identical(&before, &after) {
-            return;
+        match group {
+            TransformGroup::Translation => {
+                let mut after = before;
+                after[axis] = value;
+                // (The bit-exact move law, the #226 seam) A typed −0.0 over
+                // a +0.0 axis is a REAL edit — the wire bits differ — so it
+                // commits and records like any edit; an `f32 ==` that
+                // equated the zeros would swallow it whole (no restore, no
+                // history entry, no stale flag).
+                if triples_bit_identical(&before, &after) {
+                    return;
+                }
+                self.edit.restore(after);
+                let id = self.service.object().id;
+                if let Err(error) = self.service.record_completed_edit(id, before, after) {
+                    self.refusal = Some(error.to_string());
+                }
+                // M5: the committed numeric edit moves the working
+                // translation past the placed composition (the same
+                // staleness a committed drag sets).
+                self.composition.stale = true;
+            }
+            TransformGroup::Rotation | TransformGroup::Scale => {
+                // The step-2 groups: the durable triple with the one
+                // axis replaced, committed through the service's value
+                // op (the service's no-op law handles the equal-value
+                // commit — nothing appends; the composition needs no
+                // staleness: it embeds only the translation today).
+                let id = self.service.object().id;
+                let mut object = self.service.object().clone();
+                let outcome = if group == TransformGroup::Rotation {
+                    object.rotation[axis] = value;
+                    self.service.set_object_rotation(id, object.rotation)
+                } else {
+                    object.scale[axis] = value;
+                    self.service.set_object_scale(id, object.scale)
+                };
+                if let Err(error) = outcome {
+                    self.refusal = Some(error.to_string());
+                }
+            }
         }
-        self.edit.restore(after);
-        let id = self.service.object().id;
-        if let Err(error) = self.service.record_completed_edit(id, before, after) {
-            self.refusal = Some(error.to_string());
+    }
+
+    /// The selected transform group's current triple — the value the
+    /// inspector's fields display and seed an entry from: the
+    /// WORKING translation for the M3 group (live through a drag),
+    /// the DURABLE rotation/scale for the step-2 groups (which hold
+    /// no working state).
+    fn transform_values(&self, group: TransformGroup) -> [f32; 3] {
+        match group {
+            TransformGroup::Translation => self.edit.translation(),
+            TransformGroup::Rotation => self.service.object().rotation,
+            TransformGroup::Scale => self.service.object().scale,
         }
-        // M5: the committed numeric edit moves the working
-        // translation past the placed composition (the same
-        // staleness a committed drag sets).
-        self.composition.stale = true;
     }
 }
 
@@ -1303,6 +1346,10 @@ impl Hub {
     /// the batteries drive this directly). An invalid draft refuses
     /// — the correction path: the entry stays live and the last
     /// valid value holds — with the error line naming the field.
+    /// The commit routes by the panel's selected transform group
+    /// (the ladder's step 2): the translation group keeps the M3
+    /// working-edit flow, the rotation and scale groups commit
+    /// through the service's value ops.
     fn commit_inspector_entry(&mut self) {
         let Screen::Project(state) = &mut self.screen else {
             return;
@@ -1315,8 +1362,9 @@ impl Hub {
             return;
         };
         let axis = state.inspector.axis();
+        let group = state.inspector.group();
         state.inspector.end();
-        state.commit_numeric(axis, value);
+        state.commit_numeric(group, axis, value);
         self.error = None;
     }
 
@@ -1333,16 +1381,24 @@ impl Hub {
 
     /// One project-screen pointer PRESS decision (M3): which panel
     /// state the press changes and which shell drive the loop must
-    /// perform around it. `field`/`row` are the layout's hit-test
-    /// results at the press (the view owns the geometry; this is
-    /// the decision). The press cases, in order: a press inside the
-    /// ACTIVE field keeps the entry (consumed); a press anywhere
-    /// else ends it first (the draft discards, then the press
-    /// routes on); a field press begins an entry when an object is
-    /// selected (nothing selected names the correction path
-    /// instead); a row press selects the object in BOTH places (the
+    /// perform around it. `field`/`row`/`group` are the layout's
+    /// hit-test results at the press (the view owns the geometry;
+    /// this is the decision). The press cases, in order: a press
+    /// inside the ACTIVE field keeps the entry (consumed); a press
+    /// anywhere else ends it first (the draft discards, then the
+    /// press routes on — a GROUP-SELECTOR slot does exactly this
+    /// and then switches the triple the fields address, the
+    /// ladder's step 2); a field press begins an entry when an
+    /// object is selected (nothing selected names the correction
+    /// path instead), seeded from the selected group's current
+    /// triple; a row press selects the object in BOTH places (the
     /// sync ruling); anything else belongs to the viewport.
-    fn project_press(&mut self, field: Option<usize>, row: Option<usize>) -> ProjectPress {
+    fn project_press(
+        &mut self,
+        field: Option<usize>,
+        row: Option<usize>,
+        group: Option<TransformGroup>,
+    ) -> ProjectPress {
         let Screen::Project(state) = &mut self.screen else {
             unreachable!("project_press runs only on the project screen");
         };
@@ -1373,6 +1429,14 @@ impl Hub {
             state.inspector.end();
             ended = true;
         }
+        // A group-selector press switches the triple the fields
+        // address (the ladder's step 2) — the inspector's own
+        // click-away law already ended any live entry above.
+        if let Some(group) = group {
+            state.inspector.select_group(group);
+            self.error = None;
+            return ProjectPress::Hud;
+        }
         // A field press begins an entry — the inspector edits the
         // SELECTED object; nothing selected names the correction
         // path instead of a dead field.
@@ -1381,7 +1445,9 @@ impl Hub {
                 self.error = Some("Select an object to edit its transform.".to_owned());
                 return ProjectPress::Hud;
             }
-            state.inspector.begin(axis, state.edit.translation());
+            state
+                .inspector
+                .begin(axis, state.transform_values(state.inspector.group()));
             self.error = None;
             return ProjectPress::BeginEntry;
         }
