@@ -156,7 +156,18 @@ impl JournalUndo {
         // reference — `ProjectService::move_object` refuses translation
         // no-ops and `attach_asset` saves only on a reference
         // change, so a revision unchanged in both fields cannot
-        // exist): the pre-fix walk diffed translations only and
+        // exist), and the ladder's later value ops carry the same
+        // recorded choice for their own non-translation revisions:
+        // a TRANSFORM-ONLY revision (the step-2 seam: the same
+        // translation, a new rotation or scale) and a PARENT-ONLY
+        // revision (the step-3 seam: the same translation, a new
+        // parent edge) are equally not undoable moves — the
+        // structural undo of a parented removal is D3's restore
+        // primitive, and an op-stack `SceneField::Parent` variant
+        // was considered and rejected (the recorded choice's own
+        // shape: the pair-diff stays translation-only, no phantom
+        // step class grows beside it). The pre-fix walk diffed
+        // translations only and
         // minted a PHANTOM pair for it — an undo step that
         // "restores" an already-current translation, consuming
         // history while the journal's own no-op rule would append
@@ -168,7 +179,8 @@ impl JournalUndo {
         // neighbors (the surviving before/after are adjacent in
         // translation space — the state between them really
         // existed), and the depth cap counts MOVES, with an
-        // asset-only revision able to consume one of the walk's
+        // asset-only/transform-only/parent-only revision able to
+        // consume one of the walk's
         // cap+1 reads (bounded, never unbounded — the same shape
         // a non-scene record interleaved in the chain already
         // had).
@@ -727,6 +739,73 @@ mod tests {
         // revisions; only their undoability is refused).
         assert_eq!(project.object().rotation, [90.0, 0.0, 0.0]);
         assert_eq!(project.object().scale, [2.0, 2.0, 2.0]);
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+    /// WITNESS (the ladder's step 3 — the parent-only append is
+    /// not an undoable move, the asset/transform-only transitions'
+    /// own recorded choice): a parent revision — the SAME
+    /// translation, a NEW parent edge — offers NO undo step (the
+    /// pair-diff diffs translations; a parent-only revision changes
+    /// none), and the REAL moves around it pair HONESTLY across
+    /// it: the first move's before-value is the translation the
+    /// chain really held before it, unchanged by the parent
+    /// revisions between (no phantom step, the #211 lesson). The
+    /// parent value itself is durable (the append was a real
+    /// revision; only its undoability is refused — the structural
+    /// undo of a parented removal is D3's restore primitive).
+    #[test]
+    fn a_parent_only_append_is_not_an_undoable_move() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let id = project.object().id;
+        let born = project.object().translation;
+        let child = project
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        // The parent-only revision between real moves: the child
+        // parents to the first object — the walk's first-object
+        // translation is unchanged by it.
+        assert!(project.set_object_parent(child, Some(id)).unwrap().changed);
+        let first = [1.25, 0.0, -1.5];
+        let second = [2.5, 0.0, -1.5];
+        moved(&mut project, first);
+        moved(&mut project, second);
+        project.close().unwrap();
+
+        let project = reopened(&dir);
+        let mut history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            2,
+            "two journaled moves recover; the parent-only revision between them does not"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp {
+                object: project.object().id,
+                field: SceneField::Translation,
+                before: first,
+                after: second,
+            },
+            "the newest recovered pair is the second move"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp {
+                object: project.object().id,
+                field: SceneField::Translation,
+                before: born,
+                after: first,
+            },
+            "the first move's pair spans the parent-only revision honestly — the \
+             translation the chain held before it is the born one"
+        );
+        assert!(!history.has_tail(), "the tail drained exactly");
+        // The parent value is durable (the append was real; only its
+        // undoability is refused).
+        assert_eq!(project.object_with(child).unwrap().parent, Some(id));
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

@@ -45,13 +45,14 @@ const ASSETS_SECTION_DOMAIN: &str = "postrust/editor-scene/assets/1";
 /// optional naming of the asset DEFINITION it instantiates (the
 /// wave-1a schema ladder, step 1: definitions shared by
 /// instances). Rides INSIDE the scene content object AFTER the
-/// transform sections and BEFORE the asset-reference section (the
-/// canonical section order: the object's transform state first,
-/// then the instance it names, its own art second), and is ABSENT
-/// for a definition-less object: the pre-ladder object form stays
-/// byte-identical, and the section's `/1` tag is the version bump
-/// that names the instance-bearing form — a reader that does not
-/// know the section refuses it typed, never guesses across
+/// transform sections and the parent-reference section (the
+/// canonical order: the object's transform state first, then its
+/// place in the scene graph, then the instance it names, its own
+/// art second) and BEFORE the asset-reference section, and is
+/// ABSENT for a definition-less object: the pre-ladder object form
+/// stays byte-identical, and the section's `/1` tag is the version
+/// bump that names the instance-bearing form — a reader that does
+/// not know the section refuses it typed, never guesses across
 /// versions. At most one instance-reference section per object
 /// (a second is not an object tag, so the caller's own gates
 /// refuse it — the same law a second asset section already rides).
@@ -96,7 +97,7 @@ const ROTATION_SECTION_DOMAIN: &str = "postrust/editor-scene/rotation/1";
 /// step 2: transforms beyond translation). The object's optional
 /// per-axis scale triple `[x, y, z]`, riding INSIDE the scene
 /// content object AFTER the rotation section and BEFORE the
-/// instance-reference section — the TRS order's third slot — and
+/// parent-reference section — the TRS order's third slot — and
 /// ABSENT while the scale is the identity default BY BITS
 /// ([`DEFAULT_SCALE`]): the pre-step object form stays
 /// byte-identical, and the section's `/1` tag is the version bump
@@ -105,6 +106,28 @@ const ROTATION_SECTION_DOMAIN: &str = "postrust/editor-scene/rotation/1";
 /// At most one scale section per object (the canonical-order law
 /// the rotation section rides).
 const SCALE_SECTION_DOMAIN: &str = "postrust/editor-scene/scale/1";
+
+/// The parent-reference section's domain tag (the wave-1a schema
+/// ladder, step 3: scene hierarchy authoring). The object's
+/// optional naming of the object it is parented to — a `u64` object
+/// id in this same document — riding INSIDE the scene content
+/// object AFTER the scale section and BEFORE the instance-reference
+/// section (the canonical section order: the object's transform
+/// state first, then its place in the scene graph, then the
+/// instance it names, its own art second), and ABSENT for a root
+/// object (`parent == None` — the definition section's own
+/// Option-law: the section is absent when the value is `None`,
+/// never a default-bearing section, and a PRESENT section always
+/// carries a real id; this is NOT the transform sections'
+/// absent-when-default bits law — `Option<u64>` has no bit
+/// pattern). The pre-step object form stays byte-identical, and the
+/// section's `/1` tag is the version bump that names the
+/// parent-bearing form — a reader that does not know the section
+/// refuses it typed, never guessing across versions. At most one
+/// parent section per object (the canonical-order law every object
+/// section rides). The section is 46 bytes on the wire: the 8-byte
+/// length prefix + this 30-char tag + the 8-byte parent id.
+const PARENT_SECTION_DOMAIN: &str = "postrust/editor-scene/parent/1";
 
 /// The no-rotation default — the rotation section's ABSENT form:
 /// an object that never carried a rotation value holds these bits,
@@ -327,6 +350,23 @@ pub struct SceneDefinition {
 /// no-op law (a signed-zero rotation is a real edit), and left
 /// uninterpreted here — the renderer's consumption of a
 /// non-translation transform is a later step's question.
+///
+/// The parent extension (the wave-1a schema ladder, step 3: scene
+/// hierarchy authoring): `parent` optionally names the object this
+/// one is parented to — a `u64` object id in the same document;
+/// `None` is a root. ABSENT from the wire while `None` (the
+/// definition section's own Option-law, never a default-bearing
+/// section — a present section always carries a real id), riding
+/// its own optional section after the scale section and before the
+/// instance-reference section. The value is authored scene-graph
+/// structure: the document's admission enforces the parent
+/// invariants (a dangling parent, a self-parent, and a parent
+/// cycle each refuse typed — one rule per invariant, both doors),
+/// the service's `set_object_parent` is its value op, and the
+/// consumption (the outliner's hierarchy, the inspector's parent
+/// field) is a later step's question. No parent<child id relation
+/// is implied: re-parenting to a later-minted object is legal
+/// editorially (the forest rule alone governs).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneObject {
     pub id: u64,
@@ -340,6 +380,13 @@ pub struct SceneObject {
     /// `[1.0; 1.0; 1.0]` when never set (the section's absent
     /// form).
     pub scale: [f32; 3],
+    /// The object this one is parented to — the parent section's
+    /// value, `None` for a root (the section's absent form). The
+    /// id names an object in the same document (the admission's
+    /// dangling rule) that is not this object (the self rule), and
+    /// the parent graph over the whole document is a forest (the
+    /// marking-walk rule).
+    pub parent: Option<u64>,
     pub assets: Vec<AssetRef>,
     pub definition: Option<u64>,
 }
@@ -352,6 +399,7 @@ impl Default for SceneObject {
             translation: [0.0; 3],
             rotation: DEFAULT_ROTATION,
             scale: DEFAULT_SCALE,
+            parent: None,
             assets: Vec::new(),
             definition: None,
         }
@@ -380,9 +428,12 @@ impl SceneObject {
     /// canonical TRS order — rotation, then scale — each ABSENT
     /// when the value equals its default BY BITS (the pre-step form
     /// stays byte-identical — the section is absent, never
-    /// default-bearing), then the instance-reference section, then
-    /// the asset-reference section (the parse enforces the same
-    /// order).
+    /// default-bearing), then the parent-reference section (the
+    /// ladder's step 3: the object's place in the scene graph,
+    /// ABSENT when `None` — the Option-law, never a
+    /// default-bearing section), then the instance-reference
+    /// section, then the asset-reference section (the parse
+    /// enforces the same order).
     fn encode_into(&self, encoder: &mut Encoder) {
         encoder.write_str(SCENE_DOMAIN);
         encoder.write_u64(self.id);
@@ -407,10 +458,18 @@ impl SceneObject {
                 encoder.write_u32(factor.to_bits());
             }
         }
+        // The parent-reference section (the ladder's step 3):
+        // written ONLY when the object is parented (the canonical
+        // section order: the object's transform state first, then
+        // its place in the scene graph, then the instance it names,
+        // its own art second). A root object emits nothing here —
+        // the section is absent, never a default-bearing id.
+        if let Some(parent) = self.parent {
+            encoder.write_str(PARENT_SECTION_DOMAIN);
+            encoder.write_u64(parent);
+        }
         // The instance-reference section: written ONLY when the
-        // object instantiates a definition (the canonical section
-        // order: the object's transform state first, then the
-        // instance it names, its own art second).
+        // object instantiates a definition.
         if let Some(definition) = self.definition {
             encoder.write_str(DEFINITION_SECTION_DOMAIN);
             encoder.write_u64(definition);
@@ -516,29 +575,37 @@ impl SceneObject {
     /// the `scene.rs` one-decoder law lifted to the collection).
     ///
     /// The section walk (the ladder's step 2, the step-1 handback
-    /// generalized): bytes that remain after the translation carry
-    /// this object's optional sections in the CANONICAL order —
-    /// rotation, scale, the instance-reference section, then the
-    /// asset-reference section — each at most once, each ABSENT
-    /// when unused. The house `Decoder` cannot peek without
-    /// consuming, so the walk reads a tag to classify it and hands
-    /// a tag it does not know — or a section out of its canonical
-    /// position (a duplicate, or a mis-ordering) — back as
-    /// `Some(observed)`: the v1 caller re-mints the exact `Domain`
-    /// refusal above (the v1 error shape is part of the format's
-    /// compatibility surface), and the document caller adopts it
-    /// as the next object's leading tag. The asset section is the
-    /// object's LAST word: the walk STOPS there (bytes after it
-    /// belong to the caller, exactly as before). The eager tag read
-    /// happens ONLY at a section boundary the form defines — after
-    /// the translation, then after each section the walk admits —
-    /// and only while bytes remain, so every pre-step shape parses
-    /// with exactly the reads, their order, and every error the v1
-    /// decoder's own battery pins (the assetless object reads no
-    /// tag; the instance-bearing form reads its tag then, only when
-    /// bytes remain, the one tag that may follow; the asset-bearing
-    /// form reads its tag and stops). The reads, their order, and
-    /// every error below are the v1 decoder's own, unchanged.
+    /// generalized; the step-3 parent slot inserted between the
+    /// transform sections and the instance-reference section):
+    /// bytes that remain after the translation carry this object's
+    /// optional sections in the CANONICAL order — rotation, scale,
+    /// the parent-reference section, the instance-reference
+    /// section, then the asset-reference section — each at most
+    /// once, each ABSENT when unused. The house `Decoder` cannot
+    /// peek without consuming, so the walk reads a tag to classify
+    /// it and hands a tag it does not know — or a section out of
+    /// its canonical position (a duplicate, or a mis-ordering) —
+    /// back as `Some(observed)`: the v1 caller re-mints the exact
+    /// `Domain` refusal above (the v1 error shape is part of the
+    /// format's compatibility surface), and the document caller
+    /// adopts it as the next object's leading tag. The asset
+    /// section is the object's LAST word: the walk STOPS there
+    /// (bytes after it belong to the caller, exactly as before).
+    /// The eager tag read happens ONLY at a section boundary the
+    /// form defines — after the translation, then after each
+    /// section the walk admits — and only while bytes remain, so
+    /// every pre-step shape parses with exactly the reads, their
+    /// order, and every error the v1 decoder's own battery pins
+    /// (the assetless object reads no tag; the instance-bearing
+    /// form reads its tag then, only when bytes remain, the one tag
+    /// that may follow; the asset-bearing form reads its tag and
+    /// stops). The reads, their order, and every error below are
+    /// the v1 decoder's own, unchanged. The parent section's value
+    /// is read here but ADMITTED by the document's cross-collection
+    /// rules (a parent names a collection member — the single
+    /// object this v1 reader decodes cannot hold one, so the v1
+    /// caller's own battery pins that form's refusal through the
+    /// migration's admission).
     fn parse_fields(decoder: &mut Decoder) -> Result<(Self, Option<String>), SaveError> {
         let id = decoder.read_u64()?;
         let name = decoder
@@ -552,6 +619,7 @@ impl SceneObject {
         let mut rotation = DEFAULT_ROTATION;
         let mut scale = DEFAULT_SCALE;
         let mut assets = Vec::new();
+        let mut parent = None;
         let mut definition = None;
         let mut pending = None;
         // The canonical-order cursor: the earliest section that may
@@ -578,6 +646,15 @@ impl SceneObject {
                     &DEFAULT_SCALE,
                     "editor-scene/identity-scale-section",
                 )?;
+                next_section = Section::Parent;
+            } else if observed == PARENT_SECTION_DOMAIN && Section::Parent >= stage {
+                // The parent-reference section (the ladder's step
+                // 3): the object this one is parented to. The id's
+                // admission is the document's cross-collection
+                // rule (post-parse, where the collection exists);
+                // the walk's own law here is the canonical slot —
+                // after the transforms, before the instance.
+                parent = Some(decoder.read_u64()?);
                 next_section = Section::Definition;
             } else if observed == DEFINITION_SECTION_DOMAIN && Section::Definition >= stage {
                 // The instance-reference section: the definition id
@@ -609,6 +686,7 @@ impl SceneObject {
                 translation,
                 rotation,
                 scale,
+                parent,
                 assets,
                 definition,
             },
@@ -618,15 +696,16 @@ impl SceneObject {
 }
 
 /// The object's optional sections in their canonical wire order
-/// (the section walk's cursor, the ladder's step 2): the position a
-/// section occupies, advancing as the walk admits each one. A tag
-/// wearing a position at or after the cursor is in order; a tag
-/// before it is a duplicate or a mis-ordering, and hands back to
-/// the caller's own gates.
+/// (the section walk's cursor, the ladder's step 2 with the step-3
+/// parent slot): the position a section occupies, advancing as the
+/// walk admits each one. A tag wearing a position at or after the
+/// cursor is in order; a tag before it is a duplicate or a
+/// mis-ordering, and hands back to the caller's own gates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Section {
     Rotation,
     Scale,
+    Parent,
     Definition,
     Assets,
 }
