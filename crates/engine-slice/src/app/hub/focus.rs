@@ -16,6 +16,18 @@ impl Hub {
         self.has_path_field() && matches!(self.keyboard_focus, None | Some(FocusTarget::Path))
     }
 
+    /// The form's field retakes keyboard focus when the form
+    /// survives its action — a picker cancel or error, or a refused
+    /// confirm, all leave the field editable. The press that opened
+    /// the picker or pressed the button left keyboard focus on the
+    /// BUTTON, and `path_focused` is false while it stays there, so
+    /// text input would stop until the field is clicked again.
+    pub(super) fn refocus_path_field(&mut self) {
+        if self.has_path_field() {
+            self.keyboard_focus = Some(FocusTarget::Path);
+        }
+    }
+
     fn has_path_field(&self) -> bool {
         matches!(self.screen, Screen::Path { .. } | Screen::Settings(_))
             || matches!(&self.screen, Screen::Project(state) if state.import.is_some())
