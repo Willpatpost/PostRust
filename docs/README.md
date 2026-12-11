@@ -31,3 +31,8 @@ The maintained entry documents today (the docs gate's exact
 `README.md`, `PLAYER-INPUT.md` (the player-controls guide the demo
 driver's `--help` prints), `engineering-excellence/README.md` (the
 control plane), and `EDITOR-ROADMAP.md`.
+
+## Example assets
+
+- [Blender loading ramp](../examples/blender-loading-ramp/) — the original export→prepare→import walkthrough (the provenance-hash precedent).
+- [Modular stair kit](../examples/blender-modular-stairs/) — three- and five-step stair GLBs through the same workflow.
