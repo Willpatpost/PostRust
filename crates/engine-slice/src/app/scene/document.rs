@@ -114,11 +114,12 @@
 //! every reference every collection carries, BEFORE the distinct
 //! union is deduped (the conservative correct form: a heavily
 //! shared document whose totals exceed the reserve refuses, the
-//! blocker-2 corpus's own witness at ~68.2 MB). The at-ceiling
+//! blocker-2 corpus's own witness at 70,345,600 B ≈ 67.1 MiB). The at-ceiling
 //! collections therefore compose within the 64 MiB budget only
 //! under bounded TOTAL references (e.g. one reference per
-//! definition, the ceiling witness's own shape ≈ 12.5 MiB — the
-//! step-2 transform triples' 112-byte object, re-measured); the
+//! definition, the ceiling witness's own shape 13,172,736 B =
+//! 12.5625 MiB — the step-2 transform triples' 112-byte object,
+//! re-measured); the
 //! distinct-union ceiling (2^20) is a separate law the totals can
 //! exceed many times over before the union itself refuses.
 //!
@@ -2716,9 +2717,9 @@ mod tests {
     /// decode under a GENEROUS caller reserve, but the production
     /// 64 MiB decode refuses the accumulated T21 ledger (the
     /// object-collection charge 520 × 112 = 58,240 plus the
-    /// dedup-pass charge 2,129,920 × 32 = 68,157,440 — 68,215,680 >
-    /// 67,108,864; `AssetKind` is zero-sized, so an `AssetRef`
-    /// reserves 32 bytes, and a `SceneObject` reserves 112 — the
+    /// dedup-pass charge 2,129,920 × 33 = 70,287,360 — 70,345,600 >
+    /// 67,108,864; an `AssetKind` is one byte, so an `AssetRef`
+    /// reserves 33 bytes, and a `SceneObject` reserves 112 — the
     /// ladder's transform triples moved the object's footprint at
     /// step 2, re-measured) — and the
     /// value-op admission accepted it,
@@ -4247,8 +4248,9 @@ mod tests {
         ));
         // The decode (the production reserve admits the at-ceilings
         // composition: the collections' charges plus one reference
-        // per definition ≈ 12.5 MiB — 2^16 × 112 + 2^16 × 56 + the
-        // dedup pass's 2^16 × 32, the step-2 object re-measured).
+        // per definition = 2^16 × 112 + 2^16 × 56 + the dedup
+        // pass's 2^16 × 33 = 13,172,736 B = 12.5625 MiB, the
+        // step-2 object re-measured).
         let started = std::time::Instant::now();
         let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
             .expect("the production reserve admits the at-ceilings composition");

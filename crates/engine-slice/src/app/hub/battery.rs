@@ -3455,9 +3455,9 @@ mod tests {
                 panic!("the commit left the project screen");
             };
             assert_eq!(
-                state.service.object().rotation,
-                [1.5, -0.0, 0.0],
-                "the signed-zero rotation committed as its own bits"
+                state.service.object().rotation.map(f32::to_bits),
+                [1.5, -0.0, 0.0].map(f32::to_bits),
+                "the signed-zero rotation committed as its own bits (the == form equates it)"
             );
         }
         // Close (not Quit) so the session's crossing lock releases
@@ -3476,7 +3476,11 @@ mod tests {
             let Screen::Project(state) = &relaunched.screen else {
                 panic!("the reopen left the project screen");
             };
-            assert_eq!(state.service.object().rotation, [1.5, -0.0, 0.0]);
+            assert_eq!(
+                state.service.object().rotation.map(f32::to_bits),
+                [1.5, -0.0, 0.0].map(f32::to_bits),
+                "the rotation reopened as its own bits (the == form equates the signed zero)"
+            );
             assert_eq!(state.service.object().scale, [1.0, 2.0, 1.0]);
             assert!(
                 state.service.object().rotation[1].to_bits() == (-0.0f32).to_bits(),
