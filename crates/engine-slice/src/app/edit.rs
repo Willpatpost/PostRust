@@ -86,7 +86,7 @@
 //! a reopened project starts clean. Every one of these
 //! "did the value change" decisions — the dirty flag, the frame's
 //! `translation_moved`, and the commit condition that gates the
-//! undo entry — is BIT-EXACT ([`translations_bit_identical`], the
+//! undo entry — is BIT-EXACT ([`triples_bit_identical`], the
 //! save paths' own law): `f32 ==` equates −0.0 and +0.0, but the
 //! wire writes `to_bits()`, so a signed-zero flip is a real edit
 //! (the save bytes differ) and must read as moved/dirty — never an
@@ -95,7 +95,7 @@
 
 use engine_shell::{FocusOwner, InputEdge, InputSnapshot, MouseButton};
 
-use super::scene::translations_bit_identical;
+use super::scene::triples_bit_identical;
 use super::viewport;
 
 /// The viewport's focus-ownership identity — the m2b witness pair's
@@ -225,7 +225,7 @@ impl EditMachine {
     /// value, and an undo/redo that RESTORES the saved translation
     /// clears it — the flag can never lie about unsaved changes.
     pub(super) fn dirty(&self) -> bool {
-        !translations_bit_identical(&self.translation, &self.saved)
+        !triples_bit_identical(&self.translation, &self.saved)
     }
 
     /// The hub's save succeeded: the working translation became
@@ -460,7 +460,7 @@ impl EditMachine {
                 pre_drag[2] + (point[2] - anchor[2]),
             ];
             if candidate.iter().all(|coordinate| coordinate.is_finite())
-                && !translations_bit_identical(&self.translation, &candidate)
+                && !triples_bit_identical(&self.translation, &candidate)
             {
                 self.translation = candidate;
                 outcome.translation_moved = true;
@@ -476,7 +476,7 @@ impl EditMachine {
     fn release(&mut self, outcome: &mut EditOutcome) {
         if let Some(drag) = self.drag.take() {
             let after = self.translation;
-            if !translations_bit_identical(&after, &drag.pre_drag) {
+            if !triples_bit_identical(&after, &drag.pre_drag) {
                 outcome.commits.push((drag.pre_drag, after));
             }
             outcome.drives.push(InteractionDrive::End);
@@ -491,7 +491,7 @@ impl EditMachine {
     /// they are edits the user finished before the cancel.
     fn cancel_frame(&mut self, outcome: &mut EditOutcome) {
         if let Some(drag) = self.drag.take()
-            && !translations_bit_identical(&self.translation, &drag.pre_drag)
+            && !triples_bit_identical(&self.translation, &drag.pre_drag)
         {
             self.translation = drag.pre_drag;
             outcome.translation_moved = true;

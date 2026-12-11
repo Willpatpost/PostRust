@@ -78,7 +78,7 @@ use std::path::Path;
 use engine_persist::SqliteMedium;
 
 use super::ops::{SceneField, SceneOp};
-use super::scene::translations_bit_identical;
+use super::scene::triples_bit_identical;
 use super::scene::walk_scene_window;
 #[cfg(test)]
 use super::service::ProjectService;
@@ -173,7 +173,7 @@ impl JournalUndo {
             // step for an object that never moved. Structural undo
             // is D3 presentation (the restore primitive); the
             // translation history pairs only an object with itself.
-            if pair[0].0 != pair[1].0 || translations_bit_identical(&pair[0].1, &pair[1].1) {
+            if pair[0].0 != pair[1].0 || triples_bit_identical(&pair[0].1, &pair[1].1) {
                 continue;
             }
             tail.push(SceneOp {
@@ -641,6 +641,80 @@ mod tests {
             }),
             "the pair spans the sign-only flip honestly"
         );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the ladder's step 2 — the transform-only append is
+    /// not an undoable move, the asset-only transition's own
+    /// recorded choice): a rotation or scale revision — the SAME
+    /// translation, a NEW transform value — offers NO undo step
+    /// (the pair-diff diffs translations; a transform-only revision
+    /// changes none), and the REAL moves around it pair HONESTLY
+    /// across it: the first move's before-value is the translation
+    /// the chain really held before it, unchanged by the transform
+    /// revisions between (no phantom step, the #211 lesson — an
+    /// in-session transform edit mints no pair either, pinned at
+    /// the service battery).
+    #[test]
+    fn a_transform_only_append_is_not_an_undoable_move() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let id = project.object().id;
+        let born = project.object().translation;
+        // The transform-only revisions between real moves.
+        assert!(
+            project
+                .set_object_rotation(id, [90.0, 0.0, 0.0])
+                .unwrap()
+                .changed
+        );
+        assert!(
+            project
+                .set_object_scale(id, [2.0, 2.0, 2.0])
+                .unwrap()
+                .changed
+        );
+        let first = [1.25, 0.0, -1.5];
+        let second = [2.5, 0.0, -1.5];
+        moved(&mut project, first);
+        moved(&mut project, second);
+        project.close().unwrap();
+
+        let project = reopened(&dir);
+        let mut history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            2,
+            "two journaled moves recover; the transform-only revisions between them do not"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp {
+                object: project.object().id,
+                field: SceneField::Translation,
+                before: first,
+                after: second,
+            },
+            "the newest recovered pair is the second move"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp {
+                object: project.object().id,
+                field: SceneField::Translation,
+                before: born,
+                after: first,
+            },
+            "the first move's pair spans the transform-only revisions honestly — the \
+             translation the chain held before it is the born one"
+        );
+        assert!(!history.has_tail(), "the tail drained exactly");
+        // The transform values are durable (the appends were real
+        // revisions; only their undoability is refused).
+        assert_eq!(project.object().rotation, [90.0, 0.0, 0.0]);
+        assert_eq!(project.object().scale, [2.0, 2.0, 2.0]);
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

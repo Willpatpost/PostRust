@@ -334,9 +334,13 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     if down && matches!(hub.screen, Screen::Project(_)) {
                         // The layout's hit tests at the press (the
                         // view owns the geometry; the hub decides).
+                        // The group hit test rides beside the field
+                        // and row tests (the ladder's step 2: the
+                        // inspector's selector slots).
                         let field = layout.inspector_field_at(logical, position);
                         let row = layout.outliner_row_at(logical, position);
-                        match hub.project_press(field, row) {
+                        let group = layout.inspector_group_at(logical, position);
+                        match hub.project_press(field, row, group) {
                             ProjectPress::BeginEntry => {
                                 app.set_focus_owner(Some(inspector::INSPECTOR));
                                 // The owner's own pending entry

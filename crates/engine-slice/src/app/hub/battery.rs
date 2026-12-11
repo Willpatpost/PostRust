@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use super::super::inspector::TransformGroup;
 use super::view::{HubView, Layout, MENU_SIZE};
 use super::*;
 
@@ -517,13 +518,13 @@ mod tests {
         let layout = Layout::new(MENU_SIZE);
         let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-        match hub.project_press(None, row) {
+        match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
         let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -678,13 +679,13 @@ mod tests {
         // first (the m2c clean-start contract: nothing selected on a
         // fresh project) — the outliner's row press selects WITHOUT
         // moving, keeping the translation at the born pose.
-        match hub.project_press(None, Some(0)) {
+        match hub.project_press(None, Some(0), None) {
             ProjectPress::Hud => {}
             other => panic!("a row press selects, not {other:?}"),
         }
         let layout = Layout::new(MENU_SIZE);
         let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -751,7 +752,7 @@ mod tests {
         // Begin the X field's entry through the pointer decision.
         let layout = Layout::new(MENU_SIZE);
         let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -817,7 +818,7 @@ mod tests {
         // the draft discards and the value holds.
         let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
         assert_eq!(field, Some(1), "the Y field's hit rect selects axis 1");
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -1273,7 +1274,7 @@ mod tests {
         let layout = Layout::new(MENU_SIZE);
         let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -1337,13 +1338,13 @@ mod tests {
             };
             state.outliner.selected()
         };
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::Hud => {}
             other => panic!("a field press while playing is consumed, not {other:?}"),
         }
         let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-        match hub.project_press(None, row) {
+        match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row press while playing is consumed, not {other:?}"),
         }
@@ -1615,13 +1616,13 @@ mod tests {
             let layout = Layout::new(MENU_SIZE);
             let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
             assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-            match hub.project_press(None, row) {
+            match hub.project_press(None, row, None) {
                 ProjectPress::Hud => {}
                 other => panic!("a row click is a HUD press, not {other:?}"),
             }
             let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
             assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-            match hub.project_press(field, None) {
+            match hub.project_press(field, None, None) {
                 ProjectPress::BeginEntry => {}
                 other => panic!("a field press begins the entry, not {other:?}"),
             }
@@ -1791,12 +1792,12 @@ mod tests {
         };
         let layout = Layout::new(MENU_SIZE);
         let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
-        match hub.project_press(None, row) {
+        match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
         let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -2378,13 +2379,13 @@ mod tests {
         let layout = Layout::new(MENU_SIZE);
         let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-        match hub.project_press(None, row) {
+        match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
         let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -2540,7 +2541,7 @@ mod tests {
                 "the crate-mesh session's composition stays the room form"
             );
             let numeric = [10.5, dragged[1], dragged[2]];
-            state.commit_numeric(0, 10.5);
+            state.commit_numeric(TransformGroup::Translation, 0, 10.5);
             assert_eq!(state.edit.translation(), numeric);
             assert_eq!(
                 state.composed_program(),
@@ -2871,7 +2872,7 @@ mod tests {
         let layout = Layout::new(MENU_SIZE);
         let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -2954,11 +2955,11 @@ mod tests {
         };
         let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-        match hub.project_press(field, None) {
+        match hub.project_press(field, None, None) {
             ProjectPress::Hud => {}
             other => panic!("a field press while the form is live is consumed, not {other:?}"),
         }
-        match hub.project_press(None, row) {
+        match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row press while the form is live is consumed, not {other:?}"),
         }
@@ -3290,5 +3291,203 @@ mod tests {
         assert!(dirty, "the completed edit is dirty");
         assert_eq!(undo, 1, "one completed gesture is one edit");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WAVE-1A STEP-2 WITNESS (the inspector's transform groups
+    /// through the FULL UI path — the selector row, the field
+    /// press, the typed draft, the Enter commit): selecting the
+    /// Turn group and typing a rotation commits through the
+    /// service's value op — the value is DURABLE the moment it
+    /// commits (there is no scale/rotation drag, so no working
+    /// state: the dirty flag — the translation's own derivation —
+    /// never lies about it), the reopened project carries the
+    /// rotation bit-exactly (save/reopen equality), the same-value
+    /// commit appends nothing (the service's own no-op law), a
+    /// signed-zero rotation is a REAL revision (the #226 law on the
+    /// new triples), and the group switch mid-entry discards the
+    /// draft (the click-away rule). The Move group's flow is
+    /// unchanged (the m3 batteries' own witnesses).
+    #[test]
+    fn the_inspector_edits_rotation_and_scale_through_the_service_seam() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("turned").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The field needs a selection first (the m2c clean-start
+        // contract) — the row press selects without moving.
+        match hub.project_press(None, Some(0), None) {
+            ProjectPress::Hud => {}
+            other => panic!("a row press selects, not {other:?}"),
+        }
+        let layout = Layout::new(MENU_SIZE);
+        // The Turn slot (the selector row's second slot).
+        let turn = layout.inspector_group_at(MENU_SIZE, [660.0, 254.0]);
+        assert_eq!(turn, Some(TransformGroup::Rotation));
+        match hub.project_press(None, None, turn) {
+            ProjectPress::Hud => {}
+            other => panic!("a group press is a HUD press, not {other:?}"),
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the group press left the project screen");
+            };
+            assert_eq!(state.inspector.group(), TransformGroup::Rotation);
+            assert!(!state.inspector.is_active(), "no entry began");
+        }
+        // The rotation entry: the X field seeds from the rotation
+        // triple's current value (0), typing replaces it.
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        match hub.project_press(field, None, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the field press left the project screen");
+            };
+            assert_eq!(
+                state.inspector.draft(),
+                "0",
+                "the seed is the rotation value"
+            );
+        }
+        hub.text("1.5");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the commit left the project screen");
+            };
+            assert!(!state.inspector.is_active(), "the commit ended the entry");
+            assert_eq!(
+                state.service.object().rotation,
+                [1.5, 0.0, 0.0],
+                "the rotation committed through the service's value op"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "the transform commit never lies about the dirty flag — the value is durable"
+            );
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                0,
+                "a transform edit mints no translation pair"
+            );
+        }
+        // The group switch mid-entry discards the draft (the
+        // click-away rule): begin a scale entry, switch groups
+        // before committing, and the draft is gone.
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        match hub.project_press(field, None, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("9");
+        let size = layout.inspector_group_at(MENU_SIZE, [706.0, 254.0]);
+        assert_eq!(size, Some(TransformGroup::Scale));
+        match hub.project_press(None, None, size) {
+            ProjectPress::Hud => {}
+            other => panic!("a group press is a HUD press, not {other:?}"),
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the group press left the project screen");
+            };
+            assert!(!state.inspector.is_active(), "the switch ended the entry");
+            assert_eq!(state.inspector.group(), TransformGroup::Scale);
+            assert_eq!(
+                state.service.object().scale,
+                [1.0, 1.0, 1.0],
+                "the discarded draft committed nothing"
+            );
+        }
+        // The scale entry on the same flow: the Y field seeds from
+        // the identity scale's Y axis (1), typing replaces it.
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        match hub.project_press(field, None, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("2");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the commit left the project screen");
+            };
+            assert_eq!(
+                state.service.object().scale,
+                [1.0, 2.0, 1.0],
+                "the scale committed through the service's value op"
+            );
+        }
+        // The same-value commit appends nothing (the service's own
+        // no-op law): retype the same rotation.
+        let turn = layout.inspector_group_at(MENU_SIZE, [660.0, 254.0]);
+        match hub.project_press(None, None, turn) {
+            ProjectPress::Hud => {}
+            other => panic!("a group press is a HUD press, not {other:?}"),
+        }
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        match hub.project_press(field, None, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("1.5");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The signed-zero arm (the #226 law on the new triples): a
+        // typed −0 over the rotation's +0 Y axis is a REAL edit —
+        // the section carries the sign bit (the absent-when-default
+        // law compares bits, never `f32 ==`).
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        match hub.project_press(field, None, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("-0");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the commit left the project screen");
+            };
+            assert_eq!(
+                state.service.object().rotation,
+                [1.5, -0.0, 0.0],
+                "the signed-zero rotation committed as its own bits"
+            );
+        }
+        // Close (not Quit) so the session's crossing lock releases
+        // before the relaunch opens the same project — the battery's
+        // own close-then-reopen discipline.
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The reopen carries every transform bit-exactly.
+        let mut relaunched = test_hub(&root);
+        let path = root.join("turned").canonicalize().unwrap();
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(path.to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        {
+            let Screen::Project(state) = &relaunched.screen else {
+                panic!("the reopen left the project screen");
+            };
+            assert_eq!(state.service.object().rotation, [1.5, -0.0, 0.0]);
+            assert_eq!(state.service.object().scale, [1.0, 2.0, 1.0]);
+            assert!(
+                state.service.object().rotation[1].to_bits() == (-0.0f32).to_bits(),
+                "the signed zero survives the reopen as its own bits"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "the reopened project starts clean — the transforms are durable"
+            );
+        }
+        relaunched.apply(Action::Quit);
+        let _ = fs::remove_dir_all(root);
     }
 }
