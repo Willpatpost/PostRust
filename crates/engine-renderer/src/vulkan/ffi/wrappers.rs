@@ -200,6 +200,43 @@
 //!   allocation sites keep riding it (the L3g-6/L3h-7 records' clause:
 //!   swapchain.rs's own edge still constrains the signature; the
 //!   DeviceTable.allocate_memory field stays masked with it).
+//! - Plus the L3l record surface the frame migration grew (design §8's
+//!   MID BAND — the BIGGEST SEAM HOLDER of the arc, the pub-face collapse
+//!   point of the L3f-1 row): the module's measured set
+//!   (receiver-typed, multiline-aware): the frame sync/command surface
+//!   across 61 device call sites — the per-slot acquire semaphores, the
+//!   per-image present-wait table, the slot/per-image fences, the slot
+//!   command buffers, the timestamp query pool, the recording chain
+//!   (begin/reset-query/write-timestamp/begin-render-pass/set-viewport/
+//!   set-scissor/push-constants/end-render-pass/reset-command-buffer) and
+//!   the three queue edges; 35 distinct methods — TWENTY already
+//!   rode L3b/L3e/L3f/L3g/L3i (the fence family, `wait_for_fences`, the
+//!   pool/allocate/begin/end chain, `queue_submit`, the
+//!   barrier/copy-buffer-to-image command, the vertex/index/sets bind
+//!   trio and the draw pair);
+//!   the FIFTEEN grown here take the rest:
+//!   `create_semaphore`, `destroy_semaphore`, `reset_fences`,
+//!   `create_query_pool`, `destroy_query_pool`,
+//!   `get_query_pool_results`, `reset_command_buffer`,
+//!   `cmd_reset_query_pool`, `cmd_write_timestamp`,
+//!   `cmd_begin_render_pass`, `cmd_end_render_pass`, `cmd_set_viewport`,
+//!   `cmd_set_scissor`, `cmd_push_constants`, AND
+//!   `cmd_copy_image_to_buffer` — the census correction of this
+//!   landing's own first pass: the frame's capture readback rides the
+//!   image→buffer copy (vkCmdCopyImageToBuffer), NOT its buffer→image
+//!   twin — the table field (tables.rs:324) + the signature probe
+//!   (signatures.rs:1017) + the abi parity (abi.rs:449) pre-existed as
+//!   L2 material; the WRAPPER method had never grown (the frame rode
+//!   the ash veneer for it — the first build caught the missing method:
+//!   E0599, the honest-record class). Every one of the fifteen's table
+//!   field + signature probe + roundtrip witness pre-existed (the
+//!   99-command surface — all fifteen verified pre-edit); the wrapper
+//!   methods were the only missing piece. The frame's own vk surface
+//!   collapses to the remaining named holds (the error surface's
+//!   vk::Result normalization — seam 9's shape; the pipelines/
+//!   swapchain-adjacent vk faces their own migrations own;
+//!   `VulkanContext::allocate_memory`'s vk-info seam — the L3g-6/L3h-7/
+//!   L3k-3 records stand).
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -2263,6 +2300,45 @@ impl Device {
         };
     }
 
+    /// `vkCmdCopyImageToBuffer` — copies from an image into a buffer
+    /// (L3l — the frame migration's bounded capture readback: the whole
+    /// acquired swapchain image copied into the mapped destination —
+    /// the transpose ride of `cmd_copy_buffer_to_image`). The count
+    /// rides the region slice's own `len()` — the L2b standing law. The
+    /// registry signature takes NO device argument. Vulkan contract (the
+    /// caller's documented safety): the command buffer is recording;
+    /// the image/buffer are live of this device (the caller's states);
+    /// the stated layout matches the image's current layout (the
+    /// caller's barrier discipline — TRANSFER_SRC here); each region's
+    /// offsets/sizes lie within the image and the buffer (the caller's
+    /// record discipline — the sizing is the destination formation's).
+    pub fn cmd_copy_image_to_buffer(
+        &self,
+        command_buffer: types::CommandBuffer,
+        src_image: types::Image,
+        src_image_layout: types::ImageLayout,
+        dst_buffer: types::Buffer,
+        regions: &[types::BufferImageCopy],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording (the caller's
+        // documented contract); `regions` is a caller-owned live slice,
+        // its length the count its pointer rides (the count/pointer-pair
+        // law); the image/buffer are live with the stated layout (the
+        // caller's record + barrier discipline); the device is this
+        // context's own and live.
+        unsafe {
+            (self.table.cmd_copy_image_to_buffer)(
+                command_buffer,
+                src_image,
+                src_image_layout,
+                dst_buffer,
+                regions.len() as u32,
+                regions.as_ptr(),
+            )
+        };
+    }
+
     /// `vkCmdPipelineBarrier` — the execution/memory dependency
     /// barrier of a recording (L3i — the staging migration's
     /// replay-executor surface: the replay log's barrier pairs execute
@@ -2312,6 +2388,349 @@ impl Device {
                 buffer_memory_barriers.as_ptr(),
                 image_memory_barriers.len() as u32,
                 image_memory_barriers.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkCreateSemaphore` — creates the binary semaphore (L3l — the
+    /// frame migration's acquisition/presentation sync objects: the
+    /// per-slot acquire semaphores and the per-image present-wait table).
+    /// The create-info's flags are the caller's stated state
+    /// (`SIGNALED` for the slot fences' sibling shape — the frame build's
+    /// own create-infos are manual, the L2b law); the Vulkan result rides
+    /// to the caller UNMAPPED (the caller's choke point keeps the
+    /// device-loss typing — no drift). Vulkan contract (the caller's
+    /// documented safety): allocation callbacks null; the semaphore is
+    /// owned by the caller from creation and destroyed exactly once by
+    /// its one owner (the frame state's destroy ladder).
+    pub fn create_semaphore(
+        &self,
+        create_info: &types::SemaphoreCreateInfo,
+    ) -> Result<types::Semaphore, types::Result> {
+        let mut semaphore = types::Semaphore::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references a caller-owned local;
+        // allocation callbacks null; the semaphore is the caller's own
+        // from creation.
+        let result = unsafe {
+            (self.table.create_semaphore)(self.handle, create_info, null(), &mut semaphore)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(semaphore)
+    }
+
+    /// `vkDestroySemaphore` — the semaphore's ONE destruction (L3l — the
+    /// frame state's teardown ladder and the failed-acquisition
+    /// replacement arm's stale-handle retirement; allocation callbacks
+    /// null). Vulkan contract (the caller's documented safety): the
+    /// semaphore was created by this device and no pending submission or
+    /// present wait references it (the caller's drain discipline).
+    pub fn destroy_semaphore(&self, semaphore: types::Semaphore) {
+        // SAFETY: the device is this context's own and live (the caller
+        // owns the exactly-once discipline); allocation callbacks null;
+        // the semaphore is the caller's own released handle.
+        unsafe { (self.table.destroy_semaphore)(self.handle, semaphore, null()) };
+    }
+
+    /// `vkResetFences` — resets the fences to unsignaled (L3l — the frame
+    /// path's commit-step reset and the failed-acquisition arms' fence
+    /// state repair). The count rides the fence slice's own `len()` —
+    /// the L2b standing law (each count IS the same slice's `len()` its
+    /// pointer rides); an empty slice rides its zero count. The Vulkan
+    /// result rides UNMAPPED (the caller's choke point). Vulkan contract
+    /// (the caller's documented safety): every fence is a live fence of
+    /// this device and no wait references its current state.
+    pub fn reset_fences(&self, fences: &[types::Fence]) -> Result<(), types::Result> {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `fences` is a caller-owned live slice whose
+        // length is its pointer's count (the count/pointer-pair law);
+        // the device is this context's own and live.
+        let result =
+            unsafe { (self.table.reset_fences)(self.handle, fences.len() as u32, fences.as_ptr()) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
+    /// `vkCreateQueryPool` — creates the query pool (L3l — the frame
+    /// state's timestamp pool: the GPU-render-time measurement's storage,
+    /// one slot-pair per frame slot). The create-info carries the
+    /// registry's stated `query_type`/`query_count` (the frame build
+    /// states both from its own slot arithmetic — the L2b law). The Vulkan
+    /// result rides UNMAPPED (the caller's choke point). Vulkan contract
+    /// (the caller's documented safety): allocation callbacks null; the
+    /// pool is owned by the caller from creation and destroyed exactly
+    /// once by its one owner (the frame state's destroy ladder).
+    pub fn create_query_pool(
+        &self,
+        create_info: &types::QueryPoolCreateInfo,
+    ) -> Result<types::QueryPool, types::Result> {
+        let mut query_pool = types::QueryPool::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references a caller-owned local;
+        // allocation callbacks null; the pool is the caller's own from
+        // creation.
+        let result = unsafe {
+            (self.table.create_query_pool)(self.handle, create_info, null(), &mut query_pool)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(query_pool)
+    }
+
+    /// `vkDestroyQueryPool` — the query pool's ONE destruction (L3l — the
+    /// frame state's teardown ladder; allocation callbacks null). Vulkan
+    /// contract (the caller's documented safety): the pool was created by
+    /// this device and every query it holds resolved (the caller's
+    /// timestamps_written gate).
+    pub fn destroy_query_pool(&self, query_pool: types::QueryPool) {
+        // SAFETY: the device is this context's own and live (the caller
+        // owns the exactly-once discipline); allocation callbacks null;
+        // the pool is the caller's own released handle.
+        unsafe { (self.table.destroy_query_pool)(self.handle, query_pool, null()) };
+    }
+
+    /// `vkGetQueryPoolResults` — reads the query results (L3l — the frame
+    /// state's before-presentation timestamp read). The count, data size,
+    /// and stride are DERIVED from the typed result slice: `queryCount`
+    /// IS the slice's `len()`, `dataSize` the slice's byte length, and
+    /// `stride` the u64 element size — the count/pointer-pair law applied
+    /// at the caller's typed buffer (the L2b law on the slice itself; the
+    /// TYPE_64 flag obligates the 64-bit form). The Vulkan result rides
+    /// UNMAPPED (the caller's choke point types a failed read as the
+    /// environment-diagnostics record). Vulkan contract (the caller's
+    /// documented safety): every queried query range was written by a
+    /// completed submission (the caller's wait/resolve discipline —
+    /// finding E's never-block-read-unwritten-queries policy) and the
+    /// slice outlives the call.
+    pub fn get_query_pool_results(
+        &self,
+        query_pool: types::QueryPool,
+        first_query: u32,
+        data: &mut [u64],
+        flags: types::QueryResultFlags,
+    ) -> Result<(), types::Result> {
+        let element_size = size_of::<u64>();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `data` is a caller-owned live buffer — the
+        // count IS its length and the byte span its whole allocation
+        // (the stride is the element size under the TYPE_64 form); the
+        // queries referenced were written and resolved (the caller's
+        // discipline); the device is this context's own and live.
+        let result = unsafe {
+            (self.table.get_query_pool_results)(
+                self.handle,
+                query_pool,
+                first_query,
+                data.len() as u32,
+                // The byte span IS the slice's own allocation (the
+                // clippy-endorsed form of `len * element_size` —
+                // identical value; TYPE_64's 64-bit element contract
+                // keeps the stride the element size).
+                core::mem::size_of_val(data),
+                data.as_mut_ptr().cast(),
+                element_size as types::DeviceSize,
+                flags,
+            )
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
+    /// `vkResetCommandBuffer` — resets a command buffer to its initial
+    /// state (L3l — the failed-acquisition disposition's best-effort
+    /// reset of a possibly-recorded slot buffer; the registry signature
+    /// takes NO device argument — the command buffer carries the
+    /// dispatch). The Vulkan result rides UNMAPPED (the caller
+    /// deliberately discards it — a failed reset surfaces at the next
+    /// frame's begin as a typed error, fail-visible). Vulkan contract
+    /// (the caller's documented safety): the buffer belongs to a live
+    /// pool of this device and its prior submission completed (the
+    /// caller's fence-wait proof).
+    pub fn reset_command_buffer(
+        &self,
+        command_buffer: types::CommandBuffer,
+        flags: types::CommandBufferResetFlags,
+    ) -> Result<(), types::Result> {
+        // SAFETY: the command buffer is the caller's own (the recorded
+        // pool's); the flags are the caller's reset posture; the buffer
+        // is not pending (the caller's discipline).
+        let result = unsafe { (self.table.reset_command_buffer)(command_buffer, flags) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
+    /// `vkCmdResetQueryPool` — resets a query range (L3l — the frame
+    /// recording's per-slot timestamp-pair reset before the write). The
+    /// registry signature takes NO device argument. Vulkan contract (the
+    /// caller's documented safety): the command buffer is recording; the
+    /// range lies inside the live pool's `queryCount` (the caller's
+    /// slot arithmetic).
+    pub fn cmd_reset_query_pool(
+        &self,
+        command_buffer: types::CommandBuffer,
+        query_pool: types::QueryPool,
+        first_query: u32,
+        query_count: u32,
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording (the caller's
+        // documented contract); `query_pool` is live of this device and
+        // `[first_query, first_query + query_count)` lies within it.
+        unsafe {
+            (self.table.cmd_reset_query_pool)(command_buffer, query_pool, first_query, query_count)
+        };
+    }
+
+    /// `vkCmdWriteTimestamp` — writes the GPU timestamp at a pipeline
+    /// stage (L3l — the frame recording's per-slot begin/end pair,
+    /// correct's finding E's measurement points). The registry signature
+    /// takes NO device argument. Vulkan contract (the caller's documented
+    /// safety): the command buffer is recording; the stage is reached by
+    /// the recorded pass; the query lies inside the live pool's
+    /// `queryCount`.
+    pub fn cmd_write_timestamp(
+        &self,
+        command_buffer: types::CommandBuffer,
+        pipeline_stage: types::PipelineStageFlags,
+        query_pool: types::QueryPool,
+        query: u32,
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording; `query_pool` is
+        // live of this device and `query` lies within its `queryCount`.
+        unsafe {
+            (self.table.cmd_write_timestamp)(command_buffer, pipeline_stage, query_pool, query)
+        };
+    }
+
+    /// `vkCmdBeginRenderPass` — begins the inline-subpass render pass
+    /// (L3l — the frame recording's main pass). The begin-info's
+    /// `clear_value_count`/`p_clear_values` pair is the caller's
+    /// create-info discipline (the L2b law stated at the caller's
+    /// construction — the count IS the same array's `len()` its pointer
+    /// rides). The registry signature takes NO device argument. Vulkan
+    /// contract (the caller's documented safety): the command buffer is
+    /// recording and newly begun; the render pass/framebuffer are live of
+    /// this device (the caller's states); the clear values match the
+    /// attachments' formats/layout.
+    pub fn cmd_begin_render_pass(
+        &self,
+        command_buffer: types::CommandBuffer,
+        render_pass_begin: &types::RenderPassBeginInfo,
+        contents: types::SubpassContents,
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording;
+        // `render_pass_begin` references caller-owned locals alive for
+        // the call (its count/pointer pair stated at construction).
+        unsafe { (self.table.cmd_begin_render_pass)(command_buffer, render_pass_begin, contents) };
+    }
+
+    /// `vkEndRenderPass` — ends the current render pass (L3l — the frame
+    /// recording's main-pass close). The registry signature takes NO
+    /// device argument. Vulkan contract (the caller's documented safety):
+    /// the command buffer is recording with an inline subpass content
+    /// state begun above.
+    pub fn cmd_end_render_pass(&self, command_buffer: types::CommandBuffer) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording with an open
+        // inline render pass.
+        unsafe { (self.table.cmd_end_render_pass)(command_buffer) };
+    }
+
+    /// `vkCmdSetViewport` — sets the viewports (L3l — the frame
+    /// recording's per-slot viewport pair and the foreground's depth-
+    /// window override). The count rides the viewport slice's own
+    /// `len()` — the L2b standing law (the count IS the same slice's
+    /// `len()` its pointer rides). The registry signature takes NO
+    /// device argument. Vulkan contract (the caller's documented safety):
+    /// the command buffer is recording; `firstViewport + count` lies
+    /// within the bound pipeline's viewport range.
+    pub fn cmd_set_viewport(
+        &self,
+        command_buffer: types::CommandBuffer,
+        first_viewport: u32,
+        viewports: &[types::Viewport],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `viewports` is a caller-owned live slice whose
+        // length is its pointer's count (the count/pointer-pair law);
+        // `command_buffer` is recording.
+        unsafe {
+            (self.table.cmd_set_viewport)(
+                command_buffer,
+                first_viewport,
+                viewports.len() as u32,
+                viewports.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkCmdSetScissor` — sets the scissors (L3l — the frame recording's
+    /// per-slot scissor). The count rides the scissor slice's own
+    /// `len()` — the L2b standing law. The registry signature takes NO
+    /// device argument. Vulkan contract (the caller's documented safety):
+    /// the command buffer is recording; `firstScissor + count` lies
+    /// within the bound pipeline's scissor range.
+    pub fn cmd_set_scissor(
+        &self,
+        command_buffer: types::CommandBuffer,
+        first_scissor: u32,
+        scissors: &[types::Rect2D],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `scissors` is a caller-owned live slice whose
+        // length is its pointer's count (the count/pointer-pair law);
+        // `command_buffer` is recording.
+        unsafe {
+            (self.table.cmd_set_scissor)(
+                command_buffer,
+                first_scissor,
+                scissors.len() as u32,
+                scissors.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkCmdPushConstants` — pushes the constants into the bound layout's
+    /// range (L3l — the frame recording's per-pass camera push). The
+    /// `size` rides the values slice's own `len()` — the L2b standing law
+    /// (the byte slice IS the count/pointer pair's source — the
+    /// `cmd_update_buffer` form; the caller's pod bytes are the slice).
+    /// The registry signature takes NO device argument. Vulkan contract
+    /// (the caller's documented safety): the command buffer is recording
+    /// with the layout bound; `[offset, offset + size)` lies within the
+    /// staged range and the values are fully initialized.
+    pub fn cmd_push_constants(
+        &self,
+        command_buffer: types::CommandBuffer,
+        layout: types::PipelineLayout,
+        stage_flags: types::ShaderStageFlags,
+        offset: u32,
+        values: &[u8],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `values` is a caller-owned live byte slice —
+        // its length IS the registry's `size` (the count/pointer-pair
+        // law); `layout` is live of this device and bound with `stage_flags`
+        // in scope; `command_buffer` is recording.
+        unsafe {
+            (self.table.cmd_push_constants)(
+                command_buffer,
+                layout,
+                stage_flags,
+                offset,
+                values.len() as u32,
+                values.as_ptr().cast(),
             )
         };
     }

@@ -817,7 +817,12 @@ impl Renderer {
             color_space,
             pipes.render_pass,
             depth_format,
-            vk::SwapchainKHR::null(),
+            // L3l (the lead's pre-ruled site — the L3f-1 collapse):
+            // the swapchain state's own handle currency is the ffi
+            // transcription now; the null rides the same route the
+            // disclosure class documented (this module's chain to the
+            // transcriptions — textures.rs's re-export, lib.rs:56).
+            crate::textures::SwapchainKHR::null(),
         ) {
             Ok(swapchain) => swapchain,
             Err(error) => {
@@ -839,7 +844,17 @@ impl Renderer {
             gpu_name: ctx.gpu_name.clone(),
             device_type: ctx.device_type.clone(),
             api_version: ctx.api_version.clone(),
-            present_mode: present_mode_str(swapchain.present_mode).to_string(),
+            // L3l (the L3f-1 collapse — the frame band's consumer
+            // reads): the state's present_mode/format fields are the
+            // ffi transcription's now; config's helper faces + the
+            // error surface's Debug form hold vk (the type-literal /
+            // error-surface migrations are the final landing's — seam
+            // 9's name). The same registry bits convert at these
+            // named edges (value-identical — the Debug text identical).
+            present_mode: present_mode_str(vk::PresentModeKHR::from_raw(
+                swapchain.present_mode.as_raw(),
+            ))
+            .to_string(),
             supported_present_modes: ctx
                 .supported_present_modes
                 .iter()
@@ -847,7 +862,11 @@ impl Renderer {
                 .collect(),
             composite_alpha: crate::config::composite_alpha_str(swapchain.composite_alpha.mode)
                 .to_string(),
-            surface_format: format!("{:?}", swapchain.format),
+            // L3l: same named-edge conversion as the present_mode read
+            // above (the state's format field is ffi now; the Debug
+            // form renders the vk face — the same registry bits, the
+            // same text).
+            surface_format: format!("{:?}", vk::Format::from_raw(swapchain.format.as_raw())),
             extent: (swapchain.extent.width, swapchain.extent.height),
             swapchain_images: swapchain.image_count,
             frames_presented: 0,

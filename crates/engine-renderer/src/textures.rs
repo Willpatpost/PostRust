@@ -62,10 +62,15 @@ use ash::vk::Handle;
 // witnesses (tests/color_contract.rs, tests/scene_replacement.rs) and
 // scene_description.rs's in-file generator test name them here — the
 // re-export is their only crate-reachable route (the ffi tree itself
-// stays private: vulkan.rs's `mod ffi`). Named items only; the
+// stays private: vulkan.rs's `mod ffi`). L3l adds the ONE handle type
+// outside the vulkan module tree that a pre-ruled consumer site names:
+// `SwapchainKHR` — renderer.rs's swapchain-state initial value (the
+// L3f-1 collapse's :820 edge — the lead's pre-ruled site; the state's
+// own handle currency is the ffi transcription now, and this module's
+// chain is the renderer's only route to it). Named items only; the
 // whole-workspace tree-walk's external consumers read none of these
 // (the re-export surface's census — the disclosure proof).
-pub use super::ffi::types::{ColorSpaceKHR, Extent2D, Format};
+pub use super::ffi::types::{ColorSpaceKHR, Extent2D, Format, SwapchainKHR};
 
 // ═════════════════ the contract's types and pure functions ═════════════════
 // (no Vulkan state — every item here is CPU-verifiable; the tests in

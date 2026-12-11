@@ -47,8 +47,11 @@
 //! `policy_tests::the_collapsed_frame_parameters_are_copy_stack_data`.
 
 use ash::vk;
-// The ash Handle trait — the L3a frame.rs seam's ash→ffi conversions
-// read the ash handles' `as_raw` through it.
+// The ash Handle trait — the error surface's vk handles + the committed
+// edges' vk-typed sources (the pipelines/swapchain-adjacent faces their
+// own migrations own; the seam-9 error conversion's `as_raw` reads) still
+// need it. L3l: the frame's OWN state/call currency is the ffi
+// transcription (the L3f-1 row's pub-face collapse executed here).
 use ash::vk::Handle;
 
 use super::RendererError;
@@ -80,8 +83,8 @@ use crate::submission::FrameInputs;
 /// signaled before growing or writing it.
 #[derive(Default)]
 struct OverlaySlot {
-    buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    buffer: ftypes::Buffer,
+    memory: ftypes::DeviceMemory,
     mapped: *mut core::ffi::c_void,
     capacity: u32,
 }
@@ -100,17 +103,18 @@ impl OverlaySlot {
         let capacity = Self::capacity_for(self.capacity, required);
         if capacity != self.capacity {
             let bytes = u64::from(capacity) * size_of::<OverlayVertex>() as u64;
-            // L3g seam (design §9): resources.rs is migrated — the
-            // usage flag converts at the call and the returned handles
-            // round-trip into this slot's ash currency below (the file
-            // keeps its ash currency until its own migration;
-            // value-identical).
+            // L3l: resources.rs and this module are the ffi
+            // transcription's currency now (the L3g-4 carve row's
+            // designated collapse — frame.rs's own migration): the
+            // helper's return is a SAME-TYPED handoff into this slot's
+            // pair (the L3g-era vk round-trips DELETED, not
+            // accumulated; the L3b truth-up law).
             let (buffer, memory, mapped) =
                 create_mapped_buffer(ctx, ftypes::BufferUsageFlags::VERTEX_BUFFER, bytes)?;
             self.destroy(ctx);
             *self = Self {
-                buffer: vk::Buffer::from_raw(buffer.as_raw()),
-                memory: vk::DeviceMemory::from_raw(memory.as_raw()),
+                buffer,
+                memory,
                 mapped,
                 capacity,
             };
@@ -120,17 +124,17 @@ impl OverlaySlot {
 
     fn destroy(&mut self, ctx: &VulkanContext) {
         if self.capacity > 0 {
-            // SAFETY: the pair and its mapping are this slot's own;
-            // the manifest's overlay rule — a slot's buffer grows
+            // The pair and its mapping are this slot's own; the
+            // manifest's overlay rule — a slot's buffer grows
             // only after that slot's fence wait — makes the reserve
             // replacement safe, and the frame-state teardown runs
             // after the owning Renderer's device idle; the default
-            // reset below makes the destroy exactly-once.
-            unsafe {
-                ctx.device.unmap_memory(self.memory);
-                ctx.device.destroy_buffer(self.buffer, None);
-                ctx.device.free_memory(self.memory, None);
-            }
+            // reset below makes the destroy exactly-once. L3l: the
+            // wrappers carry the unsafe inside (the unmap→destroy→
+            // free order EXACT).
+            ctx.ffi_device().unmap_memory(self.memory);
+            ctx.ffi_device().destroy_buffer(self.buffer);
+            ctx.ffi_device().free_memory(self.memory);
             *self = Self::default();
         }
     }
@@ -172,9 +176,9 @@ pub(crate) struct FrameState {
     /// per-slot command buffers are re-recorded every frame, and the
     /// per-slot fence proves a buffer is no longer pending when its
     /// re-record begins.
-    pub command_pool: vk::CommandPool,
-    pub command_buffers: Vec<vk::CommandBuffer>,
-    pub image_available: Vec<vk::Semaphore>,
+    pub command_pool: ftypes::CommandPool,
+    pub command_buffers: Vec<ftypes::CommandBuffer>,
+    pub image_available: Vec<ftypes::Semaphore>,
     /// Presentation-wait semaphores indexed by **swapchain image**
     /// (corrective finding C): the submit fence proves the graphics work
     /// finished, never that the presentation engine stopped waiting on
@@ -182,10 +186,10 @@ pub(crate) struct FrameState {
     /// a semaphore with an outstanding wait. Indexing by image ties reuse
     /// to re-acquisition of that image. Grown on demand; released only
     /// after `device_wait_idle`.
-    pub present_semaphores: Vec<vk::Semaphore>,
-    pub in_flight: Vec<vk::Fence>,
-    pub images_in_flight: Vec<vk::Fence>,
-    pub timestamp_pool: vk::QueryPool,
+    pub present_semaphores: Vec<ftypes::Semaphore>,
+    pub in_flight: Vec<ftypes::Fence>,
+    pub images_in_flight: Vec<ftypes::Fence>,
+    pub timestamp_pool: ftypes::QueryPool,
     /// False when the graphics queue family exposes no timestamp bits
     /// (corrective finding E).
     pub timestamps_supported: bool,
@@ -371,13 +375,13 @@ impl FrameState {
             population_stamps: PopulationStamps::default(),
             sparse_records: crate::population_snapshot::SparseSlotRecords::new(),
             scene_stamps: std::array::from_fn(|_| None),
-            command_pool: vk::CommandPool::null(),
+            command_pool: ftypes::CommandPool::null(),
             command_buffers: Vec::new(),
             image_available: Vec::new(),
             present_semaphores: Vec::new(),
             in_flight: Vec::new(),
-            images_in_flight: vec![vk::Fence::null(); swapchain_image_count as usize],
-            timestamp_pool: vk::QueryPool::null(),
+            images_in_flight: vec![ftypes::Fence::null(); swapchain_image_count as usize],
+            timestamp_pool: ftypes::QueryPool::null(),
             timestamps_supported: ctx.timestamp_valid_bits > 0,
             timestamps_written: [false; FRAMES_IN_FLIGHT as usize],
             needs_recreate: false,
@@ -405,63 +409,95 @@ impl FrameState {
         ctx: &VulkanContext,
         swapchain_image_count: u32,
     ) -> Result<(), RendererError> {
-        let pool_info = vk::CommandPoolCreateInfo::default()
-            .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
-            .queue_family_index(ctx.graphics_family);
-        // SAFETY: ash FFI — a fresh device object owned by this
-        // state from creation (the manifest's Ownership invariant;
-        // released in `destroy`); the create-info references the
-        // local in scope, and the family is the context's own
-        // graphics family.
-        self.command_pool = unsafe { ctx.device.create_command_pool(&pool_info, None) }
-            .map_err(|error| RendererError::vk(error, "create_command_pool"))?;
-        let allocate_info = vk::CommandBufferAllocateInfo::default()
-            .command_pool(self.command_pool)
-            .level(vk::CommandBufferLevel::PRIMARY)
-            .command_buffer_count(FRAMES_IN_FLIGHT);
-        // SAFETY: ash FFI — allocated from the pool just created
-        // (installed above, alive); the count is FRAMES_IN_FLIGHT,
-        // so every slot's buffer is a distinct fresh handle owned by
-        // this state (the pool's destroy releases them with it).
-        self.command_buffers = unsafe { ctx.device.allocate_command_buffers(&allocate_info) }
-            .map_err(|error| RendererError::vk(error, "allocate_command_buffers"))?;
+        // The create-info is MANUAL (the L2b standing law — the ash
+        // builder sugar is gone with the module's currency; NO
+        // builder-derived count exists in this construction: the pool
+        // info carries no slice, the allocate info's count IS the
+        // state's own slot constant, the query info's count the
+        // per-slot pair — every value below the builder-era derived is
+        // stated here, bit-identical).
+        let pool_info = ftypes::CommandPoolCreateInfo {
+            flags: ftypes::CommandPoolCreateFlags::RESET_COMMAND_BUFFER,
+            queue_family_index: ctx.graphics_family,
+            ..Default::default()
+        };
+        // A fresh device object owned by this state from creation (the
+        // manifest's Ownership invariant; released in `destroy`); the
+        // create-info references the local in scope, and the family is
+        // the context's own graphics family. The callbacks null; the
+        // result rides UNMAPPED to the `RendererError::vk` choke (the
+        // device-loss typing stays — no drift).
+        self.command_pool = ctx
+            .ffi_device()
+            .create_command_pool(&pool_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_command_pool")
+            })?;
+        // Allocated from the pool just created (installed above,
+        // alive); the count is FRAMES_IN_FLIGHT, so every slot's buffer
+        // is a distinct fresh handle owned by this state (the pool's
+        // destroy releases them with it).
+        let allocate_info = ftypes::CommandBufferAllocateInfo {
+            command_pool: self.command_pool,
+            level: ftypes::CommandBufferLevel::PRIMARY,
+            command_buffer_count: FRAMES_IN_FLIGHT,
+            ..Default::default()
+        };
+        self.command_buffers = ctx
+            .ffi_device()
+            .allocate_command_buffers(&allocate_info)
+            .map_err(|error| {
+                RendererError::vk(
+                    vk::Result::from_raw(error.as_raw()),
+                    "allocate_command_buffers",
+                )
+            })?;
 
         for _ in 0..FRAMES_IN_FLIGHT {
-            // SAFETY: ash FFI — a fresh device object (this slot's
-            // acquire semaphore) owned by this state; the manifest's
-            // sync contract pairs it with the slot fence below.
-            let semaphore = unsafe {
-                ctx.device
-                    .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
-            }
-            .map_err(|error| RendererError::vk(error, "create_semaphore"))?;
+            // A fresh device object (this slot's acquire semaphore)
+            // owned by this state; the manifest's sync contract pairs it
+            // with the slot fence below.
+            let semaphore = ctx
+                .ffi_device()
+                .create_semaphore(&ftypes::SemaphoreCreateInfo::default())
+                .map_err(|error| {
+                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_semaphore")
+                })?;
             self.image_available.push(semaphore);
-            // SAFETY: ash FFI — a fresh device object (this slot's
-            // submission fence) created SIGNALED, so the slot's
-            // first fence wait passes immediately (the manifest's
-            // frames-in-flight contract).
-            let fence = unsafe {
-                ctx.device.create_fence(
-                    &vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED),
-                    None,
-                )
-            }
-            .map_err(|error| RendererError::vk(error, "create_fence"))?;
+            // A fresh device object (this slot's submission fence)
+            // created SIGNALED, so the slot's first fence wait passes
+            // immediately (the manifest's frames-in-flight contract).
+            // The create-info states the flag explicitly (the
+            // builder-era `.flags(SIGNALED)` is the same bit).
+            let fence = ctx
+                .ffi_device()
+                .create_fence(&ftypes::FenceCreateInfo {
+                    flags: ftypes::FenceCreateFlags::SIGNALED,
+                    ..Default::default()
+                })
+                .map_err(|error| {
+                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_fence")
+                })?;
             self.in_flight.push(fence);
         }
         self.sync_present_semaphores(ctx, swapchain_image_count)?;
 
         if self.timestamps_supported {
-            let query_info = vk::QueryPoolCreateInfo::default()
-                .query_type(vk::QueryType::TIMESTAMP)
-                .query_count(FRAMES_IN_FLIGHT * 2);
-            // SAFETY: ash FFI — a fresh device object owned by this
-            // state; the query count matches the per-slot pair the
-            // record path writes and the read path consumes (finding
-            // E's policy — written only when the family supports
-            // timestamps, read only once resolved).
-            self.timestamp_pool = unsafe { ctx.device.create_query_pool(&query_info, None) }
-                .map_err(|error| RendererError::vk(error, "create_query_pool"))?;
+            // A fresh device object owned by this state; the query count
+            // matches the per-slot pair the record path writes and the
+            // read path consumes (finding E's policy — written only when
+            // the family supports timestamps, read only once resolved).
+            let query_info = ftypes::QueryPoolCreateInfo {
+                query_type: ftypes::QueryType::TIMESTAMP,
+                query_count: FRAMES_IN_FLIGHT * 2,
+                ..Default::default()
+            };
+            self.timestamp_pool =
+                ctx.ffi_device()
+                    .create_query_pool(&query_info)
+                    .map_err(|error| {
+                        RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_query_pool")
+                    })?;
         }
         Ok(())
     }
@@ -476,15 +512,19 @@ impl FrameState {
     ) -> Result<(), RendererError> {
         let needed = present_semaphore_len_for(self.present_semaphores.len(), image_count as usize);
         while self.present_semaphores.len() < needed {
-            // SAFETY: ash FFI — a fresh device object entering the
-            // per-image present-wait table; the manifest's finding-C
-            // rule — entries are never removed and released only
-            // after `device_wait_idle` — holds for every later use.
-            let semaphore = unsafe {
-                ctx.device
-                    .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
-            }
-            .map_err(|error| RendererError::vk(error, "create present semaphore"))?;
+            // A fresh device object entering the per-image present-wait
+            // table; the manifest's finding-C rule — entries are never
+            // removed and released only after `device_wait_idle` —
+            // holds for every later use.
+            let semaphore = ctx
+                .ffi_device()
+                .create_semaphore(&ftypes::SemaphoreCreateInfo::default())
+                .map_err(|error| {
+                    RendererError::vk(
+                        vk::Result::from_raw(error.as_raw()),
+                        "create present semaphore",
+                    )
+                })?;
             self.present_semaphores.push(semaphore);
         }
         // T06 §4.4: the first-use table grows with the per-image
@@ -501,7 +541,7 @@ impl FrameState {
         &mut self,
         ctx: &VulkanContext,
         image_index: u32,
-    ) -> Result<vk::Semaphore, RendererError> {
+    ) -> Result<ftypes::Semaphore, RendererError> {
         // CA-10 fault knob: the PRESENT-SEMAPHORE boundary (Phase
         // 6.5, post-acquire) — a plan armed here fires before the
         // creation, with the slot fence still signaled and nothing
@@ -519,7 +559,7 @@ impl FrameState {
         ctx: &VulkanContext,
         swapchain_image_count: u32,
     ) -> Result<(), RendererError> {
-        self.images_in_flight = vec![vk::Fence::null(); swapchain_image_count as usize];
+        self.images_in_flight = vec![ftypes::Fence::null(); swapchain_image_count as usize];
         // T06 §4.4: the new chain's images are FRESH (initial layout
         // UNDEFINED, never presented) — the first-use table resets.
         self.image_ever_presented = vec![false; swapchain_image_count as usize];
@@ -527,35 +567,35 @@ impl FrameState {
     }
 
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
-        // SAFETY: the destruction-order manifest (vulkan.rs) — the
-        // owning Renderer idled the device before this teardown
-        // (its Drop's ladder), so no pending submission or
-        // outstanding present wait references any handle below;
-        // every handle is this state's own field or vector entry,
-        // released exactly once in manifest order — the query pool,
-        // the fences, the present semaphores, the acquire
-        // semaphores, the capture pair, the overlay slots' mapped
-        // buffers, and the command pool last (freeing its buffers).
-        unsafe {
-            ctx.device.destroy_query_pool(self.timestamp_pool, None);
-            for fence in &self.in_flight {
-                ctx.device.destroy_fence(*fence, None);
-            }
-            self.in_flight.clear();
-            for semaphore in &self.present_semaphores {
-                ctx.device.destroy_semaphore(*semaphore, None);
-            }
-            self.present_semaphores.clear();
-            for semaphore in &self.image_available {
-                ctx.device.destroy_semaphore(*semaphore, None);
-            }
-            self.image_available.clear();
-            self.capture.destroy(ctx);
-            for overlay in &mut self.overlay_slots {
-                overlay.destroy(ctx);
-            }
-            ctx.device.destroy_command_pool(self.command_pool, None);
+        // The destruction-order manifest (vulkan.rs) — the owning
+        // Renderer idled the device before this teardown (its Drop's
+        // ladder), so no pending submission or outstanding present wait
+        // references any handle below; every handle is this state's own
+        // field or vector entry, released exactly once in manifest
+        // order — the query pool, the fences, the present semaphores,
+        // the acquire semaphores, the capture pair, the overlay slots'
+        // mapped buffers, and the command pool last (freeing its
+        // buffers). L3l: the handles are the ffi currency now — the
+        // wrappers carry the unsafe inside; the ORDER and GUARDS are
+        // byte-unchanged.
+        ctx.ffi_device().destroy_query_pool(self.timestamp_pool);
+        for fence in &self.in_flight {
+            ctx.ffi_device().destroy_fence(*fence);
         }
+        self.in_flight.clear();
+        for semaphore in &self.present_semaphores {
+            ctx.ffi_device().destroy_semaphore(*semaphore);
+        }
+        self.present_semaphores.clear();
+        for semaphore in &self.image_available {
+            ctx.ffi_device().destroy_semaphore(*semaphore);
+        }
+        self.image_available.clear();
+        self.capture.destroy(ctx);
+        for overlay in &mut self.overlay_slots {
+            overlay.destroy(ctx);
+        }
+        ctx.ffi_device().destroy_command_pool(self.command_pool);
     }
 }
 
@@ -1006,11 +1046,11 @@ fn acquire_to_submit(
     pipes: &PipelineState,
     frames: &mut FrameState,
     frame: &InternalFrame<'_>,
-    proxy_sets: Option<[vk::DescriptorSet; 3]>,
+    proxy_sets: Option<[ftypes::DescriptorSet; 3]>,
     outcome: &mut FrameOutcome,
     slot: usize,
     image_index: u32,
-) -> Result<(Option<f64>, u32, vk::Semaphore), RendererError> {
+) -> Result<(Option<f64>, u32, ftypes::Semaphore), RendererError> {
     // Phase 5 — guard_and_timestamps: the per-image guard wait (the
     // LAST wait that can reference this slot's previous signal —
     // the reset is still deferred) and the previous use's timestamp
@@ -1082,33 +1122,23 @@ fn acquire_to_submit(
 fn validate_proxy_materials(
     ctx: &VulkanContext,
     proxy: Option<&proxy_draw::ProxyFrameUpload<'_>>,
-) -> Result<Option<[vk::DescriptorSet; 3]>, RendererError> {
+) -> Result<Option<[ftypes::DescriptorSet; 3]>, RendererError> {
     let proxy_sets = match (ctx.corner.as_ref(), proxy) {
         (Some(corner), Some(upload)) => {
-            // L3d truth-up (design §9 — the raw-handle conversion at the
-            // un-migrated caller's edge): corner.rs is migrated —
-            // material_set hands back the ffi-typed set. The L3c seam's
-            // premise is falsified by proxy_draw.rs's OWN migration:
-            // the binder is ffi-typed now, but the
-            // `[vk::DescriptorSet; 3]` array below never crossed that
-            // interface — proxy_draw consumes sets inside the bind
-            // structs scene_record.rs assembles. This array is THIS
-            // file's plumbing currency: it is handed to the scene
-            // recorder's own ffi conversion at the record_corner_scene
-            // call (the L3a-2 seam pair) and to the post chain's
-            // recorder through post_draw.rs's PostFrameInputs field
-            // (un-migrated — design §8's LAST band). The conversions
-            // below collapse at frame.rs's own migration (design §8's
-            // mid band), with that pair.
-            let npc_set = corner
-                .material_set(upload.npc_material)
-                .map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
-            let vehicle_set = corner
-                .material_set(upload.vehicle_material)
-                .map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
-            let rain_set = corner
-                .material_set(upload.rain_material)
-                .map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
+            // L3l (the L3c-2/L3d-4 rows' designated collapse — frame.rs's
+            // own migration): corner.rs is migrated and THIS array is
+            // this file's plumbing currency — the material sets are the
+            // ffi transcription's now, the array is ffi-typed, and the
+            // L3d-era `vk::DescriptorSet::from_raw` round-trips are
+            // DELETED, not accumulated (the L3b truth-up law). The
+            // array feeds the scene recorder's ffi call edge as a
+            // same-typed handoff (the L3a-2 pair's scene-record half)
+            // and the post chain's recorder through post_draw.rs's
+            // `PostFrameInputs` field (un-migrated — design §8's LAST
+            // band; that edge converts at the literal, named).
+            let npc_set = corner.material_set(upload.npc_material);
+            let vehicle_set = corner.material_set(upload.vehicle_material);
+            let rain_set = corner.material_set(upload.rain_material);
             if (upload.npc_count > 0 && npc_set.is_none())
                 || (upload.vehicle_count > 0 && vehicle_set.is_none())
                 || (upload.rain_count > 0 && rain_set.is_none())
@@ -1120,9 +1150,9 @@ fn validate_proxy_materials(
                 )));
             }
             Some([
-                npc_set.unwrap_or(vk::DescriptorSet::null()),
-                vehicle_set.unwrap_or(vk::DescriptorSet::null()),
-                rain_set.unwrap_or(vk::DescriptorSet::null()),
+                npc_set.unwrap_or(ftypes::DescriptorSet::null()),
+                vehicle_set.unwrap_or(ftypes::DescriptorSet::null()),
+                rain_set.unwrap_or(ftypes::DescriptorSet::null()),
             ])
         }
         // A proxy upload without scene resources is structurally
@@ -1160,22 +1190,25 @@ fn wait_slot_fence(
     // itself reports the fence unsignaled (a loss at the poll surfaces
     // as the typed loss instead; a fence that signaled between the
     // wait and the poll proceeds — never a false stuck report).
-    // SAFETY: ash FFI — the fence is this slot's own (created
-    // SIGNALED at build); the wait is bounded by WAIT_TIMEOUT_NS
-    // (the manifest's fence-wait bound) and vkWaitForFences never
-    // resets (a later wait on the same signal passes immediately).
-    let waited = unsafe {
-        ctx.device
-            .wait_for_fences(&[frames.in_flight[slot]], true, WAIT_TIMEOUT_NS)
-    };
+    // L3l: the wait/poll ride our chain (the wrappers carry the unsafe
+    // inside); the fence is this slot's own (created SIGNALED at build);
+    // the wait is bounded by WAIT_TIMEOUT_NS (the manifest's
+    // fence-wait bound) and vkWaitForFences never resets (a later wait
+    // on the same signal passes immediately).
+    let waited = ctx
+        .ffi_device()
+        .wait_for_fences(&[frames.in_flight[slot]], true, WAIT_TIMEOUT_NS);
     match waited {
         Ok(()) => {}
-        // SAFETY: ash FFI — the same slot's own fence; the poll is
-        // the T06 classification's one read (its result feeds the
-        // pure classifier above).
-        Err(vk::Result::TIMEOUT) => match classify_fence_timeout(unsafe {
-            ctx.device.get_fence_status(frames.in_flight[slot])
-        }) {
+        // L3l: the timeout classification's exact shape (the L3i
+        // staging migration's — the poll is the classification's one
+        // read; the ffi result converts at the classifier's edge —
+        // seam 9's name, the registry's own codes).
+        Err(ftypes::Result::TIMEOUT) => match classify_fence_timeout(
+            ctx.ffi_device()
+                .get_fence_status(frames.in_flight[slot])
+                .map_err(|error| vk::Result::from_raw(error.as_raw())),
+        ) {
             FenceTimeoutClass::Signaled => {}
             FenceTimeoutClass::Stuck => {
                 return Err(RendererError::StuckFence {
@@ -1193,7 +1226,7 @@ fn wait_slot_fence(
         },
         Err(error) => {
             return Err(RendererError::vk(
-                error,
+                vk::Result::from_raw(error.as_raw()),
                 "wait_for_fences (slot fence timed out — a submission never completed; \
                  presenting faster than the present mode drains?)",
             ));
@@ -1254,24 +1287,27 @@ fn acquire_with_retry(
     } else if ctx.take_acquire_out_of_date() {
         Err(vk::Result::ERROR_OUT_OF_DATE_KHR)
     } else {
-        // L3f seam (design §9 — the raw-handle conversion at the seam
-        // site): the acquire command rides OUR SwapchainLoader (the ash
+        // L3l (the L3f-3 quintet's COLLAPSE — frame.rs's own migration):
+        // the acquire command rides OUR SwapchainLoader (the ash
         // `swapchain_ext` seam field DIED — this is one of its five
-        // collapsed consumers); the state handles are still frame.rs's
-        // own ash currency — the value-identical conversions collapse
-        // same-typed at frame.rs's own migration. Vulkan contract (the
-        // replaced call's safety, unchanged): the swapchain and
-        // acquire-semaphore handles are the live states' own; the
-        // semaphore is unsignaled at this call (the slot's previous
-        // acquire's signal was consumed by that frame's submit-wait or
-        // its release disposition — the CA-10 drain/replacement proof;
-        // a fresh slot's semaphore starts unsignaled), and the null
-        // fence means no fence signal to reconcile on error.
+        // collapsed consumers) and BOTH state handles are the ffi
+        // transcription's currency now — the former vk→ffi round-trips
+        // are same-typed handoffs, DELETED not accumulated (the L3b
+        // truth-up law); the result still normalizes at the choke (the
+        // error surface's own migration is the final landing's — seam
+        // 9's name). Vulkan contract (the replaced call's safety,
+        // unchanged): the swapchain and acquire-semaphore handles are
+        // the live states' own; the semaphore is unsignaled at this call
+        // (the slot's previous acquire's signal was consumed by that
+        // frame's submit-wait or its release disposition — the CA-10
+        // drain/replacement proof; a fresh slot's semaphore starts
+        // unsignaled), and the null fence means no fence signal to
+        // reconcile on error.
         ctx.swapchain_loader
             .acquire_next_image(
-                ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw()),
+                swapchain.swapchain,
                 100_000_000,
-                ftypes::Semaphore::from_raw(frames.image_available[slot].as_raw()),
+                frames.image_available[slot],
                 ftypes::Fence::null(),
             )
             .map_err(|error| vk::Result::from_raw(error.as_raw()))
@@ -1296,18 +1332,19 @@ fn acquire_with_retry(
                 // original arm reported it on the outcome (the public
                 // recreated contract: callers learn the generation changed).
                 recreated = true;
-                // Retry acquire after preparation — L3f seam (design §9,
-                // as the first site above): the same handle discipline on
-                // the recreated chain (the prepare helper installed it and
-                // its images); the semaphore is still unsignaled — the
-                // out-of-date acquire signaled nothing (the driver contract
-                // the injected knob models verbatim).
+                // Retry acquire after preparation — L3l (the L3f-3
+                // quintet's COLLAPSE, as the first site above): the
+                // same same-typed handle discipline on the recreated
+                // chain (the prepare helper installed it and its
+                // images); the semaphore is still unsignaled — the
+                // out-of-date acquire signaled nothing (the driver
+                // contract the injected knob models verbatim).
                 acquire_result = ctx
                     .swapchain_loader
                     .acquire_next_image(
-                        ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw()),
+                        swapchain.swapchain,
                         100_000_000,
-                        ftypes::Semaphore::from_raw(frames.image_available[slot].as_raw()),
+                        frames.image_available[slot],
                         ftypes::Fence::null(),
                     )
                     .map_err(|error| vk::Result::from_raw(error.as_raw()));
@@ -1353,27 +1390,30 @@ fn guard_image_and_read_timestamps(
     image_index: u32,
 ) -> Result<Option<f64>, RendererError> {
     if let Some(image_fence) = mut_at(&mut frames.images_in_flight, image_index as usize) {
-        if *image_fence != vk::Fence::null() {
-            // SAFETY: ash FFI — the per-image fence is the frame
-            // state's own table entry (a slot fence a previous guard
-            // published; null entries skip above); the wait is the
-            // manifest's per-image guard — acquiring an image
-            // another in-flight submission still reads — bounded by
-            // WAIT_TIMEOUT_NS.
-            let waited = unsafe {
-                ctx.device
-                    .wait_for_fences(&[*image_fence], true, WAIT_TIMEOUT_NS)
-            };
+        if *image_fence != ftypes::Fence::null() {
+            // The per-image fence is the frame state's own table entry
+            // (a slot fence a previous guard published; null entries
+            // skip above); the wait is the manifest's per-image guard —
+            // acquiring an image another in-flight submission still
+            // reads — bounded by WAIT_TIMEOUT_NS. L3l: the wait/poll
+            // ride our chain (the wrappers carry the unsafe inside); the
+            // classification's exact shape as the slot wait (the L3i
+            // migration's — seam 9's edge conversion).
+            let waited = ctx
+                .ffi_device()
+                .wait_for_fences(&[*image_fence], true, WAIT_TIMEOUT_NS);
             match waited {
                 Ok(()) => {}
                 // T06 §4.3: the same one-poll classification as the
                 // slot wait — a timeout is stuck only when the device
                 // says so, and a loss at the poll surfaces typed.
-                Err(vk::Result::TIMEOUT) => {
-                    // SAFETY: ash FFI — the guarded image's own
-                    // fence; the poll is the classification's one
-                    // read (the pure classifier above).
-                    let polled = unsafe { ctx.device.get_fence_status(*image_fence) };
+                Err(ftypes::Result::TIMEOUT) => {
+                    // The guarded image's own fence; the poll is the
+                    // classification's one read (the pure classifier).
+                    let polled = ctx
+                        .ffi_device()
+                        .get_fence_status(*image_fence)
+                        .map_err(|error| vk::Result::from_raw(error.as_raw()));
                     match classify_fence_timeout(polled) {
                         FenceTimeoutClass::Signaled => {}
                         FenceTimeoutClass::Stuck => {
@@ -1394,7 +1434,7 @@ fn guard_image_and_read_timestamps(
                 }
                 Err(error) => {
                     return Err(RendererError::vk(
-                        error,
+                        vk::Result::from_raw(error.as_raw()),
                         "wait image fence (timed out — a submission never completed)",
                     ));
                 }
@@ -1443,16 +1483,14 @@ fn commit_slot_fence(
 ) -> Result<(), RendererError> {
     // Safe to reset only now: every wait that can reference this
     // slot's previous signal has run (Phase 3's wait; the image
-    // guard in Phase 5 — the last one).
-    // SAFETY: ash FFI — the fence is this slot's own; the reset is
-    // legal at exactly this point because the commit is the last
-    // fallible boundary before the submit (the CA-10 deferred-reset
-    // contract this fn's doc carries).
-    unsafe {
-        ctx.device
-            .reset_fences(&[frames.in_flight[slot]])
-            .map_err(|error| RendererError::vk(error, "reset_fences"))?;
-    }
+    // guard in Phase 5 — the last one). L3l: the reset rides our chain
+    // (the wrapper carries the unsafe inside); the fence is this slot's
+    // own; the reset is legal at exactly this point because the commit
+    // is the last fallible boundary before the submit (the CA-10
+    // deferred-reset contract this fn's doc carries).
+    ctx.ffi_device()
+        .reset_fences(&[frames.in_flight[slot]])
+        .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), "reset_fences"))?;
     Ok(())
 }
 
@@ -1551,31 +1589,31 @@ fn dispose_failed_acquisition(
 ) -> RendererError {
     // Best-effort command-buffer reset (a recording-state buffer
     // would refuse the next frame's begin; a clean buffer resets
-    // harmlessly — see the doc above).
-    // SAFETY: ash FFI — the command buffer is this slot's own, and
-    // the pool's RESET_COMMAND_BUFFER flag makes the reset legal at
-    // any time after the slot's previous submission completed
-    // (Phase 3's wait proved it); the result is deliberately
+    // harmlessly — see the doc above). L3l: the reset rides our chain
+    // (the wrapper carries the unsafe inside); the command buffer is
+    // this slot's own, and the pool's RESET_COMMAND_BUFFER flag makes
+    // the reset legal at any time after the slot's previous submission
+    // completed (Phase 3's wait proved it); the result is deliberately
     // discarded (the doc above — a failure surfaces at the next
     // begin, fail-visible).
-    unsafe {
-        let _ = ctx.device.reset_command_buffer(
-            frames.command_buffers[slot],
-            vk::CommandBufferResetFlags::empty(),
-        );
-    }
-    // The fence-state discriminator (see the doc above).
-    let fence_signaled =
-        // SAFETY: ash FFI — the fence is this slot's own; the read
-        // is the discriminator the doc names (a status error reads
-        // as unsignaled — the conservative heal direction).
-        unsafe { ctx.device.get_fence_status(frames.in_flight[slot]) }.unwrap_or(false);
+    let _ = ctx.ffi_device().reset_command_buffer(
+        frames.command_buffers[slot],
+        ftypes::CommandBufferResetFlags::empty(),
+    );
+    // The fence-state discriminator (see the doc above). L3l: the poll
+    // rides our chain; the fence is this slot's own; the read is the
+    // discriminator the doc names (a status error reads as unsignaled —
+    // the conservative heal direction).
+    let fence_signaled = ctx
+        .ffi_device()
+        .get_fence_status(frames.in_flight[slot])
+        .unwrap_or(false);
     let heal_fence = !fence_signaled;
     if heal_fence {
         // The ownership published at the guard must not survive a
         // frame that never submitted: null it.
         if let Some(image_fence) = mut_at(&mut frames.images_in_flight, image_index as usize) {
-            *image_fence = vk::Fence::null();
+            *image_fence = ftypes::Fence::null();
         }
     }
     // The image return + the acquire semaphore's consume. T06 §4.4 —
@@ -1615,23 +1653,24 @@ fn dispose_failed_acquisition(
     let mut replace_present_semaphore = false;
     let semaphore_trusted = if !first_use_release_needs_transition(ever_presented) {
         // THE PREVIOUSLY-PRESENTED ARM — today's direct release.
-        // L3f seam (design §9 — the raw-handle conversion at the seam
-        // site): the present rides OUR SwapchainLoader (the ash
-        // `swapchain_ext` seam field DIED); the info's waits/swapchains/
-        // indices construct MANUALLY with each count stated from the SAME
-        // slice its pointer rides (the L2b count/pointer-pair law — the
-        // ash builder sugar died with the seam field). Vulkan contract
-        // (the replaced call's safety, unchanged): the WSI-canonical
-        // release present — the swapchain and image index are the
-        // acquired live ones, and the wait consumes the acquire
-        // semaphore's signal at the presentation (the
-        // sync-validation-proven idiom); a rejected or failed present
-        // leaves the semaphore untrusted and the replacement arm below
-        // handles it.
-        let present_wait_semaphores = [ftypes::Semaphore::from_raw(
-            frames.image_available[slot].as_raw(),
-        )];
-        let present_swapchains = [ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw())];
+        // L3l (the L3f-3 quintet's COLLAPSE — frame.rs's own
+        // migration): the present rides OUR SwapchainLoader (the ash
+        // `swapchain_ext` seam field DIED); the info's waits/
+        // swapchains/indices construct MANUALLY with each count stated
+        // from the SAME slice its pointer rides (the L2b
+        // count/pointer-pair law — the state's handles are the ffi
+        // transcription's now, the former vk→ffi round-trips DELETED,
+        // not accumulated); the result still normalizes at the choke
+        // (the error surface's own migration is the final landing's —
+        // seam 9's name). Vulkan contract (the replaced call's safety,
+        // unchanged): the WSI-canonical release present — the swapchain
+        // and image index are the acquired live ones, and the wait
+        // consumes the acquire semaphore's signal at the presentation
+        // (the sync-validation-proven idiom); a rejected or failed
+        // present leaves the semaphore untrusted and the replacement
+        // arm below handles it.
+        let present_wait_semaphores = [frames.image_available[slot]];
+        let present_swapchains = [swapchain.swapchain];
         let present_image_indices = [image_index];
         let present_info = ftypes::PresentInfoKHR {
             wait_semaphore_count: present_wait_semaphores.len() as u32,
@@ -1643,10 +1682,7 @@ fn dispose_failed_acquisition(
         };
         match ctx
             .swapchain_loader
-            .queue_present(
-                ftypes::Queue::from_raw(ctx.graphics_queue.as_raw()),
-                &present_info,
-            )
+            .queue_present(ctx.graphics_queue, &present_info)
             .map_err(|error| vk::Result::from_raw(error.as_raw()))
         {
             Ok(suboptimal) => {
@@ -1702,69 +1738,106 @@ fn dispose_failed_acquisition(
         let image = swapchain.images[image_index as usize];
         // Wait at the barrier's source stage so the layout transition
         // executes after the presentation engine has released the image.
-        let acquire_stage = vk::PipelineStageFlags::TOP_OF_PIPE;
-        // SAFETY: the first-use release-transition sequence on this
-        // slot's own command buffer — the begin is legal because the
-        // disposal's reset above discarded any partial recording and
-        // Phase 3's fence wait proved the buffer's previous
-        // submission complete (the pool's RESET_COMMAND_BUFFER
-        // flag); the barrier and submit inside carry their own
-        // notes.
-        let transition = (|| unsafe {
-            ctx.device
+        let acquire_stage = ftypes::PipelineStageFlags::TOP_OF_PIPE;
+        // The first-use release-transition sequence on this slot's own
+        // command buffer — the begin is legal because the disposal's
+        // reset above discarded any partial recording and Phase 3's
+        // fence wait proved the buffer's previous submission complete
+        // (the pool's RESET_COMMAND_BUFFER flag); the barrier and
+        // submit inside carry their own notes. L3l: every command rides
+        // our chain (the wrappers carry the unsafe inside); the barrier
+        // and submit info are MANUAL transcriptions (the L2b
+        // count/pointer-pair law — each count IS the same slice's len()
+        // its pointer rides; the create-infos carry NO builder-derived
+        // count — the §4b law's audit at this construction). The
+        // command buffer was just recorded and ended: the dispose's
+        // reset above discarded any partial recording (its begin is the
+        // one CA-10 boundary whose failure leaves the fence state
+        // indeterminate — the doc's discriminator).
+        let transition = (|| {
+            ctx.ffi_device()
                 .begin_command_buffer(
                     command,
-                    &vk::CommandBufferBeginInfo::default()
-                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+                    &ftypes::CommandBufferBeginInfo {
+                        flags: ftypes::CommandBufferUsageFlags::ONE_TIME_SUBMIT,
+                        ..Default::default()
+                    },
                 )
-                .map_err(|error| RendererError::vk(error, "release transition begin"))?;
-            // SAFETY: the command buffer is recording; the image is
-            // the acquired swapchain image (the reset at the top of
-            // this disposal discarded any partial recording — the
-            // frame's commands never executed, so the image's layout
-            // is its initial UNDEFINED); the barrier is the WSI
-            // first-use idiom (no accesses, top-of-pipe to
-            // bottom-of-pipe).
-            ctx.device.cmd_pipeline_barrier(
+                .map_err(|error| {
+                    RendererError::vk(
+                        vk::Result::from_raw(error.as_raw()),
+                        "release transition begin",
+                    )
+                })?;
+            // The command buffer is recording; the image is the acquired
+            // swapchain image (the reset at the top of this disposal
+            // discarded any partial recording — the frame's commands
+            // never executed, so the image's layout is its initial
+            // UNDEFINED); the barrier is the WSI first-use idiom (no
+            // accesses, top-of-pipe to bottom-of-pipe).
+            ctx.ffi_device().cmd_pipeline_barrier(
                 command,
                 acquire_stage,
-                vk::PipelineStageFlags::BOTTOM_OF_PIPE,
-                vk::DependencyFlags::empty(),
+                ftypes::PipelineStageFlags::BOTTOM_OF_PIPE,
+                ftypes::DependencyFlags::empty(),
                 &[],
                 &[],
-                &[vk::ImageMemoryBarrier::default()
-                    .image(image)
-                    .subresource_range(
-                        vk::ImageSubresourceRange::default()
-                            .aspect_mask(vk::ImageAspectFlags::COLOR)
-                            .level_count(1)
-                            .layer_count(1),
-                    )
-                    .old_layout(vk::ImageLayout::UNDEFINED)
-                    .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
-                    .src_access_mask(vk::AccessFlags::empty())
-                    .dst_access_mask(vk::AccessFlags::empty())
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)],
+                &[ftypes::ImageMemoryBarrier {
+                    src_access_mask: ftypes::AccessFlags::empty(),
+                    dst_access_mask: ftypes::AccessFlags::empty(),
+                    old_layout: ftypes::ImageLayout::UNDEFINED,
+                    new_layout: ftypes::ImageLayout::PRESENT_SRC_KHR,
+                    src_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+                    dst_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+                    image,
+                    subresource_range: ftypes::ImageSubresourceRange {
+                        aspect_mask: ftypes::ImageAspectFlags::COLOR,
+                        base_mip_level: 0,
+                        level_count: 1,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    },
+                    ..Default::default()
+                }],
             );
-            ctx.device
+            ctx.ffi_device()
                 .end_command_buffer(command)
-                .map_err(|error| RendererError::vk(error, "release transition end"))?;
+                .map_err(|error| {
+                    RendererError::vk(
+                        vk::Result::from_raw(error.as_raw()),
+                        "release transition end",
+                    )
+                })?;
             let wait_semaphores = [frames.image_available[slot]];
             let wait_stages = [acquire_stage];
             let signal_semaphores = [present_semaphore];
             let commands = [command];
-            let submits = [vk::SubmitInfo::default()
-                .wait_semaphores(&wait_semaphores)
-                .wait_dst_stage_mask(&wait_stages)
-                .command_buffers(&commands)
-                .signal_semaphores(&signal_semaphores)];
-            // SAFETY: the command buffer was just recorded and ended;
-            // no fence (the drain proof below completes the
-            // submission before this disposal returns).
-            ctx.device
-                .queue_submit(ctx.graphics_queue, &submits, vk::Fence::null())
-                .map_err(|error| RendererError::vk(error, "release transition submit"))
+            // The submit info is MANUAL (the L2b standing law): EVERY
+            // count/pointer pair stated from the same slice its pointer
+            // rides (the registry's own parameter list — the §4b
+            // builder-derived-count check at this construction: the
+            // slice forms derive NOTHING; each count is stated).
+            let submits = [ftypes::SubmitInfo {
+                wait_semaphore_count: wait_semaphores.len() as u32,
+                p_wait_semaphores: wait_semaphores.as_ptr(),
+                p_wait_dst_stage_mask: wait_stages.as_ptr(),
+                command_buffer_count: commands.len() as u32,
+                p_command_buffers: commands.as_ptr(),
+                signal_semaphore_count: signal_semaphores.len() as u32,
+                p_signal_semaphores: signal_semaphores.as_ptr(),
+                ..Default::default()
+            }];
+            // The command buffer was just recorded and ended; no fence
+            // (the drain proof below completes the submission before
+            // this disposal returns).
+            ctx.ffi_device()
+                .queue_submit(ctx.graphics_queue, &submits, ftypes::Fence::null())
+                .map_err(|error| {
+                    RendererError::vk(
+                        vk::Result::from_raw(error.as_raw()),
+                        "release transition submit",
+                    )
+                })
         })();
         if let Err(release_error) = transition {
             return RendererError::FrameSlotUnrecoverable {
@@ -1775,18 +1848,19 @@ fn dispose_failed_acquisition(
         // The transition submit consumed the acquire wait: the
         // ACQUIRE semaphore is trusted (the drain below completes
         // the submission). The present now waits the PRESENT
-        // semaphore the transition signaled.
-        // L3f seam (design §9 — as the direct-release arm above): the
-        // present rides OUR SwapchainLoader; the info counts state each
-        // slice's own length (the L2b count/pointer-pair law). Vulkan
-        // contract (the replaced call's safety, unchanged): the
+        // semaphore the transition signaled. L3l (the L3f-3 quintet's
+        // COLLAPSE, as the direct-release arm above): the present rides
+        // OUR SwapchainLoader; the info counts state each slice's own
+        // length (the L2b count/pointer-pair law — the handles are the
+        // ffi transcription's now, the former round-trips DELETED).
+        // Vulkan contract (the replaced call's safety, unchanged): the
         // first-use arm's release present — it waits the PRESENT
         // semaphore the transition submit just signaled (the acquire
         // wait was consumed inside that submit), on the acquired live
         // swapchain and index; the rejection arms below never leave a
         // semaphore silently trusted (the replacement flags).
-        let present_wait_semaphores = [ftypes::Semaphore::from_raw(present_semaphore.as_raw())];
-        let present_swapchains = [ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw())];
+        let present_wait_semaphores = [present_semaphore];
+        let present_swapchains = [swapchain.swapchain];
         let present_image_indices = [image_index];
         let present_info = ftypes::PresentInfoKHR {
             wait_semaphore_count: present_wait_semaphores.len() as u32,
@@ -1798,10 +1872,7 @@ fn dispose_failed_acquisition(
         };
         match ctx
             .swapchain_loader
-            .queue_present(
-                ftypes::Queue::from_raw(ctx.graphics_queue.as_raw()),
-                &present_info,
-            )
+            .queue_present(ctx.graphics_queue, &present_info)
             .map_err(|error| vk::Result::from_raw(error.as_raw()))
         {
             Ok(suboptimal) => {
@@ -1844,12 +1915,17 @@ fn dispose_failed_acquisition(
     // unsignaled.
     if heal_fence {
         let fence = frames.in_flight[slot];
-        if let Err(release_error) =
-            // SAFETY: an empty-batch submission with the fence —
-            // the signal-a-fence idiom; no command buffers, no
-            // waits.
-            unsafe { ctx.device.queue_submit(ctx.graphics_queue, &[], fence) }
-                    .map_err(|error| RendererError::vk(error, "release submit (fence heal)"))
+        if let Err(release_error) = ctx
+            .ffi_device()
+            // An empty-batch submission with the fence — the
+            // signal-a-fence idiom; no command buffers, no waits.
+            .queue_submit(ctx.graphics_queue, &[], fence)
+            .map_err(|error| {
+                RendererError::vk(
+                    vk::Result::from_raw(error.as_raw()),
+                    "release submit (fence heal)",
+                )
+            })
         {
             return RendererError::FrameSlotUnrecoverable {
                 source: Box::new(error),
@@ -1883,27 +1959,32 @@ fn dispose_failed_acquisition(
         None
     };
     if let Some((owned, operation)) = replacement {
-        // SAFETY: ash FFI — a fresh device object replacing the
-        // stale semaphore; the drain proof above (the queue idle)
-        // completed before this arm runs, so nothing references the
-        // stale handle when the closure below destroys it; a failed
-        // creation leaves the old handle in place (the helper's
-        // contract).
-        let fresh = unsafe {
-            ctx.device
-                .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
-        };
-        // SAFETY: the closure destroys the stale semaphore only
-        // after the fresh handle exists and the drain proof above
-        // completed (no pending operation can reference the stale
-        // handle); the helper swaps the slot first, so a failed
-        // creation never reaches the destroy.
-        if let Err(release_error) = replace_idle_semaphore(owned, fresh, |stale| unsafe {
-            ctx.device.destroy_semaphore(stale, None);
+        // A fresh device object replacing the stale semaphore; the
+        // drain proof above (the queue idle) completed before this arm
+        // runs, so nothing references the stale handle when the closure
+        // below destroys it; a failed creation leaves the old handle in
+        // place (the helper's contract).
+        let fresh = ctx
+            .ffi_device()
+            .create_semaphore(&ftypes::SemaphoreCreateInfo::default());
+        // The closure destroys the stale semaphore only after the fresh
+        // handle exists and the drain proof above completed (no pending
+        // operation can reference the stale handle); the helper swaps
+        // the slot first, so a failed creation never reaches the
+        // destroy.
+        if let Err(release_error) = replace_idle_semaphore(owned, fresh, |stale| {
+            ctx.ffi_device().destroy_semaphore(stale)
         }) {
             return RendererError::FrameSlotUnrecoverable {
                 source: Box::new(error),
-                release: Box::new(RendererError::vk(release_error, operation)),
+                // L3l: the helper's refusal converts at the choke (the
+                // error surface's own migration is the final landing's
+                // — seam 9's name; the ffi result's registry code rides
+                // value-identically).
+                release: Box::new(RendererError::vk(
+                    vk::Result::from_raw(release_error.as_raw()),
+                    operation,
+                )),
             };
         }
     }
@@ -1913,12 +1994,12 @@ fn dispose_failed_acquisition(
 /// Replaces a semaphore after draining all GPU work that could refer to it.
 /// Allocation failure leaves the old handle owned by frame teardown.
 fn replace_idle_semaphore(
-    owned: &mut vk::Semaphore,
-    fresh: Result<vk::Semaphore, vk::Result>,
-    destroy: impl FnOnce(vk::Semaphore),
-) -> Result<(), vk::Result> {
+    owned: &mut ftypes::Semaphore,
+    fresh: Result<ftypes::Semaphore, ftypes::Result>,
+    destroy: impl FnOnce(ftypes::Semaphore),
+) -> Result<(), ftypes::Result> {
     let stale = std::mem::replace(owned, fresh?);
-    if stale != vk::Semaphore::null() {
+    if stale != ftypes::Semaphore::null() {
         destroy(stale);
     }
     Ok(())
@@ -2320,7 +2401,12 @@ pub(crate) struct RecordedCaptures {
     pub color: bool,
     /// The shadow readback's map copy recorded this frame, carrying
     /// the producing shadow state's buffer identity (the generation
-    /// pin the take compares against a later replacement).
+    /// pin the take compares against a later replacement). L3l: the
+    /// vk face HOLDS — the recorded buffer is shadow_draw's
+    /// `readback_buffer()` (the LAST band's ash face; the ffi
+    /// handshake state's field converts at the publication, named
+    /// there). Collapse rides shadow_draw.rs's migration (the L3e-2
+    /// record's held edge).
     pub shadow: Option<vk::Buffer>,
 }
 
@@ -2363,9 +2449,9 @@ const FOREGROUND_MAX_DEPTH: f32 = 1.0 / 16.0;
 fn record_region_dynamic_layers(
     ctx: &VulkanContext,
     pipes: &PipelineState,
-    command: vk::CommandBuffer,
+    command: ftypes::CommandBuffer,
     slot: usize,
-    viewport: vk::Viewport,
+    viewport: ftypes::Viewport,
     foreground: Option<SceneLayer<'_>>,
     world_drawn: u32,
     outcome: &FrameOutcome,
@@ -2373,37 +2459,42 @@ fn record_region_dynamic_layers(
     if outcome.region.drawn == 0 {
         return;
     }
-    // SAFETY: the command buffer is inside the main render pass
-    // past the scene draws; this slot's fence wait passed (the
-    // mapped region carve holds this frame's uploaded bytes, the
-    // counts clamped to the carve's capacity); the scene pipeline
-    // is bound with the frame camera pushed (each call site's
-    // contract); the buffer and layout are live PipelineState
-    // handles (the manifest's Ownership invariant).
-    unsafe {
-        let region_offset = (slot as vk::DeviceSize) * pipes.region_slot_bytes;
-        ctx.device
-            .cmd_bind_vertex_buffers(command, 0, &[pipes.region_vbo], &[region_offset]);
-        if world_drawn > 0 {
-            ctx.device.cmd_draw(command, world_drawn, 1, 0, 0);
-        }
-        if let Some(layer) = foreground.filter(|_| outcome.foreground_drawn > 0) {
-            let near_viewport = vk::Viewport {
-                min_depth: 0.0,
-                max_depth: FOREGROUND_MAX_DEPTH,
-                ..viewport
-            };
-            ctx.device.cmd_set_viewport(command, 0, &[near_viewport]);
-            ctx.device.cmd_push_constants(
-                command,
-                pipes.scene_layout,
-                vk::ShaderStageFlags::VERTEX,
-                0,
-                engine_animation::pod::bytes_of(layer.view_proj),
-            );
-            ctx.device
-                .cmd_draw(command, outcome.foreground_drawn, 1, world_drawn, 0);
-        }
+    // The command buffer is inside the main render pass past the scene
+    // draws; this slot's fence wait passed (the mapped region carve
+    // holds this frame's uploaded bytes, the counts clamped to the
+    // carve's capacity); the scene pipeline is bound with the frame
+    // camera pushed (each call site's contract); the buffer and layout
+    // are live PipelineState handles (the manifest's Ownership
+    // invariant). L3l: the commands ride our chain (the wrappers carry
+    // the unsafe inside); the pipelines' vk faces convert at their
+    // edges (named — pipelines.rs's own migration owns those fields).
+    let region_offset = (slot as u64) * pipes.region_slot_bytes;
+    ctx.ffi_device().cmd_bind_vertex_buffers(
+        command,
+        0,
+        &[ftypes::Buffer::from_raw(pipes.region_vbo.as_raw())],
+        &[region_offset],
+    );
+    if world_drawn > 0 {
+        ctx.ffi_device().cmd_draw(command, world_drawn, 1, 0, 0);
+    }
+    if let Some(layer) = foreground.filter(|_| outcome.foreground_drawn > 0) {
+        let near_viewport = ftypes::Viewport {
+            min_depth: 0.0,
+            max_depth: FOREGROUND_MAX_DEPTH,
+            ..viewport
+        };
+        ctx.ffi_device()
+            .cmd_set_viewport(command, 0, &[near_viewport]);
+        ctx.ffi_device().cmd_push_constants(
+            command,
+            ftypes::PipelineLayout::from_raw(pipes.scene_layout.as_raw()),
+            ftypes::ShaderStageFlags::VERTEX,
+            0,
+            engine_animation::pod::bytes_of(layer.view_proj),
+        );
+        ctx.ffi_device()
+            .cmd_draw(command, outcome.foreground_drawn, 1, world_drawn, 0);
     }
 }
 
@@ -2440,7 +2531,7 @@ fn record_command_buffer(
     pipes: &PipelineState,
     frames: &mut FrameState,
     frame: &InternalFrame<'_>,
-    proxy_sets: Option<[vk::DescriptorSet; 3]>,
+    proxy_sets: Option<[ftypes::DescriptorSet; 3]>,
     slot: usize,
     image_index: u32,
     world_drawn: u32,
@@ -2533,14 +2624,19 @@ fn record_command_buffer(
         || shadowed.map_or([0.02, 0.02, 0.04, 1.0], |params| params.clear_color()),
         corner::FrameParams::clear_color,
     );
+    // L3l: the clear values are MANUAL transcriptions (the L2b law —
+    // the union arms are the construction's own; the §4b
+    // builder-derived-count check: the clear-value COUNT/pointer pair
+    // is stated at the begin-info's construction below, from this
+    // array's own len()).
     let clear_values = [
-        vk::ClearValue {
-            color: vk::ClearColorValue {
+        ftypes::ClearValue {
+            color: ftypes::ClearColorValue {
                 float32: clear_color,
             },
         },
-        vk::ClearValue {
-            depth_stencil: vk::ClearDepthStencilValue {
+        ftypes::ClearValue {
+            depth_stencil: ftypes::ClearDepthStencilValue {
                 depth: 1.0,
                 stencil: 0,
             },
@@ -2556,7 +2652,7 @@ fn record_command_buffer(
     } else {
         0.0
     };
-    let viewport = vk::Viewport {
+    let viewport = ftypes::Viewport {
         x: 0.0,
         y: 0.0,
         width: extent.width as f32,
@@ -2564,55 +2660,79 @@ fn record_command_buffer(
         min_depth: world_min_depth,
         max_depth: 1.0,
     };
-    let scissor = vk::Rect2D {
+    let scissor = ftypes::Rect2D {
         extent,
-        offset: vk::Offset2D { x: 0, y: 0 },
+        offset: ftypes::Offset2D { x: 0, y: 0 },
     };
 
     // The targets were ensured pre-acquire — finding 3's stranded-frame
     // corrective. This comment marks the original call sites (removed).
 
-    // SAFETY: the whole record cascade on this slot's command
-    // buffer — the begin is legal because the pool carries
-    // RESET_COMMAND_BUFFER and Phase 3's fence wait proved the
-    // buffer's previous submission complete; every pipeline,
-    // buffer, and descriptor bound below is a live state's own
-    // handle (the manifest's Ownership invariant — the owning
-    // Renderer holds them for its lifetime); the per-slot mapped
+    // The whole record cascade on this slot's command buffer — the
+    // begin is legal because the pool carries RESET_COMMAND_BUFFER and
+    // Phase 3's fence wait proved the buffer's previous submission
+    // complete; every pipeline, buffer, and descriptor bound below is a
+    // live state's own handle (the manifest's Ownership invariant — the
+    // owning Renderer holds them for its lifetime); the per-slot mapped
     // writes inside are the fence-gated uploads Phase 3 owns; the
-    // sub-recorders carry their own SAFETY notes at their calls.
-    unsafe {
-        ctx.device
-            .begin_command_buffer(
-                command,
-                &vk::CommandBufferBeginInfo::default()
-                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
-            )
-            .map_err(|error| RendererError::vk(error, "begin_command_buffer"))?;
+    // sub-recorders carry their own SAFETY notes at their calls. L3l:
+    // the frame's own commands ride our chain (the wrappers carry the
+    // unsafe inside — the block dies with them); the sub-recorders'
+    // vk faces (shadow_draw/reflection_draw/post_draw — design §8's
+    // LAST band) convert at THEIR call edges, named.
+    ctx.ffi_device()
+        .begin_command_buffer(
+            command,
+            &ftypes::CommandBufferBeginInfo {
+                flags: ftypes::CommandBufferUsageFlags::ONE_TIME_SUBMIT,
+                ..Default::default()
+            },
+        )
+        .map_err(|error| {
+            RendererError::vk(vk::Result::from_raw(error.as_raw()), "begin_command_buffer")
+        })?;
 
-        if frames.timestamps_supported {
-            ctx.device
-                .cmd_reset_query_pool(command, frames.timestamp_pool, (slot as u32) * 2, 2);
-            ctx.device.cmd_write_timestamp(
-                command,
-                vk::PipelineStageFlags::TOP_OF_PIPE,
-                frames.timestamp_pool,
-                (slot as u32) * 2,
-            );
-        }
+    if frames.timestamps_supported {
+        ctx.ffi_device()
+            .cmd_reset_query_pool(command, frames.timestamp_pool, (slot as u32) * 2, 2);
+        ctx.ffi_device().cmd_write_timestamp(
+            command,
+            ftypes::PipelineStageFlags::TOP_OF_PIPE,
+            frames.timestamp_pool,
+            (slot as u32) * 2,
+        );
+    }
 
-        // The 6-F shadow depth pass — recorded BEFORE the main render
-        // pass (the pass's final subpass dependency orders the map's
-        // writes before the main pass's fragment reads). The extended
-        // FrameParams + light matrix are written into this slot's
-        // mapped region first (the fence wait above owns the slot).
-        if let (Some(corner), Some(shadow_state), Some(params)) =
-            (&ctx.corner, &pipes.shadows, shadowed)
-        {
+    // The 6-F shadow depth pass — recorded BEFORE the main render
+    // pass (the pass's final subpass dependency orders the map's
+    // writes before the main pass's fragment reads). The extended
+    // FrameParams + light matrix are written into this slot's
+    // mapped region first (the fence wait above owns the slot).
+    if let (Some(corner), Some(shadow_state), Some(params)) =
+        (&ctx.corner, &pipes.shadows, shadowed)
+    {
+        // The sub-recorders below are the LAST band's unsafe fn
+        // contracts (shadow_draw — unchanged from the frame's former
+        // whole-cascade block; the unsafe stays at THEIR call sites —
+        // the frame's own commands ride the wrappers, which carry the
+        // unsafe inside).
+        unsafe {
+            // SAFETY: the frame's recorded commands below reference
+            // live handles of the owning states (the manifest's
+            // Ownership invariant); this slot's fence wait passed
+            // (Phase 3 — the mapped region the params write is
+            // disjoint per slot); the sub-recorder's documented
+            // contract holds (the shadow state's own SAFETY notes at
+            // its calls).
             shadow_state.write_frame(slot, params);
+            // L3l: shadow_draw is un-migrated (design §8's LAST band)
+            // — its recording face is vk-typed; the frame's command
+            // converts at this named edge (value-identical raw handoff;
+            // collapses at shadow_draw.rs's own migration — the L3a-4
+            // row's class).
             shadow_state.record_depth_pass(
                 ctx,
-                command,
+                vk::CommandBuffer::from_raw(command.as_raw()),
                 corner,
                 slot,
                 pipes.shadowed_proxy.as_ref(),
@@ -2624,50 +2744,81 @@ fn record_command_buffer(
                 light_visibility.as_ref(),
             );
         }
+    }
 
-        // The Era-1 wet reflection's mirrored-scene pass (package 7)
-        // — recorded BEFORE the scene pass: the mirrored world
-        // rendered into this slot's offscreen target (the world-
-        // mirror construction, planar.rs's matrix), then the
-        // barrier ordering its writes before the ground re-draw's
-        // fragment reads inside the scene pass that follows. The
-        // ground re-draw itself lands INSIDE whichever scene pass
-        // runs (the post branch's or the main one's), after the
-        // mesh draws.
-        if let (Some(corner), Some(reflection_state), Some(post_state), Some(camera)) =
-            (&ctx.corner, &pipes.reflection, &pipes.post, wet)
-        {
-            // SAFETY: this slot's fence wait passed above (the
-            // mirrored params region is disjoint per slot); the
-            // command buffer is recording, before the scene pass;
-            // the targets were ensured against the live extent and
-            // this same HDR pass object after the acquire.
+    // The Era-1 wet reflection's mirrored-scene pass (package 7)
+    // — recorded BEFORE the scene pass: the mirrored world
+    // rendered into this slot's offscreen target (the world-
+    // mirror construction, planar.rs's matrix), then the
+    // barrier ordering its writes before the ground re-draw's
+    // fragment reads inside the scene pass that follows. The
+    // ground re-draw itself lands INSIDE whichever scene pass
+    // runs (the post branch's or the main one's), after the
+    // mesh draws.
+    if let (Some(corner), Some(reflection_state), Some(post_state), Some(camera)) =
+        (&ctx.corner, &pipes.reflection, &pipes.post, wet)
+    {
+        // This slot's fence wait passed above (the mirrored params
+        // region is disjoint per slot); the command buffer is
+        // recording, before the scene pass; the targets were
+        // ensured against the live extent and this same HDR pass
+        // object after the acquire. L3l: reflection_draw is
+        // un-migrated (design §8's LAST band) — its recording face
+        // is vk-typed (the command, the HDR pass handle, the
+        // extent); the frame's values convert at these named
+        // edges (value-identical raw handoffs; collapse at
+        // reflection_draw.rs's own migration — the L3a-4 row's
+        // class). The sub-recorders are unsafe fn contracts (the
+        // unsafe stays at their call sites — the frame's former
+        // whole-cascade block's contract, unchanged).
+        unsafe {
+            // SAFETY: the mirrored params region is disjoint per slot
+            // and this slot's fence wait passed (Phase 3 — the frame
+            // flow's ownership discipline); the command buffer is
+            // recording; the reflection targets were ensured against
+            // the live extent and the same HDR pass object after the
+            // acquire (the ensure ladder's contract); the sub-
+            // recorder's documented contract holds.
             reflection_state.write_frame(slot, camera);
             reflection_state.record_reflection_pass(
                 ctx,
                 corner,
-                command,
+                vk::CommandBuffer::from_raw(command.as_raw()),
                 post_state.hdr_render_pass(),
                 slot,
-                extent,
+                vk::Extent2D {
+                    width: extent.width,
+                    height: extent.height,
+                },
                 clear_color,
                 corner.reflected_roles(),
                 // R11: the MIRRORED camera's plan (None on the flat
                 // default — the landed whole reflected roles).
                 mirror_visibility.as_ref(),
             );
-            // THE B14/R5 DEPTH-PAIR WAW: the barrier's depth entry
-            // rides exactly the frames whose scene pass is the HDR
-            // one (this wet frame renders through the post chain) —
-            // this slot's shared depth image, the same image the
-            // reflection pass above just wrote and the HDR scene
-            // pass below clears and writes. The ensure ladder above
-            // built (or matched) both families' extent targets with
-            // the shared bundle on this plan, so the expect is the
-            // ensure discipline's own invariant.
+        }
+        // THE B14/R5 DEPTH-PAIR WAW: the barrier's depth entry
+        // rides exactly the frames whose scene pass is the HDR
+        // one (this wet frame renders through the post chain) —
+        // this slot's shared depth image, the same image the
+        // reflection pass above just wrote and the HDR scene
+        // pass below clears and writes. The ensure ladder above
+        // built (or matched) both families' extent targets with
+        // the shared bundle on this plan, so the expect is the
+        // ensure discipline's own invariant.
+        // The barrier's depth entry's contract as above (the
+        // sub-recorder is an unsafe fn — the unsafe stays at its
+        // call site).
+        unsafe {
+            // SAFETY: the command buffer is recording (begun above,
+            // not yet ended); the shared-depth bundle is live of this
+            // device (the ensure ladder built it on this plan — the
+            // expect above is the ensure discipline's own invariant);
+            // this slot's fence wait passed (Phase 3 — the frame
+            // flow's ownership discipline).
             reflection_state.record_read_barrier(
                 ctx,
-                command,
+                vk::CommandBuffer::from_raw(command.as_raw()),
                 slot,
                 plan.depth_pair_waw().then(|| {
                     pipes
@@ -2678,237 +2829,228 @@ fn record_command_buffer(
                 }),
             );
         }
+    }
 
-        // The Era-1 post chain (package 6): a post frame REPLACES
-        // the main render pass with the HDR chain — the scene pass
-        // into the offscreen R16G16B16A16 target, the bloom mips,
-        // and the composite + tonemap into the acquired swapchain
-        // image (post_draw's module header documents the whole
-        // sequence and its synchronization). A postless frame takes
-        // the main pass below, byte-identical to the pre-package
-        // renderer (the post state may exist — the belt check
-        // keeps a postless frame off the chain regardless). The
-        // branch is the plan's post bit — the scene-pass variant
-        // declaration (S3).
-        if plan.uses.post
-            && let Some(post_state) = &pipes.post
-        {
-            let inputs = post_draw::PostFrameInputs {
-                slot,
-                image_index,
-                extent,
-                clear_color,
-                corner_params,
-                proxy,
-                proxy_sets,
-                shadowed,
-                sky,
-                // The wet receiver's placement, derived once in the
-                // plan (the HDR variant here — the post chain's scene
-                // pass is the one a wet post frame records through).
-                ground: plan.ground,
-                // R11: the SAME camera plan the main pass's recorder
-                // consumes (one camera, one plan, both variants).
-                visible: camera_visibility.as_ref(),
-            };
-            // SAFETY: the command buffer is recording past the
-            // shadow depth pass; this slot's fence wait passed (the
-            // uniform writes inside are disjoint per slot); the
-            // targets were ensured against the live swapchain
-            // after the acquire; `image_index` is the acquired
-            // image.
-            outcome.proxy_draw_calls = post_state.record(ctx, pipes, command, &inputs);
-        } else {
-            ctx.device.cmd_begin_render_pass(
-                command,
-                &vk::RenderPassBeginInfo::default()
-                    .render_pass(pipes.render_pass)
-                    .framebuffer(framebuffer)
-                    .render_area(scissor)
-                    .clear_values(&clear_values),
-                vk::SubpassContents::INLINE,
-            );
-            ctx.device.cmd_set_viewport(command, 0, &[viewport]);
-            ctx.device.cmd_set_scissor(command, 0, &[scissor]);
-            // The unified corner-scene recorder (finding 20, Phase B):
-            // extracts the shared sky/corner/shadowed-ordinary/proxy sequence
-            // from the main pass and HDR pass. Returns Some(proxy_calls) when
-            // corner-family (shadowed or ordinary) was recorded, None when
-            // neither occurred (the else-branch body runs below).
-            // L3a seam (design §9 — the raw-handle conversion at the
-            // UN-MIGRATED CALLER's edge): scene_record's
-            // SceneTargetPipelines is ffi-typed (L3a migrated it wholly);
-            // the pipelines below are still ash-CREATED — pipelines.rs is
-            // un-migrated and remains their ONE create/destroy owner
-            // through the veneer (unchanged) — the sky field EXCEPTED
-            // (its producer migrated at sky_draw's L3b landing; see its
-            // site). The remaining raw-value conversions collapse at
-            // frame.rs's own migration.
-            let targets = scene_record::SceneTargetPipelines {
-                // The sky field is a same-typed handoff — the L3a
-                // ash→ffi conversion stood here while sky_draw was
-                // un-migrated; sky_draw's L3b landing made the producer
-                // ffi and the round-trip collapsed (the lead's ruling:
-                // the landing that made a conversion stale owns the
-                // truth-up). The block's OTHER conversions still await
-                // frame.rs's own migration.
-                sky: pipes.sky.as_ref().map(|s| s.pipeline()),
-                lit: Some(ftypes::Pipeline::from_raw(pipes.lit_pipeline.as_raw())),
-                shadowed: pipes
-                    .shadows
-                    .as_ref()
-                    .map(|s| ftypes::Pipeline::from_raw(s.shadowed(slot).0.as_raw())),
-                proxy: Some(ftypes::Pipeline::from_raw(pipes.proxy_pipeline.as_raw())),
-                // The rain kind's main-pass pipeline (the unlit
-                // blended particle object — the third populated
-                // kind).
-                proxy_rain: Some(ftypes::Pipeline::from_raw(pipes.rain_pipeline.as_raw())),
-                proxy_skinned: pipes
-                    .skinned
-                    .as_ref()
-                    .map(|s| ftypes::Pipeline::from_raw(s.pipeline().as_raw())),
-                shadowed_proxy_skinned: pipes
-                    .shadowed_proxy
-                    .as_ref()
-                    .map(|s| ftypes::Pipeline::from_raw(s.skinned_shadowed_pipeline().as_raw())),
-                shadowed_proxy_vehicle: pipes
-                    .shadowed_proxy
-                    .as_ref()
-                    .map(|s| ftypes::Pipeline::from_raw(s.plain_shadowed_pipeline().as_raw())),
-            };
-            // The wet receiver's placement (finding 14): the ground
-            // re-draw moved INSIDE the scene recorder, between the
-            // opaque kinds and the translucent rain kind — the
-            // ordered blend (the reflection over the opaque ground,
-            // the rain over the reflection). The recorder's own
-            // comments document the defect this corrects. The
-            // placement is the plan's ground field — derived once
-            // (the Main variant on a wet postless frame; the HDR
-            // variant routes through the post chain's own recorder).
-            let ground = plan.ground;
-            match scene_record::record_corner_scene(
+    // The Era-1 post chain (package 6): a post frame REPLACES
+    // the main render pass with the HDR chain — the scene pass
+    // into the offscreen R16G16B16A16 target, the bloom mips,
+    // and the composite + tonemap into the acquired swapchain
+    // image (post_draw's module header documents the whole
+    // sequence and its synchronization). A postless frame takes
+    // the main pass below, byte-identical to the pre-package
+    // renderer (the post state may exist — the belt check
+    // keeps a postless frame off the chain regardless). The
+    // branch is the plan's post bit — the scene-pass variant
+    // declaration (S3).
+    if plan.uses.post
+        && let Some(post_state) = &pipes.post
+    {
+        let inputs = post_draw::PostFrameInputs {
+            slot,
+            image_index,
+            // L3l: post_draw is un-migrated (design §8's LAST
+            // band) — the inputs struct's vk faces hold (the
+            // extent + the proxy sets' array); the frame's ffi
+            // values convert at THIS literal's named edges
+            // (value-identical raw handoffs; collapse at
+            // post_draw.rs's own migration — the L3d-4/L3a-3 rows).
+            extent: vk::Extent2D {
+                width: extent.width,
+                height: extent.height,
+            },
+            clear_color,
+            corner_params,
+            proxy,
+            proxy_sets: proxy_sets
+                .map(|sets| sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()))),
+            shadowed,
+            sky,
+            // The wet receiver's placement, derived once in the
+            // plan (the HDR variant here — the post chain's scene
+            // pass is the one a wet post frame records through).
+            ground: plan.ground,
+            // R11: the SAME camera plan the main pass's recorder
+            // consumes (one camera, one plan, both variants).
+            visible: camera_visibility.as_ref(),
+        };
+        // The command buffer is recording past the shadow depth
+        // pass; this slot's fence wait passed (the uniform writes
+        // inside are disjoint per slot); the targets were ensured
+        // against the live swapchain after the acquire;
+        // `image_index` is the acquired image. L3l: post_draw's
+        // recording face is vk-typed (the LAST band) — the frame's
+        // command converts at this named edge (value-identical);
+        // the recorder is an unsafe fn (the unsafe stays at its
+        // call site — the frame's former whole-cascade block's
+        // contract, unchanged).
+        outcome.proxy_draw_calls = unsafe {
+            // SAFETY: the command buffer is recording past the shadow
+            // depth pass; this slot's fence wait passed (the uniform
+            // writes inside are disjoint per slot); the targets were
+            // ensured against the live swapchain after the acquire;
+            // `image_index` is the acquired image (the ensure
+            // discipline's contract; the sub-recorder's documented
+            // contract holds).
+            post_state.record(
                 ctx,
                 pipes,
-                // L3a seam (design §9 — as the construction above):
-                // frame.rs is un-migrated, so the command buffer and the
-                // proxy sets arrive ash-typed; the raw-value conversions
-                // collapse at frame.rs's own migration.
-                ftypes::CommandBuffer::from_raw(command.as_raw()),
+                vk::CommandBuffer::from_raw(command.as_raw()),
+                &inputs,
+            )
+        };
+    } else {
+        // The main pass begins — L3l: the begin-info is MANUAL (the
+        // L2b law — the count/pointer pair stated from the clear
+        // array's own len(); the pipelines' render_pass face is
+        // vk-typed (pipelines.rs's own migration owns the flip) and
+        // converts at its named edge; the framebuffer/extent ride
+        // the state's ffi currency same-typed now).
+        ctx.ffi_device().cmd_begin_render_pass(
+            command,
+            &ftypes::RenderPassBeginInfo {
+                render_pass: ftypes::RenderPass::from_raw(pipes.render_pass.as_raw()),
+                framebuffer,
+                render_area: scissor,
+                clear_value_count: clear_values.len() as u32,
+                p_clear_values: clear_values.as_ptr(),
+                ..Default::default()
+            },
+            ftypes::SubpassContents::INLINE,
+        );
+        ctx.ffi_device().cmd_set_viewport(command, 0, &[viewport]);
+        ctx.ffi_device().cmd_set_scissor(command, 0, &[scissor]);
+        // The unified corner-scene recorder (finding 20, Phase B):
+        // extracts the shared sky/corner/shadowed-ordinary/proxy sequence
+        // from the main pass and HDR pass. Returns Some(proxy_calls) when
+        // corner-family (shadowed or ordinary) was recorded, None when
+        // neither occurred (the else-branch body runs below).
+        // L3a-2 (frame.rs's own migration — L3l): scene_record's
+        // SceneTargetPipelines is ffi-typed (L3a migrated it wholly);
+        // the pipelines below are still ash-CREATED — pipelines.rs is
+        // un-migrated and remains their ONE create/destroy owner
+        // through the veneer (unchanged) — the sky field EXCEPTED
+        // (its producer migrated at sky_draw's L3b landing; see its
+        // site). The remaining vk→ffi conversions below collapse at
+        // pipelines.rs's own migration (frame.rs's side of the L3a-2
+        // pair — the command + the proxy sets — is SAME-TYPED now;
+        // see the record_corner_scene call).
+        let targets = scene_record::SceneTargetPipelines {
+            // The sky field is a same-typed handoff — the L3a
+            // ash→ffi conversion stood here while sky_draw was
+            // un-migrated; sky_draw's L3b landing made the producer
+            // ffi and the round-trip collapsed (the lead's ruling:
+            // the landing that made a conversion stale owns the
+            // truth-up). The block's OTHER conversions' sources
+            // (pipelines' vk faces) await pipelines.rs's own
+            // migration.
+            sky: pipes.sky.as_ref().map(|s| s.pipeline()),
+            lit: Some(ftypes::Pipeline::from_raw(pipes.lit_pipeline.as_raw())),
+            shadowed: pipes
+                .shadows
+                .as_ref()
+                .map(|s| ftypes::Pipeline::from_raw(s.shadowed(slot).0.as_raw())),
+            proxy: Some(ftypes::Pipeline::from_raw(pipes.proxy_pipeline.as_raw())),
+            // The rain kind's main-pass pipeline (the unlit
+            // blended particle object — the third populated
+            // kind).
+            proxy_rain: Some(ftypes::Pipeline::from_raw(pipes.rain_pipeline.as_raw())),
+            proxy_skinned: pipes
+                .skinned
+                .as_ref()
+                .map(|s| ftypes::Pipeline::from_raw(s.pipeline().as_raw())),
+            shadowed_proxy_skinned: pipes
+                .shadowed_proxy
+                .as_ref()
+                .map(|s| ftypes::Pipeline::from_raw(s.skinned_shadowed_pipeline().as_raw())),
+            shadowed_proxy_vehicle: pipes
+                .shadowed_proxy
+                .as_ref()
+                .map(|s| ftypes::Pipeline::from_raw(s.plain_shadowed_pipeline().as_raw())),
+        };
+        // The wet receiver's placement (finding 14): the ground
+        // re-draw moved INSIDE the scene recorder, between the
+        // opaque kinds and the translucent rain kind — the
+        // ordered blend (the reflection over the opaque ground,
+        // the rain over the reflection). The recorder's own
+        // comments document the defect this corrects. The
+        // placement is the plan's ground field — derived once
+        // (the Main variant on a wet postless frame; the HDR
+        // variant routes through the post chain's own recorder).
+        let ground = plan.ground;
+        // L3l: record_corner_scene is an unsafe fn (the
+        // sub-recorder contract — unchanged from the frame's
+        // former whole-cascade block; the unsafe stays at its
+        // call site; the L3a-2 pair's frame side is same-typed
+        // now — see the arguments).
+        match unsafe {
+            // SAFETY: the whole record call records into this slot's
+            // live command buffer (the pool carries
+            // RESET_COMMAND_BUFFER and Phase 3's fence wait proved the
+            // buffer's previous submission complete); every pipeline,
+            // buffer, and descriptor argument is a live state's own
+            // handle (the manifest's Ownership invariant — the owning
+            // Renderer holds them for its lifetime); the per-slot
+            // mapped writes inside are the fence-gated uploads Phase 3
+            // owns; the recorder's documented contract holds.
+            scene_record::record_corner_scene(
+                ctx,
+                pipes,
+                // L3a-2's COLLAPSE (frame.rs's own migration — L3l):
+                // the command buffer and the proxy sets are the ffi
+                // transcription's currency now — same-typed handoffs
+                // (the L3f-era round-trips DELETED, not accumulated;
+                // the L3b truth-up law).
+                command,
                 slot,
                 targets,
                 corner_params,
                 shadowed,
                 sky,
                 proxy,
-                proxy_sets
-                    .map(|sets| sets.map(|set| ftypes::DescriptorSet::from_raw(set.as_raw()))),
+                proxy_sets,
                 ground,
                 // R11: the CAMERA's plan (None on the flat default —
                 // the landed whole material ranges).
                 camera_visibility.as_ref(),
-            ) {
-                Some(calls) => {
-                    outcome.proxy_draw_calls = calls;
-                    // m3r (the lit-material integration): the
-                    // DYNAMIC region layers draw on the
-                    // scene-backed frame too — the stage-A latent
-                    // defect (a scene-backed frame uploaded the
-                    // world layer but drew only the corner family)
-                    // closed. The editor's crate rides the world
-                    // layer; its room rides the attached lit
-                    // scene; BOTH halves compose on the one frame.
-                    // Opaque, depth-tested, backface-culled
-                    // geometry after the family's opaque draws is
-                    // order-independent within the pass (the §3.1
-                    // resident-statics argument); the family's
-                    // translucent rain kind would blend before the
-                    // world batch — the named boundary in
-                    // [`record_region_dynamic_layers`]'s docs. A
-                    // command-level no-op when the frame's dynamic
-                    // layers are empty (every scene-backed consumer
-                    // but the editor hub).
-                    if outcome.region.drawn > 0 {
-                        ctx.device.cmd_bind_pipeline(
-                            command,
-                            vk::PipelineBindPoint::GRAPHICS,
-                            pipes.scene_pipeline,
-                        );
-                        ctx.device.cmd_push_constants(
-                            command,
-                            pipes.scene_layout,
-                            vk::ShaderStageFlags::VERTEX,
-                            0,
-                            engine_animation::pod::bytes_of(view_proj),
-                        );
-                        record_region_dynamic_layers(
-                            ctx,
-                            pipes,
-                            command,
-                            slot,
-                            viewport,
-                            foreground,
-                            world_drawn,
-                            outcome,
-                        );
-                    }
-                }
-                None => {
-                    // The Stage-2 scene_pipeline/region/foreground else-branch body
-                    // (the non-corner path: static scene + dynamic region/foreground).
-                    ctx.device.cmd_bind_pipeline(
+            )
+        } {
+            Some(calls) => {
+                outcome.proxy_draw_calls = calls;
+                // m3r (the lit-material integration): the
+                // DYNAMIC region layers draw on the
+                // scene-backed frame too — the stage-A latent
+                // defect (a scene-backed frame uploaded the
+                // world layer but drew only the corner family)
+                // closed. The editor's crate rides the world
+                // layer; its room rides the attached lit
+                // scene; BOTH halves compose on the one frame.
+                // Opaque, depth-tested, backface-culled
+                // geometry after the family's opaque draws is
+                // order-independent within the pass (the §3.1
+                // resident-statics argument); the family's
+                // translucent rain kind would blend before the
+                // world batch — the named boundary in
+                // [`record_region_dynamic_layers`]'s docs. A
+                // command-level no-op when the frame's dynamic
+                // layers are empty (every scene-backed consumer
+                // but the editor hub).
+                if outcome.region.drawn > 0 {
+                    // L3l: the frame's own commands ride our chain
+                    // (the wrappers carry the unsafe inside); the
+                    // pipelines' scene faces convert at their named
+                    // edges (pipelines.rs's own migration owns them).
+                    ctx.ffi_device().cmd_bind_pipeline(
                         command,
-                        vk::PipelineBindPoint::GRAPHICS,
-                        pipes.scene_pipeline,
+                        ftypes::PipelineBindPoint::GRAPHICS,
+                        ftypes::Pipeline::from_raw(pipes.scene_pipeline.as_raw()),
                     );
-                    ctx.device.cmd_push_constants(
+                    ctx.ffi_device().cmd_push_constants(
                         command,
-                        pipes.scene_layout,
-                        vk::ShaderStageFlags::VERTEX,
+                        ftypes::PipelineLayout::from_raw(pipes.scene_layout.as_raw()),
+                        ftypes::ShaderStageFlags::VERTEX,
                         0,
                         engine_animation::pod::bytes_of(view_proj),
                     );
-                    // §3.1 (IDEA-BOARD): the RESIDENT unlit static
-                    // range — the context-held device-local buffer an
-                    // `attach_region_statics` call uploaded ONCE,
-                    // drawn through the SAME scene pipeline, depth
-                    // attachment, and camera push-constant as the
-                    // dynamic layers below (the comparison path; the
-                    // statics LEAD the world layer). The buffer is
-                    // bound by handle — swapchain recreations and
-                    // pipeline replacements rebind it without ever
-                    // re-uploading the bytes (the retention), and no
-                    // per-frame write touches it (the statics left
-                    // the mapped world-layer copy entirely).
-                    // SAFETY: the buffer is owned by the context and
-                    // outlives every pipeline state; the count is the
-                    // admitted range's triangle-aligned vertex count.
-                    if let Some(statics) = &ctx.region_statics {
-                        ctx.device
-                            .cmd_bind_vertex_buffers(command, 0, &[statics.buffer], &[0]);
-                        ctx.device.cmd_draw(command, statics.vertex_count, 1, 0, 0);
-                    }
-                    // The static demonstration scene draws only when the explicit
-                    // opt-in uploaded it (`scene_index_count > 0`, P3) — an
-                    // omitted renderer binds nothing and draws nothing here; the
-                    // scene pipeline below still draws the dynamic region
-                    // geometry through the same bound state.
-                    if pipes.scene_index_count > 0 {
-                        ctx.device
-                            .cmd_bind_vertex_buffers(command, 0, &[pipes.scene_vbo], &[0]);
-                        ctx.device.cmd_bind_index_buffer(
-                            command,
-                            pipes.scene_ibo,
-                            0,
-                            vk::IndexType::UINT32,
-                        );
-                        ctx.device
-                            .cmd_draw_indexed(command, pipes.scene_index_count, 1, 0, 0, 0);
-                    }
-
-                    // The dynamic region layers — the shared draw
-                    // (the pipeline and camera are bound above for
-                    // the resident statics; the helper owns the
-                    // buffer bind and the world/foreground draws).
                     record_region_dynamic_layers(
                         ctx,
                         pipes,
@@ -2919,27 +3061,119 @@ fn record_command_buffer(
                         world_drawn,
                         outcome,
                     );
+                }
+            }
+            None => {
+                // The Stage-2 scene_pipeline/region/foreground else-branch body
+                // (the non-corner path: static scene + dynamic region/foreground).
+                // L3l: the pipelines' vk faces (the scene pipeline/layout,
+                // the overlay pipeline/layout, the scene VBO/IBO) convert at
+                // their named edges (pipelines.rs's own migration owns those
+                // fields); the frame's own commands ride our chain.
+                ctx.ffi_device().cmd_bind_pipeline(
+                    command,
+                    ftypes::PipelineBindPoint::GRAPHICS,
+                    ftypes::Pipeline::from_raw(pipes.scene_pipeline.as_raw()),
+                );
+                ctx.ffi_device().cmd_push_constants(
+                    command,
+                    ftypes::PipelineLayout::from_raw(pipes.scene_layout.as_raw()),
+                    ftypes::ShaderStageFlags::VERTEX,
+                    0,
+                    engine_animation::pod::bytes_of(view_proj),
+                );
+                // §3.1 (IDEA-BOARD): the RESIDENT unlit static
+                // range — the context-held device-local buffer an
+                // `attach_region_statics` call uploaded ONCE,
+                // drawn through the SAME scene pipeline, depth
+                // attachment, and camera push-constant as the
+                // dynamic layers below (the comparison path; the
+                // statics LEAD the world layer). The buffer is
+                // bound by handle — swapchain recreations and
+                // pipeline replacements rebind it without ever
+                // re-uploading the bytes (the retention), and no
+                // per-frame write touches it (the statics left
+                // the mapped world-layer copy entirely). L3l (the
+                // L3h-5 record's designated merge): the retained
+                // pair is the ffi transcription's currency now —
+                // the bind is a same-typed handoff (the wrapper
+                // carries the unsafe inside; the buffer is owned
+                // by the context and outlives every pipeline
+                // state; the count is the admitted range's
+                // triangle-aligned vertex count).
+                if let Some(statics) = &ctx.region_statics {
+                    ctx.ffi_device()
+                        .cmd_bind_vertex_buffers(command, 0, &[statics.buffer], &[0]);
+                    ctx.ffi_device()
+                        .cmd_draw(command, statics.vertex_count, 1, 0, 0);
+                }
+                // The static demonstration scene draws only when the explicit
+                // opt-in uploaded it (`scene_index_count > 0`, P3) — an
+                // omitted renderer binds nothing and draws nothing here; the
+                // scene pipeline below still draws the dynamic region
+                // geometry through the same bound state.
+                if pipes.scene_index_count > 0 {
+                    ctx.ffi_device().cmd_bind_vertex_buffers(
+                        command,
+                        0,
+                        &[ftypes::Buffer::from_raw(pipes.scene_vbo.as_raw())],
+                        &[0],
+                    );
+                    ctx.ffi_device().cmd_bind_index_buffer(
+                        command,
+                        ftypes::Buffer::from_raw(pipes.scene_ibo.as_raw()),
+                        0,
+                        ftypes::IndexType::UINT32,
+                    );
+                    ctx.ffi_device()
+                        .cmd_draw_indexed(command, pipes.scene_index_count, 1, 0, 0, 0);
+                }
 
-                    // The Era-1 wet reflection's ground re-draw for
-                    // the NON-CORNER path (the recorder never ran —
-                    // the corner family's redraw lives inside it
-                    // now, finding 14; this else-branch keeps the
-                    // pre-corrective position, after the draws,
-                    // byte-identical for the static-scene frames).
-                    // The gate is the plan's wet bit (the frame's
-                    // explicit declaration). SAFETY: the command
-                    // buffer is inside the main render pass, past
-                    // the scene draws; this slot's corner
-                    // FrameParams region holds the true camera (the
-                    // frame flow's write).
-                    if plan.uses.wet
-                        && let (Some(reflection_state), Some(corner)) =
-                            (&pipes.reflection, &ctx.corner)
-                    {
+                // The dynamic region layers — the shared draw
+                // (the pipeline and camera are bound above for
+                // the resident statics; the helper owns the
+                // buffer bind and the world/foreground draws).
+                record_region_dynamic_layers(
+                    ctx,
+                    pipes,
+                    command,
+                    slot,
+                    viewport,
+                    foreground,
+                    world_drawn,
+                    outcome,
+                );
+
+                // The Era-1 wet reflection's ground re-draw for
+                // the NON-CORNER path (the recorder never ran —
+                // the corner family's redraw lives inside it
+                // now, finding 14; this else-branch keeps the
+                // pre-corrective position, after the draws,
+                // byte-identical for the static-scene frames).
+                // The gate is the plan's wet bit (the frame's
+                // explicit declaration). The command buffer is
+                // inside the main render pass, past the scene
+                // draws; this slot's corner FrameParams region
+                // holds the true camera (the frame flow's write).
+                // L3l: reflection_draw's recording face is vk-typed
+                // (the LAST band) — the command converts at this
+                // named edge (value-identical); the sub-recorder
+                // is an unsafe fn (the unsafe stays at its call
+                // site — the frame's former whole-cascade block's
+                // contract, unchanged).
+                if plan.uses.wet
+                    && let (Some(reflection_state), Some(corner)) = (&pipes.reflection, &ctx.corner)
+                {
+                    unsafe {
+                        // SAFETY: the command buffer is inside the main
+                        // render pass, past the scene draws; this slot's
+                        // corner FrameParams region holds the true
+                        // camera (the frame flow's write); the
+                        // sub-recorder's documented contract holds.
                         reflection_state.record_ground_redraw(
                             ctx,
                             corner,
-                            command,
+                            vk::CommandBuffer::from_raw(command.as_raw()),
                             slot,
                             false,
                             corner.receiver_range(),
@@ -2947,225 +3181,270 @@ fn record_command_buffer(
                     }
                 }
             }
-
-            if outcome.overlay.drawn > 0 {
-                ctx.device.cmd_bind_pipeline(
-                    command,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    pipes.overlay_pipeline,
-                );
-                ctx.device.cmd_bind_vertex_buffers(
-                    command,
-                    0,
-                    &[frames.overlay_slots[slot].buffer],
-                    &[0],
-                );
-                ctx.device.cmd_bind_descriptor_sets(
-                    command,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    pipes.overlay_layout,
-                    0,
-                    // Named seam site (design §9): the foundation's set
-                    // face is migrated at L3j (the ffi currency); this
-                    // file's un-migrated ash bind takes the
-                    // value-identical raw handle. Collapses at frame.rs's
-                    // own migration.
-                    &[vk::DescriptorSet::from_raw(ctx.descriptors.set.as_raw())],
-                    &[],
-                );
-                ctx.device.cmd_draw(command, outcome.overlay.drawn, 1, 0, 0);
-            }
-
-            // The Era-1 wet reflection's ground re-draw inside the
-            // MAIN pass moved INTO the scene recorder (finding 14:
-            // between the opaque kinds and the translucent rain
-            // kind — the ordered blend; see the recorder's comments
-            // and the GroundRedrawPass::Main argument above). The
-            // non-corner else-branch keeps its own call above. The
-            // mirrored-scene pass and its barrier preceded this pass
-            // (the frame flow's recording order, above the post
-            // branch).
-
-            ctx.device.cmd_end_render_pass(command);
         }
-        // The 6-F known-answer readback: after the main pass the
-        // shadow map sits in SHADER_READ — transition to TRANSFER_SRC
-        // and copy the recording slot's map into the mapped buffer
-        // (the submission fence proves the copy complete before
-        // `take_shadow_map_capture` reads it). The handshake lives in
-        // the frame state (replacement-safe). The request is consumed
-        // ONLY when the frame actually ran the depth pass — the SAME
-        // triple the depth-pass block above requires (corner scene,
-        // shadow state, shadowed params) — so a plain frame leaves
-        // `pending` untouched and the next shadowed frame records it
-        // (the capture survives deferred frames until a frame
-        // actually produces the map; the old-layout declaration
-        // SHADER_READ below is then always the depth pass's final
-        // layout, never a stale one).
-        if frames.shadow_readback.pending
-            && let (Some(_), Some(shadow_state), Some(_)) = (&ctx.corner, &pipes.shadows, shadowed)
-        {
-            shadow_state.record_readback(ctx, command, slot);
-            // R1: the intent returns — the readback's pending→ready
-            // transition, buffer identity and slot publish only after
-            // the queue accepts this command buffer
-            // (publish_recorded_captures); the base flipped all three
-            // HERE, before the fallible end/reset/submit chain, so a
-            // recovered pre-submit failure left `ready` vouching for
-            // a copy the reset discarded (the heal submission's empty
-            // fence signal made the take read stale or never-written
-            // bytes as success).
-            captures.shadow = Some(shadow_state.readback_buffer());
-        }
-        if frames.timestamps_supported {
-            ctx.device.cmd_write_timestamp(
+
+        if outcome.overlay.drawn > 0 {
+            ctx.ffi_device().cmd_bind_pipeline(
                 command,
-                vk::PipelineStageFlags::BOTTOM_OF_PIPE,
-                frames.timestamp_pool,
-                (slot as u32) * 2 + 1,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                ftypes::Pipeline::from_raw(pipes.overlay_pipeline.as_raw()),
             );
+            ctx.ffi_device().cmd_bind_vertex_buffers(
+                command,
+                0,
+                &[frames.overlay_slots[slot].buffer],
+                &[0],
+            );
+            ctx.ffi_device().cmd_bind_descriptor_sets(
+                command,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                ftypes::PipelineLayout::from_raw(pipes.overlay_layout.as_raw()),
+                0,
+                // L3j-3's named site COLLAPSED (frame.rs's own
+                // migration — L3l): the foundation's set face is
+                // the ffi transcription's currency (descriptors.rs
+                // migrated at L3j) and this file's bind is ffi now
+                // — a same-typed handoff (the L3j-era raw handle
+                // DELETED, not accumulated; the L3b truth-up law).
+                &[ctx.descriptors.set],
+                &[],
+            );
+            ctx.ffi_device()
+                .cmd_draw(command, outcome.overlay.drawn, 1, 0, 0);
         }
-        // The bounded frame-capture readback (the orientation
-        // corrective's evidence path): after the render pass the image
-        // sits in PRESENT_SRC — transition to TRANSFER_SRC, copy the
-        // whole image into the mapped buffer, and transition back, all
-        // inside this frame's own command buffer so the submission
-        // fence proves the copy complete before `take_capture` reads.
-        // The record-time guard (the post-orientation hardening + the
-        // cache-validation corrective): the acquire path may have
-        // recreated the swapchain AFTER the pre-acquire preparation —
-        // a destination mismatched in extent, format, OR transfer-
-        // source capability is never copied into; the capture is
-        // DROPPED (a typed, observable drop) and the frame renders
-        // normally.
-        if frames.capture.pending {
-            if frames.capture.matches(
+
+        // The Era-1 wet reflection's ground re-draw inside the
+        // MAIN pass moved INTO the scene recorder (finding 14:
+        // between the opaque kinds and the translucent rain
+        // kind — the ordered blend; see the recorder's comments
+        // and the GroundRedrawPass::Main argument above). The
+        // non-corner else-branch keeps its own call above. The
+        // mirrored-scene pass and its barrier preceded this pass
+        // (the frame flow's recording order, above the post
+        // branch).
+
+        ctx.ffi_device().cmd_end_render_pass(command);
+    }
+    // The 6-F known-answer readback: after the main pass the
+    // shadow map sits in SHADER_READ — transition to TRANSFER_SRC
+    // and copy the recording slot's map into the mapped buffer
+    // (the submission fence proves the copy complete before
+    // `take_shadow_map_capture` reads it). The handshake lives in
+    // the frame state (replacement-safe). The request is consumed
+    // ONLY when the frame actually ran the depth pass — the SAME
+    // triple the depth-pass block above requires (corner scene,
+    // shadow state, shadowed params) — so a plain frame leaves
+    // `pending` untouched and the next shadowed frame records it
+    // (the capture survives deferred frames until a frame
+    // actually produces the map; the old-layout declaration
+    // SHADER_READ below is then always the depth pass's final
+    // layout, never a stale one).
+    if frames.shadow_readback.pending
+        && let (Some(_), Some(shadow_state), Some(_)) = (&ctx.corner, &pipes.shadows, shadowed)
+    {
+        // L3l: shadow_draw's recording face is vk-typed (the LAST
+        // band) — the command converts at this named edge
+        // (value-identical; collapses at shadow_draw.rs's own
+        // migration); the sub-recorder is an unsafe fn (the unsafe
+        // stays at its call site — the frame's former
+        // whole-cascade block's contract, unchanged).
+        unsafe {
+            // SAFETY: the command buffer is recording (the main pass
+            // ended above — the readback records after it, inside the
+            // same buffer); the shadow map's write (the depth pass
+            // above) is ordered before this copy by the pass's final
+            // subpass dependency; the shadow state's handles are live
+            // of this device (the manifest's Ownership invariant); the
+            // sub-recorder's documented contract holds.
+            shadow_state.record_readback(ctx, vk::CommandBuffer::from_raw(command.as_raw()), slot);
+        }
+        // R1: the intent returns — the readback's pending→ready
+        // transition, buffer identity and slot publish only after
+        // the queue accepts this command buffer
+        // (publish_recorded_captures); the base flipped all three
+        // HERE, before the fallible end/reset/submit chain, so a
+        // recovered pre-submit failure left `ready` vouching for
+        // a copy the reset discarded (the heal submission's empty
+        // fence signal made the take read stale or never-written
+        // bytes as success). L3l: the readback buffer's ash face
+        // stays (shadow_draw.rs's own migration owns the
+        // conversion — the L3e-2 record's held edge; the state's
+        // ffi handshake field converts at the publication, named
+        // there).
+        captures.shadow = Some(shadow_state.readback_buffer());
+    }
+    if frames.timestamps_supported {
+        ctx.ffi_device().cmd_write_timestamp(
+            command,
+            ftypes::PipelineStageFlags::BOTTOM_OF_PIPE,
+            frames.timestamp_pool,
+            (slot as u32) * 2 + 1,
+        );
+    }
+    // The bounded frame-capture readback (the orientation
+    // corrective's evidence path): after the render pass the image
+    // sits in PRESENT_SRC — transition to TRANSFER_SRC, copy the
+    // whole image into the mapped buffer, and transition back, all
+    // inside this frame's own command buffer so the submission
+    // fence proves the copy complete before `take_capture` reads.
+    // The record-time guard (the post-orientation hardening + the
+    // cache-validation corrective): the acquire path may have
+    // recreated the swapchain AFTER the pre-acquire preparation —
+    // a destination mismatched in extent, format, OR transfer-
+    // source capability is never copied into; the capture is
+    // DROPPED (a typed, observable drop) and the frame renders
+    // normally.
+    if frames.capture.pending {
+        if frames.capture.matches(
+            extent.width,
+            extent.height,
+            swapchain.format,
+            swapchain.transfer_src_supported,
+        ) {
+            // L3l (the L3e-2 row's designated collapse — frame.rs's
+            // own migration): the capture destination buffer is the
+            // ffi transcription's currency on BOTH sides now
+            // (capture.rs migrated at L3e; this file is ffi now) —
+            // the copy/buffer-barrier edges are same-typed handoffs
+            // (the L3e-era vk round-trips DELETED, not accumulated;
+            // the L3b truth-up law). The state's images/locale read
+            // value-identically (the L3f-1 collapse). The barrier/
+            // copy constructions are MANUAL (the L2b law — the
+            // §4b builder-derived-count check: every count below is
+            // a stated literal or the region slice's own len() at
+            // the wrapper's call).
+            let image = swapchain.images[image_index as usize];
+            let subresource = ftypes::ImageSubresourceRange {
+                aspect_mask: ftypes::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            };
+            let to_transfer = ftypes::ImageMemoryBarrier {
+                old_layout: ftypes::ImageLayout::PRESENT_SRC_KHR,
+                new_layout: ftypes::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                image,
+                subresource_range: subresource,
+                src_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE,
+                dst_access_mask: ftypes::AccessFlags::TRANSFER_READ,
+                src_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+                ..Default::default()
+            };
+            ctx.ffi_device().cmd_pipeline_barrier(
+                command,
+                ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                ftypes::PipelineStageFlags::TRANSFER,
+                ftypes::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[to_transfer],
+            );
+            let copy = ftypes::BufferImageCopy {
+                buffer_offset: 0,
+                buffer_row_length: 0,
+                buffer_image_height: 0,
+                image_subresource: ftypes::ImageSubresourceLayers {
+                    aspect_mask: ftypes::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                },
+                image_offset: ftypes::Offset3D { x: 0, y: 0, z: 0 },
+                image_extent: ftypes::Extent3D {
+                    width: extent.width,
+                    height: extent.height,
+                    depth: 1,
+                },
+            };
+            ctx.ffi_device().cmd_copy_image_to_buffer(
+                command,
+                image,
+                ftypes::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                frames.capture.buffer,
+                &[copy],
+            ); // The transfer write must be visible to the host reader.
+            // The buffer is HOST_VISIBLE|HOST_COHERENT (create_mapped_buffer),
+            // so no explicit invalidate is needed — the barrier establishes
+            // the availability/visibility dependency.
+            let buffer_barrier = ftypes::BufferMemoryBarrier {
+                src_access_mask: ftypes::AccessFlags::TRANSFER_WRITE,
+                dst_access_mask: ftypes::AccessFlags::HOST_READ,
+                // L3l: the same ffi capture destination handle as
+                // the copy above — same-typed handoff now (the
+                // L3e-era conversion DELETED).
+                buffer: frames.capture.buffer,
+                offset: 0,
+                size: frames.capture.byte_len as ftypes::DeviceSize,
+                src_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+                ..Default::default()
+            };
+            ctx.ffi_device().cmd_pipeline_barrier(
+                command,
+                ftypes::PipelineStageFlags::TRANSFER,
+                ftypes::PipelineStageFlags::HOST,
+                ftypes::DependencyFlags::empty(),
+                &[],
+                &[buffer_barrier],
+                &[],
+            );
+            let to_present = ftypes::ImageMemoryBarrier {
+                old_layout: ftypes::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                new_layout: ftypes::ImageLayout::PRESENT_SRC_KHR,
+                image,
+                subresource_range: subresource,
+                src_access_mask: ftypes::AccessFlags::TRANSFER_READ,
+                dst_access_mask: ftypes::AccessFlags::empty(),
+                src_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+                dst_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+                ..Default::default()
+            };
+            ctx.ffi_device().cmd_pipeline_barrier(
+                command,
+                ftypes::PipelineStageFlags::TRANSFER,
+                ftypes::PipelineStageFlags::BOTTOM_OF_PIPE,
+                ftypes::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[to_present],
+            );
+            // R1: the intent returns — the publication (the
+            // pending→ready transition and the slot) is the
+            // post-submit boundary's, never the recording's (the
+            // base's `:2691-2693` flips; the same stale-bytes
+            // defect as the shadow family's).
+            captures.color = true;
+        } else {
+            // The prepared destination does not match the image
+            // being recorded (the swapchain changed mid-frame —
+            // its extent, format, or transfer-source capability):
+            // drop the request — never copy into a mismatched or
+            // unsupported destination — and record the typed,
+            // observable drop.
+            frames.capture.pending = false;
+            frames.capture.last_refusal = Some(RendererError::CaptureDropped(format!(
+                "the swapchain changed between the capture preparation and the \
+                     recording (extent {}×{}, format {:?}, transfer-src {})",
                 extent.width,
                 extent.height,
-                swapchain.format,
-                swapchain.transfer_src_supported,
-            ) {
-                let image = swapchain.images[image_index as usize];
-                let subresource = vk::ImageSubresourceRange {
-                    aspect_mask: vk::ImageAspectFlags::COLOR,
-                    level_count: 1,
-                    layer_count: 1,
-                    ..Default::default()
-                };
-                let to_transfer = vk::ImageMemoryBarrier::default()
-                    .old_layout(vk::ImageLayout::PRESENT_SRC_KHR)
-                    .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                    .image(image)
-                    .subresource_range(subresource)
-                    .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
-                ctx.device.cmd_pipeline_barrier(
-                    command,
-                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::DependencyFlags::empty(),
-                    &[],
-                    &[],
-                    &[to_transfer],
-                );
-                let copy = vk::BufferImageCopy::default()
-                    .buffer_offset(0)
-                    .buffer_row_length(0)
-                    .buffer_image_height(0)
-                    .image_subresource(vk::ImageSubresourceLayers {
-                        aspect_mask: vk::ImageAspectFlags::COLOR,
-                        mip_level: 0,
-                        base_array_layer: 0,
-                        layer_count: 1,
-                    })
-                    .image_extent(vk::Extent3D {
-                        width: extent.width,
-                        height: extent.height,
-                        depth: 1,
-                    });
-                // Interior seam (design §9): the capture destination
-                // buffer is an ffi-typed extraction's private currency
-                // (capture.rs is migrated since L3e); this un-migrated
-                // file's ash currency rides — the handle round-trips
-                // value-identically here. Collapses at frame.rs's own
-                // migration (the design §8 mid band).
-                ctx.device.cmd_copy_image_to_buffer(
-                    command,
-                    image,
-                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                    vk::Buffer::from_raw(frames.capture.buffer.as_raw()),
-                    &[copy],
-                );
-                // The transfer write must be visible to the host reader.
-                // The buffer is HOST_VISIBLE|HOST_COHERENT (create_mapped_buffer),
-                // so no explicit invalidate is needed — the barrier establishes
-                // the availability/visibility dependency.
-                let buffer_barrier = vk::BufferMemoryBarrier::default()
-                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                    .dst_access_mask(vk::AccessFlags::HOST_READ)
-                    // Interior seam (design §9): the same ffi capture
-                    // destination handle as the copy above — converted
-                    // at this file's ash currency edge; collapses at
-                    // frame.rs's own migration.
-                    .buffer(vk::Buffer::from_raw(frames.capture.buffer.as_raw()))
-                    .offset(0)
-                    .size(frames.capture.byte_len as vk::DeviceSize)
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
-                ctx.device.cmd_pipeline_barrier(
-                    command,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::PipelineStageFlags::HOST,
-                    vk::DependencyFlags::empty(),
-                    &[],
-                    &[buffer_barrier],
-                    &[],
-                );
-                let to_present = vk::ImageMemoryBarrier::default()
-                    .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-                    .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
-                    .image(image)
-                    .subresource_range(subresource)
-                    .src_access_mask(vk::AccessFlags::TRANSFER_READ)
-                    .dst_access_mask(vk::AccessFlags::empty())
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
-                ctx.device.cmd_pipeline_barrier(
-                    command,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::PipelineStageFlags::BOTTOM_OF_PIPE,
-                    vk::DependencyFlags::empty(),
-                    &[],
-                    &[],
-                    &[to_present],
-                );
-                // R1: the intent returns — the publication (the
-                // pending→ready transition and the slot) is the
-                // post-submit boundary's, never the recording's (the
-                // base's `:2691-2693` flips; the same stale-bytes
-                // defect as the shadow family's).
-                captures.color = true;
-            } else {
-                // The prepared destination does not match the image
-                // being recorded (the swapchain changed mid-frame —
-                // its extent, format, or transfer-source capability):
-                // drop the request — never copy into a mismatched or
-                // unsupported destination — and record the typed,
-                // observable drop.
-                frames.capture.pending = false;
-                frames.capture.last_refusal = Some(RendererError::CaptureDropped(format!(
-                    "the swapchain changed between the capture preparation and the \
-                     recording (extent {}×{}, format {:?}, transfer-src {})",
-                    extent.width, extent.height, swapchain.format, swapchain.transfer_src_supported
-                )));
-            }
+                // L3l: the state's format field is the ffi
+                // transcription now; the refusal message renders
+                // the SAME registry bits through the vk face (the
+                // error surface's own migration is the final
+                // landing's — seam 9's name; the text stays
+                // byte-identical).
+                vk::Format::from_raw(swapchain.format.as_raw()),
+                swapchain.transfer_src_supported
+            )));
         }
-        ctx.device
-            .end_command_buffer(command)
-            .map_err(|error| RendererError::vk(error, "end_command_buffer"))?;
     }
+    ctx.ffi_device()
+        .end_command_buffer(command)
+        .map_err(|error| {
+            RendererError::vk(vk::Result::from_raw(error.as_raw()), "end_command_buffer")
+        })?;
     Ok(captures)
 }
 
@@ -3232,7 +3511,7 @@ fn publish_recorded_captures(frames: &mut FrameState, recorded: RecordedCaptures
 fn submit_command_buffer(
     ctx: &VulkanContext,
     frames: &mut FrameState,
-    present_semaphore: vk::Semaphore,
+    present_semaphore: ftypes::Semaphore,
     slot: usize,
 ) -> Result<(), RendererError> {
     // CA-10 fault knob: the SUBMIT boundary (Phase 8) — the one
@@ -3244,27 +3523,37 @@ fn submit_command_buffer(
     // acquire semaphore).
     ctx.check_lifecycle_fault(crate::LifecycleFaultSite::FrameSubmit)?;
     let command = frames.command_buffers[slot];
-    let wait_stage = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
+    let wait_stage = [ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
     let wait_semaphores = [frames.image_available[slot]];
     let signal_semaphores = [present_semaphore];
     let commands = [command];
-    let submit_info = vk::SubmitInfo::default()
-        .wait_semaphores(&wait_semaphores)
-        .wait_dst_stage_mask(&wait_stage)
-        .command_buffers(&commands)
-        .signal_semaphores(&signal_semaphores);
-    // SAFETY: ash FFI — the submission the manifest's sync contract
-    // names: it waits this slot's acquire semaphore at
-    // COLOR_ATTACHMENT_OUTPUT (its signal pending from this frame's
-    // acquire), signals the image's present semaphore (indexed by
-    // swapchain image — the finding-C rule) and the slot fence
-    // (reset at the commit above), and carries the command buffer
-    // this frame just recorded and ended.
-    unsafe {
-        ctx.device
-            .queue_submit(ctx.graphics_queue, &[submit_info], frames.in_flight[slot])
-            .map_err(|error| RendererError::vk(error, "queue_submit"))?;
-    }
+    // The submit info is MANUAL (the L2b standing law): EVERY
+    // count/pointer pair stated from the same slice its pointer rides
+    // (the registry's own parameter list — the §4b
+    // builder-derived-count check at this construction: the slice
+    // forms derive NOTHING; each count is stated).
+    let submit_info = ftypes::SubmitInfo {
+        wait_semaphore_count: wait_semaphores.len() as u32,
+        p_wait_semaphores: wait_semaphores.as_ptr(),
+        p_wait_dst_stage_mask: wait_stage.as_ptr(),
+        command_buffer_count: commands.len() as u32,
+        p_command_buffers: commands.as_ptr(),
+        signal_semaphore_count: signal_semaphores.len() as u32,
+        p_signal_semaphores: signal_semaphores.as_ptr(),
+        ..Default::default()
+    };
+    // The submission the manifest's sync contract names: it waits this
+    // slot's acquire semaphore at COLOR_ATTACHMENT_OUTPUT (its signal
+    // pending from this frame's acquire), signals the image's present
+    // semaphore (indexed by swapchain image — the finding-C rule) and
+    // the slot fence (reset at the commit above), and carries the
+    // command buffer this frame just recorded and ended. L3l: the
+    // submission rides our chain (the wrapper carries the unsafe
+    // inside); the result rides UNMAPPED to the choke (the
+    // device-loss typing stays — no drift).
+    ctx.ffi_device()
+        .queue_submit(ctx.graphics_queue, &[submit_info], frames.in_flight[slot])
+        .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), "queue_submit"))?;
     // T06 §4.4: a COMPLETED render submission leaves the acquired
     // image in `PRESENT_SRC` (the render pass's final layout) — the
     // first-use tracking marks it, so a later failed frame's
@@ -3294,19 +3583,22 @@ fn present_image(
     swapchain: &SwapchainState,
     frames: &mut FrameState,
     image_index: u32,
-    present_semaphore: vk::Semaphore,
+    present_semaphore: ftypes::Semaphore,
     outcome: &mut FrameOutcome,
 ) -> Result<(), RendererError> {
-    // L3f seam (design §9 — as the replacement arm above): the present
-    // rides OUR SwapchainLoader; the info counts state each slice's own
-    // length (the L2b count/pointer-pair law). Vulkan contract (the
-    // replaced call's safety, unchanged): it waits the image's present
-    // semaphore (signaled by the submission above) on the acquired live
-    // swapchain and index; the result arms below never touch
-    // synchronization state (the deferred out-of-date discipline — this
-    // frame's fence still signals normally).
-    let present_wait_semaphores = [ftypes::Semaphore::from_raw(present_semaphore.as_raw())];
-    let present_swapchains = [ftypes::SwapchainKHR::from_raw(swapchain.swapchain.as_raw())];
+    // L3l (the L3f-3 quintet's COLLAPSE, as the release arms above):
+    // the present rides OUR SwapchainLoader; the info counts state each
+    // slice's own length (the L2b count/pointer-pair law — the handles
+    // are the ffi transcription's now, the former round-trips DELETED);
+    // the result still normalizes at the choke (the error surface's own
+    // migration is the final landing's — seam 9's name). Vulkan
+    // contract (the replaced call's safety, unchanged): it waits the
+    // image's present semaphore (signaled by the submission above) on
+    // the acquired live swapchain and index; the result arms below
+    // never touch synchronization state (the deferred out-of-date
+    // discipline — this frame's fence still signals normally).
+    let present_wait_semaphores = [present_semaphore];
+    let present_swapchains = [swapchain.swapchain];
     let present_image_indices = [image_index];
     let present_info = ftypes::PresentInfoKHR {
         wait_semaphore_count: present_wait_semaphores.len() as u32,
@@ -3318,10 +3610,7 @@ fn present_image(
     };
     let result = ctx
         .swapchain_loader
-        .queue_present(
-            ftypes::Queue::from_raw(ctx.graphics_queue.as_raw()),
-            &present_info,
-        )
+        .queue_present(ctx.graphics_queue, &present_info)
         .map_err(|error| vk::Result::from_raw(error.as_raw()));
     record_present_result(
         result,
@@ -3385,20 +3674,20 @@ fn mut_at<T>(slice: &mut [T], index: usize) -> Option<&mut T> {
 
 fn read_timestamps(ctx: &VulkanContext, frames: &FrameState, slot: usize) -> Option<f64> {
     let mut stamps = [0u64; 2];
-    // SAFETY: ash FFI — the query pool is this state's own and the
-    // slot's pair was written by a submission this slot's fence
-    // proved complete (the timestamps_written gate at the caller —
-    // finding E's never-block-read-unwritten-queries policy), so
-    // the WAIT flag cannot hang; the flags request exactly two
-    // u64 results into the two-element array.
-    let result = unsafe {
-        ctx.device.get_query_pool_results(
-            frames.timestamp_pool,
-            (slot as u32) * 2,
-            &mut stamps,
-            vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT,
-        )
-    };
+    // The query pool is this state's own and the slot's pair was written
+    // by a submission this slot's fence proved complete (the
+    // timestamps_written gate at the caller — finding E's
+    // never-block-read-unwritten-queries policy), so the WAIT flag
+    // cannot hang; the flags request exactly two u64 results into the
+    // two-element array. L3l: the read rides our chain (the wrapper
+    // carries the unsafe inside; the count/data-size/stride derive
+    // from the typed slice — the wrapper's L2b law).
+    let result = ctx.ffi_device().get_query_pool_results(
+        frames.timestamp_pool,
+        (slot as u32) * 2,
+        &mut stamps,
+        ftypes::QueryResultFlags::TYPE_64 | ftypes::QueryResultFlags::WAIT,
+    );
     if let Err(error) = result {
         // RENDER-12: a query-pool read failure is a device-level
         // anomaly the run summary must be able to name — ONE bounded
@@ -3507,24 +3796,37 @@ mod policy_tests {
 
     #[test]
     fn semaphore_replacement_retires_only_after_a_successful_allocation() {
-        use ash::vk::Handle;
-
-        let original = vk::Semaphore::from_raw(17);
-        let fresh = vk::Semaphore::from_raw(18);
+        // L3l wiring flip (the DISCLOSED test edit — same bits): the
+        // handle literals are the ffi transcription's now (the same
+        // u64 values 17/18 — the registry's own bits; the state's
+        // currency flipped with the migration, the L3f-5/L3k-5
+        // wiring-only class).
+        let original = ftypes::Semaphore::from_raw(17);
+        let fresh = ftypes::Semaphore::from_raw(18);
         let mut owned = original;
         let mut retired = Vec::new();
-        let unavailable = vk::Result::ERROR_OUT_OF_DEVICE_MEMORY;
+        let unavailable = ftypes::Result::ERROR_OUT_OF_DEVICE_MEMORY;
 
         assert_eq!(
             replace_idle_semaphore(&mut owned, Err(unavailable), |handle| retired.push(handle)),
             Err(unavailable)
         );
-        assert_eq!(owned, original);
+        // L3l wiring flip (cont.): the handle comparisons take the
+        // same-bit as_raw form (the established ffi-type pattern —
+        // L3h-6/L3k-5: the transcriptions' handle types carry no
+        // Debug; the asserted VALUES are the identical u64 bits).
+        assert_eq!(owned.as_raw(), original.as_raw());
         assert!(retired.is_empty());
 
         replace_idle_semaphore(&mut owned, Ok(fresh), |handle| retired.push(handle)).unwrap();
-        assert_eq!(owned, fresh);
-        assert_eq!(retired, [original]);
+        assert_eq!(owned.as_raw(), fresh.as_raw());
+        assert_eq!(
+            retired
+                .iter()
+                .map(|handle| handle.as_raw())
+                .collect::<Vec<_>>(),
+            [original.as_raw()]
+        );
     }
 
     /// THE A04 ZERO-COST STATEMENT (design §3.4, the type-level

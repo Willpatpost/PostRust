@@ -61,7 +61,13 @@ const ENTRY_MAIN: &CStr = c"main";
 /// device itself reports the fence unsignaled; a loss surfaces as
 /// the typed loss).
 pub(crate) struct GrowthWindow<'a> {
-    fences: &'a [vk::Fence],
+    /// L3l (the frame migration): the frame state's slot fences are the
+    /// ffi transcription's currency now — the window borrows the same
+    /// handles the frame flow's own waits ride (the wait/poll flip
+    /// below follows the field's flip; the behavior is byte-identical —
+    /// the same vkWaitForFences/vkGetFenceStatus commands through our
+    /// chain).
+    fences: &'a [ftypes::Fence],
     /// A STACK ARRAY over the frame state's fixed slot count, never
     /// a heap `Vec`: this constructor runs EVERY FRAME on the render
     /// path (R10's own "growth off the critical path" bar), and the
@@ -74,7 +80,7 @@ pub(crate) struct GrowthWindow<'a> {
 }
 
 impl GrowthWindow<'_> {
-    pub(crate) fn new(fences: &[vk::Fence]) -> GrowthWindow<'_> {
+    pub(crate) fn new(fences: &[ftypes::Fence]) -> GrowthWindow<'_> {
         // The mask covers exactly the frame state's slot array; a
         // longer slice is a construction error, a shorter one simply
         // leaves the tail mask entries unused.
@@ -89,10 +95,14 @@ impl GrowthWindow<'_> {
     }
 
     /// Waits the named slots' fences ONCE per window (a slot already
-    /// drained this frame is free). SAFETY: the fences are the frame
-    /// state's own slot fences, waited WITHOUT reset — the Phase-3
+    /// drained this frame is free). The fences are the frame state's
+    /// own slot fences, waited WITHOUT reset — the Phase-3
     /// `wait_slot_fence` re-wait is then instant, and no slot-recycle
-    /// protocol is disturbed (only `commit_slot_fence` resets).
+    /// protocol is disturbed (only `commit_slot_fence` resets). L3l:
+    /// the wait/poll ride our chain (the wrappers carry the unsafe
+    /// inside); the classification's exact shape as the frame path's
+    /// (the L3i staging migration's — the ffi result converts at the
+    /// classifier's edge, seam 9's name).
     pub(crate) fn drain(
         &mut self,
         ctx: &VulkanContext,
@@ -103,23 +113,25 @@ impl GrowthWindow<'_> {
                 continue;
             }
             let fence = self.fences[slot];
-            if fence == vk::Fence::null() {
+            if fence == ftypes::Fence::null() {
                 self.drained[slot] = true;
                 continue;
             }
-            // SAFETY: the fence is owned by the frame state; the wait
-            // is bounded by the frame path's own timeout.
-            let waited = unsafe {
-                ctx.device
-                    .wait_for_fences(&[fence], true, super::WAIT_TIMEOUT_NS)
-            };
+            // The fence is owned by the frame state; the wait is
+            // bounded by the frame path's own timeout.
+            let waited = ctx
+                .ffi_device()
+                .wait_for_fences(&[fence], true, super::WAIT_TIMEOUT_NS);
             match waited {
                 Ok(()) => self.drained[slot] = true,
-                Err(vk::Result::TIMEOUT) => {
+                Err(ftypes::Result::TIMEOUT) => {
                     // T06 §4.3: classify the timeout through ONE
                     // status poll before calling the fence stuck.
-                    // SAFETY: the fence is owned by the frame state.
-                    let polled = unsafe { ctx.device.get_fence_status(fence) };
+                    // The fence is owned by the frame state.
+                    let polled = ctx
+                        .ffi_device()
+                        .get_fence_status(fence)
+                        .map_err(|error| vk::Result::from_raw(error.as_raw()));
                     match super::classify_fence_timeout(polled) {
                         super::FenceTimeoutClass::Signaled => self.drained[slot] = true,
                         super::FenceTimeoutClass::Stuck => {
@@ -142,7 +154,10 @@ impl GrowthWindow<'_> {
                     }
                 }
                 Err(error) => {
-                    return Err(RendererError::vk(error, "wait_for_fences (growth window)"));
+                    return Err(RendererError::vk(
+                        vk::Result::from_raw(error.as_raw()),
+                        "wait_for_fences (growth window)",
+                    ));
                 }
             }
         }
@@ -1123,7 +1138,7 @@ impl PipelineState {
         slot: usize,
         plan: &FramePlan,
         policy: FramePolicy,
-        slot_fences: &[vk::Fence],
+        slot_fences: &[ftypes::Fence],
     ) -> Result<(), RendererError> {
         let uses = &plan.uses;
         // R10 (the audit's first change item): growth is planned ONCE
@@ -1243,7 +1258,18 @@ impl PipelineState {
         // post — so the layouts exist by the time the variant
         // pipelines bind them).
         if uses.post {
-            self.ensure_post_resources(ctx, swapchain.format, swapchain.depth_format)?;
+            // L3l (the L3f-1 row's consumer edge — frame.rs's migration):
+            // the swapchain state's format/depth_format fields are the
+            // ffi transcription's now; `ensure_post_resources`'s
+            // format faces stay vk-typed (pipelines.rs's own migration
+            // owns that flip — its bodies feed post_draw's vk
+            // construction currency); the same-bits conversion happens
+            // at THIS named edge (value-identical).
+            self.ensure_post_resources(
+                ctx,
+                vk::Format::from_raw(swapchain.format.as_raw()),
+                vk::Format::from_raw(swapchain.depth_format.as_raw()),
+            )?;
             if uses.shadow_depth
                 && let (Some(post_state), Some(shadow_state)) = (&mut self.post, &self.shadows)
             {
@@ -1324,7 +1350,18 @@ impl PipelineState {
         // post chain's own ensure so the pass exists; the chain itself
         // stays optional.
         if uses.wet {
-            self.ensure_post_resources(ctx, swapchain.format, swapchain.depth_format)?;
+            // L3l (the L3f-1 row's consumer edge — frame.rs's migration):
+            // the swapchain state's format/depth_format fields are the
+            // ffi transcription's now; `ensure_post_resources`'s
+            // format faces stay vk-typed (pipelines.rs's own migration
+            // owns that flip — its bodies feed post_draw's vk
+            // construction currency); the same-bits conversion happens
+            // at THIS named edge (value-identical).
+            self.ensure_post_resources(
+                ctx,
+                vk::Format::from_raw(swapchain.format.as_raw()),
+                vk::Format::from_raw(swapchain.depth_format.as_raw()),
+            )?;
             self.ensure_reflection_resources(ctx)?;
         }
 

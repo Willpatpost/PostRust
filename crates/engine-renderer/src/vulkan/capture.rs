@@ -133,19 +133,17 @@ pub(super) unsafe extern "system" fn validation_callback(
 /// surface-format fallback behavior is untouched — only capture
 /// refuses.
 ///
-/// Interior seam (design §9): the signature keeps the ash face — the
-/// module's only producer-side read is swapchain.rs's `swapchain.format`
-/// (swapchain.rs MIGRATED at L3f; its format field is now the ffi
-/// currency — the caller edge converts at this signature's use sites,
-/// the L3e-recorded named seam). Collapses at the frame.rs band when
-/// the last ash-format caller migrates (this signature then flips to
-/// the ffi transcription — pub(crate), zero external consumers).
-pub(crate) fn capture_format_footprint(format: vk::Format) -> Option<usize> {
+/// L3l (the frame band — the face's own record named this landing):
+/// the parameter is the ffi transcription now (the state's format
+/// field reads value-identically — the L3e-era interior seam's vk
+/// round-trips at the ensure's call sites are same-typed handoffs,
+/// DELETED not accumulated; the L3b truth-up law).
+pub(crate) fn capture_format_footprint(format: types::Format) -> Option<usize> {
     match format {
-        vk::Format::B8G8R8A8_UNORM
-        | vk::Format::B8G8R8A8_SRGB
-        | vk::Format::R8G8B8A8_UNORM
-        | vk::Format::R8G8B8A8_SRGB => Some(4),
+        types::Format::B8G8R8A8_UNORM
+        | types::Format::B8G8R8A8_SRGB
+        | types::Format::R8G8B8A8_UNORM
+        | types::Format::R8G8B8A8_SRGB => Some(4),
         _ => None,
     }
 }
@@ -324,7 +322,15 @@ impl CaptureState {
         swapchain: &SwapchainState,
     ) -> Result<(), RendererError> {
         let footprint = capture_format_footprint(swapchain.format).ok_or_else(|| {
-            RendererError::CaptureUnsupportedFormat(format!("{:?}", swapchain.format))
+            // L3l: the state's format field is the ffi transcription now;
+            // the refusal message renders the SAME registry bits through
+            // the vk face (the Debug form the message has always used —
+            // the error surface's own migration is the final landing's,
+            // seam 9's name).
+            RendererError::CaptureUnsupportedFormat(format!(
+                "{:?}",
+                vk::Format::from_raw(swapchain.format.as_raw())
+            ))
         })?;
         let width = swapchain.extent.width;
         let height = swapchain.extent.height;
@@ -337,15 +343,14 @@ impl CaptureState {
                     .into(),
             ));
         }
-        // Interior seam (design §9): the format term compares the
-        // cached ffi format against the caller's converted value —
-        // swapchain.rs MIGRATED at L3f (its format field is now the ffi
-        // currency; the edge conversion is the L3e-recorded named seam);
-        // collapses at the frame.rs band.
+        // L3l: the format term compares the cached ffi format against the
+        // state's ffi field — same-typed handoff (the L3e-recorded
+        // interior seam's from_raw round-trip DELETED, not accumulated —
+        // the L3b truth-up law).
         if self.buffer != types::Buffer::null()
             && self.width == width
             && self.height == height
-            && self.format == types::Format::from_raw(swapchain.format.as_raw())
+            && self.format == swapchain.format
         {
             return Ok(());
         }
@@ -369,7 +374,7 @@ impl CaptureState {
         self.byte_len = needed;
         self.width = width;
         self.height = height;
-        self.format = types::Format::from_raw(swapchain.format.as_raw());
+        self.format = swapchain.format;
         Ok(())
     }
 
@@ -385,19 +390,19 @@ impl CaptureState {
         &self,
         width: u32,
         height: u32,
-        format: vk::Format,
+        format: types::Format,
         transfer_src: bool,
     ) -> bool {
-        // Interior seam (design §9): the parameter keeps the ash face —
-        // the caller's source is the format value whose edge conversion
-        // the L3e record named (swapchain.rs MIGRATED at L3f; the frame
-        // band's callers convert at their edges until their own
-        // migration).
+        // L3l: the parameter is the ffi transcription now (the face's own
+        // record named this landing — the state's format field and the
+        // caller's arrays speak it value-identically); the format term is
+        // a same-typed comparison (the L3e-era interior conversion
+        // DELETED, not accumulated — the L3b truth-up law).
         self.buffer != types::Buffer::null()
             && transfer_src
             && self.width == width
             && self.height == height
-            && self.format == types::Format::from_raw(format.as_raw())
+            && self.format == format
     }
 }
 
@@ -481,9 +486,21 @@ pub(crate) fn take_shadow_readback(
         }
     };
     let slot = frames.shadow_readback.slot;
-    // SAFETY: the fence is the recording frame's own — the same
-    // fence the next frame on that slot waits.
-    let depths = unsafe { shadows.readback_depths(ctx, frames.in_flight[slot]) }?;
+    // The fence is the recording frame's own — the same fence the next
+    // frame on that slot waits. L3l (the L3f-1 row's consumer edge —
+    // frame.rs's migration): the frame state's fences are the ffi
+    // transcription's now; shadow_draw's readback face is vk-typed (the
+    // LAST band — its own migration owns the flip); the same handle
+    // converts at this named edge (value-identical raw handoff).
+    let depths = unsafe {
+        // SAFETY: the fence is the recording frame's own (the frame
+        // state's table entry — a slot fence the recording's submission
+        // signaled; the next frame on that slot waits the same handle);
+        // `ctx` is the live context (the manifest's Lifetime
+        // invariant); the staging fence is this state's own (the
+        // callee's documented contract).
+        shadows.readback_depths(ctx, vk::Fence::from_raw(frames.in_flight[slot].as_raw()))
+    }?;
     // Only clear ready after a successful copy; on error the caller
     // may retry.
     frames.shadow_readback.ready = false;
@@ -793,35 +810,44 @@ mod policy_tests {
     /// family; everything else — including the audited 8-byte
     /// fallbacks that would overflow a `width × height × 4`
     /// destination — is refused (typed, before any copy command).
+    ///
+    /// L3l wiring flip (the DISCLOSED test edit's only movement in
+    /// this file): the literals are the ffi transcription's named
+    /// constants — the SAME registry codes the vk spellings named (the
+    /// constant table's own bytes); the assertion VALUES are unchanged;
+    /// the messages render the registry code (the transcription types
+    /// carry no Debug — the established ffi-type pattern, L3h-6).
     #[test]
     fn capture_formats_are_the_four_byte_family_only() {
         use super::capture_format_footprint;
-        use ash::vk;
+        use super::types as ftypes;
 
         for format in [
-            vk::Format::B8G8R8A8_UNORM,
-            vk::Format::B8G8R8A8_SRGB,
-            vk::Format::R8G8B8A8_UNORM,
-            vk::Format::R8G8B8A8_SRGB,
+            ftypes::Format::B8G8R8A8_UNORM,
+            ftypes::Format::B8G8R8A8_SRGB,
+            ftypes::Format::R8G8B8A8_UNORM,
+            ftypes::Format::R8G8B8A8_SRGB,
         ] {
             assert_eq!(
                 capture_format_footprint(format),
                 Some(4),
-                "the supported family: {format:?}"
+                "the supported family: {}",
+                format.as_raw()
             );
         }
         for format in [
-            vk::Format::R16G16B16A16_SFLOAT,
-            vk::Format::R16G16B16A16_UNORM,
-            vk::Format::R32G32B32A32_SFLOAT,
-            vk::Format::B8G8R8A8_SNORM,
-            vk::Format::R5G6B5_UNORM_PACK16,
-            vk::Format::A8B8G8R8_UNORM_PACK32,
+            ftypes::Format::R16G16B16A16_SFLOAT,
+            ftypes::Format::R16G16B16A16_UNORM,
+            ftypes::Format::R32G32B32A32_SFLOAT,
+            ftypes::Format::B8G8R8A8_SNORM,
+            ftypes::Format::R5G6B5_UNORM_PACK16,
+            ftypes::Format::A8B8G8R8_UNORM_PACK32,
         ] {
             assert_eq!(
                 capture_format_footprint(format),
                 None,
-                "outside the family — refused, never under-allocated: {format:?}"
+                "outside the family — refused, never under-allocated: {}",
+                format.as_raw()
             );
         }
     }
@@ -852,13 +878,14 @@ mod policy_tests {
     fn capture_cache_reuse_validates_the_full_extent() {
         use super::types as ftypes;
         use super::{CaptureState, capture_byte_len};
-        use ash::vk;
 
         let cached = CaptureState {
             // The state's handle/format fields are the ffi transcriptions
             // since the L3e migration — the same handle value (1) and the
-            // same format code as the ash era wrote; the matches()
-            // argument keeps the kept ash face (the interior seam).
+            // same format code as the ash era wrote; L3l: the matches()
+            // argument speaks the SAME ffi face now (the interior seam's
+            // face flipped with the state's format field — the same
+            // registry code, the L3f-4 record's collapse).
             buffer: ftypes::Buffer::from_raw(1),
             byte_len: capture_byte_len(1280, 720, 4).expect("the cached size"),
             width: 1280,
@@ -869,16 +896,16 @@ mod policy_tests {
         // The defect's exact shape: same pixel count, different
         // dimensions — must be rejected.
         assert!(
-            !cached.matches(960, 960, vk::Format::B8G8R8A8_UNORM, true),
+            !cached.matches(960, 960, ftypes::Format::B8G8R8A8_UNORM, true),
             "a 1280×720 cache must not serve a 960×960 swapchain (same \
              byte count, different shape)"
         );
         // The matching extent still reuses (the positive control —
         // the hot path does not reallocate).
-        assert!(cached.matches(1280, 720, vk::Format::B8G8R8A8_UNORM, true));
+        assert!(cached.matches(1280, 720, ftypes::Format::B8G8R8A8_UNORM, true));
         // A format change is likewise rejected even at the same
         // extent.
-        assert!(!cached.matches(1280, 720, vk::Format::B8G8R8A8_SRGB, true));
+        assert!(!cached.matches(1280, 720, ftypes::Format::B8G8R8A8_SRGB, true));
     }
 
     /// The final cache-validation corrective's defect-2 regression:
@@ -895,12 +922,13 @@ mod policy_tests {
     fn capture_record_guard_requires_transfer_source() {
         use super::CaptureState;
         use super::types as ftypes;
-        use ash::vk;
 
         let cached = CaptureState {
             // Same wiring adaptation as the defect-1 witness above: the
             // ffi state fields carry the same handle value and format
-            // code; the matches() argument keeps the kept ash face.
+            // code; L3l: the matches() argument speaks the same ffi face
+            // (the interior seam's face flipped with the state's format
+            // field — the same registry code).
             buffer: ftypes::Buffer::from_raw(1),
             byte_len: super::capture_byte_len(1280, 720, 4).expect("the cached size"),
             width: 1280,
@@ -911,12 +939,12 @@ mod policy_tests {
         // The capability loss with an otherwise perfect match: the
         // guard must refuse.
         assert!(
-            !cached.matches(1280, 720, vk::Format::B8G8R8A8_UNORM, false),
+            !cached.matches(1280, 720, ftypes::Format::B8G8R8A8_UNORM, false),
             "a swapchain without TRANSFER_SRC must never be served from the \
              cache, however well it matches"
         );
         // With the capability present, the same match serves (the
         // positive control).
-        assert!(cached.matches(1280, 720, vk::Format::B8G8R8A8_UNORM, true));
+        assert!(cached.matches(1280, 720, ftypes::Format::B8G8R8A8_UNORM, true));
     }
 }

@@ -207,14 +207,13 @@ pub(super) fn with_upload_commands(
             p_signal_semaphores: core::ptr::null(),
             ..Default::default()
         };
-        // The queue handle is the context's own (the ash-typed field —
-        // the interior seam; the raw value round-trips identically).
+        // The queue handle is the context's own — L3l (the L3i-3
+        // record named the frame band for the field's flip; this
+        // landing executed it): the field IS the ffi transcription's
+        // currency now — a same-typed handoff (the former round-trip
+        // DELETED, not accumulated; the L3b truth-up law).
         ctx.ffi_device()
-            .queue_submit(
-                types::Queue::from_raw(ctx.graphics_queue.as_raw()),
-                &[submit_info],
-                fence,
-            )
+            .queue_submit(ctx.graphics_queue, &[submit_info], fence)
             .map_err(|error| {
                 RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging submit")
             })?;
