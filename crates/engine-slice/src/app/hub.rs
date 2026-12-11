@@ -763,6 +763,9 @@ impl Hub {
     }
 
     fn finish_browse(&mut self, selection: engine_shell::dialog::PathSelection) {
+        if self.browse_dialog().is_some() {
+            self.keyboard_focus = Some(FocusTarget::Path);
+        }
         let mut path = match selection {
             Ok(Some(path)) => path,
             Ok(None) => return,
@@ -803,7 +806,6 @@ impl Hub {
         {
             Ok(()) => {
                 *field = replacement;
-                self.keyboard_focus = Some(FocusTarget::Path);
                 self.error = None;
             }
             Err(error) => self.error = Some(error.to_owned()),

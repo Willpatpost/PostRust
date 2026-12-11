@@ -52,10 +52,14 @@ pub(in super::super) struct Layout {
 impl Layout {
     #[cfg(test)]
     pub(in super::super) fn new(extent: (u32, u32)) -> Self {
-        Self::for_window(extent, extent)
+        Self::for_window(extent, extent, 1.0)
     }
 
-    pub(in super::super) fn for_window(extent: (u32, u32), logical: (u32, u32)) -> Self {
+    pub(in super::super) fn for_window(
+        extent: (u32, u32),
+        logical: (u32, u32),
+        content_scale: f32,
+    ) -> Self {
         if extent.0 == 0 || extent.1 == 0 || logical.0 == 0 || logical.1 == 0 {
             return Self {
                 extent,
@@ -65,7 +69,9 @@ impl Layout {
         }
         let width = logical.0 as f32;
         let height = logical.1 as f32;
-        let scale = (width / MIN_WIDTH).min(height / MIN_HEIGHT).min(1.0);
+        let scale = (width / MIN_WIDTH)
+            .min(height / MIN_HEIGHT)
+            .min(content_scale);
         let canvas = Rect::new(0.0, 0.0, width / scale, height / scale);
         Self {
             extent,
@@ -418,14 +424,17 @@ mod tests {
 
     #[test]
     fn home_controls_and_panels_stay_inside_at_compact_wide_and_scaled_sizes() {
-        for (extent, logical) in [
-            ((780, 460), (780, 460)),
-            ((1440, 900), (1440, 900)),
-            ((560, 320), (560, 320)),
-            ((390, 230), (390, 230)),
-            ((900, 400), (560, 320)),
+        for (extent, logical, content_scale) in [
+            ((780, 460), (780, 460), 1.0),
+            ((1440, 900), (1440, 900), 1.0),
+            ((560, 320), (560, 320), 1.0),
+            ((390, 230), (390, 230), 1.0),
+            ((900, 400), (560, 320), 1.0),
+            ((780, 460), (780, 460), 1.25),
+            ((780, 460), (780, 460), 1.5),
+            ((1920, 1008), (1920, 1008), 2.0),
         ] {
-            let layout = Layout::for_window(extent, logical);
+            let layout = Layout::for_window(extent, logical, content_scale);
             let screen = Screen::Home;
             for action in [
                 Action::Choose(ProjectChoice::New),
@@ -459,7 +468,7 @@ mod tests {
 
     #[test]
     fn logical_pointer_keeps_the_same_target_with_asymmetric_pixel_density() {
-        let layout = Layout::for_window((1560, 575), (780, 460));
+        let layout = Layout::for_window((1560, 575), (780, 460), 1.0);
         assert_eq!(layout.outliner_row_at((780, 460), [100.0, 165.0]), Some(0));
         assert_eq!(
             layout.inspector_field_at((780, 460), [650.0, 208.0]),
@@ -469,6 +478,16 @@ mod tests {
         assert_eq!(
             Layout::new((0, 320)).outliner_row_at((780, 460), [100.0, 165.0]),
             None
+        );
+        // Windows can report physical pixels as points while asking the app
+        // to scale content. At 125% this size stacks the project panels.
+        let windows = Layout::for_window((780, 460), (780, 460), 1.25);
+        assert_eq!(windows.pixel([20.0, 104.0]), [25.0, 130.0]);
+        assert_eq!(windows.outliner_row_at((780, 460), [600.0, 175.0]), Some(0));
+        assert_eq!(windows.outliner_row_at((780, 460), [100.0, 165.0]), None);
+        assert_eq!(
+            windows.inspector_field_at((780, 460), [650.0, 286.0]),
+            Some(1)
         );
     }
 }

@@ -10,7 +10,9 @@ use engine_renderer::{
     DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, RenderConfig,
     Renderer, SceneProgram,
 };
-use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig, pace_until};
+use engine_shell::{
+    DriverPreference, Event, InputSnapshot, Keycode, ShellApp, ShellConfig, pace_until,
+};
 
 use super::view::{HubView, Layout, MENU_SIZE};
 use super::viewport;
@@ -103,9 +105,21 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             .map_err(|error| error.to_string())
     };
     let window = app.window_id();
+    let sdl_window = app.window().clone();
+    let read_content_scale = || {
+        // SDL's display scale includes drawable density. Layout already
+        // applies that density when it converts points to pixels.
+        let scale = sdl_window.display_scale() / sdl_window.pixel_density();
+        if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        }
+    };
     let mut geometry = Geometry {
         extent: app.window().size_in_pixels(),
         logical: app.window_size(),
+        content_scale: read_content_scale(),
     };
     let mut editor_input = EditorInput::default();
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(FRAME_RATE));
@@ -117,6 +131,14 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         editor_input.begin(hub);
         let browse_open = picker.is_some();
         app.frame_into_with_events(&mut snapshot, |event, input| {
+            if matches!(
+                event,
+                Event::Display { .. } | Event::Window { .. } | Event::Unknown { .. }
+            ) {
+                let content_scale = read_content_scale();
+                editor_input.redraw |= content_scale != geometry.content_scale;
+                geometry.content_scale = content_scale;
+            }
             if event.get_window_id() == Some(window)
                 && !browse_open
                 && !hub.browse_requested
@@ -167,6 +189,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         let live_geometry = Geometry {
             extent,
             logical: app.window_size(),
+            content_scale: read_content_scale(),
         };
         let redraw = picker_finished
             || editor_input.redraw

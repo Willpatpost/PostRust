@@ -24,7 +24,7 @@ The walkthrough used the original and shortened quarter turns on Windows at 100%
 
 At compact size the three selectors, X/Y/Z fields, and undo hint were visible together. The Size X draft survived maximization with focus and caret intact. The edited stair reopened with mesh identity `531edf5ff7ff81fa` after the source GLB was moved. Turn Y = 0.3 and Size X = 1.25 reopened with it. The schema step stores rotation and scale values durably. Viewport and play composition still apply translation alone at this step. [Transform schema PR #242](https://github.com/Willpatpost/PostRust/pull/242)
 
-A missing path with spaces and a non-ASCII filename kept its editable value and error after native picker cancellation. The bitmap face shows the non-ASCII scalar by its escape spelling. At compact size **P** paused Play, clicking **Step Tick** advanced tick 794 to 795, and **Stop** returned to the same project. The automated editor checks cover transform undo and redo across restart. Native DPI beyond 100% and live Linux and macOS checks are pending.
+A missing path with spaces and a non-ASCII filename kept its editable value and error after native picker cancellation. The bitmap face shows the non-ASCII scalar by its escape spelling. At compact size **P** paused Play, clicking **Step Tick** advanced tick 794 to 795, and **Stop** returned to the same project. The automated editor checks cover transform undo and redo across restart. The later Windows DPI pass appears below. Live Linux and macOS checks are pending.
 
 ## Automated evidence
 
@@ -51,3 +51,33 @@ On tree `b8d37056ee0dabc081740cfd1739b623f0f9c999`, `cargo test --locked -p engi
 | Editor with selected object, 560 × 320 | 1,236 | 64.2 | 67.6 | 8 |
 
 The Windows G1 workflow command pair, including its doc-test leg, exited 0 on `663bbb6df6ad504ad4d57197552ed4ac40ca718f` with 862 passed, 53 ignored, and 61 result lines. The responsive editor adds 16 unconditional library tests. The Linux pin carries the same increase over the transform branch's measured Linux baseline. [G1 workflow and count rules](../.github/workflows/engine-ci.yml)
+
+## Loading platform and Windows DPI
+
+The editor uses SDL's content scale for its layout and keeps drawable density in the point-to-pixel conversion. The compact layout fits an available window before increasing control sizes. Button labels can use intermediate whole-pixel glyph sizes, and the project heading reserves space for all 16 mesh identity digits. Canceling a native picker puts the caret back in the path field and retains its value and any earlier refusal.
+
+The Windows test used the [loading platform](../examples/blender-loading-platform/) on a 1920 × 1080 display. The viewport showed mesh identity `d096cb2b4711728a` after reopening with the source file moved aside. Windows Settings was restored to 100%.
+
+| Scale | Observed result |
+| --- | --- |
+| 100% | Imported the platform and checked the desktop view again after restoring the original display setting. |
+| 125% | Reopened with the visible Recent Projects row, selected the compact Outliner row and Inspector Y field, and typed 0.125. Maximizing preserved the draft and caret. |
+| 150% | Opened Import using the scaled button. A missing path with spaces and a non-ASCII character kept its error and path after canceling the mouse-opened picker. Backspace edited the path without another click. |
+| 175% | Selected the compact Outliner and Turn controls, then checked the full identity and Inspector in the maximized view. In Play, right-click paused at tick 313, Step Tick advanced to 314, and Stop returned to the same project. |
+| 200% | The layout battery covers this scale at the 1920 × 1008 test extent. Both attached displays offered presets up to 175%, so native 200% remains open. |
+
+![The loading platform at the 175% Windows preset with its full mesh identity and all three Inspector groups visible](authoring/platform-dpi-175.jpg)
+
+On the code and asset tree `2c4f14ec5fde42ad6fe4766b139ad2cacb7669af`, these commands exited 0 on Windows. The app library passed 260 tests with 3 ignored.
+
+```text
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked -p engine-slice --lib app:: --quiet
+cargo build --locked -p engine-slice
+blender --background --factory-startup --python-exit-code 1 --python examples/blender-loading-ramp/check_assembly_export.py
+blender --background --factory-startup examples/blender-loading-ramp/loading-ramp.blend --python-exit-code 1 --python examples/blender-loading-ramp/check_blender_export.py
+blender --background --factory-startup --python-exit-code 1 --python examples/blender-loading-platform/build_platform.py -- "<scratch>/platform"
+```
+
+The assembly check compared the stairs' triangle positions with the shipped turn, exercised the changed upper flight, and checked the platform's exact bounds and triangle count. Reversing selection order and changing the active piece kept each export byte-identical. A refusal before or after temporary scene creation preserved the existing GLB and the source scene state. On Blender 4.5.9 LTS, the **File → Export** menu's preflight passed and its GLB matched both the background rebuild and the committed platform. The Windows `fc.exe /b` comparisons of these GLBs and of the reproduced historical stair GLBs exited 0.

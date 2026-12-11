@@ -3,10 +3,11 @@ use engine_shell::{Event, InputState, KeyModifiers, MouseButton, WindowEvent};
 use super::super::{Action, FocusTarget, Hub, Screen, edit};
 use super::Layout;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Geometry {
     pub extent: (u32, u32),
     pub logical: (u32, u32),
+    pub content_scale: f32,
 }
 
 impl Geometry {
@@ -32,7 +33,7 @@ impl Geometry {
     }
 
     pub(super) fn layout(self) -> Layout {
-        Layout::for_window(self.extent, self.logical)
+        Layout::for_window(self.extent, self.logical, self.content_scale)
     }
 }
 
@@ -262,6 +263,7 @@ mod tests {
     use engine_shell::{Keycode, MouseState};
 
     const LAUNCH: Geometry = Geometry {
+        content_scale: 1.0,
         extent: (780, 460),
         logical: (780, 460),
     };

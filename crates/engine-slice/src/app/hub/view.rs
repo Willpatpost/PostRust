@@ -424,7 +424,9 @@ impl HubView {
 
         let references = state.service.asset_references();
         // Keep the path steady when an import adds its identity to the header.
-        let path_width = inner_width - 220.0;
+        let (_, detail_scale) = layout.text_scale(1.0);
+        let identity_width = (measure("Mesh 0000000000000000", detail_scale)[0] + 2.0).max(204.0);
+        let path_width = inner_width - identity_width - 16.0;
         self.path_detail(
             layout,
             Rect::new(20.0, 41.0, path_width, 13.0),
@@ -439,7 +441,12 @@ impl HubView {
             };
             self.line(
                 layout,
-                Rect::new(header.right() - 224.0, 41.0, 204.0, 13.0),
+                Rect::new(
+                    header.right() - 20.0 - identity_width,
+                    41.0,
+                    identity_width,
+                    13.0,
+                ),
                 1.0,
                 &line,
                 ACCENT,
@@ -810,7 +817,6 @@ impl HubView {
             let path = path_label(&hub.visible_recents()[slot], label_slot.w, detail_scale);
             self.draw_text(layout, label_slot, 1.0, &path, PAPER);
         } else {
-            let (_, large_scale) = layout.text_scale(2.0);
             let label = if measure(button.label, detail_scale)[0] > label_slot.w {
                 match button.action {
                     Action::Close => "Close",
@@ -820,11 +826,7 @@ impl HubView {
             } else {
                 button.label
             };
-            let scale = if measure(label, large_scale)[0] <= label_slot.w {
-                2.0
-            } else {
-                1.0
-            };
+            let scale = button_label_scale(layout, label_slot, label);
             self.line(
                 layout,
                 label_slot,
@@ -923,6 +925,17 @@ fn button_text_slots(rect: Rect, shortcut: &str, scale: f32) -> (Rect, Rect) {
     (label_slot, shortcut_slot)
 }
 
+fn button_label_scale(layout: Layout, slot: Rect, label: &str) -> f32 {
+    let (small, _) = layout.text_scale(1.0);
+    let (large, large_units) = layout.text_scale(2.0);
+    let [width, height] = measure(label, 1.0);
+    let pixels_per_unit = large / large_units;
+    let available = (slot.w / width).min(slot.h / height) * pixels_per_unit;
+    // A fractional display scale can leave room for a whole-pixel size
+    // between the large and small roles.
+    available.floor().clamp(small, large) / pixels_per_unit
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -940,6 +953,12 @@ mod tests {
             assert!(label.x + measure(&shown, 1.0)[0] + 8.0 <= shortcut.x);
             assert!(shortcut.right() < rect.right());
         }
+        let layout = Layout::for_window((780, 460), (780, 460), 1.25);
+        let rect = layout.button_rect(&Screen::Home, Action::ShowRecent);
+        let (_, detail) = layout.text_scale(1.0);
+        let (slot, _) = button_text_slots(rect, "R", detail);
+        let size = button_label_scale(layout, slot, "Recent Projects");
+        assert_eq!(layout.text_scale(size).0, 2.0);
     }
 
     #[test]

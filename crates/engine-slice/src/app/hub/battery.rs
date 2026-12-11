@@ -155,7 +155,9 @@ pub(super) mod tests {
         hub.finish_browse(Ok(Some(root.clone())));
         hub.finish_browse(Err("picker unavailable".to_owned()));
         assert!(hub.error.as_deref().unwrap().contains("picker unavailable"));
+        hub.keyboard_focus = Some(FocusTarget::Button(Action::Browse));
         hub.finish_browse(Ok(None));
+        assert!(hub.path_focused());
         assert!(
             matches!(&hub.screen, Screen::Path { field, .. } if Path::new(&field.value) == project)
         );
@@ -2307,7 +2309,9 @@ pub(super) mod tests {
             KeyRoute::Action(Action::Browse)
         );
         hub.finish_browse(Ok(Some(mesh_path.clone())));
+        hub.keyboard_focus = Some(FocusTarget::Button(Action::Browse));
         hub.finish_browse(Ok(None));
+        assert!(hub.path_focused());
         hub.apply(Action::ConfirmImport);
         assert!(hub.error.is_none(), "{:?}", hub.error);
         {

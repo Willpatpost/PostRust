@@ -17,13 +17,14 @@ Import the supplied quarter-turn stairs, shorten the upper flight in Blender, an
 
 1. Open [`stair-landings.blend`](../examples/blender-stair-landings/stair-landings.blend) in Blender and save a scratch copy as `workshop-turn.blend`.
 2. Choose the **Quarter turn** scene in Blender's scene selector. In the Outliner, select **Upper flight**. In **Modifier Properties**, open its Array and change **Count** from **5** to **4**. Leave the lower flight, landing, and object placements alone. Save the scratch copy.
-3. From the repository root, run the assembly exporter. Replace both example paths with paths in your scratch folder. Give the exporter a fresh output directory. It evaluates the Arrays and bakes the three pieces into one static mesh.
+3. Install and enable [PostRust Static Mesh](../examples/blender-loading-ramp/prepare_mesh.py) from **Edit → Preferences → Add-ons → Install from Disk**. In Object Mode, select **Lower flight**, **Corner landing**, and **Upper flight**. Use **File → Export → Check PostRust Assembly**.
+4. Choose **File → Export → PostRust Assembly (.glb)** and save as `edited/stairs-quarter-turn.glb` in your scratch folder. The add-on evaluates the Arrays and bakes the three pieces into one static mesh. The lower flight and landing stay in place, and the final tread is 0.1875 m lower.
+
+For command-line reproduction of the originally shipped GLBs, run the following from the repository root with a fresh output directory. It also exports a standalone `stair-landing.glb`. [Assembly dimensions and export contract](../examples/blender-stair-landings/README.md)
 
 ```text
-blender --background "<scratch>/workshop-turn.blend" --python-exit-code 1 --python examples/blender-stair-landings/export_landing.py -- "<scratch>/edited"
+blender --background "<scratch>/workshop-turn.blend" --python-exit-code 1 --python examples/blender-stair-landings/export_landing.py -- "<scratch>/reproduced"
 ```
-
-Use `edited/stairs-quarter-turn.glb` for the next step. The lower flight and landing stay in place, and the final tread is 0.1875 m lower. The export also produces a standalone `stair-landing.glb`. [Assembly dimensions and export contract](../examples/blender-stair-landings/README.md)
 
 ## 3. Import, recover from a refusal, and reopen
 
@@ -32,7 +33,7 @@ Use `edited/stairs-quarter-turn.glb` for the next step. The lower flight and lan
 
    ![PostRust retaining the entered path and showing the invalid GLB refusal inside the import form](authoring/import-refused.jpg)
 
-3. Import `edited/stairs-quarter-turn.glb`. The upper flight now has four treads. For the Count-only edit in step 2, the **Mesh** identity starts with `531edf5ff7ff81fa` on Blender 4.5.9.
+3. Import `edited/stairs-quarter-turn.glb`. The upper flight now has four treads. Note the **Mesh** identity displayed by your export for the reopen check. The screenshot used the command-line export, which keeps its own pinned mesh identity.
 
    ![PostRust showing the edited quarter turn with a four-tread upper flight](authoring/quarter-turn-edited.jpg)
 
@@ -42,4 +43,4 @@ Use `edited/stairs-quarter-turn.glb` for the next step. The lower flight and lan
 
 Use the PostRust add-on for a single ramp or stair flight. Install [`prepare_mesh.py`](../examples/blender-loading-ramp/prepare_mesh.py) using **Edit → Preferences → Add-ons → Install from Disk** and enable **PostRust Static Mesh**. Start with [`loading-ramp.blend`](../examples/blender-loading-ramp/loading-ramp.blend), select **Loading ramp** in Object Mode, and choose **File → Export → Check for PostRust**. Resolve any issues in the dialog. Use **File → Export → PostRust Static Mesh (.glb)** and import the result using step 1. [Exporter options and command-line preparation](../examples/blender-loading-ramp/README.md#edit-and-export-your-own-version)
 
-The [editor visual checklist](EDITOR-VISUAL-REVIEW.md) covers the layout, transform fields, and Play controls.
+For another editable assembly, try the [raised loading platform](../examples/blender-loading-platform/README.md). The [editor visual checklist](EDITOR-VISUAL-REVIEW.md) covers the layout, transform fields, and Play controls.

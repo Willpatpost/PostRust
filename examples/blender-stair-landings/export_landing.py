@@ -1,37 +1,12 @@
 """Export an editable stair landing and quarter-turn assembly as static GLBs."""
 
-from math import isclose
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
 import bpy
-from mathutils import Matrix
 
-
-def exact_placement(part):
-    placement = part.matrix_world.copy()
-    rotation = placement.to_3x3()
-    axes = Matrix([[round(value) for value in row] for row in rotation])
-    if (
-        any(axis.length_squared != 1 for axis in axes.col)
-        or axes.determinant() != 1
-        or any(
-            not isclose(actual, exact, abs_tol=1e-6)
-            for actual_axis, exact_axis in zip(rotation, axes)
-            for actual, exact in zip(actual_axis, exact_axis)
-        )
-    ):
-        raise ValueError(f"{part.name} needs an axis-aligned rotation and unit scale.")
-
-    # Blender stores a quarter turn as a float angle. Use the exact axis
-    # permutation so coincident edges stay coincident in the exported geometry.
-    result = axes.to_4x4()
-    result.translation = placement.translation
-    return result
-
-
-def export_mesh(scene_name, part_names, stock_path):
+def export_mesh(scene_name, part_names, stock_path, exact_placement):
     scene = bpy.data.scenes[scene_name]
     bpy.context.window.scene = scene
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -76,14 +51,15 @@ def main():
 
     ramp_example = Path(__file__).resolve().parent.parent / "blender-loading-ramp"
     sys.path.insert(0, str(ramp_example))
-    from prepare_mesh import prepare_mesh
+    from prepare_mesh import exact_placement, prepare_mesh
 
     with TemporaryDirectory() as temporary:
         landing = Path(temporary) / "stair-landing.glb"
         assembly = Path(temporary) / "stairs-quarter-turn.glb"
-        export_mesh("Landing", ("Landing piece",), landing)
+        export_mesh("Landing", ("Landing piece",), landing, exact_placement)
         export_mesh(
-            "Quarter turn", ("Lower flight", "Corner landing", "Upper flight"), assembly
+            "Quarter turn", ("Lower flight", "Corner landing", "Upper flight"),
+            assembly, exact_placement,
         )
         prepared_landing = prepare_mesh(landing.read_bytes())
         prepared_assembly = prepare_mesh(assembly.read_bytes())
