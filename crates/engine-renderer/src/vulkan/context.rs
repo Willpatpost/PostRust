@@ -1458,9 +1458,11 @@ impl VulkanContext {
     ///
     /// Named seam (design §9 — HELD through L3h, the census's record):
     /// the vk-typed info face is pinned by this method's un-migrated
-    /// callers (textures.rs ×3 + swapchain.rs — they construct vk alloc
-    /// infos at their own edges; `allocate_target_memory` rides it
-    /// internally). The face (and with it the DeviceTable.allocate_memory
+    /// callers (textures.rs ×3 + swapchain.rs + resources.rs ×4 — :300/
+    /// :348/:543/:623, the live allocate_target_memory family — each
+    /// constructs vk alloc infos at its own edges; the review's
+    /// correction: the original census omitted resources.rs's four live
+    /// callers). The face (and with it the DeviceTable.allocate_memory
     /// table field's mask) flips when those consumers migrate — the
     /// L3g-6 audit record's clause.
     pub(super) unsafe fn allocate_memory(

@@ -248,10 +248,14 @@ fn display_transfer_accounting_covers_both_presentation_paths() {
         display_transfer_for(
             Format::B8G8R8A8_UNORM,
             // VK_COLOR_SPACE_PASS_THROUGH_EXT — the registry's own
-            // code (v1.3.281): the transcription's named-constants set
-            // carries only the variants the measured surface reads; the
-            // newtype keeps the value honest.
-            ColorSpaceKHR::from_raw(2),
+            // code (v1.3.281): offset 13 of VK_EXT_swapchain_colorspace
+            // (extension 105) = 1_000_104_013. The transcription's
+            // named-constants set carries only the variants the measured
+            // surface reads; the newtype keeps the value honest (the
+            // review's correction: the original from_raw(2) was NOT this
+            // variant's code — an undefined value wearing a false
+            // provenance comment).
+            ColorSpaceKHR::from_raw(1_000_104_013),
         ),
         None,
         "non-sRGB-nonlinear color spaces need their own transfer definitions"
@@ -319,7 +323,11 @@ fn known_swatches_present_identically_on_both_presentation_paths() {
 fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs() {
     use engine_renderer::textures::surface_format_decision;
     let srgb = ColorSpaceKHR::SRGB_NONLINEAR;
-    let pass_through = ColorSpaceKHR::from_raw(2); // VK_COLOR_SPACE_PASS_THROUGH_EXT (registry v1.3.281)
+    // VK_COLOR_SPACE_PASS_THROUGH_EXT (registry v1.3.281): offset 13 of
+    // VK_EXT_swapchain_colorspace (extension 105) = 1_000_104_013 (the
+    // review's correction — the original from_raw(2) was an undefined
+    // value wearing a false provenance comment).
+    let pass_through = ColorSpaceKHR::from_raw(1_000_104_013);
     // The classic pair wins wherever it sits in the list.
     let offered = [
         (Format::B8G8R8A8_SRGB, srgb),
