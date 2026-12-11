@@ -27,6 +27,8 @@ upper flight to match its new exit height and position.
 
 ## Try the assets in PostRust
 
+The [visual walkthrough](../../docs/BLENDER-AUTHORING-WALKTHROUGH.md) follows the reference turn through an upper-flight edit, export and reopen.
+
 1. From the repository root, run `cargo run --locked -p engine-slice -- --app`.
 2. Press **N**, enter a new project folder within an existing parent folder,
    and press **Enter**. Press **I**, enter the full GLB path, and press

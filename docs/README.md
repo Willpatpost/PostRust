@@ -34,6 +34,8 @@ control plane), and `EDITOR-ROADMAP.md`.
 
 ## Example assets
 
+- [Your first Blender prop in PostRust](BLENDER-AUTHORING-WALKTHROUGH.md) walks through editing, exporting, and reopening a quarter-turn stair assembly.
+- [Editor visual verification](EDITOR-VISUAL-REVIEW.md) covers the responsive layout and transform controls.
 - [Blender loading ramp](../examples/blender-loading-ramp/) — the original export→prepare→import walkthrough (the provenance-hash precedent).
 - [Modular stair kit](../examples/blender-modular-stairs/) — three- and five-step stair GLBs through the same workflow.
 - [Quarter-turn stair landings](../examples/blender-stair-landings/) — the quarter-turn landing GLBs through the same workflow (stacks on the stair kit).

@@ -147,3 +147,5 @@ The editor library run measured 256 warm CPU overlay builds per row in the Windo
 | Paused play, 780 × 460 | 1,128 | 47.2 | 62.2 | 0 |
 
 The live review covers Windows. Logical-to-drawable scaling also has synthetic tests. Native DPI and typography comparisons on Linux and macOS belong to the cross-platform verification matrix above.
+
+The responsive editor was integrated with the transform schema branch and reviewed with the Blender stairs. The [visual verification checklist](EDITOR-VISUAL-REVIEW.md) records the compact Inspector, import recovery, and persisted values.
