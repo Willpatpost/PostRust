@@ -719,7 +719,18 @@ done
 # g1 686 -> 700 and the heavy sum 1047 -> 1061, MEASURED at this
 # tree with the CI's exact command pair incl. the --doc leg, exit 0,
 # zero failures (ignored 69 and result lines 93 unmoved).
-[ "$heavy_sum_p" -eq 1201 ] && note "the three heavy-group passed pins sum to the current aggregate (1201)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1201"
+# (wave-1a schema step 2, 2026-12-11) +11 g1 lib tests: the
+# rotation/scale value-op slice — 6 RED-at-base admission/seam
+# witnesses (the absent-when-default bits law, the triples seam
+# extension, documents_bit_identical over the new fields, the
+# no-op + v1-head upgrade laws) + the inspector Move/Turn/Size
+# full-UI battery — g1 838 -> 849 and the heavy sum 1201 -> 1212,
+# MEASURED 849/53/61 at the lane tree 75b8825 with the CI's exact
+# command pair incl. the --doc leg (exit 0, zero failures;
+# ignored 53 and result lines 61 unmoved; Windows composes
+# 835 -> 846 — crate-internal lib tests, no cfg gates, no new
+# binaries).
+[ "$heavy_sum_p" -eq 1212 ] && note "the three heavy-group passed pins sum to the current aggregate (1212)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1212"
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 
