@@ -68,7 +68,7 @@ The Windows test used the [loading platform](../examples/blender-loading-platfor
 
 ![The loading platform at the 175% Windows preset with its full mesh identity and all three Inspector groups visible](authoring/platform-dpi-175.jpg)
 
-On the code and asset tree `2c4f14ec5fde42ad6fe4766b139ad2cacb7669af`, these commands exited 0 on Windows. The app library passed 260 tests with 3 ignored.
+On the code and asset tree `2c4f14ec5fde42ad6fe4766b139ad2cacb7669af`, before the branch incorporated the latest UI review, these commands exited 0 on Windows. The app library passed 260 tests with 3 ignored.
 
 ```text
 cargo fmt --all -- --check
@@ -81,3 +81,7 @@ blender --background --factory-startup --python-exit-code 1 --python examples/bl
 ```
 
 The assembly check compared the stairs' triangle positions with the shipped turn, exercised the changed upper flight, and checked the platform's exact bounds and triangle count. Reversing selection order and changing the active piece kept each export byte-identical. A refusal before or after temporary scene creation preserved the existing GLB and the source scene state. On Blender 4.5.9 LTS, the **File → Export** menu's preflight passed and its GLB matched both the background rebuild and the committed platform. The Windows `fc.exe /b` comparisons of these GLBs and of the reproduced historical stair GLBs exited 0.
+
+On the reconciled code tree `4e912cc0e95e48efe45f22928aceac3538dc96b5` with the [latest UI review changes](https://github.com/Willpatpost/PostRust/pull/246), formatting, Clippy, the Blender assembly check, and the desktop build exited 0. The app library command above passed 264 tests with 3 ignored, including the review's new native picker and ordered-routing assertions. The live 100% retest reopened the same platform and returned the caret to the Import field after canceling Browse.
+
+The Windows G1 workflow command pair, including doc-tests, exited 0 on that reconciled tree with 866 passed, 53 ignored, and 61 result lines. Its four additional tests come from the UI review and apply on each platform. [G1 workflow and count rules](../.github/workflows/engine-ci.yml)

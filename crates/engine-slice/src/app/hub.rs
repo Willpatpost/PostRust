@@ -763,14 +763,18 @@ impl Hub {
     }
 
     fn finish_browse(&mut self, selection: engine_shell::dialog::PathSelection) {
-        if self.browse_dialog().is_some() {
-            self.keyboard_focus = Some(FocusTarget::Path);
-        }
         let mut path = match selection {
             Ok(Some(path)) => path,
-            Ok(None) => return,
+            // A cancelled picker leaves the form live — the field
+            // retakes keyboard focus so typing continues (the
+            // Browse press left it on the button).
+            Ok(None) => {
+                self.refocus_path_field();
+                return;
+            }
             Err(error) => {
                 self.error = Some(format!("Open file browser. {error}"));
+                self.refocus_path_field();
                 return;
             }
         };
@@ -806,9 +810,13 @@ impl Hub {
         {
             Ok(()) => {
                 *field = replacement;
+                self.keyboard_focus = Some(FocusTarget::Path);
                 self.error = None;
             }
-            Err(error) => self.error = Some(error.to_owned()),
+            Err(error) => {
+                self.error = Some(error.to_owned());
+                self.refocus_path_field();
+            }
         }
     }
 
@@ -818,6 +826,9 @@ impl Hub {
         };
         if field.value.is_empty() {
             self.error = Some("Enter a project folder path.".to_owned());
+            // The refused confirm leaves the form live — the field
+            // retakes keyboard focus so typing continues.
+            self.refocus_path_field();
             return;
         }
         let path = Path::new(&field.value);
@@ -871,7 +882,12 @@ impl Hub {
                     },
                 }));
             }
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => {
+                self.error = Some(error.to_string());
+                // A create/open refusal leaves the form live — the
+                // field retakes keyboard focus so typing continues.
+                self.refocus_path_field();
+            }
         }
     }
 
@@ -1026,6 +1042,10 @@ impl Hub {
         };
         if field.value.is_empty() {
             self.error = Some("Enter the glTF file's path.".to_owned());
+            // Every refusal keeps the form live — the field retakes
+            // keyboard focus so typing continues (the confirm press
+            // may have left it on the button).
+            self.refocus_path_field();
             return;
         }
         let path = PathBuf::from(&field.value);
@@ -1044,11 +1064,13 @@ impl Hub {
                     ),
                     other => other.to_string(),
                 });
+                self.refocus_path_field();
                 return;
             }
         };
         if let Err(refusal) = gltf::import(&source) {
             self.error = Some(format!("Import the mesh. {refusal}"));
+            self.refocus_path_field();
             return;
         }
         let envelope = admitted_mesh_envelope(&source);
@@ -1059,11 +1081,13 @@ impl Hub {
             Ok(registered) => registered.reference,
             Err(error) => {
                 self.error = Some(format!("Register the mesh. {error}"));
+                self.refocus_path_field();
                 return;
             }
         };
         if let Err(error) = state.service.attach_asset(reference) {
             self.error = Some(format!("Attach the mesh reference. {error}"));
+            self.refocus_path_field();
             return;
         }
         // Placed: the form ends on success, the composition goes
@@ -1127,6 +1151,7 @@ impl Hub {
         };
         if field.value.is_empty() {
             self.error = Some("Enter an existing folder or select Reset.".to_owned());
+            self.refocus_path_field();
             return;
         }
         self.set_project_directory(Some(PathBuf::from(&field.value)));

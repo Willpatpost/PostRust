@@ -139,13 +139,18 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 editor_input.redraw |= content_scale != geometry.content_scale;
                 geometry.content_scale = content_scale;
             }
-            if event.get_window_id() == Some(window)
-                && !browse_open
-                && !hub.browse_requested
-                && !hub.quit
-                && !input.quit_requested()
-            {
-                geometry = editor_input.observe(event, input, geometry, hub, &clipboard_text);
+            if event.get_window_id() == Some(window) && !hub.quit && !input.quit_requested() {
+                // The focus-owner re-assert rides every event through
+                // route_event, picker or not; only the router half is
+                // gated while a native dialog owns input.
+                geometry = editor_input.route_event(
+                    event,
+                    input,
+                    geometry,
+                    hub,
+                    &clipboard_text,
+                    browse_open,
+                );
             }
         });
         quit_requested |= snapshot.quit_requested;

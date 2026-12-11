@@ -730,10 +730,9 @@ done
 # ignored 53 and result lines 61 unmoved; Windows composes
 # 835 -> 846 — crate-internal lib tests, no cfg gates, no new
 # binaries).
-# The editor's 16 unconditional library tests raise the g1 pin to 865
-# (862 measured on Windows at tree 663bbb6, with the documented Linux
-# baseline three higher). The other shards and the result-line pins hold.
-[ "$heavy_sum_p" -eq 1228 ] && note "the three heavy-group passed pins sum to the current aggregate (1228)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1228"
+# The UI adds 20 unconditional tests in g1, including four from its
+# review. The Windows g1 result was 866/53/61 at tree 4e912cc0.
+[ "$heavy_sum_p" -eq 1232 ] && note "the three heavy-group passed pins sum to the current aggregate (1232)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1232"
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 

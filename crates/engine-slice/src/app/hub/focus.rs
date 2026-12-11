@@ -17,6 +17,12 @@ impl Hub {
         self.has_path_field() && matches!(self.keyboard_focus, None | Some(FocusTarget::Path))
     }
 
+    pub(super) fn refocus_path_field(&mut self) {
+        if self.has_path_field() {
+            self.keyboard_focus = Some(FocusTarget::Path);
+        }
+    }
+
     fn has_path_field(&self) -> bool {
         matches!(self.screen, Screen::Path { .. } | Screen::Settings(_))
             || matches!(&self.screen, Screen::Project(state) if state.import.is_some())

@@ -40,14 +40,32 @@
 use super::ffi::types;
 use super::staging::{FlushDisposition, FlushMode, StagingBatch};
 use super::{RendererError, VulkanContext, find_memory_type, with_upload_commands};
-// The contract's pure functions speak Vulkan format/color-space enums;
-// re-export `vk` so consumers (and the color-contract witnesses) can
-// name them without a direct ash dependency.
+// The re-export face — HELD (L3k's one ash leftover): the module's own
+// currency is the ffi transcription now, but capture_publication_witness's
+// vk::CompositeAlphaFlagsKHR reads ride config.rs's ash face
+// (`resolve_composite_alpha`/`CompositeAlphaChoice` — the type-literal
+// residue, design §8; config.rs is outside this landing's ownership), and
+// this re-export is their only crate-reachable path. It dies with that
+// residue (the final landing's); nothing in THIS module consumes it.
 pub use ash::vk;
-// The ash Handle trait — the L3g seam's ffi→ash handle conversions read
-// through it (the ffi side's `from_raw` is inherent on the
-// transcriptions; no conflict — the L3a pattern).
+// The ash Handle trait — the two instance-query edges' vk-handle
+// conversions (`ctx.physical_device.as_raw()` at the format probes — the
+// context field's ash currency is the last band's face; the identical
+// edge in resources.rs's find_memory_type names the same hold). The ffi
+// side's `from_raw` is inherent on the transcriptions; no conflict (the
+// L3a pattern).
 use ash::vk::Handle;
+// The disclosure class's ffi access (L3k — through this module's
+// re-export chain, lib.rs:56): the three transcription types the
+// CONTRACT's pure-function faces speak (the format/color-space/extent
+// enums — what the flip moved these faces to). The integration
+// witnesses (tests/color_contract.rs, tests/scene_replacement.rs) and
+// scene_description.rs's in-file generator test name them here — the
+// re-export is their only crate-reachable route (the ffi tree itself
+// stays private: vulkan.rs's `mod ffi`). Named items only; the
+// whole-workspace tree-walk's external consumers read none of these
+// (the re-export surface's census — the disclosure proof).
+pub use super::ffi::types::{ColorSpaceKHR, Extent2D, Format};
 
 // ═════════════════ the contract's types and pure functions ═════════════════
 // (no Vulkan state — every item here is CPU-verifiable; the tests in
@@ -118,21 +136,21 @@ pub enum DisplayTransfer {
 /// presentation set is explicit — anything else is a typed refusal at
 /// surface pick, never a silent first-available guess.
 pub fn display_transfer_for(
-    format: vk::Format,
-    color_space: vk::ColorSpaceKHR,
+    format: types::Format,
+    color_space: types::ColorSpaceKHR,
 ) -> Option<DisplayTransfer> {
-    if color_space != vk::ColorSpaceKHR::SRGB_NONLINEAR {
+    if color_space != types::ColorSpaceKHR::SRGB_NONLINEAR {
         // The EXT swapchain-colorspace arms (linear etc.) need their own
         // transfer definitions — refused until that work exists.
         return None;
     }
     match format {
-        vk::Format::B8G8R8A8_UNORM
-        | vk::Format::R8G8B8A8_UNORM
-        | vk::Format::A8B8G8R8_UNORM_PACK32 => Some(DisplayTransfer::ShaderSrgbEncode),
-        vk::Format::B8G8R8A8_SRGB
-        | vk::Format::R8G8B8A8_SRGB
-        | vk::Format::A8B8G8R8_SRGB_PACK32 => Some(DisplayTransfer::HardwareSrgbWrite),
+        types::Format::B8G8R8A8_UNORM
+        | types::Format::R8G8B8A8_UNORM
+        | types::Format::A8B8G8R8_UNORM_PACK32 => Some(DisplayTransfer::ShaderSrgbEncode),
+        types::Format::B8G8R8A8_SRGB
+        | types::Format::R8G8B8A8_SRGB
+        | types::Format::A8B8G8R8_SRGB_PACK32 => Some(DisplayTransfer::HardwareSrgbWrite),
         _ => None,
     }
 }
@@ -140,10 +158,10 @@ pub fn display_transfer_for(
 /// The presentation ladder's supported swapchain formats, in preference
 /// order: the classic 24-bit surfaces whose transfer the shader-encoded
 /// post generation performs.
-pub const SUPPORTED_SURFACE_FORMATS: [vk::Format; 3] = [
-    vk::Format::B8G8R8A8_UNORM,
-    vk::Format::R8G8B8A8_UNORM,
-    vk::Format::A8B8G8R8_UNORM_PACK32,
+pub const SUPPORTED_SURFACE_FORMATS: [types::Format; 3] = [
+    types::Format::B8G8R8A8_UNORM,
+    types::Format::R8G8B8A8_UNORM,
+    types::Format::A8B8G8R8_UNORM_PACK32,
 ];
 
 /// §3.3 (the sRGB post generation): the ladder's sRGB-ATTACHMENT tier —
@@ -152,10 +170,10 @@ pub const SUPPORTED_SURFACE_FORMATS: [vk::Format; 3] = [
 /// pair is offered (the additive property: a surface offering both
 /// keeps its exact UNORM pick and the encode generation, so every
 /// existing consumer's path is unchanged).
-pub const SUPPORTED_SURFACE_SRGB_FORMATS: [vk::Format; 3] = [
-    vk::Format::B8G8R8A8_SRGB,
-    vk::Format::R8G8B8A8_SRGB,
-    vk::Format::A8B8G8R8_SRGB_PACK32,
+pub const SUPPORTED_SURFACE_SRGB_FORMATS: [types::Format; 3] = [
+    types::Format::B8G8R8A8_SRGB,
+    types::Format::R8G8B8A8_SRGB,
+    types::Format::A8B8G8R8_SRGB_PACK32,
 ];
 
 /// The surface-format DECISION (the ladder replacing "prefer BGRA8
@@ -174,18 +192,18 @@ pub const SUPPORTED_SURFACE_SRGB_FORMATS: [vk::Format; 3] = [
 /// refused fail-visibly rather than double-encode; now it composes,
 /// with exactly one transfer (the hardware's write-side encode).
 pub fn surface_format_decision(
-    available: &[(vk::Format, vk::ColorSpaceKHR)],
-) -> Result<(vk::Format, vk::ColorSpaceKHR, DisplayTransfer), RendererError> {
+    available: &[(types::Format, types::ColorSpaceKHR)],
+) -> Result<(types::Format, types::ColorSpaceKHR, DisplayTransfer), RendererError> {
     if available.is_empty() {
         return Err(RendererError::Vulkan("surface has no formats".into()));
     }
     for preferred in SUPPORTED_SURFACE_FORMATS {
         if available.iter().any(|(format, space)| {
-            *format == preferred && *space == vk::ColorSpaceKHR::SRGB_NONLINEAR
+            *format == preferred && *space == types::ColorSpaceKHR::SRGB_NONLINEAR
         }) {
             return Ok((
                 preferred,
-                vk::ColorSpaceKHR::SRGB_NONLINEAR,
+                types::ColorSpaceKHR::SRGB_NONLINEAR,
                 DisplayTransfer::ShaderSrgbEncode,
             ));
         }
@@ -196,21 +214,34 @@ pub fn surface_format_decision(
     // nothing.
     for preferred in SUPPORTED_SURFACE_SRGB_FORMATS {
         if available.iter().any(|(format, space)| {
-            *format == preferred && *space == vk::ColorSpaceKHR::SRGB_NONLINEAR
+            *format == preferred && *space == types::ColorSpaceKHR::SRGB_NONLINEAR
         }) {
             return Ok((
                 preferred,
-                vk::ColorSpaceKHR::SRGB_NONLINEAR,
+                types::ColorSpaceKHR::SRGB_NONLINEAR,
                 DisplayTransfer::HardwareSrgbWrite,
             ));
         }
     }
+    // The refusal's currencies (the flip's bounded, intentional text
+    // change — seam 10's form: same codes, same refusals, same arms):
+    // the two SUPPORTED tables render by their registry NAMES (the
+    // transcriptions carry no Debug for the enum newtypes; the literals
+    // stay tied to the tables above — the G5 contract's own words), and
+    // the offered pairs render by their registry CODES (unknown formats
+    // stay representable and honest).
+    let offered: Vec<String> = available
+        .iter()
+        .map(|(format, space)| format!("{}+{}", format.as_raw(), space.as_raw()))
+        .collect();
     Err(RendererError::Vulkan(format!(
-        "no supported surface pair: the presentation contract supports {:?} or {:?} \
+        "no supported surface pair: the presentation contract supports \
+         B8G8R8A8_UNORM, R8G8B8A8_UNORM, A8B8G8R8_UNORM_PACK32 or \
+         B8G8R8A8_SRGB, R8G8B8A8_SRGB, A8B8G8R8_SRGB_PACK32 \
          + SRGB_NONLINEAR (the shader-encoded and hardware-write post generations); \
          non-sRGB-nonlinear color spaces are refused until their transfer definitions \
-         exist; offered {available:?}",
-        SUPPORTED_SURFACE_FORMATS, SUPPORTED_SURFACE_SRGB_FORMATS
+         exist; offered [{}]",
+        offered.join(", ")
     )))
 }
 
@@ -293,10 +324,10 @@ pub enum TextureRole {
 /// One texture's planned upload: the semantics-chosen format, the mip
 /// chain depth, and the sampler policy — everything the upload site and
 /// the sampler pool need, derived ONCE from the role.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TextureUploadPlan {
     pub semantics: ColorSemantics,
-    pub format: vk::Format,
+    pub format: types::Format,
     pub mip_levels: u32,
     pub filtering: AssetSamplerPolicy,
 }
@@ -336,10 +367,10 @@ impl ColorSemantics {
     /// The RGBA8 image format carrying these bytes: the `_SRGB` view
     /// (hardware decode at sample) for authored color, plain UNORM for
     /// linear data.
-    pub fn vulkan_format(self) -> vk::Format {
+    pub fn vulkan_format(self) -> types::Format {
         match self {
-            ColorSemantics::Srgb => vk::Format::R8G8B8A8_SRGB,
-            ColorSemantics::LinearData => vk::Format::R8G8B8A8_UNORM,
+            ColorSemantics::Srgb => types::Format::R8G8B8A8_SRGB,
+            ColorSemantics::LinearData => types::Format::R8G8B8A8_UNORM,
         }
     }
 
@@ -389,9 +420,9 @@ impl ColorSemantics {
 /// One offline-generated mip level: its extent (Vulkan's floor-halving
 /// arithmetic: level k is `max(1, base >> k)`) and its tightly packed
 /// RGBA8 texels.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MipLevel {
-    pub extent: vk::Extent2D,
+    pub extent: types::Extent2D,
     pub texels: Vec<u8>,
 }
 
@@ -412,16 +443,22 @@ pub struct MipLevel {
 /// built).
 pub fn generate_mip_chain(
     semantics: ColorSemantics,
-    extent: vk::Extent2D,
+    extent: types::Extent2D,
     base_texels: &[u8],
 ) -> Result<Vec<MipLevel>, RendererError> {
     let tightly_packed = (extent.width as usize) * (extent.height as usize) * 4;
     if base_texels.len() != tightly_packed {
+        // The extent renders as WIDTH×HEIGHT (the transcriptions carry
+        // no Debug for Extent2D — the flip's bounded, intentional text
+        // change — seam 10's form: same refusal, same arms, both sides
+        // of the disagreement still named).
         return Err(RendererError::Vulkan(format!(
-            "a mip chain's base level is {} bytes but its extent {extent:?} \
+            "a mip chain's base level is {} bytes but its extent {}×{} \
              tightly packs {} (RGBA8, 4 B/texel) — the base and the extent \
              disagree on the texel size (author 4-byte RGBA8 texels)",
             base_texels.len(),
+            extent.width,
+            extent.height,
             tightly_packed
         )));
     }
@@ -435,7 +472,7 @@ pub fn generate_mip_chain(
         // Level k's extent follows Vulkan's floor rule against the
         // BASE extent (never the previous level's, which would compound
         // rounding at odd tails).
-        let level_extent = vk::Extent2D {
+        let level_extent = types::Extent2D {
             width: (extent.width >> level).max(1),
             height: (extent.height >> level).max(1),
         };
@@ -496,21 +533,21 @@ pub fn mip_chain_overhead_ratio(chain: &[MipLevel]) -> f64 {
 /// plain-UNORM and the sRGB form (G5: the `_SRGB` view is the
 /// per-texture semantics' decode carrier — same 4 bytes per texel, the
 /// hardware applies the conversion at the sampling boundary).
-pub(crate) fn texel_bytes(format: vk::Format) -> Result<u64, RendererError> {
+pub(crate) fn texel_bytes(format: types::Format) -> Result<u64, RendererError> {
     match format {
-        vk::Format::R8_UNORM => Ok(1),
-        vk::Format::R8G8B8A8_UNORM | vk::Format::R8G8B8A8_SRGB => Ok(4),
+        types::Format::R8_UNORM => Ok(1),
+        types::Format::R8G8B8A8_UNORM | types::Format::R8G8B8A8_SRGB => Ok(4),
         _ => Err(RendererError::Vulkan("unsupported texture format".into())),
     }
 }
 
 #[derive(Default)]
 pub struct Texture {
-    pub image: vk::Image,
-    pub memory: vk::DeviceMemory,
-    pub view: vk::ImageView,
-    pub format: vk::Format,
-    pub extent: vk::Extent2D,
+    pub image: types::Image,
+    pub memory: types::DeviceMemory,
+    pub view: types::ImageView,
+    pub format: types::Format,
+    pub extent: types::Extent2D,
     pub(crate) allocation_bytes: u64,
 }
 
@@ -526,8 +563,8 @@ impl Texture {
     /// path runs instead (see [`Self::upload_unpooled`]).
     pub(crate) fn upload(
         ctx: &VulkanContext,
-        format: vk::Format,
-        extent: vk::Extent2D,
+        format: types::Format,
+        extent: types::Extent2D,
         texels: &[u8],
     ) -> Result<Self, RendererError> {
         // T16 §5.1: the typed begin — `Ok(None)` is the per-object
@@ -586,8 +623,8 @@ impl Texture {
     pub(crate) fn upload_in(
         batch: &mut StagingBatch<'_>,
         ctx: &VulkanContext,
-        format: vk::Format,
-        extent: vk::Extent2D,
+        format: types::Format,
+        extent: types::Extent2D,
         texels: &[u8],
     ) -> Result<Self, RendererError> {
         Self::upload_pooled(batch, ctx, format, extent, texels)
@@ -600,8 +637,8 @@ impl Texture {
     /// sRGB color — the per-texture semantics' decode carrier).
     fn validate_upload(
         ctx: &VulkanContext,
-        format: vk::Format,
-        extent: vk::Extent2D,
+        format: types::Format,
+        extent: types::Extent2D,
         texels: &[u8],
     ) -> Result<(), RendererError> {
         let bytes_per_pixel = texel_bytes(format)?;
@@ -622,22 +659,36 @@ impl Texture {
     /// [`Self::validate_upload`] makes.
     fn validate_extent(
         ctx: &VulkanContext,
-        format: vk::Format,
-        extent: vk::Extent2D,
+        format: types::Format,
+        extent: types::Extent2D,
     ) -> Result<(), RendererError> {
-        let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
-        // SAFETY: the physical device is live; query the exact tiling and usage.
-        let limits = unsafe {
-            ctx.instance.get_physical_device_image_format_properties(
-                ctx.physical_device,
+        let usage = types::ImageUsageFlags::TRANSFER_DST | types::ImageUsageFlags::SAMPLED;
+        // L3k COLLAPSED (the L3h-held face — the §3 seam 1's textures
+        // riders): the context's `ffi_instance` accessor landed at the
+        // context-residue landing, so this format/usage query rides our
+        // instance chain — the wrapper carries the unsafe inside (the
+        // manifest's Lifetime invariant: the context's own live handles);
+        // the result rides UNMAPPED (the choke below keeps the
+        // device-loss typing). The physical-device field's ash handle
+        // converts at the edge (value-identical raw seam — the identical
+        // form resources.rs's find_memory_type names; the field's own
+        // currency is the last band's face).
+        let limits = ctx
+            .ffi_instance()
+            .get_physical_device_image_format_properties(
+                types::PhysicalDevice::from_raw(ctx.physical_device.as_raw()),
                 format,
-                vk::ImageType::TYPE_2D,
-                vk::ImageTiling::OPTIMAL,
+                types::ImageType::TYPE_2D,
+                types::ImageTiling::OPTIMAL,
                 usage,
-                vk::ImageCreateFlags::empty(),
+                types::ImageCreateFlags::empty(),
             )
-        }
-        .map_err(|e| RendererError::vk(e, "texture image format/usage"))?;
+            .map_err(|e| {
+                RendererError::vk(
+                    vk::Result::from_raw(e.as_raw()),
+                    "texture image format/usage",
+                )
+            })?;
         if extent.width > limits.max_extent.width || extent.height > limits.max_extent.height {
             return Err(RendererError::Vulkan(
                 "texture exceeds device format extent".into(),
@@ -657,8 +708,8 @@ impl Texture {
     /// failure, the same closure discipline).
     pub(crate) fn create_pooled_image(
         ctx: &VulkanContext,
-        format: vk::Format,
-        extent: vk::Extent2D,
+        format: types::Format,
+        extent: types::Extent2D,
         total_bytes: u64,
     ) -> Result<Self, RendererError> {
         // The shared validation prefix's two halves, re-stated for
@@ -686,39 +737,51 @@ impl Texture {
     /// same closure discipline).
     fn create_image_levels(
         ctx: &VulkanContext,
-        format: vk::Format,
-        extent: vk::Extent2D,
+        format: types::Format,
+        extent: types::Extent2D,
         mip_levels: u32,
     ) -> Result<Self, RendererError> {
         Self::validate_extent(ctx, format, extent)?;
-        let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
+        let usage = types::ImageUsageFlags::TRANSFER_DST | types::ImageUsageFlags::SAMPLED;
         let mut texture = Self {
             format,
             extent,
             ..Default::default()
         };
-        let image_extent = vk::Extent3D {
+        let image_extent = types::Extent3D {
             width: extent.width,
             height: extent.height,
             depth: 1,
         };
         // SAFETY: handles are owned immediately, released on every exit below.
         let result = (|| unsafe {
-            let info = vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .format(format)
-                .extent(image_extent)
-                .mip_levels(mip_levels)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .tiling(vk::ImageTiling::OPTIMAL)
-                .usage(usage)
-                .sharing_mode(vk::SharingMode::EXCLUSIVE);
-            texture.image = ctx
-                .device
-                .create_image(&info, None)
-                .map_err(|e| RendererError::vk(e, "create texture image"))?;
-            let image_req = ctx.device.get_image_memory_requirements(texture.image);
+            // The create-info construction is MANUAL (the L2b standing
+            // law + the §4b builder-derived-count extension): the ash
+            // builder chain's setters derive NOTHING (verified at the
+            // ash definitions source — every setter is a plain field
+            // assignment), so the pair rides its Default zeros and the
+            // code states it as integers: EXCLUSIVE sharing has no
+            // queue families — count 0, pointer null.
+            let info = types::ImageCreateInfo {
+                image_type: types::ImageType::TYPE_2D,
+                format,
+                extent: image_extent,
+                mip_levels,
+                array_layers: 1,
+                samples: types::SampleCountFlags::TYPE_1,
+                tiling: types::ImageTiling::OPTIMAL,
+                usage,
+                sharing_mode: types::SharingMode::EXCLUSIVE,
+                queue_family_index_count: 0,
+                p_queue_family_indices: core::ptr::null(),
+                ..Default::default()
+            };
+            texture.image = ctx.ffi_device().create_image(&info).map_err(|e| {
+                RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture image")
+            })?;
+            let image_req = ctx
+                .ffi_device()
+                .get_image_memory_requirements(texture.image);
             // P5 R3: IMAGE-ONLY — the staging tail is retired. The
             // bytes ride the pool's HOST_VISIBLE backing (transfers
             // need no mapping of the destination), so the allocation
@@ -729,42 +792,59 @@ impl Texture {
             let memory_type = find_memory_type(
                 ctx,
                 image_req.memory_type_bits,
-                // L3g seam (design §9): resources.rs is migrated —
-                // its flags face is ffi; this file keeps its ash
-                // currency, so the request converts at this edge
-                // (value-identical). Collapses at textures.rs's
-                // own landing.
-                types::MemoryPropertyFlags::from_raw(
-                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
-                ),
+                // L3k COLLAPSED (the L3g seam): this module's currency
+                // is the ffi transcription now — the request's flags
+                // are this module's own (the edge's round-trip is
+                // DELETED, not accumulated — the L3b truth-up law).
+                types::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL texture memory".into()))?;
+            // The allocation's info face is the NAMED HELD seam (the
+            // L3g-6/L3h-7 records): VulkanContext::allocate_memory's
+            // vk-typed face is pinned by swapchain.rs's own edge too —
+            // the retained paths ride it (the face + the
+            // DeviceTable.allocate_memory field's mask flip when those
+            // consumers all migrate; — NOT this landing).
             let alloc = vk::MemoryAllocateInfo::default()
                 .memory_type_index(memory_type)
                 .allocation_size(image_req.size);
-            texture.memory = ctx
+            // The seam's returned handle converts to this module's
+            // currency at the edge (value-identical raw — the held
+            // face's ash return; the named hold above).
+            let memory = ctx
                 .allocate_memory(&alloc)
                 .map_err(|e| RendererError::vk(e, "allocate texture image memory"))?;
+            texture.memory = types::DeviceMemory::from_raw(memory.as_raw());
             ctx.texture_allocations
                 .set(ctx.texture_allocations.get() + 1);
             texture.allocation_bytes = image_req.size;
-            ctx.device
+            ctx.ffi_device()
                 .bind_image_memory(texture.image, texture.memory, 0)
-                .map_err(|e| RendererError::vk(e, "bind texture image"))?;
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(texture.image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(format)
-                .subresource_range(
-                    vk::ImageSubresourceRange::default()
-                        .aspect_mask(vk::ImageAspectFlags::COLOR)
-                        .level_count(mip_levels)
-                        .layer_count(1),
-                );
+                .map_err(|e| {
+                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "bind texture image")
+                })?;
+            // The view's construction is MANUAL (same law — the
+            // subresource range states its counts; the base pair rides
+            // the zeros the ash builder defaulted).
+            let view_info = types::ImageViewCreateInfo {
+                image: texture.image,
+                view_type: types::ImageViewType::TYPE_2D,
+                format,
+                subresource_range: types::ImageSubresourceRange {
+                    aspect_mask: types::ImageAspectFlags::COLOR,
+                    base_mip_level: 0,
+                    level_count: mip_levels,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                },
+                ..Default::default()
+            };
             texture.view = ctx
-                .device
-                .create_image_view(&view_info, None)
-                .map_err(|e| RendererError::vk(e, "create texture view"))?;
+                .ffi_device()
+                .create_image_view(&view_info)
+                .map_err(|e| {
+                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture view")
+                })?;
             Ok(())
         })();
         if let Err(e) = result {
@@ -782,17 +862,16 @@ impl Texture {
     fn upload_pooled(
         batch: &mut StagingBatch<'_>,
         ctx: &VulkanContext,
-        format: vk::Format,
-        extent: vk::Extent2D,
+        format: types::Format,
+        extent: types::Extent2D,
         texels: &[u8],
     ) -> Result<Self, RendererError> {
         let mut texture = Self::create_pooled_image(ctx, format, extent, texels.len() as u64)?;
-        // L3i seam (design §9): staging.rs migrated — its record face
-        // is ffi; this file keeps its ash currency (the Texture's own
-        // handles), so the extent's local + the handles convert at
-        // these edges (value-identical raw seams). Collapses at
-        // textures.rs's own landing (its Texture/MipLevel fields flip
-        // with it).
+        // L3k COLLAPSED (the L3i seam — §3a row L3i-3's textures row):
+        // staging.rs's record face is ffi and this module's currency is
+        // ffi too, so the extent's local + the handles are SAME-TYPED
+        // handoffs (the value-identical raw seams this site used to
+        // convert are DELETED, not accumulated — the L3b truth-up law).
         let image_extent = types::Extent3D {
             width: extent.width,
             height: extent.height,
@@ -803,23 +882,17 @@ impl Texture {
         // log — executed at the batch's one submit).
         let result = (|| {
             let region = batch.stage(texels)?;
-            batch.record_texture_copy(
-                types::Image::from_raw(texture.image.as_raw()),
-                image_extent,
-                region,
-            );
+            batch.record_texture_copy(texture.image, image_extent, region);
             // T03 §3.3: the destination registers with the open
             // batch — on a `SubmittedUnwaited` flush the registration
             // moves to the ticket's quarantine (the caller is then
             // forbidden to destroy the texture: a submitted copy may
             // still reference the image); on every other disposition
             // the registration is discarded (the caller owns it).
-            // The handles are the seam above's (named at the extent's
-            // local).
             batch.register_destination(super::staging::StagingDestination::Image {
-                image: types::Image::from_raw(texture.image.as_raw()),
-                memory: types::DeviceMemory::from_raw(texture.memory.as_raw()),
-                view: types::ImageView::from_raw(texture.view.as_raw()),
+                image: texture.image,
+                memory: texture.memory,
+                view: texture.view,
             });
             Ok(())
         })();
@@ -842,61 +915,86 @@ impl Texture {
     /// behavior.
     fn upload_unpooled(
         ctx: &VulkanContext,
-        format: vk::Format,
-        extent: vk::Extent2D,
+        format: types::Format,
+        extent: types::Extent2D,
         texels: &[u8],
     ) -> Result<Self, RendererError> {
         // The shared validation prefix, verbatim (the format domain
         // includes the sRGB view since G5 — see [`texel_bytes`]).
         Self::validate_upload(ctx, format, extent, texels)?;
-        let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
+        let usage = types::ImageUsageFlags::TRANSFER_DST | types::ImageUsageFlags::SAMPLED;
         let mut texture = Self {
             format,
             extent,
             ..Default::default()
         };
-        let mut staging = vk::Buffer::null();
+        let mut staging = types::Buffer::null();
         let size = texels.len() as u64;
-        let image_extent = vk::Extent3D {
+        let image_extent = types::Extent3D {
             width: extent.width,
             height: extent.height,
             depth: 1,
         };
-        let range = vk::ImageSubresourceRange::default()
-            .aspect_mask(vk::ImageAspectFlags::COLOR)
-            .level_count(1)
-            .layer_count(1);
+        let range = types::ImageSubresourceRange {
+            aspect_mask: types::ImageAspectFlags::COLOR,
+            level_count: 1,
+            layer_count: 1,
+            ..Default::default()
+        };
         // SAFETY: handles are owned immediately, released on every exit below.
         // The temporary buffer outlives the copy fence; only the image/view and
         // their single backing allocation survive initialization.
         let result = (|| unsafe {
-            let info = vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .format(format)
-                .extent(image_extent)
-                .mip_levels(1)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .tiling(vk::ImageTiling::OPTIMAL)
-                .usage(usage)
-                .sharing_mode(vk::SharingMode::EXCLUSIVE);
-            texture.image = ctx
-                .device
-                .create_image(&info, None)
-                .map_err(|e| RendererError::vk(e, "create texture image"))?;
-            let buffer_info = vk::BufferCreateInfo::default()
-                .size(size.next_multiple_of(4))
-                .usage(vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST)
-                .sharing_mode(vk::SharingMode::EXCLUSIVE);
-            staging = ctx
-                .device
-                .create_buffer(&buffer_info, None)
-                .map_err(|e| RendererError::vk(e, "create texture staging buffer"))?;
-            let image_req = ctx.device.get_image_memory_requirements(texture.image);
-            let stage_req = ctx.device.get_buffer_memory_requirements(staging);
+            // The create-info constructions are MANUAL (the L2b law —
+            // every count the ash builder derived or defaulted is
+            // stated explicitly; verified at the ash definitions
+            // source: the setter chains derive NOTHING, so the
+            // queue-family pairs ride their Default zeros stated as
+            // integers — EXCLUSIVE sharing has no queue families).
+            let info = types::ImageCreateInfo {
+                image_type: types::ImageType::TYPE_2D,
+                format,
+                extent: image_extent,
+                mip_levels: 1,
+                array_layers: 1,
+                samples: types::SampleCountFlags::TYPE_1,
+                tiling: types::ImageTiling::OPTIMAL,
+                usage,
+                sharing_mode: types::SharingMode::EXCLUSIVE,
+                queue_family_index_count: 0,
+                p_queue_family_indices: core::ptr::null(),
+                ..Default::default()
+            };
+            texture.image = ctx.ffi_device().create_image(&info).map_err(|e| {
+                RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture image")
+            })?;
+            let buffer_info = types::BufferCreateInfo {
+                size: size.next_multiple_of(4),
+                usage: types::BufferUsageFlags::TRANSFER_SRC
+                    | types::BufferUsageFlags::TRANSFER_DST,
+                sharing_mode: types::SharingMode::EXCLUSIVE,
+                queue_family_index_count: 0,
+                p_queue_family_indices: core::ptr::null(),
+                ..Default::default()
+            };
+            staging = ctx.ffi_device().create_buffer(&buffer_info).map_err(|e| {
+                RendererError::vk(
+                    vk::Result::from_raw(e.as_raw()),
+                    "create texture staging buffer",
+                )
+            })?;
+            let image_req = ctx
+                .ffi_device()
+                .get_image_memory_requirements(texture.image);
+            let stage_req = ctx.ffi_device().get_buffer_memory_requirements(staging);
+            // L3k COLLAPSED (the L3h-held face): the properties query
+            // rides our instance chain (the wrapper carries the unsafe
+            // inside; the manifest's Lifetime invariant unchanged).
             let granularity = ctx
-                .instance
-                .get_physical_device_properties(ctx.physical_device)
+                .ffi_instance()
+                .get_physical_device_properties(types::PhysicalDevice::from_raw(
+                    ctx.physical_device.as_raw(),
+                ))
                 .limits
                 .buffer_image_granularity;
             let overflow = || RendererError::Vulkan("texture allocation size overflow".into());
@@ -908,39 +1006,39 @@ impl Texture {
                 .checked_add(stage_req.size)
                 .ok_or_else(overflow)?;
             let compatible = image_req.memory_type_bits & stage_req.memory_type_bits;
-            let local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+            let local = types::MemoryPropertyFlags::DEVICE_LOCAL;
             let mapped_type = find_memory_type(
                 ctx,
                 compatible,
-                // L3g seam (design §9): resources.rs is migrated —
-                // its flags face is ffi; this file keeps its ash
-                // currency, so the request converts at this edge
-                // (value-identical). Collapses at textures.rs's
-                // own landing.
-                types::MemoryPropertyFlags::from_raw(
-                    (local
-                        | vk::MemoryPropertyFlags::HOST_VISIBLE
-                        | vk::MemoryPropertyFlags::HOST_COHERENT)
-                        .as_raw(),
-                ),
+                // L3k COLLAPSED (the L3g seam): this module's currency
+                // is the ffi transcription now — the request's flags
+                // are this module's own (the edge's round-trip is
+                // DELETED, not accumulated — the L3b truth-up law).
+                local
+                    | types::MemoryPropertyFlags::HOST_VISIBLE
+                    | types::MemoryPropertyFlags::HOST_COHERENT,
             );
             let memory_type = mapped_type
-                .or_else(|| {
-                    find_memory_type(
-                        ctx,
-                        compatible,
-                        types::MemoryPropertyFlags::from_raw(local.as_raw()),
-                    )
-                })
+                .or_else(|| find_memory_type(ctx, compatible, local))
                 .ok_or_else(|| {
                     RendererError::NoDevice("no compatible DEVICE_LOCAL texture memory".into())
                 })?;
+            // The allocation's info face is the NAMED HELD seam (the
+            // L3g-6/L3h-7 records): VulkanContext::allocate_memory's
+            // vk-typed face is pinned by swapchain.rs's own edge too —
+            // the retained paths ride it (the face + the
+            // DeviceTable.allocate_memory field's mask flip when those
+            // consumers all migrate; — NOT this landing).
             let alloc = vk::MemoryAllocateInfo::default()
                 .memory_type_index(memory_type)
                 .allocation_size(texture.allocation_bytes);
-            texture.memory = ctx
+            // The seam's returned handle converts to this module's
+            // currency at the edge (value-identical raw — the held
+            // face's ash return; the named hold above).
+            let memory = ctx
                 .allocate_memory(&alloc)
                 .map_err(|e| RendererError::vk(e, "allocate texture image and staging memory"))?;
+            texture.memory = types::DeviceMemory::from_raw(memory.as_raw());
             ctx.texture_allocations
                 .set(ctx.texture_allocations.get() + 1);
             // P5 R0 (§9.4, the attach/upload census): the PERMANENT
@@ -955,112 +1053,145 @@ impl Texture {
             ctx.record_texture_staging_tail(
                 texture.allocation_bytes.saturating_sub(image_req.size),
             );
-            ctx.device
+            ctx.ffi_device()
                 .bind_image_memory(texture.image, texture.memory, 0)
-                .map_err(|e| RendererError::vk(e, "bind texture image"))?;
-            ctx.device
+                .map_err(|e| {
+                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "bind texture image")
+                })?;
+            ctx.ffi_device()
                 .bind_buffer_memory(staging, texture.memory, stage_offset)
-                .map_err(|e| RendererError::vk(e, "bind texture staging buffer"))?;
+                .map_err(|e| {
+                    RendererError::vk(
+                        vk::Result::from_raw(e.as_raw()),
+                        "bind texture staging buffer",
+                    )
+                })?;
             if mapped_type.is_some() {
                 let dst = ctx
-                    .device
+                    .ffi_device()
                     .map_memory(
                         texture.memory,
                         stage_offset,
                         size,
-                        vk::MemoryMapFlags::empty(),
+                        types::MemoryMapFlags::empty(),
                     )
-                    .map_err(|e| RendererError::vk(e, "map texture staging buffer"))?;
+                    .map_err(|e| {
+                        RendererError::vk(
+                            vk::Result::from_raw(e.as_raw()),
+                            "map texture staging buffer",
+                        )
+                    })?;
                 std::ptr::copy_nonoverlapping(texels.as_ptr(), dst.cast(), texels.len());
-                ctx.device.unmap_memory(texture.memory);
+                ctx.ffi_device().unmap_memory(texture.memory);
             }
             with_upload_commands(ctx, |cmd| {
-                // L3g seam (design §9): with_upload_commands
-                // hands its ffi command buffer; this file
-                // still records through the ash veneer — the
-                // handle converts at this edge (value-
-                // identical). Collapses at textures.rs's own
-                // landing.
-                let cmd = vk::CommandBuffer::from_raw(cmd.as_raw());
+                // L3k COLLAPSED (the L3g seam): with_upload_commands
+                // hands its ffi command buffer and this module records
+                // through it natively — the ash-twin conversions are
+                // DELETED, not accumulated.
                 if mapped_type.is_none() {
                     // On devices with unmappable VRAM, UpdateBuffer stages host
                     // bytes in command storage. Vulkan requires word alignment
                     // and at most 64 KiB per update.
                     let whole = texels.len() / 4 * 4;
                     for (i, chunk) in texels[..whole].chunks(65536).enumerate() {
-                        ctx.device
+                        ctx.ffi_device()
                             .cmd_update_buffer(cmd, staging, (i * 65536) as u64, chunk);
                     }
                     if whole < texels.len() {
                         let mut last = [0; 4];
                         last[..texels.len() - whole].copy_from_slice(&texels[whole..]);
-                        ctx.device
+                        ctx.ffi_device()
                             .cmd_update_buffer(cmd, staging, whole as u64, &last);
                     }
                 }
-                let barrier = vk::ImageMemoryBarrier::default()
-                    .image(texture.image)
-                    .subresource_range(range)
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                // The barrier base + its two derived snapshots (the
+                // ash-era builder consumed its receiver by value — the
+                // same two derivations, stated as explicit literals
+                // over one base; the staging replay executor's idiom).
+                let barrier = types::ImageMemoryBarrier {
+                    image: texture.image,
+                    subresource_range: range,
+                    src_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    dst_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    ..Default::default()
+                };
                 // Queue submission makes coherent host writes visible. The
                 // transfer dependency covers the UpdateBuffer path as well.
-                let staging_ready = vk::MemoryBarrier::default()
-                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-                ctx.device.cmd_pipeline_barrier(
+                let staging_ready = types::MemoryBarrier {
+                    src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                    dst_access_mask: types::AccessFlags::TRANSFER_READ,
+                    ..Default::default()
+                };
+                ctx.ffi_device().cmd_pipeline_barrier(
                     cmd,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::DependencyFlags::empty(),
+                    types::PipelineStageFlags::TRANSFER,
+                    types::PipelineStageFlags::TRANSFER,
+                    types::DependencyFlags::empty(),
                     &[staging_ready],
                     &[],
-                    &[barrier
-                        .old_layout(vk::ImageLayout::UNDEFINED)
-                        .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                        .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)],
+                    &[types::ImageMemoryBarrier {
+                        old_layout: types::ImageLayout::UNDEFINED,
+                        new_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        dst_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                        ..barrier
+                    }],
                 );
-                let copy = vk::BufferImageCopy::default()
-                    .image_extent(image_extent)
-                    .image_subresource(
-                        vk::ImageSubresourceLayers::default()
-                            .aspect_mask(vk::ImageAspectFlags::COLOR)
-                            .layer_count(1),
-                    );
-                ctx.device.cmd_copy_buffer_to_image(
+                let copy = types::BufferImageCopy {
+                    image_extent,
+                    image_subresource: types::ImageSubresourceLayers {
+                        aspect_mask: types::ImageAspectFlags::COLOR,
+                        layer_count: 1,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                ctx.ffi_device().cmd_copy_buffer_to_image(
                     cmd,
                     staging,
                     texture.image,
-                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    types::ImageLayout::TRANSFER_DST_OPTIMAL,
                     &[copy],
                 );
-                ctx.device.cmd_pipeline_barrier(
+                ctx.ffi_device().cmd_pipeline_barrier(
                     cmd,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::PipelineStageFlags::FRAGMENT_SHADER,
-                    vk::DependencyFlags::empty(),
+                    types::PipelineStageFlags::TRANSFER,
+                    types::PipelineStageFlags::FRAGMENT_SHADER,
+                    types::DependencyFlags::empty(),
                     &[],
                     &[],
-                    &[barrier
-                        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                        .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                        .dst_access_mask(vk::AccessFlags::SHADER_READ)],
+                    &[types::ImageMemoryBarrier {
+                        old_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        new_layout: types::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                        dst_access_mask: types::AccessFlags::SHADER_READ,
+                        ..barrier
+                    }],
                 );
             })?;
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(texture.image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(format)
-                .subresource_range(range);
+            // The view's construction is MANUAL (the L2b law — the
+            // subresource range states its counts; the base pair rides
+            // the zeros the ash builder defaulted).
+            let view_info = types::ImageViewCreateInfo {
+                image: texture.image,
+                view_type: types::ImageViewType::TYPE_2D,
+                format,
+                subresource_range: range,
+                ..Default::default()
+            };
             texture.view = ctx
-                .device
-                .create_image_view(&view_info, None)
-                .map_err(|e| RendererError::vk(e, "create texture view"))?;
+                .ffi_device()
+                .create_image_view(&view_info)
+                .map_err(|e| {
+                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture view")
+                })?;
             Ok(())
         })();
-        // SAFETY: upload is complete, failed before submission, or device lost.
-        unsafe { ctx.device.destroy_buffer(staging, None) };
+        // upload is complete, failed before submission, or device lost.
+        // (The wrapper carries the unsafe inside — the SAFETY contract
+        // text rides on as a comment; the staging buffer is this
+        // closure's own one-shot.)
+        ctx.ffi_device().destroy_buffer(staging);
         if let Err(e) = result {
             texture.destroy(ctx);
             return Err(e);
@@ -1087,7 +1218,7 @@ impl Texture {
     /// typed refusal, never a runtime shape guess.
     pub(crate) fn upload_mip_chain(
         ctx: &VulkanContext,
-        format: vk::Format,
+        format: types::Format,
         chain: &[MipLevel],
     ) -> Result<Self, RendererError> {
         let bytes_per_pixel = texel_bytes(format)?;
@@ -1101,7 +1232,7 @@ impl Texture {
         let mut packed = Vec::with_capacity(chain.len());
         let mut offset: u64 = 0;
         for (level, mip) in chain.iter().enumerate() {
-            let expected = vk::Extent2D {
+            let expected = types::Extent2D {
                 width: (base.extent.width >> level).max(1),
                 height: (base.extent.height >> level).max(1),
             };
@@ -1124,19 +1255,32 @@ impl Texture {
         let total = offset;
         // The device support check, at the base extent, for the chain's
         // format (the same query [`Self::validate_upload`] makes).
-        let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
-        // SAFETY: the physical device is live; query the exact tiling and usage.
-        let limits = unsafe {
-            ctx.instance.get_physical_device_image_format_properties(
-                ctx.physical_device,
+        let usage = types::ImageUsageFlags::TRANSFER_DST | types::ImageUsageFlags::SAMPLED;
+        // L3k COLLAPSED (the L3h-held face — the §3 seam 1's textures
+        // riders): the context's `ffi_instance` accessor landed at the
+        // context-residue landing, so this format/usage query rides our
+        // instance chain — the wrapper carries the unsafe inside (the
+        // manifest's Lifetime invariant: the context's own live handles);
+        // the result rides UNMAPPED (the choke below keeps the
+        // device-loss typing). The physical-device field's ash handle
+        // converts at the edge (value-identical raw seam — the identical
+        // form validate_extent names).
+        let limits = ctx
+            .ffi_instance()
+            .get_physical_device_image_format_properties(
+                types::PhysicalDevice::from_raw(ctx.physical_device.as_raw()),
                 format,
-                vk::ImageType::TYPE_2D,
-                vk::ImageTiling::OPTIMAL,
+                types::ImageType::TYPE_2D,
+                types::ImageTiling::OPTIMAL,
                 usage,
-                vk::ImageCreateFlags::empty(),
+                types::ImageCreateFlags::empty(),
             )
-        }
-        .map_err(|e| RendererError::vk(e, "texture image format/usage"))?;
+            .map_err(|e| {
+                RendererError::vk(
+                    vk::Result::from_raw(e.as_raw()),
+                    "texture image format/usage",
+                )
+            })?;
         if base.extent.width > limits.max_extent.width
             || base.extent.height > limits.max_extent.height
         {
@@ -1149,48 +1293,73 @@ impl Texture {
             extent: base.extent,
             ..Default::default()
         };
-        let mut staging = vk::Buffer::null();
+        let mut staging = types::Buffer::null();
         let size = total;
-        let image_extent = vk::Extent3D {
+        let image_extent = types::Extent3D {
             width: base.extent.width,
             height: base.extent.height,
             depth: 1,
         };
-        let range = vk::ImageSubresourceRange::default()
-            .aspect_mask(vk::ImageAspectFlags::COLOR)
-            .level_count(chain.len() as u32)
-            .layer_count(1);
+        let range = types::ImageSubresourceRange {
+            aspect_mask: types::ImageAspectFlags::COLOR,
+            level_count: chain.len() as u32,
+            layer_count: 1,
+            ..Default::default()
+        };
         // SAFETY: handles are owned immediately, released on every exit below.
         // The temporary buffer outlives the copy fence; only the image/view and
         // their single backing allocation survive initialization.
         let result = (|| unsafe {
-            let info = vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .format(format)
-                .extent(image_extent)
-                .mip_levels(chain.len() as u32)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .tiling(vk::ImageTiling::OPTIMAL)
-                .usage(usage)
-                .sharing_mode(vk::SharingMode::EXCLUSIVE);
-            texture.image = ctx
-                .device
-                .create_image(&info, None)
-                .map_err(|e| RendererError::vk(e, "create texture image"))?;
-            let buffer_info = vk::BufferCreateInfo::default()
-                .size(size)
-                .usage(vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST)
-                .sharing_mode(vk::SharingMode::EXCLUSIVE);
-            staging = ctx
-                .device
-                .create_buffer(&buffer_info, None)
-                .map_err(|e| RendererError::vk(e, "create texture staging buffer"))?;
-            let image_req = ctx.device.get_image_memory_requirements(texture.image);
-            let stage_req = ctx.device.get_buffer_memory_requirements(staging);
+            // The create-info constructions are MANUAL (the L2b law —
+            // every count the ash builder derived or defaulted is
+            // stated explicitly; verified at the ash definitions
+            // source: the setter chains derive NOTHING, so the
+            // queue-family pairs ride their Default zeros stated as
+            // integers — EXCLUSIVE sharing has no queue families).
+            let info = types::ImageCreateInfo {
+                image_type: types::ImageType::TYPE_2D,
+                format,
+                extent: image_extent,
+                mip_levels: chain.len() as u32,
+                array_layers: 1,
+                samples: types::SampleCountFlags::TYPE_1,
+                tiling: types::ImageTiling::OPTIMAL,
+                usage,
+                sharing_mode: types::SharingMode::EXCLUSIVE,
+                queue_family_index_count: 0,
+                p_queue_family_indices: core::ptr::null(),
+                ..Default::default()
+            };
+            texture.image = ctx.ffi_device().create_image(&info).map_err(|e| {
+                RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture image")
+            })?;
+            let buffer_info = types::BufferCreateInfo {
+                size,
+                usage: types::BufferUsageFlags::TRANSFER_SRC
+                    | types::BufferUsageFlags::TRANSFER_DST,
+                sharing_mode: types::SharingMode::EXCLUSIVE,
+                queue_family_index_count: 0,
+                p_queue_family_indices: core::ptr::null(),
+                ..Default::default()
+            };
+            staging = ctx.ffi_device().create_buffer(&buffer_info).map_err(|e| {
+                RendererError::vk(
+                    vk::Result::from_raw(e.as_raw()),
+                    "create texture staging buffer",
+                )
+            })?;
+            let image_req = ctx
+                .ffi_device()
+                .get_image_memory_requirements(texture.image);
+            let stage_req = ctx.ffi_device().get_buffer_memory_requirements(staging);
+            // L3k COLLAPSED (the L3h-held face): the properties query
+            // rides our instance chain (the wrapper carries the unsafe
+            // inside; the manifest's Lifetime invariant unchanged).
             let granularity = ctx
-                .instance
-                .get_physical_device_properties(ctx.physical_device)
+                .ffi_instance()
+                .get_physical_device_properties(types::PhysicalDevice::from_raw(
+                    ctx.physical_device.as_raw(),
+                ))
                 .limits
                 .buffer_image_granularity;
             let overflow = || RendererError::Vulkan("texture allocation size overflow".into());
@@ -1202,39 +1371,39 @@ impl Texture {
                 .checked_add(stage_req.size)
                 .ok_or_else(overflow)?;
             let compatible = image_req.memory_type_bits & stage_req.memory_type_bits;
-            let local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+            let local = types::MemoryPropertyFlags::DEVICE_LOCAL;
             let mapped_type = find_memory_type(
                 ctx,
                 compatible,
-                // L3g seam (design §9): resources.rs is migrated —
-                // its flags face is ffi; this file keeps its ash
-                // currency, so the request converts at this edge
-                // (value-identical). Collapses at textures.rs's
-                // own landing.
-                types::MemoryPropertyFlags::from_raw(
-                    (local
-                        | vk::MemoryPropertyFlags::HOST_VISIBLE
-                        | vk::MemoryPropertyFlags::HOST_COHERENT)
-                        .as_raw(),
-                ),
+                // L3k COLLAPSED (the L3g seam): this module's currency
+                // is the ffi transcription now — the request's flags
+                // are this module's own (the edge's round-trip is
+                // DELETED, not accumulated — the L3b truth-up law).
+                local
+                    | types::MemoryPropertyFlags::HOST_VISIBLE
+                    | types::MemoryPropertyFlags::HOST_COHERENT,
             );
             let memory_type = mapped_type
-                .or_else(|| {
-                    find_memory_type(
-                        ctx,
-                        compatible,
-                        types::MemoryPropertyFlags::from_raw(local.as_raw()),
-                    )
-                })
+                .or_else(|| find_memory_type(ctx, compatible, local))
                 .ok_or_else(|| {
                     RendererError::NoDevice("no compatible DEVICE_LOCAL texture memory".into())
                 })?;
+            // The allocation's info face is the NAMED HELD seam (the
+            // L3g-6/L3h-7 records): VulkanContext::allocate_memory's
+            // vk-typed face is pinned by swapchain.rs's own edge too —
+            // the retained paths ride it (the face + the
+            // DeviceTable.allocate_memory field's mask flip when those
+            // consumers all migrate; — NOT this landing).
             let alloc = vk::MemoryAllocateInfo::default()
                 .memory_type_index(memory_type)
                 .allocation_size(texture.allocation_bytes);
-            texture.memory = ctx
+            // The seam's returned handle converts to this module's
+            // currency at the edge (value-identical raw — the held
+            // face's ash return; the named hold above).
+            let memory = ctx
                 .allocate_memory(&alloc)
                 .map_err(|e| RendererError::vk(e, "allocate texture image and staging memory"))?;
+            texture.memory = types::DeviceMemory::from_raw(memory.as_raw());
             ctx.texture_allocations
                 .set(ctx.texture_allocations.get() + 1);
             // P5 R0 (§9.4): the retained combined allocation's permanent
@@ -1243,22 +1412,34 @@ impl Texture {
             ctx.record_texture_staging_tail(
                 texture.allocation_bytes.saturating_sub(image_req.size),
             );
-            ctx.device
+            ctx.ffi_device()
                 .bind_image_memory(texture.image, texture.memory, 0)
-                .map_err(|e| RendererError::vk(e, "bind texture image"))?;
-            ctx.device
+                .map_err(|e| {
+                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "bind texture image")
+                })?;
+            ctx.ffi_device()
                 .bind_buffer_memory(staging, texture.memory, stage_offset)
-                .map_err(|e| RendererError::vk(e, "bind texture staging buffer"))?;
+                .map_err(|e| {
+                    RendererError::vk(
+                        vk::Result::from_raw(e.as_raw()),
+                        "bind texture staging buffer",
+                    )
+                })?;
             if mapped_type.is_some() {
                 let dst = ctx
-                    .device
+                    .ffi_device()
                     .map_memory(
                         texture.memory,
                         stage_offset,
                         size,
-                        vk::MemoryMapFlags::empty(),
+                        types::MemoryMapFlags::empty(),
                     )
-                    .map_err(|e| RendererError::vk(e, "map texture staging buffer"))?;
+                    .map_err(|e| {
+                        RendererError::vk(
+                            vk::Result::from_raw(e.as_raw()),
+                            "map texture staging buffer",
+                        )
+                    })?;
                 // The whole chain, level by level at the planned offsets
                 // (the 4-alignment padding between R8 levels is left as
                 // the buffer's zero-initialized bytes — never read).
@@ -1269,16 +1450,13 @@ impl Texture {
                         mip.texels.len(),
                     );
                 }
-                ctx.device.unmap_memory(texture.memory);
+                ctx.ffi_device().unmap_memory(texture.memory);
             }
             with_upload_commands(ctx, |cmd| {
-                // L3g seam (design §9): with_upload_commands
-                // hands its ffi command buffer; this file
-                // still records through the ash veneer — the
-                // handle converts at this edge (value-
-                // identical). Collapses at textures.rs's own
-                // landing.
-                let cmd = vk::CommandBuffer::from_raw(cmd.as_raw());
+                // L3k COLLAPSED (the L3g seam): with_upload_commands
+                // hands its ffi command buffer and this module records
+                // through it natively — the ash-twin conversions are
+                // DELETED, not accumulated.
                 if mapped_type.is_none() {
                     // On devices with unmappable VRAM, UpdateBuffer stages
                     // host bytes in command storage (word-aligned, 64 KiB
@@ -1292,7 +1470,7 @@ impl Texture {
                             if chunk == 0 {
                                 let mut last = [0; 4];
                                 last[..remaining].copy_from_slice(&mip.texels[copied..]);
-                                ctx.device.cmd_update_buffer(
+                                ctx.ffi_device().cmd_update_buffer(
                                     cmd,
                                     staging,
                                     buffer_offset + copied as u64,
@@ -1300,7 +1478,7 @@ impl Texture {
                                 );
                                 break;
                             }
-                            ctx.device.cmd_update_buffer(
+                            ctx.ffi_device().cmd_update_buffer(
                                 cmd,
                                 staging,
                                 buffer_offset + copied as u64,
@@ -1311,85 +1489,107 @@ impl Texture {
                         }
                     }
                 }
-                let barrier = vk::ImageMemoryBarrier::default()
-                    .image(texture.image)
-                    .subresource_range(range)
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                // The barrier base + its two derived snapshots (the
+                // ash-era builder consumed its receiver by value — the
+                // same two derivations, stated as explicit literals
+                // over one base; the staging replay executor's idiom).
+                let barrier = types::ImageMemoryBarrier {
+                    image: texture.image,
+                    subresource_range: range,
+                    src_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    dst_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    ..Default::default()
+                };
                 // Queue submission makes coherent host writes visible. The
                 // transfer dependency covers the UpdateBuffer path as well.
-                let staging_ready = vk::MemoryBarrier::default()
-                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-                ctx.device.cmd_pipeline_barrier(
+                let staging_ready = types::MemoryBarrier {
+                    src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                    dst_access_mask: types::AccessFlags::TRANSFER_READ,
+                    ..Default::default()
+                };
+                ctx.ffi_device().cmd_pipeline_barrier(
                     cmd,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::DependencyFlags::empty(),
+                    types::PipelineStageFlags::TRANSFER,
+                    types::PipelineStageFlags::TRANSFER,
+                    types::DependencyFlags::empty(),
                     &[staging_ready],
                     &[],
-                    &[barrier
-                        .old_layout(vk::ImageLayout::UNDEFINED)
-                        .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                        .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)],
+                    &[types::ImageMemoryBarrier {
+                        old_layout: types::ImageLayout::UNDEFINED,
+                        new_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        dst_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                        ..barrier
+                    }],
                 );
                 // ONE copy with one region per level: each level's staging
                 // offset, extent, and mip level — the chain's whole content
                 // in a single command.
-                let regions: Vec<vk::BufferImageCopy> = chain
+                let regions: Vec<types::BufferImageCopy> = chain
                     .iter()
                     .zip(&packed)
                     .enumerate()
-                    .map(|(level, (mip, buffer_offset))| {
-                        vk::BufferImageCopy::default()
-                            .buffer_offset(*buffer_offset)
-                            .image_extent(vk::Extent3D {
-                                width: mip.extent.width,
-                                height: mip.extent.height,
-                                depth: 1,
-                            })
-                            .image_subresource(
-                                vk::ImageSubresourceLayers::default()
-                                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                                    .mip_level(level as u32)
-                                    .layer_count(1),
-                            )
+                    .map(|(level, (mip, buffer_offset))| types::BufferImageCopy {
+                        buffer_offset: *buffer_offset,
+                        image_subresource: types::ImageSubresourceLayers {
+                            aspect_mask: types::ImageAspectFlags::COLOR,
+                            mip_level: level as u32,
+                            layer_count: 1,
+                            ..Default::default()
+                        },
+                        image_extent: types::Extent3D {
+                            width: mip.extent.width,
+                            height: mip.extent.height,
+                            depth: 1,
+                        },
+                        ..Default::default()
                     })
                     .collect();
-                ctx.device.cmd_copy_buffer_to_image(
+                ctx.ffi_device().cmd_copy_buffer_to_image(
                     cmd,
                     staging,
                     texture.image,
-                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    types::ImageLayout::TRANSFER_DST_OPTIMAL,
                     &regions,
                 );
-                ctx.device.cmd_pipeline_barrier(
+                ctx.ffi_device().cmd_pipeline_barrier(
                     cmd,
-                    vk::PipelineStageFlags::TRANSFER,
-                    vk::PipelineStageFlags::FRAGMENT_SHADER,
-                    vk::DependencyFlags::empty(),
+                    types::PipelineStageFlags::TRANSFER,
+                    types::PipelineStageFlags::FRAGMENT_SHADER,
+                    types::DependencyFlags::empty(),
                     &[],
                     &[],
-                    &[barrier
-                        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                        .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                        .dst_access_mask(vk::AccessFlags::SHADER_READ)],
+                    &[types::ImageMemoryBarrier {
+                        old_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        new_layout: types::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                        dst_access_mask: types::AccessFlags::SHADER_READ,
+                        ..barrier
+                    }],
                 );
             })?;
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(texture.image)
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(format)
-                .subresource_range(range);
+            // The view's construction is MANUAL (the L2b law — the
+            // subresource range states its counts; the base pair rides
+            // the zeros the ash builder defaulted).
+            let view_info = types::ImageViewCreateInfo {
+                image: texture.image,
+                view_type: types::ImageViewType::TYPE_2D,
+                format,
+                subresource_range: range,
+                ..Default::default()
+            };
             texture.view = ctx
-                .device
-                .create_image_view(&view_info, None)
-                .map_err(|e| RendererError::vk(e, "create texture view"))?;
+                .ffi_device()
+                .create_image_view(&view_info)
+                .map_err(|e| {
+                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture view")
+                })?;
             Ok(())
         })();
-        // SAFETY: upload is complete, failed before submission, or device lost.
-        unsafe { ctx.device.destroy_buffer(staging, None) };
+        // upload is complete, failed before submission, or device lost.
+        // (The wrapper carries the unsafe inside — the SAFETY contract
+        // text rides on as a comment; the staging buffer is this
+        // closure's own one-shot.)
+        ctx.ffi_device().destroy_buffer(staging);
         if let Err(e) = result {
             texture.destroy(ctx);
             return Err(e);
@@ -1413,7 +1613,7 @@ impl Texture {
     pub(crate) fn upload_mip_chain_in(
         batch: &mut StagingBatch<'_>,
         ctx: &VulkanContext,
-        format: vk::Format,
+        format: types::Format,
         chain: &[MipLevel],
     ) -> Result<Self, RendererError> {
         let bytes_per_pixel = texel_bytes(format)?;
@@ -1426,20 +1626,14 @@ impl Texture {
         // the SHARED planner (the retained form's own contract — a
         // malformed chain refuses typed, device-free, before anything
         // is built).
-        // L3i seam (design §9): staging.rs migrated — the planner's
-        // and the batch's extent faces are ffi; this file keeps its
-        // ash currency (MipLevel's own extent), so the base extent
-        // converts ONCE here (value-identical — the identical u32
-        // fields) and rides every staging call below; the chain's own
-        // extents stay this file's (create_image_levels' face).
-        // Collapses at textures.rs's own landing (MipLevel's extent
-        // flips with it).
-        let base_extent = types::Extent2D {
-            width: base.extent.width,
-            height: base.extent.height,
-        };
+        // L3k COLLAPSED (the L3i seam — §3a row L3i-3's textures row):
+        // the planner's and the batch's extent faces are ffi and this
+        // module's currency is ffi too (MipLevel's own extent flipped
+        // with it), so `base.extent` IS the planner's base — the
+        // identity reconstruction is DELETED, not accumulated (the L3b
+        // truth-up law).
         let planned =
-            super::staging::plan_mip_levels(base_extent, chain.len() as u32, bytes_per_pixel);
+            super::staging::plan_mip_levels(base.extent, chain.len() as u32, bytes_per_pixel);
         for (mip, plan) in chain.iter().zip(&planned) {
             if mip.extent.width != plan.extent.width
                 || mip.extent.height != plan.extent.height
@@ -1453,14 +1647,10 @@ impl Texture {
         let mut texture = Self::create_image_levels(ctx, format, base.extent, chain.len() as u32)?;
         let result = (|| {
             let slices: Vec<&[u8]> = chain.iter().map(|mip| mip.texels.as_slice()).collect();
-            let region = batch.stage_mip_chain(bytes_per_pixel, base_extent, &slices)?;
-            // L3i seam (design §9): the record's handles convert at
-            // this edge (value-identical raw seams) — the seam named
-            // at the base extent's local above; collapses at
-            // textures.rs's own landing.
+            let region = batch.stage_mip_chain(bytes_per_pixel, base.extent, &slices)?;
             batch.record_texture_mip_chain(
-                types::Image::from_raw(texture.image.as_raw()),
-                base_extent,
+                texture.image,
+                base.extent,
                 chain.len() as u32,
                 bytes_per_pixel,
                 region,
@@ -1470,9 +1660,9 @@ impl Texture {
             // moves to the ticket's quarantine (the single-level
             // pooled form's own discipline).
             batch.register_destination(super::staging::StagingDestination::Image {
-                image: types::Image::from_raw(texture.image.as_raw()),
-                memory: types::DeviceMemory::from_raw(texture.memory.as_raw()),
-                view: types::ImageView::from_raw(texture.view.as_raw()),
+                image: texture.image,
+                memory: texture.memory,
+                view: texture.view,
             });
             Ok(())
         })();
@@ -1488,18 +1678,18 @@ impl Texture {
         // take moves the handles out and leaves a null-default self,
         // so these are the texture's only releases.
         let texture = std::mem::take(self);
-        // SAFETY: idle or partial init. Every caller is an error path
+        // idle or partial init. Every caller is an error path
         // on a never-installed texture (the never-submitted upload
         // rule) or a state teardown after `device_wait_idle` (the
         // destruction-order manifest in `vulkan.rs`, the guarantor);
         // the handles are this texture's own, and Vulkan accepts
         // null handles in these destructors, so a partial init
-        // releases only what was created, exactly once.
-        unsafe {
-            ctx.device.destroy_image_view(texture.view, None);
-            ctx.device.destroy_image(texture.image, None);
-            ctx.device.free_memory(texture.memory, None);
-        }
+        // releases only what was created, exactly once. (The wrapper
+        // carries the unsafe inside — the SAFETY contract text rides on
+        // as a comment.)
+        ctx.ffi_device().destroy_image_view(texture.view);
+        ctx.ffi_device().destroy_image(texture.image);
+        ctx.ffi_device().free_memory(texture.memory);
     }
 }
 
@@ -1512,7 +1702,7 @@ impl Texture {
 /// chains — 4-byte texels never pad — one alignment quantum per odd
 /// R8 tail).
 pub(crate) fn mip_chain_staged_bytes(
-    format: vk::Format,
+    format: types::Format,
     chain: &[MipLevel],
 ) -> Result<u64, RendererError> {
     let bytes_per_pixel = texel_bytes(format)?;
@@ -1521,19 +1711,15 @@ pub(crate) fn mip_chain_staged_bytes(
             "expected a nonempty mip chain".into(),
         ));
     };
-    // L3i seam (design §9): the planner's extent face is ffi — the
-    // base extent converts here (value-identical; the seam upload_mip_chain_in
-    // names, same collapse landing).
-    Ok(super::staging::plan_mip_levels(
-        types::Extent2D {
-            width: base.extent.width,
-            height: base.extent.height,
-        },
-        chain.len() as u32,
-        bytes_per_pixel,
+    // L3k COLLAPSED (the L3i seam — the same face upload_mip_chain_in
+    // names): the planner's extent face is ffi and this module's
+    // `base.extent` is too — the identity reconstruction is DELETED,
+    // not accumulated (the L3b truth-up law).
+    Ok(
+        super::staging::plan_mip_levels(base.extent, chain.len() as u32, bytes_per_pixel)
+            .last()
+            .map_or(0, |level| level.offset + level.len),
     )
-    .last()
-    .map_or(0, |level| level.offset + level.len))
 }
 
 /// The scene's sampler pool (G5: the ASSET SAMPLER POLICY's serving
@@ -1546,33 +1732,41 @@ pub(crate) fn mip_chain_staged_bytes(
 /// one sampler it always did and the census is unchanged.
 #[derive(Default)]
 pub struct SamplerPool {
-    nearest: vk::Sampler,
-    trilinear: vk::Sampler,
-    address: vk::SamplerAddressMode,
+    nearest: types::Sampler,
+    trilinear: types::Sampler,
+    address: types::SamplerAddressMode,
 }
 impl SamplerPool {
     pub(crate) fn new(ctx: &VulkanContext) -> Result<Self, RendererError> {
-        Self::with_address_mode(ctx, vk::SamplerAddressMode::CLAMP_TO_BORDER)
+        Self::with_address_mode(ctx, types::SamplerAddressMode::CLAMP_TO_BORDER)
     }
     pub(super) fn with_address_mode(
         ctx: &VulkanContext,
-        address: vk::SamplerAddressMode,
+        address: types::SamplerAddressMode,
     ) -> Result<Self, RendererError> {
-        let info = vk::SamplerCreateInfo::default()
-            .mag_filter(vk::Filter::NEAREST)
-            .min_filter(vk::Filter::NEAREST)
-            .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
-            .address_mode_u(address)
-            .address_mode_v(address)
-            .address_mode_w(address)
-            .border_color(vk::BorderColor::FLOAT_OPAQUE_WHITE);
-        // SAFETY: one live device owns this sampler until descriptor teardown.
-        let nearest = unsafe { ctx.device.create_sampler(&info, None) }
-            .map_err(|e| RendererError::vk(e, "create texture sampler"))?;
+        // The create-info construction is MANUAL (the L2b law — the
+        // setter chain the ash builder ran derives NOTHING, verified at
+        // the ash definitions source; the fields the chain left at
+        // their defaults — the lod/compare/anisotropy scalars — ride
+        // exactly those zeros through the transcription's Default).
+        let info = types::SamplerCreateInfo {
+            mag_filter: types::Filter::NEAREST,
+            min_filter: types::Filter::NEAREST,
+            mipmap_mode: types::SamplerMipmapMode::NEAREST,
+            address_mode_u: address,
+            address_mode_v: address,
+            address_mode_w: address,
+            border_color: types::BorderColor::FLOAT_OPAQUE_WHITE,
+            ..Default::default()
+        };
+        // one live device owns this sampler until descriptor teardown.
+        let nearest = ctx.ffi_device().create_sampler(&info).map_err(|e| {
+            RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture sampler")
+        })?;
         ctx.sampler_creations.set(ctx.sampler_creations.get() + 1);
         Ok(Self {
             nearest,
-            trilinear: vk::Sampler::null(),
+            trilinear: types::Sampler::null(),
             address,
         })
     }
@@ -1586,39 +1780,45 @@ impl SamplerPool {
         &mut self,
         ctx: &VulkanContext,
         policy: AssetSamplerPolicy,
-    ) -> Result<vk::Sampler, RendererError> {
+    ) -> Result<types::Sampler, RendererError> {
         match policy {
             AssetSamplerPolicy::Nearest => Ok(self.nearest),
             AssetSamplerPolicy::Trilinear => {
-                if self.trilinear == vk::Sampler::null() {
-                    let info = vk::SamplerCreateInfo::default()
-                        .mag_filter(vk::Filter::LINEAR)
-                        .min_filter(vk::Filter::LINEAR)
-                        .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
-                        .address_mode_u(self.address)
-                        .address_mode_v(self.address)
-                        .address_mode_w(self.address)
-                        .border_color(vk::BorderColor::FLOAT_OPAQUE_WHITE);
-                    // SAFETY: one live device owns this sampler until
+                if self.trilinear == types::Sampler::null() {
+                    let info = types::SamplerCreateInfo {
+                        mag_filter: types::Filter::LINEAR,
+                        min_filter: types::Filter::LINEAR,
+                        mipmap_mode: types::SamplerMipmapMode::LINEAR,
+                        address_mode_u: self.address,
+                        address_mode_v: self.address,
+                        address_mode_w: self.address,
+                        border_color: types::BorderColor::FLOAT_OPAQUE_WHITE,
+                        ..Default::default()
+                    };
+                    // one live device owns this sampler until
                     // descriptor teardown (destroyed with the pool).
-                    self.trilinear = unsafe { ctx.device.create_sampler(&info, None) }
-                        .map_err(|e| RendererError::vk(e, "create texture sampler"))?;
+                    self.trilinear = ctx.ffi_device().create_sampler(&info).map_err(|e| {
+                        RendererError::vk(
+                            vk::Result::from_raw(e.as_raw()),
+                            "create texture sampler",
+                        )
+                    })?;
                     ctx.sampler_creations.set(ctx.sampler_creations.get() + 1);
                 }
                 Ok(self.trilinear)
             }
         }
     }
-    pub(crate) fn nearest(&self) -> vk::Sampler {
+    pub(crate) fn nearest(&self) -> types::Sampler {
         self.nearest
     }
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
-        // SAFETY: no descriptors are in flight, null is a valid no-op.
-        unsafe {
-            ctx.device
-                .destroy_sampler(std::mem::take(&mut self.nearest), None);
-            ctx.device
-                .destroy_sampler(std::mem::take(&mut self.trilinear), None);
-        };
+        // no descriptors are in flight, null is a valid no-op. (The
+        // wrapper carries the unsafe inside — the SAFETY contract text
+        // rides on as a comment.)
+        ctx.ffi_device()
+            .destroy_sampler(std::mem::take(&mut self.nearest));
+        ctx.ffi_device()
+            .destroy_sampler(std::mem::take(&mut self.trilinear));
     }
 }

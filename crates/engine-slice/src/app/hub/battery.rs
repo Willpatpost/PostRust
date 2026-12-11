@@ -3524,8 +3524,8 @@ pub(super) mod tests {
                 panic!("the commit left the project screen");
             };
             assert_eq!(
-                state.service.object().rotation,
-                [1.5, -0.0, 0.0],
+                state.service.object().rotation.map(f32::to_bits),
+                [1.5, -0.0, 0.0].map(f32::to_bits),
                 "the signed-zero rotation committed as its own bits"
             );
         }
@@ -3545,7 +3545,10 @@ pub(super) mod tests {
             let Screen::Project(state) = &relaunched.screen else {
                 panic!("the reopen left the project screen");
             };
-            assert_eq!(state.service.object().rotation, [1.5, -0.0, 0.0]);
+            assert_eq!(
+                state.service.object().rotation.map(f32::to_bits),
+                [1.5, -0.0, 0.0].map(f32::to_bits)
+            );
             assert_eq!(state.service.object().scale, [1.0, 2.0, 1.0]);
             assert!(
                 state.service.object().rotation[1].to_bits() == (-0.0f32).to_bits(),

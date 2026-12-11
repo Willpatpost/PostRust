@@ -8,7 +8,7 @@ const MARGIN: f32 = 20.0;
 const GAP: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Rect {
+pub(in crate::app::hub) struct Rect {
     pub(super) x: f32,
     pub(super) y: f32,
     pub(super) w: f32,
@@ -26,6 +26,11 @@ impl Rect {
 
     pub(super) fn bottom(self) -> f32 {
         self.y + self.h
+    }
+
+    #[cfg(test)]
+    pub(in crate::app::hub) fn center(self) -> [f32; 2] {
+        [self.x + self.w * 0.5, self.y + self.h * 0.5]
     }
 
     pub(super) fn contains(self, [x, y]: [f32; 2]) -> bool {
@@ -231,7 +236,7 @@ impl Layout {
         )
     }
 
-    pub(super) fn button_rect(self, screen: &Screen, action: Action) -> Rect {
+    pub(in crate::app::hub) fn button_rect(self, screen: &Screen, action: Action) -> Rect {
         let card = self.hub_card();
         let left = card.x + 16.0;
         let width = card.w - 32.0;

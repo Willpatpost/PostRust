@@ -2940,18 +2940,17 @@ jobs:
           # workflow's own awk); ignored 53 and result lines 61
           # unmoved; the heavy sum control moves 1201 -> 1212 in
           # step.
-          # The responsive editor adds 16 platform-independent library
-          # witnesses for layout, text, ordered input, and overlay reuse.
-          # Windows measured 862/53/61 on 663bbb6 with the command pair
-          # above (both exit 0). The same +16 composes onto Linux's measured
-          # baseline of 849. The heavy sum rises from 1212 to 1228.
-          expected=865
+          # The responsive UI and its review follow-up add 20
+          # unconditional library tests. On tree 4e912cc0 the Windows
+          # command pair above exited 0 with 866/53/61. The +20 also
+          # composes onto the measured Linux baseline of 849.
+          expected=869
           # (wave-1b, 2026-12-09) Windows runs 2 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=862 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=866 ;;
           esac
           expected_ignored=53
           expected_results=61
@@ -3129,9 +3128,13 @@ jobs:
   # completions review's F1 coverage gap — parser/completion drift
   # could land silently; the bash battery's invocation robustness is
   # the F3 fold that landed with #243). No Rust toolchain and no
-  # build cache: both batteries statically derive the expected
-  # surface from the engine-slice sources, so the job is a fast
-  # pure-script gate. pwsh is preinstalled on ubuntu-latest runners;
+  # build cache: the pwsh battery statically derives the expected
+  # surface from the engine-slice sources while the bash battery is
+  # table-driven (it sources the shared table and asserts hardcoded
+  # expects against it — postrust-completion.bash + the battery's
+  # own lines; only Test-PostRustCompletion.ps1 parses main.rs), so
+  # the job is a fast pure-script gate either way. pwsh is
+  # preinstalled on ubuntu-latest runners;
   # bash is the runner shell. NOTE for the owner: until this job is
   # added to the branch-protection required-checks list it reports
   # on every PR without gating merges — add it when convenient.
