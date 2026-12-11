@@ -3114,3 +3114,28 @@ jobs:
         shell: bash
         run: |
           cargo run --release -q -p engine-slice -- --benchmark-render
+
+  # (F1, the completions review's medium finding, closed 2026-12-11)
+  # The workbench completion batteries in CI. Both shells read the
+  # ONE shared CLI table (scripts/postrust-completion.txt) and these
+  # batteries are its parser-drift gates: a CLI surface change in
+  # crates/engine-slice/src/main.rs without a matching table update
+  # fails here. Before this job neither battery ran in CI (the
+  # completions review's F1 coverage gap — parser/completion drift
+  # could land silently; the bash battery's invocation robustness is
+  # the F3 fold that landed with #243). No Rust toolchain and no
+  # build cache: both batteries statically derive the expected
+  # surface from the engine-slice sources, so the job is a fast
+  # pure-script gate. pwsh is preinstalled on ubuntu-latest runners;
+  # bash is the runner shell. NOTE for the owner: until this job is
+  # added to the branch-protection required-checks list it reports
+  # on every PR without gating merges — add it when convenient.
+  completion-batteries:
+    name: completion-batteries (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Bash completion battery (parser-drift gate)
+        run: bash scripts/test-postrust-completion.bash
+      - name: PowerShell completion battery (parser-drift gate)
+        run: pwsh -NoProfile -File scripts/Test-PostRustCompletion.ps1
