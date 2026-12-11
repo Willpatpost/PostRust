@@ -2965,7 +2965,12 @@ fn record_command_buffer(
                     vk::PipelineBindPoint::GRAPHICS,
                     pipes.overlay_layout,
                     0,
-                    &[ctx.descriptors.set],
+                    // Named seam site (design §9): the foundation's set
+                    // face is migrated at L3j (the ffi currency); this
+                    // file's un-migrated ash bind takes the
+                    // value-identical raw handle. Collapses at frame.rs's
+                    // own migration.
+                    &[vk::DescriptorSet::from_raw(ctx.descriptors.set.as_raw())],
                     &[],
                 );
                 ctx.device.cmd_draw(command, outcome.overlay.drawn, 1, 0, 0);

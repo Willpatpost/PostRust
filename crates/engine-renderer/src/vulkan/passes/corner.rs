@@ -847,25 +847,43 @@ impl CornerResources {
         self.mapped = mapped;
         // CA-01 fault knob: the mapped uniform pair exists.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneUniforms)?;
-        let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
-        let dynamic = vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
-        let uniform = vk::DescriptorType::UNIFORM_BUFFER;
-        let frag = vk::ShaderStageFlags::FRAGMENT;
-        let binding = |index, ty, stages| {
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(index)
-                .descriptor_type(ty)
-                .descriptor_count(1)
-                .stage_flags(stages)
-        };
-        let samplers = [scene_sampler];
+        // The binding + pool-size construction feeds descriptors.rs —
+        // migrated at L3j: the faces are this module's ftypes currency
+        // (the interior seam of design §9 COLLAPSED here — the L3b
+        // truth-up law). scene_sampler's face is textures.rs's
+        // UN-MIGRATED sampler currency (SamplerPool::ensure_for): the
+        // value-identical raw round-trip sits named at this construction
+        // and collapses at textures.rs's landing.
+        let combined = ftypes::DescriptorType::COMBINED_IMAGE_SAMPLER;
+        let dynamic = ftypes::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
+        let uniform = ftypes::DescriptorType::UNIFORM_BUFFER;
+        let frag = ftypes::ShaderStageFlags::FRAGMENT;
+        let samplers = [ftypes::Sampler::from_raw(scene_sampler.as_raw())];
         let bindings = [
-            binding(0, combined, frag).immutable_samplers(&samplers),
-            binding(2, dynamic, frag | vk::ShaderStageFlags::VERTEX),
-            binding(3, uniform, frag),
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: 1,
+                stage_flags: frag,
+                p_immutable_samplers: samplers.as_ptr(),
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 2,
+                descriptor_type: dynamic,
+                descriptor_count: 1,
+                stage_flags: frag | ftypes::ShaderStageFlags::VERTEX,
+                ..Default::default()
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 3,
+                descriptor_type: uniform,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
         ];
         let count = materials.len() as u32;
-        let sizes = [combined, dynamic, uniform].map(|ty| vk::DescriptorPoolSize {
+        let sizes = [combined, dynamic, uniform].map(|ty| ftypes::DescriptorPoolSize {
             ty,
             descriptor_count: count,
         });
@@ -876,17 +894,12 @@ impl CornerResources {
         // release what `self` owns — the battery's validator
         // caught exactly this ordering (the set group leaked when
         // the knob sat between the creation and the assignment).
-        // Interior seam (design §9): create_sets_sized (descriptors.rs)
-        // is un-migrated — the ash-typed bindings/sizes construction
-        // above feeds its signature; the returned handles round-trip
-        // to ffi at the assignments (the sky_draw seam #3's form).
-        // Collapses at descriptors.rs's own landing.
-        self.pool = ftypes::DescriptorPool::from_raw(pool.as_raw());
-        self.layout = ftypes::DescriptorSetLayout::from_raw(layout.as_raw());
-        self.sets = sets
-            .iter()
-            .map(|set| ftypes::DescriptorSet::from_raw(set.as_raw()))
-            .collect();
+        // Interior seam (design §9): COLLAPSED at L3j — create_sets_sized
+        // (descriptors.rs) is migrated; the assignments are same-typed
+        // handoffs (the L3b truth-up law).
+        self.pool = pool;
+        self.layout = layout;
+        self.sets = sets;
         // CA-01 fault knob: the descriptor set group exists.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneDescriptors)?;
         for (i, mat) in materials.iter().enumerate() {
@@ -934,7 +947,7 @@ impl CornerResources {
                 &[
                     ftypes::WriteDescriptorSet {
                         dst_binding: 0,
-                        descriptor_type: ftypes::DescriptorType::from_raw(combined.as_raw()),
+                        descriptor_type: combined,
                         // The count/pointer-pair law: descriptor_count
                         // IS the same slice's len() its pointer rides.
                         descriptor_count: image.len() as u32,
@@ -943,14 +956,14 @@ impl CornerResources {
                     },
                     ftypes::WriteDescriptorSet {
                         dst_binding: 2,
-                        descriptor_type: ftypes::DescriptorType::from_raw(dynamic.as_raw()),
+                        descriptor_type: dynamic,
                         descriptor_count: frame.len() as u32,
                         p_buffer_info: frame.as_ptr(),
                         ..write
                     },
                     ftypes::WriteDescriptorSet {
                         dst_binding: 3,
-                        descriptor_type: ftypes::DescriptorType::from_raw(uniform.as_raw()),
+                        descriptor_type: uniform,
                         descriptor_count: material.len() as u32,
                         p_buffer_info: material.as_ptr(),
                         ..write
