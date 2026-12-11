@@ -272,7 +272,7 @@ impl<'a> FireRoster<'a> {
     }
 }
 
-#[cfg(all(test, feature = "presentation"))]
+#[cfg(all(test, feature = "presentation", feature = "sqlite"))]
 pub(crate) use self::tests::measure as measure_test_allocations;
 
 #[cfg(test)]
