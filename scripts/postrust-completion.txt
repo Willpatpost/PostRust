@@ -1,0 +1,70 @@
+# Default-feature engine-slice CLI checked against the parser by the completion tests.
+# mode <flag> [available flags]; arg <flag> <word|directory> [literal values].
+help --help -h
+mode --app
+mode --benchmark-behavior
+mode --benchmark-encounter
+mode --benchmark-entity-scale
+mode --benchmark-instrumentation
+mode --benchmark-locomotion
+mode --benchmark-perf-sweep
+mode --benchmark-persistence
+mode --benchmark-render
+mode --benchmark-ripple-visibility
+mode --benchmark-sustained-load
+mode --combat --fps --frames --no-overlay --present --validation
+mode --combat-failure-headless
+mode --combat-headless
+mode --corner --audio --behavior --capture-frames --day-night --fps --frames --free-look --night --populated --post --present --proxy-instanced --proxy-reference --ripple-decimation --shadows --sky --validation --weather --wet
+mode --demo-persist --fps --frames --no-overlay --present --validation --abort-after-tick --action-at --evidence-dir --headless --park-publication-at-tick --scenario --scenario-seed --soak-wall-seconds --stabilization-deadline-secs --ticks
+mode --encounter --fps --frames --no-overlay --present --validation --hud-scale
+mode --encounter-failure-headless
+mode --encounter-headless
+mode --encounter-wave-failure-headless
+mode --encounter-wave-headless
+mode --fingerprint-selftest
+mode --playable --fps --frames --no-overlay --present --validation
+mode --playable-headless
+mode --player --fps --frames --no-overlay --present --validation
+mode --player-headless --script --ticks
+mode --render --fps --frames --no-overlay --present --validation --regions --replace-pipelines --sim-budget --sim-near-reserve --simulate-resize
+mode --save-selftest
+mode --scene --frames --present --validation --wet
+mode --sim --budget --cadence --near-reserve --presence --rate --seed --ticks
+mode --soak --real
+mode --stdin
+mode --sustained-load-capacity-envelope
+mode --sustained-load-full-matrix
+mode --window --dummy --frames
+arg --abort-after-tick word
+arg --action-at word
+arg --app word new open move
+arg --benchmark-perf-sweep word
+arg --budget word
+arg --cadence word irregular
+arg --capture-frames word
+arg --day-night word
+arg --demo-persist directory
+arg --evidence-dir directory
+arg --fps word uncapped
+arg --frames word
+arg --hud-scale word
+arg --near-reserve word
+arg --park-publication-at-tick word
+arg --presence word stationary tour walk
+arg --present word auto fifo immediate mailbox
+arg --rate word
+arg --ripple-decimation word
+arg --scenario word stage6-v1 stage6-v1-short
+arg --scenario-seed word
+arg --scene word garage
+arg --script word jump settle tour walk
+arg --seed word
+arg --sim-budget word
+arg --sim-near-reserve word
+arg --soak word
+arg --soak-wall-seconds word
+arg --stabilization-deadline-secs word
+arg --ticks word
+arg --validation word auto off on
+arg --weather word rain

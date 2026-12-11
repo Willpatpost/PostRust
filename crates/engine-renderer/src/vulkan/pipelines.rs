@@ -1486,7 +1486,13 @@ impl PipelineState {
         // references the local range array, alive for the call.
         out.scene_layout = unsafe { ctx.device.create_pipeline_layout(&scene_layout_info, None) }
             .map_err(|error| RendererError::vk(error, "scene layout"))?;
-        let layouts = [ctx.descriptors.layout];
+        // Named seam site (design §9): the foundation's layout face is
+        // migrated at L3j (the ffi currency); this file's un-migrated
+        // ash pipeline-layout creation takes the value-identical raw
+        // handle. Collapses at pipelines.rs's own migration.
+        let layouts = [vk::DescriptorSetLayout::from_raw(
+            ctx.descriptors.layout.as_raw(),
+        )];
         let overlay_layout_info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts);
         // SAFETY: ash FFI — the set layout referenced is the
         // context's own live descriptor foundation (it outlives

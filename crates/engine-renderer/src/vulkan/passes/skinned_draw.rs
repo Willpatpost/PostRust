@@ -111,6 +111,35 @@ use ash::vk::Handle;
 /// table). One set per material here.
 const MATERIAL_COUNT: usize = crate::scene_description::PASS_FAMILY_MATERIAL_COUNT;
 
+/// Named seam (design §9 — the L3j consumer-edge class): this file is
+/// un-migrated, so the ash binding construction converts at each
+/// `create_sets` call edge to the migrated descriptors.rs face — a
+/// value-identical raw round-trip (the enums carry the registry's own
+/// bits; the `p_immutable_samplers` array rides pointer-identically:
+/// dispatchable handles are pointer-sized in both transcriptions, the
+/// L2a size/align battery pins the parity). Collapses at
+/// skinned_draw.rs's own migration (design §8's LAST band). Shared by
+/// the file's four `create_sets` sites.
+fn ffi_binding(b: vk::DescriptorSetLayoutBinding<'_>) -> ftypes::DescriptorSetLayoutBinding {
+    ftypes::DescriptorSetLayoutBinding {
+        binding: b.binding,
+        descriptor_type: ftypes::DescriptorType::from_raw(b.descriptor_type.as_raw()),
+        descriptor_count: b.descriptor_count,
+        stage_flags: ftypes::ShaderStageFlags::from_raw(b.stage_flags.as_raw()),
+        p_immutable_samplers: b.p_immutable_samplers.cast::<ftypes::Sampler>(),
+    }
+}
+
+/// Named seam (design §9) — the pool-size sibling of [`ffi_binding`]:
+/// the same value-identical raw round-trip at the `create_sets` call
+/// edges. Collapses at skinned_draw.rs's own migration.
+fn ffi_pool_size(s: vk::DescriptorPoolSize) -> ftypes::DescriptorPoolSize {
+    ftypes::DescriptorPoolSize {
+        ty: ftypes::DescriptorType::from_raw(s.ty.as_raw()),
+        descriptor_count: s.descriptor_count,
+    }
+}
+
 /// The proxy vertex form a pipeline reads. The two kinds' mesh
 /// bindings differ: the npc kind's 64-byte
 /// [`crate::animation::SkinnedVertex`] (locations 0-2 plus the
@@ -447,7 +476,16 @@ impl SkinnedRetained {
                 descriptor_count: MATERIAL_COUNT as u32,
             }
         });
-        let (pool, set_layout, sets) = create_sets(ctx, &bindings, &sizes, MATERIAL_COUNT as u32)?;
+        let ffi_bindings = bindings.map(ffi_binding);
+        let ffi_sizes = sizes.map(ffi_pool_size);
+        let (pool, set_layout, sets) =
+            create_sets(ctx, &ffi_bindings, &ffi_sizes, MATERIAL_COUNT as u32)?;
+        // L3j named seam (design §9): the returns carry the migrated
+        // face — the value-identical handoffs join this file's ash
+        // currency here; collapses at skinned_draw.rs's own migration.
+        let pool = vk::DescriptorPool::from_raw(pool.as_raw());
+        let set_layout = vk::DescriptorSetLayout::from_raw(set_layout.as_raw());
+        let sets = sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
 
         // The set writes: every binding points at the corner's OWN
         // resources (the texture views, the uniform buffer's
@@ -1213,8 +1251,16 @@ impl ShadowedProxyResources {
             ty,
             descriptor_count: 1,
         });
+        let ffi_depth_bindings = depth_bindings.map(ffi_binding);
+        let ffi_depth_sizes = depth_sizes.map(ffi_pool_size);
         let (pool, layout, [set]) =
-            super::descriptors::create_sets::<1>(ctx, &depth_bindings, &depth_sizes, 1)?;
+            super::descriptors::create_sets::<1>(ctx, &ffi_depth_bindings, &ffi_depth_sizes, 1)?;
+        // L3j named seam (design §9): the same value-identical handoffs
+        // as the skinned family's other sites; collapses at
+        // skinned_draw.rs's own migration.
+        let pool = vk::DescriptorPool::from_raw(pool.as_raw());
+        let layout = vk::DescriptorSetLayout::from_raw(layout.as_raw());
+        let set = vk::DescriptorSet::from_raw(set.as_raw());
         let light = [vk::DescriptorBufferInfo::default()
             .buffer(shadows.frame_buffer())
             .offset(u64::from(shadows.light_offset()))
@@ -1304,13 +1350,21 @@ impl ShadowedProxyResources {
                     descriptor_count: set_count,
                 }
             });
+        let ffi_skinned_bindings = skinned_bindings.map(ffi_binding);
+        let ffi_skinned_sizes = skinned_sizes.map(ffi_pool_size);
         let (skinned_pool, skinned_layout, skinned_sets) =
             super::descriptors::create_sets::<{ MATERIAL_COUNT * 2 }>(
                 ctx,
-                &skinned_bindings,
-                &skinned_sizes,
+                &ffi_skinned_bindings,
+                &ffi_skinned_sizes,
                 set_count,
             )?;
+        // L3j named seam (design §9): the same value-identical handoffs
+        // as this file's other create_sets sites; collapses at
+        // skinned_draw.rs's own migration.
+        let skinned_pool = vk::DescriptorPool::from_raw(skinned_pool.as_raw());
+        let skinned_layout = vk::DescriptorSetLayout::from_raw(skinned_layout.as_raw());
+        let skinned_sets = skinned_sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
         for material in 0..MATERIAL_COUNT {
             // L3c seam (design §9 — the caller's edge): the ffi view +
             // uniform handles round-trip to this file's ash currency at
@@ -1407,13 +1461,21 @@ impl ShadowedProxyResources {
                 ty,
                 descriptor_count: set_count,
             });
+        let ffi_plain_bindings = plain_bindings.map(ffi_binding);
+        let ffi_plain_sizes = plain_sizes.map(ffi_pool_size);
         let (plain_pool, plain_layout, plain_sets) =
             super::descriptors::create_sets::<{ MATERIAL_COUNT * 2 }>(
                 ctx,
-                &plain_bindings,
-                &plain_sizes,
+                &ffi_plain_bindings,
+                &ffi_plain_sizes,
                 set_count,
             )?;
+        // L3j named seam (design §9): the same value-identical handoffs
+        // as this file's other create_sets sites; collapses at
+        // skinned_draw.rs's own migration.
+        let plain_pool = vk::DescriptorPool::from_raw(plain_pool.as_raw());
+        let plain_layout = vk::DescriptorSetLayout::from_raw(plain_layout.as_raw());
+        let plain_sets = plain_sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
         for material in 0..MATERIAL_COUNT {
             // L3c seam (design §9 — the caller's edge): the same class
             // as the set-build sites above. Collapses at skinned_draw's
