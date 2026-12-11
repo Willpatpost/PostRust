@@ -52,6 +52,15 @@ pub(crate) struct SwapchainState {
     /// presented image; the swapchain itself owns their lifetime).
     pub images: Vec<ftypes::Image>,
     pub views: Vec<ftypes::ImageView>,
+    /// The ASH-currency mirror of `views` — the un-migrated post/
+    /// reflection targets' face (their ensure paths take
+    /// `&[vk::ImageView]`). CACHED, rebuilt ONLY at recreation (the
+    /// build below), so the per-frame conversion allocates NOTHING
+    /// (the L3l review's HIGH: even the post frame's ensure-key early
+    /// return must not pay a collection). A named seam (design §9)
+    /// collapsing at post_draw/reflection_draw's own migrations; the
+    /// values are the identical raw bits (the L2a parity battery).
+    pub(super) views_ash: Vec<vk::ImageView>,
     pub framebuffers: Vec<ftypes::Framebuffer>,
     /// One depth attachment per swapchain image (corrective finding A):
     /// two in-flight submissions render into different images, so they
@@ -132,6 +141,7 @@ impl SwapchainState {
             requested_size: window_size,
             images: Vec::new(),
             views: Vec::new(),
+            views_ash: Vec::new(),
             framebuffers: Vec::new(),
             depth_images: Vec::new(),
             depth_memories: Vec::new(),
@@ -361,6 +371,10 @@ impl SwapchainState {
                     RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_image_view")
                 })?;
             self.views.push(view);
+            // The ash mirror grows WITH the ffi views (the cached
+            // conversion — one allocation per RECREATION, never per
+            // frame; the review HIGH's fix).
+            self.views_ash.push(vk::ImageView::from_raw(view.as_raw()));
         }
 
         // One depth attachment per swapchain image (corrective finding
@@ -545,6 +559,9 @@ impl SwapchainState {
             ctx.ffi_device().destroy_image_view(*view);
         }
         self.views.clear();
+        // The ash mirror dies with the views it mirrors (the handles
+        // are the swapchain's own — the mirror holds copies only).
+        self.views_ash.clear();
         // The raw swapchain images are owned by the swapchain
         // itself (destroyed below) — only the handles are dropped.
         self.images.clear();

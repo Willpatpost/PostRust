@@ -42,14 +42,9 @@
 //! entry here (the same value the caller passed per call before the
 //! collapse — nothing runs between the call and the entry).
 
-use ash::vk;
-// The ash Handle trait — the L3f-1 consumer-edge conversions read the
-// ffi handles' `as_raw` through the transcriptions' own inherent form
-// and write the vk faces through this trait (the L3a pattern; the
-// post/reflection faces are vk-typed until their own migrations).
 use crate::vulkan::frame::{FramePolicy, InternalFrame};
 use crate::vulkan::frame_plan::FramePlan;
-use ash::vk::Handle;
+use ash::vk;
 
 /// Result of the preparation phase, indicating what action the frame
 /// coordinator should take next.
@@ -400,25 +395,19 @@ fn ensure_extent_targets(
     if plan.uses.post
         && let Some(post_state) = &mut pipes.post
     {
-        // The views convert INSIDE the ensure arm (the L3l CI fix —
-        // the allocation census caught the eager form): the collected
-        // Vec allocates once per call, and the steady-key no-op path
-        // (every ordinary frame) never reaches this conversion — only
-        // the recreation-gated rebuild does. The ash era passed
-        // &swapchain.views by reference (zero allocations on the
-        // steady frame); the migration must not regress it. The
-        // ZERO-ALLOCATION DISCIPLINE (AGENTS.md priority 6): no
-        // conversion on a hot path may allocate where the ash era
-        // did not.
-        let views: Vec<vk::ImageView> = swapchain
-            .views
-            .iter()
-            .map(|view| vk::ImageView::from_raw(view.as_raw()))
-            .collect();
+        // The views ride the SWAPCHAIN STATE'S cached ash mirror
+        // (the review HIGH's fix — the f70445e form still allocated
+        // on every POST frame before the ensure-key early return):
+        // the mirror is rebuilt ONLY at recreation (alongside the
+        // ffi views it mirrors), so NO frame path allocates — neither
+        // the steady ordinary frame NOR the post frame's warmed gate.
+        // The ash era passed &swapchain.views by reference (zero
+        // allocations); the ZERO-ALLOCATION DISCIPLINE (AGENTS.md
+        // priority 6) holds on every path.
         post_state.ensure_targets(
             ctx,
             extent,
-            &views,
+            &swapchain.views_ash,
             swapchain.generation,
             &mut pipes.shared_depth,
         )?;

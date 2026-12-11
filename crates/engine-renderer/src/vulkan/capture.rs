@@ -538,12 +538,16 @@ pub(crate) fn take_capture(
     // The fence is the recording slot's own (the take discipline's
     // wait, the same fence the next frame on that slot waits); the wait
     // is bounded by WAIT_TIMEOUT_NS and proves the recorded copy
-    // complete before the read below. Interior seam (design §9):
-    // frame.rs's `in_flight` is the ash face (frame.rs is the
-    // un-migrated mid-band neighbor), so the slot's fence rides its
-    // raw value into the ffi wrapper — same-typed handoff collapses at
-    // frame.rs's own migration.
-    let fences = [types::Fence::from_raw(frames.in_flight[slot].as_raw())];
+    // complete before the read below. COLLAPSED (the review's LOW —
+    // L3l flipped frame.rs's `in_flight` to the ffi currency, so the
+    // L3l-era raw round-trip here became a NO-OP same-typed
+    // conversion; this comment and the direct handoff are the truth):
+    // the slot's fence passes straight through. The fence-face census
+    // (the review's completion): the consumers of the slot-fence face
+    // are capture (here) + frame.rs's acquire/present edges + the
+    // swapchain.rs:767 GrowthWindow read (type-correct through the
+    // ffi currency — named, no conversion).
+    let fences = [frames.in_flight[slot]];
     ctx.ffi_device()
         .wait_for_fences(&fences, true, WAIT_TIMEOUT_NS)
         .map_err(|error| {
