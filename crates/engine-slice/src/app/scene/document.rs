@@ -117,7 +117,8 @@
 //! blocker-2 corpus's own witness at ~68.2 MB). The at-ceiling
 //! collections therefore compose within the 64 MiB budget only
 //! under bounded TOTAL references (e.g. one reference per
-//! definition, the ceiling witness's own shape ≈ 11 MiB); the
+//! definition, the ceiling witness's own shape ≈ 12.5 MiB — the
+//! step-2 transform triples' 112-byte object, re-measured); the
 //! distinct-union ceiling (2^20) is a separate law the totals can
 //! exceed many times over before the union itself refuses.
 //!
@@ -951,8 +952,8 @@ impl SceneDocument {
                 id: minted,
                 name,
                 translation,
-                rotation: [0.0; 3],
-                scale: [1.0, 1.0, 1.0],
+                rotation: super::DEFAULT_ROTATION,
+                scale: super::DEFAULT_SCALE,
                 assets: Vec::new(),
                 definition: None,
             },
@@ -4246,7 +4247,8 @@ mod tests {
         ));
         // The decode (the production reserve admits the at-ceilings
         // composition: the collections' charges plus one reference
-        // per definition ≈ 11.5 MiB).
+        // per definition ≈ 12.5 MiB — 2^16 × 112 + 2^16 × 56 + the
+        // dedup pass's 2^16 × 32, the step-2 object re-measured).
         let started = std::time::Instant::now();
         let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
             .expect("the production reserve admits the at-ceilings composition");
@@ -4464,7 +4466,11 @@ mod tests {
         );
         let decoded = SceneDocument::decode(&document_with_object(&signed_zero), &limits())
             .expect("a signed-zero rotation is a real value, never the default section's refusal");
-        assert_eq!(decoded.objects()[0].rotation, [-0.0, 0.0, 0.0]);
+        assert_eq!(
+            decoded.objects()[0].rotation.map(f32::to_bits),
+            [-0.0, 0.0, 0.0].map(f32::to_bits),
+            "the signed zero survives the decode as its own bits (the == form equates it)"
+        );
         assert_eq!(
             decoded.encode(),
             document_with_object(&signed_zero),

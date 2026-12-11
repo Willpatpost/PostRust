@@ -4058,13 +4058,18 @@ mod tests {
             saved.changed,
             "a signed-zero rotation flip is a real revision — the wire bits differ"
         );
-        assert_eq!(service.object_with(id).unwrap().rotation, [90.0, -0.0, 0.0]);
+        assert_eq!(
+            service.object_with(id).unwrap().rotation.map(f32::to_bits),
+            [90.0, -0.0, 0.0].map(f32::to_bits),
+            "the signed-zero flip is stored as its own bits (the == form equates it)"
+        );
         // Every real revision is durable — nothing was swallowed.
         service.close().unwrap();
         let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(
-            reopened.object_with(id).unwrap().rotation,
-            [90.0, -0.0, 0.0]
+            reopened.object_with(id).unwrap().rotation.map(f32::to_bits),
+            [90.0, -0.0, 0.0].map(f32::to_bits),
+            "the signed-zero flip reopened as its own bits (the == form equates it)"
         );
         assert_eq!(reopened.object_with(id).unwrap().scale, [2.0, 4.0, 1.0]);
         reopened.close().unwrap();
