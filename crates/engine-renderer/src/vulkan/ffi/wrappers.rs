@@ -43,6 +43,9 @@
 //!   `pose_binding_limits`, sky_draw's and corner.rs's identical queries —
 //!   the last band's identical queries ride their own landings),
 //!   `get_physical_device_queue_family_properties` (×2),
+//!   `get_physical_device_image_format_properties` (L3k — the texture
+//!   support probe: the last instance-table property field regrown;
+//!   the clause below states the L3h-era pending half it retired),
 //!   `enumerate_device_extension_properties`, `create_device`,
 //!   `destroy_instance` (the partial-init ladder rungs + the teardown
 //!   manifest).
@@ -60,13 +63,14 @@
 //!   flipped from the veneer onto the accessor (the identical trio the
 //!   L3g record flagged to collapse here, in one stroke; both table
 //!   fields' roundtrip batteries + signature probes pre-existed). The
-//!   one remaining instance-table property field WITHOUT a wrapper
-//!   method — `get_physical_device_image_format_properties` ×2
-//!   (textures.rs — until its landing) — rides the ash veneer; the table
-//!   field loads regardless. The ash `instance` veneer field itself
-//!   survives this landing (its remaining cross-file riders: textures.rs
-//!   ×2 + the last band's identical property queries — their own
-//!   landings).
+//!   one remaining instance-table property field without a wrapper
+//!   method — `get_physical_device_image_format_properties` — was
+//!   REGROWN at L3k (the textures migration consumed BOTH of its sites:
+//!   validate_extent + the mip chain's device-support check — the table
+//!   field loads regardless and its L2 roundtrip battery/probe
+//!   pre-existed). The ash `instance` veneer field's remaining riders:
+//!   the last band's identical property queries — their own landings
+//!   (L3a-1's collapse law).
 //! - [`Device`] — `handle`, `get_device_queue`, `create_pipeline_cache`,
 //!   `destroy_device` (the pipeline-cache ladder rung) + the L3a record
 //!   surface the scene_record migration grew (design §8's first consumer
@@ -172,6 +176,30 @@
 //!   material (the 99-command surface); the wrapper methods were the
 //!   only missing piece: `create_descriptor_set_layout`,
 //!   `create_descriptor_pool`, `allocate_descriptor_sets`.
+//! - Plus the L3k record surface the textures migration grew (design
+//!   §8's MID BAND — the RE-EXPORT module, lib.rs's re-export chain via
+//!   the vulkan tree): the module's measured set (receiver-typed,
+//!   multiline-aware): 18 device methods across 41 device call sites +
+//!   2 instance queries (4 sites) — FIFTEEN device methods already rode
+//!   L3b/L3e/L3f/L3g (`create_image`/`create_image_view`/
+//!   `get_image_memory_requirements`/`bind_image_memory`/`destroy_image`/
+//!   `destroy_image_view` — the L3f image set; the buffer ladder,
+//!   `map_memory`/`unmap_memory`/`destroy_buffer`/`free_memory` —
+//!   L3b/L3g; `cmd_pipeline_barrier`/`cmd_copy_buffer_to_image` — L3i);
+//!   the THREE device methods grown here take the pool's sampler pair +
+//!   the retained paths' unmappable-VRAM fallback: `create_sampler`,
+//!   `destroy_sampler` (the pool's ONE destruction owner),
+//!   `cmd_update_buffer` (the data slice IS its count/pointer pair's
+//!   source — the L2b law; ash's own `&[u8]` helper form matched); plus
+//!   the Instance twin above (`get_physical_device_image_format_
+//!   properties` — the two format-probe sites). Every table field +
+//!   signature probe + roundtrip witness pre-existed as L2 material —
+//!   the 99-command surface; the wrapper methods were the only missing
+//!   piece. The module's ONE held device face: the
+//!   `VulkanContext::allocate_memory` vk-info seam — the three texture
+//!   allocation sites keep riding it (the L3g-6/L3h-7 records' clause:
+//!   swapchain.rs's own edge still constrains the signature; the
+//!   DeviceTable.allocate_memory field stays masked with it).
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -650,6 +678,51 @@ impl Instance {
             (self.table.get_physical_device_memory_properties)(physical_device, &mut properties)
         };
         properties
+    }
+
+    /// `vkGetPhysicalDeviceImageFormatProperties` — the texture-format
+    /// support probe (L3k — the textures migration: the one remaining
+    /// instance-table property field without a wrapper method, retired
+    /// here; BOTH call sites are textures.rs's own — validate_extent's
+    /// query and the mip chain's device-support check, the identical
+    /// five-argument probe). The result rides UNMAPPED (the caller's
+    /// choke point keeps the device-loss typing — the same posture as
+    /// every create/query method above); the plain copy the registry
+    /// writes feeds the module's extent-ceiling check. Vulkan contract
+    /// (the caller's documented safety): `physical_device` is this
+    /// instance's enumerated device; the arguments are registry values
+    /// the caller states; the call writes the caller's plain copy only
+    /// on success.
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_physical_device_image_format_properties(
+        &self,
+        physical_device: types::PhysicalDevice,
+        format: types::Format,
+        image_type: types::ImageType,
+        tiling: types::ImageTiling,
+        usage: types::ImageUsageFlags,
+        flags: types::ImageCreateFlags,
+    ) -> Result<types::ImageFormatProperties, types::Result> {
+        let mut properties = types::ImageFormatProperties::default();
+        // SAFETY: the live instance's table command; `physical_device` is
+        // this instance's enumerated device; the remaining arguments are
+        // registry values the caller states; the call writes the
+        // caller's plain copy only on success.
+        let result = unsafe {
+            (self.table.get_physical_device_image_format_properties)(
+                physical_device,
+                format,
+                image_type,
+                tiling,
+                usage,
+                flags,
+                &mut properties,
+            )
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(properties)
     }
 
     /// `vkEnumerateDeviceExtensionProperties` — the candidate device's
@@ -1386,6 +1459,51 @@ impl Device {
         unsafe { (self.table.free_memory)(self.handle, memory, null()) };
     }
 
+    /// `vkCreateSampler` — creates the sampler (L3k — the textures
+    /// migration's sampler-pool surface: the pool's NEAREST sampler at
+    /// creation + the TRILINEAR sampler at its lazy first request). The
+    /// result rides UNMAPPED (the caller's choke point keeps the
+    /// device-loss typing — no drift; the `create_image` shape). Vulkan
+    /// contract (the caller's documented safety): `create_info`
+    /// references caller-owned locals alive across the call; allocation
+    /// callbacks null (the renderer's standing choice); the sampler is
+    /// owned by the caller from creation and destroyed exactly once by
+    /// its one owner (the pool's destroy).
+    pub fn create_sampler(
+        &self,
+        create_info: &types::SamplerCreateInfo,
+    ) -> Result<types::Sampler, types::Result> {
+        let mut sampler = types::Sampler::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references caller-owned locals
+        // alive across the call; allocation callbacks null; the sampler
+        // is the caller's own from creation (the pool's destroy owns the
+        // exactly-once release).
+        let result =
+            unsafe { (self.table.create_sampler)(self.handle, create_info, null(), &mut sampler) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(sampler)
+    }
+
+    /// `vkDestroySampler` — the sampler's ONE destruction owner (L3k —
+    /// the textures migration's pool surface: `SamplerPool::destroy`
+    /// mem::take's both slots and calls this exactly once per slot —
+    /// null handles from partial/repeated teardown are valid (the L3b
+    /// destroy sibling's exact posture)). The registry command is
+    /// void-result (`signatures.rs`'s probe pins the shape). Vulkan
+    /// contract (the caller's documented safety): `sampler` was created
+    /// from this device and is the caller's to release exactly once;
+    /// allocator null (the renderer's standing choice).
+    pub fn destroy_sampler(&self, sampler: types::Sampler) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `sampler` is this device's and the caller's
+        // to release exactly once (the pool's destroy owns the
+        // ordering); allocator null.
+        unsafe { (self.table.destroy_sampler)(self.handle, sampler, null()) };
+    }
+
     /// `vkGetFenceStatus` — polls a fence's signal state WITHOUT
     /// blocking (L3i — the staging migration's readiness-tracking
     /// poll: the retire sweep's classified prefix, the drain's and the
@@ -2062,6 +2180,43 @@ impl Device {
                 dst_buffer,
                 regions.len() as u32,
                 regions.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkCmdUpdateBuffer` — stages host bytes into a buffer (L3k —
+    /// the textures migration's retained-path fallback: the
+    /// unmappable-VRAM arm copies the texels through this command
+    /// instead of a mapped write — the single-level path's whole-buffer
+    /// form and the mip chain's per-level form both ride it). The data
+    /// slice IS the count/pointer pair's source (the L2b standing law:
+    /// `dataSize` is the same slice's `len()` its pointer rides — the
+    /// registry takes the byte count + a const pointer; ash's own
+    /// `&[u8]` helper form matched). Vulkan contract (the caller's
+    /// documented safety): the command buffer is recording;
+    /// `dst_buffer` is live and the stated `[dst_offset, dst_offset +
+    /// dataSize)` range stays inside it; the data slice is
+    /// caller-owned and outlives the call.
+    pub fn cmd_update_buffer(
+        &self,
+        command_buffer: types::CommandBuffer,
+        dst_buffer: types::Buffer,
+        dst_offset: types::DeviceSize,
+        data: &[u8],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording (the caller's
+        // documented contract); the bytes lie inside the buffer's stated
+        // range (the caller's documented contract); `data` is a
+        // caller-owned slice alive across the call — its length is the
+        // `dataSize` its pointer rides (the count/pointer-pair law).
+        unsafe {
+            (self.table.cmd_update_buffer)(
+                command_buffer,
+                dst_buffer,
+                dst_offset,
+                data.len() as u64,
+                data.as_ptr().cast(),
             )
         };
     }

@@ -75,7 +75,9 @@
 //! and the pub faces flipped to the ffi transcriptions — every
 //! consumer edge named (corner.rs's + resources.rs's seams COLLAPSED
 //! here — they are this module's same currency now; textures.rs's
-//! stays a named seam until ITS landing). The behavior-pinned
+//! seam COLLAPSED at ITS landing — L3k: the Texture/MipLevel faces
+//! flipped with the producer, so this module's record edges are
+//! same-typed handoffs now). The behavior-pinned
 //! machinery is byte-identical: the arena/carve + bump discipline,
 //! the 16 MiB chunk budget, the stuck-fence protocol (the classified
 //! polls + the timeout arms), the availability typing, and the
@@ -2291,18 +2293,18 @@ mod mip_chain_pool_oracle {
     // The staging faces' own currency (the L3i flip): the planner's
     // base + the replay log's literal handles/offsets.
     use crate::vulkan::ffi::types;
-    // The remaining `vk::` reads are `generate_mip_chain`'s OWN face —
-    // textures.rs keeps its ash currency until ITS landing (the named
-    // interior-seam class; this module's tests ride the producer's
-    // currency exactly as it stands).
-    use ash::vk;
+    // textures.rs's faces are the ffi transcription now (L3k) — the
+    // generator's extent face flipped with the producer (the named
+    // interior seam COLLAPSED here — same-typed literals; the earlier
+    // `use ash::vk` is DELETED, not accumulated — the L3b truth-up
+    // law).
 
     /// The generator's REAL 256² procedural chain (the realistic
     /// world-material shape) plus the rectangular 300×256 hand-table.
     fn procedural_chain() -> Vec<MipLevel> {
         generate_mip_chain(
             ColorSemantics::LinearData,
-            vk::Extent2D {
+            types::Extent2D {
                 width: 256,
                 height: 256,
             },
@@ -2366,7 +2368,7 @@ mod mip_chain_pool_oracle {
         let base = vec![77u8; 300 * 256 * 4];
         let chain = generate_mip_chain(
             ColorSemantics::LinearData,
-            vk::Extent2D {
+            types::Extent2D {
                 width: 300,
                 height: 256,
             },

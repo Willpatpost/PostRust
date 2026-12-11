@@ -35,8 +35,16 @@
 //!   and the overlay blend reference) — green here, pinning the
 //!   reference calculations the audit asks to be recorded.
 
+// L3k's disclosure flip: the contract's vk-typed literals arrive as the
+// ffi transcription's own names through textures' re-export (the module
+// is on the ffi chain now — the names below are the SAME registry bits
+// the vk:: spellings named; every comparison moved to the same-bit
+// as_raw form the transcription's missing Debug requires — the
+// established ffi-type pattern, itemized line-by-line in the landing's
+// disclosure proof).
 use engine_renderer::textures::{
-    AssetSamplerPolicy, ColorSemantics, DisplayTransfer, MipLevel, TextureRole, vk,
+    AssetSamplerPolicy, ColorSemantics, ColorSpaceKHR, DisplayTransfer, Extent2D, Format, MipLevel,
+    TextureRole,
 };
 
 fn source(relative: &str) -> String {
@@ -116,8 +124,12 @@ fn texture_uploads_admit_planned_mip_chains() {
         textures.contains("fn upload_mip_chain"),
         "the upload surface admits a full offline mip chain"
     );
+    // L3k's mechanism truth-up: the ash-era `.mip_level(` builder call
+    // is gone — the chain's per-level copies now state their level as
+    // the ImageSubresourceLayers FIELD's value (same invariant, the
+    // transcription's own currency).
     assert!(
-        textures.contains(".mip_level("),
+        textures.contains("mip_level: level as u32"),
         "the chain's copies address each level"
     );
 }
@@ -150,14 +162,16 @@ fn the_sampler_pool_serves_the_asset_policy() {
 /// contract is applied.
 #[test]
 fn srgb_color_assets_upload_in_the_srgb_view_format() {
+    // L3k: same-bit comparison via as_raw (the transcription carries no
+    // Debug — the established ffi-type pattern).
     assert_eq!(
-        ColorSemantics::Srgb.vulkan_format(),
-        vk::Format::R8G8B8A8_SRGB,
+        ColorSemantics::Srgb.vulkan_format().as_raw(),
+        Format::R8G8B8A8_SRGB.as_raw(),
         "authored sRGB color decodes through the view format"
     );
     assert_eq!(
-        ColorSemantics::LinearData.vulkan_format(),
-        vk::Format::R8G8B8A8_UNORM,
+        ColorSemantics::LinearData.vulkan_format().as_raw(),
+        Format::R8G8B8A8_UNORM.as_raw(),
         "linear data passes through unchanged"
     );
 }
@@ -210,36 +224,40 @@ fn the_srgb_transfer_reference_matches_the_khronos_piecewise() {
 #[test]
 fn display_transfer_accounting_covers_both_presentation_paths() {
     use engine_renderer::textures::display_transfer_for;
-    let srgb = vk::ColorSpaceKHR::SRGB_NONLINEAR;
+    let srgb = ColorSpaceKHR::SRGB_NONLINEAR;
     assert_eq!(
-        display_transfer_for(vk::Format::B8G8R8A8_UNORM, srgb),
+        display_transfer_for(Format::B8G8R8A8_UNORM, srgb),
         Some(DisplayTransfer::ShaderSrgbEncode),
         "the preferred pair: the post shader encodes"
     );
     assert_eq!(
-        display_transfer_for(vk::Format::R8G8B8A8_UNORM, srgb),
+        display_transfer_for(Format::R8G8B8A8_UNORM, srgb),
         Some(DisplayTransfer::ShaderSrgbEncode)
     );
     assert_eq!(
-        display_transfer_for(vk::Format::B8G8R8A8_SRGB, srgb),
+        display_transfer_for(Format::B8G8R8A8_SRGB, srgb),
         Some(DisplayTransfer::HardwareSrgbWrite),
         "an _SRGB attachment: the hardware encodes on write"
     );
     assert_eq!(
-        display_transfer_for(vk::Format::R8G8B8A8_SRGB, srgb),
+        display_transfer_for(Format::R8G8B8A8_SRGB, srgb),
         Some(DisplayTransfer::HardwareSrgbWrite)
     );
     // Unsupported pairs are refused, never guessed.
     assert_eq!(
         display_transfer_for(
-            vk::Format::B8G8R8A8_UNORM,
-            vk::ColorSpaceKHR::PASS_THROUGH_EXT
+            Format::B8G8R8A8_UNORM,
+            // VK_COLOR_SPACE_PASS_THROUGH_EXT — the registry's own
+            // code (v1.3.281): the transcription's named-constants set
+            // carries only the variants the measured surface reads; the
+            // newtype keeps the value honest.
+            ColorSpaceKHR::from_raw(2),
         ),
         None,
         "non-sRGB-nonlinear color spaces need their own transfer definitions"
     );
     assert_eq!(
-        display_transfer_for(vk::Format::R5G6B5_UNORM_PACK16, srgb),
+        display_transfer_for(Format::R5G6B5_UNORM_PACK16, srgb),
         None,
         "formats outside the presentation contract are refused"
     );
@@ -300,43 +318,57 @@ fn known_swatches_present_identically_on_both_presentation_paths() {
 #[test]
 fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs() {
     use engine_renderer::textures::surface_format_decision;
-    let srgb = vk::ColorSpaceKHR::SRGB_NONLINEAR;
-    let pass_through = vk::ColorSpaceKHR::PASS_THROUGH_EXT;
+    let srgb = ColorSpaceKHR::SRGB_NONLINEAR;
+    let pass_through = ColorSpaceKHR::from_raw(2); // VK_COLOR_SPACE_PASS_THROUGH_EXT (registry v1.3.281)
     // The classic pair wins wherever it sits in the list.
     let offered = [
-        (vk::Format::B8G8R8A8_SRGB, srgb),
-        (vk::Format::B8G8R8A8_UNORM, srgb),
+        (Format::B8G8R8A8_SRGB, srgb),
+        (Format::B8G8R8A8_UNORM, srgb),
     ];
     let (format, space, transfer) =
         surface_format_decision(&offered).expect("the supported pair is present");
-    assert_eq!((format, space), (vk::Format::B8G8R8A8_UNORM, srgb));
+    // L3k: same-bit comparisons via as_raw (the transcription carries
+    // no Debug — the established ffi-type pattern).
+    assert_eq!(
+        (format.as_raw(), space.as_raw()),
+        (Format::B8G8R8A8_UNORM.as_raw(), srgb.as_raw())
+    );
     assert_eq!(transfer, DisplayTransfer::ShaderSrgbEncode);
     // The ladder's order beats the list's order.
     let offered = [
-        (vk::Format::A8B8G8R8_UNORM_PACK32, srgb),
-        (vk::Format::R8G8B8A8_UNORM, srgb),
+        (Format::A8B8G8R8_UNORM_PACK32, srgb),
+        (Format::R8G8B8A8_UNORM, srgb),
     ];
     let (format, _, _) = surface_format_decision(&offered).expect("two supported pairs");
-    assert_eq!(format, vk::Format::R8G8B8A8_UNORM, "the ladder's order");
+    assert_eq!(
+        format.as_raw(),
+        Format::R8G8B8A8_UNORM.as_raw(),
+        "the ladder's order"
+    );
     // The third supported pair stands alone.
-    let offered = [(vk::Format::A8B8G8R8_UNORM_PACK32, srgb)];
+    let offered = [(Format::A8B8G8R8_UNORM_PACK32, srgb)];
     let (format, _, _) = surface_format_decision(&offered).expect("the third supported pair");
-    assert_eq!(format, vk::Format::A8B8G8R8_UNORM_PACK32);
+    assert_eq!(format.as_raw(), Format::A8B8G8R8_UNORM_PACK32.as_raw());
     // §3.3: an sRGB-attachment-only surface COMPOSES through the
     // ladder's second tier (the hardware-write transfer, the
     // no-encode post generation serving it) — the narrowed refusal.
-    let offered = [(vk::Format::B8G8R8A8_SRGB, srgb)];
+    let offered = [(Format::B8G8R8A8_SRGB, srgb)];
     let (format, _, transfer) = surface_format_decision(&offered).expect("the sRGB tier");
-    assert_eq!(format, vk::Format::B8G8R8A8_SRGB);
+    assert_eq!(format.as_raw(), Format::B8G8R8A8_SRGB.as_raw());
     assert_eq!(transfer, DisplayTransfer::HardwareSrgbWrite);
     // An exotic color space is refused the same way.
-    let offered = [(vk::Format::B8G8R8A8_UNORM, pass_through)];
+    let offered = [(Format::B8G8R8A8_UNORM, pass_through)];
     assert!(surface_format_decision(&offered).is_err());
     // A format outside BOTH tiers is refused (never guessed).
-    let offered = [(vk::Format::R5G6B5_UNORM_PACK16, srgb)];
+    let offered = [(Format::R5G6B5_UNORM_PACK16, srgb)];
     assert!(surface_format_decision(&offered).is_err());
-    // Empty is the existing refusal shape.
-    let error = surface_format_decision(&[]).expect_err("empty refuses");
+    // Empty is the existing refusal shape. (L3k's rewire: the Ok type
+    // no longer carries Debug — the match form is expect_err's exact
+    // semantics, its message included.)
+    let error = match surface_format_decision(&[]) {
+        Ok(_) => panic!("empty refuses"),
+        Err(error) => error,
+    };
     let text = format!("{error:?}");
     assert!(text.contains("surface has no formats"), "{text}");
 }
@@ -353,18 +385,23 @@ fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs()
 #[test]
 fn an_srgb_attachment_only_surface_composes_through_the_ladder() {
     use engine_renderer::textures::surface_format_decision;
-    let srgb = vk::ColorSpaceKHR::SRGB_NONLINEAR;
+    let srgb = ColorSpaceKHR::SRGB_NONLINEAR;
     // Each sRGB-attachment format stands alone — the hardware-write
     // transfer arm (the no-encode post generation serves it).
     for format in [
-        vk::Format::B8G8R8A8_SRGB,
-        vk::Format::R8G8B8A8_SRGB,
-        vk::Format::A8B8G8R8_SRGB_PACK32,
+        Format::B8G8R8A8_SRGB,
+        Format::R8G8B8A8_SRGB,
+        Format::A8B8G8R8_SRGB_PACK32,
     ] {
         let offered = [(format, srgb)];
         let (picked, space, transfer) =
             surface_format_decision(&offered).expect("the sRGB-attachment pair composes");
-        assert_eq!((picked, space), (format, srgb));
+        // L3k: same-bit comparison via as_raw (the transcription carries
+        // no Debug — the established ffi-type pattern).
+        assert_eq!(
+            (picked.as_raw(), space.as_raw()),
+            (format.as_raw(), srgb.as_raw())
+        );
         assert_eq!(
             transfer,
             DisplayTransfer::HardwareSrgbWrite,
@@ -374,11 +411,17 @@ fn an_srgb_attachment_only_surface_composes_through_the_ladder() {
     // The sRGB tier mirrors the UNORM ladder's preference ORDER (the
     // offering's list order never overrides it).
     let offered = [
-        (vk::Format::A8B8G8R8_SRGB_PACK32, srgb),
-        (vk::Format::R8G8B8A8_SRGB, srgb),
+        (Format::A8B8G8R8_SRGB_PACK32, srgb),
+        (Format::R8G8B8A8_SRGB, srgb),
     ];
     let (picked, _, _) = surface_format_decision(&offered).expect("two sRGB pairs offered");
-    assert_eq!(picked, vk::Format::R8G8B8A8_SRGB, "the sRGB tier's order");
+    // L3k: same-bit comparison via as_raw (the transcription carries no
+    // Debug — the established ffi-type pattern).
+    assert_eq!(
+        picked.as_raw(),
+        Format::R8G8B8A8_SRGB.as_raw(),
+        "the sRGB tier's order"
+    );
 }
 
 /// WITNESS (§3.3, the no-encode generation): the SECOND post
@@ -472,9 +515,11 @@ fn world_materials_plan_trilinear_offline_mip_chains() {
         procedural.mip_levels, 1,
         "D-G5-1: the grandfathered single level"
     );
+    // L3k: same-bit comparison via as_raw (the transcription carries no
+    // Debug — the established ffi-type pattern).
     assert_eq!(
-        procedural.format,
-        vk::Format::R8G8B8A8_UNORM,
+        procedural.format.as_raw(),
+        Format::R8G8B8A8_UNORM.as_raw(),
         "D-G5-1: exactly today's upload format"
     );
 }
@@ -490,7 +535,7 @@ fn srgb_checkers_downsample_in_linear_light() {
     let texel = |shade: u8| [shade, shade, shade, 255u8];
     // A 2×2 checker: two white texels, two black.
     let base: Vec<u8> = [texel(255), texel(0), texel(255), texel(0)].concat();
-    let extent = vk::Extent2D {
+    let extent = Extent2D {
         width: 2,
         height: 2,
     };
@@ -522,7 +567,7 @@ fn srgb_checkers_downsample_in_linear_light() {
     let procedural = engine_renderer::proc_texture::procedural_texture(0);
     let chain = generate_mip_chain(
         ColorSemantics::LinearData,
-        vk::Extent2D {
+        Extent2D {
             width: 256,
             height: 256,
         },
@@ -549,7 +594,7 @@ fn mip_chains_cost_the_documented_third_of_base_storage() {
     let base = vec![96u8; 256 * 256 * 4];
     let chain = generate_mip_chain(
         ColorSemantics::LinearData,
-        vk::Extent2D {
+        Extent2D {
             width: 256,
             height: 256,
         },
@@ -598,7 +643,7 @@ fn mip_chains_cost_the_documented_third_of_base_storage() {
 fn a_malformed_base_refuses_typed_rather_than_panicking() {
     use engine_renderer::textures::generate_mip_chain;
     let base = vec![7_u8; 128 * 128 * 2];
-    let extent = vk::Extent2D {
+    let extent = Extent2D {
         width: 128,
         height: 128,
     };
@@ -608,7 +653,17 @@ fn a_malformed_base_refuses_typed_rather_than_panicking() {
         "the malformed base must refuse typed, not panic — no \
          assert-panic on a public path (RENDER-02)",
     );
-    let error = refusal.expect_err("the 2-B/texel base refuses typed");
+    // L3k's rewire: the Ok type no longer carries Debug — the match
+    // form is expect_err's exact semantics, its message included (the
+    // chain's level count stands in for the unformattable value).
+    let error = match refusal {
+        Ok(chain) => panic!(
+            "the 2-B/texel base refuses typed: got {} levels — no \
+             assert-panic on a public path (RENDER-02)",
+            chain.len()
+        ),
+        Err(error) => error,
+    };
     let engine_renderer::RendererError::Vulkan(text) = &error else {
         panic!("the refusal is a Vulkan error: {error:?}");
     };

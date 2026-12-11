@@ -3624,14 +3624,23 @@ mod tests {
         let plans = admitted.texture_upload_plans();
         assert_eq!(plans.len(), 5);
         let grandfather = plans[0];
-        assert_eq!(grandfather.format, ash::vk::Format::R8G8B8A8_UNORM);
+        // L3k: plan.format's face is the ffi transcription now — the
+        // same-bit comparison rides as_raw (the established ffi-type
+        // pattern; the transcription carries no Debug).
+        assert_eq!(
+            grandfather.format.as_raw(),
+            crate::vulkan::textures::Format::R8G8B8A8_UNORM.as_raw()
+        );
         assert_eq!(grandfather.mip_levels, 1);
         assert_eq!(
             grandfather.filtering,
             crate::vulkan::textures::AssetSamplerPolicy::Nearest
         );
         let authored = plans[3];
-        assert_eq!(authored.format, ash::vk::Format::R8G8B8A8_SRGB);
+        assert_eq!(
+            authored.format.as_raw(),
+            crate::vulkan::textures::Format::R8G8B8A8_SRGB.as_raw()
+        );
         // 128×64: the chain's depth is ilog2(max(128, 64)) + 1 = 8.
         assert_eq!(authored.mip_levels, 8);
         assert_eq!(
@@ -3845,7 +3854,12 @@ mod tests {
         // plan_texture_upload serves the attach path for the
         // procedural set.
         for plan in admitted.texture_upload_plans() {
-            assert_eq!(plan.format, ash::vk::Format::R8G8B8A8_UNORM);
+            // L3k: same-bit comparison via as_raw (the transcription
+            // carries no Debug — the established ffi-type pattern).
+            assert_eq!(
+                plan.format.as_raw(),
+                crate::vulkan::textures::Format::R8G8B8A8_UNORM.as_raw()
+            );
             assert_eq!(plan.mip_levels, 1);
         }
         let ground = admitted.ground.as_ref().expect("the legacy scene is wet");
@@ -3885,7 +3899,11 @@ mod tests {
             let base = vec![7_u8; extent.byte_len() as usize];
             let chain = crate::vulkan::textures::generate_mip_chain(
                 crate::vulkan::textures::ColorSemantics::Srgb,
-                ash::vk::Extent2D { width, height },
+                // L3k: the generator's extent face is the ffi
+                // transcription now (textures.rs's landing — the
+                // re-exported type is this file's only route; the
+                // literal's fields are identical u32s).
+                crate::vulkan::textures::Extent2D { width, height },
                 &base,
             )
             .expect("the exact-estimate fixture's base is tightly packed RGBA8");

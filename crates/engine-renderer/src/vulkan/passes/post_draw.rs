@@ -926,8 +926,8 @@ impl PostResources {
         // here (the belt behind the surface ladder's own refusal —
         // never a silent double-encode).
         let transfer = crate::textures::display_transfer_for(
-            swapchain_format,
-            vk::ColorSpaceKHR::SRGB_NONLINEAR,
+            ftypes::Format::from_raw(swapchain_format.as_raw()),
+            ftypes::ColorSpaceKHR::SRGB_NONLINEAR,
         )
         .ok_or_else(|| {
             RendererError::Vulkan(format!(
