@@ -21,6 +21,8 @@ If `engine-slice` or `engine-slice.exe` is on your PATH, you can use its name di
 
 The script registers against the executable at the PowerShell prompt. Invoke that executable directly when you want these completions. The commands inside the separate `--stdin` workbench prompt use its own input reader.
 
+The script reads `scripts/postrust-completion.txt` from beside it. Bash uses the same table. [Bash setup](WORKBENCH-BASH.md)
+
 The candidates describe a default-feature build. `--app new`, `open`, and `move` require SQLite. The project hub needs SQLite and presentation. Presentation also enables `--window`, `--soak`, `--render`, `--corner`, `--scene`, `--player`, `--playable`, `--encounter`, `--combat`, `--benchmark-render`, `--benchmark-encounter`, `--benchmark-ripple-visibility`, and graphical `--demo-persist` runs. The executable checks features and combinations of flags when you run the command. Enter numeric values and performance sweep cell names directly. PowerShell can fall back to its usual filename suggestions where the completer has no candidates.
 
 ## Verification

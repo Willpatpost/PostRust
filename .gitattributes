@@ -1,2 +1,4 @@
 * text=auto
+scripts/*postrust-completion.bash text eol=lf
+scripts/postrust-completion.txt text eol=lf
 
