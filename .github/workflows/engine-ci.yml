@@ -3111,9 +3111,13 @@ jobs:
   # completions review's F1 coverage gap — parser/completion drift
   # could land silently; the bash battery's invocation robustness is
   # the F3 fold that landed with #243). No Rust toolchain and no
-  # build cache: both batteries statically derive the expected
-  # surface from the engine-slice sources, so the job is a fast
-  # pure-script gate. pwsh is preinstalled on ubuntu-latest runners;
+  # build cache: the pwsh battery statically derives the expected
+  # surface from the engine-slice sources while the bash battery is
+  # table-driven (it sources the shared table and asserts hardcoded
+  # expects against it — postrust-completion.bash + the battery's
+  # own lines; only Test-PostRustCompletion.ps1 parses main.rs), so
+  # the job is a fast pure-script gate either way. pwsh is
+  # preinstalled on ubuntu-latest runners;
   # bash is the runner shell. NOTE for the owner: until this job is
   # added to the branch-protection required-checks list it reports
   # on every PR without gating merges — add it when convenient.
