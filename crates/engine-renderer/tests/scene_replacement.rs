@@ -36,7 +36,12 @@ use std::ops::Range;
 use engine_renderer::lit_mesh::mesh_from_boxes;
 use engine_renderer::lit_scene::materials;
 use engine_renderer::proc_texture::{ProcTextureSet, TEXTURE_COUNT, procedural_texture};
-use engine_renderer::textures::{AssetSamplerPolicy, ColorSemantics, TextureRole, vk};
+// L3k's disclosure flip: the plan's format face is the ffi
+// transcription now (through textures' re-export) — the same-bit
+// comparison rides as_raw (the established ffi-type pattern; the
+// transcription carries no Debug). Every assertion's VALUE is the
+// registry bit the vk:: spelling named.
+use engine_renderer::textures::{AssetSamplerPolicy, ColorSemantics, Format, TextureRole};
 use engine_renderer::{
     GroundRoles, PASS_FAMILY_MATERIAL_COUNT, SceneBounds, SceneDescription, SceneMesh,
 };
@@ -319,7 +324,9 @@ fn the_procedural_grandfather_plan_is_what_the_attach_path_consumes() {
         (256, 256),
     );
     assert_eq!(plan.semantics, ColorSemantics::LinearData);
-    assert_eq!(plan.format, vk::Format::R8G8B8A8_UNORM);
+    // L3k: same-bit comparison via as_raw (the established ffi-type
+    // pattern).
+    assert_eq!(plan.format.as_raw(), Format::R8G8B8A8_UNORM.as_raw());
     assert_eq!(plan.mip_levels, 1);
     assert_eq!(plan.filtering, AssetSamplerPolicy::Nearest);
     // The authored-material role beside it (the WorldMaterial half
@@ -328,7 +335,7 @@ fn the_procedural_grandfather_plan_is_what_the_attach_path_consumes() {
     let authored =
         engine_renderer::textures::plan_texture_upload(TextureRole::WorldMaterial, (256, 256));
     assert_eq!(authored.semantics, ColorSemantics::Srgb);
-    assert_eq!(authored.format, vk::Format::R8G8B8A8_SRGB);
+    assert_eq!(authored.format.as_raw(), Format::R8G8B8A8_SRGB.as_raw());
     assert_eq!(authored.mip_levels, 9);
     assert_eq!(authored.filtering, AssetSamplerPolicy::Trilinear);
 }

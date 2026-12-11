@@ -32,10 +32,9 @@ use crate::resource_growth::{
     UploadItem, attach_needs_chunks, attach_staging_total, plan_upload_chunks,
 };
 use crate::scene_description::{GroundPlan, GroundRole, PrimitiveGroup, SceneProgram};
-use ash::vk;
-// The ash Handle trait — the interior seams' ash→ffi conversions read the
-// ash handles' `as_raw` through it (the ffi side's `from_raw` is inherent
-// on the transcriptions; no conflict — the L3a pattern).
+// The ash Handle trait — the context's physical_device field's ash
+// handle reads its `as_raw` through it at the instance-query edge (the
+// field's own currency is the last band's face — L3k's named hold).
 use ash::vk::Handle;
 use engine_animation::pod::{Pod, Zeroable};
 use std::mem::offset_of;
@@ -338,7 +337,7 @@ impl CornerResources {
                                 // path.
                                 Ok(Some(super::textures::generate_mip_chain(
                                     plan.semantics,
-                                    vk::Extent2D {
+                                    ftypes::Extent2D {
                                         width: asset.extent.width,
                                         height: asset.extent.height,
                                     },
@@ -574,7 +573,7 @@ impl CornerResources {
                         ChunkTarget::Texture(index) => {
                             let asset = &program.textures[index];
                             let plan = &upload_plans[index];
-                            let extent_2d = vk::Extent2D {
+                            let extent_2d = ftypes::Extent2D {
                                 width: asset.extent.width,
                                 height: asset.extent.height,
                             };
@@ -591,48 +590,32 @@ impl CornerResources {
                                     texture_lens[index],
                                 )?);
                                 chunk_textures.push(index);
-                                // Interior seam (design §9): the destination's handles ride the
-                                // un-migrated `Texture` struct's ash face (textures.rs) — staging.rs
-                                // is ffi now, so the handles convert at this edge (value-identical
-                                // raw seams). Collapses at textures.rs's own landing.
+                                // Interior seam: COLLAPSED at L3k —
+                                // textures.rs's faces are the ffi
+                                // transcription now, so the destination
+                                // handles are same-typed handoffs (the
+                                // value-identical raw seams DELETED, not
+                                // accumulated — the L3b truth-up law).
                                 batch.register_destination(
                                     super::staging::StagingDestination::Image {
-                                        image: ftypes::Image::from_raw(
-                                            staged[index]
-                                                .as_ref()
-                                                .expect("just created")
-                                                .image
-                                                .as_raw(),
-                                        ),
-                                        memory: ftypes::DeviceMemory::from_raw(
-                                            staged[index]
-                                                .as_ref()
-                                                .expect("just created")
-                                                .memory
-                                                .as_raw(),
-                                        ),
-                                        view: ftypes::ImageView::from_raw(
-                                            staged[index]
-                                                .as_ref()
-                                                .expect("just created")
-                                                .view
-                                                .as_raw(),
-                                        ),
+                                        image: staged[index].as_ref().expect("just created").image,
+                                        memory: staged[index]
+                                            .as_ref()
+                                            .expect("just created")
+                                            .memory,
+                                        view: staged[index].as_ref().expect("just created").view,
                                     },
                                 );
                             } else {
                                 let texture = staged[index].as_ref().expect("created above");
-                                // Interior seam (design §9): as above —
-                                // the Texture's ash face converts at
-                                // this edge (value-identical). Collapses
-                                // at textures.rs's own landing.
+                                // Interior seam: COLLAPSED at L3k — as
+                                // above (same-typed handoffs; the raw
+                                // seams DELETED, not accumulated).
                                 batch.register_destination(
                                     super::staging::StagingDestination::Image {
-                                        image: ftypes::Image::from_raw(texture.image.as_raw()),
-                                        memory: ftypes::DeviceMemory::from_raw(
-                                            texture.memory.as_raw(),
-                                        ),
-                                        view: ftypes::ImageView::from_raw(texture.view.as_raw()),
+                                        image: texture.image,
+                                        memory: texture.memory,
+                                        view: texture.view,
                                     },
                                 );
                             }
@@ -645,10 +628,12 @@ impl CornerResources {
                             let first = slice.byte_range.start == 0;
                             let last = slice.byte_range.end == texture_lens[index];
                             batch.record_tiled_texture_copy(super::staging::TiledTextureCopySpec {
-                                // Interior seam (design §9): the texture's ash image face converts
-                                // at this edge (value-identical); collapses at textures.rs's own
-                                // landing.
-                                image: ftypes::Image::from_raw(texture.image.as_raw()),
+                                // Interior seam: COLLAPSED at L3k —
+                                // the texture's image face is this
+                                // module's ffi currency now (same-typed
+                                // handoff; the raw seam DELETED, not
+                                // accumulated).
+                                image: texture.image,
                                 extent: ftypes::Extent3D {
                                     width: asset.extent.width,
                                     height: asset.extent.height,
@@ -769,7 +754,7 @@ impl CornerResources {
                 // command sequence are the retained form's own) when
                 // the pool serves it, and the retained form stays the
                 // pool-unavailable arm.
-                let extent_2d = vk::Extent2D {
+                let extent_2d = ftypes::Extent2D {
                     width: asset.extent.width,
                     height: asset.extent.height,
                 };
@@ -792,7 +777,7 @@ impl CornerResources {
                 ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneTexture)?;
             }
         }
-        self.sampler = SamplerPool::with_address_mode(ctx, vk::SamplerAddressMode::REPEAT)?;
+        self.sampler = SamplerPool::with_address_mode(ctx, ftypes::SamplerAddressMode::REPEAT)?;
         // CA-01 fault knob: the sampler pool exists.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneSampler)?;
         // G5: the planned policy's sampler for binding 0 — the
@@ -850,15 +835,16 @@ impl CornerResources {
         // The binding + pool-size construction feeds descriptors.rs —
         // migrated at L3j: the faces are this module's ftypes currency
         // (the interior seam of design §9 COLLAPSED here — the L3b
-        // truth-up law). scene_sampler's face is textures.rs's
-        // UN-MIGRATED sampler currency (SamplerPool::ensure_for): the
-        // value-identical raw round-trip sits named at this construction
-        // and collapses at textures.rs's landing.
+        // truth-up law). scene_sampler's face is textures.rs's sampler
+        // currency — COLLAPSED at L3k: the pool's ensure_for serves
+        // this module's ftypes Sampler directly (the value-identical
+        // raw round-trip DELETED, not accumulated — the L3b truth-up
+        // law).
         let combined = ftypes::DescriptorType::COMBINED_IMAGE_SAMPLER;
         let dynamic = ftypes::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
         let uniform = ftypes::DescriptorType::UNIFORM_BUFFER;
         let frag = ftypes::ShaderStageFlags::FRAGMENT;
-        let samplers = [ftypes::Sampler::from_raw(scene_sampler.as_raw())];
+        let samplers = [scene_sampler];
         let bindings = [
             ftypes::DescriptorSetLayoutBinding {
                 binding: 0,
@@ -906,14 +892,11 @@ impl CornerResources {
             let offset = (u64::from(FRAMES_IN_FLIGHT) + i as u64) * stride;
             let [r, g, b] = mat.specular;
             let params = [r, g, b, mat.shininess as f32];
-            // Interior seam (design §9): the attached albedo view rides
-            // the un-migrated Texture struct (textures.rs) — the ash
-            // view round-trips to ffi at the construction. Collapses at
-            // textures.rs's own landing.
+            // Interior seam: COLLAPSED at L3k — the attached albedo
+            // view is this module's ffi currency now (the raw round-
+            // trip DELETED, not accumulated — the L3b truth-up law).
             let image = [ftypes::DescriptorImageInfo {
-                image_view: ftypes::ImageView::from_raw(
-                    self.textures[mat.texture as usize].view.as_raw(),
-                ),
+                image_view: self.textures[mat.texture as usize].view,
                 image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
                 ..Default::default()
             }];
@@ -1138,14 +1121,11 @@ impl CornerResources {
     /// corner authoring happens to make equal to the material
     /// index).
     pub(crate) fn texture_view(&self, material: usize) -> ftypes::ImageView {
-        // Interior seam (design §9): the attached texture table is
-        // un-migrated (textures.rs) — the ash view round-trips to ffi
-        // at the accessor edge. Collapses at textures.rs's own landing.
-        ftypes::ImageView::from_raw(
-            self.textures[self.materials[material].texture as usize]
-                .view
-                .as_raw(),
-        )
+        // Interior seam: COLLAPSED at L3k — the attached texture table
+        // is this module's ffi currency now (same-typed handoff; the
+        // raw round-trip DELETED, not accumulated — the L3b truth-up
+        // law).
+        self.textures[self.materials[material].texture as usize].view
     }
     /// The nearest-addressing sampler (binding 0's immutable
     /// sampler — the scene sets' own choice). G5: the attached set's
@@ -1154,10 +1134,10 @@ impl CornerResources {
     /// role-bearing description routes this through the policy when
     /// G4 lands its per-texture roles).
     pub(crate) fn nearest_sampler(&self) -> ftypes::Sampler {
-        // Interior seam (design §9): the sampler pool is un-migrated
-        // (textures.rs) — the ash sampler round-trips to ffi at the
-        // accessor edge. Collapses at textures.rs's own landing.
-        ftypes::Sampler::from_raw(self.sampler.nearest().as_raw())
+        // Interior seam: COLLAPSED at L3k — the sampler pool is this
+        // module's ffi currency now (same-typed handoff; the raw
+        // round-trip DELETED, not accumulated — the L3b truth-up law).
+        self.sampler.nearest()
     }
 
     /// The FrameParams dynamic-uniform stride (the unshadowed path's
@@ -1278,11 +1258,9 @@ impl CornerResources {
     /// through the attached table).
     pub(crate) fn albedo_view(&self, material: u32) -> Option<ftypes::ImageView> {
         let mat = self.materials.get(material as usize)?;
-        // Interior seam (design §9): the ash view round-trips to ffi at
-        // the edge (textures.rs un-migrated — the texture_view note).
-        Some(ftypes::ImageView::from_raw(
-            self.textures[mat.texture as usize].view.as_raw(),
-        ))
+        // Interior seam: COLLAPSED at L3k — as above (same-typed
+        // handoff; the raw round-trip DELETED, not accumulated).
+        Some(self.textures[mat.texture as usize].view)
     }
 
     /// The scene's REPEAT-addressed sampler (the shadowed sets'
@@ -1292,10 +1270,9 @@ impl CornerResources {
     /// role-bearing descriptions, every scene set samples nearest, so
     /// the shadowed and reflection sets match the scene set exactly).
     pub(crate) fn repeat_sampler(&self) -> ftypes::Sampler {
-        // Interior seam (design §9): the sampler pool is un-migrated
-        // (textures.rs) — the ash sampler round-trips to ffi at the
-        // accessor edge (the nearest_sampler note).
-        ftypes::Sampler::from_raw(self.sampler.nearest().as_raw())
+        // Interior seam: COLLAPSED at L3k — as above (same-typed
+        // handoff; the raw round-trip DELETED, not accumulated).
+        self.sampler.nearest()
     }
 
     pub fn destroy(mut self, ctx: &VulkanContext) {

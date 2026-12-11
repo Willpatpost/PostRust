@@ -1432,16 +1432,23 @@ impl VulkanContext {
 
     fn init_atlas(&mut self, atlas: &crate::glyph_atlas::GlyphAtlas) -> Result<(), RendererError> {
         use crate::glyph_atlas::{ATLAS_HEIGHT, ATLAS_WIDTH};
+        // L3k: the textures faces are the ffi transcription now — the
+        // atlas call's format/extent arguments are this file's typed
+        // handoffs (the edge is named here; the same-typed handoff
+        // law — the L3g-4 class).
         self.texture = Texture::upload(
             self,
-            vk::Format::R8_UNORM,
-            vk::Extent2D {
+            types::Format::R8_UNORM,
+            types::Extent2D {
                 width: ATLAS_WIDTH,
                 height: ATLAS_HEIGHT,
             },
             atlas.atlas_bitmap(),
         )?;
         self.samplers = SamplerPool::new(self)?;
+        // The atlas view + the pool's nearest sampler are same-typed
+        // handoffs (descriptors.rs's new() params flipped with the
+        // producer's landing — the L3j-3 designated collapse).
         self.descriptors =
             DescriptorFoundation::new(self, self.texture.view, self.samplers.nearest())?;
         Ok(())
@@ -1451,9 +1458,11 @@ impl VulkanContext {
     ///
     /// Named seam (design §9 — HELD through L3h, the census's record):
     /// the vk-typed info face is pinned by this method's un-migrated
-    /// callers (textures.rs ×3 + swapchain.rs — they construct vk alloc
-    /// infos at their own edges; `allocate_target_memory` rides it
-    /// internally). The face (and with it the DeviceTable.allocate_memory
+    /// callers (textures.rs ×3 + swapchain.rs + resources.rs ×4 — :300/
+    /// :348/:543/:623, the live allocate_target_memory family — each
+    /// constructs vk alloc infos at its own edges; the review's
+    /// correction: the original census omitted resources.rs's four live
+    /// callers). The face (and with it the DeviceTable.allocate_memory
     /// table field's mask) flips when those consumers migrate — the
     /// L3g-6 audit record's clause.
     pub(super) unsafe fn allocate_memory(
@@ -2386,11 +2395,13 @@ pub(crate) fn pick_surface_format(
 ) -> Result<(vk::Format, vk::ColorSpaceKHR), RendererError> {
     // The formats query rides OUR SurfaceLoader (L3f — the ash
     // `surface_ext` loader that served this site died with seam 3's
-    // collapse; the wrapper carries the FFI contract). The offered pairs
-    // convert to the decision function's ash-typed currency at the
-    // boundary (value-identical raw round-trips — design §9's face-hold;
-    // `textures::surface_format_decision` and the return stay ash until
-    // their own landings).
+    // collapse; the wrapper carries the FFI contract). The offered
+    // pairs are the decision function's ffi currency now (L3k — the
+    // textures migration flipped `textures::surface_format_decision`
+    // with its producer); the chosen pair converts BACK to this
+    // interface's ash face at ONE named edge (value-identical raw
+    // round-trip — renderer.rs/swapchain.rs's callers hold the vk
+    // faces until their own migrations, the L3f-1 face-hold class).
     let formats = ctx
         .surface_loader
         .get_physical_device_surface_formats(
@@ -2400,17 +2411,15 @@ pub(crate) fn pick_surface_format(
         .map_err(|error| {
             RendererError::vk(vk::Result::from_raw(error.as_raw()), "surface formats")
         })?;
-    let offered: Vec<(vk::Format, vk::ColorSpaceKHR)> = formats
+    let offered: Vec<(types::Format, types::ColorSpaceKHR)> = formats
         .iter()
-        .map(|format| {
-            (
-                vk::Format::from_raw(format.format.as_raw()),
-                vk::ColorSpaceKHR::from_raw(format.color_space.as_raw()),
-            )
-        })
+        .map(|format| (format.format, format.color_space))
         .collect();
     let (format, color_space, _transfer) = super::textures::surface_format_decision(&offered)?;
-    Ok((format, color_space))
+    Ok((
+        vk::Format::from_raw(format.as_raw()),
+        vk::ColorSpaceKHR::from_raw(color_space.as_raw()),
+    ))
 }
 
 /// Depth format aspect flags for a given Vulkan format.

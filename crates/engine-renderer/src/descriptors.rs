@@ -2,10 +2,6 @@
 //! survives swapchain changes and pipeline replacement.
 use super::ffi::types as ftypes;
 use super::{RendererError, VulkanContext};
-// The ash Handle trait — the kept vk faces' (textures.rs's currency)
-// `as_raw` reads go through it (the ffi side's `from_raw` is inherent on
-// the transcriptions; no conflict — the L3a pattern).
-use ash::vk::Handle;
 // The error surface's currency holds (design §9 seam 9 — the final
 // landing owns the error surface): [`RendererError::vk`]'s vk::Result
 // face. The three create results ride UNMAPPED from the wrapper's
@@ -26,17 +22,16 @@ pub struct DescriptorFoundation {
 impl DescriptorFoundation {
     pub(crate) fn new(
         ctx: &VulkanContext,
-        atlas_view: vk::ImageView,
-        sampler: vk::Sampler,
+        atlas_view: ftypes::ImageView,
+        sampler: ftypes::Sampler,
     ) -> Result<Self, RendererError> {
         let ty = ftypes::DescriptorType::COMBINED_IMAGE_SAMPLER;
-        // Named interior seam (design §9): the sampler rides the binding's
-        // immutable list and its face is textures.rs's UN-MIGRATED
-        // sampler currency (SamplerPool); the value-identical raw
-        // round-trip sits here — collapses at textures.rs's landing. The
-        // handles are pointer-sized in both transcriptions (the L2a
-        // size/align battery pins the layout parity).
-        let samplers = [ftypes::Sampler::from_raw(sampler.as_raw())];
+        // Interior seam: COLLAPSED at L3k — the sampler's face is
+        // textures.rs's ffi currency now (SamplerPool::ensure_for/
+        // nearest serve this type directly; the L3j-3 row's named
+        // round-trip is DELETED, not accumulated — the L3b truth-up
+        // law).
+        let samplers = [sampler];
         // The count/pointer-pair law, EXTENDED to the binding's nested
         // pair (the CI smoke's SEGV caught the miss — the same class as
         // the L2 queueCount finding): ash's `immutable_samplers(&slice)`
@@ -56,12 +51,12 @@ impl DescriptorFoundation {
             descriptor_count: POOL_SETS,
         }];
         let (pool, layout, [set]) = create_sets(ctx, &bindings, &sizes, POOL_SETS)?;
-        // Named interior seam (design §9): the atlas view's face is
-        // textures.rs's UN-MIGRATED Texture::view currency; the
-        // value-identical raw round-trip sits at this write edge —
-        // collapses at textures.rs's landing.
+        // Interior seam: COLLAPSED at L3k — the atlas view's face is
+        // textures.rs's ffi currency now (Texture::view serves this
+        // type directly; the L3j-3 row's named round-trip is DELETED,
+        // not accumulated — the L3b truth-up law).
         let image = [ftypes::DescriptorImageInfo {
-            image_view: ftypes::ImageView::from_raw(atlas_view.as_raw()),
+            image_view: atlas_view,
             image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
             ..Default::default()
         }];
