@@ -54,13 +54,32 @@
 //! refuses it typed at its own end-of-stream gate, never guessing
 //! across versions. An object instantiates a definition through
 //! its own optional instance-reference section (inside the object
-//! bytes, after the translation — see [`SceneObject`]); the
+//! bytes, after the transform sections — see [`SceneObject`]); the
 //! document's admission refuses a dangling instance reference
 //! typed (one rule, both doors). The definitions collection is
 //! strictly ascending by id under one comparison, every held id
 //! below the watermark (§3.1's law mirrored), and the derived
 //! asset union covers the definitions' reference sets beside the
 //! objects' own.
+//!
+//! THE TRANSFORM EXTENSION (the wave-1a schema ladder, step 2):
+//! an object carries its rotation (an Euler-angle triple, radians)
+//! and its scale (a per-axis triple) beside the translation, each
+//! riding its OWN optional section INSIDE the object bytes, in the
+//! canonical TRS order after the translation (rotation, then
+//! scale, then the instance-reference section, then the
+//! asset-reference section — see [`SceneObject::parse_fields`]'s
+//! section walk). Each section is ABSENT while its value equals
+//! its default BY BITS (`[0.0; 3]` / `[1.0; 1.0; 1.0]`), so an
+//! object that never carried a transform value encodes
+//! BYTE-IDENTICALLY to the pre-step form and every pre-step pin
+//! stands unchanged; a PRESENT section carrying the default bits
+//! is a noncanonical form the encoder never emits and the parse
+//! refuses typed, never repaired. The values pass the ONE
+//! field-integrity gate every object passes (finiteness, the
+//! `invalid-object` refusal) and compare BIT-EXACTLY at the
+//! service's no-op law (a signed-zero rotation is a real revision
+//! — the #226 law carried to the new triples).
 //!
 //! IDENTITY (§3.1): ids are positive, unique within a revision,
 //! and allocated from the persisted `next_id` watermark (mint,
@@ -88,15 +107,19 @@
 //! `u64::MAX` default anywhere — the F-24 lesson applied to this
 //! anchor from day one). The reserve's honest reach: the
 //! COLLECTION charges are per-element (the object ceiling
-//! 2^16 × 88 ≈ 5.5 MiB, the definition ceiling 2^16 × 56 ≈ 3.5 MiB),
+//! 2^16 × 112 ≈ 7.0 MiB — the ladder's step-2 transform triples
+//! grew the object value; MEASURED, `size_of` — the definition
+//! ceiling 2^16 × 56 ≈ 3.5 MiB),
 //! but the DEDUP-PASS charge is on the TOTAL reference count —
 //! every reference every collection carries, BEFORE the distinct
 //! union is deduped (the conservative correct form: a heavily
 //! shared document whose totals exceed the reserve refuses, the
-//! blocker-2 corpus's own witness at ~68.2 MB). The at-ceiling
+//! blocker-2 corpus's own witness at 70,345,600 B ≈ 67.1 MiB). The at-ceiling
 //! collections therefore compose within the 64 MiB budget only
 //! under bounded TOTAL references (e.g. one reference per
-//! definition, the ceiling witness's own shape ≈ 11 MiB); the
+//! definition, the ceiling witness's own shape 13,172,736 B =
+//! 12.5625 MiB — the step-2 transform triples' 112-byte object,
+//! re-measured); the
 //! distinct-union ceiling (2^20) is a separate law the totals can
 //! exceed many times over before the union itself refuses.
 //!
@@ -239,11 +262,26 @@ fn admit_name(name: &str) -> Result<(), SaveError> {
     Ok(())
 }
 
-/// The object-field integrity gate (§2.1 rows 5b–5d): a positive
-/// id, a non-blank name, a finite translation — the decoder's own
+/// The object-field integrity gate (§2.1 rows 5b–5d, the ladder's
+/// step 2 extension): a positive id, a non-blank name, and a
+/// finite value for EVERY authored f32 triple the object carries —
+/// translation, rotation, scale (one gate for every transform; the
+/// transform sections' values pass the identical rule the
+/// translation always has) — the decoder's own
 /// `editor-scene/invalid-object` refusal, verbatim.
-fn admit_fields(id: u64, name: &str, translation: &[f32; 3]) -> Result<(), SaveError> {
-    if id == 0 || name.trim().is_empty() || !translation.iter().all(|v| v.is_finite()) {
+fn admit_fields(
+    id: u64,
+    name: &str,
+    translation: &[f32; 3],
+    rotation: &[f32; 3],
+    scale: &[f32; 3],
+) -> Result<(), SaveError> {
+    if id == 0
+        || name.trim().is_empty()
+        || !translation.iter().all(|v| v.is_finite())
+        || !rotation.iter().all(|v| v.is_finite())
+        || !scale.iter().all(|v| v.is_finite())
+    {
         return Err(SaveError::Integrity("editor-scene/invalid-object"));
     }
     Ok(())
@@ -608,7 +646,13 @@ impl SceneDocument {
             // the decoder like every value seam consumes it (the
             // review's should-fix 1: one canonical form per
             // invariant, never a parallel copy).
-            admit_fields(object.id, &object.name, &object.translation)?;
+            admit_fields(
+                object.id,
+                &object.name,
+                &object.translation,
+                &object.rotation,
+                &object.scale,
+            )?;
             objects.push(object);
             pending = trailing;
         }
@@ -715,12 +759,21 @@ impl SceneDocument {
     /// cannot name a next id and refuses typed
     /// ([`SaveError::Overflow`]) — the failed-migration refusal.
     /// The migrated document is definition-less with the VIRGIN
-    /// definition watermark (the pre-ladder form byte-identically:
-    /// the definitions section is absent, and the v1 born/moved
-    /// pins below remain the migration's byte-level witnesses).
+    /// definition watermark and carries the object's own transform
+    /// values verbatim (a v1 object decoded from pre-step bytes
+    /// holds the rotation/scale defaults, so the migration's encode
+    /// is byte-identical to the pre-step form: the definitions and
+    /// transform sections are absent, and the v1 born/moved pins
+    /// below remain the migration's byte-level witnesses).
     pub fn from_v1_object(object: &SceneObject) -> Result<Self, SaveError> {
         admit_name(&object.name)?;
-        admit_fields(object.id, &object.name, &object.translation)?;
+        admit_fields(
+            object.id,
+            &object.name,
+            &object.translation,
+            &object.rotation,
+            &object.scale,
+        )?;
         admit_references(&object.assets)?;
         admit_instance(object.definition, &[])?;
         let next_id = object.id.checked_add(1).ok_or(SaveError::Overflow {
@@ -848,7 +901,10 @@ impl SceneDocument {
     /// refuse at reopen is never constructed). At the identity
     /// ceiling the watermark can name no successor, so the mint
     /// refuses typed before any mutation. A minted object is
-    /// definition-less (instantiate through the edit seam).
+    /// definition-less (instantiate through the edit seam) and
+    /// transform-default (rotation `[0.0; 3]`, scale
+    /// `[1.0; 1.0; 1.0]` — the sections' absent forms; edit through
+    /// the value seams).
     pub fn create(&mut self, name: String, translation: [f32; 3]) -> Result<u64, SaveError> {
         // The collection budgets (§7 rows 1 and 5): the mint that
         // would push the count past the ceiling — or the resulting
@@ -879,7 +935,13 @@ impl SceneDocument {
         // integrity gate's id clause is satisfied by the mint
         // itself; the rule still runs as the one shared predicate).
         admit_name(&name)?;
-        admit_fields(self.next_id, &name, &translation)?;
+        admit_fields(
+            self.next_id,
+            &name,
+            &translation,
+            &super::DEFAULT_ROTATION,
+            &super::DEFAULT_SCALE,
+        )?;
         let minted = self.next_id;
         self.next_id = self.next_id.checked_add(1).ok_or(SaveError::Overflow {
             section: SCENE_DOCUMENT_DOMAIN,
@@ -891,6 +953,8 @@ impl SceneDocument {
                 id: minted,
                 name,
                 translation,
+                rotation: super::DEFAULT_ROTATION,
+                scale: super::DEFAULT_SCALE,
                 assets: Vec::new(),
                 definition: None,
             },
@@ -928,7 +992,13 @@ impl SceneDocument {
             return Err(SaveError::Integrity("editor-scene/id-above-watermark"));
         }
         admit_name(&object.name)?;
-        admit_fields(object.id, &object.name, &object.translation)?;
+        admit_fields(
+            object.id,
+            &object.name,
+            &object.translation,
+            &object.rotation,
+            &object.scale,
+        )?;
         admit_references(&object.assets)?;
         admit_instance(object.definition, &self.definitions)?;
         let at = self
@@ -993,7 +1063,13 @@ impl SceneDocument {
             return Err(SaveError::Integrity("editor-scene/id-above-watermark"));
         }
         admit_name(&object.name)?;
-        admit_fields(object.id, &object.name, &object.translation)?;
+        admit_fields(
+            object.id,
+            &object.name,
+            &object.translation,
+            &object.rotation,
+            &object.scale,
+        )?;
         admit_references(&object.assets)?;
         admit_instance(object.definition, &self.definitions)?;
         let at = self
@@ -1049,7 +1125,13 @@ impl SceneDocument {
     pub fn admit(&self, limits: &DocumentDecodeLimits) -> Result<(), SaveError> {
         for object in &self.objects {
             admit_name(&object.name)?;
-            admit_fields(object.id, &object.name, &object.translation)?;
+            admit_fields(
+                object.id,
+                &object.name,
+                &object.translation,
+                &object.rotation,
+                &object.scale,
+            )?;
             admit_references(&object.assets)?;
             admit_instance(object.definition, &self.definitions)?;
         }
@@ -1316,6 +1398,7 @@ mod tests {
 
     use super::super::super::service::DOCUMENT_DECODE_LIMITS;
     use super::super::super::{ProjectRuntime, ProjectService};
+    use super::super::ROTATION_SECTION_DOMAIN;
     use super::super::{
         ASSETS_SECTION_DOMAIN, AssetKind, AssetRef, MAX_SCENE_ASSETS, SCENE_DOCUMENT_DOMAIN,
         SCENE_DOMAIN, SCENE_FAMILY, SceneObject, load as load_v1, load_document, save as save_v1,
@@ -1446,6 +1529,64 @@ mod tests {
         "0000000000000000",
         "2000000000000000",
         "0000000000000000000000000000000000000000000000000000000000000000",
+    );
+
+    /// The v2 TRANSFORM-BEARING object (the ladder's step 2): the
+    /// pinned 64-byte v1 born form with BOTH transform sections
+    /// riding after the translation in the canonical TRS order —
+    /// the rotation section first (its 8-byte length prefix + the
+    /// 32-char domain, then the Euler angles as `u32` bit patterns:
+    /// 90° about X, 0, 0), then the scale section (8-byte prefix +
+    /// the 29-char domain, then the per-axis factors 2, 2, 2).
+    /// 165 bytes, hand-derived from the wire spec (the parse
+    /// order: translation, rotation, scale; the instance and asset
+    /// sections would follow, absent here). The pre-step prefix
+    /// (the first 64 bytes) is the PINNED_V1_BORN_FORM verbatim —
+    /// the embed property holds at every section boundary.
+    const PINNED_TRANSFORM_OBJECT: &str = concat!(
+        "1700000000000000",
+        "706f7374727573742f656469746f722d7363656e652f31",
+        "0100000000000000",
+        "0500000000000000",
+        "4372617465",
+        "000000000000000000000000",
+        "2000000000000000",
+        "706f7374727573742f656469746f722d7363656e652f726f746174696f6e2f31",
+        "0000b442",
+        "00000000",
+        "00000000",
+        "1d00000000000000",
+        "706f7374727573742f656469746f722d7363656e652f7363616c652f31",
+        "00000040",
+        "00000040",
+        "00000040",
+    );
+
+    /// The v2 TRANSFORM-BEARING document: the pinned 51-byte header
+    /// plus the pinned 165-byte transform-bearing object VERBATIM —
+    /// 216 bytes, pinned against the encoder below.
+    const PINNED_TRANSFORM_DOCUMENT: &str = concat!(
+        "1700000000000000",
+        "706f7374727573742f656469746f722d7363656e652f32",
+        "02000000",
+        "0200000000000000",
+        "0100000000000000",
+        "1700000000000000",
+        "706f7374727573742f656469746f722d7363656e652f31",
+        "0100000000000000",
+        "0500000000000000",
+        "4372617465",
+        "000000000000000000000000",
+        "2000000000000000",
+        "706f7374727573742f656469746f722d7363656e652f726f746174696f6e2f31",
+        "0000b442",
+        "00000000",
+        "00000000",
+        "1d00000000000000",
+        "706f7374727573742f656469746f722d7363656e652f7363616c652f31",
+        "00000040",
+        "00000040",
+        "00000040",
     );
 
     /// The monotonic per-process scratch counter — the journal
@@ -1627,6 +1768,57 @@ mod tests {
         encoder.write_str(name);
         for coordinate in translation {
             encoder.write_u32(coordinate.to_bits());
+        }
+        if let Some(definition) = definition {
+            encoder.write_str("postrust/editor-scene/definition/1");
+            encoder.write_u64(definition);
+        }
+        if !references.is_empty() {
+            encoder.write_str("postrust/editor-scene/assets/1");
+            encoder.write_count(references.len());
+            for reference in references {
+                encoder.write_u64(reference.kind.discriminant());
+                encoder.write_bytes(reference.hash.as_bytes());
+            }
+        }
+        encoder.into_bytes()
+    }
+
+    /// Hand-builds one object's v1 bytes with BOTH optional
+    /// transform sections — the exact wire shape the step-2 object
+    /// form specifies (rotation, then scale, in the canonical TRS
+    /// order after the translation and BEFORE the instance and
+    /// asset sections), independent of the code under witness.
+    /// `None` omits the section (the absent-when-default law — the
+    /// hand-builder never emits a default-bearing section, exactly
+    /// as the encoder never does).
+    fn object_bytes_with_transforms(
+        id: u64,
+        name: &str,
+        translation: [f32; 3],
+        rotation: Option<[f32; 3]>,
+        scale: Option<[f32; 3]>,
+        references: &[AssetRef],
+        definition: Option<u64>,
+    ) -> Vec<u8> {
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/1");
+        encoder.write_u64(id);
+        encoder.write_str(name);
+        for coordinate in translation {
+            encoder.write_u32(coordinate.to_bits());
+        }
+        if let Some(rotation) = rotation {
+            encoder.write_str("postrust/editor-scene/rotation/1");
+            for angle in rotation {
+                encoder.write_u32(angle.to_bits());
+            }
+        }
+        if let Some(scale) = scale {
+            encoder.write_str("postrust/editor-scene/scale/1");
+            for factor in scale {
+                encoder.write_u32(factor.to_bits());
+            }
         }
         if let Some(definition) = definition {
             encoder.write_str("postrust/editor-scene/definition/1");
@@ -2266,6 +2458,8 @@ mod tests {
             id: 1,
             name: "Crate".to_owned(),
             translation: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0, 1.0, 1.0],
             assets: full.clone(),
             definition: None,
         };
@@ -2286,6 +2480,8 @@ mod tests {
             id: 1,
             name: "Crate".to_owned(),
             translation: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0, 1.0, 1.0],
             assets: over,
             definition: None,
         };
@@ -2366,6 +2562,8 @@ mod tests {
             id: 257,
             name: "Shared".to_owned(),
             translation: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0, 1.0, 1.0],
             assets: shared,
             definition: None,
         };
@@ -2389,6 +2587,8 @@ mod tests {
             id: 257,
             name: "Shared".to_owned(),
             translation: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0, 1.0, 1.0],
             assets: over,
             definition: None,
         };
@@ -2516,12 +2716,12 @@ mod tests {
     /// 2^20 ceiling; total references 520 × 4,096 = 2,129,920)
     /// decode under a GENEROUS caller reserve, but the production
     /// 64 MiB decode refuses the accumulated T21 ledger (the
-    /// object-collection charge 520 × 88 = 45,760 plus the
-    /// dedup-pass charge 2,129,920 × 32 = 68,157,440 — 68,203,200 >
-    /// 67,108,864; `AssetKind` is zero-sized, so an `AssetRef`
-    /// reserves 32 bytes, and a `SceneObject` reserves 88 — the
-    /// ladder's instance-reference field moved the object's
-    /// footprint at D-ladder-step-1, re-measured) — and the
+    /// object-collection charge 520 × 112 = 58,240 plus the
+    /// dedup-pass charge 2,129,920 × 33 = 70,287,360 — 70,345,600 >
+    /// 67,108,864; an `AssetKind` is one byte, so an `AssetRef`
+    /// reserves 33 bytes, and a `SceneObject` reserves 112 — the
+    /// ladder's transform triples moved the object's footprint at
+    /// step 2, re-measured) — and the
     /// value-op admission accepted it,
     /// so a `with_object` edit could build a document whose encode
     /// the project could not reopen. The admission now charges the
@@ -3119,6 +3319,8 @@ mod tests {
             id: u64::MAX,
             name: "Ceiling".to_owned(),
             translation: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0, 1.0, 1.0],
             assets: Vec::new(),
             definition: None,
         };
@@ -3458,6 +3660,8 @@ mod tests {
             id: 1,
             name: "Crate".to_owned(),
             translation: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0, 1.0, 1.0],
             assets: Vec::new(),
             definition: Some(5),
         };
@@ -3484,6 +3688,8 @@ mod tests {
             id: 1,
             name: "Crate".to_owned(),
             translation: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: [1.0, 1.0, 1.0],
             assets: Vec::new(),
             definition: Some(1),
         };
@@ -4042,7 +4248,9 @@ mod tests {
         ));
         // The decode (the production reserve admits the at-ceilings
         // composition: the collections' charges plus one reference
-        // per definition ≈ 11.5 MiB).
+        // per definition = 2^16 × 112 + 2^16 × 56 + the dedup
+        // pass's 2^16 × 33 = 13,172,736 B = 12.5625 MiB, the
+        // step-2 object re-measured).
         let started = std::time::Instant::now();
         let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
             .expect("the production reserve admits the at-ceilings composition");
@@ -4099,5 +4307,411 @@ mod tests {
             decode_elapsed,
             started.elapsed()
         );
+    }
+    /// WITNESS (the ladder's step 2, the absent-when-default law):
+    /// the pinned pre-step documents — born, moved, empty — decode
+    /// with the DEFAULT transform values (the parse seeds
+    /// `[0.0; 3]` / `[1.0, 1.0, 1.0]` for the absent sections), so
+    /// the objects this build reads from pre-step bytes carry no
+    /// rotation or scale, and the sections never appear in their
+    /// re-encode: every pre-step pin stands byte-identically.
+    #[test]
+    fn the_pinned_pre_step2_forms_read_natively_with_default_transforms() {
+        for pinned in [
+            PINNED_BORN_DOCUMENT,
+            PINNED_MOVED_DOCUMENT,
+            PINNED_EMPTY_DOCUMENT,
+        ] {
+            let bytes = bytes_from_hex(pinned);
+            let document = SceneDocument::decode(&bytes, &limits()).unwrap();
+            assert!(
+                document
+                    .objects()
+                    .iter()
+                    .all(|object| object.rotation == [0.0; 3] && object.scale == [1.0, 1.0, 1.0]),
+                "an object from pre-step bytes carries the default transforms"
+            );
+            assert_eq!(
+                document.encode(),
+                bytes,
+                "the default transforms re-encode as the ABSENT sections — the pre-step form"
+            );
+        }
+    }
+
+    /// WITNESS (the composed form, the ladder's step 2): a document
+    /// whose object carries a rotation and a scale encodes as the
+    /// pinned 51-byte header + the pinned 165-byte transform-bearing
+    /// object — 216 bytes — with the pre-step born form riding
+    /// VERBATIM at offset 51 (the embed property holding at every
+    /// section boundary), and the form round-trips: decode recovers
+    /// the value field-for-field and re-encoding is the identity on
+    /// bytes. The rotation-only and scale-only forms are the same
+    /// law on one section (the hand-built twin agrees with the
+    /// encoder on each).
+    #[test]
+    fn the_transform_sections_document_is_the_pinned_form_and_round_trips() {
+        // The value: the born crate rotated 90° about X and scaled
+        // 2× on every axis, through the value seam.
+        let document = SceneDocument::from_v1_object(&SceneObject::default()).unwrap();
+        let mut object = document.objects()[0].clone();
+        object.rotation = [90.0, 0.0, 0.0];
+        object.scale = [2.0, 2.0, 2.0];
+        let document = document.with_object(object).unwrap();
+        let bytes = document.encode();
+        assert_eq!(bytes, bytes_from_hex(PINNED_TRANSFORM_DOCUMENT));
+        assert_eq!(bytes.len(), 216, "51 header bytes + the 165-byte object");
+        assert_eq!(
+            &bytes[51..],
+            bytes_from_hex(PINNED_TRANSFORM_OBJECT),
+            "the transform-bearing object rides verbatim at offset 51 (the embed witness)"
+        );
+        assert_eq!(
+            &bytes[51..115],
+            bytes_from_hex(PINNED_V1_BORN_FORM),
+            "the pre-step born form rides verbatim inside the transform-bearing object"
+        );
+        // Round trip: field-for-field, then the identity on bytes.
+        let decoded = SceneDocument::decode(&bytes, &limits()).unwrap();
+        assert_eq!(decoded, document);
+        assert_eq!(decoded.objects()[0].rotation, [90.0, 0.0, 0.0]);
+        assert_eq!(decoded.objects()[0].scale, [2.0, 2.0, 2.0]);
+        assert_eq!(decoded.encode(), bytes);
+        // The one-section forms: the hand-built twin agrees with the
+        // encoder on the rotation-only and scale-only objects.
+        let rotated = SceneObject {
+            rotation: [90.0, 0.0, 0.0],
+            ..SceneObject::default()
+        };
+        assert_eq!(
+            SceneDocument::from_v1_object(&rotated).unwrap().encode(),
+            document_bytes(
+                DOCUMENT_VERSION,
+                2,
+                1,
+                &[&object_bytes_with_transforms(
+                    1,
+                    "Crate",
+                    [0.0; 3],
+                    Some([90.0, 0.0, 0.0]),
+                    None,
+                    &[],
+                    None,
+                )],
+            ),
+            "the rotation-only object is the born form plus the one section"
+        );
+        let scaled = SceneObject {
+            scale: [2.0; 3],
+            ..SceneObject::default()
+        };
+        assert_eq!(
+            SceneDocument::from_v1_object(&scaled).unwrap().encode(),
+            document_bytes(
+                DOCUMENT_VERSION,
+                2,
+                1,
+                &[&object_bytes_with_transforms(
+                    1,
+                    "Crate",
+                    [0.0; 3],
+                    None,
+                    Some([2.0; 3]),
+                    &[],
+                    None,
+                )],
+            ),
+            "the scale-only object is the born form plus the one section"
+        );
+    }
+
+    /// CORPUS (the transform sections, one rule per invariant): the
+    /// present-but-default section (a noncanonical form the encoder
+    /// never emits — rotation and scale each), the non-finite value
+    /// (the field-integrity gate's own error, one rule with the
+    /// translation), the noncanonical section order (a rotation
+    /// after a scale), the duplicate section, a future `/2`
+    /// transform tag, and the truncated section — every case a
+    /// one-object document under test, plus the v1 reader's own
+    /// Domain gate on the future tag.
+    #[test]
+    fn transform_section_refusals_are_typed() {
+        let document_with_object =
+            |object: &[u8]| -> Vec<u8> { document_bytes(DOCUMENT_VERSION, 2, 1, &[object]) };
+        // The present-but-zero rotation section: the encoder emits
+        // the section only for a bit-different value, so a
+        // zero-bearing section is noncanonical, never repaired.
+        let zero_rotation =
+            object_bytes_with_transforms(1, "Crate", [0.0; 3], Some([0.0; 3]), None, &[], None);
+        assert_eq!(
+            SceneDocument::decode(&document_with_object(&zero_rotation), &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/zero-rotation-section")
+        );
+        // The present-but-identity scale section: the same law.
+        let identity_scale =
+            object_bytes_with_transforms(1, "Crate", [0.0; 3], None, Some([1.0; 3]), &[], None);
+        assert_eq!(
+            SceneDocument::decode(&document_with_object(&identity_scale), &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/identity-scale-section")
+        );
+        // A signed-zero rotation is NOT the default by bits — a
+        // real value the section carries (the #226 law's own arm:
+        // the section admits it, and the decode preserves the bits).
+        let signed_zero = object_bytes_with_transforms(
+            1,
+            "Crate",
+            [0.0; 3],
+            Some([-0.0, 0.0, 0.0]),
+            None,
+            &[],
+            None,
+        );
+        let decoded = SceneDocument::decode(&document_with_object(&signed_zero), &limits())
+            .expect("a signed-zero rotation is a real value, never the default section's refusal");
+        assert_eq!(
+            decoded.objects()[0].rotation.map(f32::to_bits),
+            [-0.0, 0.0, 0.0].map(f32::to_bits),
+            "the signed zero survives the decode as its own bits (the == form equates it)"
+        );
+        assert_eq!(
+            decoded.encode(),
+            document_with_object(&signed_zero),
+            "the signed-zero bits round-trip and re-emit the section"
+        );
+        // The non-finite value: the field-integrity gate's own
+        // error (one rule with the translation).
+        let nan_rotation = object_bytes_with_transforms(
+            1,
+            "Crate",
+            [0.0; 3],
+            Some([f32::NAN, 0.0, 0.0]),
+            None,
+            &[],
+            None,
+        );
+        assert_eq!(
+            SceneDocument::decode(&document_with_object(&nan_rotation), &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-object")
+        );
+        let inf_scale = object_bytes_with_transforms(
+            1,
+            "Crate",
+            [0.0; 3],
+            None,
+            Some([1.0, f32::INFINITY, 1.0]),
+            &[],
+            None,
+        );
+        assert_eq!(
+            SceneDocument::decode(&document_with_object(&inf_scale), &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-object")
+        );
+        // The v1 reader refuses the same non-finite rotation at its
+        // own inline gate (the v1 error shape is the format's
+        // compatibility surface).
+        assert_eq!(
+            SceneObject::decode(&nan_rotation).unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-object")
+        );
+        // The noncanonical order: a rotation section after a scale
+        // section hands the tag back (the walk's cursor), and the
+        // document reader refuses it as trailing bytes wearing a
+        // tag (8 + 32).
+        let mut reversed =
+            object_bytes_with_transforms(1, "Crate", [0.0; 3], None, Some([2.0; 3]), &[], None);
+        let mut encoder = Encoder::new();
+        encoder.write_str(ROTATION_SECTION_DOMAIN);
+        encoder.write_u32(90.0f32.to_bits());
+        encoder.write_u32(0.0f32.to_bits());
+        encoder.write_u32(0.0f32.to_bits());
+        reversed.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneDocument::decode(&document_with_object(&reversed), &limits()).unwrap_err(),
+            SaveError::Trailing { leftover: 40 },
+            "the out-of-order rotation tag is trailing bytes wearing a tag"
+        );
+        // The duplicate rotation section: the same handback.
+        let mut duplicated = object_bytes_with_transforms(
+            1,
+            "Crate",
+            [0.0; 3],
+            Some([90.0, 0.0, 0.0]),
+            None,
+            &[],
+            None,
+        );
+        let mut encoder = Encoder::new();
+        encoder.write_str(ROTATION_SECTION_DOMAIN);
+        encoder.write_u32(180.0f32.to_bits());
+        encoder.write_u32(0.0f32.to_bits());
+        encoder.write_u32(0.0f32.to_bits());
+        duplicated.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneDocument::decode(&document_with_object(&duplicated), &limits()).unwrap_err(),
+            SaveError::Trailing { leftover: 40 },
+            "a second rotation section is not an object tag the walk admits"
+        );
+        // A future transform tag this build does not know: the v1
+        // reader's own Domain gate, and the document reader's
+        // trailing refusal (the fail-closed version law).
+        let mut future = object_bytes(1, "Crate", [0.0; 3], &[]);
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/rotation/2");
+        encoder.write_u32(90.0f32.to_bits());
+        encoder.write_u32(0.0f32.to_bits());
+        encoder.write_u32(0.0f32.to_bits());
+        future.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneObject::decode(&future).unwrap_err(),
+            SaveError::Domain {
+                expected: ASSETS_SECTION_DOMAIN,
+                observed: "postrust/editor-scene/rotation/2".to_owned(),
+            }
+        );
+        assert_eq!(
+            SceneDocument::decode(&document_with_object(&future), &limits()).unwrap_err(),
+            SaveError::Trailing { leftover: 40 }
+        );
+        // The truncated section: the tag with only two of its three
+        // values refuses at the raw read (fail-closed, never a
+        // partial value).
+        let mut truncated = object_bytes(1, "Crate", [0.0; 3], &[]);
+        let mut encoder = Encoder::new();
+        encoder.write_str(ROTATION_SECTION_DOMAIN);
+        encoder.write_u32(90.0f32.to_bits());
+        encoder.write_u32(0.0f32.to_bits());
+        truncated.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneDocument::decode(&document_with_object(&truncated), &limits()).unwrap_err(),
+            SaveError::Truncated
+        );
+    }
+
+    /// CORPUS (the value seams, one rule both doors): the
+    /// replacement and the restore carry the transform values
+    /// through the SAME admission the decoder enforces — a
+    /// non-default rotation or scale admits and round-trips, a
+    /// non-finite value refuses with the decoder's own error having
+    /// mutated nothing, and the migration constructor (the
+    /// hand-built-object door) refuses the same value as a PURE
+    /// function (no journal contact by construction — the
+    /// failed-migration class's own law).
+    #[test]
+    fn the_value_seams_admit_transforms_and_refuse_non_finite() {
+        let plain = document_bytes(
+            DOCUMENT_VERSION,
+            2,
+            1,
+            &[&object_bytes(1, "Crate", [0.0; 3], &[])],
+        );
+        let document = SceneDocument::decode(&plain, &limits()).unwrap();
+        // The admitted replacement: a rotation and a scale, carried
+        // field-for-field and round-tripping to identical bytes.
+        let mut object = document.objects()[0].clone();
+        object.rotation = [-180.0, 0.25, 90.0];
+        object.scale = [0.5, 3.0, 1.0];
+        let edited = document.with_object(object).unwrap();
+        let bytes = edited.encode();
+        let decoded = SceneDocument::decode(&bytes, &limits()).unwrap();
+        assert_eq!(decoded, edited);
+        assert_eq!(decoded.objects()[0].rotation, [-180.0, 0.25, 90.0]);
+        assert_eq!(decoded.objects()[0].scale, [0.5, 3.0, 1.0]);
+        assert_eq!(decoded.encode(), bytes);
+        // The scale at the identity default on ONE axis is a real
+        // value (the section carries it — only the WHOLE triple at
+        // default bits is the absent form).
+        let mut mixed = document.objects()[0].clone();
+        mixed.scale = [1.0, 2.0, 1.0];
+        let mixed_edit = document.with_object(mixed).unwrap();
+        assert_eq!(
+            SceneDocument::decode(&mixed_edit.encode(), &limits()).unwrap(),
+            mixed_edit
+        );
+        // The non-finite refusals: the decoder's own error, the
+        // input document untouched.
+        let mut nan_rotation = document.objects()[0].clone();
+        nan_rotation.rotation = [f32::NAN, 0.0, 0.0];
+        assert_eq!(
+            document.with_object(nan_rotation).unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-object")
+        );
+        let mut nan_scale = document.objects()[0].clone();
+        nan_scale.scale = [1.0, 1.0, f32::NEG_INFINITY];
+        assert_eq!(
+            document.with_object(nan_scale).unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-object")
+        );
+        assert_eq!(
+            document.encode(),
+            plain,
+            "the refused edits left the document untouched"
+        );
+        // The migration constructor's door: the same hand-built
+        // value refuses at the same rule (a pure function — the
+        // journal is never touched by construction).
+        assert_eq!(
+            SceneDocument::from_v1_object(&SceneObject {
+                scale: [1.0, 1.0, f32::NEG_INFINITY],
+                ..SceneObject::default()
+            })
+            .unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-object")
+        );
+        // The restore's door: the same rule for a previously-minted
+        // object.
+        let mut restored_nan = document.objects()[0].clone();
+        restored_nan.rotation = [f32::INFINITY, 0.0, 0.0];
+        assert_eq!(
+            document.with_restored_object(restored_nan).unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-object")
+        );
+    }
+
+    /// CORPUS (the value boundaries, measured from the wire form):
+    /// the transform triples carry raw finite `f32`s — the bounds
+    /// are finiteness itself — so the boundary values round-trip
+    /// BIT-EXACTLY through encode/decode (the ±MAX magnitudes, the
+    /// smallest subnormal, and the signed zeros, which the
+    /// absent-when-default law treats as REAL values on rotation:
+    /// a `-0.0` differs from the default by bits and rides its
+    /// section) while every non-finite spelling refuses (the gate
+    /// the corpus above pins).
+    #[test]
+    fn transform_values_round_trip_bit_exactly_at_the_f32_boundaries() {
+        let boundaries = [
+            [f32::MAX, -f32::MAX, 0.0],
+            [-f32::MAX, f32::MIN_POSITIVE, f32::from_bits(1)],
+            [-0.0, 0.0, -0.0],
+            [1.0e-45, -1.0e-45, f32::MIN_POSITIVE],
+            [3.4028235e38, -3.4028235e38, 1.0],
+        ];
+        for values in boundaries {
+            for label in ["rotation", "scale"] {
+                let mut object = SceneObject::default();
+                if label == "rotation" {
+                    object.rotation = values;
+                } else {
+                    object.scale = values;
+                }
+                let document = SceneDocument::from_v1_object(&object).unwrap();
+                let bytes = document.encode();
+                let decoded = SceneDocument::decode(&bytes, &limits()).unwrap();
+                let round_tripped = if label == "rotation" {
+                    decoded.objects()[0].rotation
+                } else {
+                    decoded.objects()[0].scale
+                };
+                assert_eq!(
+                    round_tripped.map(f32::to_bits),
+                    values.map(f32::to_bits),
+                    "the {label} boundary {values:?} round-trips bit-exactly"
+                );
+                assert_eq!(
+                    decoded.encode(),
+                    bytes,
+                    "the {label} boundary re-encodes identically"
+                );
+            }
+        }
     }
 }

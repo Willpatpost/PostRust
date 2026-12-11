@@ -5,7 +5,7 @@ use std::path::Path;
 use engine_renderer::overlay::{AtlasText, OverlayVertex, push_rect_px};
 use engine_shell::Keycode;
 
-use crate::app::inspector::{AXIS_NAMES, format_axis};
+use crate::app::inspector::{AXIS_NAMES, TransformGroup, format_axis};
 use crate::app::play::{PlayPhase, PlaySession};
 
 use super::{Action, Hub, PathField, ProjectChoice, RECENT_PAGE_SIZE, Screen};
@@ -196,20 +196,35 @@ const fn recent_row(
 /// directly draggable, the m2c form) and BESIDE the crate's screen
 /// area, so neither panel covers the authored object the viewport
 /// must keep picking. The buttons moved down one row to make room
-/// (y 282 -> 336; the error lines at 382 stay clear).
+/// (y 282 -> 336; the error lines at 382 stay clear). The
+/// inspector panel grew one selector row at the ladder's step 2
+/// (the transform groups): its top moved up 8 px (into the summary
+/// band's translucent tail, clear of every line the band renders)
+/// so the three fields keep their pitch and the battery-pinned
+/// field coordinates below.
 const OUTLINER_PANEL: [f32; 4] = [38.0, 232.0, 176.0, 100.0];
-const INSPECTOR_PANEL: [f32; 4] = [560.0, 232.0, 182.0, 100.0];
+const INSPECTOR_PANEL: [f32; 4] = [560.0, 224.0, 182.0, 108.0];
 /// The outliner's row geometry: one row per authored object, 24 px
 /// apart under the panel header. The hit-test slots and the
 /// rendering share this table (never re-derived in two places).
 const OUTLINER_ROW_COUNT: usize = 1;
 const OUTLINER_ROW_TOP: f32 = 256.0;
 const OUTLINER_ROW_HEIGHT: f32 = 22.0;
-/// The inspector's field geometry: one field per translation axis,
-/// 24 px apart, label left of the field.
-const INSPECTOR_FIELD_TOP: f32 = 256.0;
+/// The inspector's group-selector geometry (the ladder's step 2):
+/// three slots under the panel header naming the transform groups
+/// the fields address — the selected slot is the panel's accent
+/// surface. The hit test and the rendering share this table.
+const INSPECTOR_GROUP_TOP: f32 = 246.0;
+const INSPECTOR_GROUP_HEIGHT: f32 = 16.0;
+const INSPECTOR_GROUP_WIDTH: f32 = 45.0;
+/// The inspector's field geometry: one field per axis of the
+/// selected transform group, 22 px apart, label left of the field.
+/// The step-2 selector row above them moved the fields down from
+/// the M3 pitch (24 px at y 256) while keeping the battery-pinned
+/// press coordinates inside the same fields' rects.
+const INSPECTOR_FIELD_TOP: f32 = 264.0;
 const INSPECTOR_FIELD_WIDTH: f32 = 132.0;
-const INSPECTOR_FIELD_HEIGHT: f32 = 20.0;
+const INSPECTOR_FIELD_HEIGHT: f32 = 18.0;
 
 /// One outliner row's hit rect (menu space).
 fn outliner_row_rect(slot: usize) -> [f32; 4] {
@@ -221,12 +236,28 @@ fn outliner_row_rect(slot: usize) -> [f32; 4] {
     ]
 }
 
+/// One inspector group slot's rect (menu space), by group — the
+/// selector row the fields' meaning rides on (the ladder's step 2).
+fn inspector_group_rect(group: TransformGroup) -> [f32; 4] {
+    let slot = match group {
+        TransformGroup::Translation => 0,
+        TransformGroup::Rotation => 1,
+        TransformGroup::Scale => 2,
+    };
+    [
+        590.0 + slot as f32 * 47.0,
+        INSPECTOR_GROUP_TOP,
+        INSPECTOR_GROUP_WIDTH,
+        INSPECTOR_GROUP_HEIGHT,
+    ]
+}
+
 /// One inspector field's rect (menu space), by axis (0 = X,
 /// 1 = Y, 2 = Z).
 fn inspector_field_rect(axis: usize) -> [f32; 4] {
     [
         590.0,
-        INSPECTOR_FIELD_TOP + axis as f32 * 24.0,
+        INSPECTOR_FIELD_TOP + axis as f32 * 22.0,
         INSPECTOR_FIELD_WIDTH,
         INSPECTOR_FIELD_HEIGHT,
     ]
@@ -480,6 +511,27 @@ impl Layout {
         let [x, y] = self.menu_point(logical, position)?;
         (0..3).find(|&axis| {
             let [left, top, width, height] = inspector_field_rect(axis);
+            x >= left && x < left + width && y >= top && y < top + height
+        })
+    }
+
+    /// The inspector GROUP-SELECTOR slot a pointer press hits (menu
+    /// space) — `None` off the selector row (the ladder's step 2:
+    /// the slots name the transform group the fields address).
+    pub(super) fn inspector_group_at(
+        &self,
+        logical: (u32, u32),
+        position: [f32; 2],
+    ) -> Option<TransformGroup> {
+        let [x, y] = self.menu_point(logical, position)?;
+        [
+            TransformGroup::Translation,
+            TransformGroup::Rotation,
+            TransformGroup::Scale,
+        ]
+        .into_iter()
+        .find(|&group| {
+            let [left, top, width, height] = inspector_group_rect(group);
             x >= left && x < left + width && y >= top && y < top + height
         })
     }
@@ -859,13 +911,42 @@ impl HubView {
                 if row_selected { ACCENT } else { PAPER },
             );
         }
-        // The M3 inspector panel: the selected object's
-        // numeric transform fields (X/Y/Z). Player
-        // configuration is deliberately NOT exposed at M3
-        // (the roadmap's line — the pitch-limit fix landed
-        // first in engine-core).
+        // The M3 inspector panel: the selected object's numeric
+        // transform fields (X/Y/Z of the selected group — the
+        // ladder's step 2 grew the panel from translation-only).
+        // Player configuration is deliberately NOT exposed at M3
+        // (the roadmap's line — the pitch-limit fix landed first
+        // in engine-core).
         self.rect(layout, INSPECTOR_PANEL, PANEL);
-        self.text(layout, [572.0, 240.0], 1.0, "Inspector", PAPER);
+        self.text(layout, [572.0, 232.0], 1.0, "Inspector", PAPER);
+        // The transform-group selector (the ladder's step 2): three
+        // slots naming the triple the fields below address — Move
+        // (the translation, the M3 working-edit flow), Turn (the
+        // rotation), Size (the scale). The selected slot is the
+        // accent surface; a press on a slot is the panel's own
+        // HUD press (the layout's hit test), never a viewport
+        // pick.
+        for group in [
+            TransformGroup::Translation,
+            TransformGroup::Rotation,
+            TransformGroup::Scale,
+        ] {
+            let slot = inspector_group_rect(group);
+            let selected = state.inspector.group() == group;
+            self.rect(layout, slot, if selected { PRESSED } else { FIELD });
+            let label = match group {
+                TransformGroup::Translation => "Move",
+                TransformGroup::Rotation => "Turn",
+                TransformGroup::Scale => "Size",
+            };
+            self.text(
+                layout,
+                [slot[0] + 5.0, slot[1] + 3.0],
+                1.0,
+                label,
+                if selected { ACCENT } else { MUTED },
+            );
+        }
         // The undo hint carries the live offerable depth — the
         // in-session minted ops PLUS the journal-recovered tail
         // the M4 adapter holds (the m3e stack alone reads empty
@@ -876,13 +957,18 @@ impl HubView {
             layout,
             [
                 INSPECTOR_PANEL[0] + INSPECTOR_PANEL[2] - 12.0 - GLYPH_ADVANCE * hint.len() as f32,
-                240.0,
+                232.0,
             ],
             1.0,
             &hint,
             MUTED,
         );
         if selected.is_some() {
+            // The selected group's current triple seeds the fields'
+            // display (the WORKING translation for the M3 group —
+            // live through a drag; the DURABLE rotation/scale for
+            // the step-2 groups, which hold no working state).
+            let values = state.transform_values(state.inspector.group());
             for (axis, name) in AXIS_NAMES.iter().enumerate() {
                 let field = inspector_field_rect(axis);
                 let active = state.inspector.is_active() && state.inspector.axis() == axis;
@@ -895,12 +981,12 @@ impl HubView {
                         FIELD
                     },
                 );
-                self.text(layout, [field[0] - 16.0, field[1] + 4.0], 1.0, name, MUTED);
+                self.text(layout, [field[0] - 16.0, field[1] + 3.0], 1.0, name, MUTED);
                 if active {
                     let draft = display_text(state.inspector.draft());
                     self.text(
                         layout,
-                        [field[0] + 6.0, field[1] + 4.0],
+                        [field[0] + 6.0, field[1] + 3.0],
                         1.0,
                         &clipped(&draft, 14),
                         PAPER,
@@ -913,14 +999,14 @@ impl HubView {
                             + 6.0
                             + GLYPH_ADVANCE * state.inspector.caret_chars().min(14) as f32)
                             .min(field[0] + field[2] - 4.0);
-                        self.rect(layout, [x, field[1] + 2.0, 1.0, 16.0], ACCENT);
+                        self.rect(layout, [x, field[1] + 1.0, 1.0, 16.0], ACCENT);
                     }
                 } else {
                     self.text(
                         layout,
-                        [field[0] + 6.0, field[1] + 4.0],
+                        [field[0] + 6.0, field[1] + 3.0],
                         1.0,
-                        &clipped(&format_axis(state.edit.translation()[axis]), 14),
+                        &clipped(&format_axis(values[axis]), 14),
                         PAPER,
                     );
                 }

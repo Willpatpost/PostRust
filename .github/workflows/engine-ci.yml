@@ -2927,13 +2927,26 @@ jobs:
           # workflow's own awk); no new binaries, the census stays
           # 81, ignored/result lines unmoved; the heavy sum control
           # moves 1047 -> 1061 in step.
-          expected=838
+          # (wave-1a schema step 2, 2026-12-11) +11 g1 lib tests: the
+          # rotation/scale value-op slice — 6 RED-at-base admission/
+          # seam witnesses (the absent-when-default bits law, the
+          # triples seam extension, documents_bit_identical over the
+          # new fields, the no-op + v1-head upgrade laws) + the
+          # inspector Move/Turn/Size full-UI battery; g1 838 -> 849,
+          # Windows composes 835 -> 846 (crate-internal lib tests,
+          # no cfg gates, no new binaries); MEASURED 849/53/61 at the
+          # lane tree 75b8825 with this step's exact command pair
+          # incl. the --doc leg (exit 0, zero failures, the
+          # workflow's own awk); ignored 53 and result lines 61
+          # unmoved; the heavy sum control moves 1201 -> 1212 in
+          # step.
+          expected=849
           # (wave-1b, 2026-12-09) Windows runs 2 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=835 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=846 ;;
           esac
           expected_ignored=53
           expected_results=61

@@ -45,10 +45,10 @@ const ASSETS_SECTION_DOMAIN: &str = "postrust/editor-scene/assets/1";
 /// optional naming of the asset DEFINITION it instantiates (the
 /// wave-1a schema ladder, step 1: definitions shared by
 /// instances). Rides INSIDE the scene content object AFTER the
-/// translation and BEFORE the asset-reference section (the
-/// canonical section order: the instance names its definition
-/// first, its own art second), and is ABSENT for a
-/// definition-less object: the pre-ladder object form stays
+/// transform sections and BEFORE the asset-reference section (the
+/// canonical section order: the object's transform state first,
+/// then the instance it names, its own art second), and is ABSENT
+/// for a definition-less object: the pre-ladder object form stays
 /// byte-identical, and the section's `/1` tag is the version bump
 /// that names the instance-bearing form — a reader that does not
 /// know the section refuses it typed, never guesses across
@@ -71,6 +71,58 @@ const DEFINITION_SECTION_DOMAIN: &str = "postrust/editor-scene/definition/1";
 /// with count 0 and the advanced watermark), the definition count,
 /// then each definition's record (id, name, reference set).
 const DEFINITIONS_SECTION_DOMAIN: &str = "postrust/editor-scene/definitions/1";
+
+/// The rotation section's domain tag (the wave-1a schema ladder,
+/// step 2: transforms beyond translation). The object's optional
+/// Euler-angle rotation triple `[x, y, z]` (radians — authored
+/// VALUES on the wire, raw `f32` bit patterns with the finiteness
+/// gate, no trig and no interpretation baked into the form; the
+/// consumer that renders rotation is a later step's). Rides INSIDE
+/// the scene content object AFTER the translation and BEFORE the
+/// scale section — glTF's own TRS order (translation, rotation,
+/// scale), the subset this editor imports — and is ABSENT while
+/// the rotation is the no-rotation default BY BITS
+/// ([`DEFAULT_ROTATION`]): the pre-step object form stays
+/// byte-identical, and the section's `/1` tag is the version bump
+/// that names the rotation-bearing form — a reader that does not
+/// know the section refuses it typed, never guessing across
+/// versions. At most one rotation section per object (a second, or
+/// one out of canonical order, is not an object tag the walk
+/// admits, so the caller's own gates refuse it — the same law a
+/// second asset section already rides).
+const ROTATION_SECTION_DOMAIN: &str = "postrust/editor-scene/rotation/1";
+
+/// The scale section's domain tag (the wave-1a schema ladder,
+/// step 2: transforms beyond translation). The object's optional
+/// per-axis scale triple `[x, y, z]`, riding INSIDE the scene
+/// content object AFTER the rotation section and BEFORE the
+/// instance-reference section — the TRS order's third slot — and
+/// ABSENT while the scale is the identity default BY BITS
+/// ([`DEFAULT_SCALE`]): the pre-step object form stays
+/// byte-identical, and the section's `/1` tag is the version bump
+/// that names the scale-bearing form — a reader that does not know
+/// the section refuses it typed, never guessing across versions.
+/// At most one scale section per object (the canonical-order law
+/// the rotation section rides).
+const SCALE_SECTION_DOMAIN: &str = "postrust/editor-scene/scale/1";
+
+/// The no-rotation default — the rotation section's ABSENT form:
+/// an object that never carried a rotation value holds these bits,
+/// and a PRESENT section carrying them is a noncanonical form the
+/// encoder never emits (refused typed at the parse, never
+/// repaired). Private to the scene module: the object parse seeds
+/// it for an absent section, the encode compares against it, and
+/// the child document module's admission consumes the same rule
+/// through the shared parse — one default, both doors.
+const DEFAULT_ROTATION: [f32; 3] = [0.0; 3];
+
+/// The identity-scale default — the scale section's ABSENT form
+/// (the same law [`DEFAULT_ROTATION`] rides: compared BY BITS,
+/// never equated, so a scale of exactly `[1.0, 1.0, 1.0]` and an
+/// absent section are the same canonical bytes while a
+/// `[-0.0, 1.0, 1.0]` rotation-class flip is a REAL value the
+/// section carries).
+const DEFAULT_SCALE: [f32; 3] = [1.0, 1.0, 1.0];
 
 /// The v2 authored-document domain (R2-D0 §2.1 row 1): the wire
 /// identity of the deterministic scene document — the versioned,
@@ -136,17 +188,20 @@ pub(super) fn admit_reference_count(count: u64) -> Result<(), SaveError> {
     Ok(())
 }
 
-/// Bit-exact translation equality — the ONE "did the value
-/// change" law for authored f32 triples, every door's form (the
-/// #224 hotfix's `translations_bit_identical`, unified to this
-/// single app-visible seam by the wave-1a lane so the save paths,
-/// the edit machine, and the journal pair-diff consume one rule —
-/// the lane's edit.rs mirror and the hotfix's service.rs-local
-/// spelling both resolve here at merge). `f32 ==` equates −0.0
-/// and +0.0, but the wire writes `to_bits()`: a signed-zero flip
-/// is a REAL edit — the save bytes differ, the undo history must
-/// record it — never an honest "not moved".
-pub(in crate::app) fn translations_bit_identical(before: &[f32; 3], after: &[f32; 3]) -> bool {
+/// Bit-exact f32-triple equality — the ONE "did the value change"
+/// law for every authored `[f32; 3]` (translation, rotation,
+/// scale), every door's form (born as the #224 hotfix's
+/// `translations_bit_identical` over translations alone, unified
+/// to this single app-visible seam by the wave-1a lane so the save
+/// paths, the edit machine, and the journal pair-diff consume one
+/// rule, and carried to every authored transform triple by the
+/// ladder's step 2 — the document identity comparison and the
+/// transform sections' own canonical-form gates ride the same
+/// rule): `f32 ==` equates −0.0 and +0.0, but the wire writes
+/// `to_bits()`: a signed-zero flip is a REAL edit — the save bytes
+/// differ, the undo history must record it — never an honest
+/// "not moved".
+pub(in crate::app) fn triples_bit_identical(before: &[f32; 3], after: &[f32; 3]) -> bool {
     before[0].to_bits() == after[0].to_bits()
         && before[1].to_bits() == after[1].to_bits()
         && before[2].to_bits() == after[2].to_bits()
@@ -257,11 +312,34 @@ pub struct SceneDefinition {
 /// document's admission refuses a dangling reference typed (a
 /// reference naming a definition this revision does not hold is an
 /// authoring pointer nowhere, never partially loaded).
+///
+/// The transform extensions (the wave-1a schema ladder, step 2):
+/// `rotation` (the Euler-angle triple, radians) and `scale` (the
+/// per-axis scale triple) carry the object's transform state
+/// beside the translation, each ABSENT from the wire while it
+/// equals its default BY BITS (`[0.0; 3]` / `[1.0; 1.0; 1.0]` —
+/// the pre-step form stays byte-identical), each riding its own
+/// optional section in the canonical TRS order after the
+/// translation. The values are authored data: raw finite `f32`s
+/// admitted by the ONE field-integrity gate every object passes
+/// (a non-finite rotation or scale refuses exactly as a
+/// non-finite translation does), compared bit-exactly by the
+/// no-op law (a signed-zero rotation is a real edit), and left
+/// uninterpreted here — the renderer's consumption of a
+/// non-translation transform is a later step's question.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneObject {
     pub id: u64,
     pub name: String,
     pub translation: [f32; 3],
+    /// The object's Euler-angle rotation (radians) — the rotation
+    /// section's value, `[0.0; 3]` when never set (the section's
+    /// absent form).
+    pub rotation: [f32; 3],
+    /// The object's per-axis scale — the scale section's value,
+    /// `[1.0; 1.0; 1.0]` when never set (the section's absent
+    /// form).
+    pub scale: [f32; 3],
     pub assets: Vec<AssetRef>,
     pub definition: Option<u64>,
 }
@@ -272,6 +350,8 @@ impl Default for SceneObject {
             id: 1,
             name: "Crate".to_owned(),
             translation: [0.0; 3],
+            rotation: DEFAULT_ROTATION,
+            scale: DEFAULT_SCALE,
             assets: Vec::new(),
             definition: None,
         }
@@ -295,11 +375,14 @@ impl SceneObject {
     /// VERBATIM (the embed property, R2-D0 §5.3 promise 3: a
     /// document is the v2 header plus the unmodified v1 bytes of
     /// every object it holds — the v1 born/moved pins remain the
-    /// object-level witnesses inside it). The instance-reference
-    /// section (the ladder's step 1) rides AFTER the translation
-    /// and BEFORE the asset-reference section, ABSENT when the
-    /// object references no definition (the pre-ladder form stays
-    /// byte-identical — the section is absent, never empty).
+    /// object-level witnesses inside it). The transform sections
+    /// (the ladder's step 2) ride AFTER the translation in the
+    /// canonical TRS order — rotation, then scale — each ABSENT
+    /// when the value equals its default BY BITS (the pre-step form
+    /// stays byte-identical — the section is absent, never
+    /// default-bearing), then the instance-reference section, then
+    /// the asset-reference section (the parse enforces the same
+    /// order).
     fn encode_into(&self, encoder: &mut Encoder) {
         encoder.write_str(SCENE_DOMAIN);
         encoder.write_u64(self.id);
@@ -307,10 +390,27 @@ impl SceneObject {
         for coordinate in self.translation {
             encoder.write_u32(coordinate.to_bits());
         }
+        // The rotation section: written ONLY when the rotation
+        // differs from the no-rotation default BY BITS (the
+        // bit-exact comparison, never `f32 ==` — a signed-zero
+        // rotation is a real value the section carries).
+        if !triples_bit_identical(&self.rotation, &DEFAULT_ROTATION) {
+            encoder.write_str(ROTATION_SECTION_DOMAIN);
+            for angle in self.rotation {
+                encoder.write_u32(angle.to_bits());
+            }
+        }
+        // The scale section: the same law on the identity default.
+        if !triples_bit_identical(&self.scale, &DEFAULT_SCALE) {
+            encoder.write_str(SCALE_SECTION_DOMAIN);
+            for factor in self.scale {
+                encoder.write_u32(factor.to_bits());
+            }
+        }
         // The instance-reference section: written ONLY when the
         // object instantiates a definition (the canonical section
-        // order: the instance names its definition first, its own
-        // art second — the parse enforces the same order).
+        // order: the object's transform state first, then the
+        // instance it names, its own art second).
         if let Some(definition) = self.definition {
             encoder.write_str(DEFINITION_SECTION_DOMAIN);
             encoder.write_u64(definition);
@@ -359,9 +459,17 @@ impl SceneObject {
             });
         }
         decoder.finish()?;
+        // The field-integrity gate, the v1 reader's own battery-
+        // pinned form: every authored f32 triple the object
+        // carries — translation, rotation, scale — must be finite
+        // (the ladder's step 2 extends the translation-only gate to
+        // the transform sections' values; the document reader's
+        // shared admit_fields carries the identical rule).
         if object.id == 0
             || object.name.trim().is_empty()
             || !object.translation.iter().all(|v| v.is_finite())
+            || !object.rotation.iter().all(|v| v.is_finite())
+            || !object.scale.iter().all(|v| v.is_finite())
         {
             return Err(SaveError::Integrity("editor-scene/invalid-object"));
         }
@@ -407,27 +515,30 @@ impl SceneObject {
     /// v1 reader above and the v2 document stream in [`document`],
     /// the `scene.rs` one-decoder law lifted to the collection).
     ///
-    /// The section decision: bytes that remain after the
-    /// translation carry this object's sections in the CANONICAL
-    /// order — the instance-reference section first (the ladder's
-    /// step 1: the definition the object instantiates), then the
+    /// The section walk (the ladder's step 2, the step-1 handback
+    /// generalized): bytes that remain after the translation carry
+    /// this object's optional sections in the CANONICAL order —
+    /// rotation, scale, the instance-reference section, then the
     /// asset-reference section — each at most once, each ABSENT
     /// when unused. The house `Decoder` cannot peek without
-    /// consuming, so the parse reads a tag to classify it and
-    /// hands a tag it does not know back as `Some(observed)`: the
-    /// v1 caller re-mints the exact `Domain` refusal above (the
-    /// v1 error shape is part of the format's compatibility
-    /// surface), and the document caller adopts it as the next
-    /// object's leading tag. The eager tag read happens ONLY at a
-    /// section boundary the current form already defines — after
-    /// the translation, and (only in the instance-bearing form)
-    /// after the instance-reference section — so every
-    /// pre-ladder shape parses with exactly the reads, their
-    /// order, and every error the v1 decoder's own battery pins
-    /// (an asset section is still the parse's LAST word: bytes
-    /// after it belong to the caller, exactly as before). The
-    /// reads, their order, and every error below are the v1
-    /// decoder's own, unchanged.
+    /// consuming, so the walk reads a tag to classify it and hands
+    /// a tag it does not know — or a section out of its canonical
+    /// position (a duplicate, or a mis-ordering) — back as
+    /// `Some(observed)`: the v1 caller re-mints the exact `Domain`
+    /// refusal above (the v1 error shape is part of the format's
+    /// compatibility surface), and the document caller adopts it
+    /// as the next object's leading tag. The asset section is the
+    /// object's LAST word: the walk STOPS there (bytes after it
+    /// belong to the caller, exactly as before). The eager tag read
+    /// happens ONLY at a section boundary the form defines — after
+    /// the translation, then after each section the walk admits —
+    /// and only while bytes remain, so every pre-step shape parses
+    /// with exactly the reads, their order, and every error the v1
+    /// decoder's own battery pins (the assetless object reads no
+    /// tag; the instance-bearing form reads its tag then, only when
+    /// bytes remain, the one tag that may follow; the asset-bearing
+    /// form reads its tag and stops). The reads, their order, and
+    /// every error below are the v1 decoder's own, unchanged.
     fn parse_fields(decoder: &mut Decoder) -> Result<(Self, Option<String>), SaveError> {
         let id = decoder.read_u64()?;
         let name = decoder
@@ -438,30 +549,57 @@ impl SceneObject {
             f32::from_bits(decoder.read_u32()?),
             f32::from_bits(decoder.read_u32()?),
         ];
+        let mut rotation = DEFAULT_ROTATION;
+        let mut scale = DEFAULT_SCALE;
         let mut assets = Vec::new();
         let mut definition = None;
         let mut pending = None;
-        if decoder.remaining() > 0 {
+        // The canonical-order cursor: the earliest section that may
+        // still be consumed. A tag wearing a position AT OR AFTER
+        // the cursor is admitted and the cursor advances past it; a
+        // tag before the cursor (a duplicate, or a section out of
+        // order) is not an object tag the walk knows, and hands
+        // back to the caller's own gates — the fail-closed law the
+        // step-1 handback already rode.
+        let mut next_section = Section::Rotation;
+        while decoder.remaining() > 0 {
             let observed = decoder.read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")?;
-            if observed == DEFINITION_SECTION_DOMAIN {
+            let stage = next_section;
+            if observed == ROTATION_SECTION_DOMAIN && Section::Rotation >= stage {
+                rotation = parse_transform_section(
+                    decoder,
+                    &DEFAULT_ROTATION,
+                    "editor-scene/zero-rotation-section",
+                )?;
+                next_section = Section::Scale;
+            } else if observed == SCALE_SECTION_DOMAIN && Section::Scale >= stage {
+                scale = parse_transform_section(
+                    decoder,
+                    &DEFAULT_SCALE,
+                    "editor-scene/identity-scale-section",
+                )?;
+                next_section = Section::Definition;
+            } else if observed == DEFINITION_SECTION_DOMAIN && Section::Definition >= stage {
                 // The instance-reference section: the definition id
                 // this object instantiates. Only in this
                 // instance-bearing form may another section follow —
-                // the canonical order's second slot, the object's
-                // own art.
+                // the canonical order's next slot, the object's own
+                // art.
                 definition = Some(decoder.read_u64()?);
-                if decoder.remaining() > 0 {
-                    let next = decoder.read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")?;
-                    if next == ASSETS_SECTION_DOMAIN {
-                        assets = Self::parse_reference_section(decoder)?;
-                    } else {
-                        pending = Some(next.to_owned());
-                    }
-                }
+                next_section = Section::Assets;
             } else if observed == ASSETS_SECTION_DOMAIN {
+                // The object's own art — the LAST word: bytes after
+                // the asset section belong to the caller, exactly as
+                // before the ladder. The cursor check the siblings
+                // carry is VACUOUS here by construction — Assets is
+                // the cursor's maximum position, so the tag is at or
+                // after every reachable stage — and the walk STOPS
+                // at this arm, so no later section can follow it.
                 assets = Self::parse_reference_section(decoder)?;
+                break;
             } else {
                 pending = Some(observed.to_owned());
+                break;
             }
         }
         Ok((
@@ -469,12 +607,53 @@ impl SceneObject {
                 id,
                 name,
                 translation,
+                rotation,
+                scale,
                 assets,
                 definition,
             },
             pending,
         ))
     }
+}
+
+/// The object's optional sections in their canonical wire order
+/// (the section walk's cursor, the ladder's step 2): the position a
+/// section occupies, advancing as the walk admits each one. A tag
+/// wearing a position at or after the cursor is in order; a tag
+/// before it is a duplicate or a mis-ordering, and hands back to
+/// the caller's own gates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Section {
+    Rotation,
+    Scale,
+    Definition,
+    Assets,
+}
+
+/// Parses one transform section's triple — the rotation or scale
+/// values — the ONE shared parse both transform sections consume
+/// (the `scene.rs` one-decoder law): three `u32` bit patterns read
+/// in fixed axis order, then the canonical-form gate. A section
+/// carrying the DEFAULT bits is a noncanonical form the encoder
+/// never emits (absent-when-default is the wire law, so a
+/// present-and-default section would break the decode→encode
+/// identity on bytes), refused typed, never repaired — the
+/// definitions section's own virgin-watermark discipline.
+fn parse_transform_section(
+    decoder: &mut Decoder,
+    default: &[f32; 3],
+    noncanonical: &'static str,
+) -> Result<[f32; 3], SaveError> {
+    let values = [
+        f32::from_bits(decoder.read_u32()?),
+        f32::from_bits(decoder.read_u32()?),
+        f32::from_bits(decoder.read_u32()?),
+    ];
+    if triples_bit_identical(&values, default) {
+        return Err(SaveError::Integrity(noncanonical));
+    }
+    Ok(values)
 }
 
 /// Frozen v1 single-object walk, retained as the test-tier
