@@ -131,6 +131,8 @@ workbench stdin prompt is available only through explicit `--stdin`;
 
 [Player controls](docs/PLAYER-INPUT.md) covers rebinding, mouse sensitivity, and encounter HUD scale.
 
+[PowerShell workbench completion](docs/WORKBENCH-POWERSHELL.md) adds Tab completion for the built `engine-slice` executable.
+
 ### One Corner of the City
 
 Run the fixed camera route over the lit intersection. Add `--night` for moonlight.
