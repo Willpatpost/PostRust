@@ -34,6 +34,9 @@ The maintained entry documents today (the docs gate's exact
 driver's `--help` prints), `engineering-excellence/README.md` (the
 control plane), and `EDITOR-ROADMAP.md`.
 
+[Editor preview geometry budget](engineering-excellence/DECISION-EDITOR-PREVIEW-BUDGET.md)
+records the import limit, compatibility behavior, and Windows regression results.
+
 ## Example assets
 
 - [Your first Blender prop in PostRust](BLENDER-AUTHORING-WALKTHROUGH.md) walks through editing, exporting, and reopening a quarter-turn stair assembly.
