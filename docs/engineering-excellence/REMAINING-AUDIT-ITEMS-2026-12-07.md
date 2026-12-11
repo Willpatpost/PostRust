@@ -1,4 +1,11 @@
-# The remaining audit items — one consolidated register
+# Audit register snapshot · 2026-12-07
+
+**Status as of 2026-12-11.** The rows below preserve the original dispositions
+at the stated base. Use [PROGRAM-REGISTER.md](PROGRAM-REGISTER.md) for later
+landings, including FA-11 asset-inclusive backups and FA-24 unchanged saves.
+The [current review](DECISION-TEN-PRIORITIES.md) covers FA-02, FA-07, FA-08,
+FA-19, FA-26 and FA-27. Other historical rows require individual verification
+before being reported as open or closed.
 
 **Prepared 2026-12-07 08:25Z by the owner-contact seat, on the owner's order:**
 *"reconcile the audits — remove finished items, consolidate repeated items, one
@@ -16,7 +23,7 @@ consolidation the same day — the closed-campaign source files this register's
 rows cite (FINDINGS, dec2audit, dec2baseline, the GLM reports, the `audits/`
 tree, NEXT-STEPS, and the rest of the removed set) are no longer in the
 working tree; every byte is readable at `a4ed3fb`, the pre-consolidation
-main. This register is the single home for every open item; the citations
+main. This register records the December 7 inventory; the citations
 are historical pointers into that tree. Pass 2 (the same day) merged the
 campaign registers: the live rows now live in `PROGRAM-REGISTER.md` and the
 rulings in `RULINGS.md` (the campaign logs carried verbatim); the four
@@ -42,7 +49,7 @@ finding IDs.
 | Project review (`audits/project-review.md` + REVIEW-REGISTER.md) | Nov 28, `a21f625` | 38 findings | **38/38 LANDED (VERIFIED), zero open.** AUDIT-1..11 all ACCEPT/ACCEPT-WITH-NOTES, every material audit note corrected in-tree. Open tail is not findings: the rig bars and parked boundaries (→ §2.E). |
 | nov29audit (`docs/nov29audit.md`, branch-only) | Nov 29–30, `8572b3d` | 109 findings (12 P2 / 33 P3 / 64 P4) | **109/109 closed at the owner ceiling** (108 landed + SHELL-05 superseded-by-CLI-evolution). Closed by: 2 seat-executed CI/docs PRs, na1–na5 (10), P3 waves na6–na17 (32), na25 (1), P4 waves na18–na24 (64). **12 qualified remainders → §2.B** (counted closed, recorded residual work). **Branch deleted 2026-12-07** after the item-by-item cross-reference verification — every remaining item captured; the CA-14 design record that rode the branch restored to the repo at `crates/engine-renderer/src/scene_contract_design.rs` |
 | dec2 trio → `dec2consolidated.md` (CD-07 ADOPT) | Dec 2, `5c9d9d9` → executed to Dec 5 | 82 canonical rows (39 F / 18 CD / 6 C / 12 W / 7 R) | **61 resolved** (33 findings via PRs #141–#188 or ratified record; 10 CD decisions; C0–C3+C5; W1–W10+W12; D0/D1/D2; R4-1a; R0/R1). Register-lag closures verified via merge history: #166 (CD-03), #183 (F-38), #187 (F-31), #188 (F-37). **Not resolved: 21 rows → §2.B/§2.C.** |
-| Foundation audit + continuation (F01–F21 + F22–F27) | Dec 6, `41bb7d6` / `3dab8db` | 27 findings | **All 27 open at current main** — the primary live code-side list → §2.A. (E-4, in flight, absorbs parts of FA-01/FA-09/FA-12.) |
+| Foundation audit + continuation (F01–F21 + F22–F27) | Dec 6, `41bb7d6` / `3dab8db` | 27 findings | **27 open at the December 7 snapshot** — the historical code-side list → §2.A. (E-4, in flight, absorbs parts of FA-01/FA-09/FA-12.) |
 | `FUTURE-DEPS-AT-SCALE.md` (#201) | Dec 7, `d91d06a` | rulings, not findings | Governs §2.D (the dependency end-state). Also **closes dec2's CD-09 scripting-ladder gate by ruling** (rhai removed from the ladder; `wasmi` never a dependency). |
 | Review-campaign AUDIT-1..10 (process audits of landings) | Nov 28–29 | verdict registers | All ACCEPT-class; pin-recompute/per-binary audits of the landing chain — no remaining items. |
 
@@ -50,7 +57,7 @@ finding IDs.
 
 ## 2. THE REMAINING ITEMS
 
-### 2.A The foundation audit — FA-01…FA-27, all open at current main
+### 2.A The foundation audit — FA-01…FA-27 at the December 7 baseline
 
 Grouped by the audit's own readiness table ("when this must be fixed").
 

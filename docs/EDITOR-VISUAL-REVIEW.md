@@ -24,7 +24,7 @@ The walkthrough used the original and shortened quarter turns on Windows at 100%
 
 At compact size the three selectors, X/Y/Z fields, and undo hint were visible together. The Size X draft survived maximization with focus and caret intact. The edited stair reopened with mesh identity `531edf5ff7ff81fa` after the source GLB was moved. Turn Y = 0.3 and Size X = 1.25 reopened with it. The schema step stores rotation and scale values durably. Viewport and play composition still apply translation alone at this step. [Transform schema PR #242](https://github.com/Willpatpost/PostRust/pull/242)
 
-A missing path with spaces and a non-ASCII filename kept its editable value and error after native picker cancellation. The bitmap face shows the non-ASCII scalar by its escape spelling. At compact size **P** paused Play, clicking **Step Tick** advanced tick 794 to 795, and **Stop** returned to the same project. The automated editor checks cover transform undo and redo across restart. The later Windows DPI pass appears below. Live Linux and macOS checks are pending.
+A missing path with spaces and a non-ASCII filename kept its editable value and error after native picker cancellation. The bitmap face shows the non-ASCII scalar by its escape spelling. At compact size **P** paused Play, clicking **Step Tick** advanced tick 794 to 795, and **Stop** returned to the same project. The journal recovers translation moves after restart. Rotation and scale persist, but edits to those fields have no undo step. See [the journal battery](../crates/engine-slice/src/app/journal.rs) and [verification](engineering-excellence/DECISION-TEN-PRIORITIES.md). The later Windows DPI pass appears below. Live Linux and macOS checks are pending.
 
 ## Automated evidence
 

@@ -4,7 +4,12 @@
 before any package work. This file is the concise index; details live in the linked
 files. One status page, no monolithic log.
 
-**CURRENT STATUS (2026-12-10, at main `053f36d` = PR #227):** the
+**Current review, 2026-12-11.** The [ten-priority remediation record](DECISION-TEN-PRIORITIES.md)
+tracks the audit against main at `0dbb61c3`, its regression cases, decisions,
+measurements and remaining verification. See the [program register](PROGRAM-REGISTER.md)
+for branch status. The CI workflow and its count self-test own the live pins.
+
+**Snapshot (2026-12-10, at main `053f36d` = PR #227):** the
 development plan's FIRST INTEGRATION CYCLE IS COMPLETE — 17 PRs landed
 2026-12-08..10 (the full wave-1 pair incl. the FA-11 joint acceptance
 test; wave-2b/2d; the DE-4 capture harness; the E-5 L2 bootstrap + its
@@ -25,8 +30,7 @@ behind E-5 + the DE-4 rig gate** per the 2026-12-07 rulings
 [RULINGS.md](RULINGS.md) the one rulings log; the source registers readable
 at `79d5b04`). Open audit items:
 [REMAINING-AUDIT-ITEMS-2026-12-07.md](REMAINING-AUDIT-ITEMS-2026-12-07.md),
-the single findings tracker. The next-actions queue: the program waves in
-PROGRAM-REGISTER.md (Wave-1 data-safety dispatch-ready).
+the dated consolidation. The program register records subsequent deliveries.
 
 **PRIOR STATUS (2026-12-04, at main `90e5026` = PR #145 from `ee/pp1m-mac-docs`):**
 the **nov29audit engagement is CLOSED — 109/109 at the owner ceiling** (P2 12/12 /
@@ -43,30 +47,18 @@ landing record) at `915e09c`. The governing engagement since the close is the
 [dec2consolidated.md](../dec2consolidated.md), the rulings
 [RULINGS.md](RULINGS.md) (the dec2 rulings carried verbatim)), its waves landed through PRs #141–#145 (the
 register branch `docs/dec2audit` at #142, the C0 baseline branch
-`ee/dec2-c0-baseline` at #144) — this tree is the #145 product. The CI pin snapshot
-in the pins bullet below (the 2026-12-03 pp2c refresh, then the 2026-12-04 #166
-CD-03 and #169 flake-corrective shard moves composed with the dec2-d1 heavy-g1
-re-pin, then the dec2-d2 service-boundary re-pin) is current at this tree — the
-shard literals re-verified against `engine-ci.yml` (pp2c at `90e5026`; CD-03
-core 713 → 717 and the corrective persist 922 → 923 / g1 647 → 648 through
-#169; the dec2-d1 lane's +36 composed via the #169 conflict-resolution
-re-measure — g1 648 → 684, heavy sum 1009 → 1045; the dec2-d2 lane's +14
-service/recovery witnesses composed over R4-1a's 686 — g1 686 → 700, heavy sum
-1047 → 1061, measured with the workflow's own awk at this tree):
-core 717 /
-persist 923 / renderer 409; heavy g1 700 / g2 104 / g3 257; renderer-release 409;
-persist local-only excluded 154 (153 non-Linux) over 12 result lines. Whole-tree
-census measured at `90e5026` (2026-12-04): **349 tracked `*.rs` files, 413,654
+`ee/dec2-c0-baseline` at #144) — this tree is the #145 product. Historical pin commentary is preserved at
+`0dbb61c3`. Whole-tree census measured at `90e5026` (2026-12-04): **349 tracked `*.rs` files, 413,654
 physical lines** (`git ls-files '*.rs' | wc -l`;
 `git ls-files -z '*.rs' | xargs -0 wc -l | tail -1`) — the per-hotspot census of
 record is the dec2 register's §2.4 re-measure (physical/nonblank, convention-named).
 
 **GOVERNING ENGAGEMENT SINCE 2026-12-06 (depelim, at main `bb80fe0`):** the
 **dependency-elimination campaign** — the owner-ratified D-EE-13 ladder
-([FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md)) executed to its
-end state: all five registry targets (`ash`, `rusqlite`, `sha2`, `bytemuck`,
-`font8x8`) gone from the five engine crates, SDL3 the one owner-carved
-exception, and the local-only product build (`--no-default-features`) at ZERO
+([FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md)) targets the
+eventual removal of all five registry packages (`ash`, `rusqlite`, `sha2`, `bytemuck`,
+`font8x8`) from the engine. SDL3 remains the owner-approved exception. The
+local-only product build (`--no-default-features`) at ZERO
 external registry crates. Owner brief of record:
 `OWNER-BRIEF-2026-12-05-DEPELIM.md` (filed above the repo at the workspace
 root). The campaign's live lanes now ride in [PROGRAM-REGISTER.md](PROGRAM-REGISTER.md)
@@ -136,59 +128,10 @@ measured actuals, recursive audits.
   consolidation (owner-ruled) — every byte readable at `a4ed3fb`, the
   pre-consolidation main; the charter's durability law is satisfied by git
   history, and the open items live on in `REMAINING-AUDIT-ITEMS-2026-12-07.md`.
-- **CI pins (centralized per-shard expectation variables, moved only from measured
-  actuals at each integration — the literals live in `engine-ci.yml` and are the
-  verifiable truth at each tree):** at the 2026-12-03 P2-macOS a1 landing (the
-  pp2c lane: the bundled Vulkan loader stack — module declared, seam rewired,
-  three decision cores filled; the 11-witness battery RED first, then measured
-  debug + release; the m5a snapshot's renderer 398 / aggregate 2033 moved to
-  409 / 2044) the tests-shard legs are core 713 / persist 922
-  / renderer 409 (sum **2049** passed / 2 ignored / 48 result lines — the #166
-  CD-03 +4 and the #169 flake corrective +1 composed over the pp2c 2044; the core
-  leg's Darwin variant 650/1/18 — engine-shell is excluded on Darwin, the
-  engine-core witnesses are platform-uniform; persist's case statement
-  923/920/869 — the a12 flow witness is unix-gated, Windows +7); the heavy
-  battery (engine-slice,
-  crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 700 / g2 104 / g3 257 (sum
-  **1061 / 69 / 93**; g1 +2 + g3 +2 from measured actuals at the lane tree
-  5aea367 — the wf1 walkthrough-findings lane: the front-door ruling's parse
-  and corpus witnesses [zero args → the hub, --stdin → the prompt, the headless
-  typed refusal], red-first at 623f1b7, the deliberate owner-authorized CLI
-  contract change; no new binaries, the census stays 81, ignored/result lines
-  unmoved; the E10 headless counts move 10→12 bins / 4→5 surface — measured,
-  not workflow-pinned; then the dec2 D1 lane [2026-12-04, the R2-D0 §8 D1
-  authored scene document, OWNER-RATIFIED under CD-04] moves g1 +36 — the
-  engine-slice lib authored-document battery, red-first at the permissive
-  draft + teeth x3, no new binaries, the census stays 81, ignored/result
-  lines unmoved; the #169 conflict resolution then composes the flake
-  corrective's +1 — the crossing lib's concurrent-mint witness — with this
-  lane's +36: g1 648 → 684 and the sum 1009 → 1045, re-measured at the
-  resolved head with the workflow's own awk; then the dec2 D2 lane
-  [2026-12-05, the R2-D0 §8 D2 one project/application service boundary]
-  moves g1 +14 — the 12-witness service battery, the service's v2
-  asset-byte witness, and the recovery walk's total-record-budget witness,
-  measured at this tree with the workflow's own awk: g1 686 → 700 and the
-  sum 1047 → 1061, no new binaries, the census stays 81, ignored/result
-  lines unmoved);
-  the main-matrix job's renderer-release leg carries
-  **409 / 0 / 9** (the P2 a1 lane's +11 witness battery, measured at 163e0ee;
-  the preceding 398 / 0 / 9 was +5 from measured actuals — the
-  mip_chain_pool_oracle battery + the two sRGB-generation witnesses, red-first
-  at a546f08; every existing battery unregressed, post.spv byte-identical to
-  base in both profiles);
-  the persist local-only battery's exclusion map is **154
-  (153 non-Linux) over 12 result lines**. The five pin-carrying jobs: the main
-  matrix (its renderer-release battery), the tests-shard core/persist/renderer
-  legs (the os matrix), and the heavy-shard g1/g2/g3 matrix. Windows values are
-  platform-uniform inferences confirmed by exact-head CI runs on every push; the
-  macOS legs carry their own pins where the package set differs. The count-gate
-  self-test (`scripts/ci-count-gate-selftest.sh`) runs in the main matrix on
-  every push; its tree-side enumeration (nov29audit DOCS-04) refuses an
-  engine-slice test binary no heavy group lists, and its local-only battery
-  census (nov29audit DOCS-10) pins the exclusion-map gate's echo/variable
-  agreement. Landing lanes move a pin only with its measured companion commit
-  (the seat lands those; a lane's report carries the prediction).
+- **CI pins.** See the [workflow](../../.github/workflows/engine-ci.yml),
+  the [count self-test](../../scripts/ci-count-gate-selftest.sh) and
+  [measured changes](DECISION-TEN-PRIORITIES.md). The prior narrative
+  and per-landing counts remain available at `0dbb61c3`.
 - **Owner items open:** the device/rig bars (the
   IDEA-BOARD §1 rows; G1's exposed-vs-occluded comparison, G5's display delta,
   the E8 fixed-camera compare among them) and the ratification items the landing
@@ -214,27 +157,21 @@ G1–G9 rendering, X1–X6 cross-cutting) replaced the prior P0–P7 codes; the
 campaign's plan and per-finding register were removed at the 2026-12-07
 consolidation (readable at `a4ed3fb`); its closed 38/38 state is recorded in
 the status blocks above and its open remainders in
-`REMAINING-AUDIT-ITEMS-2026-12-07.md`. The measured crate graph (workspace
-members per manifests; unique external normal deps):
+`REMAINING-AUDIT-ITEMS-2026-12-07.md`. The [audit evidence](DECISION-TEN-PRIORITIES.md)
+records the commands and tree for this seven-member workspace graph.
 
-```
-engine-core          0 external deps (the zero-registry-dep spine)
-├─ engine-persist    core + 19 external
-├─ engine-renderer   core + 15 external
-├─ engine-shell      core + 5 external
-└─ engine-slice      all four crates + 35 external
-```
+| Crate | Normal workspace edges | Direct normal registry dependencies across targets |
+|---|---|---|
+| engine-core | None | None |
+| engine-animation | None | None |
+| engine-wasm | None | None |
+| engine-persist | engine-core | None |
+| engine-renderer | engine-core, engine-animation | ash, sdl3, sdl3-sys on Unix |
+| engine-shell | engine-core | sdl3, sdl3-sys on Unix |
+| engine-slice | engine-core, engine-animation, engine-persist, optional engine-renderer and engine-shell | None |
 
-Post-split structure: `engine-renderer/src/vulkan.rs` is a root facade over `vulkan/`
-(7 module files + `passes/`); `engine-persist/src` carries `local/`, `sqlite/`,
-`reclaim/` submodule trees under root facades. `engine-animation` (the A06/T19
-extraction) is the sixth workspace crate — pure skeleton/clip/pose evaluation, GPU
-packing renderer-side. The line census at `1d4ecc9` (pre-campaign, EVENT-TIME)
-recorded production ≈ 126k / test ≈ 205k lines; the dec2 campaign's census of
-record is the register's §2.4 re-measure at `5c9d9d9`
-([dec2consolidated.md](../dec2consolidated.md) — per-hotspot physical/nonblank,
-convention-named), and the whole-tree count at `90e5026` lives in the 2026-12-04
-snapshot above.
+The renderer also uses naga for build and development. The direct
+declarations and the transitive registry census use different counting rules.
 
 ## File map
 
