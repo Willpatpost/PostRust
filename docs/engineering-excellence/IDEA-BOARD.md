@@ -17,7 +17,7 @@ beneath it, not a rival of it.
 (`~/postrust-logs/review-campaign/` on the previous pod, gone with it), OUTSIDE
 this repository; everything else is in-tree. This pod's successors:
 coordination state at `~/orchestration/state.md`, service logs under
-`~/.local/state/opencode/`, scratch under `/tmp/opencode`. Row references (`R4`, `E8`, …) are [REVIEW-REGISTER.md](REVIEW-REGISTER.md)
+`~/.local/state/opencode/`, scratch under `/tmp/opencode`. Row references (`R4`, `E8`, …) are [REVIEW-REGISTER.md](https://github.com/Willpatpost/PostRust/blob/a4ed3fbf706e6159b6d555faa66875a865a1cf90/docs/engineering-excellence/REVIEW-REGISTER.md)
 rows; `D-*` references are this campaign's `DECISION-*.md` docs in this directory
 (the standing program decisions D-EE-* live in [DECISIONS.md](DECISIONS.md)).
 
@@ -61,7 +61,7 @@ driver, real windows).
 
 The campaign rule: decisions proceed on the recorded choice and NEVER block on
 ratification; the owner may restate or extend any boundary below. The one-line
-what-needs-ratifying list lives in [NEXT-STEPS.md](NEXT-STEPS.md) §4 (the ratification
+what-needs-ratifying list lives in [NEXT-STEPS.md](https://github.com/Willpatpost/PostRust/blob/a4ed3fbf706e6159b6d555faa66875a865a1cf90/docs/engineering-excellence/NEXT-STEPS.md) §4 (the ratification
 queue).
 
 - **P5's five parked owner boundaries** (preserved from the t13/t14 design, unchanged,
@@ -222,7 +222,7 @@ bars = owner rig, §1). Each entry names its natural landing surface as the reco
   reads were left authoritative (out-of-file adoption surface; the mode-mismatch snap
   covers their toggles). Register E9 flags; `reports/review-s7-857e2f9.md`.
 - **The open `lane-t19-animation` owner question:** the stale pre-handover RUNNING row
-  in [AGENTS.md](AGENTS.md) (worktree t19, branch `ee/overnight-t19-animation` —
+  in [AGENTS.md](https://github.com/Willpatpost/PostRust/blob/a4ed3fbf706e6159b6d555faa66875a865a1cf90/docs/engineering-excellence/AGENTS.md) (worktree t19, branch `ee/overnight-t19-animation` —
   integrate the preserved lane work or retire it under the clean-slate plan) — an open
   owner question the orchestrator never acted on without direction. Register
   coordination notes.

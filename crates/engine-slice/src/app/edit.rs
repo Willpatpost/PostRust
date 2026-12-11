@@ -93,7 +93,9 @@
 //! equality a stale save or a missing undo entry could hide
 //! behind.
 
-use engine_shell::{FocusOwner, InputEdge, InputSnapshot, MouseButton};
+#[cfg(test)]
+use engine_shell::InputSnapshot;
+use engine_shell::{FocusOwner, InputEdge, MouseButton};
 
 use super::scene::triples_bit_identical;
 use super::viewport;
@@ -103,9 +105,7 @@ use super::viewport;
 /// reads the id back; no other consumer mints 1).
 pub(super) const VIEWPORT: FocusOwner = FocusOwner::new(1);
 
-/// What the hub must drive through `ShellApp`'s passthroughs after a
-/// frame — the shell owns the ONE pending interaction, the machine
-/// only decides.
+/// The shell's pending-interaction transition for an editor edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum InteractionDrive {
     /// A drag began: the viewport claims the pending interaction
@@ -182,32 +182,9 @@ impl EditMachine {
         }
     }
 
-    /// Starts a per-event PROBE frame (the run loop's draggability
-    /// shadow): the probe mirrors the next replay's per-frame reset
-    /// without touching the durable/working state.
-    pub(super) fn begin_probe_frame(&mut self) {
+    /// Starts a new input batch before its ordered edges are applied.
+    pub(super) fn begin_input_frame(&mut self) {
         self.focus_reset_seen = false;
-    }
-
-    /// Replays `edges` into this probe machine exactly as `frame`
-    /// would (same per-edge focus rule, same cancel/motion/release
-    /// transitions), so the run loop can arm the shell's
-    /// prospective-drag state from what the real replay will do.
-    pub(super) fn probe_edges(
-        &mut self,
-        edges: &[InputEdge],
-        focus_after_poll: Option<FocusOwner>,
-        extent: (u32, u32),
-        logical: (u32, u32),
-    ) {
-        let snapshot = InputSnapshot {
-            focus_owner_after_poll: focus_after_poll,
-            ..Default::default()
-        };
-        let mut sink = EditOutcome::default();
-        for edge in edges {
-            self.apply_edge(edge, &snapshot, extent, logical, &mut sink);
-        }
     }
 
     /// The WORKING authored translation — what the crate renders at
@@ -279,6 +256,7 @@ impl EditMachine {
     /// no-op). With no ordered stream (the legacy synthetic shape),
     /// the frame keeps its old whole-frame cancel-first precedence,
     /// then press, then release.
+    #[cfg(test)]
     pub(super) fn frame(
         &mut self,
         snapshot: &InputSnapshot,
@@ -327,13 +305,19 @@ impl EditMachine {
         // as they arrived (FA-18). The final pointer/button fields
         // are NOT consulted here — they are the same events' lossy
         // projection; the ordered stream is the truth.
-        self.focus_reset_seen = false;
+        self.begin_input_frame();
         let mut saw_cancel = false;
         for edge in &snapshot.input_edges {
             if matches!(edge, InputEdge::Cancel) {
                 saw_cancel = true;
             }
-            self.apply_edge(edge, snapshot, extent, logical, &mut outcome);
+            self.apply_edge(
+                edge,
+                snapshot.focus_owner_after_poll.or(snapshot.focus_owner),
+                extent,
+                logical,
+                &mut outcome,
+            );
         }
         // A caller that set `cancelled` without an ordered marker
         // gets the cancel at the END of the poll (the natural
@@ -345,14 +329,11 @@ impl EditMachine {
         outcome
     }
 
-    /// Applies one ordered edge to the machine (the shared step of
-    /// the real frame replay and the run loop's per-event
-    /// draggability probe). The probe reuses the same transition, so
-    /// its `drag_in_flight` is exactly what the replay will do.
-    fn apply_edge(
+    /// Applies an edge using the geometry and focus at its event position.
+    pub(super) fn apply_edge(
         &mut self,
         edge: &InputEdge,
-        snapshot: &InputSnapshot,
+        focus_after_reset: Option<FocusOwner>,
         extent: (u32, u32),
         logical: (u32, u32),
         outcome: &mut EditOutcome,
@@ -374,7 +355,7 @@ impl EditMachine {
                 // reset must behave like the same press in a later
                 // poll).
                 let effective = if self.focus_reset_seen {
-                    snapshot.focus_owner_after_poll.or(snapshot.focus_owner)
+                    focus_after_reset
                 } else {
                     focus_owner
                 };
@@ -522,10 +503,7 @@ fn pointer_pixels(
 mod tests {
     use super::VIEWPORT;
     use crate::app::viewport;
-    use engine_shell::{
-        Event, FocusOwner, InputEdge, InputSnapshot, InputState, KeyModifiers, Keycode,
-        MouseButton, MouseState, WindowEvent,
-    };
+    use engine_shell::{FocusOwner, InputEdge, InputSnapshot, MouseButton};
 
     /// The window the battery drives: the hub's menu size, renderer
     /// pixels == SDL points (logical == extent), aspect 780/460.
@@ -1395,405 +1373,6 @@ mod tests {
         assert!(one_outcome.commits.is_empty() && split_outcome.commits.is_empty());
         assert!(one_outcome.drives.is_empty() && split_outcome.drives.is_empty());
         assert!(!one.dirty() && !split.dirty());
-    }
-
-    // ═══════════════ FA-18: the integrated shell→editor battery ═══════════════
-
-    fn sdl_motion(x: f32, y: f32) -> Event {
-        Event::MouseMotion {
-            timestamp: 0,
-            window_id: 0,
-            which: 0,
-            mousestate: MouseState::from_sdl_state(0),
-            x,
-            y,
-            xrel: 0.0,
-            yrel: 0.0,
-        }
-    }
-
-    fn sdl_down(x: f32, y: f32) -> Event {
-        Event::MouseButtonDown {
-            timestamp: 0,
-            window_id: 0,
-            which: 0,
-            mouse_btn: MouseButton::Left,
-            clicks: 1,
-            x,
-            y,
-        }
-    }
-
-    fn sdl_up(x: f32, y: f32) -> Event {
-        Event::MouseButtonUp {
-            timestamp: 0,
-            window_id: 0,
-            which: 0,
-            mouse_btn: MouseButton::Left,
-            clicks: 1,
-            x,
-            y,
-        }
-    }
-
-    fn sdl_escape() -> Event {
-        Event::KeyDown {
-            timestamp: 0,
-            window_id: 0,
-            keycode: Some(Keycode::Escape),
-            scancode: None,
-            keymod: KeyModifiers::empty(),
-            repeat: false,
-            which: 0,
-            raw: 0,
-        }
-    }
-
-    fn sdl_focus_lost() -> Event {
-        Event::Window {
-            timestamp: 0,
-            window_id: 0,
-            win_event: WindowEvent::FocusLost,
-        }
-    }
-
-    /// The integrated path: the REAL shell edge stream (InputState)
-    /// feeds the REAL edit machine, and the machine's drives are
-    /// applied back to the shell's pending-interaction slot exactly
-    /// where `hub::run` applies them (after the poll). The hub's
-    /// focus re-assert is mirrored too.
-    fn run_integrated(groups: &[Vec<Event>]) -> IntegratedResult {
-        run_integrated_with_focus(groups, Some(VIEWPORT))
-    }
-
-    /// The integrated path with a chosen initial focus owner (the
-    /// non-draggable-focus counterexample uses a non-viewport one).
-    fn run_integrated_with_focus(
-        groups: &[Vec<Event>],
-        initial_focus: Option<FocusOwner>,
-    ) -> IntegratedResult {
-        let mut input = InputState::new();
-        input.set_focus_restore_owner(Some(VIEWPORT));
-        input.set_focus_owner(initial_focus);
-        let mut machine = super::EditMachine::new([0.0; 3]);
-        // The run loop's draggability shadow: the same edges, the
-        // same transitions, armed per event so a same-poll cancel
-        // cause sees exactly what the replay will do.
-        let mut probe = machine.clone();
-        let mut commits = Vec::new();
-        let mut edges = Vec::new();
-        let mut cancelled_any = false;
-        for events in groups {
-            probe.begin_probe_frame();
-            let mut seen = 0usize;
-            for event in events {
-                input.process(event);
-                let post_poll_owner = Some(input.focus_owner().unwrap_or(VIEWPORT));
-                let new_len = {
-                    let all = input.input_edges();
-                    probe.probe_edges(&all[seen..], post_poll_owner, EXTENT, EXTENT);
-                    all.len()
-                };
-                input.set_prospective_drag(probe.drag_in_flight());
-                seen = new_len;
-            }
-            let mut snapshot = input.poll();
-            cancelled_any |= snapshot.cancelled;
-            edges.extend(snapshot.input_edges.iter().copied());
-            // The hub's project-screen re-assert (run.rs): an empty
-            // focus slot returns to the viewport before the edit
-            // replay, and the replay is told that post-poll owner.
-            if input.focus_owner().is_none() {
-                input.set_focus_owner(Some(VIEWPORT));
-            }
-            snapshot.focus_owner_after_poll = input.focus_owner();
-            let outcome = machine.frame(&snapshot, EXTENT, EXTENT);
-            for drive in &outcome.drives {
-                match drive {
-                    super::InteractionDrive::Begin => {
-                        input.begin_interaction(VIEWPORT);
-                    }
-                    super::InteractionDrive::End => {
-                        input.end_interaction(VIEWPORT);
-                    }
-                }
-            }
-            commits.extend(outcome.commits);
-            // The shadow and the real replay must agree (the
-            // prospective arm is only as good as this equality).
-            assert_eq!(
-                (probe.translation(), probe.drag_in_flight(), probe.selected),
-                (
-                    machine.translation(),
-                    machine.drag_in_flight(),
-                    machine.selected
-                ),
-                "the draggability shadow tracks the real replay"
-            );
-        }
-        let tail = input.poll();
-        IntegratedResult {
-            selected: machine.selected,
-            translation: machine.translation().map(f32::to_bits),
-            drag: machine.drag.is_some(),
-            dirty: machine.dirty(),
-            commits,
-            edges,
-            cancelled_any,
-            pending: tail.pending_interaction,
-        }
-    }
-
-    #[derive(Debug, PartialEq)]
-    struct IntegratedResult {
-        selected: bool,
-        translation: [u32; 3],
-        drag: bool,
-        dirty: bool,
-        commits: Vec<([f32; 3], [f32; 3])>,
-        /// The concatenated ordered edge stream across all polls —
-        /// the partition-independence witness (one poll's stream
-        /// must equal many polls' concatenation).
-        edges: Vec<InputEdge>,
-        cancelled_any: bool,
-        pending: Option<FocusOwner>,
-    }
-
-    /// FA-18 BLOCKER (a), integrated: Press+Motion+Esc in ONE poll
-    /// must cancel exactly like Press+Motion | Esc in two. Before
-    /// the fix the shell dropped the Esc (its pending slot was not
-    /// armed until after the poll), so the one-poll drag survived.
-    #[test]
-    fn fa18_integrated_press_motion_escape_in_one_poll_cancels_like_split_polls() {
-        let press = pixel_of([0.0, 0.5, 0.0]);
-        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
-        let anchor =
-            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
-        let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        let one = run_integrated(&[vec![
-            sdl_down(press[0], press[1]),
-            sdl_motion(target[0], target[1]),
-            sdl_escape(),
-        ]]);
-        let split = run_integrated(&[
-            vec![
-                sdl_down(press[0], press[1]),
-                sdl_motion(target[0], target[1]),
-            ],
-            vec![sdl_escape()],
-        ]);
-        assert_eq!(one, split, "one poll vs split polls");
-        assert!(one.selected, "the press selected the crate");
-        assert!(!one.drag, "the same-poll Esc cancelled the drag");
-        assert!(!one.dirty, "the cancel restored the pre-drag bits");
-        assert!(one.commits.is_empty(), "a cancelled drag mints no op");
-        assert!(one.cancelled_any, "the cancel edge was delivered");
-        assert_eq!(one.pending, None, "no pending interaction survives");
-    }
-
-    /// FA-18 BLOCKER (b), integrated: Press+Motion+Release+FocusLost
-    /// in ONE poll commits exactly like the split polls — the press
-    /// ran under the focus owner that was live AT ITS EVENT
-    /// POSITION, and the release happened before the cancel.
-    #[test]
-    fn fa18_integrated_release_before_focus_loss_commits_like_split_polls() {
-        let press = pixel_of([0.0, 0.5, 0.0]);
-        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
-        let anchor =
-            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
-        let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        let one = run_integrated(&[vec![
-            sdl_down(press[0], press[1]),
-            sdl_motion(target[0], target[1]),
-            sdl_up(target[0], target[1]),
-            sdl_focus_lost(),
-        ]]);
-        let split = run_integrated(&[
-            vec![
-                sdl_down(press[0], press[1]),
-                sdl_motion(target[0], target[1]),
-                sdl_up(target[0], target[1]),
-            ],
-            vec![sdl_focus_lost()],
-        ]);
-        assert_eq!(one, split, "one poll vs split polls");
-        assert_eq!(one.commits.len(), 1, "the release committed the drag");
-        assert!(one.dirty, "the committed edit is dirty");
-        assert!(!one.drag, "the drag completed");
-        assert!(!one.cancelled_any, "the release ended it before focus loss");
-        assert_eq!(one.pending, None);
-    }
-
-    /// FA-18 BLOCKER (b) counterpart, integrated: focus loss BEFORE
-    /// the release cancels — in one poll and across polls — while
-    /// the release-before-loss case above stays a commit.
-    #[test]
-    fn fa18_integrated_focus_loss_before_release_cancels_like_split_polls() {
-        let press = pixel_of([0.0, 0.5, 0.0]);
-        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
-        let anchor =
-            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
-        let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        let one = run_integrated(&[vec![
-            sdl_down(press[0], press[1]),
-            sdl_motion(target[0], target[1]),
-            sdl_focus_lost(),
-            sdl_up(target[0], target[1]),
-        ]]);
-        let split = run_integrated(&[
-            vec![
-                sdl_down(press[0], press[1]),
-                sdl_motion(target[0], target[1]),
-            ],
-            vec![sdl_focus_lost(), sdl_up(target[0], target[1])],
-        ]);
-        assert_eq!(one, split, "one poll vs split polls");
-        assert!(one.commits.is_empty(), "the cancel preceded the release");
-        assert!(!one.dirty, "the cancel restored the pre-drag bits");
-        assert!(!one.drag);
-        assert!(one.cancelled_any);
-        assert_eq!(one.pending, None);
-    }
-
-    /// FA-18 ordering control, integrated: an Esc BEFORE the press
-    /// cancels nothing — the prospective marker is position-scoped,
-    /// not a poll-wide poison. One poll and split polls agree.
-    #[test]
-    fn fa18_integrated_escape_before_the_press_leaves_the_gesture_intact() {
-        let press = pixel_of([0.0, 0.5, 0.0]);
-        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
-        let anchor =
-            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
-        let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        let one = run_integrated(&[vec![
-            sdl_escape(),
-            sdl_down(press[0], press[1]),
-            sdl_motion(target[0], target[1]),
-            sdl_up(target[0], target[1]),
-        ]]);
-        let split = run_integrated(&[
-            vec![sdl_escape()],
-            vec![
-                sdl_down(press[0], press[1]),
-                sdl_motion(target[0], target[1]),
-                sdl_up(target[0], target[1]),
-            ],
-        ]);
-        assert_eq!(one, split, "one poll vs split polls");
-        assert_eq!(one.commits.len(), 1, "the later gesture committed");
-        assert!(!one.cancelled_any, "an idle Esc is not a cancel edge");
-        assert!(one.dirty);
-        assert_eq!(one.pending, None);
-    }
-
-    /// FA-18 focus re-acquisition, integrated: a press AFTER a
-    /// same-poll focus reset runs under the owner the hub
-    /// re-establishes after the poll — exactly as if it had arrived
-    /// in a later poll. The per-edge focus owner alone would miss
-    /// this (the slot is empty at the event); the FocusLost marker
-    /// plus the post-poll owner closes the partition gap.
-    #[test]
-    fn fa18_integrated_press_after_focus_loss_uses_the_reasserted_owner() {
-        let press = pixel_of([0.0, 0.5, 0.0]);
-        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
-        let anchor =
-            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
-        let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        let one = run_integrated(&[vec![
-            sdl_down(press[0], press[1]),
-            sdl_motion(target[0], target[1]),
-            sdl_focus_lost(),
-            sdl_up(target[0], target[1]),
-            sdl_down(press[0], press[1]),
-            sdl_motion(target[0], target[1]),
-            sdl_up(target[0], target[1]),
-        ]]);
-        let split = run_integrated(&[
-            vec![
-                sdl_down(press[0], press[1]),
-                sdl_motion(target[0], target[1]),
-                sdl_focus_lost(),
-                sdl_up(target[0], target[1]),
-            ],
-            vec![
-                sdl_down(press[0], press[1]),
-                sdl_motion(target[0], target[1]),
-                sdl_up(target[0], target[1]),
-            ],
-        ]);
-        assert_eq!(one, split, "one poll vs split polls");
-        assert_eq!(
-            one.commits.len(),
-            1,
-            "the post-reset press committed under the re-asserted owner"
-        );
-        assert!(one.dirty);
-        assert!(!one.drag);
-        assert_eq!(one.pending, None);
-    }
-
-    /// FA-18 round-2 counterexample, integrated: a press that CANNOT
-    /// become a drag (a ray miss) plus Esc must produce NO Cancel
-    /// marker and no `cancelled` flag — in one poll and split polls.
-    /// The draggability shadow arms the prospective state only when
-    /// the real replay would begin a drag, so the ignored press
-    /// leaves no phantom cancellation behind.
-    #[test]
-    fn fa18_integrated_a_ray_miss_press_does_not_arm_a_cancel() {
-        let miss = pixel_of([0.0, 2.8, -4.1]);
-        let (origin, direction) = viewport::pointer_ray(miss, EXTENT);
-        assert!(
-            viewport::ground_point(origin, direction).is_some(),
-            "the miss fixture is a valid ground-plane ray"
-        );
-        let one = run_integrated(&[vec![
-            sdl_down(miss[0], miss[1]),
-            sdl_motion(miss[0], miss[1]),
-            sdl_escape(),
-        ]]);
-        let split = run_integrated(&[
-            vec![sdl_down(miss[0], miss[1]), sdl_motion(miss[0], miss[1])],
-            vec![sdl_escape()],
-        ]);
-        assert_eq!(one, split, "one poll vs split polls");
-        assert!(
-            !one.edges
-                .iter()
-                .any(|edge| matches!(edge, InputEdge::Cancel)),
-            "an ignored press emits no Cancel marker"
-        );
-        assert!(!one.cancelled_any, "an ignored press cancels nothing");
-        assert!(!one.selected, "the ray missed the crate");
-        assert!(!one.drag);
-        assert!(!one.dirty);
-        assert_eq!(one.pending, None);
-    }
-
-    /// FA-18 round-2 counterexample, focus half: a press while a
-    /// non-viewport consumer owns focus cannot begin a drag, so its
-    /// same-poll Esc is equally inert — in one poll and split polls.
-    #[test]
-    fn fa18_integrated_a_non_viewport_focus_press_does_not_arm_a_cancel() {
-        let press = pixel_of([0.0, 0.5, 0.0]);
-        let one = run_integrated_with_focus(
-            &[vec![sdl_down(press[0], press[1]), sdl_escape()]],
-            Some(PATH_FIELD),
-        );
-        let split = run_integrated_with_focus(
-            &[vec![sdl_down(press[0], press[1])], vec![sdl_escape()]],
-            Some(PATH_FIELD),
-        );
-        assert_eq!(one, split, "one poll vs split polls");
-        assert!(
-            !one.edges
-                .iter()
-                .any(|edge| matches!(edge, InputEdge::Cancel)),
-            "a non-owner press emits no Cancel marker"
-        );
-        assert!(!one.cancelled_any, "a non-owner press cancels nothing");
-        assert!(one.selected, "selection is the viewport's own state");
-        assert!(!one.drag);
-        assert_eq!(one.pending, None);
     }
 
     /// WITNESS (the signed-zero flip, #226's residual in these

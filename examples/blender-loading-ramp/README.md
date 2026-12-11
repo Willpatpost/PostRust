@@ -15,8 +15,20 @@ Import [loading-ramp.glb](loading-ramp.glb) to try the finished prop, or open [l
 
 1. Open the blend file in **Blender 4.5.9 LTS**. Select **Loading ramp** and enter **Edit Mode**. To make the change easy to spot, raise the two top vertices at the high edge. Return to **Object Mode**. Keeping edits in mesh space leaves the object at the origin with identity rotation and scale.
 2. Keep one mesh, one UV map, and one opaque material. The supplied material uses a base color, metallic and roughness, with backface culling enabled. Keep normals and UVs in the export. Leave tangents, vertex colors, compression and textures off.
-3. Choose **File → Export → glTF 2.0**. Use **glTF Binary (.glb)**, enable **Selected Objects**, and keep **+Y Up** enabled. Export the selected ramp as `ramp-stock.glb`.
-4. Run the preparation script with Python 3.8 or later. The output path must be new. Then import that output through the editor's **I** action.
+3. In **Edit → Preferences → Add-ons**, use **Install from Disk** to install [`prepare_mesh.py`](prepare_mesh.py). Enable **PostRust Static Mesh**. Select only the ramp in Object Mode and choose **File → Export → Check for PostRust**. Fix any issues listed in the dialog.
+4. Choose **File → Export → PostRust Static Mesh (.glb)**. Select a destination in your scratch folder and import the resulting GLB in PostRust. A failed re-export preserves the previous GLB at that destination.
+
+The add-on evaluates visible Mirror modifiers and the single fixed-count, constant-offset Array used by the stair flights. For another modifier configuration, keep the source object and convert a duplicate using **Object → Convert → Mesh**. Select only the baked copy, run the check again, and export it.
+
+### Export an assembly
+
+Select two or more unparented mesh objects in Object Mode and use **File → Export → Check PostRust Assembly**. Each piece needs one UV map with the same name, the same opaque material in its only material slot, and a unique object name. Positions may differ. Orientations are limited to quarter turns about the principal axes with unit scale.
+
+Use **File → Export → PostRust Assembly (.glb)**. The exporter evaluates visible supported modifiers and joins transformed copies in object-name order in a temporary scene. The editable pieces, original scene, and selection remain available on return. A refused export preserves the last good GLB. Try the [quarter-turn stairs](../../docs/BLENDER-AUTHORING-WALKTHROUGH.md) and [raised loading platform](../blender-loading-platform/README.md).
+
+### Prepare a stock GLB from the command line
+
+Choose **File → Export → glTF 2.0**. Use **glTF Binary (.glb)**, enable **Selected Objects**, and keep **+Y Up** enabled. Export as `ramp-stock.glb`. Run the same file with Python 3.8 or later and a new output path, then import the prepared file through the editor's **I** action.
 
 ```powershell
 python prepare_mesh.py ramp-stock.glb ramp-for-editor.glb

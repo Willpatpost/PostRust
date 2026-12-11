@@ -9,6 +9,8 @@
 //! `app::hub::run_hub` path is unchanged) and the 19-test battery
 //! to `battery`.)
 
+mod composition;
+mod focus;
 mod view;
 
 mod run;
@@ -22,21 +24,27 @@ use std::f32::consts::FRAC_PI_3;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use composition::{
+    MAX_PREVIEW_VERTICES, checked_preview_vertices, composed_scene, expanded_vertices,
+    read_placed_mesh,
+};
 use engine_core::{Decoder, Encoder};
+use engine_persist::hash::hash_object;
 use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, SceneFrame, SceneProgram,
 };
-use engine_shell::{Keycode, ShellApp};
+use engine_shell::{InputState, Keycode};
+use focus::FocusTarget;
 
 use super::ProjectService;
 use super::edit::{self, EditMachine, EditOutcome};
 use super::gltf;
 use super::inspector::{self, AXIS_NAMES, Inspector, TransformGroup};
 use super::outliner::Outliner;
-use super::play::PlaySession;
+use super::play::{PlayPhase, PlaySession};
 use super::preferences::{Preferences, PreferencesStore};
-use super::scene::{AssetKind, AssetRef, triples_bit_identical};
+use super::scene::{AssetKind, triples_bit_identical};
 use super::viewport;
 
 const RECENT_PAGE_SIZE: usize = 4;
@@ -91,12 +99,10 @@ fn admitted_mesh_envelope(source: &[u8]) -> Vec<u8> {
 /// (the scene's reference names a static mesh but the stored bytes
 /// are not the admitted-mesh form), a truncated or trailing form,
 /// or an oversized payload.
-fn admitted_mesh_source(envelope: &[u8]) -> Result<Vec<u8>, engine_core::SaveError> {
+fn admitted_mesh_source(envelope: &[u8]) -> Result<&[u8], engine_core::SaveError> {
     let mut decoder = Decoder::new(envelope);
     decoder.read_domain(ADMITTED_MESH_DOMAIN)?;
-    let source = decoder
-        .read_bytes(MAX_MESH_BYTES, ADMITTED_MESH_DOMAIN)?
-        .to_vec();
+    let source = decoder.read_bytes(MAX_MESH_BYTES, ADMITTED_MESH_DOMAIN)?;
     decoder.finish()?;
     Ok(source)
 }
@@ -161,31 +167,12 @@ enum Screen {
     Project(Box<ProjectScreen>),
 }
 
-/// The M5 placed-mesh composition state (the crate-mesh
-/// replacement): what the screen's last successful compose
-/// produced, and whether the authored state has moved past it.
-/// The hub loop attaches exactly the programs
-/// [`ProjectScreen::composed_program`] produces (deduplicating
-/// against what the renderer already holds), so this state drives
-/// two decisions: the ATTACH (staleness) and the crate box's
-/// GIZMO condition (the placed form + the composition's
-/// translation base).
+/// Tracks the preview displayed for the project's authored scene.
 struct Composition {
-    /// The last SUCCESSFUL placed composition — the reference room
-    /// MERGED with every static mesh the scene references. `None`
-    /// while the scene references no assets (the un-placed form:
-    /// the crate mesh is the object's screen presence, the loop's
-    /// room-only attach owns the scene) and while a compose
-    /// refused (the crate-mesh FALLBACK renders — the object stays
-    /// visible and editable; the typed refusal waits in the
-    /// screen's refusal slot).
-    produced: Option<SceneProgram>,
-    /// The working translation `produced` was built at — the
-    /// gizmo's comparison base: the crate box renders while the
-    /// working translation is AHEAD of the composition (the live
-    /// edit's visible, pickable target), and clears at the commit
-    /// (the compose runs the same frame, when the condition
-    /// closes). Meaningless while `produced` is `None`.
+    /// Expanded vertex count of the last successful placed preview, including the room.
+    /// Its absence enables the crate box for an empty or refused preview.
+    placed_vertices: Option<usize>,
+    /// Working translation at which the placed preview was built.
     at: [f32; 3],
     /// Whether the authored state moved past the composition —
     /// set at open, by the import action, and by every gesture
@@ -259,6 +246,7 @@ impl ProjectScreen {
     /// flag, the owner's one-entry-per-completed-drag ruling), and
     /// the viewport's pick state mirrors into the outliner (the
     /// sync ruling: selecting in either place selects in both).
+    #[cfg(test)]
     fn step_edit(
         &mut self,
         snapshot: &engine_shell::InputSnapshot,
@@ -266,6 +254,11 @@ impl ProjectScreen {
         logical: (u32, u32),
     ) -> EditOutcome {
         let outcome = self.edit.frame(snapshot, extent, logical);
+        self.accept_edit_outcome(&outcome);
+        outcome
+    }
+
+    fn accept_edit_outcome(&mut self, outcome: &EditOutcome) {
         if !outcome.commits.is_empty() {
             let id = self.service.object().id;
             for (before, after) in &outcome.commits {
@@ -282,7 +275,6 @@ impl ProjectScreen {
         }
         let picked = self.edit.selected().then_some(self.service.object().id);
         self.outliner.sync_from_viewport(picked);
-        outcome
     }
 
     /// M5: the composed scene program when the composition is
@@ -301,7 +293,8 @@ impl ProjectScreen {
     /// composition differs). A typed refusal — a missing or
     /// corrupt asset file, a source that no longer parses — leaves
     /// the composition unproduced with the refusal in
-    /// [`Self::take_refusal`]: the crate-mesh fallback renders,
+    /// [`Self::take_refusal`]: the room replaces any formerly attached
+    /// scene and the crate-mesh fallback renders,
     /// the project stays usable, and the next staleness (the next
     /// committed edit, the next open) retries — restoring the
     /// asset file heals.
@@ -310,21 +303,22 @@ impl ProjectScreen {
             return None;
         }
         self.composition.stale = false;
-        let references = &self.service.object().assets;
+        let references = self.service.asset_references();
         if references.is_empty() {
+            self.composition.placed_vertices = None;
             return Some(viewport::room_description().into_program());
         }
         let translation = self.edit.translation();
-        match composed_scene(&self.service, references, translation) {
+        match composed_scene(&self.service, references, translation, MAX_PREVIEW_VERTICES) {
             Ok(program) => {
-                self.composition.produced = Some(program.clone());
+                self.composition.placed_vertices = Some(program.mesh.vertices.len());
                 self.composition.at = translation;
                 Some(program)
             }
             Err(refusal) => {
                 self.refusal = Some(refusal);
-                self.composition.produced = None;
-                None
+                self.composition.placed_vertices = None;
+                Some(viewport::room_description().into_program())
             }
         }
     }
@@ -340,7 +334,7 @@ impl ProjectScreen {
     /// regardless of the rendered mesh — and the mesh re-attaches
     /// at the commit, the same frame this condition closes).
     fn crate_gizmo(&self) -> bool {
-        match self.composition.produced.as_ref() {
+        match self.composition.placed_vertices {
             None => true,
             // (The bit-exact move law, the #226 seam) A sign-only
             // flip between the placed composition's translation and
@@ -348,6 +342,47 @@ impl ProjectScreen {
             // `f32 !=` that equated the zeros would hide it.
             Some(_) => !triples_bit_identical(&self.composition.at, &self.edit.translation()),
         }
+    }
+
+    fn check_import_preview(
+        &self,
+        envelope: &[u8],
+        candidate_vertices: usize,
+        limit: usize,
+    ) -> Result<(), String> {
+        let references = self.service.asset_references();
+        if references.is_empty() {
+            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
+            return Ok(());
+        }
+        let candidate = hash_object(envelope);
+        if !self.composition.stale
+            && let Some(current) = self.composition.placed_vertices
+        {
+            // A reference to the same content is already included in the preview.
+            let additional = if references
+                .binary_search_by_key(&candidate, |reference| reference.hash)
+                .is_ok()
+            {
+                0
+            } else {
+                candidate_vertices
+            };
+            checked_preview_vertices(current, additional, limit)?;
+            return Ok(());
+        }
+        // The source just admitted by the importer supplies its own size. This
+        // also allows reimport to restore a missing copy under that identity.
+        let mut total =
+            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
+        for reference in references
+            .iter()
+            .filter(|reference| reference.hash != candidate)
+        {
+            let mesh = read_placed_mesh(&self.service, reference)?;
+            total = checked_preview_vertices(total, expanded_vertices(&mesh), limit)?;
+        }
+        Ok(())
     }
 
     /// The offerable undo depth — the op-stack's minted history
@@ -505,120 +540,6 @@ impl ProjectScreen {
     }
 }
 
-// ═══════════════ the M5 placed-scene composition (the m5c lane) ═══════════════
-
-/// M5: composes the placed scene — the reference room's program
-/// MERGED with every referenced static mesh's imported program,
-/// each translated to the object's current working translation.
-/// The merge (per mesh): the mesh's vertices append TRANSLATED (a
-/// translation is the one transform the authored object owns —
-/// normals and UVs pass through untouched, pure f32 adds in fixed
-/// axis order); its materials append with their texture indices
-/// re-based past the room's table; its draw ranges append over
-/// the expanded vertices; the bounds UNION; the room's draw
-/// table, ground plan, and light-facing content pass through
-/// VERBATIM (the floor is still the floor; the room's materials
-/// keep their indices).
-///
-/// RECORDED CHOICE — the mesh's INDEXED form (R11, the importer's
-/// own output when the file carries indices) is DE-INDEXED into
-/// the vertex-space draw table: the same triangles in the same
-/// order as the stream draws them, emitted as vertex-order
-/// triangles. The rejected alternative — merging the index stream
-/// (the room re-expressed as identity indices, the mesh's indices
-/// offset past the room's vertices, the stream's width renegotiated
-/// when the sum passes 65 536) — renders nothing different (the
-/// de-indexed expansion draws identical triangles in identical
-/// order) and buys only the index buffer's vertex deduplication on
-/// a composition that already holds the room's 144 vertex-space
-/// draws; the importer's own indexed output stays the m5a-pinned
-/// contract, and an all-indexed composition is a future consumer's
-/// question (the lightweight-source law). Fixed-order and
-/// deterministic: the same inputs produce the same program on
-/// every platform (the battery's double-run identity).
-fn composed_scene(
-    project: &ProjectService,
-    references: &[AssetRef],
-    translation: [f32; 3],
-) -> Result<SceneProgram, String> {
-    let mut composed = viewport::room_description().into_program();
-    for reference in references {
-        let envelope = project
-            .read_asset(reference)
-            .map_err(|error| format!("The placed mesh is unusable. {error}"))?;
-        let source = admitted_mesh_source(&envelope)
-            .map_err(|error| format!("The placed mesh {} is unusable. {error}", reference.hash))?;
-        let mesh = gltf::import(&source)
-            .map_err(|error| format!("The placed mesh {} is unusable. {error}", reference.hash))?;
-        merge_program(&mut composed, &mesh, translation);
-    }
-    Ok(composed)
-}
-
-/// Merges one imported mesh program into the composed program at
-/// the translation — [`composed_scene`]'s per-mesh step (see its
-/// doc for the recorded de-indexing choice). The mesh's triangles
-/// emit in DRAW ORDER: the index stream's fetch order when the
-/// program carries the R11 extension, the vertex order when it is
-/// already flat — either way the same triangles the mesh's own
-/// draw table would draw, as vertex-order triangles.
-fn merge_program(composed: &mut SceneProgram, mesh: &SceneProgram, translation: [f32; 3]) {
-    let base = composed.mesh.vertices.len() as u32;
-    // The mesh's draw table in its own space — index space for the
-    // indexed form (the expansion is the stream's fetch order), the
-    // vertex space for the flat form (the expansion is the vertex
-    // order; the draws map by accumulation).
-    let (expansion, draws) = match mesh.indexed.as_ref() {
-        Some(indexed) => {
-            let fetch: Vec<u32> = (0..indexed.stream.len())
-                .map(|position| indexed.stream.index(position))
-                .collect();
-            (fetch, indexed.draws.clone())
-        }
-        None => (
-            (0..mesh.mesh.vertices.len() as u32).collect(),
-            mesh.mesh.draws.clone(),
-        ),
-    };
-    for index in expansion {
-        // The importer admitted the program (admit runs inside
-        // `import`), so every index is in-bounds — the admission
-        // is the guarantee, the renderer's own stance over
-        // admitted data.
-        let mut vertex = mesh.mesh.vertices[index as usize];
-        for (position, offset) in vertex.pos.iter_mut().zip(translation) {
-            *position += offset;
-        }
-        composed.mesh.vertices.push(vertex);
-    }
-    // The mesh's materials, their texture indices re-based past
-    // the composed table's current tail, then its textures — the
-    // re-base happens before the append so the new indices address
-    // the merged table.
-    let texture_base = composed.textures.len() as u32;
-    for material in &mesh.materials {
-        let mut material = *material;
-        material.texture += texture_base;
-        composed.materials.push(material);
-    }
-    composed.textures.extend(mesh.textures.iter().cloned());
-    for range in draws {
-        composed
-            .mesh
-            .draws
-            .push(base + range.start..base + range.end);
-    }
-    // The bounds union — the fixed-order per-axis min/max fold.
-    let min = std::array::from_fn(|axis| {
-        composed.bounds.min[axis].min(mesh.bounds.min[axis] + translation[axis])
-    });
-    let max = std::array::from_fn(|axis| {
-        composed.bounds.max[axis].max(mesh.bounds.max[axis] + translation[axis])
-    });
-    composed.bounds.min = min;
-    composed.bounds.max = max;
-}
-
 impl Screen {
     fn text_field(&mut self) -> Option<&mut PathField> {
         match self {
@@ -635,6 +556,8 @@ struct Hub {
     preferences: Preferences,
     preferences_error: Option<String>,
     pressed: Option<Action>,
+    keyboard_focus: Option<FocusTarget>,
+    hovered: Option<FocusTarget>,
     browse_requested: bool,
     quit: bool,
 }
@@ -648,6 +571,8 @@ impl Hub {
             preferences: Preferences::default(),
             preferences_error: None,
             pressed: None,
+            keyboard_focus: None,
+            hovered: None,
             browse_requested: false,
             quit: false,
         };
@@ -656,6 +581,7 @@ impl Hub {
     }
 
     fn apply(&mut self, action: Action) {
+        let focus_scope = self.focus_scope();
         self.pressed = None;
         match (&self.screen, action) {
             (Screen::Home, Action::Choose(choice)) => {
@@ -711,11 +637,28 @@ impl Hub {
             (Screen::Project(_), Action::Step) => self.request_play_step(),
             (Screen::Project(_), Action::Stop) => self.stop_play(),
             (Screen::Project(_), Action::Import) => self.open_import_form(),
-            (Screen::Project(_), Action::ConfirmImport) => self.confirm_import(),
+            (Screen::Project(_), Action::ConfirmImport) => {
+                self.confirm_import(MAX_PREVIEW_VERTICES)
+            }
             (Screen::Project(_), Action::CancelImport) => self.cancel_import(),
             (Screen::Home | Screen::Project(_), Action::Quit) => self.quit = true,
             _ => {}
         }
+        if self.focus_scope() != focus_scope {
+            self.keyboard_focus = None;
+            self.hovered = None;
+        }
+    }
+
+    fn focus_scope(&self) -> (std::mem::Discriminant<Screen>, Option<PlayPhase>, bool) {
+        let (phase, importing) = match &self.screen {
+            Screen::Project(state) => (
+                state.play.as_ref().map(PlaySession::phase),
+                state.import.is_some(),
+            ),
+            _ => (None, false),
+        };
+        (std::mem::discriminant(&self.screen), phase, importing)
     }
 
     fn browse_dialog(&self) -> Option<(engine_shell::dialog::PathDialog, Option<&Path>)> {
@@ -738,9 +681,16 @@ impl Hub {
     fn finish_browse(&mut self, selection: engine_shell::dialog::PathSelection) {
         let mut path = match selection {
             Ok(Some(path)) => path,
-            Ok(None) => return,
+            // A cancelled picker leaves the form live — the field
+            // retakes keyboard focus so typing continues (the
+            // Browse press left it on the button).
+            Ok(None) => {
+                self.refocus_path_field();
+                return;
+            }
             Err(error) => {
                 self.error = Some(format!("Open file browser. {error}"));
+                self.refocus_path_field();
                 return;
             }
         };
@@ -776,9 +726,13 @@ impl Hub {
         {
             Ok(()) => {
                 *field = replacement;
+                self.keyboard_focus = Some(FocusTarget::Path);
                 self.error = None;
             }
-            Err(error) => self.error = Some(error.to_owned()),
+            Err(error) => {
+                self.error = Some(error.to_owned());
+                self.refocus_path_field();
+            }
         }
     }
 
@@ -788,6 +742,9 @@ impl Hub {
         };
         if field.value.is_empty() {
             self.error = Some("Enter a project folder path.".to_owned());
+            // The refused confirm leaves the form live — the field
+            // retakes keyboard focus so typing continues.
+            self.refocus_path_field();
             return;
         }
         let path = Path::new(&field.value);
@@ -835,13 +792,18 @@ impl Hub {
                     play: None,
                     import: None,
                     composition: Composition {
-                        produced: None,
+                        placed_vertices: None,
                         at: [0.0; 3],
                         stale: true,
                     },
                 }));
             }
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => {
+                self.error = Some(error.to_string());
+                // A create/open refusal leaves the form live — the
+                // field retakes keyboard focus so typing continues.
+                self.refocus_path_field();
+            }
         }
     }
 
@@ -987,7 +949,7 @@ impl Hub {
     /// the last working asset and the placed composition are
     /// exactly what they were (the failed-reimport leg the M5 exit
     /// demonstration names).
-    fn confirm_import(&mut self) {
+    fn confirm_import(&mut self, limit: usize) {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
@@ -996,6 +958,10 @@ impl Hub {
         };
         if field.value.is_empty() {
             self.error = Some("Enter the glTF file's path.".to_owned());
+            // Every refusal keeps the form live — the field retakes
+            // keyboard focus so typing continues (the confirm press
+            // may have left it on the button).
+            self.refocus_path_field();
             return;
         }
         let path = PathBuf::from(&field.value);
@@ -1014,14 +980,24 @@ impl Hub {
                     ),
                     other => other.to_string(),
                 });
+                self.refocus_path_field();
                 return;
             }
         };
-        if let Err(refusal) = gltf::import(&source) {
+        let candidate = match gltf::import(&source) {
+            Ok(program) => expanded_vertices(&program),
+            Err(refusal) => {
+                self.error = Some(format!("Import the mesh. {refusal}"));
+                self.refocus_path_field();
+                return;
+            }
+        };
+        let envelope = admitted_mesh_envelope(&source);
+        if let Err(refusal) = state.check_import_preview(&envelope, candidate, limit) {
             self.error = Some(format!("Import the mesh. {refusal}"));
+            self.refocus_path_field();
             return;
         }
-        let envelope = admitted_mesh_envelope(&source);
         let reference = match state
             .service
             .register_asset(AssetKind::StaticMesh, envelope)
@@ -1029,11 +1005,13 @@ impl Hub {
             Ok(registered) => registered.reference,
             Err(error) => {
                 self.error = Some(format!("Register the mesh. {error}"));
+                self.refocus_path_field();
                 return;
             }
         };
         if let Err(error) = state.service.attach_asset(reference) {
             self.error = Some(format!("Attach the mesh reference. {error}"));
+            self.refocus_path_field();
             return;
         }
         // Placed: the form ends on success, the composition goes
@@ -1097,6 +1075,7 @@ impl Hub {
         };
         if field.value.is_empty() {
             self.error = Some("Enter an existing folder or select Reset.".to_owned());
+            self.refocus_path_field();
             return;
         }
         self.set_project_directory(Some(PathBuf::from(&field.value)));
@@ -1152,6 +1131,9 @@ impl Hub {
             && state.inspector.is_active()
         {
             self.error = state.inspector.type_text(text).err().map(str::to_owned);
+            return;
+        }
+        if !self.path_focused() {
             return;
         }
         // M5: the live import form takes it next (the same
@@ -1216,6 +1198,10 @@ impl Hub {
                 }
                 (Keycode::F3, _) if !repeat => KeyRoute::Action(Action::Browse),
                 (Keycode::Escape, _) => KeyRoute::Action(Action::CancelImport),
+                (Keycode::A, true) => {
+                    field.select_all = true;
+                    KeyRoute::ImportEntry
+                }
                 (Keycode::V, true) if !repeat => KeyRoute::PastePath,
                 (Keycode::Backspace | Keycode::Delete, _) => {
                     field.delete(key == Keycode::Backspace);
@@ -1282,40 +1268,43 @@ impl Hub {
         }
     }
 
-    /// The raw key's shell-drive wrapper: the m2c/m3 drives around
-    /// the decision [`Self::key_route`] made (the batteries drive
-    /// the decision directly; this half needs the real `ShellApp`).
-    fn key(&mut self, key: Keycode, shortcut: bool, repeat: bool, app: &mut ShellApp) {
-        match self.key_route(key, shortcut, repeat) {
+    /// Complete a routed key while its position in the shell's event stream is known.
+    fn drive_key(
+        &mut self,
+        route: KeyRoute,
+        input: &mut InputState,
+        clipboard_text: &impl Fn() -> Result<String, String>,
+    ) {
+        match route {
             KeyRoute::Action(action) => self.apply(action),
+            KeyRoute::ActivateOutliner => {
+                self.drive_project_press(None, Some(0), None, input);
+            }
+            KeyRoute::ActivateGroup(group) => {
+                self.drive_project_press(None, None, Some(group), input);
+            }
+            KeyRoute::ActivateAxis(axis) => {
+                self.drive_project_press(Some(axis), None, None, input);
+            }
             KeyRoute::CommitEntry => {
                 self.commit_inspector_entry();
-                // The commit-shaped end (no cancel edge), then the
-                // keyboard returns to the viewport.
-                app.end_interaction(inspector::INSPECTOR);
-                app.set_focus_owner(Some(edit::VIEWPORT));
+                if !self.inspector_active() {
+                    input.end_interaction(inspector::INSPECTOR);
+                    input.set_focus_owner(Some(edit::VIEWPORT));
+                }
             }
             KeyRoute::CancelEntry => {
                 self.cancel_inspector_entry();
-                // The Esc press already cancelled the pending entry
-                // with the m2b edge; the ownership transfer finds
-                // nothing pending, so no second edge fires.
-                app.set_focus_owner(Some(edit::VIEWPORT));
+                input.set_focus_owner(Some(edit::VIEWPORT));
             }
-            KeyRoute::PastePath => {
-                let clipboard = app.window().subsystem().clipboard();
-                match clipboard.clipboard_text() {
-                    Ok(text) => self.text(clipboard_path(&text)),
-                    Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
-                }
-            }
-            KeyRoute::PasteEntry => {
-                let clipboard = app.window().subsystem().clipboard();
-                match clipboard.clipboard_text() {
-                    Ok(text) => self.text(&text),
-                    Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
-                }
-            }
+            KeyRoute::PastePath => match clipboard_text() {
+                Ok(text) => self.text(clipboard_path(&text)),
+                Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
+            },
+            KeyRoute::PasteEntry => match clipboard_text() {
+                Ok(text) => self.text(&text),
+                Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
+            },
             KeyRoute::Undo => {
                 // The screen's journaled-inverse decision; the
                 // (practically unreachable — the crossing lock
@@ -1341,8 +1330,29 @@ impl Hub {
         }
     }
 
+    fn drive_project_press(
+        &mut self,
+        field: Option<usize>,
+        row: Option<usize>,
+        group: Option<TransformGroup>,
+        input: &mut InputState,
+    ) {
+        let had_entry = self.inspector_active();
+        match self.project_press(field, row, group) {
+            ProjectPress::BeginEntry => {
+                input.set_focus_owner(Some(inspector::INSPECTOR));
+                input.begin_interaction(inspector::INSPECTOR);
+            }
+            ProjectPress::EndEntry => input.set_focus_owner(Some(edit::VIEWPORT)),
+            ProjectPress::Hud if had_entry && !self.inspector_active() => {
+                input.set_focus_owner(Some(edit::VIEWPORT));
+            }
+            ProjectPress::Hud | ProjectPress::Viewport => {}
+        }
+    }
+
     /// Commits the active inspector entry — the Enter gesture's
-    /// decision half (hub.key performs the shell drives around it;
+    /// decision half (drive_key performs the shell drives around it;
     /// the batteries drive this directly). An invalid draft refuses
     /// — the correction path: the entry stays live and the last
     /// valid value holds — with the error line naming the field.
@@ -1570,12 +1580,15 @@ enum ProjectPress {
 }
 
 /// One raw key's route (M3): the pure decision [`Hub::key_route`]
-/// returns and [`Hub::key`] drives. The variants the batteries
+/// returns and [`Hub::drive_key`] drives. The variants the batteries
 /// assert directly; the shell drives live only in the wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyRoute {
     /// Apply a button action (the button lookup's result).
     Action(Action),
+    ActivateOutliner,
+    ActivateGroup(TransformGroup),
+    ActivateAxis(usize),
     /// Enter: commit the active inspector entry.
     CommitEntry,
     /// Esc: cancel the active inspector entry.

@@ -730,7 +730,9 @@ done
 # ignored 53 and result lines 61 unmoved; Windows composes
 # 835 -> 846 — crate-internal lib tests, no cfg gates, no new
 # binaries).
-[ "$heavy_sum_p" -eq 1212 ] && note "the three heavy-group passed pins sum to the current aggregate (1212)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1212"
+# The UI adds 20 unconditional tests in g1, including four from its
+# review. The Windows g1 result was 866/53/61 at tree 4e912cc0.
+[ "$heavy_sum_p" -eq 1232 ] && note "the three heavy-group passed pins sum to the current aggregate (1232)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1232"
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 
@@ -1246,6 +1248,34 @@ if macos_fmt_census "$doctor"; then
 else
   note "an fmt step re-added to macos-arm64 breaks the census"
 fi
+
+echo "vendored SQLite path filters:"
+sqlite_filters() {
+  awk '
+    /^  [[:alnum:]_]+:/ { event=$1; paths=0 }
+    /^    paths:/ { paths=1 }
+    /^    [[:alnum:]_]+:/ && $1 != "paths:" { paths=0 }
+    paths && $1 == "-" && $2 == "\"vendored/sqlite/**\"" { hits[event]++ }
+    END { exit !(hits["push:"] == 1 && hits["pull_request:"] == 1) }
+  ' "$1"
+}
+if sqlite_filters "$wf"; then
+  note "SQLite source changes trigger both push and pull_request"
+else
+  failed "the vendored SQLite path must be in both event path filters"
+fi
+for event in push pull_request; do
+  awk -v event="$event:" '
+    /^  [[:alnum:]_]+:/ { current=$1 }
+    current == event && $2 == "\"vendored/sqlite/**\"" { next }
+    { print }
+  ' "$wf" > "$tmp/sqlite-filter.yml"
+  if sqlite_filters "$tmp/sqlite-filter.yml"; then
+    failed "dropping the vendored SQLite path from $event passed"
+  else
+    note "dropping the vendored SQLite path from $event fails"
+  fi
+done
 
 if [ "$failures" -ne 0 ]; then
   printf 'ci-count-gate-selftest: %d FAILURE(S)\n' "$failures"

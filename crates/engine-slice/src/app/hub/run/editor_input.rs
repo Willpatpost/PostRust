@@ -1,0 +1,1228 @@
+use engine_shell::{Event, InputState, KeyModifiers, MouseButton, WindowEvent};
+
+use super::super::{Action, FocusTarget, Hub, Screen, edit};
+use super::Layout;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Geometry {
+    pub extent: (u32, u32),
+    pub logical: (u32, u32),
+    pub content_scale: f32,
+}
+
+impl Geometry {
+    fn observe(&mut self, event: &Event) -> bool {
+        let Event::Window { win_event, .. } = event else {
+            return false;
+        };
+        let previous = *self;
+        match *win_event {
+            WindowEvent::Resized(width, height) => {
+                let logical = (width.max(0) as u32, height.max(0) as u32);
+                if self.extent == self.logical {
+                    self.extent = logical;
+                }
+                self.logical = logical;
+            }
+            WindowEvent::PixelSizeChanged(width, height) => {
+                self.extent = (width.max(0) as u32, height.max(0) as u32);
+            }
+            _ => {}
+        }
+        previous != *self
+    }
+
+    pub(super) fn layout(self) -> Layout {
+        Layout::for_window(self.extent, self.logical, self.content_scale)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct EditorInput {
+    seen: usize,
+    outcome: edit::EditOutcome,
+    pub redraw: bool,
+    pub moved: bool,
+}
+
+impl EditorInput {
+    pub(super) fn begin(&mut self, hub: &mut Hub) {
+        self.seen = 0;
+        self.redraw = false;
+        self.moved = false;
+        if let Screen::Project(state) = &mut hub.screen {
+            state.edit.begin_input_frame();
+        }
+    }
+
+    fn target(hub: &Hub, geometry: Geometry, point: [f32; 2]) -> Option<FocusTarget> {
+        let layout = geometry.layout();
+        if let Some(action) = layout.button_at(hub, geometry.logical, point) {
+            return Some(FocusTarget::Button(action));
+        }
+        if layout.path_at(hub, geometry.logical, point) {
+            return Some(FocusTarget::Path);
+        }
+        if let Screen::Project(state) = &hub.screen
+            && state.play.is_none()
+            && state.import.is_none()
+        {
+            if state.outliner.selected().is_some() {
+                if let Some(group) = layout.inspector_group_at(geometry.logical, point) {
+                    return Some(FocusTarget::Group(group));
+                }
+                if let Some(axis) = layout.inspector_field_at(geometry.logical, point) {
+                    return Some(FocusTarget::Axis(axis));
+                }
+            }
+            if layout.outliner_row_at(geometry.logical, point).is_some() {
+                return Some(FocusTarget::Outliner);
+            }
+        }
+        None
+    }
+
+    /// One event at the run loop's closure position: the shell has
+    /// already processed the event into `input`. The focus-owner
+    /// re-assert rides EVERY event here, regardless of picker state
+    /// — a `FocusLost` or `Minimized` that arrives while the native
+    /// picker owns input (or on the browse-requested frame) must
+    /// still re-establish the project screen's owner, or the next
+    /// press's edge records owner `None` and selects without
+    /// dragging (the drag the pre-picker editor committed). The
+    /// router itself stays gated: picker input belongs to the
+    /// native dialog until its reply.
+    pub(super) fn route_event(
+        &mut self,
+        event: &Event,
+        input: &mut InputState,
+        geometry: Geometry,
+        hub: &mut Hub,
+        clipboard_text: &impl Fn() -> Result<String, String>,
+        picker_open: bool,
+    ) -> Geometry {
+        // The project screen owns keyboard/text focus through the
+        // viewport (M2 stage C): only an EMPTY slot re-asserts — an
+        // inspector entry holds its ownership until it commits or
+        // cancels — and leaving the project screen releases it.
+        if matches!(hub.screen, Screen::Project(_)) {
+            if input.focus_owner().is_none() {
+                input.set_focus_owner(Some(edit::VIEWPORT));
+            }
+        } else {
+            input.set_focus_owner(None);
+        }
+        if picker_open || hub.browse_requested {
+            return geometry;
+        }
+        self.observe(event, input, geometry, hub, clipboard_text)
+    }
+
+    /// UI routing and world edges share the event's geometry and live screen.
+    /// Only a chrome press is filtered. A world drag still receives its release
+    /// over a panel, and a subsequent action observes the completed edit.
+    fn observe(
+        &mut self,
+        event: &Event,
+        input: &mut InputState,
+        mut geometry: Geometry,
+        hub: &mut Hub,
+        clipboard_text: &impl Fn() -> Result<String, String>,
+    ) -> Geometry {
+        self.redraw |= geometry.observe(event);
+        let mut consumed_press = None;
+        if let Event::MouseButtonDown {
+            mouse_btn: MouseButton::Left,
+            x,
+            y,
+            ..
+        } = event
+        {
+            let point = [*x, *y];
+            let target = Self::target(hub, geometry, point);
+            if geometry.layout().chrome_at(hub, geometry.logical, point) {
+                consumed_press = input.input_edges().len().checked_sub(1);
+            }
+            hub.keyboard_focus = target;
+            hub.hovered = target;
+            if matches!(hub.screen, Screen::Project(_)) {
+                let field = match target {
+                    Some(FocusTarget::Axis(axis)) => Some(axis),
+                    _ => None,
+                };
+                let row = (target == Some(FocusTarget::Outliner)).then_some(0);
+                let group = match target {
+                    Some(FocusTarget::Group(group)) => Some(group),
+                    _ => None,
+                };
+                hub.drive_project_press(field, row, group, input);
+            }
+            hub.pressed = match target {
+                Some(FocusTarget::Button(action)) => Some(action),
+                _ => None,
+            };
+            self.redraw = true;
+        }
+
+        self.apply_world_edges(input, geometry, hub, consumed_press);
+
+        match event {
+            Event::MouseButtonDown {
+                mouse_btn: MouseButton::Right,
+                ..
+            } if hub.play_running() => {
+                hub.apply(Action::Pause);
+                self.redraw = true;
+            }
+            Event::KeyDown {
+                keycode: Some(key),
+                keymod,
+                repeat,
+                ..
+            } => {
+                let shortcut = keymod.intersects(
+                    KeyModifiers::LCTRLMOD
+                        | KeyModifiers::RCTRLMOD
+                        | KeyModifiers::LGUIMOD
+                        | KeyModifiers::RGUIMOD,
+                ) && !keymod
+                    .intersects(KeyModifiers::LALTMOD | KeyModifiers::RALTMOD);
+                let shifted = keymod.intersects(KeyModifiers::LSHIFTMOD | KeyModifiers::RSHIFTMOD);
+                let route = hub.keyboard_route(geometry.layout(), *key, shortcut, shifted, *repeat);
+                hub.drive_key(route, input, clipboard_text);
+                self.redraw = true;
+            }
+            Event::TextInput { text, .. } => {
+                hub.text(text);
+                self.redraw = true;
+            }
+            Event::MouseButtonUp {
+                mouse_btn: MouseButton::Left,
+                x,
+                y,
+                ..
+            } => {
+                let target = Self::target(hub, geometry, [*x, *y]);
+                hub.hovered = target;
+                if let Some(action) = hub.pressed.take()
+                    && target == Some(FocusTarget::Button(action))
+                {
+                    hub.apply(action);
+                }
+                self.redraw = true;
+            }
+            Event::MouseMotion { x, y, .. } => {
+                let target = Self::target(hub, geometry, [*x, *y]);
+                self.redraw |= target != hub.hovered;
+                hub.hovered = target;
+            }
+            Event::Window {
+                win_event: WindowEvent::FocusLost | WindowEvent::Minimized,
+                ..
+            } => {
+                hub.pressed = None;
+                hub.hovered = None;
+                if let Screen::Project(state) = &mut hub.screen {
+                    state.inspector.end();
+                    if let Some(play) = state.play.as_mut() {
+                        play.clear_pending_input();
+                    }
+                }
+                self.redraw = true;
+            }
+            _ => {}
+        }
+
+        self.apply_world_edges(input, geometry, hub, None);
+        geometry
+    }
+
+    fn apply_world_edges(
+        &mut self,
+        input: &mut InputState,
+        geometry: Geometry,
+        hub: &mut Hub,
+        consumed_press: Option<usize>,
+    ) {
+        while self.seen < input.input_edges().len() {
+            let edge = input.input_edges()[self.seen];
+            let index = self.seen;
+            self.seen += 1;
+            if consumed_press == Some(index) {
+                continue;
+            }
+            if let Screen::Project(state) = &mut hub.screen
+                && state.play.is_none()
+            {
+                let focus = input.focus_owner().or(Some(edit::VIEWPORT));
+                let before = state.edit.selected();
+                state.edit.apply_edge(
+                    &edge,
+                    focus,
+                    geometry.extent,
+                    geometry.logical,
+                    &mut self.outcome,
+                );
+                if before != state.edit.selected() || !self.outcome.commits.is_empty() {
+                    state.accept_edit_outcome(&self.outcome);
+                    self.redraw = true;
+                    self.outcome.commits.clear();
+                }
+                self.moved |= std::mem::take(&mut self.outcome.translation_moved);
+                for drive in self.outcome.drives.drain(..) {
+                    match drive {
+                        edit::InteractionDrive::Begin => {
+                            input.begin_interaction(edit::VIEWPORT);
+                        }
+                        edit::InteractionDrive::End => {
+                            input.end_interaction(edit::VIEWPORT);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::viewport;
+    use super::*;
+    use crate::app::hub::ProjectChoice;
+    use crate::app::hub::battery::tests::{pointer_pixel, scratch_root, test_hub};
+    use crate::app::inspector;
+    use engine_shell::{FocusOwner, InputEdge, Keycode, MouseState};
+
+    /// The battery's clip-space extent — the launch window's.
+    const EXTENT: (u32, u32) = LAUNCH.extent;
+
+    const LAUNCH: Geometry = Geometry {
+        extent: (780, 460),
+        logical: (780, 460),
+        content_scale: 1.0,
+    };
+
+    /// The run loop's closure shape: the shell has already processed
+    /// the event; the router takes it with the picker state the loop
+    /// carries (`picker_open` — run.rs gates only the router half;
+    /// the focus-owner re-assert rides every event regardless).
+    fn pump(
+        batch: &mut EditorInput,
+        input: &mut InputState,
+        geometry: &mut Geometry,
+        hub: &mut Hub,
+        event: Event,
+        picker_open: bool,
+    ) {
+        input.process(&event);
+        *geometry = batch.route_event(
+            &event,
+            input,
+            *geometry,
+            hub,
+            &|| Ok(String::new()),
+            picker_open,
+        );
+    }
+
+    fn dispatch(
+        batch: &mut EditorInput,
+        input: &mut InputState,
+        geometry: &mut Geometry,
+        hub: &mut Hub,
+        event: Event,
+    ) {
+        pump(batch, input, geometry, hub, event, false);
+    }
+
+    fn button(down: bool, [x, y]: [f32; 2]) -> Event {
+        if down {
+            Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x,
+                y,
+            }
+        } else {
+            Event::MouseButtonUp {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x,
+                y,
+            }
+        }
+    }
+
+    fn key(key: Keycode, keymod: KeyModifiers) -> Event {
+        Event::KeyDown {
+            timestamp: 0,
+            window_id: 1,
+            keycode: Some(key),
+            scancode: None,
+            keymod,
+            repeat: false,
+            which: 0,
+            raw: 0,
+        }
+    }
+
+    #[test]
+    fn window_geometry_changes_at_the_resize_event() {
+        let mut geometry = LAUNCH;
+        let resize = |win_event| Event::Window {
+            timestamp: 0,
+            window_id: 1,
+            win_event,
+        };
+        assert!(geometry.observe(&resize(WindowEvent::Resized(650, 480))));
+        assert_eq!(geometry.logical, (650, 480));
+        assert_eq!(geometry.extent, (650, 480));
+        assert!(geometry.observe(&resize(WindowEvent::PixelSizeChanged(1300, 960))));
+        assert_eq!(geometry.logical, (650, 480));
+        assert_eq!(geometry.extent, (1300, 960));
+        assert!(geometry.observe(&resize(WindowEvent::Resized(560, 320))));
+        assert_eq!(geometry.logical, (560, 320));
+        assert_eq!(geometry.extent, (1300, 960));
+    }
+
+    #[test]
+    fn compact_button_after_resize_is_the_same_in_one_or_two_polls() {
+        let root = scratch_root();
+        for split in [false, true] {
+            let mut input = InputState::new();
+            let mut batch = EditorInput::default();
+            let mut geometry = LAUNCH;
+            let mut hub = test_hub(&root);
+            let point = [90.0, 120.0];
+            assert_eq!(
+                geometry.layout().button_at(&hub, geometry.logical, point),
+                None
+            );
+            batch.begin(&mut hub);
+            let resize = Event::Window {
+                timestamp: 0,
+                window_id: 1,
+                win_event: WindowEvent::Resized(560, 320),
+            };
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, resize);
+            if split {
+                input.poll();
+                batch.begin(&mut hub);
+            }
+            for event in [button(true, point), button(false, point)] {
+                dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+            }
+            assert!(matches!(
+                &hub.screen,
+                Screen::Path {
+                    choice: ProjectChoice::New,
+                    ..
+                }
+            ));
+            assert!(hub.path_focused());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn keyboard_focus_moves_in_both_directions_and_keeps_the_path_draft() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        batch.begin(&mut hub);
+        for event in [
+            key(Keycode::Tab, KeyModifiers::empty()),
+            key(Keycode::Return, KeyModifiers::empty()),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert!(matches!(
+            &hub.screen,
+            Screen::Path {
+                choice: ProjectChoice::New,
+                ..
+            }
+        ));
+        hub.text("Workshop");
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Tab, KeyModifiers::empty()),
+        );
+        assert!(matches!(hub.keyboard_focus, Some(FocusTarget::Button(_))));
+        hub.text("ignored");
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Tab, KeyModifiers::LSHIFTMOD),
+        );
+        assert_eq!(hub.keyboard_focus, Some(FocusTarget::Path));
+        assert!(matches!(&hub.screen, Screen::Path {field, ..} if field.value == "Workshop"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn step_and_stop_have_distinct_targets_and_step_enables_on_pause() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        hub.apply(Action::Play);
+        assert!(hub.play_running());
+        let layout = LAUNCH.layout();
+        let hit = |hub: &Hub| layout.button_at(hub, LAUNCH.logical, [385.0, 425.0]);
+        assert_eq!(hit(&hub), None);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Right,
+                clicks: 1,
+                x: 390.0,
+                y: 230.0,
+            },
+        );
+        assert!(
+            !hub.play_running(),
+            "right-click pauses through the live router"
+        );
+        assert_eq!(hit(&hub), Some(Action::Step));
+        assert_eq!(layout.button_at(&hub, LAUNCH.logical, [390.0, 425.0]), None);
+        assert_eq!(
+            layout.button_at(&hub, LAUNCH.logical, [395.0, 425.0]),
+            Some(Action::Stop)
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn release_over_chrome_commits_and_the_next_press_sees_the_import_modal() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let initial = [0.0, 0.0, 0.0];
+        let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        for event in [
+            button(true, crate_point),
+            Event::MouseMotion {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mousestate: MouseState::from_sdl_state(0),
+                x: crate_point[0] + 60.0,
+                y: crate_point[1],
+                xrel: 60.0,
+                yrel: 0.0,
+            },
+            button(false, [90.0, 78.0]),
+            key(Keycode::I, KeyModifiers::empty()),
+            button(true, [650.0, 165.0]),
+            button(false, [650.0, 165.0]),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert!(state.import.is_some());
+        assert!(!state.inspector.is_active());
+        assert!(!state.edit.drag_in_flight());
+        assert_ne!(state.edit.translation(), initial);
+        assert_eq!(state.undo_depth(), 1);
+        assert_eq!(input.poll().pending_interaction, None);
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A FocusLost that arrives while the native picker owns input
+    /// (or on the browse-requested frame) is recorded by the shell
+    /// with the router gated — the run loop's `!browse_open`
+    /// closure gate. The focus-owner re-assert must still run on
+    /// those frames: the next press otherwise records owner `None`
+    /// and selects without dragging, where the pre-picker editor
+    /// committed the drag (undo 1).
+    #[test]
+    fn focus_lost_while_the_picker_is_open_still_owns_the_next_drag() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        // The picker frame: the native dialog takes the window's
+        // focus while it owns input. The shell records the reset;
+        // the router is gated by the picker state exactly as run.rs
+        // gates it, and the poll ends the frame.
+        batch.begin(&mut hub);
+        pump(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            Event::Window {
+                timestamp: 0,
+                window_id: 1,
+                win_event: WindowEvent::FocusLost,
+            },
+            true,
+        );
+        let gated = input.poll();
+        assert!(gated.focus_lost, "the shell recorded the focus reset");
+        // The picker replies with a cancel; frames resume.
+        hub.finish_browse(Ok(None));
+        // The next press on the crate must run under the
+        // re-asserted viewport owner: the drag begins and its
+        // release commits exactly one undo entry.
+        batch.begin(&mut hub);
+        let before = match &hub.screen {
+            Screen::Project(state) => state.edit.translation(),
+            _ => panic!("the project must remain open"),
+        };
+        let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
+        for event in [
+            button(true, crate_point),
+            Event::MouseMotion {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mousestate: MouseState::from_sdl_state(0),
+                x: crate_point[0] + 60.0,
+                y: crate_point[1],
+                xrel: 60.0,
+                yrel: 0.0,
+            },
+            button(false, crate_point),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert!(state.edit.selected(), "the press still selects the crate");
+        assert!(
+            !state.edit.drag_in_flight(),
+            "the release ended the gesture"
+        );
+        assert_ne!(state.edit.translation(), before, "the drag moved the crate");
+        assert_eq!(
+            state.undo_depth(),
+            1,
+            "the post-picker press committed under the re-asserted owner"
+        );
+        assert_eq!(input.poll().pending_interaction, None);
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The browse-requested frame's half of the same gate: the
+    /// FocusLost that arrives on the frame the hub requested the
+    /// picker (run.rs reads `hub.browse_requested` live in the
+    /// closure) is routed with no picker open yet — the re-assert
+    /// still runs, so the next press drags. The field is set
+    /// directly here (the realistic composite — a form's Browse
+    /// click — is `a_cancelled_browse_keeps_the_import_field_editable`
+    /// above; a form on screen would suppress the crate press).
+    #[test]
+    fn focus_lost_on_the_browse_requested_frame_still_owns_the_next_drag() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        // The frame the hub requested the browse: the shell records
+        // the focus reset while the router is gated on the request
+        // flag alone (no picker is open yet).
+        batch.begin(&mut hub);
+        hub.browse_requested = true;
+        pump(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            Event::Window {
+                timestamp: 0,
+                window_id: 1,
+                win_event: WindowEvent::FocusLost,
+            },
+            false,
+        );
+        assert!(
+            input.poll().focus_lost,
+            "the shell recorded the focus reset"
+        );
+        assert_eq!(
+            input.focus_owner(),
+            Some(edit::VIEWPORT),
+            "the re-assert ran on the gated frame"
+        );
+        // run.rs takes the request (the project screen offers no
+        // dialog here); frames resume and the next press drags.
+        assert!(std::mem::take(&mut hub.browse_requested));
+        batch.begin(&mut hub);
+        let before = match &hub.screen {
+            Screen::Project(state) => state.edit.translation(),
+            _ => panic!("the project must remain open"),
+        };
+        let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
+        for event in [
+            router_down(crate_point[0], crate_point[1]),
+            router_motion(crate_point[0] + 60.0, crate_point[1]),
+            router_up(crate_point[0] + 60.0, crate_point[1]),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert_ne!(state.edit.translation(), before, "the drag moved the crate");
+        assert_eq!(state.undo_depth(), 1, "the release committed one op");
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The import form's field must stay editable after the native
+    /// picker cancels (the plan's restore-focus-after-Browse rule):
+    /// the Browse press leaves keyboard focus on the BUTTON, and a
+    /// cancelled picker leaves the form live — the field retakes
+    /// focus so typing continues instead of stopping until clicked.
+    #[test]
+    fn a_cancelled_browse_keeps_the_import_field_editable() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        hub.apply(Action::Import);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let field = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state
+                .import
+                .as_ref()
+                .expect("the import form stays open")
+                .value
+                .clone(),
+            _ => panic!("the project must remain open"),
+        };
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("Café "),
+        );
+        assert_eq!(field(&hub), "Café ", "typing reached the import field");
+        // The Browse click puts keyboard focus on the button and
+        // requests the native picker (run.rs opens it on the next
+        // frame; the router is gated while it owns input).
+        let browse = {
+            let rect = geometry.layout().button_rect(&hub.screen, Action::Browse);
+            rect.center()
+        };
+        assert_eq!(
+            geometry.layout().button_at(&hub, geometry.logical, browse),
+            Some(Action::Browse),
+            "the fixture presses the Browse button"
+        );
+        for event in [button(true, browse), button(false, browse)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert!(hub.browse_requested, "the click requested the picker");
+        assert!(matches!(
+            hub.keyboard_focus,
+            Some(FocusTarget::Button(Action::Browse))
+        ));
+        // run.rs takes the request and resolves the native dialog
+        // here (the picker owns input until its reply).
+        assert!(std::mem::take(&mut hub.browse_requested));
+        assert!(
+            hub.browse_dialog().is_some(),
+            "the import form offers the dialog"
+        );
+        // The picker replies with a cancel; the form must remain
+        // editable — typing still reaches the field.
+        hub.finish_browse(Ok(None));
+        assert!(hub.path_focused(), "the field retakes keyboard focus");
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("absent.glb"),
+        );
+        assert_eq!(field(&hub), "Café absent.glb");
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A refused import confirm leaves the same form editable: the
+    /// confirm press may leave keyboard focus on the button, and
+    /// the refusal keeps the form live for correction.
+    #[test]
+    fn a_refused_import_confirm_keeps_the_field_editable() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        hub.apply(Action::Import);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("missing asset.glb"),
+        );
+        // The confirm click on a path that does not exist refuses;
+        // the form stays live and the field editable.
+        let confirm = {
+            let rect = geometry
+                .layout()
+                .button_rect(&hub.screen, Action::ConfirmImport);
+            rect.center()
+        };
+        assert_eq!(
+            geometry.layout().button_at(&hub, geometry.logical, confirm),
+            Some(Action::ConfirmImport),
+            "the fixture presses the confirm button"
+        );
+        for event in [button(true, confirm), button(false, confirm)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert!(hub.error.is_some(), "the missing path refused the import");
+        assert!(hub.path_focused(), "the field retakes keyboard focus");
+        batch.begin(&mut hub);
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("!"));
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert_eq!(
+            state.import.as_ref().expect("the form stays open").value,
+            "missing asset.glb!"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // ═══════ FA-18: the integrated battery, re-pointed at the LIVE ROUTER ═══════
+    // (the shell + the run loop's closure + the hub's edit machine —
+    // the path production drives; the batched probe/frame fixture
+    // this battery grew from retired with the router extraction)
+
+    fn router_motion(x: f32, y: f32) -> Event {
+        Event::MouseMotion {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            mousestate: MouseState::from_sdl_state(0),
+            x,
+            y,
+            xrel: 0.0,
+            yrel: 0.0,
+        }
+    }
+
+    fn router_down(x: f32, y: f32) -> Event {
+        Event::MouseButtonDown {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x,
+            y,
+        }
+    }
+
+    fn router_up(x: f32, y: f32) -> Event {
+        Event::MouseButtonUp {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x,
+            y,
+        }
+    }
+
+    fn router_escape() -> Event {
+        key(Keycode::Escape, KeyModifiers::empty())
+    }
+
+    fn router_focus_lost() -> Event {
+        Event::Window {
+            timestamp: 0,
+            window_id: 1,
+            win_event: WindowEvent::FocusLost,
+        }
+    }
+
+    /// The FA-18 integrated result, read through the hub the router
+    /// drives: selection, the working translation's bits, the
+    /// in-flight drag, the dirty flag, the journal depth, the
+    /// concatenated ordered edge stream, the cancel flag, and the
+    /// shell's final pending slot.
+    #[derive(Debug, PartialEq)]
+    struct RouterResult {
+        selected: bool,
+        translation: [u32; 3],
+        drag: bool,
+        dirty: bool,
+        undo_depth: usize,
+        /// The concatenated ordered edge stream across all polls —
+        /// the partition-independence witness (one poll's stream
+        /// must equal many polls' concatenation).
+        edges: Vec<InputEdge>,
+        cancelled_any: bool,
+        pending: Option<FocusOwner>,
+    }
+
+    /// The integrated battery through the LIVE router: each group is
+    /// one run-loop frame (begin, one route_event per event, poll),
+    /// over a real hub with a project open — the shell records the
+    /// edges, the router routes them at their event positions, and
+    /// the hub's machine + journal decide the outcome.
+    fn run_router(groups: &[Vec<Event>]) -> RouterResult {
+        run_router_with_owner(groups, Some(edit::VIEWPORT))
+    }
+
+    /// The router battery with a chosen initial focus owner (the
+    /// non-draggable-focus counterexample uses a non-viewport one).
+    fn run_router_with_owner(groups: &[Vec<Event>], initial: Option<FocusOwner>) -> RouterResult {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        input.set_focus_owner(initial);
+        let mut edges = Vec::new();
+        let mut cancelled_any = false;
+        for events in groups {
+            batch.begin(&mut hub);
+            for event in events {
+                dispatch(
+                    &mut batch,
+                    &mut input,
+                    &mut geometry,
+                    &mut hub,
+                    event.clone(),
+                );
+            }
+            let snapshot = input.poll();
+            cancelled_any |= snapshot.cancelled;
+            edges.extend(snapshot.input_edges.iter().copied());
+        }
+        let tail = input.poll();
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        let result = RouterResult {
+            selected: state.edit.selected(),
+            translation: state.edit.translation().map(f32::to_bits),
+            drag: state.edit.drag_in_flight(),
+            dirty: state.edit.dirty(),
+            undo_depth: state.undo_depth(),
+            edges,
+            cancelled_any,
+            pending: tail.pending_interaction,
+        };
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        result
+    }
+
+    /// FA-18 BLOCKER (a), through the live router: Press+Motion+Esc in ONE poll
+    /// must cancel exactly like Press+Motion | Esc in two. Before
+    /// the fix the shell dropped the Esc (its pending slot was not
+    /// armed until after the poll), so the one-poll drag survived.
+    #[test]
+    fn fa18_integrated_press_motion_escape_in_one_poll_cancels_like_split_polls() {
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let one = run_router(&[vec![
+            router_down(press[0], press[1]),
+            router_motion(target[0], target[1]),
+            router_escape(),
+        ]]);
+        let split = run_router(&[
+            vec![
+                router_down(press[0], press[1]),
+                router_motion(target[0], target[1]),
+            ],
+            vec![router_escape()],
+        ]);
+        assert_eq!(one, split, "one poll vs split polls");
+        assert!(one.selected, "the press selected the crate");
+        assert!(!one.drag, "the same-poll Esc cancelled the drag");
+        assert!(!one.dirty, "the cancel restored the pre-drag bits");
+        assert!(one.undo_depth == 0, "a cancelled drag mints no op");
+        assert!(one.cancelled_any, "the cancel edge was delivered");
+        assert_eq!(one.pending, None, "no pending interaction survives");
+    }
+
+    /// FA-18 BLOCKER (b), through the live router: Press+Motion+Release+FocusLost
+    /// in ONE poll commits exactly like the split polls — the press
+    /// ran under the focus owner that was live AT ITS EVENT
+    /// POSITION, and the release happened before the cancel.
+    #[test]
+    fn fa18_integrated_release_before_focus_loss_commits_like_split_polls() {
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let one = run_router(&[vec![
+            router_down(press[0], press[1]),
+            router_motion(target[0], target[1]),
+            router_up(target[0], target[1]),
+            router_focus_lost(),
+        ]]);
+        let split = run_router(&[
+            vec![
+                router_down(press[0], press[1]),
+                router_motion(target[0], target[1]),
+                router_up(target[0], target[1]),
+            ],
+            vec![router_focus_lost()],
+        ]);
+        assert_eq!(one, split, "one poll vs split polls");
+        assert_eq!(one.undo_depth, 1, "the release committed the drag");
+        assert!(one.dirty, "the committed edit is dirty");
+        assert!(!one.drag, "the drag completed");
+        assert!(!one.cancelled_any, "the release ended it before focus loss");
+        assert_eq!(one.pending, None);
+    }
+
+    /// FA-18 BLOCKER (b) counterpart, through the live router: focus loss BEFORE
+    /// the release cancels — in one poll and across polls — while
+    /// the release-before-loss case above stays a commit.
+    #[test]
+    fn fa18_integrated_focus_loss_before_release_cancels_like_split_polls() {
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let one = run_router(&[vec![
+            router_down(press[0], press[1]),
+            router_motion(target[0], target[1]),
+            router_focus_lost(),
+            router_up(target[0], target[1]),
+        ]]);
+        let split = run_router(&[
+            vec![
+                router_down(press[0], press[1]),
+                router_motion(target[0], target[1]),
+            ],
+            vec![router_focus_lost(), router_up(target[0], target[1])],
+        ]);
+        assert_eq!(one, split, "one poll vs split polls");
+        assert!(one.undo_depth == 0, "the cancel preceded the release");
+        assert!(!one.dirty, "the cancel restored the pre-drag bits");
+        assert!(!one.drag);
+        assert!(one.cancelled_any);
+        assert_eq!(one.pending, None);
+    }
+
+    /// FA-18 ordering control, through the live router: an Esc BEFORE the press
+    /// cancels nothing — the prospective marker is position-scoped,
+    /// not a poll-wide poison. One poll and split polls agree.
+    #[test]
+    fn fa18_integrated_escape_before_the_press_leaves_the_gesture_intact() {
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let one = run_router(&[vec![
+            router_escape(),
+            router_down(press[0], press[1]),
+            router_motion(target[0], target[1]),
+            router_up(target[0], target[1]),
+        ]]);
+        let split = run_router(&[
+            vec![router_escape()],
+            vec![
+                router_down(press[0], press[1]),
+                router_motion(target[0], target[1]),
+                router_up(target[0], target[1]),
+            ],
+        ]);
+        assert_eq!(one, split, "one poll vs split polls");
+        assert_eq!(one.undo_depth, 1, "the later gesture committed");
+        assert!(!one.cancelled_any, "an idle Esc is not a cancel edge");
+        assert!(one.dirty);
+        assert_eq!(one.pending, None);
+    }
+
+    /// FA-18 focus re-acquisition, through the live router: a press AFTER a
+    /// same-poll focus reset runs under the owner the router
+    /// re-establishes at the reset's own event position — exactly as
+    /// if it had arrived in a later poll. The per-edge focus owner
+    /// alone would miss this (the slot is empty at the event); the
+    /// FocusLost marker plus the re-assert closes the partition gap.
+    #[test]
+    fn fa18_integrated_press_after_focus_loss_uses_the_reasserted_owner() {
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let one = run_router(&[vec![
+            router_down(press[0], press[1]),
+            router_motion(target[0], target[1]),
+            router_focus_lost(),
+            router_up(target[0], target[1]),
+            router_down(press[0], press[1]),
+            router_motion(target[0], target[1]),
+            router_up(target[0], target[1]),
+        ]]);
+        let split = run_router(&[
+            vec![
+                router_down(press[0], press[1]),
+                router_motion(target[0], target[1]),
+                router_focus_lost(),
+                router_up(target[0], target[1]),
+            ],
+            vec![
+                router_down(press[0], press[1]),
+                router_motion(target[0], target[1]),
+                router_up(target[0], target[1]),
+            ],
+        ]);
+        assert_eq!(one, split, "one poll vs split polls");
+        assert_eq!(
+            one.undo_depth, 1,
+            "the post-reset press committed under the re-asserted owner"
+        );
+        assert!(one.dirty);
+        assert!(!one.drag);
+        assert_eq!(one.pending, None);
+    }
+
+    /// FA-18 round-2 counterexample, through the live router: a press that CANNOT
+    /// become a drag (a ray miss) plus Esc must produce NO Cancel
+    /// marker and no `cancelled` flag — in one poll and split polls.
+    /// The router arms the REAL pending slot only when the replay
+    /// begins a drag (per event, before the next event's cancel
+    /// cause), so the ignored press leaves no phantom cancellation
+    /// behind.
+    #[test]
+    fn fa18_integrated_a_ray_miss_press_does_not_arm_a_cancel() {
+        let miss = pointer_pixel([0.0, 2.8, -4.1]);
+        let (origin, direction) = viewport::pointer_ray(miss, EXTENT);
+        assert!(
+            viewport::ground_point(origin, direction).is_some(),
+            "the miss fixture is a valid ground-plane ray"
+        );
+        let one = run_router(&[vec![
+            router_down(miss[0], miss[1]),
+            router_motion(miss[0], miss[1]),
+            router_escape(),
+        ]]);
+        let split = run_router(&[
+            vec![
+                router_down(miss[0], miss[1]),
+                router_motion(miss[0], miss[1]),
+            ],
+            vec![router_escape()],
+        ]);
+        assert_eq!(one, split, "one poll vs split polls");
+        assert!(
+            !one.edges
+                .iter()
+                .any(|edge| matches!(edge, InputEdge::Cancel)),
+            "an ignored press emits no Cancel marker"
+        );
+        assert!(!one.cancelled_any, "an ignored press cancels nothing");
+        assert!(!one.selected, "the ray missed the crate");
+        assert!(!one.drag);
+        assert!(!one.dirty);
+        assert_eq!(one.pending, None);
+    }
+
+    /// FA-18 round-2 counterexample, focus half, a press while a
+    /// non-viewport consumer owns focus cannot begin a drag, so its
+    /// same-poll Esc is equally inert — in one poll and split polls.
+    #[test]
+    fn fa18_integrated_a_non_viewport_focus_press_does_not_arm_a_cancel() {
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let one = run_router_with_owner(
+            &[vec![router_down(press[0], press[1]), router_escape()]],
+            Some(inspector::INSPECTOR),
+        );
+        let split = run_router_with_owner(
+            &[vec![router_down(press[0], press[1])], vec![router_escape()]],
+            Some(inspector::INSPECTOR),
+        );
+        assert_eq!(one, split, "one poll vs split polls");
+        assert!(
+            !one.edges
+                .iter()
+                .any(|edge| matches!(edge, InputEdge::Cancel)),
+            "a non-owner press emits no Cancel marker"
+        );
+        assert!(!one.cancelled_any, "a non-owner press cancels nothing");
+        assert!(one.selected, "selection is the viewport's own state");
+        assert!(!one.drag);
+        assert_eq!(one.pending, None);
+    }
+}

@@ -12,7 +12,7 @@ use super::view::{HubView, Layout, MENU_SIZE};
 use super::*;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app::play::PlayPhase;
     use std::fs;
@@ -33,7 +33,7 @@ mod tests {
     /// processes.
     static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
-    fn scratch_root() -> PathBuf {
+    pub(in crate::app::hub) fn scratch_root() -> PathBuf {
         let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "postrust-hub-{}-{seq}-{}",
@@ -47,8 +47,74 @@ mod tests {
         root
     }
 
-    fn test_hub(root: &Path) -> Hub {
+    pub(in crate::app::hub) fn test_hub(root: &Path) -> Hub {
         Hub::new(Ok(PreferencesStore::in_directory(root.join("preferences"))))
+    }
+
+    // Independent launch-size witnesses for the reflowed editor.
+    const OUTLINER_POINT: [f32; 2] = [100.0, 165.0];
+    const INSPECTOR_X_POINT: [f32; 2] = [650.0, 180.0];
+    const INSPECTOR_Y_POINT: [f32; 2] = [650.0, 208.0];
+
+    #[test]
+    fn editor_layout_reuses_the_warmed_overlay_buffer() {
+        fn measure(hub: &Hub, name: &str, extent: (u32, u32)) -> u64 {
+            use std::time::Instant;
+
+            const SAMPLES: usize = 256;
+            let layout = Layout::new(extent);
+            let mut view = HubView::default();
+            view.build(layout, hub);
+            let vertices = view.vertices.len();
+            let capacity = view.vertices.capacity();
+            let mut time = [0; SAMPLES];
+            let (allocations, _, _) = crate::combat_adoption::measure_test_allocations(1, || {
+                for sample in &mut time {
+                    let start = Instant::now();
+                    view.build(layout, hub);
+                    *sample = start.elapsed().as_nanos();
+                    assert_eq!(view.vertices.len(), vertices);
+                    assert_eq!(view.vertices.capacity(), capacity);
+                }
+            });
+            time.sort_unstable();
+            println!(
+                "{name} {extent:?} vertices={vertices} samples={SAMPLES} median_ns={} p99_ns={} allocations={allocations}",
+                time[SAMPLES / 2],
+                time[(SAMPLES * 99).div_ceil(100) - 1]
+            );
+            allocations
+        }
+
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        measure(&hub, "home", MENU_SIZE);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(
+            root.join("Workshop Lighting and Placement Review")
+                .to_str()
+                .unwrap(),
+        );
+        hub.apply(Action::Confirm);
+        assert!(matches!(hub.screen, Screen::Project(_)));
+        measure(&hub, "editor", MENU_SIZE);
+        measure(&hub, "editor compact", (560, 320));
+        assert!(matches!(
+            hub.project_press(None, Some(0), None),
+            ProjectPress::Hud
+        ));
+        measure(&hub, "editor compact selected", (560, 320));
+        hub.apply(Action::Import);
+        hub.text("missing workshop asset.glb");
+        hub.apply(Action::ConfirmImport);
+        measure(&hub, "import error", MENU_SIZE);
+        hub.apply(Action::CancelImport);
+        hub.apply(Action::Play);
+        hub.apply(Action::Pause);
+        assert_eq!(measure(&hub, "paused", MENU_SIZE), 0);
+        hub.apply(Action::Stop);
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -89,7 +155,9 @@ mod tests {
         hub.finish_browse(Ok(Some(root.clone())));
         hub.finish_browse(Err("picker unavailable".to_owned()));
         assert!(hub.error.as_deref().unwrap().contains("picker unavailable"));
+        hub.keyboard_focus = Some(FocusTarget::Button(Action::Browse));
         hub.finish_browse(Ok(None));
+        assert!(hub.path_focused());
         assert!(
             matches!(&hub.screen, Screen::Path { field, .. } if Path::new(&field.value) == project)
         );
@@ -216,7 +284,7 @@ mod tests {
     /// editor camera (the m2a camera battery's column-major clip
     /// product, inverted to pixels). The hub window's renderer
     /// pixels equal SDL points (its logical size is the menu size).
-    fn pointer_pixel(point: [f32; 3]) -> [f32; 2] {
+    pub(in crate::app::hub) fn pointer_pixel(point: [f32; 3]) -> [f32; 2] {
         let extent = MENU_SIZE;
         let aspect = extent.0 as f32 / extent.1 as f32;
         let view_proj = viewport::editor_view_projection(aspect);
@@ -437,9 +505,8 @@ mod tests {
     }
 
     /// Drives one full interactive drag through the project
-    /// screen's OWN step — the exact per-frame drive the hub loop
-    /// performs (`step_edit`: the machine frame, the op minting,
-    /// the selection mirror). The m2c helper above drives the
+    /// screen's edit step (the ordered transitions, op minting,
+    /// and selection mirror also used by the live router). The m2c helper above drives the
     /// machine half alone; this drives the M3 loop path. The press
     /// aims at the crate's CURRENT center — the pick follows the
     /// object, so the helper works from any starting pose.
@@ -516,13 +583,13 @@ mod tests {
         // commit. The row click routes through the layout's real
         // hit test.
         let layout = Layout::new(MENU_SIZE);
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
         match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -684,7 +751,7 @@ mod tests {
             other => panic!("a row press selects, not {other:?}"),
         }
         let layout = Layout::new(MENU_SIZE);
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -751,7 +818,7 @@ mod tests {
         };
         // Begin the X field's entry through the pointer decision.
         let layout = Layout::new(MENU_SIZE);
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -816,7 +883,7 @@ mod tests {
         }
         // The cancel path: begin the Y field, type garbage, cancel —
         // the draft discards and the value holds.
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         assert_eq!(field, Some(1), "the Y field's hit rect selects axis 1");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -1272,7 +1339,7 @@ mod tests {
         // Refused while an INSPECTOR ENTRY is live (the selection
         // from the click lets the field press begin one).
         let layout = Layout::new(MENU_SIZE);
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -1342,7 +1409,7 @@ mod tests {
             ProjectPress::Hud => {}
             other => panic!("a field press while playing is consumed, not {other:?}"),
         }
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
         match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
@@ -1614,13 +1681,13 @@ mod tests {
         };
         {
             let layout = Layout::new(MENU_SIZE);
-            let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+            let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
             assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
             match hub.project_press(None, row, None) {
                 ProjectPress::Hud => {}
                 other => panic!("a row click is a HUD press, not {other:?}"),
             }
-            let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+            let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
             assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
             match hub.project_press(field, None, None) {
                 ProjectPress::BeginEntry => {}
@@ -1791,12 +1858,12 @@ mod tests {
             (dragged, [2.5, dragged[1], dragged[2]])
         };
         let layout = Layout::new(MENU_SIZE);
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -2242,7 +2309,9 @@ mod tests {
             KeyRoute::Action(Action::Browse)
         );
         hub.finish_browse(Ok(Some(mesh_path.clone())));
+        hub.keyboard_focus = Some(FocusTarget::Button(Action::Browse));
         hub.finish_browse(Ok(None));
+        assert!(hub.path_focused());
         hub.apply(Action::ConfirmImport);
         assert!(hub.error.is_none(), "{:?}", hub.error);
         {
@@ -2377,13 +2446,13 @@ mod tests {
         // the room (the composed max X 11.5 vs the room's 4.2), the
         // one merge fact a translation inside the room cannot show.
         let layout = Layout::new(MENU_SIZE);
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
         match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -2620,7 +2689,7 @@ mod tests {
                 "the refusal cleared the staleness without touching the composition"
             );
             assert!(
-                state.composition.produced.is_some(),
+                state.composition.placed_vertices.is_some(),
                 "the placed composition is exactly what it was"
             );
             assert!(!state.crate_gizmo(), "the placed mesh still renders");
@@ -2713,17 +2782,31 @@ mod tests {
         // THE MISSING ASSET: the file is gone; the reopen is CLEAN.
         let asset_path = root.join("project/assets").join(reference.hash.hex());
         fs::remove_file(&asset_path).unwrap();
-        let mut relaunched = test_hub(&root);
-        relaunched.apply(Action::Choose(ProjectChoice::Open));
-        relaunched.text(root.join("project").to_str().unwrap());
-        relaunched.apply(Action::Confirm);
+        // Keep project A's scene resident while the same hub opens project B.
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("previous-project").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        import_through_the_hub(&mut hub, &mesh_path);
+        let mut attached = None;
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("the import left the project screen");
+        };
+        run::update_scene(state, &mut attached, |_| Ok(())).unwrap();
+        let room = viewport::room_description().into_program();
+        assert_ne!(attached.as_ref().unwrap(), &room);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        hub.apply(Action::Choose(ProjectChoice::Open));
+        hub.text(root.join("project").to_str().unwrap());
+        hub.apply(Action::Confirm);
         assert!(
-            relaunched.error.is_none(),
+            hub.error.is_none(),
             "the open is clean — the missing asset refuses at USE, not at open: {:?}",
-            relaunched.error
+            hub.error
         );
         {
-            let Screen::Project(state) = &mut relaunched.screen else {
+            let Screen::Project(state) = &mut hub.screen else {
                 panic!("open did not recover a project");
             };
             assert_eq!(
@@ -2733,10 +2816,17 @@ mod tests {
             );
             // The compose refuses TYPED — the store's own Missing,
             // surfaced through the screen's refusal slot.
+            let mut submitted = None;
+            run::update_scene(state, &mut attached, |program| {
+                submitted = Some(program);
+                Ok(())
+            })
+            .unwrap();
             assert!(
-                state.composed_program().is_none(),
-                "the compose refused — nothing to attach"
+                submitted.as_ref() == Some(&room),
+                "project B submits the room"
             );
+            assert!(attached.as_ref() == Some(&room));
             let refusal = state.take_refusal().unwrap();
             assert!(
                 refusal.contains("is missing from the project's assets store"),
@@ -2747,14 +2837,18 @@ mod tests {
                 "the crate-mesh FALLBACK renders — the object stays visible and editable"
             );
             assert!(
-                state.composition.produced.is_none(),
+                state.composition.placed_vertices.is_none(),
                 "no composition holds while the asset is unusable"
             );
             // The project stays usable: an edit commits and saves
             // (the compose retries at the commit and refuses again —
             // once per staleness).
             drag_the_crate_stepwise(state);
-            assert!(state.composed_program().is_none());
+            run::update_scene(state, &mut attached, |_| {
+                panic!("the room is already resident")
+            })
+            .unwrap();
+            assert!(attached.as_ref() == Some(&room));
             assert!(
                 state
                     .take_refusal()
@@ -2763,10 +2857,10 @@ mod tests {
                 "the retried compose refused again, once per staleness"
             );
         }
-        relaunched.apply(Action::Save);
-        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
-        relaunched.apply(Action::Close);
-        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
 
         // THE CORRUPT ASSET: garbage at the identity path refuses
         // typed as corrupt — never repaired, the fallback renders.
@@ -2780,7 +2874,7 @@ mod tests {
             let Screen::Project(state) = &mut again.screen else {
                 panic!("open did not recover a project");
             };
-            assert!(state.composed_program().is_none());
+            assert_eq!(state.composed_program(), Some(room));
             assert!(
                 state
                     .take_refusal()
@@ -2870,7 +2964,7 @@ mod tests {
 
         // The open refuses while an INSPECTOR ENTRY is live.
         let layout = Layout::new(MENU_SIZE);
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -2953,7 +3047,7 @@ mod tests {
             };
             state.outliner.selected()
         };
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
         match hub.project_press(field, None, None) {
             ProjectPress::Hud => {}
@@ -3120,6 +3214,97 @@ mod tests {
                 .expect("the reimport composes the same placed scene"),
             composed_before,
             "the next valid import succeeds"
+        );
+        // A second valid source fits the per-file limit but would exceed the
+        // combined preview limit. Exercise both the placed and cold size paths
+        // with the same limit as the existing preview.
+        let limit = composed_before.mesh.vertices.len();
+        let second_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/crate-mesh.glb");
+        let second = fs::read(&second_path).unwrap();
+        let second_program = gltf::import(&second).unwrap();
+        let stream = &second_program.indexed.as_ref().unwrap().stream;
+        assert!(stream.len() as usize > second_program.mesh.vertices.len());
+        let second_hash = hash_object(&admitted_mesh_envelope(&second));
+        let second_asset = root.join("project/assets").join(second_hash.hex());
+
+        for cold in [false, true] {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("open did not recover a project");
+            };
+            state.composition.stale = cold;
+            hub.apply(Action::Import);
+            hub.text(second_path.to_str().unwrap());
+            hub.confirm_import(limit);
+            assert!(
+                hub.error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("editor preview geometry limit")),
+                "{:?}",
+                hub.error
+            );
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the budget refusal left the project screen");
+            };
+            assert!(state.import.is_some(), "the form stays live");
+            assert_eq!(state.service.asset_references(), &[reference]);
+            assert_eq!(state.composition.stale, cold);
+            assert!(!state.crate_gizmo(), "the old mesh still renders");
+            assert!(
+                !second_asset.exists(),
+                "the refused mesh was never registered"
+            );
+            hub.apply(Action::CancelImport);
+        }
+
+        // Reimporting the existing identity fits at exactly the ceiling.
+        hub.apply(Action::Import);
+        hub.text(mesh_path.to_str().unwrap());
+        hub.confirm_import(limit);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("the reimport left the project screen");
+        };
+        assert_eq!(state.service.asset_references(), &[reference]);
+        assert!(state.composed_program().as_ref() == Some(&composed_before));
+
+        // Older projects can already hold geometries beyond the preview limit.
+        import_through_the_hub(&mut hub, &second_path);
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("the import left the project screen");
+        };
+        let recorded = state.service.asset_references();
+        let translation = state.edit.translation();
+        assert_eq!(recorded.len(), 2);
+        assert!(
+            composed_scene(&state.service, recorded, translation, limit)
+                .err()
+                .is_some_and(|error| error.contains("editor preview geometry limit"))
+        );
+        let exact_limit = limit + stream.len() as usize;
+        assert!(
+            composed_scene(&state.service, recorded, translation, exact_limit - 1).is_err(),
+            "an indexed mesh consumes its expanded count"
+        );
+        let composed = composed_scene(&state.service, recorded, translation, exact_limit).unwrap();
+        assert_eq!(composed.mesh.vertices.len(), exact_limit);
+        let indexed_base = if recorded[0].hash == second_hash {
+            viewport::ROOM_VERTICES
+        } else {
+            limit
+        };
+        let expected: Vec<_> = (0..stream.len())
+            .map(|offset| {
+                let mut vertex = second_program.mesh.vertices[stream.index(offset) as usize];
+                vertex.pos = std::array::from_fn(|axis| vertex.pos[axis] + translation[axis]);
+                vertex
+            })
+            .collect();
+        use engine_renderer::lit_mesh::LitVertex;
+        assert_eq!(
+            engine_animation::pod::cast_slice::<LitVertex, u8>(
+                &composed.mesh.vertices[indexed_base..indexed_base + expected.len()]
+            ),
+            engine_animation::pod::cast_slice::<LitVertex, u8>(&expected)
         );
         hub.apply(Action::Close);
         assert!(hub.error.is_none(), "{:?}", hub.error);
@@ -3323,7 +3508,7 @@ mod tests {
         }
         let layout = Layout::new(MENU_SIZE);
         // The Turn slot (the selector row's second slot).
-        let turn = layout.inspector_group_at(MENU_SIZE, [660.0, 254.0]);
+        let turn = layout.inspector_group_at(MENU_SIZE, [650.0, 150.0]);
         assert_eq!(turn, Some(TransformGroup::Rotation));
         match hub.project_press(None, None, turn) {
             ProjectPress::Hud => {}
@@ -3338,7 +3523,7 @@ mod tests {
         }
         // The rotation entry: the X field seeds from the rotation
         // triple's current value (0), typing replaces it.
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -3379,13 +3564,13 @@ mod tests {
         // The group switch mid-entry discards the draft (the
         // click-away rule): begin a scale entry, switch groups
         // before committing, and the draft is gone.
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
         hub.text("9");
-        let size = layout.inspector_group_at(MENU_SIZE, [706.0, 254.0]);
+        let size = layout.inspector_group_at(MENU_SIZE, [720.0, 150.0]);
         assert_eq!(size, Some(TransformGroup::Scale));
         match hub.project_press(None, None, size) {
             ProjectPress::Hud => {}
@@ -3405,7 +3590,7 @@ mod tests {
         }
         // The scale entry on the same flow: the Y field seeds from
         // the identity scale's Y axis (1), typing replaces it.
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -3425,12 +3610,12 @@ mod tests {
         }
         // The same-value commit appends nothing (the service's own
         // no-op law): retype the same rotation.
-        let turn = layout.inspector_group_at(MENU_SIZE, [660.0, 254.0]);
+        let turn = layout.inspector_group_at(MENU_SIZE, [650.0, 150.0]);
         match hub.project_press(None, None, turn) {
             ProjectPress::Hud => {}
             other => panic!("a group press is a HUD press, not {other:?}"),
         }
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -3442,7 +3627,7 @@ mod tests {
         // typed −0 over the rotation's +0 Y axis is a REAL edit —
         // the section carries the sign bit (the absent-when-default
         // law compares bits, never `f32 ==`).
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -3457,7 +3642,7 @@ mod tests {
             assert_eq!(
                 state.service.object().rotation.map(f32::to_bits),
                 [1.5, -0.0, 0.0].map(f32::to_bits),
-                "the signed-zero rotation committed as its own bits (the == form equates it)"
+                "the signed-zero rotation committed as its own bits"
             );
         }
         // Close (not Quit) so the session's crossing lock releases
@@ -3478,8 +3663,7 @@ mod tests {
             };
             assert_eq!(
                 state.service.object().rotation.map(f32::to_bits),
-                [1.5, -0.0, 0.0].map(f32::to_bits),
-                "the rotation reopened as its own bits (the == form equates the signed zero)"
+                [1.5, -0.0, 0.0].map(f32::to_bits)
             );
             assert_eq!(state.service.object().scale, [1.0, 2.0, 1.0]);
             assert!(
