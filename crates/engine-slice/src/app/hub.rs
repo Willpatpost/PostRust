@@ -9,6 +9,7 @@
 //! `app::hub::run_hub` path is unchanged) and the 19-test battery
 //! to `battery`.)
 
+mod composition;
 mod focus;
 mod view;
 
@@ -23,7 +24,12 @@ use std::f32::consts::FRAC_PI_3;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use composition::{
+    MAX_PREVIEW_VERTICES, checked_preview_vertices, composed_scene, expanded_vertices,
+    read_placed_mesh,
+};
 use engine_core::{Decoder, Encoder};
+use engine_persist::hash::hash_object;
 use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, SceneFrame, SceneProgram,
@@ -38,7 +44,7 @@ use super::inspector::{self, AXIS_NAMES, Inspector, TransformGroup};
 use super::outliner::Outliner;
 use super::play::{PlayPhase, PlaySession};
 use super::preferences::{Preferences, PreferencesStore};
-use super::scene::{AssetKind, AssetRef, triples_bit_identical};
+use super::scene::{AssetKind, triples_bit_identical};
 use super::viewport;
 
 const RECENT_PAGE_SIZE: usize = 4;
@@ -93,12 +99,10 @@ fn admitted_mesh_envelope(source: &[u8]) -> Vec<u8> {
 /// (the scene's reference names a static mesh but the stored bytes
 /// are not the admitted-mesh form), a truncated or trailing form,
 /// or an oversized payload.
-fn admitted_mesh_source(envelope: &[u8]) -> Result<Vec<u8>, engine_core::SaveError> {
+fn admitted_mesh_source(envelope: &[u8]) -> Result<&[u8], engine_core::SaveError> {
     let mut decoder = Decoder::new(envelope);
     decoder.read_domain(ADMITTED_MESH_DOMAIN)?;
-    let source = decoder
-        .read_bytes(MAX_MESH_BYTES, ADMITTED_MESH_DOMAIN)?
-        .to_vec();
+    let source = decoder.read_bytes(MAX_MESH_BYTES, ADMITTED_MESH_DOMAIN)?;
     decoder.finish()?;
     Ok(source)
 }
@@ -163,31 +167,12 @@ enum Screen {
     Project(Box<ProjectScreen>),
 }
 
-/// The M5 placed-mesh composition state (the crate-mesh
-/// replacement): what the screen's last successful compose
-/// produced, and whether the authored state has moved past it.
-/// The hub loop attaches exactly the programs
-/// [`ProjectScreen::composed_program`] produces (deduplicating
-/// against what the renderer already holds), so this state drives
-/// two decisions: the ATTACH (staleness) and the crate box's
-/// GIZMO condition (the placed form + the composition's
-/// translation base).
+/// Tracks the preview displayed for the project's authored scene.
 struct Composition {
-    /// The last SUCCESSFUL placed composition — the reference room
-    /// MERGED with every static mesh the scene references. `None`
-    /// while the scene references no assets (the un-placed form:
-    /// the crate mesh is the object's screen presence, the loop's
-    /// room-only attach owns the scene) and while a compose
-    /// refused (the crate-mesh FALLBACK renders — the object stays
-    /// visible and editable; the typed refusal waits in the
-    /// screen's refusal slot).
-    produced: Option<SceneProgram>,
-    /// The working translation `produced` was built at — the
-    /// gizmo's comparison base: the crate box renders while the
-    /// working translation is AHEAD of the composition (the live
-    /// edit's visible, pickable target), and clears at the commit
-    /// (the compose runs the same frame, when the condition
-    /// closes). Meaningless while `produced` is `None`.
+    /// Expanded vertex count of the last successful placed preview, including the room.
+    /// Its absence enables the crate box for an empty or refused preview.
+    placed_vertices: Option<usize>,
+    /// Working translation at which the placed preview was built.
     at: [f32; 3],
     /// Whether the authored state moved past the composition —
     /// set at open, by the import action, and by every gesture
@@ -308,7 +293,8 @@ impl ProjectScreen {
     /// composition differs). A typed refusal — a missing or
     /// corrupt asset file, a source that no longer parses — leaves
     /// the composition unproduced with the refusal in
-    /// [`Self::take_refusal`]: the crate-mesh fallback renders,
+    /// [`Self::take_refusal`]: the room replaces any formerly attached
+    /// scene and the crate-mesh fallback renders,
     /// the project stays usable, and the next staleness (the next
     /// committed edit, the next open) retries — restoring the
     /// asset file heals.
@@ -317,21 +303,22 @@ impl ProjectScreen {
             return None;
         }
         self.composition.stale = false;
-        let references = &self.service.object().assets;
+        let references = self.service.asset_references();
         if references.is_empty() {
+            self.composition.placed_vertices = None;
             return Some(viewport::room_description().into_program());
         }
         let translation = self.edit.translation();
-        match composed_scene(&self.service, references, translation) {
+        match composed_scene(&self.service, references, translation, MAX_PREVIEW_VERTICES) {
             Ok(program) => {
-                self.composition.produced = Some(program.clone());
+                self.composition.placed_vertices = Some(program.mesh.vertices.len());
                 self.composition.at = translation;
                 Some(program)
             }
             Err(refusal) => {
                 self.refusal = Some(refusal);
-                self.composition.produced = None;
-                None
+                self.composition.placed_vertices = None;
+                Some(viewport::room_description().into_program())
             }
         }
     }
@@ -347,7 +334,7 @@ impl ProjectScreen {
     /// regardless of the rendered mesh — and the mesh re-attaches
     /// at the commit, the same frame this condition closes).
     fn crate_gizmo(&self) -> bool {
-        match self.composition.produced.as_ref() {
+        match self.composition.placed_vertices {
             None => true,
             // (The bit-exact move law, the #226 seam) A sign-only
             // flip between the placed composition's translation and
@@ -355,6 +342,47 @@ impl ProjectScreen {
             // `f32 !=` that equated the zeros would hide it.
             Some(_) => !triples_bit_identical(&self.composition.at, &self.edit.translation()),
         }
+    }
+
+    fn check_import_preview(
+        &self,
+        envelope: &[u8],
+        candidate_vertices: usize,
+        limit: usize,
+    ) -> Result<(), String> {
+        let references = self.service.asset_references();
+        if references.is_empty() {
+            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
+            return Ok(());
+        }
+        let candidate = hash_object(envelope);
+        if !self.composition.stale
+            && let Some(current) = self.composition.placed_vertices
+        {
+            // A reference to the same content is already included in the preview.
+            let additional = if references
+                .binary_search_by_key(&candidate, |reference| reference.hash)
+                .is_ok()
+            {
+                0
+            } else {
+                candidate_vertices
+            };
+            checked_preview_vertices(current, additional, limit)?;
+            return Ok(());
+        }
+        // The source just admitted by the importer supplies its own size. This
+        // also allows reimport to restore a missing copy under that identity.
+        let mut total =
+            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
+        for reference in references
+            .iter()
+            .filter(|reference| reference.hash != candidate)
+        {
+            let mesh = read_placed_mesh(&self.service, reference)?;
+            total = checked_preview_vertices(total, expanded_vertices(&mesh), limit)?;
+        }
+        Ok(())
     }
 
     /// The offerable undo depth — the op-stack's minted history
@@ -512,120 +540,6 @@ impl ProjectScreen {
     }
 }
 
-// ═══════════════ the M5 placed-scene composition (the m5c lane) ═══════════════
-
-/// M5: composes the placed scene — the reference room's program
-/// MERGED with every referenced static mesh's imported program,
-/// each translated to the object's current working translation.
-/// The merge (per mesh): the mesh's vertices append TRANSLATED (a
-/// translation is the one transform the authored object owns —
-/// normals and UVs pass through untouched, pure f32 adds in fixed
-/// axis order); its materials append with their texture indices
-/// re-based past the room's table; its draw ranges append over
-/// the expanded vertices; the bounds UNION; the room's draw
-/// table, ground plan, and light-facing content pass through
-/// VERBATIM (the floor is still the floor; the room's materials
-/// keep their indices).
-///
-/// RECORDED CHOICE — the mesh's INDEXED form (R11, the importer's
-/// own output when the file carries indices) is DE-INDEXED into
-/// the vertex-space draw table: the same triangles in the same
-/// order as the stream draws them, emitted as vertex-order
-/// triangles. The rejected alternative — merging the index stream
-/// (the room re-expressed as identity indices, the mesh's indices
-/// offset past the room's vertices, the stream's width renegotiated
-/// when the sum passes 65 536) — renders nothing different (the
-/// de-indexed expansion draws identical triangles in identical
-/// order) and buys only the index buffer's vertex deduplication on
-/// a composition that already holds the room's 144 vertex-space
-/// draws; the importer's own indexed output stays the m5a-pinned
-/// contract, and an all-indexed composition is a future consumer's
-/// question (the lightweight-source law). Fixed-order and
-/// deterministic: the same inputs produce the same program on
-/// every platform (the battery's double-run identity).
-fn composed_scene(
-    project: &ProjectService,
-    references: &[AssetRef],
-    translation: [f32; 3],
-) -> Result<SceneProgram, String> {
-    let mut composed = viewport::room_description().into_program();
-    for reference in references {
-        let envelope = project
-            .read_asset(reference)
-            .map_err(|error| format!("The placed mesh is unusable. {error}"))?;
-        let source = admitted_mesh_source(&envelope)
-            .map_err(|error| format!("The placed mesh {} is unusable. {error}", reference.hash))?;
-        let mesh = gltf::import(&source)
-            .map_err(|error| format!("The placed mesh {} is unusable. {error}", reference.hash))?;
-        merge_program(&mut composed, &mesh, translation);
-    }
-    Ok(composed)
-}
-
-/// Merges one imported mesh program into the composed program at
-/// the translation — [`composed_scene`]'s per-mesh step (see its
-/// doc for the recorded de-indexing choice). The mesh's triangles
-/// emit in DRAW ORDER: the index stream's fetch order when the
-/// program carries the R11 extension, the vertex order when it is
-/// already flat — either way the same triangles the mesh's own
-/// draw table would draw, as vertex-order triangles.
-fn merge_program(composed: &mut SceneProgram, mesh: &SceneProgram, translation: [f32; 3]) {
-    let base = composed.mesh.vertices.len() as u32;
-    // The mesh's draw table in its own space — index space for the
-    // indexed form (the expansion is the stream's fetch order), the
-    // vertex space for the flat form (the expansion is the vertex
-    // order; the draws map by accumulation).
-    let (expansion, draws) = match mesh.indexed.as_ref() {
-        Some(indexed) => {
-            let fetch: Vec<u32> = (0..indexed.stream.len())
-                .map(|position| indexed.stream.index(position))
-                .collect();
-            (fetch, indexed.draws.clone())
-        }
-        None => (
-            (0..mesh.mesh.vertices.len() as u32).collect(),
-            mesh.mesh.draws.clone(),
-        ),
-    };
-    for index in expansion {
-        // The importer admitted the program (admit runs inside
-        // `import`), so every index is in-bounds — the admission
-        // is the guarantee, the renderer's own stance over
-        // admitted data.
-        let mut vertex = mesh.mesh.vertices[index as usize];
-        for (position, offset) in vertex.pos.iter_mut().zip(translation) {
-            *position += offset;
-        }
-        composed.mesh.vertices.push(vertex);
-    }
-    // The mesh's materials, their texture indices re-based past
-    // the composed table's current tail, then its textures — the
-    // re-base happens before the append so the new indices address
-    // the merged table.
-    let texture_base = composed.textures.len() as u32;
-    for material in &mesh.materials {
-        let mut material = *material;
-        material.texture += texture_base;
-        composed.materials.push(material);
-    }
-    composed.textures.extend(mesh.textures.iter().cloned());
-    for range in draws {
-        composed
-            .mesh
-            .draws
-            .push(base + range.start..base + range.end);
-    }
-    // The bounds union — the fixed-order per-axis min/max fold.
-    let min = std::array::from_fn(|axis| {
-        composed.bounds.min[axis].min(mesh.bounds.min[axis] + translation[axis])
-    });
-    let max = std::array::from_fn(|axis| {
-        composed.bounds.max[axis].max(mesh.bounds.max[axis] + translation[axis])
-    });
-    composed.bounds.min = min;
-    composed.bounds.max = max;
-}
-
 impl Screen {
     fn text_field(&mut self) -> Option<&mut PathField> {
         match self {
@@ -723,7 +637,9 @@ impl Hub {
             (Screen::Project(_), Action::Step) => self.request_play_step(),
             (Screen::Project(_), Action::Stop) => self.stop_play(),
             (Screen::Project(_), Action::Import) => self.open_import_form(),
-            (Screen::Project(_), Action::ConfirmImport) => self.confirm_import(),
+            (Screen::Project(_), Action::ConfirmImport) => {
+                self.confirm_import(MAX_PREVIEW_VERTICES)
+            }
             (Screen::Project(_), Action::CancelImport) => self.cancel_import(),
             (Screen::Home | Screen::Project(_), Action::Quit) => self.quit = true,
             _ => {}
@@ -876,7 +792,7 @@ impl Hub {
                     play: None,
                     import: None,
                     composition: Composition {
-                        produced: None,
+                        placed_vertices: None,
                         at: [0.0; 3],
                         stale: true,
                     },
@@ -1033,7 +949,7 @@ impl Hub {
     /// the last working asset and the placed composition are
     /// exactly what they were (the failed-reimport leg the M5 exit
     /// demonstration names).
-    fn confirm_import(&mut self) {
+    fn confirm_import(&mut self, limit: usize) {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
@@ -1068,12 +984,20 @@ impl Hub {
                 return;
             }
         };
-        if let Err(refusal) = gltf::import(&source) {
+        let candidate = match gltf::import(&source) {
+            Ok(program) => expanded_vertices(&program),
+            Err(refusal) => {
+                self.error = Some(format!("Import the mesh. {refusal}"));
+                self.refocus_path_field();
+                return;
+            }
+        };
+        let envelope = admitted_mesh_envelope(&source);
+        if let Err(refusal) = state.check_import_preview(&envelope, candidate, limit) {
             self.error = Some(format!("Import the mesh. {refusal}"));
             self.refocus_path_field();
             return;
         }
-        let envelope = admitted_mesh_envelope(&source);
         let reference = match state
             .service
             .register_asset(AssetKind::StaticMesh, envelope)

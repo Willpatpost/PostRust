@@ -2689,7 +2689,7 @@ pub(super) mod tests {
                 "the refusal cleared the staleness without touching the composition"
             );
             assert!(
-                state.composition.produced.is_some(),
+                state.composition.placed_vertices.is_some(),
                 "the placed composition is exactly what it was"
             );
             assert!(!state.crate_gizmo(), "the placed mesh still renders");
@@ -2782,17 +2782,31 @@ pub(super) mod tests {
         // THE MISSING ASSET: the file is gone; the reopen is CLEAN.
         let asset_path = root.join("project/assets").join(reference.hash.hex());
         fs::remove_file(&asset_path).unwrap();
-        let mut relaunched = test_hub(&root);
-        relaunched.apply(Action::Choose(ProjectChoice::Open));
-        relaunched.text(root.join("project").to_str().unwrap());
-        relaunched.apply(Action::Confirm);
+        // Keep project A's scene resident while the same hub opens project B.
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("previous-project").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        import_through_the_hub(&mut hub, &mesh_path);
+        let mut attached = None;
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("the import left the project screen");
+        };
+        run::update_scene(state, &mut attached, |_| Ok(())).unwrap();
+        let room = viewport::room_description().into_program();
+        assert_ne!(attached.as_ref().unwrap(), &room);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        hub.apply(Action::Choose(ProjectChoice::Open));
+        hub.text(root.join("project").to_str().unwrap());
+        hub.apply(Action::Confirm);
         assert!(
-            relaunched.error.is_none(),
+            hub.error.is_none(),
             "the open is clean — the missing asset refuses at USE, not at open: {:?}",
-            relaunched.error
+            hub.error
         );
         {
-            let Screen::Project(state) = &mut relaunched.screen else {
+            let Screen::Project(state) = &mut hub.screen else {
                 panic!("open did not recover a project");
             };
             assert_eq!(
@@ -2802,10 +2816,17 @@ pub(super) mod tests {
             );
             // The compose refuses TYPED — the store's own Missing,
             // surfaced through the screen's refusal slot.
+            let mut submitted = None;
+            run::update_scene(state, &mut attached, |program| {
+                submitted = Some(program);
+                Ok(())
+            })
+            .unwrap();
             assert!(
-                state.composed_program().is_none(),
-                "the compose refused — nothing to attach"
+                submitted.as_ref() == Some(&room),
+                "project B submits the room"
             );
+            assert!(attached.as_ref() == Some(&room));
             let refusal = state.take_refusal().unwrap();
             assert!(
                 refusal.contains("is missing from the project's assets store"),
@@ -2816,14 +2837,18 @@ pub(super) mod tests {
                 "the crate-mesh FALLBACK renders — the object stays visible and editable"
             );
             assert!(
-                state.composition.produced.is_none(),
+                state.composition.placed_vertices.is_none(),
                 "no composition holds while the asset is unusable"
             );
             // The project stays usable: an edit commits and saves
             // (the compose retries at the commit and refuses again —
             // once per staleness).
             drag_the_crate_stepwise(state);
-            assert!(state.composed_program().is_none());
+            run::update_scene(state, &mut attached, |_| {
+                panic!("the room is already resident")
+            })
+            .unwrap();
+            assert!(attached.as_ref() == Some(&room));
             assert!(
                 state
                     .take_refusal()
@@ -2832,10 +2857,10 @@ pub(super) mod tests {
                 "the retried compose refused again, once per staleness"
             );
         }
-        relaunched.apply(Action::Save);
-        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
-        relaunched.apply(Action::Close);
-        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
 
         // THE CORRUPT ASSET: garbage at the identity path refuses
         // typed as corrupt — never repaired, the fallback renders.
@@ -2849,7 +2874,7 @@ pub(super) mod tests {
             let Screen::Project(state) = &mut again.screen else {
                 panic!("open did not recover a project");
             };
-            assert!(state.composed_program().is_none());
+            assert_eq!(state.composed_program(), Some(room));
             assert!(
                 state
                     .take_refusal()
@@ -3189,6 +3214,97 @@ pub(super) mod tests {
                 .expect("the reimport composes the same placed scene"),
             composed_before,
             "the next valid import succeeds"
+        );
+        // A second valid source fits the per-file limit but would exceed the
+        // combined preview limit. Exercise both the placed and cold size paths
+        // with the same limit as the existing preview.
+        let limit = composed_before.mesh.vertices.len();
+        let second_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/crate-mesh.glb");
+        let second = fs::read(&second_path).unwrap();
+        let second_program = gltf::import(&second).unwrap();
+        let stream = &second_program.indexed.as_ref().unwrap().stream;
+        assert!(stream.len() as usize > second_program.mesh.vertices.len());
+        let second_hash = hash_object(&admitted_mesh_envelope(&second));
+        let second_asset = root.join("project/assets").join(second_hash.hex());
+
+        for cold in [false, true] {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("open did not recover a project");
+            };
+            state.composition.stale = cold;
+            hub.apply(Action::Import);
+            hub.text(second_path.to_str().unwrap());
+            hub.confirm_import(limit);
+            assert!(
+                hub.error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("editor preview geometry limit")),
+                "{:?}",
+                hub.error
+            );
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the budget refusal left the project screen");
+            };
+            assert!(state.import.is_some(), "the form stays live");
+            assert_eq!(state.service.asset_references(), &[reference]);
+            assert_eq!(state.composition.stale, cold);
+            assert!(!state.crate_gizmo(), "the old mesh still renders");
+            assert!(
+                !second_asset.exists(),
+                "the refused mesh was never registered"
+            );
+            hub.apply(Action::CancelImport);
+        }
+
+        // Reimporting the existing identity fits at exactly the ceiling.
+        hub.apply(Action::Import);
+        hub.text(mesh_path.to_str().unwrap());
+        hub.confirm_import(limit);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("the reimport left the project screen");
+        };
+        assert_eq!(state.service.asset_references(), &[reference]);
+        assert!(state.composed_program().as_ref() == Some(&composed_before));
+
+        // Older projects can already hold geometries beyond the preview limit.
+        import_through_the_hub(&mut hub, &second_path);
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("the import left the project screen");
+        };
+        let recorded = state.service.asset_references();
+        let translation = state.edit.translation();
+        assert_eq!(recorded.len(), 2);
+        assert!(
+            composed_scene(&state.service, recorded, translation, limit)
+                .err()
+                .is_some_and(|error| error.contains("editor preview geometry limit"))
+        );
+        let exact_limit = limit + stream.len() as usize;
+        assert!(
+            composed_scene(&state.service, recorded, translation, exact_limit - 1).is_err(),
+            "an indexed mesh consumes its expanded count"
+        );
+        let composed = composed_scene(&state.service, recorded, translation, exact_limit).unwrap();
+        assert_eq!(composed.mesh.vertices.len(), exact_limit);
+        let indexed_base = if recorded[0].hash == second_hash {
+            viewport::ROOM_VERTICES
+        } else {
+            limit
+        };
+        let expected: Vec<_> = (0..stream.len())
+            .map(|offset| {
+                let mut vertex = second_program.mesh.vertices[stream.index(offset) as usize];
+                vertex.pos = std::array::from_fn(|axis| vertex.pos[axis] + translation[axis]);
+                vertex
+            })
+            .collect();
+        use engine_renderer::lit_mesh::LitVertex;
+        assert_eq!(
+            engine_animation::pod::cast_slice::<LitVertex, u8>(
+                &composed.mesh.vertices[indexed_base..indexed_base + expected.len()]
+            ),
+            engine_animation::pod::cast_slice::<LitVertex, u8>(&expected)
         );
         hub.apply(Action::Close);
         assert!(hub.error.is_none(), "{:?}", hub.error);

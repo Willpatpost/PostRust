@@ -78,6 +78,7 @@ use crate::math::{Mat4, camera_view, mul, perspective};
 /// table carries is a multiple of it, the CA-15 admission
 /// contract).
 const QUAD_VERTICES: u32 = 6;
+pub(super) const ROOM_VERTICES: usize = ROOM_BOXES.len() * 6 * QUAD_VERTICES as usize;
 
 /// The reference room's four static boxes, in LAYOUT ORDER (the
 /// floor first, then the three walls around the open +Z side):
@@ -242,17 +243,9 @@ fn room_bounds() -> SceneBounds {
     SceneBounds { min, max }
 }
 
-/// Assembles the reference room's [`SceneDescription`] — the
-/// content the hub attaches once per renderer through
-/// [`engine_renderer::Renderer::attach_scene`] (the ADMITTED
-/// LIT-TEXTURED route: the typed whole-description validation runs
-/// device-free before anything is built, and the mesh, the
-/// material tail, and the albedo set upload ONCE — 144 × 32-byte
-/// vertices + the one 256² RGBA8 concrete swatch). Pure and
-/// deterministic: the same bytes on every call (pinned by the
-/// battery below).
+/// Assembles the deterministic lit room shared by the editor previews.
 pub(super) fn room_description() -> SceneDescription {
-    let mut vertices = Vec::new();
+    let mut vertices = Vec::with_capacity(ROOM_VERTICES);
     for box_ in ROOM_BOXES {
         push_box_faces(&mut vertices, box_.min, box_.max);
     }
@@ -305,6 +298,15 @@ fn crate_world_bounds(translation: [f32; 3]) -> ([f32; 3], [f32; 3]) {
 /// centers the footprint on the base and rises by the height, so
 /// the bottom-centre pivot makes the base the translation itself
 /// and the extents the local bounds' spans.
+pub(super) fn rebuild_crate_world_vertices(vertices: &mut Vec<SceneVertex>, translation: [f32; 3]) {
+    let footprint = CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0];
+    let height = CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1];
+    vertices.clear();
+    vertices.reserve(6 * QUAD_VERTICES as usize);
+    push_box(vertices, translation, footprint, height, CRATE_COLOR);
+}
+
+#[cfg(test)]
 pub(super) fn crate_world_vertices(translation: [f32; 3]) -> Vec<SceneVertex> {
     let footprint = CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0];
     let height = CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1];
@@ -637,6 +639,55 @@ mod tests {
         assert_eq!(bounds(&moved), expected);
         assert_eq!(crate_world_bounds(RESTART_TRANSLATION), expected);
         assert_eq!(crate_world_vertices(RESTART_TRANSLATION), moved);
+
+        const SAMPLES: usize = 256;
+        let translations: [[f32; 3]; SAMPLES] =
+            std::array::from_fn(|index| [index as f32 / 32.0, -0.0, -2.0]);
+        let mut retained = Vec::new();
+        rebuild_crate_world_vertices(&mut retained, [0.0; 3]);
+        for translation in translations {
+            retained.clear(); // The gizmo was hidden before the next translation.
+            rebuild_crate_world_vertices(&mut retained, translation);
+            let reference = crate_world_vertices(translation);
+            assert_eq!(
+                engine_animation::pod::cast_slice::<SceneVertex, u8>(&retained),
+                engine_animation::pod::cast_slice::<SceneVertex, u8>(&reference)
+            );
+        }
+
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let mut baseline_ns = [0; SAMPLES];
+        let (baseline_allocs, _, _) = crate::combat_adoption::measure_test_allocations(1, || {
+            for (elapsed, translation) in baseline_ns.iter_mut().zip(translations) {
+                let started = Instant::now();
+                drop(black_box(crate_world_vertices(black_box(translation))));
+                *elapsed = started.elapsed().as_nanos();
+            }
+        });
+        let mut retained_ns = [0; SAMPLES];
+        let (retained_allocs, _, _) = crate::combat_adoption::measure_test_allocations(1, || {
+            for (elapsed, translation) in retained_ns.iter_mut().zip(translations) {
+                let started = Instant::now();
+                rebuild_crate_world_vertices(&mut retained, black_box(translation));
+                black_box(retained.as_slice());
+                *elapsed = started.elapsed().as_nanos();
+            }
+        });
+        assert_eq!(baseline_allocs, SAMPLES as u64);
+        assert_eq!(retained_allocs, 0);
+        for (route, mut ns, allocations) in [
+            ("fresh", baseline_ns, baseline_allocs),
+            ("retained", retained_ns, retained_allocs),
+        ] {
+            ns.sort_unstable();
+            println!(
+                "crate gizmo {route} samples={SAMPLES} median_ns={} p99_ns={} allocations={allocations}",
+                ns[SAMPLES / 2],
+                ns[(SAMPLES * 99).div_ceil(100) - 1]
+            );
+        }
     }
 
     /// The camera is the layout's: the pose constants, the

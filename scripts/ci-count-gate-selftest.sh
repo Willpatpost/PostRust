@@ -1249,6 +1249,34 @@ else
   note "an fmt step re-added to macos-arm64 breaks the census"
 fi
 
+echo "vendored SQLite path filters:"
+sqlite_filters() {
+  awk '
+    /^  [[:alnum:]_]+:/ { event=$1; paths=0 }
+    /^    paths:/ { paths=1 }
+    /^    [[:alnum:]_]+:/ && $1 != "paths:" { paths=0 }
+    paths && $1 == "-" && $2 == "\"vendored/sqlite/**\"" { hits[event]++ }
+    END { exit !(hits["push:"] == 1 && hits["pull_request:"] == 1) }
+  ' "$1"
+}
+if sqlite_filters "$wf"; then
+  note "SQLite source changes trigger both push and pull_request"
+else
+  failed "the vendored SQLite path must be in both event path filters"
+fi
+for event in push pull_request; do
+  awk -v event="$event:" '
+    /^  [[:alnum:]_]+:/ { current=$1 }
+    current == event && $2 == "\"vendored/sqlite/**\"" { next }
+    { print }
+  ' "$wf" > "$tmp/sqlite-filter.yml"
+  if sqlite_filters "$tmp/sqlite-filter.yml"; then
+    failed "dropping the vendored SQLite path from $event passed"
+  else
+    note "dropping the vendored SQLite path from $event fails"
+  fi
+done
+
 if [ "$failures" -ne 0 ]; then
   printf 'ci-count-gate-selftest: %d FAILURE(S)\n' "$failures"
   exit 1

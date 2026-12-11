@@ -2,113 +2,40 @@ name: engine-ci
 
 on:
   push:
-    # CI-trigger hygiene (the 2026-11-30 reconciliation, nov29audit
-    # DOCS-06): origin carries main plus the campaign's ee/* lane
-    # branches and the docs/nov29audit register branch — lane work
-    # lands through PRs (the pull_request trigger below), so the
-    # push filter is main alone. The former
-    # refactor/engineering-excellence entry was dead — the branch
-    # was deleted after its PR #75 merge to main, so it could never
-    # match (behaviorally inert, pruned here as dead inventory).
-    # The rule for any FUTURE side branch that should auto-verify
-    # on push without a PR is an owner call — recorded as the
-    # ratification item on the DOCS-06 register row; no policy is
-    # invented here.
+    # Feature branches are verified through the pull_request trigger.
     branches: [main]
     paths:
       - "crates/**"
       - "build/**"
+      - "vendored/sqlite/**"
       - ".cargo/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
-      # E1 (project review): the gate scripts this workflow executes
-      # (ci-count-gate-selftest.sh, ci-docs-gate.sh) — before this
-      # entry a script-only change matched no path, so the workflow
-      # that is supposed to check it never ran.
       - "scripts/**"
-      # (FA-10, foundation audit 2026-12-08, the wave-2d lane) The
-      # sample content the tests consume: sample/crate-mesh.glb is
-      # read by tests/sample_alpha.rs (the heavy g1 shard's --test
-      # sample_alpha leg) and by the in-crate sample-project
-      # generator battery (src/app/sample.rs, g1's --lib leg) — a
-      # sample-only change previously matched no path in either
-      # filter, so the branch-protection checks never ran on it.
-      # The generator script and FIRST-RUN.txt are deliberately NOT
-      # added: no test reads them (assembly-recipe inputs only;
-      # grep-verified in the wave-2d lane report).
+      # The sample and heavy editor batteries read this mesh fixture.
       - "sample/crate-mesh.glb"
   pull_request:
     paths:
       - "crates/**"
       - "build/**"
+      - "vendored/sqlite/**"
       - ".cargo/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
-      # (FA-10, foundation audit 2026-12-08, the wave-2d lane) The
-      # sample content the tests consume: sample/crate-mesh.glb is
-      # read by tests/sample_alpha.rs (the heavy g1 shard's --test
-      # sample_alpha leg) and by the in-crate sample-project
-      # generator battery (src/app/sample.rs, g1's --lib leg) — a
-      # sample-only change previously matched no path in either
-      # filter, so the branch-protection checks never ran on it.
-      # The generator script and FIRST-RUN.txt are deliberately NOT
-      # added: no test reads them (assembly-recipe inputs only;
-      # grep-verified in the wave-2d lane report).
       - "sample/crate-mesh.glb"
-      # The status index is load-bearing evidence (capabilities,
-      # counts, pins): the branch protection's required checks
-      # demand a green run on every PR, and a docs-only settlement
-      # otherwise never triggers one — the R2-audit-era
-      # reconciliation PRs (post-protection) were unmergeable
-      # without this. E1: the watched file is the LIVING index
-      # (docs/engineering-excellence/README.md) — the old
-      # docs/CURRENT-STATUS.md was swept 2026-11-28 (commit 9012f4a)
-      # and watching a removed path never fires; the maintained
-      # entry documents join it because the docs gate below
-      # validates them, so their PRs need the required check too.
-      # (nov29audit DOCS-05, 2026-11-30) EDITOR-ROADMAP.md and
-      # ENGINE-REVIEW-2026-11-29.md join the list: maintained, the
-      # tree's most link-heavy documents (20+ deep #L anchors),
-      # previously covered by neither this filter nor the docs
-      # gate's ENTRY_DOCS — all their links verified resolving at
-      # the audit; the inventory edit is owner-ratified material
-      # (the register row carries the ratification item).
-      # The push filter above deliberately carries no docs paths
-      # (post-merge re-runs for docs-only merges stay skipped; the
-      # PR run already validated the tree) — it gains only the gate
-      # scripts, which change executable CI behavior.
+      # Docs-only PRs on the live entry documents and dependency-elimination
+      # records need the required checks too.
       - "docs/engineering-excellence/README.md"
       - "docs/EDITOR-ROADMAP.md"
-      - "docs/ENGINE-REVIEW-2026-11-29.md"
       - "README.md"
       - "docs/README.md"
       - "docs/PLAYER-INPUT.md"
-      # (dec2 campaign, 2026-12-03) The December 2026 audit set joins
-      # the list, same reason as the entries above (branch protection
-      # demands a green run on every PR; docs-only PRs touching
-      # maintained records must be verifiable): the consolidated
-      # register and its ruling log, the three audit sources, the
-      # campaign log and baseline manifest the execution lanes will
-      # add, and the Ergo subagent archive (provenance). The landing
-      # is owner-ruled (2026-12-03): visibility, not adoption - CD-07
-      # (control-plane entry-document status) remains unruled.
       - "docs/dec2*.md"
-      - "docs/GLM*Dec2*.md"
-      - "docs/ergo-archive/**"
-      # (depelim, 2026-12-06) The dependency-elimination campaign's
-      # docs artifacts (rulings, register, baseline, the lane design
-      # notes) join the list, same reason as the entries above — a
-      # docs-only depelim PR otherwise fires no required check (the
-      # dec2 precedent's exact problem, solved there 2026-12-03).
-      # Recorded as the pen-adjacent item on the campaign register
-      # (docs/depelim-campaign.md, the pen-order section); landed
-      # with the E-4 design note, this entry's own PR the first
-      # beneficiary.
       - "docs/depelim*.md"
   workflow_dispatch:
 
@@ -1440,40 +1367,9 @@ jobs:
           set -o pipefail
           cargo test -p engine-slice --no-default-features --features presentation --bins presentation_without_sqlite_zero_arguments_refuse_typed_naming_the_missing_backend
 
-  # (bc9, 2026-11-29 — the owner-directed CI test sharding, the
-  # "windows a/b" ask implemented as the per-crate cut) The
-  # main-shard Tests step — ONE serial `cargo test --workspace
-  # --exclude engine-slice --features
-  # engine-persist/composite-test-fixture`, 388 s on windows-latest
-  # (run 46308852852, the post-bc8 measurement; the single largest
-  # remaining critical-path term, the persist measurement arms
-  # dominating) — is split by CRATE into three parallel shards in
-  # this job. The verification surface is IDENTICAL — the same tests
-  # with the same features (each shard's -p form verified
-  # feature-unification nil-difference per crate: the per-binary
-  # result lines measured byte-identical to the aggregate run at the
-  # base tree f2b5a94), the same platforms, the same pinned
-  # toolchain and cache scaffolding — parallelized, not reduced. The
-  # main matrix job DROPS its Tests step and its count gate;
-  # everything else there is untouched. Structure: a `shard` matrix
-  # axis alongside the existing os axis (this workflow's established
-  # matrix style, fail-fast: false), each shard's Tests step guarded
-  # by `if: matrix.shard == '...'` — the same zero-cost-skip
-  # single-source-of-truth pattern the Linux-only gates use — so one
-  # job scaffold serves all three shards (no tripled
-  # checkout/toolchain/cache) while each shard's gate block follows
-  # the exact per-shard shape the T01 selftest verifies. The
-  # rust-cache key differentiates per shard automatically (matrix
-  # values are key inputs). The superseded aggregate pin decomposes
-  # EXACTLY into the three per-shard pins (the sum control, MEASURED
-  # at f2b5a94 and enforced by scripts/ci-count-gate-selftest.sh):
-  # core + persist + renderer = 1935 passed / 2 ignored / 48 result
-  # lines on Linux. bc9 lane record: the campaign logs'
-  # reports/bc9-*.md. Operational note: this job introduces six new
-  # check names (tests-shard (core|persist|renderer,
-  # ubuntu|windows-latest)) — adding them to branch protection, if
-  # it enumerates required checks, is an owner action outside this
-  # lane's ownership (the bc8 config-batteries precedent).
+  # Per-crate suites run in parallel on Linux, Windows, and macOS.
+  # The sharding rollout and baseline counts are recorded at
+  # https://github.com/Willpatpost/PostRust/blob/49ccc375f2f8026b81bf433448474079de6eec6e/.github/workflows/engine-ci.yml#L1446-L1480
   tests-shard:
     name: tests-shard (${{ matrix.shard }}, ${{ matrix.os }})
     strategy:
@@ -1522,7 +1418,7 @@ jobs:
       # restored from a cache); caches save from green jobs only.
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # (dec2 F-37, 2026-12-05) Provenance moved verbatim (930 lines) to docs/engineering-excellence/ENGINE-CI-NARRATIVE-ARCHIVE-2026-12-05.md#the-tests-shard-narrative
+      # (dec2 F-37, 2026-12-05) Provenance moved verbatim (930 lines) to https://github.com/Willpatpost/PostRust/blob/a4ed3fbf706e6159b6d555faa66875a865a1cf90/docs/engineering-excellence/ENGINE-CI-NARRATIVE-ARCHIVE-2026-12-05.md#the-tests-shard-narrative
       - name: Tests (shard core — engine-core, engine-animation, engine-shell)
         if: matrix.shard == 'core'
         shell: bash
@@ -2423,61 +2319,9 @@ jobs:
             grep -Fq "stage4=$pinned" <<< "$a" || { echo "Stage 4 $scenario fingerprint changed (expected stage4=$pinned)"; exit 1; }
           done
 
-  # (CI-C2, the owner's 2026-11-11 GO — the package-level sharding's
-  # second half) The COMPLETE engine-slice test battery, in parallel
-  # with the main validation job. engine-slice is the measured
-  # execution-mass leader (s6_soak, pp_b3_reclaim, pp_b3_rotation —
-  # the crash-seam suites that re-execute their own test binaries as
-  # child processes with env-var roles and process-id-keyed scratch
-  # roots); a separate runner guarantees those binaries never share
-  # a machine with simultaneously-running tests, preserving the
-  # accepted sequential-harness semantics exactly. This job claims
-  # NO feature-disabled artifact isolation (that gate lives in the
-  # main job, after Build, before its feature-enabled Tests) and
-  # runs no fmt/clippy/build/selftests — every one of those
-  # acceptance checks remains exactly once, in the main job. The
-  # feature string is the F1-verified form: crash-test-seams for the
-  # selected package, with engine-persist/composite-test-fixture
-  # arriving through engine-slice's own dev-dependency edge. Cache:
-  # the accepted CI-C1 rust-cache step verbatim — a NEW job-scoped
-  # cache key per OS (first execution cold, then warm restores); no
-  # cross-job shared keys, no workspace-crate caching, the pinned
-  # action unchanged.
-  # (nov29audit DOCS-12, 2026-11-30) SUPERSESSION: the main job
-  # (build-and-test) carries NO feature-enabled Tests step since
-  # bc9 — the activation-isolation gate still runs there after
-  # Build, but the "before its feature-enabled Tests" ordering the
-  # paragraph above names is pre-bc9 topology; the feature-enabled
-  # battery lives in the tests-shard job's persist leg. The claim
-  # that matters (the isolation gate runs exactly once, in the main
-  # job) is unchanged.
-      # (bc11, 2026-11-29, the owner-directed heavy-suite sharding —
-      # the owner ask this lane executes) The ONE serial Tests step this
-      # job carried (measured 516s at run 46313263182: heavy-win 9m5s —
-      # the compile AND execution of all ~91 engine-slice test targets,
-      # 858 passed / 68 ignored / 91 result lines) is sharded by
-      # test-binary group: the job becomes a heavy-shard matrix (os x
-      # group g1/g2/g3, fail-fast: false), each group running its explicit
-      # --test list (g1 additionally carries the lib/bins invocation and
-      # a second --doc invocation appending to the same log — cargo
-      # refuses --doc mixed with the other target selectors) with its OWN
-      # count gate. The grouping is MECHANICALLY derived (cargo metadata
-      # --no-deps, the E4-discovery precedent — 79 integration targets,
-      # name-sorted) and balanced by MEASURED per-binary durations (the
-      # archived heavy logs' per-binary "finished in" lines — the
-      # merged-era p5-heavy-merged.log at bca4c05, the pin tree; LPT
-      # three-way balance ~137s of measured test time per group); the
-      # slow child-twin pp_b3_* batteries are spread across groups (g1
-      # pp_b3_rotation, g2 pp_b3_checkpoint, g3 pp_b3_reclaim). ZERO
-      # coverage change: every one of the 91 targets runs in exactly one
-      # group on every platform (the grouping table in the bc11 report is
-      # the proof artifact; the workspace inventory guard below stays).
-      # The crash-seam child twins print their counted result lines inside
-      # whichever group runs their parent binary, so the counted-children
-      # arithmetic is unchanged. The F-06 canary below stays exactly once
-      # (Linux, g1 only). The macOS heavy coverage is UNTOUCHED: the
-      # macos-arm64 job's engine-slice heavy step keeps the whole-battery
-      # command (see the bc11 note there for the documented rationale).
+  # Linux and Windows split the engine-slice targets into explicit groups.
+  # macOS runs the full battery in macos-arm64. The sharding history is at
+  # https://github.com/Willpatpost/PostRust/blob/49ccc375f2f8026b81bf433448474079de6eec6e/.github/workflows/engine-ci.yml#L2430-L2485
   heavy-shard:
     name: heavy-shard (${{ matrix.group }}, ${{ matrix.os }})
     strategy:
@@ -2531,7 +2375,7 @@ jobs:
             printf '%s\n' "$members" | grep -qx "$pkg" || { echo "MISSING EXPECTED PACKAGE: $pkg"; exit 1; }
           done
           echo "inventory guard: exactly the seven authorized packages"
-      # (dec2 F-37, 2026-12-05) Provenance moved verbatim (1138 lines) to docs/engineering-excellence/ENGINE-CI-NARRATIVE-ARCHIVE-2026-12-05.md#the-heavy-shard-narrative
+      # (dec2 F-37, 2026-12-05) Provenance moved verbatim (1138 lines) to https://github.com/Willpatpost/PostRust/blob/a4ed3fbf706e6159b6d555faa66875a865a1cf90/docs/engineering-excellence/ENGINE-CI-NARRATIVE-ARCHIVE-2026-12-05.md#the-heavy-shard-narrative
       - name: Tests (heavy shard g1 — lib/bins/doc-tests + 49 integration binaries)
         if: matrix.group == 'g1'
         shell: bash

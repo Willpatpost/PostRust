@@ -126,7 +126,7 @@ the wave-2d brief); the prepared text for that landing:
 
 > **GOVERNING ENGAGEMENT SINCE 2026-12-06 (depelim, at main `bb80fe0`):** the
 > **dependency-elimination campaign** — the owner-ratified D-EE-13 ladder
-> ([FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md)) — IN FLIGHT:
+> ([FUTURE-SCRIPTING-AND-DEPS.md](engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md)) — IN FLIGHT:
 > `font8x8`, `bytemuck`, `sha2` and `rusqlite` are gone (E-1/E-2/E-3/E-4
 > landed; the local-only product build is at ZERO external registry crates);
 > **`ash` remains until E-5 closes and `naga` (build-graph-only) until E-6
@@ -134,7 +134,7 @@ the wave-2d brief); the prepared text for that landing:
 > the current tree is 7/7/0/45/55 (default / presentation / local-only /
 > build-deps / lock — `scripts/dep-census.sh`, re-run 2026-12-08); the
 > historical E-0 baseline (30/22/15/62/81 at `bb80fe0`) is labeled by tree
-> in [depelim-baseline.md](../depelim-baseline.md). Owner brief of record:
+> in this baseline. Owner brief of record:
 > `OWNER-BRIEF-2026-12-05-DEPELIM.md`.
 
 Every number in this section is a remeasured actual with its command, tree

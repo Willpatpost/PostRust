@@ -44,37 +44,24 @@ pub fn run_hub() -> Result<(), String> {
     result.and(close)
 }
 
+pub(super) fn update_scene(
+    state: &mut super::ProjectScreen,
+    attached: &mut Option<SceneProgram>,
+    attach: impl FnOnce(SceneProgram) -> Result<(), String>,
+) -> Result<(), String> {
+    if let Some(program) = state.composed_program()
+        && attached.as_ref() != Some(&program)
+    {
+        attach(program.clone())?;
+        *attached = Some(program);
+    }
+    Ok(())
+}
+
 fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Result<(), String> {
     let mut snapshot = InputSnapshot::default();
     let mut view = HubView::default();
-    // The editor room, attached ONCE at the first project screen —
-    // the same reference content for every project, so a later
-    // assetless project reuses the live attach (the crate's
-    // per-project translation rides the frame's world layer
-    // instead). The m3r lit-material integration (the owner's
-    // §3.1 decided ruling, the 2026-12-01 directive §2a): the room
-    // attaches as its [`engine_renderer::SceneDescription`] through
-    // `attach_scene` — the ADMITTED LIT-TEXTURED `LitVertex` route
-    // — and every project-screen frame declares the dry lit scene
-    // half (the day-preset light; see `viewport::project_submission`).
-    // The mesh and the concrete albedo upload ONCE at this attach,
-    // retained through swapchain/pipeline replacement, and the
-    // crate still rides the per-frame world layer — BOTH halves
-    // draw on the one frame (the frame recorder's dynamic-region
-    // draw on scene-backed frames, `engine_renderer`'s
-    // `vulkan::frame`). M5 (the m5c lane): when a project's scene
-    // references imported static meshes, the handle below moves to
-    // the PLACED COMPOSITION — the room merged with the meshes,
-    // attached through `attach_program` (one scene per renderer;
-    // the editor's dry frame runs none of the scene-binding
-    // families, so the swappable replacement shape holds) — and
-    // the crate's world layer empties (the crate-mesh replacement).
-    let mut room: Option<engine_renderer::SceneHandle> = None;
-    // M5: the program form the live attach holds — the dedup base
-    // for the screen's compositions (an assetless project's room
-    // form is byte-equal across projects, so the m3r
-    // once-per-renderer reuse holds through the equality; a placed
-    // composition attaches at its staleness events only).
+    // Keeps the last successfully attached scene across project switches.
     let mut attached: Option<SceneProgram> = None;
     // The project screen's crate, rebuilt when the view redraws or
     // the edit machine's working translation moves — live through a
@@ -232,34 +219,13 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        if project_screen && room.is_none() {
-            room = Some(
+        if let Screen::Project(state) = &mut hub.screen {
+            update_scene(state, &mut attached, |program| {
                 renderer
-                    .attach_scene(viewport::room_description())
-                    .map_err(|error| format!("Attach the editor room. {error}"))?,
-            );
-            attached = Some(viewport::room_description().into_program());
-        }
-        // M5: the placed composition — the screen offers a program
-        // exactly when its composition moved past the live attach
-        // (open, import, a committed edit, an undo/redo restore):
-        // event frequency, never per frame (the resident
-        // upload-once discipline holds — the mesh's bytes ride the
-        // attach, and the per-frame world layer drops to empty
-        // while placed). A compose refusal (a missing or corrupt
-        // asset, a source that no longer parses) surfaces through
-        // the error line with the crate-mesh fallback rendered.
-        if project_screen && let Screen::Project(state) = &mut hub.screen {
-            if let Some(program) = state.composed_program()
-                && attached.as_ref() != Some(&program)
-            {
-                room = Some(
-                    renderer
-                        .attach_program(program.clone())
-                        .map_err(|error| format!("Attach the placed mesh. {error}"))?,
-                );
-                attached = Some(program);
-            }
+                    .attach_program(program)
+                    .map_err(|error| format!("Attach the editor scene. {error}"))?;
+                Ok(())
+            })?;
             if let Some(error) = state.take_refusal() {
                 hub.error = Some(error);
             }
@@ -272,33 +238,17 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             // own layer is constant during play — see below).
         }
         if redraw || translation_moved {
-            // The crate re-emits at the edit machine's WORKING
-            // translation (m2a's per-frame authoring rule): a drag
-            // moves it live, a cancel restores it, a save keeps it.
-            // Rebuilds ride redraw OR a moved translation — a drag
-            // frame can carry no hub-mapped event at all (motion
-            // is pointer-position state, not a HubInput). During
-            // play neither fires (the machine is frozen), so the
-            // crate's layer keeps the bytes it had at play-start —
-            // the derived translation, exactly what the session
-            // collides. M5 (the crate-mesh replacement): while a
-            // placed composition holds at the working translation
-            // the layer EMPTIES (the imported mesh renders in the
-            // attached scene instead); the box returns as the
-            // live edit GIZMO while the working translation is
-            // ahead of the composition (the drag's visible, pickable
-            // target — the mesh re-attaches at the commit) and as
-            // the FALLBACK while no composition holds (the
-            // un-replaced crate-mesh path, or a refused compose).
-            crate_vertices = if let Screen::Project(state) = &hub.screen {
-                if state.crate_gizmo() {
-                    viewport::crate_world_vertices(state.edit.translation())
-                } else {
-                    Vec::new()
-                }
+            // Keep the buffer warm while imported art hides the crate.
+            if let Screen::Project(state) = &hub.screen
+                && state.crate_gizmo()
+            {
+                viewport::rebuild_crate_world_vertices(
+                    &mut crate_vertices,
+                    state.edit.translation(),
+                );
             } else {
-                Vec::new()
-            };
+                crate_vertices.clear();
+            }
         }
         let submission = if playing {
             // M4 — one playing frame's submission: the world layer
