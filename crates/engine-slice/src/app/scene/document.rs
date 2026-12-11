@@ -192,13 +192,6 @@ pub struct DocumentDecodeLimits {
     pub max_reserve_bytes: u64,
 }
 
-// (R2-D0 D1, 2026-12-04) `new` has no production caller at D1 by
-// design: it is the composition-boundary constructor — the D2
-// service fold owns the production reserve number and is its
-// caller (every limit in the D1 battery is constructed explicitly
-// through it). The allow fires in non-test builds only (the F-20
-// shape); when D2 wires the boundary the attribute goes and the
-// compiler speaks again.
 impl DocumentDecodeLimits {
     /// The only constructor: the budget is the caller's explicit
     /// decision, never defaulted.

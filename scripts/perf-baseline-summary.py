@@ -26,7 +26,7 @@ FA-02 (2026-12-08): the route PROTOCOL is verified before any
 branch folds a directory — every route's runs.tsv must carry the
 runner's exact run shape (timing: 1 cold + TRIALS measured; the
 four double-run routes: run-01 + run-02 AND a correctness.txt
-verdict, whose absence means the comparison never happened; the
+positive verdict verified against both raw outputs; the
 w12-real-soak window/recovery pair; single-run correctness routes;
 w11's four arms each 1 cold + TRIALS measured), with no duplicate
 labels or files, no header-only TSV, and every requested route one
@@ -125,6 +125,10 @@ def check_route_protocol(route, runs, trials, defects):
     duplicate_files = sorted({value for value in files if files.count(value) > 1})
     if duplicate_files:
         defects.append(f"{route}: duplicate file(s) in runs.tsv: {duplicate_files}")
+        complete = False
+    if route in DOUBLE_RUN_ROUTES and any(run["file"] != run["label"] + ".stdout.txt"
+                                           for run in runs):
+        defects.append(f"{route}: double-run file does not match its process label")
         complete = False
     if kind == "timing":
         cold = labels.count("cold")
@@ -938,6 +942,35 @@ def write_manifest(route, spec, runs, extra_lines, out_dir, trials):
         handle.write("\n".join(lines) + "\n")
 
 
+def verify_double_run(route, out_dir, verdict, defects):
+    """Repeat the runner's comparison so a stale verdict cannot certify new files."""
+    expected = "double-run outputs BYTE-IDENTICAL (the pins are stable across processes)"
+    prefixes = None
+    if route == "w1-sim-double":
+        expected = "sim double-run logical digest lines IDENTICAL across the two runs"
+        prefixes = (b"  campaign:", b"  backlog:", b"  lanes:", b"  watermark:",
+                    b"  npc:", b"  fingerprints:")
+    elif route == "w5-persist-demo":
+        expected = "persist-demo double-run logical outcome lines IDENTICAL"
+        prefixes = (b"  recovery anchor:", b"  closed at tick", b"  close:")
+    if (verdict or "").strip() != expected:
+        defects.append(f"{route}: missing or unrecognized positive comparison verdict")
+    outputs = []
+    for label in ("run-01", "run-02"):
+        try:
+            with open(os.path.join(out_dir, label + ".stdout.txt"), "rb") as handle:
+                raw = handle.read()
+        except OSError as error:
+            defects.append(f"{route}/{label}: cannot read comparison input ({error})")
+            return
+        lines = [line for line in raw.splitlines() if line.startswith(prefixes)] if prefixes else raw
+        if not lines or not raw.strip():
+            defects.append(f"{route}/{label}: no comparable output")
+        outputs.append(lines)
+    if outputs[0] != outputs[1]:
+        defects.append(f"{route}: raw comparison DIVERGED")
+
+
 def main():
     if len(sys.argv) < 4:
         raise SystemExit("usage: perf-baseline-summary.py OUT TRIALS ROUTES...")
@@ -986,8 +1019,8 @@ def main():
 
         # FA-02: the protocol check — the route's runs.tsv must carry
         # the runner's exact run shape before any branch can fold it.
-        if check_route_protocol(route, runs, trials, defects):
-            protocol_complete += 1
+        defects_before = len(defects)
+        valid_shape = check_route_protocol(route, runs, trials, defects)
 
         for run in runs:
             if run["exit"] != 0:
@@ -1351,16 +1384,8 @@ def main():
                             f"exit 0 is not evidence (the exemption must not "
                             f"certify absence)")
             verdict = read_text(os.path.join(out_dir, "correctness.txt"))
-            if route in DOUBLE_RUN_ROUTES and verdict is None:
-                # FA-02: the runner writes correctness.txt whenever
-                # both runs exit zero (even its own refusal verdicts
-                # are written); its absence means the comparison never
-                # happened — the double-run route's ONLY determinism
-                # evidence — so a missing verdict can never pass.
-                defects.append(
-                    f"{route}: the double-run comparison verdict (correctness.txt) "
-                    f"is missing — the comparison never happened, so the route's "
-                    f"determinism evidence is absent")
+            if route in DOUBLE_RUN_ROUTES:
+                verify_double_run(route, out_dir, verdict, defects)
             if verdict is not None:
                 extra.append(f"comparison verdict: {verdict.strip()}")
                 if "DIVERGED" in verdict:
@@ -1407,6 +1432,8 @@ def main():
                              or "").strip() or "single execution",
             }
 
+        if valid_shape and len(defects) == defects_before:
+            protocol_complete += 1
         write_manifest(route, spec, runs, extra, out_dir, trials)
         want, found, _ = protocol_summary(route, runs, trials)
         entry["trial_check"] = f"expected {want}; found {found}"

@@ -65,16 +65,21 @@ pub(super) mod tests {
             let layout = Layout::new(extent);
             let mut view = HubView::default();
             view.build(layout, hub);
+            let reference = engine_animation::pod::cast_slice::<_, u8>(&view.vertices).to_vec();
             let vertices = view.vertices.len();
             let capacity = view.vertices.capacity();
             let mut time = [0; SAMPLES];
-            let (allocations, _, _) = crate::combat_adoption::measure_test_allocations(1, || {
+            let (allocations, _, _) = crate::test_allocations::measure(1, || {
                 for sample in &mut time {
                     let start = Instant::now();
                     view.build(layout, hub);
                     *sample = start.elapsed().as_nanos();
                     assert_eq!(view.vertices.len(), vertices);
                     assert_eq!(view.vertices.capacity(), capacity);
+                    assert_eq!(
+                        engine_animation::pod::cast_slice::<_, u8>(&view.vertices),
+                        reference.as_slice()
+                    );
                 }
             });
             time.sort_unstable();
@@ -88,7 +93,7 @@ pub(super) mod tests {
 
         let root = scratch_root();
         let mut hub = test_hub(&root);
-        measure(&hub, "home", MENU_SIZE);
+        assert_eq!(measure(&hub, "home", MENU_SIZE), 0);
         hub.apply(Action::Choose(ProjectChoice::New));
         hub.text(
             root.join("Workshop Lighting and Placement Review")
@@ -97,17 +102,17 @@ pub(super) mod tests {
         );
         hub.apply(Action::Confirm);
         assert!(matches!(hub.screen, Screen::Project(_)));
-        measure(&hub, "editor", MENU_SIZE);
-        measure(&hub, "editor compact", (560, 320));
+        assert_eq!(measure(&hub, "editor", MENU_SIZE), 0);
+        assert_eq!(measure(&hub, "editor compact", (560, 320)), 0);
         assert!(matches!(
             hub.project_press(None, Some(0), None),
             ProjectPress::Hud
         ));
-        measure(&hub, "editor compact selected", (560, 320));
+        assert_eq!(measure(&hub, "editor compact selected", (560, 320)), 0);
         hub.apply(Action::Import);
         hub.text("missing workshop asset.glb");
         hub.apply(Action::ConfirmImport);
-        measure(&hub, "import error", MENU_SIZE);
+        assert_eq!(measure(&hub, "import error", MENU_SIZE), 0);
         hub.apply(Action::CancelImport);
         hub.apply(Action::Play);
         hub.apply(Action::Pause);
@@ -3677,5 +3682,77 @@ pub(super) mod tests {
         }
         relaunched.apply(Action::Quit);
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn missing_meshes_can_be_restored_independently() {
+        let root = scratch_root();
+        let dir = root.join("Project");
+        let mut hub = test_hub(&root);
+        let a = write_triangle(&root, "a.glb");
+        let b = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../sample/crate-mesh.glb")
+            .canonicalize()
+            .unwrap();
+        hub.opened_project(ProjectService::create(&dir));
+        import_through_the_hub(&mut hub, &a);
+        import_through_the_hub(&mut hub, &b);
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!()
+        };
+        assert_eq!(state.service.asset_references().len(), 2);
+        assert!(state.composed_program().is_some());
+        assert!(state.take_refusal().is_none());
+        let saved = state.service.asset_references().to_vec();
+        hub.close_project().unwrap();
+        for r in &saved {
+            fs::remove_file(dir.join("assets").join(r.hash.hex())).unwrap();
+        }
+        hub.opened_project(ProjectService::open(&dir));
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!()
+        };
+        state.composed_program();
+        assert!(state.take_refusal().is_some());
+        for source in [a, b] {
+            hub.apply(Action::Import);
+            hub.text(source.to_str().unwrap());
+            hub.apply(Action::ConfirmImport);
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+        }
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!()
+        };
+        assert_eq!(
+            saved
+                .iter()
+                .filter(|r| state.service.verify_asset(r).is_ok())
+                .count(),
+            2
+        );
+
+        assert!(state.composed_program().is_some());
+        assert!(state.take_refusal().is_none());
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn inspector_preserves_both_nonaccepted_durability_outcomes() {
+        use engine_persist::{AppendOutcome, UnknownReason};
+        for outcome in [
+            AppendOutcome::RejectedStaleParent { observed: None },
+            AppendOutcome::Unknown {
+                reason: UnknownReason::CommitUncertain,
+            },
+        ] {
+            let save = crate::app::SaveOutcome {
+                changed: true,
+                durability: Some(outcome.clone()),
+            };
+            assert_eq!(
+                inspector_commit_result(save),
+                Err(crate::app::ServiceError::Durability(outcome))
+            );
+        }
     }
 }

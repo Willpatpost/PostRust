@@ -649,9 +649,9 @@ pub fn spectest(store: &mut Store) -> BTreeMap<String, Extern> {
     global(store, "global_f32", ValType::F32, Val::F32(666.6));
     global(store, "global_f64", ValType::F64, Val::F64(666.6));
 
-    let table = store.define_table(10, Some(20));
+    let table = store.define_table(10, Some(20)).unwrap();
     out.insert("table".to_string(), Extern::Table(table));
-    let memory = store.define_memory(1, Some(2));
+    let memory = store.define_memory(1, Some(2)).unwrap();
     out.insert("memory".to_string(), Extern::Memory(memory));
     out
 }

@@ -681,6 +681,8 @@ pub struct MemoryLedger {
     /// overhead) — the price of O(log + own) witness access; the
     /// canonical maps stay the single authority.
     witness_index: BTreeMap<u32, BTreeSet<MemoryKey>>,
+    /// Phase-independent membership for the public candidate listing.
+    candidate_keys: BTreeSet<MemoryKey>,
 }
 
 impl MemoryLedger {
@@ -691,6 +693,7 @@ impl MemoryLedger {
             pending: BTreeMap::new(),
             confirmed: BTreeMap::new(),
             witness_index: BTreeMap::new(),
+            candidate_keys: BTreeSet::new(),
         }
     }
 }
@@ -727,6 +730,9 @@ impl MemoryLedger {
             .entry(key.witness)
             .or_default()
             .insert(key);
+        if matches!(record.delta, MemoryDelta::ReputationCandidate { .. }) {
+            self.candidate_keys.insert(key);
+        }
         self.pending.insert(key, record);
         Ok(CaptureOutcome::Captured)
     }
@@ -857,19 +863,12 @@ impl MemoryLedger {
         hasher.finish()
     }
 
-    /// Iterator over ALL ReputationCandidate records (both phases) in
-    /// the canonical global key order — the shared reputation fold's
-    /// source (the merge discipline of [`Self::witness_records`], at
-    /// lane scope).
+    /// All candidates in canonical key order, independent of confirmation.
     pub fn candidate_records(&self) -> Vec<&MemoryRecord> {
-        let mut merged: Vec<(&MemoryKey, &MemoryRecord)> = self
-            .pending
+        self.candidate_keys
             .iter()
-            .chain(self.confirmed.iter())
-            .filter(|(_, r)| matches!(r.delta, MemoryDelta::ReputationCandidate { .. }))
-            .collect();
-        merged.sort_unstable_by_key(|(k, _)| *k);
-        merged.into_iter().map(|(_, r)| r).collect()
+            .map(|key| self.record(key).expect("indexed candidate exists"))
+            .collect()
     }
 }
 
@@ -1095,8 +1094,7 @@ impl MemoryLane {
                 *count = count
                     .checked_add(1)
                     .ok_or(MemoryLaneError::ArithmeticOverflow)?;
-                self.active.remove(&witness);
-                self.dormant.insert(witness);
+                self.deactivate(witness);
                 Ok(CaptureOutcome::Captured)
             }
             already @ (CaptureOutcome::AlreadyPending | CaptureOutcome::AlreadyConfirmed) => {
@@ -1159,11 +1157,14 @@ impl MemoryLane {
     /// representations — a deactivation cannot change the score.
     pub fn reputation_score(&self) -> Result<i64, MemoryLaneError> {
         let mut score: i64 = 0;
-        for record in self.ledger.candidate_records() {
-            if self.classifications.get(&record.key) == Some(&true) {
+        // Classification admits only captured candidates. Its ordered
+        // keys already have the exact order of the ledger merge.
+        for (key, &accepted) in &self.classifications {
+            if accepted {
+                let record = self.ledger.record(key).expect("classified record exists");
                 let weight = match &record.delta {
                     MemoryDelta::ReputationCandidate { weight, .. } => i64::from(*weight),
-                    _ => unreachable!("candidate_records filters by kind"),
+                    _ => unreachable!("classification requires a candidate"),
                 };
                 score = score
                     .checked_add(weight)
@@ -2802,6 +2803,32 @@ mod tests {
     /// and the recovery-replayed form both pass here — the invariant
     /// is the same).
     fn assert_indexed_equivalence(lane: &MemoryLane, witnesses: &[u32], where_: &str) {
+        let mut expected: Vec<_> = lane
+            .ledger
+            .pending
+            .values()
+            .chain(lane.ledger.confirmed.values())
+            .filter(|r| matches!(r.delta, MemoryDelta::ReputationCandidate { .. }))
+            .collect();
+        expected.sort_unstable_by_key(|r| r.key);
+        assert_eq!(
+            lane.ledger.candidate_records(),
+            expected,
+            "candidate order at {where_}"
+        );
+        let score: i64 = expected
+            .iter()
+            .filter(|r| lane.classifications.get(&r.key) == Some(&true))
+            .map(|r| match r.delta {
+                MemoryDelta::ReputationCandidate { weight, .. } => i64::from(weight),
+                _ => unreachable!(),
+            })
+            .sum();
+        assert_eq!(
+            lane.reputation_score().unwrap(),
+            score,
+            "reputation at {where_}"
+        );
         for witness in witnesses.iter().chain([u32::MAX, 7_777_777].iter()) {
             assert_eq!(
                 indexed_witness_records(&lane.ledger, *witness),
@@ -3234,6 +3261,60 @@ mod tests {
                  records)",
                 indexed[2],
                 scan[2]
+            );
+        }
+    }
+
+    #[test]
+    fn dormant_capture_releases_a_previously_active_witness() {
+        let mut lane = MemoryLane::new();
+        let rel = |event| {
+            make_record(
+                event,
+                1,
+                MemoryKind::Relationship,
+                make_relationship(1, 9, 1),
+                TEST_TICK,
+            )
+        };
+        lane.capture_and_apply(rel(1), 16).unwrap();
+        lane.capture_dormant(rel(2)).unwrap();
+        assert!(lane.is_dormant(1));
+        assert!(!lane.is_active(1));
+        assert!(lane.live(1).is_none());
+        lane.activate(1, 16).unwrap();
+        assert!(lane.live(1).is_some());
+    }
+
+    #[test]
+    fn reputation_cost_ignores_unrelated_records() {
+        for n in [0, 64, 1024, 4096] {
+            let mut lane = MemoryLane::new();
+            for event in 1..=n {
+                lane.capture_dormant(make_record(
+                    event,
+                    1,
+                    MemoryKind::Relationship,
+                    make_relationship(1, 9, 1),
+                    TEST_TICK,
+                ))
+                .unwrap();
+            }
+            assert!(lane.classifications.is_empty());
+            assert!(lane.ledger.candidate_records().is_empty());
+            let mut ns = [0; 128];
+            for elapsed in &mut ns {
+                let now = std::time::Instant::now();
+                for _ in 0..1024 {
+                    let score = std::hint::black_box(&lane).reputation_score().unwrap();
+                    assert_eq!(score, 0);
+                }
+                *elapsed = now.elapsed().as_nanos();
+            }
+            ns.sort_unstable();
+            println!(
+                "unrelated={n} candidates=0 batch=1024 median_ns={} p99_ns={}",
+                ns[64], ns[126]
             );
         }
     }

@@ -409,6 +409,17 @@ pub(crate) fn walk_chain_excluding<R: ChainReads>(
     head: Hash,
     exclude: &BTreeSet<Hash>,
 ) -> Result<WalkedChain, MediumError> {
+    walk_observing(reads, head, exclude, &mut |_| {})
+}
+
+/// Feed already decoded records in newest-first order to the opener.
+/// Observations are provisional until every check on the walk succeeds.
+pub(crate) fn walk_observing<R: ChainReads>(
+    reads: &mut R,
+    head: Hash,
+    exclude: &BTreeSet<Hash>,
+    observe: &mut dyn FnMut(&RevisionRecord),
+) -> Result<WalkedChain, MediumError> {
     let mut seen_ids = BTreeSet::new();
     let mut seen_keys = BTreeSet::new();
     let mut reachable = BTreeSet::new();
@@ -437,6 +448,7 @@ pub(crate) fn walk_chain_excluding<R: ChainReads>(
         }
         let bytes = reads.read_record_bytes(&current)?;
         let record = RevisionRecord::decode(&bytes).map_err(MediumError::Format)?;
+        observe(&record);
         if records == 0 {
             head_epoch = record.epoch;
         }

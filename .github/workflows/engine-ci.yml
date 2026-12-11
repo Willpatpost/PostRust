@@ -137,6 +137,12 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/ci-count-gate-selftest.sh
+      - name: Verify positive and negative double-run evidence
+        if: runner.os == 'Linux'
+        run: python3 scripts/test-perf-double-run.py
+      - name: Measure isolated animation arena residency
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p engine-animation --lib released_skeletons_and_clips_leave_no_history_or_reusable_handles -- --nocapture --test-threads=1
       # E1 (project review, 2026-11-29): the docs gate — every local
       # Markdown link in the maintained entry documents resolves, and
       # the README's crate list covers exactly the cargo-metadata
@@ -609,7 +615,9 @@ jobs:
           # exit 0, zero failures); result lines unmoved (no new
           # test binary); the shard sum control moves 2059 -> 2061
           # in step.
-          expected=449
+          # Ten-priority audit: +1 exhaustive culling comparison.
+          # Windows measured 450/0/9 in debug and release.
+          expected=450
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -1590,11 +1598,13 @@ jobs:
           # migration rationale and the full base-vs-candidate
           # bit-diff evidence live in the lane's PR).
 
-          expected=754
+          # Two memory-lane cases and one arena lifetime case.
+          # Windows measured 757/2/25. The same three run on Darwin.
+          expected=757
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=683
+            expected=686
             expected_ignored=1
             expected_results=18
           fi
@@ -1966,7 +1976,9 @@ jobs:
           # the E-1 lane tree (this step's awk, exit 0, zero
           # failures); the shard sum control moves 2059 -> 2061 in
           # step.
-          expected=449
+          # Ten-priority audit: +1 exhaustive culling comparison.
+          # Windows measured 450/0/9 in debug and release.
+          expected=450
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
@@ -2788,13 +2800,15 @@ jobs:
           # unconditional library tests. On tree 4e912cc0 the Windows
           # command pair above exited 0 with 866/53/61. The +20 also
           # composes onto the measured Linux baseline of 849.
-          expected=869
-          # (wave-1b, 2026-12-09) Windows runs 2 fewer: the non-UTF-8 twin
+          # Six additional SQLite editor tests, all platform-independent.
+          # Windows measured 872/53/61. Linux keeps its three Unix cases.
+          expected=875
+          # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=866 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=872 ;;
           esac
           expected_ignored=53
           expected_results=61

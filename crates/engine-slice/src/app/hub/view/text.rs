@@ -111,6 +111,29 @@ pub(super) fn measure(raw: &str, scale: f32) -> [f32; 2] {
 }
 
 /// Fit one row. Escaped display tokens are indivisible.
+pub(super) fn fit_into<'a>(
+    raw: &'a str,
+    width: f32,
+    scale: f32,
+    buffer: &'a mut String,
+) -> &'a str {
+    let limit = glyph_limit(width, scale);
+    let (head, _) = prefix(raw, limit);
+    buffer.clear();
+    if head.len() == raw.len() {
+        if raw.chars().all(literal) {
+            return raw;
+        }
+        append_display(buffer, raw);
+    } else {
+        let (part, _) = prefix(raw, limit.saturating_sub(ELLIPSIS.len()));
+        append_display(buffer, part);
+        buffer.push_str(&ELLIPSIS[..limit.min(ELLIPSIS.len())]);
+    }
+    buffer
+}
+
+#[cfg(test)]
 pub(super) fn fit(raw: &str, width: f32, scale: f32) -> Cow<'_, str> {
     fit_cells(raw, glyph_limit(width, scale))
 }
@@ -220,12 +243,30 @@ pub(super) fn field_window(
 }
 
 /// Wrap on word boundaries first, with an ellipsis if the visible rows run out.
-pub(super) fn wrap(raw: &str, width: f32, scale: f32, max_lines: usize) -> Vec<Cow<'_, str>> {
+pub(super) fn wrap_rows(
+    raw: &str,
+    width: f32,
+    scale: f32,
+    max_lines: usize,
+    buffer: &mut String,
+    mut draw: impl FnMut(usize, &str),
+) {
     let limit = glyph_limit(width, scale);
     if limit == 0 || max_lines == 0 || raw.is_empty() {
-        return Vec::new();
+        return;
     }
-    let mut output = Vec::new();
+    let mut emit = |index, text: &str, truncate: bool| {
+        buffer.clear();
+        if truncate {
+            let (part, _) = prefix(text, limit.saturating_sub(ELLIPSIS.len()));
+            append_display(buffer, part);
+            buffer.push_str(&ELLIPSIS[..limit.min(ELLIPSIS.len())]);
+        } else {
+            append_display(buffer, text);
+        }
+        draw(index, buffer);
+    };
+    let mut index = 0;
     let mut remaining = Some(raw);
     while let Some(rest) = remaining {
         let (mut paragraph, following) = if let Some((line, next)) = rest.split_once('\n') {
@@ -236,22 +277,19 @@ pub(super) fn wrap(raw: &str, width: f32, scale: f32, max_lines: usize) -> Vec<C
         loop {
             let (candidate, _) = prefix(paragraph, limit);
             let fits = candidate.len() == paragraph.len();
-            if output.len() + 1 == max_lines {
-                output.push(if fits && following.is_none() {
-                    display(paragraph)
-                } else {
-                    abbreviated(paragraph, limit)
-                });
-                return output;
+            if index + 1 == max_lines {
+                emit(index, paragraph, !fits || following.is_some());
+                return;
             }
             if fits {
-                output.push(display(paragraph));
+                emit(index, paragraph, false);
+                index += 1;
                 break;
             }
             if candidate.is_empty() {
                 // One escaped scalar can exceed a very narrow column.
                 let ch = paragraph.chars().next().expect("empty paragraph fits");
-                output.push(abbreviated("", limit));
+                emit(index, "", true);
                 paragraph = &paragraph[ch.len_utf8()..];
             } else {
                 let end = if paragraph[candidate.len()..].starts_with(' ') {
@@ -260,13 +298,27 @@ pub(super) fn wrap(raw: &str, width: f32, scale: f32, max_lines: usize) -> Vec<C
                     candidate.rfind(' ').filter(|&index| index > 0)
                 };
                 let end = end.unwrap_or(candidate.len());
-                output.push(display(paragraph[..end].trim_end_matches(' ')));
+                emit(index, paragraph[..end].trim_end_matches(' '), false);
                 paragraph = paragraph[end..].trim_start_matches(' ');
             }
+            index += 1;
         }
         remaining = following;
     }
-    output
+}
+
+#[cfg(test)]
+fn wrap(raw: &str, width: f32, scale: f32, max_lines: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    wrap_rows(
+        raw,
+        width,
+        scale,
+        max_lines,
+        &mut String::new(),
+        |_, line| lines.push(line.to_owned()),
+    );
+    lines
 }
 
 #[cfg(test)]
@@ -295,6 +347,23 @@ mod tests {
 
     #[test]
     fn fitting_borrows_plain_ascii_and_keeps_escapes_whole() {
+        let mut scratch = String::new();
+        for value in [
+            "",
+            "Test éa",
+            "é",
+            "Inspector",
+            "xéz",
+            "\t\n",
+            "long title that needs to be abbreviated",
+        ] {
+            for width in 0..=160 {
+                assert_eq!(
+                    fit_into(value, width as f32, 1.0, &mut scratch),
+                    fit(value, width as f32, 1.0)
+                );
+            }
+        }
         assert!(matches!(fit("Inspector", 80.0, 1.0), Cow::Borrowed(_)));
         assert_eq!(fit("xéz", 71.0, 1.0), r"x\u{e9}z");
         assert_eq!(fit("xéz", 62.0, 1.0), "x...");

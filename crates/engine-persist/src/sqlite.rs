@@ -329,7 +329,7 @@ impl SqliteMedium {
                 ),
             });
         }
-        Self::finish_open(conn, db_path, false, fault)
+        Self::finish_open(conn, db_path, false, fault, &mut |_| {})
     }
 
     /// The read-only audit connection: the WAL snapshot lets the full
@@ -339,16 +339,57 @@ impl SqliteMedium {
     /// read-only connection cannot map) fails closed with the typed
     /// error — never a silent empty view.
     pub fn open_read_only(path: impl Into<PathBuf>) -> Result<Self, MediumError> {
-        Self::open_existing_with_access(path.into(), true)
+        Self::open_existing_with_access(path.into(), true, &mut |_| {})
+    }
+
+    /// Select the newest matching revision during the mandatory verified
+    /// cold walk. No database index or unverified auxiliary row is trusted.
+    pub fn open_read_only_with_latest(
+        path: impl Into<PathBuf>,
+        prefix: &[u8],
+    ) -> Result<(Self, Option<RevisionRecord>), MediumError> {
+        let mut latest = None;
+        let mut previous: Option<(u64, Option<Hash>)> = None;
+        let mut missing = None;
+        let medium = Self::open_existing_with_access(path.into(), true, &mut |record| {
+            if latest.is_some() || missing.is_some() {
+                return;
+            }
+            // A verified reclamation jump proves ancestry, not absence
+            // of a newer match inside the gap. Preserve the parent walk's
+            // refusal instead of silently selecting an older value.
+            if let Some((epoch, Some(parent))) = previous
+                && record.epoch.checked_add(1) != Some(epoch)
+            {
+                missing = Some(parent);
+                return;
+            }
+            previous = Some((record.epoch, record.parent));
+            if record
+                .idempotency_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(prefix))
+            {
+                latest = Some(record.clone());
+            }
+        })?;
+        if let Some(hash) = missing {
+            return Err(MediumError::MissingObject { hash });
+        }
+        Ok((medium, latest))
     }
 
     /// Opens an existing WAL campaign for writing.
     /// Checks the existing schema and chain without initializing the database.
     pub fn open_existing(path: impl Into<PathBuf>) -> Result<Self, MediumError> {
-        Self::open_existing_with_access(path.into(), false)
+        Self::open_existing_with_access(path.into(), false, &mut |_| {})
     }
 
-    fn open_existing_with_access(db_path: PathBuf, read_only: bool) -> Result<Self, MediumError> {
+    fn open_existing_with_access(
+        db_path: PathBuf,
+        read_only: bool,
+        observe: &mut dyn FnMut(&RevisionRecord),
+    ) -> Result<Self, MediumError> {
         let (flags, operation) = if read_only {
             (OpenFlags::SQLITE_OPEN_READ_ONLY, "open read-only")
         } else {
@@ -379,7 +420,7 @@ impl SqliteMedium {
                 ),
             });
         }
-        let medium = Self::finish_open(conn, db_path, read_only, None)?;
+        let medium = Self::finish_open(conn, db_path, read_only, None, observe)?;
         if !read_only {
             configure_writable(&medium.conn, &SqliteMediumConfig::default())?;
         }
@@ -434,7 +475,7 @@ impl SqliteMedium {
             }
             Some(row) => decode_migration_pending(&row)?,
         }
-        Self::finish_open(conn, db_path, false, None)
+        Self::finish_open(conn, db_path, false, None, &mut |_| {})
     }
 
     /// The shared open tail: the head read, the cold walk, the
@@ -444,6 +485,7 @@ impl SqliteMedium {
         db_path: PathBuf,
         read_only: bool,
         fault: Option<SqliteFaultControl>,
+        observe: &mut dyn FnMut(&RevisionRecord),
     ) -> Result<Self, MediumError> {
         let tx = conn
             .transaction()
@@ -452,7 +494,12 @@ impl SqliteMedium {
         let mut walks = WalkStats::default();
         let cursor = match observed {
             Some(head) => {
-                let walked = walk_chain(&tx, head)?;
+                let walked = crate::chain_walk::walk_observing(
+                    &mut walks::SqliteChainReads { conn: &tx },
+                    head,
+                    &std::collections::BTreeSet::new(),
+                    observe,
+                )?;
                 walks.cold_walk_records = walked.summary.records;
                 Some(walked.cursor)
             }

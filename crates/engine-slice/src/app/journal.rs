@@ -94,6 +94,10 @@ pub(super) struct JournalUndo {
 }
 
 impl JournalUndo {
+    pub(super) fn forget_object(&mut self, id: u64) {
+        self.tail.retain(|op| op.object != id);
+    }
+
     /// Recovers the undo history for a live service (the battery
     /// seam): the same walk [`Self::recover_root`] performs. The
     /// production open path calls `recover_root` directly, so this
@@ -123,14 +127,21 @@ impl JournalUndo {
             // walk held); the pairing below consumes the readable
             // prefix.
             let window = walk_scene_window(&mut medium);
-            for document in &window.documents {
+            // Retain only the continuous lifetime of each current target.
+            // An empty revision is a hard boundary even after restoration.
+            for (index, document) in window.documents.iter().enumerate() {
                 let Some(object) = document.objects().first() else {
-                    // A valid empty document has no translation
-                    // to diff; it is a revision boundary, not a
-                    // move (D3 owns multi-object/command undo).
-                    continue;
+                    break;
                 };
-                contents.push((object.id, object.translation));
+                // The recovery window is depth bounded. Probe only the
+                // candidate ID, never enumerate the rest of a large scene.
+                let present = window.documents[..index].iter().all(|newer| {
+                    newer
+                        .objects()
+                        .binary_search_by_key(&object.id, |item| item.id)
+                        .is_ok()
+                });
+                contents.push((object.id, object.translation, present));
             }
         }
         // The walk collected NEWEST-first (head→parent); the tail
@@ -173,7 +184,8 @@ impl JournalUndo {
             // step for an object that never moved. Structural undo
             // is D3 presentation (the restore primitive); the
             // translation history pairs only an object with itself.
-            if pair[0].0 != pair[1].0 || triples_bit_identical(&pair[0].1, &pair[1].1) {
+            if !pair[0].2 || pair[0].0 != pair[1].0 || triples_bit_identical(&pair[0].1, &pair[1].1)
+            {
                 continue;
             }
             tail.push(SceneOp {

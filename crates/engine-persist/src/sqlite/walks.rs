@@ -55,7 +55,7 @@ pub(super) type SqliteCursor = WalkCursor;
 /// detection consumes. ONE `&Connection` backs a whole walk (the
 /// caller's transaction — the single coordination-scoped borrow).
 pub(super) struct SqliteChainReads<'a> {
-    conn: &'a Connection,
+    pub(super) conn: &'a Connection,
 }
 
 impl ChainReads for SqliteChainReads<'_> {
