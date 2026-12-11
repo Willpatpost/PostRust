@@ -590,7 +590,11 @@ impl SceneObject {
             } else if observed == ASSETS_SECTION_DOMAIN {
                 // The object's own art — the LAST word: bytes after
                 // the asset section belong to the caller, exactly as
-                // before the ladder.
+                // before the ladder. The cursor check the siblings
+                // carry is VACUOUS here by construction — Assets is
+                // the cursor's maximum position, so the tag is at or
+                // after every reachable stage — and the walk STOPS
+                // at this arm, so no later section can follow it.
                 assets = Self::parse_reference_section(decoder)?;
                 break;
             } else {
