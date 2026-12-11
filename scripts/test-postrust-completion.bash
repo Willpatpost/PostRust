@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-source "${BASH_SOURCE[0]%/*}/postrust-completion.bash"
+source "$(dirname "${BASH_SOURCE[0]}")/postrust-completion.bash"
 
 for command in engine-slice engine-slice.exe; do
     complete -p "$command" | grep -Fx "complete -F _postrust_complete $command" >/dev/null
