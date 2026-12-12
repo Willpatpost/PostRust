@@ -3,6 +3,11 @@
 //! safe surface, and collects instrumentation.
 
 use ash::vk;
+// The ash Handle trait — L3m's one `.as_raw`-consuming edge
+// (vk::RenderPass::from_raw for SwapchainState::new's kept
+// creation-input face; the ffi side's `from_raw`/`as_raw` are inherent
+// on the transcriptions — no conflict, the L3a pattern).
+use ash::vk::Handle;
 use engine_core::timing::TimingSamples;
 use std::time::Duration;
 
@@ -815,7 +820,13 @@ impl Renderer {
             crate::CaptureSurfacePreference::default(),
             format,
             color_space,
-            pipes.render_pass,
+            // L3m (pipelines.rs's own migration): PipelineState's
+            // render_pass face is the ffi transcription's now;
+            // SwapchainState::new keeps its vk creation-input param
+            // (the L3f-1 clause — new()'s four head conversions) — the
+            // same-bits conversion happens at THIS named edge
+            // (value-identical).
+            vk::RenderPass::from_raw(pipes.render_pass.as_raw()),
             depth_format,
             // L3l (the lead's pre-ruled site — the L3f-1 collapse):
             // the swapchain state's own handle currency is the ffi

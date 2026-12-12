@@ -237,6 +237,23 @@
 //!   swapchain-adjacent vk faces their own migrations own;
 //!   `VulkanContext::allocate_memory`'s vk-info seam — the L3g-6/L3h-7/
 //!   L3k-3 records stand).
+//! - Plus the L3m record surface the pipelines migration grew (design
+//!   §8's MID BAND — the MID BAND'S CLOSER: the pass-resource
+//!   aggregate's module measured set, receiver-typed + multiline-aware:
+//!   TEN device methods across 45 receiver-typed call sites — the
+//!   render pass, the five pipeline families' creation, the five
+//!   single-info graphics-pipeline creations (ALL multiline
+//!   `ctx.device`⏎`.create_graphics_pipelines(…` chains — the
+//!   line-grep-miss class at its purest), and the destroy cluster;
+//!   EIGHT were already on the surface from L3b
+//!   (`create_pipeline_layout`/`create_graphics_pipelines`/
+//!   `destroy_shader_module`/`destroy_pipeline`/`destroy_pipeline_layout`/
+//!   `destroy_buffer`/`free_memory`/`unmap_memory`); the TWO grown here
+//!   take the render-pass pair: `create_render_pass` +
+//!   `destroy_render_pass`. Both table fields + signature probes +
+//!   roundtrip witnesses pre-existed as L2 material (the 99-command
+//!   surface — verified pre-edit); the wrapper methods were the only
+//!   missing piece).
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -1234,6 +1251,41 @@ impl Device {
         Ok(pipeline)
     }
 
+    /// `vkCreateRenderPass` — creates the render pass (L3m — the
+    /// pipelines migration's build surface: the pass-resource aggregate's
+    /// ONE render pass, created once per pipeline state). The Vulkan
+    /// result rides to the caller UNMAPPED (the creation cluster's
+    /// `RendererError::vk` choke point keeps the device-loss typing — no
+    /// drift; the `create_pipeline_cache` shape). Vulkan contract (the
+    /// caller's documented safety): the create info's attachment/
+    /// subpass/dependency arrays are caller-owned locals alive across the
+    /// call and every count is stated from the same slice its pointer
+    /// rides (the L2b count/pointer-pair law); allocation callbacks are
+    /// null (the renderer never customizes allocation — ash parity); the
+    /// pass is owned by the caller from creation and destroyed exactly
+    /// once by its one owner (the aggregate's destroy ladder).
+    pub fn create_render_pass(
+        &self,
+        create_info: &types::RenderPassCreateInfo,
+    ) -> Result<types::RenderPass, types::Result> {
+        let mut render_pass = types::RenderPass::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` and its array pointers reference
+        // caller-owned locals alive across the call (the caller's
+        // contract — every count stated from the same slice its pointer
+        // rides, the L2b count/pointer-pair law); allocation callbacks
+        // null; the pass is owned by the caller from installation and
+        // destroyed exactly once by its one owner (the aggregate's
+        // destroy ladder).
+        let result = unsafe {
+            (self.table.create_render_pass)(self.handle, create_info, null(), &mut render_pass)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(render_pass)
+    }
+
     /// `vkUpdateDescriptorSets` — records the descriptor writes (L3b —
     /// the sky_draw migration's build surface: the sky set's dynamic
     /// uniform binding). The count/pointer pairs are derived from the
@@ -1318,6 +1370,25 @@ impl Device {
         // allocator null; the layout must not be referenced by any live
         // pipeline (the caller's ordering).
         unsafe { (self.table.destroy_pipeline_layout)(self.handle, pipeline_layout, null()) };
+    }
+
+    /// `vkDestroyRenderPass` — the render pass's ONE destruction
+    /// (L3m — the pipelines migration's teardown surface: the aggregate's
+    /// own render pass, destroyed exactly once by the destroy ladder —
+    /// the exactly-once discipline; the last rung, after every pipeline
+    /// that references it and every framebuffer's objects). Vulkan
+    /// contract (the caller's documented safety): no pipeline or
+    /// framebuffer referencing the pass is in use (the device is idle);
+    /// null handles from the partial state are valid spec no-ops;
+    /// allocator null (ash parity).
+    pub fn destroy_render_pass(&self, render_pass: types::RenderPass) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `render_pass` was created from this device and
+        // is the caller's to destroy exactly once (the caller's
+        // documented contract — the aggregate's destroy ladder owns it);
+        // allocator null; the pass must not be referenced by any live
+        // pipeline/framebuffer (the caller's destroy ordering).
+        unsafe { (self.table.destroy_render_pass)(self.handle, render_pass, null()) };
     }
 
     /// `vkDestroyDescriptorPool` — the descriptor pool's ONE destruction

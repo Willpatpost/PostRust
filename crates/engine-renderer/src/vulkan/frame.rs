@@ -2466,15 +2466,14 @@ fn record_region_dynamic_layers(
     // camera pushed (each call site's contract); the buffer and layout
     // are live PipelineState handles (the manifest's Ownership
     // invariant). L3l: the commands ride our chain (the wrappers carry
-    // the unsafe inside); the pipelines' vk faces convert at their
-    // edges (named — pipelines.rs's own migration owns those fields).
+    // the unsafe inside). L3m (pipelines.rs's own migration — the
+    // L3l-4 record's designated collapse): the pipelines' faces are
+    // ONE currency with this file now — the binds are same-typed
+    // handoffs (the era's conversions DELETED, not accumulated; the L3b
+    // truth-up law).
     let region_offset = (slot as u64) * pipes.region_slot_bytes;
-    ctx.ffi_device().cmd_bind_vertex_buffers(
-        command,
-        0,
-        &[ftypes::Buffer::from_raw(pipes.region_vbo.as_raw())],
-        &[region_offset],
-    );
+    ctx.ffi_device()
+        .cmd_bind_vertex_buffers(command, 0, &[pipes.region_vbo], &[region_offset]);
     if world_drawn > 0 {
         ctx.ffi_device().cmd_draw(command, world_drawn, 1, 0, 0);
     }
@@ -2488,7 +2487,7 @@ fn record_region_dynamic_layers(
             .cmd_set_viewport(command, 0, &[near_viewport]);
         ctx.ffi_device().cmd_push_constants(
             command,
-            ftypes::PipelineLayout::from_raw(pipes.scene_layout.as_raw()),
+            pipes.scene_layout,
             ftypes::ShaderStageFlags::VERTEX,
             0,
             engine_animation::pod::bytes_of(layer.view_proj),
@@ -2901,14 +2900,16 @@ fn record_command_buffer(
     } else {
         // The main pass begins — L3l: the begin-info is MANUAL (the
         // L2b law — the count/pointer pair stated from the clear
-        // array's own len(); the pipelines' render_pass face is
-        // vk-typed (pipelines.rs's own migration owns the flip) and
-        // converts at its named edge; the framebuffer/extent ride
-        // the state's ffi currency same-typed now).
+        // array's own len()). L3m (pipelines.rs's own migration — the
+        // L3l-4 record's designated collapse): the pipelines'
+        // render_pass face is ONE currency with this file now — a
+        // same-typed handoff (the era's conversion DELETED; the L3b
+        // truth-up law); the framebuffer/extent ride the state's ffi
+        // currency same-typed as they already were.
         ctx.ffi_device().cmd_begin_render_pass(
             command,
             &ftypes::RenderPassBeginInfo {
-                render_pass: ftypes::RenderPass::from_raw(pipes.render_pass.as_raw()),
+                render_pass: pipes.render_pass,
                 framebuffer,
                 render_area: scissor,
                 clear_value_count: clear_values.len() as u32,
@@ -2926,34 +2927,38 @@ fn record_command_buffer(
         // neither occurred (the else-branch body runs below).
         // L3a-2 (frame.rs's own migration — L3l): scene_record's
         // SceneTargetPipelines is ffi-typed (L3a migrated it wholly);
-        // the pipelines below are still ash-CREATED — pipelines.rs is
-        // un-migrated and remains their ONE create/destroy owner
-        // through the veneer (unchanged) — the sky field EXCEPTED
-        // (its producer migrated at sky_draw's L3b landing; see its
-        // site). The remaining vk→ffi conversions below collapse at
-        // pipelines.rs's own migration (frame.rs's side of the L3a-2
-        // pair — the command + the proxy sets — is SAME-TYPED now;
-        // see the record_corner_scene call).
+        // frame.rs's side of the L3a-2 pair (the command + the proxy
+        // sets) COLLAPSED at L3l (see the record_corner_scene call).
+        // L3m (pipelines.rs's own migration): this module's pipelines'
+        // faces COLLAPSED too — the lit/proxy/rain fields below are
+        // same-typed handoffs now (the era's conversions DELETED, not
+        // accumulated — the L3b truth-up law; pipelines.rs remains
+        // their ONE create/destroy owner, unchanged). The LAST band's
+        // sources (shadow_draw's + skinned_draw's vk faces) keep their
+        // named conversions at their edges (their own migrations own
+        // those flips).
         let targets = scene_record::SceneTargetPipelines {
             // The sky field is a same-typed handoff — the L3a
             // ash→ffi conversion stood here while sky_draw was
             // un-migrated; sky_draw's L3b landing made the producer
             // ffi and the round-trip collapsed (the lead's ruling:
             // the landing that made a conversion stale owns the
-            // truth-up). The block's OTHER conversions' sources
-            // (pipelines' vk faces) await pipelines.rs's own
-            // migration.
+            // truth-up).
             sky: pipes.sky.as_ref().map(|s| s.pipeline()),
-            lit: Some(ftypes::Pipeline::from_raw(pipes.lit_pipeline.as_raw())),
+            lit: Some(pipes.lit_pipeline),
+            // L3m named edge: shadow_draw's vk face (design §8's LAST
+            // band — its own migration owns the flip).
             shadowed: pipes
                 .shadows
                 .as_ref()
                 .map(|s| ftypes::Pipeline::from_raw(s.shadowed(slot).0.as_raw())),
-            proxy: Some(ftypes::Pipeline::from_raw(pipes.proxy_pipeline.as_raw())),
+            proxy: Some(pipes.proxy_pipeline),
             // The rain kind's main-pass pipeline (the unlit
             // blended particle object — the third populated
             // kind).
-            proxy_rain: Some(ftypes::Pipeline::from_raw(pipes.rain_pipeline.as_raw())),
+            proxy_rain: Some(pipes.rain_pipeline),
+            // L3m named edges: skinned_draw's vk faces (design §8's
+            // LAST band — its own migration owns the flips).
             proxy_skinned: pipes
                 .skinned
                 .as_ref()
@@ -3036,17 +3041,20 @@ fn record_command_buffer(
                 // but the editor hub).
                 if outcome.region.drawn > 0 {
                     // L3l: the frame's own commands ride our chain
-                    // (the wrappers carry the unsafe inside); the
-                    // pipelines' scene faces convert at their named
-                    // edges (pipelines.rs's own migration owns them).
+                    // (the wrappers carry the unsafe inside). L3m
+                    // (pipelines.rs's own migration — the L3l-4
+                    // record's designated collapse): the pipelines'
+                    // scene faces are ONE currency with this file now —
+                    // same-typed handoffs (the era's conversions
+                    // DELETED; the L3b truth-up law).
                     ctx.ffi_device().cmd_bind_pipeline(
                         command,
                         ftypes::PipelineBindPoint::GRAPHICS,
-                        ftypes::Pipeline::from_raw(pipes.scene_pipeline.as_raw()),
+                        pipes.scene_pipeline,
                     );
                     ctx.ffi_device().cmd_push_constants(
                         command,
-                        ftypes::PipelineLayout::from_raw(pipes.scene_layout.as_raw()),
+                        pipes.scene_layout,
                         ftypes::ShaderStageFlags::VERTEX,
                         0,
                         engine_animation::pod::bytes_of(view_proj),
@@ -3066,18 +3074,21 @@ fn record_command_buffer(
             None => {
                 // The Stage-2 scene_pipeline/region/foreground else-branch body
                 // (the non-corner path: static scene + dynamic region/foreground).
-                // L3l: the pipelines' vk faces (the scene pipeline/layout,
-                // the overlay pipeline/layout, the scene VBO/IBO) convert at
-                // their named edges (pipelines.rs's own migration owns those
-                // fields); the frame's own commands ride our chain.
+                // L3m (pipelines.rs's own migration — the L3l-4 record's
+                // designated collapse): the pipelines' faces (the scene
+                // pipeline/layout, the overlay pipeline/layout, the
+                // scene VBO/IBO) are ONE currency with this file now —
+                // same-typed handoffs (the era's conversions DELETED;
+                // the L3b truth-up law); the frame's own commands ride
+                // our chain.
                 ctx.ffi_device().cmd_bind_pipeline(
                     command,
                     ftypes::PipelineBindPoint::GRAPHICS,
-                    ftypes::Pipeline::from_raw(pipes.scene_pipeline.as_raw()),
+                    pipes.scene_pipeline,
                 );
                 ctx.ffi_device().cmd_push_constants(
                     command,
-                    ftypes::PipelineLayout::from_raw(pipes.scene_layout.as_raw()),
+                    pipes.scene_layout,
                     ftypes::ShaderStageFlags::VERTEX,
                     0,
                     engine_animation::pod::bytes_of(view_proj),
@@ -3113,15 +3124,11 @@ fn record_command_buffer(
                 // scene pipeline below still draws the dynamic region
                 // geometry through the same bound state.
                 if pipes.scene_index_count > 0 {
-                    ctx.ffi_device().cmd_bind_vertex_buffers(
-                        command,
-                        0,
-                        &[ftypes::Buffer::from_raw(pipes.scene_vbo.as_raw())],
-                        &[0],
-                    );
+                    ctx.ffi_device()
+                        .cmd_bind_vertex_buffers(command, 0, &[pipes.scene_vbo], &[0]);
                     ctx.ffi_device().cmd_bind_index_buffer(
                         command,
-                        ftypes::Buffer::from_raw(pipes.scene_ibo.as_raw()),
+                        pipes.scene_ibo,
                         0,
                         ftypes::IndexType::UINT32,
                     );
@@ -3187,7 +3194,7 @@ fn record_command_buffer(
             ctx.ffi_device().cmd_bind_pipeline(
                 command,
                 ftypes::PipelineBindPoint::GRAPHICS,
-                ftypes::Pipeline::from_raw(pipes.overlay_pipeline.as_raw()),
+                pipes.overlay_pipeline,
             );
             ctx.ffi_device().cmd_bind_vertex_buffers(
                 command,
@@ -3198,7 +3205,7 @@ fn record_command_buffer(
             ctx.ffi_device().cmd_bind_descriptor_sets(
                 command,
                 ftypes::PipelineBindPoint::GRAPHICS,
-                ftypes::PipelineLayout::from_raw(pipes.overlay_layout.as_raw()),
+                pipes.overlay_layout,
                 0,
                 // L3j-3's named site COLLAPSED (frame.rs's own
                 // migration — L3l): the foundation's set face is
@@ -3206,6 +3213,9 @@ fn record_command_buffer(
                 // migrated at L3j) and this file's bind is ffi now
                 // — a same-typed handoff (the L3j-era raw handle
                 // DELETED, not accumulated; the L3b truth-up law).
+                // L3m: the overlay layout is a same-typed handoff now
+                // (pipelines.rs's own migration — the L3l-4 record's
+                // designated collapse).
                 &[ctx.descriptors.set],
                 &[],
             );
