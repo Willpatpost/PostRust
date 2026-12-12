@@ -5,6 +5,7 @@ Consult [owner rulings](RULINGS.md) for authorization and the
 records retain the scope and alternatives at the time of each decision.
 The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 
+- [Scheduler results and final audit](#scheduler-results-and-final-audit)
 - [Editor ownership and simulation costs](#editor-ownership-and-simulation-costs)
 - [Workload admission and module boundaries](#workload-admission-and-module-boundaries)
 - [Session writes and verification](#session-writes)
@@ -26,6 +27,164 @@ The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 - [T10 oversized objects](#t10-oversized-objects)
 - [CD-11 shape mapping](#cd-11-shape-mapping)
 - [Engineering charter](#engineering-charter)
+
+## Scheduler results and final audit
+
+2026-12-11 · `codex/docs-and-scalability` · Windows x86-64 · Ryzen 7 9800X3D.
+This closes the eight-phase plan on the branch. The grades apply to the
+tested source, using the [existing criteria](#plan-and-acceptance-criteria).
+The documentation commit follows the measured trees.
+
+| Commit | Git tree | Scope |
+| --- | --- | --- |
+| `e08e62a3` | `0113a1f6292310d7d72d6904f784a639cc1b7e50` | Phase 5 baseline |
+| `c72f9fcc` | `98565a776a841bf9324d2378c133d7e2259d57b5` | Phase 6 layout and scheduling |
+| `8c03d0d0` | `14138cb054eba06d73f7718a8e62eb9dbc23027e` | Phase 7 test move |
+| `cf014b69` | `4bca5bda57f86ae9d8be996babee20308b6f2043` | Phase 7 production move and phase 8 audit |
+
+### Phase 6 · What improved the tick
+
+The [Boardwalk](#boardwalk) guest fits in 8 bytes here, down from 24.
+The wallet starts at 30 and only decreases. Eight rides and the sentinel
+fit in a byte. The checkpoint codec writes the original widths and checks
+the conversions on read. Narrowing these fields saved 16 bytes per guest.
+Packing alone produced mixed timing results.
+
+The park now prepares the populated far lane once. Sorting costs
+O(n log n) and reuses the heap buffer as a ring. While space remains,
+arrivals in order append to the ring. An earlier deadline or overflow
+goes to a heap. Each pop compares the two heads by the original
+`(due, seq)` key. This keeps arbitrary deadlines and late dependency
+releases correct without assuming a maximum delay. The ordinary heap
+remains the engine default. Indexed lanes ignore this opt-in hint.
+Bulk changes and restore can drop it. Overflow may allocate.
+
+| Guests | Phase 5 heap | Packed heap | Packed and ordered | Peak tracked bytes before → after |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 27.3 / 62.8 | 27.7 / 42.6 | 17.8 / 35.4 | 1,997,696 → 1,981,696 |
+| 5,000 | 151.8 / 391.6 | 148.6 / 417.9 | 87.3 / 205.1 | 10,273,568 → 10,193,568 |
+| 10,000 | 319.4 / 689.4 | 326.7 / 659.7 | 175.2 / 430.5 | 20,537,888 → 20,377,888 |
+| 20,000 | 711.9 / 1,262.1 | 722.6 / 1,131.9 | 354.0 / 695.8 | 41,066,528 → 40,746,528 |
+
+Each cell reports median / p99 tick time in µs, taking the median of
+each statistic across three interleaved release runs. The first timing column
+uses `e08e62a3`. Both packed columns use `cf014b69`, with `--heap` and
+without. The two packed variants had identical peak tracked bytes.
+At 20k the median one-time preparation took 1,411.3 µs outside the tick.
+The guest-line model estimated 782,765 misses before and 407,084 after
+across 782,899 accesses. These are software estimates. The peak tracks
+heap bytes during setup and simulation, excluding replay verification.
+
+Both scheduler variants passed all eight matrix cases with zero
+backlogged ticks, zero lateness and zero allocation calls in ticks
+17–224. A separate direct loop checks each tick. The unmodified heap,
+prepared lane and restored run must agree on checkpoint bytes. For a
+cross-commit check, an external observer took snapshots after measuring
+ticks 93 and 224 in each case. SHA-256 matched for 16 full saves, 16
+restored saves compacted with `compact(64)` and 16 full/compacted
+fingerprint pairs between phase 5 and the final code. Observer timings
+and memory are excluded.
+
+### Phase 7 · Spine boundaries
+
+The [spine](../../crates/engine-core/src/spine.rs) went from 16,698
+lines after phase 6 to 2,808. The parent owns construction, scheduling,
+the clock, execution, waiter release and the public API. Splitting a
+tick between modules would scatter the budget and causal invariants.
+Private modules own lane storage, class and group indexes, suspension,
+history and retention, codecs, and fingerprints. The public history
+types retain their original paths. Nine test modules share fixtures
+and slow oracles. The test-only move preceded the production move.
+
+The core debug runs before phase 6 and after phase 7 each produced 15
+result lines, 617 passes and one ignore. The 618 names and outcomes
+match after removing the extra test module prefix. All 73 spine tests
+passed after the test move and again after the production move.
+The ordered-lane differential runs inside the transition battery.
+
+### Phase 8 · Ten assessments
+
+| Priority | Grade | Evidence and remaining work |
+| --- | --- | --- |
+| 1. Cleanliness | Strong on reviewed code | Formatting and strict all-target lint passed in four builds. Corrected the stale region and feature-matrix comments after checking the staged-ID calls and presentation-only build. |
+| 2. Modularity | Partial | Seven packages retain the directed graph. The spine now has distinct owners. `player.rs` still joins collision indexing with camera policy, and `pipeline.rs` joins coverage encoding with commit authority. Split those with their next owning changes. |
+| 3. Scalability | Partial | Suspending one region took 0.4 / 0.6 µs at zero unrelated entries and 0.7 / 0.8 µs at 16,384. Cold editor validation still visited 4, 20 and 260 records at 0, 16 and 256 unrelated revisions. Warm projection reused verification. |
+| 4. Maintainability | Strong | Separate commits isolate the optimization, test move and production move. The [register](PROGRAM-REGISTER.md#live-lanes) and [plan](DEVELOPMENT-PLAN.md) point here. |
+| 5. Speed | Strong on measured paths | Equal-output park comparisons above. The W2 mixed case still misses deadlines at budget 200. The park run cannot establish whole-game or frame performance. |
+| 6. Efficiency | Partial | All eight reserved mixed-load windows and both park matrices avoided steady-state allocations. Isolated deactivation still allocates a median of two calls at 16,384 unrelated entries. Full history grows and Linux peak residency remains unverified here. |
+| 7. Documentation | Partial | The branch record includes commands and source trees. Rustdoc still reports 39 core, 42 renderer and 27 slice warnings, including unresolved links and invalid HTML. None point into the split spine. |
+| 8. Lightweight source | Partial | The census found 315 Rust source files under crate source roots, 371,998 physical lines and eight files at least 5,000 lines long, including tests. The W2 runner and sustained load still duplicate the percentile rule. Share the policy or verify both with common fixtures. |
+| 9. Determinism | Strong on tested paths | The phase 1 admission checks reject unrepresentable worlds. Boardwalk, all nine W2 double runs, the core replay tests and both self-test pins agree. Cross-platform verification is outstanding. |
+| 10. Dependency-free | Strong under current policy | Core has no dependencies. No manifest or lock changes since `250abcc5`. Linux-target census 7 / 7 / 0 / 45 / 55 for default, presentation, local, default with build dependencies and the lockfile. |
+
+**Capacity limit.** W2 mixed LOD at 10k entities, budget 200 and near
+reservation 60 took 30.5 / 64.2 µs per tick. It reached tick 600 with
+only tick 568 fully processed, 4,025 near obligations backlogged and
+80,846 late executions. A separate seed-1337 sweep measured backlog
+on all 540 post-warm-up ticks at budgets 200, 400, 600 and 800, and on
+none at 1,000 and 1,200. Each budget reproduced its own save in a
+second run. Different budgets produced different fingerprints. Keep
+the existing default until the target workload and deadlines are set.
+Test intermediate budgets and longer horizons before selecting one.
+
+### Local verification for phases 6–8
+
+The following commands exited 0 locally with Rust 1.99.1. The workspace
+library run passed 2,265 tests with four ignored. The 12 selected
+integration suites passed 145. Counts overlap with focused runs and
+should not be added. Nine featureless sustained tests and 73 release
+spine tests also passed. Self-tests returned engine `6504123a47cab66f`,
+state `937bd3b6f56f07e0`, length 1,209 and FNV `c6c1b46c7d21843b`.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --all-targets --no-default-features -- -D warnings
+cargo clippy --locked -p engine-slice --all-targets --no-default-features --features sqlite -- -D warnings
+cargo clippy --locked -p engine-slice --all-targets --no-default-features --features presentation -- -D warnings
+cargo run --locked -q -p engine-slice -- --fingerprint-selftest
+cargo run --locked -q -p engine-slice -- --save-selftest
+cargo doc --locked -p engine-slice -p engine-core -p engine-renderer --no-deps
+cargo test --locked --workspace --lib --no-fail-fast -- --test-threads=4
+cargo test --locked -p engine-core --lib --tests --no-fail-fast -- --test-threads=3
+cargo test --locked -p engine-slice --features crash-test-seams,test-support \
+  --test sustained_load \
+  --test npc_memory_lane \
+  --test integration_demo \
+  --test history_retention \
+  --test sim_time_debt \
+  --test sample_alpha \
+  --test cli_corpus \
+  --test crossing_locality \
+  --test crossing \
+  --test replay_fixture \
+  --test npc_save \
+  --test pp_b2_compaction --no-fail-fast -- --test-threads=4
+cargo test --locked -p engine-slice --no-default-features --test sustained_load
+cargo test --locked -p engine-core --release --lib -- spine:: --test-threads=1
+cargo test --locked -p engine-slice --lib verified_projection_matches_the_parent_walk_with_unrelated_history -- --nocapture
+cargo metadata --locked --no-deps --format-version 1
+git ls-files 'crates/*/src/*.rs'
+git diff --exit-code 250abcc5 -- Cargo.toml Cargo.lock '*/Cargo.toml' '*/Cargo.lock'
+CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu bash scripts/dep-census.sh
+bash scripts/ci-count-gate-selftest.sh
+bash scripts/ci-docs-gate.sh
+cargo run --locked --offline --release --manifest-path scripts/perf-w2-10k-cell/Cargo.toml --target-dir target/audit-w2
+cargo run --locked --release -p engine-slice --no-default-features --example park_bench -- --matrix
+cargo run --locked --release -p engine-slice --no-default-features --example park_bench -- --matrix --heap
+```
+
+For the timing table run the last two commands without `--matrix`.
+On the phase 5 base omit `--heap`. The audit used Python to count
+physical lines in the tracked source list, including tests and comments.
+The separate local audit evidence bundle includes `python snapshots.py` and
+`python probes.py` for the cross-commit comparison and the external
+allocation, transition and budget probes. Each exited 0. The latter
+uses the phase 4 fixtures described below.
+The follow-up edits change commentary and documentation only.
+Hosted CI, native Linux and macOS, physical GPU, hardware counters
+and Linux VmHWM were outside this local run.
+
 
 ## Editor ownership and simulation costs
 
@@ -110,6 +269,8 @@ cargo run --locked --offline --release --manifest-path scripts/perf-w2-10k-cell/
 ```
 
 ### Boardwalk
+
+[Phase 6](#scheduler-results-and-final-audit) adds ordered scheduling. Use `--heap` to reproduce the phase 5 queue policy.
 
 Phase 5 uses a fixed seed. Run the [headless benchmark](../../crates/engine-slice/examples/park_bench/main.rs)
 with the following command. Omit `--matrix` for the four population rows.
