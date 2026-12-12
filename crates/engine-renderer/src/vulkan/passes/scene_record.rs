@@ -521,14 +521,11 @@ pub(crate) unsafe fn record_corner_scene(
                     retained.pose_offset(slot),
                 );
             let skinned_bind = crate::vulkan::proxy_draw::SkinnedSetBind {
-                // L3d seam (design §9 — the caller's edge): skinned_draw.rs
-                // is un-migrated — the shadowed family's layout/set ride its
-                // ash currency (the bind-returning accessors hand back the
-                // raw ash pair); the ordinary arm's retained-state site is
-                // the identical conversion. Collapses at skinned_draw.rs's
-                // own landing (same-typed handoff both sides).
-                layout: ftypes::PipelineLayout::from_raw(skinned_layout.as_raw()),
-                set: ftypes::DescriptorSet::from_raw(skinned_set.as_raw()),
+                // L3d-2's skinned half collapses (the L3o landing):
+                // ShadowedProxyResources and this ffi bind struct are
+                // one currency now — direct handoff.
+                layout: skinned_layout,
+                set: skinned_set,
                 frame_offset: skinned_frame,
                 pose_offset: skinned_pose,
             };
@@ -538,11 +535,9 @@ pub(crate) unsafe fn record_corner_scene(
                 shadow_state.frame_stride(),
             );
             let vehicle_bind = crate::vulkan::proxy_draw::PlainSetBind {
-                // L3d seam (design §9 — the caller's edge), exactly as the
-                // skinned bind above. Collapses at skinned_draw.rs's own
-                // landing.
-                layout: ftypes::PipelineLayout::from_raw(vehicle_layout.as_raw()),
-                set: ftypes::DescriptorSet::from_raw(vehicle_set.as_raw()),
+                // L3d-2's skinned half collapses here exactly as above.
+                layout: vehicle_layout,
+                set: vehicle_set,
                 frame_offset: vehicle_frame,
             };
             // The rain kind's bind: the CORNER material set, never a
@@ -712,27 +707,18 @@ pub(crate) unsafe fn record_corner_scene(
                     upload.npc_count == 0,
                     "a populated npc kind needs this pass's skinned pipeline"
                 );
-                // L3a seam (design §9): skinned_draw.rs is un-migrated —
-                // the state's pipeline arrives ash-typed; the raw-value
-                // conversion collapses at skinned_draw.rs's own landing.
-                ftypes::Pipeline::from_raw(skinned_state.pipeline().as_raw())
+                // L3o (the ordinary arm's L3d-2 half): skinned_draw's
+                // retained accessor is the same ffi currency as this bind
+                // struct — direct handoff.
+                skinned_state.pipeline()
             });
             let skinned_bind = crate::vulkan::proxy_draw::SkinnedSetBind {
-                // The base seam's premise (recorded so the review does not
-                // read this as a missed switch): the retained state's
-                // accessors are un-migrated (ash-typed) AND — at L3a — the
-                // bind struct stayed ash-typed, so the value never crossed
-                // into the ffi chain and an ash→ffi→ash round-trip would
-                // have been pure noise. proxy_draw.rs's L3d landing
-                // migrated the struct (the value crosses the chain now),
-                // so the conversion is new at this edge and collapses at
-                // skinned_draw.rs's own landing (same-typed handoff — the
-                // shadowed arm's family-bind sites are the identical
-                // conversions).
-                layout: ftypes::PipelineLayout::from_raw(retained.pipeline_layout().as_raw()),
+                // L3d-2's ordinary skinned half collapses at L3o:
+                // retained's layout/set are the same ffi currency as
+                // this bind struct — direct handoffs.
+                layout: retained.pipeline_layout(),
                 set: retained
                     .set(upload.npc_material)
-                    .map(|set| ftypes::DescriptorSet::from_raw(set.as_raw()))
                     .unwrap_or(ftypes::DescriptorSet::null()),
                 frame_offset: slot as u32 * corner_resources.dynamic_stride(),
                 pose_offset: retained.pose_offset(slot),
