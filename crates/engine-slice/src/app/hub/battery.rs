@@ -105,7 +105,7 @@ pub(super) mod tests {
         assert_eq!(measure(&hub, "editor", MENU_SIZE), 0);
         assert_eq!(measure(&hub, "editor compact", (560, 320)), 0);
         assert!(matches!(
-            hub.project_press(None, Some(0), None),
+            hub.project_press(None, Some(0), None, false),
             ProjectPress::Hud
         ));
         assert_eq!(measure(&hub, "editor compact selected", (560, 320)), 0);
@@ -590,13 +590,13 @@ pub(super) mod tests {
         let layout = Layout::new(MENU_SIZE);
         let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-        match hub.project_press(None, row, None) {
+        match hub.project_press(None, row, None, false) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -751,13 +751,13 @@ pub(super) mod tests {
         // first (the m2c clean-start contract: nothing selected on a
         // fresh project) — the outliner's row press selects WITHOUT
         // moving, keeping the translation at the born pose.
-        match hub.project_press(None, Some(0), None) {
+        match hub.project_press(None, Some(0), None, false) {
             ProjectPress::Hud => {}
             other => panic!("a row press selects, not {other:?}"),
         }
         let layout = Layout::new(MENU_SIZE);
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -824,7 +824,7 @@ pub(super) mod tests {
         // Begin the X field's entry through the pointer decision.
         let layout = Layout::new(MENU_SIZE);
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -890,7 +890,7 @@ pub(super) mod tests {
         // the draft discards and the value holds.
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         assert_eq!(field, Some(1), "the Y field's hit rect selects axis 1");
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -1346,7 +1346,7 @@ pub(super) mod tests {
         let layout = Layout::new(MENU_SIZE);
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -1410,13 +1410,13 @@ pub(super) mod tests {
             };
             state.outliner.selected()
         };
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::Hud => {}
             other => panic!("a field press while playing is consumed, not {other:?}"),
         }
         let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-        match hub.project_press(None, row, None) {
+        match hub.project_press(None, row, None, false) {
             ProjectPress::Hud => {}
             other => panic!("a row press while playing is consumed, not {other:?}"),
         }
@@ -1760,13 +1760,13 @@ pub(super) mod tests {
             let layout = Layout::new(MENU_SIZE);
             let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
             assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-            match hub.project_press(None, row, None) {
+            match hub.project_press(None, row, None, false) {
                 ProjectPress::Hud => {}
                 other => panic!("a row click is a HUD press, not {other:?}"),
             }
             let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
             assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-            match hub.project_press(field, None, None) {
+            match hub.project_press(field, None, None, false) {
                 ProjectPress::BeginEntry => {}
                 other => panic!("a field press begins the entry, not {other:?}"),
             }
@@ -1936,12 +1936,12 @@ pub(super) mod tests {
         };
         let layout = Layout::new(MENU_SIZE);
         let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
-        match hub.project_press(None, row, None) {
+        match hub.project_press(None, row, None, false) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -2525,13 +2525,13 @@ pub(super) mod tests {
         let layout = Layout::new(MENU_SIZE);
         let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-        match hub.project_press(None, row, None) {
+        match hub.project_press(None, row, None, false) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -3043,7 +3043,7 @@ pub(super) mod tests {
         let layout = Layout::new(MENU_SIZE);
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -3126,11 +3126,11 @@ pub(super) mod tests {
         };
         let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::Hud => {}
             other => panic!("a field press while the form is live is consumed, not {other:?}"),
         }
-        match hub.project_press(None, row, None) {
+        match hub.project_press(None, row, None, false) {
             ProjectPress::Hud => {}
             other => panic!("a row press while the form is live is consumed, not {other:?}"),
         }
@@ -3579,7 +3579,7 @@ pub(super) mod tests {
         assert!(hub.error.is_none(), "{:?}", hub.error);
         // The field needs a selection first (the m2c clean-start
         // contract) — the row press selects without moving.
-        match hub.project_press(None, Some(0), None) {
+        match hub.project_press(None, Some(0), None, false) {
             ProjectPress::Hud => {}
             other => panic!("a row press selects, not {other:?}"),
         }
@@ -3587,7 +3587,7 @@ pub(super) mod tests {
         // The Turn slot (the selector row's second slot).
         let turn = layout.inspector_group_at(MENU_SIZE, [650.0, 150.0]);
         assert_eq!(turn, Some(TransformGroup::Rotation));
-        match hub.project_press(None, None, turn) {
+        match hub.project_press(None, None, turn, false) {
             ProjectPress::Hud => {}
             other => panic!("a group press is a HUD press, not {other:?}"),
         }
@@ -3601,7 +3601,7 @@ pub(super) mod tests {
         // The rotation entry: the X field seeds from the rotation
         // triple's current value (0), typing replaces it.
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -3642,14 +3642,14 @@ pub(super) mod tests {
         // click-away rule): begin a scale entry, switch groups
         // before committing, and the draft is gone.
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
         hub.text("9");
         let size = layout.inspector_group_at(MENU_SIZE, [720.0, 150.0]);
         assert_eq!(size, Some(TransformGroup::Scale));
-        match hub.project_press(None, None, size) {
+        match hub.project_press(None, None, size, false) {
             ProjectPress::Hud => {}
             other => panic!("a group press is a HUD press, not {other:?}"),
         }
@@ -3668,7 +3668,7 @@ pub(super) mod tests {
         // The scale entry on the same flow: the Y field seeds from
         // the identity scale's Y axis (1), typing replaces it.
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -3688,12 +3688,12 @@ pub(super) mod tests {
         // The same-value commit appends nothing (the service's own
         // no-op law): retype the same rotation.
         let turn = layout.inspector_group_at(MENU_SIZE, [650.0, 150.0]);
-        match hub.project_press(None, None, turn) {
+        match hub.project_press(None, None, turn, false) {
             ProjectPress::Hud => {}
             other => panic!("a group press is a HUD press, not {other:?}"),
         }
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
@@ -3705,7 +3705,7 @@ pub(super) mod tests {
         // the section carries the sign bit (the absent-when-default
         // law compares bits, never `f32 ==`).
         let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
-        match hub.project_press(field, None, None) {
+        match hub.project_press(field, None, None, false) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }

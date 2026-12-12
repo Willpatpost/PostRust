@@ -41,7 +41,7 @@ use super::ProjectService;
 use super::edit::{self, EditMachine, EditOutcome};
 use super::gltf;
 use super::inspector::{self, AXIS_NAMES, Inspector, TransformGroup};
-use super::outliner::Outliner;
+use super::outliner::{Outliner, row_id};
 use super::play::{PlayPhase, PlaySession};
 use super::preferences::{Preferences, PreferencesStore};
 use super::scene::{AssetKind, triples_bit_identical};
@@ -1287,14 +1287,17 @@ impl Hub {
     ) {
         match route {
             KeyRoute::Action(action) => self.apply(action),
-            KeyRoute::ActivateOutliner => {
-                self.drive_project_press(None, Some(0), None, input);
+            KeyRoute::ActivateOutliner(index) => {
+                self.drive_project_press(None, Some(index), None, false, input);
             }
             KeyRoute::ActivateGroup(group) => {
-                self.drive_project_press(None, None, Some(group), input);
+                self.drive_project_press(None, None, Some(group), false, input);
             }
             KeyRoute::ActivateAxis(axis) => {
-                self.drive_project_press(Some(axis), None, None, input);
+                self.drive_project_press(Some(axis), None, None, false, input);
+            }
+            KeyRoute::ActivateParent => {
+                self.drive_project_press(None, None, None, true, input);
             }
             KeyRoute::CommitEntry => {
                 self.commit_inspector_entry();
@@ -1345,10 +1348,11 @@ impl Hub {
         field: Option<usize>,
         row: Option<usize>,
         group: Option<TransformGroup>,
+        parent: bool,
         input: &mut InputState,
     ) {
         let had_entry = self.inspector_active();
-        match self.project_press(field, row, group) {
+        match self.project_press(field, row, group, parent) {
             ProjectPress::BeginEntry => {
                 input.set_focus_owner(Some(inspector::INSPECTOR));
                 input.begin_interaction(inspector::INSPECTOR);
@@ -1366,14 +1370,39 @@ impl Hub {
     /// the batteries drive this directly). An invalid draft refuses
     /// — the correction path: the entry stays live and the last
     /// valid value holds — with the error line naming the field.
-    /// The commit routes by the panel's selected transform group
-    /// (the ladder's step 2): the translation group keeps the M3
-    /// working-edit flow, the rotation and scale groups commit
-    /// through the service's value ops.
+    /// The commit routes by the entry's kind: the parent id-entry
+    /// (the ladder's step 3) commits through the service's parent
+    /// value op on the SELECTED object — the service's own no-op
+    /// law owns the equal-value decision (never a local
+    /// pre-suppression: a v1-head equal-value set is a REAL
+    /// revision), and a typed refusal — dangling, self, cycle —
+    /// surfaces in the error line exactly as a transform refusal
+    /// does; the numeric entries route by the panel's selected
+    /// transform group (the ladder's step 2): the translation group
+    /// keeps the M3 working-edit flow, the rotation and scale
+    /// groups commit through the service's value ops.
     fn commit_inspector_entry(&mut self) {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
+        if state.inspector.parent_active() {
+            let Some(parent) = state.inspector.commit_parent() else {
+                self.error =
+                    Some("Enter the parent's ID digits, or leave it empty for a root.".to_owned());
+                return;
+            };
+            let Some(id) = state.outliner.selected() else {
+                state.inspector.end();
+                self.error = Some("Select an object to edit its transform.".to_owned());
+                return;
+            };
+            state.inspector.end();
+            if let Err(error) = state.service.set_object_parent(id, parent) {
+                state.refusal = Some(error.to_string());
+            }
+            self.error = state.take_refusal();
+            return;
+        }
         let Some(value) = state.inspector.commit_value() else {
             self.error = Some(format!(
                 "Enter one finite number for {}.",
@@ -1401,23 +1430,28 @@ impl Hub {
 
     /// One project-screen pointer PRESS decision (M3): which panel
     /// state the press changes and which shell drive the loop must
-    /// perform around it. `field`/`row`/`group` are the layout's
-    /// hit-test results at the press (the view owns the geometry;
-    /// this is the decision). The press cases, in order: a press
-    /// inside the ACTIVE field keeps the entry (consumed); a press
-    /// anywhere else ends it first (the draft discards, then the
-    /// press routes on — a GROUP-SELECTOR slot does exactly this
-    /// and then switches the triple the fields address, the
-    /// ladder's step 2); a field press begins an entry when an
-    /// object is selected (nothing selected names the correction
-    /// path instead), seeded from the selected group's current
-    /// triple; a row press selects the object in BOTH places (the
-    /// sync ruling); anything else belongs to the viewport.
+    /// perform around it. `field`/`row`/`group`/`parent` are the
+    /// layout's hit-test results at the press (the view owns the
+    /// geometry; this is the decision). The press cases, in order:
+    /// a press inside the ACTIVE field keeps the entry (consumed);
+    /// a press anywhere else ends it first (the draft discards,
+    /// then the press routes on — a GROUP-SELECTOR slot does
+    /// exactly this and then switches the triple the fields
+    /// address, the ladder's step 2); a field press begins an
+    /// entry when an object is selected (nothing selected names
+    /// the correction path instead), seeded from the selected
+    /// group's current triple; a PARENT-field press begins the
+    /// parent id-entry (the ladder's step 3), seeded from the
+    /// selected object's durable parent; a row press selects the
+    /// row's object (the sync ruling's panel half — the row's
+    /// stable id through the derived forest order); anything else
+    /// belongs to the viewport.
     fn project_press(
         &mut self,
         field: Option<usize>,
         row: Option<usize>,
         group: Option<TransformGroup>,
+        parent: bool,
     ) -> ProjectPress {
         let Screen::Project(state) = &mut self.screen else {
             unreachable!("project_press runs only on the project screen");
@@ -1437,13 +1471,18 @@ impl Hub {
         if state.import.is_some() {
             return ProjectPress::Hud;
         }
-        // The active entry first: a press inside its own rect keeps
+        // The active entry first: a press inside its own field keeps
         // it (consumed); a press anywhere else ends it (the draft
         // discards — never a surprise commit) and the press routes
         // on to whatever it landed on.
         let mut ended = false;
         if state.inspector.is_active() {
-            if field == Some(state.inspector.axis()) {
+            let kept = if state.inspector.parent_active() {
+                parent
+            } else {
+                field == Some(state.inspector.axis()) && !parent
+            };
+            if kept {
                 return ProjectPress::Hud;
             }
             state.inspector.end();
@@ -1471,11 +1510,42 @@ impl Hub {
             self.error = None;
             return ProjectPress::BeginEntry;
         }
-        // A row press selects the object in BOTH places (the sync
-        // ruling's panel half).
-        if row.is_some() {
-            state.outliner.select(state.service.object().id);
-            state.edit.select(true);
+        // The parent id-entry's press (the ladder's step 3): the
+        // panel's first non-f32 field — begins the parent entry on
+        // the SELECTED object, seeded from its durable parent (the
+        // empty form for a root). Nothing selected names the
+        // correction path exactly as a numeric field does.
+        if parent {
+            let Some(id) = state.outliner.selected() else {
+                self.error = Some("Select an object to edit its transform.".to_owned());
+                return ProjectPress::Hud;
+            };
+            let durable = state
+                .service
+                .object_with(id)
+                .and_then(|object| object.parent);
+            state.inspector.begin_parent(durable);
+            self.error = None;
+            return ProjectPress::BeginEntry;
+        }
+        // A row press selects the row's object in BOTH places (the
+        // sync ruling's panel half, the ladder's step 3): the
+        // row's STABLE ID through the derived forest order — the
+        // selection survives any reorder because the identity is
+        // the save format's own. The machine's arming follows the
+        // D2 pick law: the crate-ray's single pickable is the
+        // first object, so a press on THAT row arms the machine
+        // exactly as the M3 row press did; any other row selects
+        // the slot alone (the machine's pick stays the viewport's
+        // own gesture — D3 lifts the drag to arbitrary objects).
+        if let Some(index) = row {
+            let Some(id) = row_id(state.service.objects(), index) else {
+                return ProjectPress::Hud;
+            };
+            state.outliner.select(id);
+            if id == state.service.object().id {
+                state.edit.select(true);
+            }
             self.error = None;
             return ProjectPress::Hud;
         }
@@ -1596,9 +1666,12 @@ enum ProjectPress {
 enum KeyRoute {
     /// Apply a button action (the button lookup's result).
     Action(Action),
-    ActivateOutliner,
+    ActivateOutliner(usize),
     ActivateGroup(TransformGroup),
     ActivateAxis(usize),
+    /// Enter/Space on the parent id-entry's focus (the ladder's
+    /// step 3): begin the parent entry.
+    ActivateParent,
     /// Enter: commit the active inspector entry.
     CommitEntry,
     /// Esc: cancel the active inspector entry.

@@ -33,6 +33,22 @@
 //! and a click away cancel the entry (the draft discards — never a
 //! surprise commit).
 //!
+//! THE PARENT ENTRY (the wave-1a schema ladder, step 3): the
+//! panel's FIRST non-f32 field — the selected object's parent as an
+//! id-entry, its own row and draft shape beside the numeric fields
+//! (never a fourth transform group: the value is a `u64` object id
+//! or the empty form, which means detach-to-root `None`). The draft
+//! admits decimal digits only; the commit routes through
+//! [`ProjectService::set_object_parent`] on the SELECTED object —
+//! the service's own bit-exact no-op law owns the equal-value
+//! decision (the field never pre-suppresses: a v1-head equal-value
+//! set is a REAL revision, the required first upgrade), and a typed
+//! refusal — dangling, self, cycle — surfaces in the panel's error
+//! line exactly as a transform refusal does (the step-2 precedent).
+//! The same never-fight and click-away laws hold: one live entry
+//! owns the keyboard, and a group switch or a press outside the
+//! field discards the draft.
+//!
 //! PLAYER CONFIGURATION IS NOT EXPOSED HERE AT M3 (the roadmap's
 //! own line requires only that the pitch-limit fix precede it; it
 //! landed first — see `engine-core`'s `PITCH_LIMIT_VERTICAL`).
@@ -95,9 +111,19 @@ fn parse_axis(text: &str) -> Option<f32> {
     value.is_finite().then_some(value)
 }
 
-/// One numeric entry in flight: the axis and its editable draft.
+/// The field one inspector entry edits: one axis of the selected
+/// transform group's triple (the numeric fields), or the parent
+/// id-entry (the ladder's step 3 — the panel's first non-f32
+/// field, a `u64` draft whose empty form means the root).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryKind {
+    Axis(usize),
+    Parent,
+}
+
+/// One entry in flight: the field it edits and its editable draft.
 struct Entry {
-    axis: usize,
+    kind: EntryKind,
     draft: NumberField,
 }
 
@@ -215,12 +241,19 @@ impl Inspector {
         self.group = group;
     }
 
-    /// The active entry's axis (0 = X, 1 = Y, 2 = Z).
+    /// The active entry's axis (0 = X, 1 = Y, 2 = Z) — the numeric
+    /// fields' entries only (the parent entry names no axis; its
+    /// commit routes by id, not by axis).
     pub(super) fn axis(&self) -> usize {
-        self.entry
+        match &self
+            .entry
             .as_ref()
-            .expect("an active entry names its axis")
-            .axis
+            .expect("an active entry names its field")
+            .kind
+        {
+            EntryKind::Axis(axis) => *axis,
+            EntryKind::Parent => panic!("the parent entry names no axis"),
+        }
     }
 
     /// The active entry's draft text (the view's field rendering).
@@ -261,7 +294,7 @@ impl Inspector {
     /// group, the durable rotation/scale for the step-2 groups).
     pub(super) fn begin(&mut self, axis: usize, values: [f32; 3]) {
         self.entry = Some(Entry {
-            axis,
+            kind: EntryKind::Axis(axis),
             draft: NumberField {
                 value: format_axis(values[axis]),
                 caret: 0,
@@ -270,14 +303,50 @@ impl Inspector {
         });
     }
 
-    /// Text into the active draft (the hub's text routing; the
-    /// refusal surfaces in the hub's error line).
-    pub(super) fn type_text(&mut self, text: &str) -> Result<(), &'static str> {
+    /// Begins editing the parent id-entry (the ladder's step 3):
+    /// the draft SEEDS from the selected object's DURABLE parent —
+    /// the empty form for a root (`None`, the root's display form),
+    /// the decimal id otherwise — fully selected so typing replaces
+    /// it. The untouched seed commits back to the exact value it
+    /// showed (`""` → `None`, the id → the id); the field never
+    /// pre-suppresses an equal-value commit (the service's no-op
+    /// law owns that decision).
+    pub(super) fn begin_parent(&mut self, parent: Option<u64>) {
+        self.entry = Some(Entry {
+            kind: EntryKind::Parent,
+            draft: NumberField {
+                value: parent.map(|id| id.to_string()).unwrap_or_default(),
+                caret: 0,
+                select_all: true,
+            },
+        });
+    }
+
+    /// Whether the active entry is the parent id-entry (the commit
+    /// routes by id through the service's parent value op, not by
+    /// axis through the numeric groups).
+    pub(super) fn parent_active(&self) -> bool {
         self.entry
+            .as_ref()
+            .is_some_and(|entry| entry.kind == EntryKind::Parent)
+    }
+
+    /// Text into the active draft (the hub's text routing; the
+    /// refusal surfaces in the hub's error line). The parent entry
+    /// admits DECIMAL DIGITS only — an id draft, never a signed or
+    /// fractional form (the empty draft is legal: it means the
+    /// root).
+    pub(super) fn type_text(&mut self, text: &str) -> Result<(), &'static str> {
+        let entry = self
+            .entry
             .as_mut()
-            .expect("an active entry carries its draft")
-            .draft
-            .insert(text)
+            .expect("an active entry carries its draft");
+        if entry.kind == EntryKind::Parent
+            && !text.chars().all(|character| character.is_ascii_digit())
+        {
+            return Err("Enter the parent's ID digits, or leave it empty for a root.");
+        }
+        entry.draft.insert(text)
     }
 
     /// Deletes at the active draft's caret (Backspace backwards).
@@ -309,9 +378,45 @@ impl Inspector {
 
     /// The commit parse: the draft's finite f32, or `None` when
     /// invalid — the correction path: the entry STAYS live and the
-    /// last valid value holds (the caller surfaces the error).
+    /// last valid value holds (the caller surfaces the error). The
+    /// numeric fields' entries only; the parent entry commits
+    /// through [`Self::commit_parent`].
     pub(super) fn commit_value(&self) -> Option<f32> {
-        parse_axis(self.draft())
+        let entry = self
+            .entry
+            .as_ref()
+            .expect("an active entry carries its draft");
+        match entry.kind {
+            EntryKind::Axis(_) => parse_axis(&entry.draft.value),
+            EntryKind::Parent => panic!("the parent entry commits by id, not by axis"),
+        }
+    }
+
+    /// The parent entry's commit parse: `Some(None)` for the EMPTY
+    /// draft (detach-to-root), `Some(Some(id))` for a decimal id
+    /// the `u64` domain holds, or `None` when invalid — the same
+    /// correction path as the numeric fields (the entry stays
+    /// live; the last valid value holds). Only the digits gate and
+    /// the `u64` domain can refuse: the insert gate already keeps
+    /// every non-digit form out of the draft, so an invalid draft
+    /// is an id past `u64::MAX` (the cap admits up to
+    /// [`DRAFT_LIMIT`] digits; the domain holds 20).
+    pub(super) fn commit_parent(&self) -> Option<Option<u64>> {
+        let entry = self
+            .entry
+            .as_ref()
+            .expect("an active entry carries its draft");
+        match entry.kind {
+            EntryKind::Parent => {
+                let draft = entry.draft.value.trim();
+                if draft.is_empty() {
+                    Some(None)
+                } else {
+                    draft.parse::<u64>().ok().map(Some)
+                }
+            }
+            EntryKind::Axis(_) => panic!("a numeric entry commits by axis, not by id"),
+        }
     }
 
     /// Ends the entry (a commit or a cancel — the draft is gone and
@@ -496,5 +601,137 @@ mod tests {
         inspector.select_group(TransformGroup::Translation);
         assert_eq!(inspector.group(), TransformGroup::Translation);
         assert!(!inspector.is_active());
+    }
+
+    /// WITNESS (the ladder's step 3 — the parent id-entry's seed
+    /// and commit): the draft seeds from the selected object's
+    /// DURABLE parent — the empty form for a root, the decimal id
+    /// otherwise — fully selected so typing replaces it, and the
+    /// UNTOUCHED seed commits back to the exact value it showed
+    /// (never a surprise: an id re-typed as text commits to the
+    /// same id, and the root's empty form commits to `None`, the
+    /// detach).
+    #[test]
+    fn the_parent_entry_seeds_from_the_durable_edge_and_commits_by_id() {
+        // A parented object: the seed shows the durable id.
+        let mut inspector = Inspector::new();
+        inspector.begin_parent(Some(7));
+        assert!(inspector.is_active());
+        assert!(inspector.parent_active());
+        assert_eq!(
+            inspector.draft(),
+            "7",
+            "the seed shows the durable parent id"
+        );
+        assert!(inspector.select_all(), "the seed is fully selected");
+        assert_eq!(
+            inspector.commit_parent(),
+            Some(Some(7)),
+            "the untouched seed commits back to the id it showed"
+        );
+        inspector.end();
+        // A root: the seed's empty form is the root's display form.
+        inspector.begin_parent(None);
+        assert_eq!(inspector.draft(), "", "the root's display form is empty");
+        assert_eq!(
+            inspector.commit_parent(),
+            Some(None),
+            "the untouched seed commits back to the root (the detach form)"
+        );
+        inspector.end();
+        // A typed id commits to the parsed value, and typing over
+        // the selected seed replaces it wholesale.
+        inspector.begin_parent(Some(7));
+        inspector.type_text("12").unwrap();
+        assert_eq!(inspector.draft(), "12");
+        assert_eq!(inspector.commit_parent(), Some(Some(12)));
+        inspector.end();
+        assert!(!inspector.is_active());
+    }
+
+    /// WITNESS (the parent draft's digits-only law): the id-entry
+    /// admits DECIMAL DIGITS alone — a signed, fractional, spaced,
+    /// or mixed form refuses WHOLE (never a partial insert) — and
+    /// the EMPTY draft is legal (it means the root). The numeric
+    /// fields' entry keeps its own parse (a parent entry and an
+    /// axis entry never share a commit route).
+    #[test]
+    fn the_parent_draft_admits_digits_only_and_empty_means_root() {
+        for refused in ["-3", "+3", "3.5", "3 4", "12a", "a", "id 7", "٣"] {
+            let mut inspector = Inspector::new();
+            inspector.begin_parent(Some(7));
+            assert!(
+                inspector.type_text(refused).is_err(),
+                "{refused:?} must refuse the parent insert"
+            );
+            assert_eq!(
+                inspector.draft(),
+                "7",
+                "{refused:?} refuses whole — the draft is unchanged"
+            );
+            assert!(
+                inspector.parent_active(),
+                "{refused:?} leaves the entry live (the correction path)"
+            );
+            inspector.end();
+        }
+        // Digits admit — including a multi-character paste-shaped
+        // insert — and the empty draft is the root's legal form.
+        let mut inspector = Inspector::new();
+        inspector.begin_parent(None);
+        inspector.type_text("123").unwrap();
+        assert_eq!(inspector.draft(), "123");
+        assert_eq!(inspector.commit_parent(), Some(Some(123)));
+        // Delete to empty: the root's form, legal to commit.
+        inspector.select_whole_draft();
+        inspector.delete(true);
+        assert_eq!(inspector.draft(), "");
+        assert_eq!(inspector.commit_parent(), Some(None));
+        // The numeric entry on the same panel keeps its own parse.
+        inspector.end();
+        inspector.begin(0, [2.5, 0.0, 0.0]);
+        assert!(!inspector.parent_active());
+        assert_eq!(inspector.commit_value(), Some(2.5));
+    }
+
+    /// WITNESS (the parent entry's correction path and click-away
+    /// law): an id PAST the `u64` domain refuses the commit and
+    /// leaves the entry live with the draft (the author corrects
+    /// it — the same path a garbage numeric draft takes), and a
+    /// GROUP-SWITCH press discards the parent draft exactly as it
+    /// discards a numeric one (never a surprise commit).
+    #[test]
+    fn an_invalid_parent_draft_refuses_and_the_click_away_discards() {
+        // Past u64::MAX (20 digits) but inside the draft cap (32):
+        // the digits gate admits the draft, the u64 domain refuses
+        // the commit.
+        let mut inspector = Inspector::new();
+        inspector.begin_parent(None);
+        inspector.type_text("9999999999999999999999999").unwrap();
+        assert_eq!(
+            inspector.commit_parent(),
+            None,
+            "an id past the u64 domain refuses the commit"
+        );
+        assert!(
+            inspector.parent_active(),
+            "the refused commit leaves the entry live (the correction path)"
+        );
+        // The correction path: replace the draft wholesale and a
+        // valid id commits.
+        inspector.select_whole_draft();
+        inspector.type_text("4").unwrap();
+        assert_eq!(inspector.commit_parent(), Some(Some(4)));
+        inspector.end();
+        // The click-away rule: a group switch mid-entry discards
+        // the parent draft (the entry is gone, the keyboard returns
+        // to the viewport, nothing committed).
+        inspector.begin_parent(Some(7));
+        inspector.type_text("9").unwrap();
+        inspector.select_group(TransformGroup::Scale);
+        assert!(
+            !inspector.is_active(),
+            "the group switch ends the live parent entry — the draft discards"
+        );
     }
 }
