@@ -85,22 +85,19 @@
 //! (the census routes + the smoke routes). The named interior seams
 //! that remain: the fence classifiers' + RendererError::vk's vk::Result
 //! currency (the classifiers' signatures are shared with the
-//! un-migrated frame/pipelines bands — the error surface's own
-//! migration is the final landing's), and the context's ash-typed
-//! `graphics_queue` field (converted at the flush's ONE edge — the
-//! frame band owns the field's flip).
+//! un-migrated bands — the error surface's own migration is the final
+//! landing's). L3l retired the module's other hold: the context's
+//! `graphics_queue` field FLIPPED to the ffi transcription (the L3i-3
+//! record named the frame band for the flip; the frame migration
+//! executed it) — the flush's queue edge is a same-typed handoff now
+//! (the former convert-at-edge round-trip DELETED, not accumulated;
+//! resources.rs's `with_upload_commands` edge collapsed the same way).
 
 // The ash error code — the RendererError::vk choke point + the fence
 // classifiers' vk::Result currency (the error surface's own migration is
 // the final landing's — L3h's seam-9 name; every staging error site
 // converts the ffi result at its edge, value-identical raw codes).
 use ash::vk;
-// The ash Handle trait — the queue-field edge's ash→ffi conversion reads
-// the ash handle's `as_raw` through it (the ffi side's `from_raw` is
-// inherent on the transcriptions; no conflict — the L3a pattern; the
-// context's `graphics_queue` field keeps its vk face until the frame
-// band, named at the flush's ONE conversion).
-use ash::vk::Handle;
 use std::collections::VecDeque;
 
 use super::RendererError;
@@ -1381,19 +1378,18 @@ impl<'a> StagingBatch<'a> {
                 p_signal_semaphores: core::ptr::null(),
                 ..Default::default()
             }];
-            // The queue handle is the context's own (the ash-typed
-            // field — the interior seam; the raw value round-trips
-            // identically — resources.rs's `with_upload_commands`
-            // queue edge's exact shape). The wrapper carries the unsafe
-            // inside: the command buffer was just recorded and ended;
-            // the fence is fresh (or deliberately null).
+            // The queue handle is the context's own — L3l (the L3i-3
+            // record named the frame band for the field's flip; this
+            // landing executed it): the field IS the ffi transcription's
+            // currency now (resources.rs's `with_upload_commands` queue
+            // edge collapsed the same way — the former round-trip
+            // DELETED, not accumulated; the L3b truth-up law). The
+            // wrapper carries the unsafe inside: the command buffer was
+            // just recorded and ended; the fence is fresh (or
+            // deliberately null).
             self.ctx
                 .ffi_device()
-                .queue_submit(
-                    types::Queue::from_raw(self.ctx.graphics_queue.as_raw()),
-                    &submits,
-                    submit_fence,
-                )
+                .queue_submit(self.ctx.graphics_queue, &submits, submit_fence)
                 .map_err(|error| {
                     RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging batch submit")
                 })?;

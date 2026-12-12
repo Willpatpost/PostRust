@@ -44,6 +44,7 @@
 
 use crate::vulkan::frame::{FramePolicy, InternalFrame};
 use crate::vulkan::frame_plan::FramePlan;
+use ash::vk;
 
 /// Result of the preparation phase, indicating what action the frame
 /// coordinator should take next.
@@ -360,6 +361,17 @@ fn ensure_extent_targets(
     swapchain: &crate::vulkan::SwapchainState,
     plan: &FramePlan,
 ) -> Result<(), crate::vulkan::RendererError> {
+    // L3l (the L3f-1 row's consumer edges — frame.rs's migration): the
+    // swapchain state's extent/views/depth_format fields are the ffi
+    // transcription's now; the post/reflection target faces are vk-
+    // typed (post_draw/reflection_draw are design §8's LAST band —
+    // their own migrations own those flips). Every value below converts
+    // at THIS function's named edges (value-identical raw handoffs;
+    // the extent's u32 fields carry the same bits either way).
+    let extent = vk::Extent2D {
+        width: swapchain.extent.width,
+        height: swapchain.extent.height,
+    };
     // THE B14/R5 COORDINATED STALE RELEASE: post bundle, reflection
     // bundle, then the shared depth images (every family framebuffer
     // and depth view dies before the images it views — the
@@ -368,10 +380,10 @@ fn ensure_extent_targets(
     // this is all-or-nothing per recreation; a no-op on the steady
     // key.
     if let Some(post_state) = &mut pipes.post {
-        post_state.release_stale_targets(ctx, swapchain.extent, swapchain.generation);
+        post_state.release_stale_targets(ctx, extent, swapchain.generation);
     }
     if let Some(reflection_state) = &mut pipes.reflection {
-        reflection_state.release_stale_targets(ctx, swapchain.extent, swapchain.generation);
+        reflection_state.release_stale_targets(ctx, extent, swapchain.generation);
     }
     if let Some(shared_depth) = &mut pipes.shared_depth {
         shared_depth.release_if_stale(
@@ -383,10 +395,19 @@ fn ensure_extent_targets(
     if plan.uses.post
         && let Some(post_state) = &mut pipes.post
     {
+        // The views ride the SWAPCHAIN STATE'S cached ash mirror
+        // (the review HIGH's fix — the f70445e form still allocated
+        // on every POST frame before the ensure-key early return):
+        // the mirror is rebuilt ONLY at recreation (alongside the
+        // ffi views it mirrors), so NO frame path allocates — neither
+        // the steady ordinary frame NOR the post frame's warmed gate.
+        // The ash era passed &swapchain.views by reference (zero
+        // allocations); the ZERO-ALLOCATION DISCIPLINE (AGENTS.md
+        // priority 6) holds on every path.
         post_state.ensure_targets(
             ctx,
-            swapchain.extent,
-            &swapchain.views,
+            extent,
+            &swapchain.views_ash,
             swapchain.generation,
             &mut pipes.shared_depth,
         )?;
@@ -397,11 +418,11 @@ fn ensure_extent_targets(
     {
         reflection_state.ensure_targets(
             ctx,
-            swapchain.extent,
+            extent,
             corner,
             post_state.hdr_render_pass(),
             swapchain.generation,
-            swapchain.depth_format,
+            vk::Format::from_raw(swapchain.depth_format.as_raw()),
             &mut pipes.shared_depth,
         )?;
     }

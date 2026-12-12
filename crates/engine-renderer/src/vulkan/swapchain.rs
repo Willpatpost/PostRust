@@ -12,13 +12,19 @@
 //! the swapchain lifecycle on `ctx.swapchain_loader` (the ash
 //! `swapchain_ext` seam field died), the device surface on
 //! `ctx.ffi_device()` — every count/pointer pair stated explicitly (the
-//! L2b standing law). The module's PUB FACE keeps its ash-typed currency
-//! (the state's fields + `new`'s params stay `vk::`): its consumers
-//! (frame.rs, frame_prepare.rs, pipelines.rs, renderer.rs, capture.rs)
-//! sit outside this landing's file ownership, so the raw-value boundary
-//! conversions are named here and collapse at those consumers' own
-//! landings (design §9's raw-handle coexistence). Behaviour is
-//! byte-identical: every conversion is a value-identical raw round-trip.
+//! L2b standing law). **L3l (the frame migration — the L3f-1 row's
+//! designated collapse point):** the pub face COLLAPSED — `SwapchainState`'s
+//! vk-typed fields flipped to the ffi transcriptions (frame.rs's own
+//! migration was the inventory's named landing for the field currency);
+//! the boundary conversions at the frame/pipelines/renderer/capture edges
+//! are value-identical same-typed handoffs now (the L3b truth-up law —
+//! deleted, not accumulated). The ONE creation-input face that stays vk:
+//! `new`'s format/color_space/render_pass/depth_format params — their
+//! upstreams (`pick_surface_format`'s return, `PipelineState.render_pass`,
+//! the config depth pick) hold vk faces until their own migrations (the
+//! L3f-1 record's clause), each converting ONCE at this module's head
+//! (named, value-identical). Behavior is byte-identical: every flip is a
+//! value-identical raw transcription of the same bits.
 
 use ash::vk;
 use ash::vk::Handle;
@@ -37,25 +43,34 @@ use crate::config::{
 /// Swapchain + attachments + framebuffers. Recreated on resize,
 /// out-of-date, and suboptimal-present.
 pub(crate) struct SwapchainState {
-    pub swapchain: vk::SwapchainKHR,
+    pub swapchain: ftypes::SwapchainKHR,
     /// Last drawable size requested by the application. A surface can pin
     /// or clamp its actual extent to a different size.
     pub(super) requested_size: (u32, u32),
     /// The raw swapchain images (framebuffer-owner side of the views —
     /// kept for the bounded frame-capture readback, which copies the
     /// presented image; the swapchain itself owns their lifetime).
-    pub images: Vec<vk::Image>,
-    pub views: Vec<vk::ImageView>,
-    pub framebuffers: Vec<vk::Framebuffer>,
+    pub images: Vec<ftypes::Image>,
+    pub views: Vec<ftypes::ImageView>,
+    /// The ASH-currency mirror of `views` — the un-migrated post/
+    /// reflection targets' face (their ensure paths take
+    /// `&[vk::ImageView]`). CACHED, rebuilt ONLY at recreation (the
+    /// build below), so the per-frame conversion allocates NOTHING
+    /// (the L3l review's HIGH: even the post frame's ensure-key early
+    /// return must not pay a collection). A named seam (design §9)
+    /// collapsing at post_draw/reflection_draw's own migrations; the
+    /// values are the identical raw bits (the L2a parity battery).
+    pub(super) views_ash: Vec<vk::ImageView>,
+    pub framebuffers: Vec<ftypes::Framebuffer>,
     /// One depth attachment per swapchain image (corrective finding A):
     /// two in-flight submissions render into different images, so they
     /// never share depth state.
-    pub depth_images: Vec<vk::Image>,
-    pub depth_memories: Vec<vk::DeviceMemory>,
-    pub depth_views: Vec<vk::ImageView>,
-    pub extent: vk::Extent2D,
-    pub format: vk::Format,
-    pub present_mode: vk::PresentModeKHR,
+    pub depth_images: Vec<ftypes::Image>,
+    pub depth_memories: Vec<ftypes::DeviceMemory>,
+    pub depth_views: Vec<ftypes::ImageView>,
+    pub extent: ftypes::Extent2D,
+    pub format: ftypes::Format,
+    pub present_mode: ftypes::PresentModeKHR,
     /// R3 (review-audit): the NEGOTIATED composite-alpha row — the
     /// mode every creation requested through
     /// [`resolve_composite_alpha`] plus the output-alpha obligation
@@ -64,7 +79,7 @@ pub(crate) struct SwapchainState {
     /// request, overwritten by every successful `build`.
     pub composite_alpha: CompositeAlphaChoice,
     pub image_count: u32,
-    pub depth_format: vk::Format,
+    pub depth_format: ftypes::Format,
     /// Whether the surface's swapchain images support TRANSFER_SRC
     /// usage (the frame-capture readback path; requested at creation
     /// whenever supported).
@@ -87,6 +102,14 @@ impl SwapchainState {
     /// ERROR_NATIVE_WINDOW_IN_USE_KHR, found on the lead's rig when
     /// maximizing (corrective follow-up, 2026-10-20). Null for a fresh
     /// renderer.
+    ///
+    /// L3l (the L3f-1 collapse): `old_swapchain` is the state's own
+    /// currency now (the field flipped). The four creation-input params
+    /// keep their vk face (the L3f-1 record's clause — their upstreams
+    /// hold vk faces until their own migrations: `pick_surface_format`'s
+    /// return, `PipelineState::render_pass`, the config depth pick); each
+    /// converts ONCE at this module's head (value-identical raw
+    /// transcription — named, interior).
     // Swapchain creation inputs plus the recreation linkage; bundling
     // would hide which object pairs with which lifetime.
     #[allow(clippy::too_many_arguments)]
@@ -99,24 +122,33 @@ impl SwapchainState {
         color_space: vk::ColorSpaceKHR,
         render_pass: vk::RenderPass,
         depth_format: vk::Format,
-        old_swapchain: vk::SwapchainKHR,
+        old_swapchain: ftypes::SwapchainKHR,
     ) -> Result<SwapchainState, RendererError> {
+        // The creation-input vk faces convert at the module boundary
+        // (the L3f-1 clause above — every conversion value-identical;
+        // `build` and the state's fields are the ffi transcription's
+        // currency from here on).
+        let format = ftypes::Format::from_raw(format.as_raw());
+        let color_space = ftypes::ColorSpaceKHR::from_raw(color_space.as_raw());
+        let render_pass = ftypes::RenderPass::from_raw(render_pass.as_raw());
+        let depth_format = ftypes::Format::from_raw(depth_format.as_raw());
         // Partial-initialization cleanup (corrective finding G): build
         // into a state whose handles start dead; on failure `destroy`
         // releases exactly what was created (null/empty entries are
         // no-ops per the Vulkan spec).
         let mut state = SwapchainState {
-            swapchain: vk::SwapchainKHR::null(),
+            swapchain: ftypes::SwapchainKHR::null(),
             requested_size: window_size,
             images: Vec::new(),
             views: Vec::new(),
+            views_ash: Vec::new(),
             framebuffers: Vec::new(),
             depth_images: Vec::new(),
             depth_memories: Vec::new(),
             depth_views: Vec::new(),
-            extent: vk::Extent2D::default(),
+            extent: ftypes::Extent2D::default(),
             format,
-            present_mode: vk::PresentModeKHR::FIFO,
+            present_mode: ftypes::PresentModeKHR::FIFO,
             composite_alpha: CompositeAlphaChoice {
                 mode: vk::CompositeAlphaFlagsKHR::OPAQUE,
                 output_alpha: OutputAlphaObligation::IgnoredByCompositor,
@@ -143,7 +175,10 @@ impl SwapchainState {
     }
 
     // Same rationale as `new`: the creation inputs plus the recreation
-    // linkage, spread for lifetime clarity.
+    // linkage, spread for lifetime clarity. L3l: the params are the ffi
+    // transcription's currency now (`new` converts its vk creation-input
+    // face at its head — the L3f-1 clause); the private fn's flip is the
+    // L3i-1 census class (ONE caller).
     #[allow(clippy::too_many_arguments)]
     fn build(
         &mut self,
@@ -151,18 +186,20 @@ impl SwapchainState {
         window_size: (u32, u32),
         preference: PresentModePreference,
         capture_surface: CaptureSurfacePreference,
-        format: vk::Format,
-        color_space: vk::ColorSpaceKHR,
-        render_pass: vk::RenderPass,
-        old_swapchain: vk::SwapchainKHR,
+        format: ftypes::Format,
+        color_space: ftypes::ColorSpaceKHR,
+        render_pass: ftypes::RenderPass,
+        old_swapchain: ftypes::SwapchainKHR,
     ) -> Result<(), RendererError> {
         let surface = ctx.surface;
         // The capabilities query rides OUR SurfaceLoader (L3f — the ash
         // `surface_ext` loader died; the wrapper carries the FFI contract,
         // the manifest's Lifetime invariant). The context's ash-typed
         // handles convert at the boundary (value-identical raw
-        // round-trips, named until the context-residue landing flips the
-        // field types); the failure is typed at the map below.
+        // round-trips — the context's physical_device/surface field faces
+        // hold vk until the error-surface/field migration — seam 8's
+        // owner, the final landing); the failure is typed at the map
+        // below.
         let capabilities = ctx
             .surface_loader
             .get_physical_device_surface_capabilities(
@@ -179,15 +216,18 @@ impl SwapchainState {
                 "zero window extent (minimized?)".into(),
             ));
         }
-        // The state's field keeps the ash extent currency (the pub face
-        // holds — design §9: frame_prepare.rs / pipelines.rs / renderer.rs
-        // consume it; the conversion collapses at those consumers' own
-        // landings).
-        self.extent = vk::Extent2D {
-            width: extent.width,
-            height: extent.height,
-        };
-        self.present_mode = resolve_present_mode(preference, &ctx.supported_present_modes);
+        // The state's field is the ffi extent currency now (the L3f-1
+        // collapse): `clamp_extent` already returns the transcription —
+        // the assignment is a same-typed handoff (the L3b truth-up law:
+        // the L3f-era vk field-copy conversion DELETED, not accumulated).
+        self.extent = extent;
+        // The resolved present mode arrives vk-typed (config's face — the
+        // type-literal residue's hold) and the state's field is the ffi
+        // transcription: the bit converts at this ONE edge (named — the
+        // config residue's own migration dies the conversion).
+        self.present_mode = ftypes::PresentModeKHR::from_raw(
+            resolve_present_mode(preference, &ctx.supported_present_modes).as_raw(),
+        );
 
         let desired_images = (capabilities.min_image_count + 1).max(FRAMES_IN_FLIGHT);
         let max_images = if capabilities.max_image_count == 0 {
@@ -243,8 +283,8 @@ impl SwapchainState {
         let create_info = ftypes::SwapchainCreateInfoKHR {
             surface: ftypes::SurfaceKHR::from_raw(surface.as_raw()),
             min_image_count: image_count,
-            image_format: ftypes::Format::from_raw(format.as_raw()),
-            image_color_space: ftypes::ColorSpaceKHR::from_raw(color_space.as_raw()),
+            image_format: format,
+            image_color_space: color_space,
             image_extent: extent,
             image_array_layers: 1,
             image_usage,
@@ -258,7 +298,7 @@ impl SwapchainState {
             composite_alpha: ftypes::CompositeAlphaFlagsKHR::from_raw(
                 composite_alpha.mode.as_raw(),
             ),
-            present_mode: ftypes::PresentModeKHR::from_raw(self.present_mode.as_raw()),
+            present_mode: self.present_mode,
             // R3: the clipping flag is the EXPLICIT capture-surface
             // mode's resolution — `clipped(true)` (today's default,
             // byte-identical presentation) or the unclipped form the
@@ -267,7 +307,7 @@ impl SwapchainState {
             // recreation; the renderer's passes are full-frame, the
             // unclipped contract's obligation on the application).
             clipped: capture_surface.present_clipped() as ftypes::Bool32,
-            old_swapchain: ftypes::SwapchainKHR::from_raw(old_swapchain.as_raw()),
+            old_swapchain,
             ..Default::default()
         };
         // The create rides OUR SwapchainLoader (L3f — the ash
@@ -284,10 +324,11 @@ impl SwapchainState {
             .map_err(|error| {
                 RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_swapchain")
             })?;
-        // The state's field keeps the ash handle currency (the pub face
-        // holds — design §9): the raw value round-trips identically
-        // (named until the field-currency landing).
-        self.swapchain = vk::SwapchainKHR::from_raw(created.as_raw());
+        // L3l (the L3f-1 collapse): the state's field IS the ffi handle
+        // currency now — the assignment is a same-typed handoff (the
+        // L3f-era vk round-trip DELETED, not accumulated; the L3b
+        // truth-up law).
+        self.swapchain = created;
         // The image handles stay owned by the swapchain itself (only the
         // handles are kept — the field's doc), alive until `destroy`
         // releases the chain.
@@ -299,12 +340,9 @@ impl SwapchainState {
             })?;
         self.image_count = images.len() as u32;
         // Kept for the capture readback (CopyImageToBuffer needs the
-        // raw images; the views are the rendering side) — the ffi handles
-        // convert to the field's ash currency (value-identical round-trips).
-        self.images = images
-            .iter()
-            .map(|image| vk::Image::from_raw(image.as_raw()))
-            .collect();
+        // raw images; the views are the rendering side) — same-typed
+        // handoff now (the L3f-era vk round-trip DELETED — L3l).
+        self.images = images;
 
         let subresource = ftypes::ImageSubresourceRange {
             aspect_mask: ftypes::ImageAspectFlags::COLOR,
@@ -315,13 +353,14 @@ impl SwapchainState {
         };
         for image in &self.images {
             let view_info = ftypes::ImageViewCreateInfo {
-                // The field's ash handle converts at the edge (the pub
-                // face holds — design §9); the view is this state's own
-                // from creation, released in `destroy` before the chain
-                // (the manifest's ladder).
-                image: ftypes::Image::from_raw(image.as_raw()),
+                // L3l: the field is this state's own ffi handle currency
+                // now — the view_info rides the same-typed value (the
+                // L3f-era edge conversion DELETED); the view is this
+                // state's own from creation, released in `destroy`
+                // before the chain (the manifest's ladder).
+                image: *image,
                 view_type: ftypes::ImageViewType::TYPE_2D,
-                format: ftypes::Format::from_raw(format.as_raw()),
+                format,
                 subresource_range: subresource,
                 ..Default::default()
             };
@@ -331,7 +370,11 @@ impl SwapchainState {
                 .map_err(|error| {
                     RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_image_view")
                 })?;
-            self.views.push(vk::ImageView::from_raw(view.as_raw()));
+            self.views.push(view);
+            // The ash mirror grows WITH the ffi views (the cached
+            // conversion — one allocation per RECREATION, never per
+            // frame; the review HIGH's fix).
+            self.views_ash.push(vk::ImageView::from_raw(view.as_raw()));
         }
 
         // One depth attachment per swapchain image (corrective finding
@@ -352,7 +395,7 @@ impl SwapchainState {
                 },
                 mip_levels: 1,
                 array_layers: 1,
-                format: ftypes::Format::from_raw(self.depth_format.as_raw()),
+                format: self.depth_format,
                 tiling: ftypes::ImageTiling::OPTIMAL,
                 initial_layout: ftypes::ImageLayout::UNDEFINED,
                 usage: ftypes::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
@@ -371,24 +414,20 @@ impl SwapchainState {
                 .map_err(|error| {
                     RendererError::vk(vk::Result::from_raw(error.as_raw()), "create depth image")
                 })?;
-            // The state's field keeps the ash handle currency (named until
-            // the field-currency landing — the value round-trips).
-            self.depth_images
-                .push(vk::Image::from_raw(depth_image.as_raw()));
+            // L3l: the state's field is the ffi handle currency now —
+            // same-typed handoff (the L3f-era vk round-trip DELETED).
+            self.depth_images.push(depth_image);
             // The requirements query is a plain copy (the wrapper carries
             // the FFI contract).
             let memory_requirements = ctx.ffi_device().get_image_memory_requirements(depth_image);
             let depth_memory_index = find_memory_type(
                 ctx,
                 memory_requirements.memory_type_bits,
-                // resources.rs is migrated (L3g) — its flags face is ffi;
-                // this module's currency is still ash (the L3f-1's field
-                // hold), so the request converts at this edge (the
-                // value-identical raw round-trip). Collapses when the
-                // field-currency lands (frame.rs's migration's band).
-                ftypes::MemoryPropertyFlags::from_raw(
-                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
-                ),
+                // resources.rs and this module are ffi-currency now (the
+                // L3f-1 collapse — L3l): the DEVICE_LOCAL request is a
+                // same-typed named constant (the L3f-era vk round-trip
+                // DELETED, not accumulated).
+                ftypes::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory type".into()))?;
             let allocate_info = vk::MemoryAllocateInfo::default()
@@ -396,19 +435,25 @@ impl SwapchainState {
                 .memory_type_index(depth_memory_index);
             // Interior seam (design §9): VulkanContext::allocate_memory
             // keeps its ash-typed info face (the un-migrated callers ride
-            // it) — the conversion pair value-identical.
+            // it — the L3g-6/L3h-7/L3k-3 bastion records stand; the
+            // DeviceTable.allocate_memory field stays masked with it) —
+            // the conversion pair value-identical.
             // SAFETY: the unsafe fn's documented contract — the info
             // is valid for this device (the type index came from the
             // requirements above) and this state owns the returned
             // memory from the push below.
             let depth_memory = unsafe { ctx.allocate_memory(&allocate_info) }
                 .map_err(|error| RendererError::vk(error, "allocate depth memory"))?;
-            self.depth_memories.push(depth_memory);
+            // The allocate_memory seam holds (the L3g-6 clause) — the
+            // returned vk handle converts to the state's ffi field at
+            // this ONE edge (named; value-identical). Dies with the seam.
+            self.depth_memories
+                .push(ftypes::DeviceMemory::from_raw(depth_memory.as_raw()));
             // The image and memory are this iteration's own fresh pair
             // (created and pushed above, each never bound before — Vulkan
             // allows exactly one binding), sized by the requirements the
-            // same pair produced. The memory field's ash handle converts at
-            // the edge (value-identical).
+            // same pair produced. The memory converts at the same named
+            // seam edge (the allocate_memory's vk face — held).
             ctx.ffi_device()
                 .bind_image_memory(
                     depth_image,
@@ -421,7 +466,7 @@ impl SwapchainState {
             let depth_view_info = ftypes::ImageViewCreateInfo {
                 image: depth_image,
                 view_type: ftypes::ImageViewType::TYPE_2D,
-                format: ftypes::Format::from_raw(self.depth_format.as_raw()),
+                format: self.depth_format,
                 subresource_range: ftypes::ImageSubresourceRange {
                     aspect_mask: ftypes::ImageAspectFlags::DEPTH,
                     base_mip_level: 0,
@@ -440,21 +485,20 @@ impl SwapchainState {
                 .map_err(|error| {
                     RendererError::vk(vk::Result::from_raw(error.as_raw()), "create depth view")
                 })?;
-            self.depth_views
-                .push(vk::ImageView::from_raw(depth_view.as_raw()));
+            self.depth_views.push(depth_view);
         }
 
         for index in 0..self.views.len() {
-            let attachments = [
-                ftypes::ImageView::from_raw(self.views[index].as_raw()),
-                ftypes::ImageView::from_raw(self.depth_views[index].as_raw()),
-            ];
+            // L3l: the state's fields are the ffi handle currency now —
+            // the attachments are same-typed values (the L3f-era edge
+            // conversions DELETED).
+            let attachments = [self.views[index], self.depth_views[index]];
             // The create-info is manual (the L2b standing law): the
             // attachment COUNT is the same slice's len() its pointer
             // rides (the pair stated explicitly — the count/pointer-pair
             // law's one pair in this builder).
             let framebuffer_info = ftypes::FramebufferCreateInfo {
-                render_pass: ftypes::RenderPass::from_raw(render_pass.as_raw()),
+                render_pass,
                 attachment_count: attachments.len() as u32,
                 p_attachments: attachments.as_ptr(),
                 width: extent.width,
@@ -474,8 +518,7 @@ impl SwapchainState {
                 .map_err(|error| {
                     RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_framebuffer")
                 })?;
-            self.framebuffers
-                .push(vk::Framebuffer::from_raw(framebuffer.as_raw()));
+            self.framebuffers.push(framebuffer);
         }
 
         Ok(())
@@ -491,41 +534,40 @@ impl SwapchainState {
         // (the raw images are the swapchain's own — only the handles are
         // dropped); every handle is this state's own vector entry released
         // exactly once (the clears below). All destroy calls ride our
-        // chain (L3f): the Device wrapper members + the SwapchainLoader;
-        // the state's ash-currency handles convert at the edge (identical
-        // raw values).
+        // chain (L3f): the Device wrapper members + the SwapchainLoader.
+        // L3l (the L3f-1 collapse): the state's handles ARE the ffi
+        // currency now — every former edge conversion is a same-typed
+        // handoff (DELETED, not accumulated — the L3b truth-up law);
+        // the ORDER and GUARDS are byte-unchanged.
         for framebuffer in &self.framebuffers {
-            ctx.ffi_device()
-                .destroy_framebuffer(ftypes::Framebuffer::from_raw(framebuffer.as_raw()));
+            ctx.ffi_device().destroy_framebuffer(*framebuffer);
         }
         self.framebuffers.clear();
         for view in &self.depth_views {
-            ctx.ffi_device()
-                .destroy_image_view(ftypes::ImageView::from_raw(view.as_raw()));
+            ctx.ffi_device().destroy_image_view(*view);
         }
         self.depth_views.clear();
         for image in &self.depth_images {
-            ctx.ffi_device()
-                .destroy_image(ftypes::Image::from_raw(image.as_raw()));
+            ctx.ffi_device().destroy_image(*image);
         }
         self.depth_images.clear();
         for memory in &self.depth_memories {
-            ctx.ffi_device()
-                .free_memory(ftypes::DeviceMemory::from_raw(memory.as_raw()));
+            ctx.ffi_device().free_memory(*memory);
         }
         self.depth_memories.clear();
         for view in &self.views {
-            ctx.ffi_device()
-                .destroy_image_view(ftypes::ImageView::from_raw(view.as_raw()));
+            ctx.ffi_device().destroy_image_view(*view);
         }
         self.views.clear();
+        // The ash mirror dies with the views it mirrors (the handles
+        // are the swapchain's own — the mirror holds copies only).
+        self.views_ash.clear();
         // The raw swapchain images are owned by the swapchain
         // itself (destroyed below) — only the handles are dropped.
         self.images.clear();
-        if self.swapchain != vk::SwapchainKHR::null() {
-            ctx.swapchain_loader
-                .destroy_swapchain(ftypes::SwapchainKHR::from_raw(self.swapchain.as_raw()));
-            self.swapchain = vk::SwapchainKHR::null();
+        if self.swapchain != ftypes::SwapchainKHR::null() {
+            ctx.swapchain_loader.destroy_swapchain(self.swapchain);
+            self.swapchain = ftypes::SwapchainKHR::null();
         }
     }
 }
@@ -573,17 +615,18 @@ pub(crate) fn surface_extent_unavailable(capabilities: &ftypes::SurfaceCapabilit
 
 /// Live availability probe used once per frame before any recreation
 /// trigger: a deferred frame creates nothing, destroys nothing, and
-/// errors on nothing. The probe's probed extent converts to the frame
-/// path's ash-typed currency at the boundary (`frame_prepare.rs` compares
-/// it against the state's field — design §9's face-hold; the conversion
-/// collapses at frame.rs's own migration).
+/// errors on nothing. L3l (the L3f-1 collapse): the probed extent rides
+/// the ffi transcription's currency end to end (the L3f-era vk
+/// field-copy at the return DELETED) — frame_prepare.rs compares it
+/// against the state's field as a same-typed handoff.
 pub(super) fn drawable_extent(
     ctx: &VulkanContext,
     window_size: (u32, u32),
-) -> Result<Option<vk::Extent2D>, RendererError> {
+) -> Result<Option<ftypes::Extent2D>, RendererError> {
     // The capabilities query rides OUR SurfaceLoader (L3f); the context's
-    // ash-typed handles convert at the boundary (named until the
-    // context-residue landing).
+    // ash-typed handles convert at the boundary (the context's
+    // physical_device/surface field faces hold vk until the error-surface
+    // / field migration — seam 8's owner, the final landing).
     let capabilities = ctx
         .surface_loader
         .get_physical_device_surface_capabilities(
@@ -594,11 +637,7 @@ pub(super) fn drawable_extent(
             RendererError::vk(vk::Result::from_raw(error.as_raw()), "surface capabilities")
         })?;
     Ok((!surface_extent_unavailable(&capabilities))
-        .then(|| clamp_extent(window_size, &capabilities))
-        .map(|extent| vk::Extent2D {
-            width: extent.width,
-            height: extent.height,
-        }))
+        .then(|| clamp_extent(window_size, &capabilities)))
 }
 
 /// The hint-gated probe decision (pure over the frame-state flags —
@@ -708,8 +747,25 @@ pub(super) fn recreate_swapchain(
     // a recreated pipeline renders exactly what its predecessor did —
     // an omitted renderer must not gain demo content by recreating,
     // and an opted-in demonstration must not lose it.
-    let replacement_pipes = if policy.replace_pipelines || new_format != swapchain.format {
-        let mut replacement = PipelineState::new(ctx, new_format, depth_format, policy.demo_scene)?;
+    let replacement_pipes = if policy.replace_pipelines
+        // L3l (the L3f-1 collapse): the state's format field is the ffi
+        // transcription now; the freshly picked format arrives vk-typed
+        // (pick_surface_format's held face — the type-literal residue's
+        // owner) — the same-bits comparison converts AT THIS ONE EDGE
+        // (value-identical; named — the swapchain field converts to the
+        // comparison's vk currency, the freshly picked face untouched).
+        || new_format != vk::Format::from_raw(swapchain.format.as_raw())
+    {
+        // `PipelineState::new`'s format faces stay vk-typed (the
+        // pipelines.rs face-hold — its own migration owns the flip);
+        // the state's ffi depth format converts at the call edge
+        // (named; value-identical).
+        let mut replacement = PipelineState::new(
+            ctx,
+            new_format,
+            vk::Format::from_raw(depth_format.as_raw()),
+            policy.demo_scene,
+        )?;
         // Stage 4 final-review finding A: a replacement pipeline must
         // be fully prepared for dynamic region drawing BEFORE it
         // becomes active. If the outgoing state owns a lazily
@@ -844,7 +900,12 @@ pub(super) fn recreate_swapchain(
         // family-growth block creates them against the LIVE
         // states' layouts at the first frame that needs them.
         if pipes.post.is_some()
-            && let Err(error) = replacement.ensure_post_resources(ctx, new_format, depth_format)
+            // L3l: ensure_post_resources' format faces stay vk-typed
+            // (the pipelines.rs face-hold — its own migration owns the
+            // flip); the state's ffi depth format converts at the call
+            // edge (named; value-identical).
+            && let Err(error) =
+                replacement.ensure_post_resources(ctx, new_format, vk::Format::from_raw(depth_format.as_raw()))
         {
             replacement.destroy(ctx);
             return Err(error);
@@ -868,7 +929,12 @@ pub(super) fn recreate_swapchain(
         new_format,
         new_color_space,
         render_pass_for_new,
-        depth_format,
+        // L3l: new()'s depth_format param is one of the kept vk
+        // creation-input faces (its upstream holds — the fn doc's
+        // clause); the state's ffi depth format converts at this named
+        // edge (value-identical — one of new()'s four head conversions
+        // feeds the state from here).
+        vk::Format::from_raw(depth_format.as_raw()),
         // After a failed replacement, this is null and the native window
         // is free. Otherwise Vulkan requires the current live handle.
         swapchain.swapchain,

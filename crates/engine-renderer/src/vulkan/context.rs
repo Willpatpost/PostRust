@@ -130,7 +130,16 @@ pub(crate) struct VulkanContext {
     /// (the seam inventory: `docs/depelim-e5-l2-bootstrap.md` §3, folded
     /// with L3a's record in the E-5 evidence).
     pub(crate) ffi_device: FfiDevice,
-    pub graphics_queue: vk::Queue,
+    /// The context's graphics queue — L3l (the frame band — the L3i-3
+    /// record named this landing: "the frame band owns the field's
+    /// flip"): the field is the ffi transcription's currency now (ONE
+    /// `get_device_queue` construction — the same handle the veneer-era
+    /// field carried, the raw bits identical). The frame band's queue
+    /// edges ride it value-identically; the staging flush + the
+    /// `with_upload_commands` helper's former convert-at-edge round-
+    /// trips are same-typed handoffs now (DELETED, not accumulated —
+    /// the L3b truth-up law).
+    pub graphics_queue: types::Queue,
     pub graphics_family: u32,
     pub surface: vk::SurfaceKHR,
     pub timestamp_period_ns: f64,
@@ -375,8 +384,14 @@ pub(crate) enum QuarantineReconciliation {
 /// them to the device, and the buffer binds by handle in the region
 /// pass (no per-frame write ever touches it — the measured prize).
 pub(crate) struct RegionStaticsResources {
-    pub(crate) buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    /// L3l (the frame band — the L3h-5 record named this landing: "the
+    /// field flip merges into frame.rs's own migration"): the pair is
+    /// the ffi transcription's currency now (resources.rs's own
+    /// currency — the L3g-4 install's vk round-trips are same-typed
+    /// handoffs, DELETED not accumulated; frame.rs's bind site rides
+    /// the same-typed value).
+    pub(crate) buffer: types::Buffer,
+    memory: types::DeviceMemory,
     /// The admitted range's vertex count — the resident draw's
     /// `vertexCount` (validated triangle-aligned at admission).
     pub(crate) vertex_count: u32,
@@ -387,13 +402,12 @@ impl RegionStaticsResources {
     /// teardown — both AFTER the readers drained or the owning
     /// Renderer's states died).
     fn release(self, ctx: &VulkanContext) {
-        // SAFETY: the handles are owned (created at the attach,
-        // never aliased); no submission reads them past the drain
-        // that preceded every release site.
-        unsafe {
-            ctx.device.destroy_buffer(self.buffer, None);
-            ctx.device.free_memory(self.memory, None);
-        }
+        // The handles are owned (created at the attach, never aliased);
+        // no submission reads them past the drain that preceded every
+        // release site. L3l: the wrappers carry the unsafe inside (the
+        // L3h-5 chain form — the pair is this file's own ffi currency).
+        ctx.ffi_device().destroy_buffer(self.buffer);
+        ctx.ffi_device().free_memory(self.memory);
     }
 }
 
@@ -1015,7 +1029,11 @@ impl VulkanContext {
             // `create_device` loaded — one load, no second GDPA walk;
             // the field doc states the coexistence).
             ffi_device: device,
-            graphics_queue: vk::Queue::from_raw(graphics_queue.as_raw()),
+            // L3l: the graphics queue is the ffi transcription's
+            // currency now — the `get_device_queue` return IS the
+            // field's type (same-typed assignment; the L2b-era vk
+            // round-trip DELETED, not accumulated).
+            graphics_queue,
             graphics_family,
             surface,
             timestamp_period_ns,
@@ -1165,10 +1183,10 @@ impl VulkanContext {
                 // handles are this file's own currency now — the
                 // helper's return is a SAME-TYPED handoff into the
                 // local pair (the L3g edge conversions are deleted,
-                // not accumulated); the install below converts ONCE at
-                // the field's named ash seam (the field's vk currency
-                // is pinned by frame.rs's bind site — its own
-                // migration owns that flip).
+                // not accumulated); L3l: the install below is a
+                // same-typed handoff into the retained type too (the
+                // field's vk-face hold collapsed with frame.rs's own
+                // migration — the L3h-5 record named this landing).
                 let pair = super::resources::create_device_local_buffer_staged(
                     &mut batch,
                     types::BufferUsageFlags::VERTEX_BUFFER,
@@ -1226,12 +1244,12 @@ impl VulkanContext {
             old.release(self);
         }
         self.region_statics = Some(RegionStaticsResources {
-            // The field's ash currency converts HERE, at the ONE named
-            // edge (L3h): the local pair is ffi (resources.rs's own
-            // currency); the retained type keeps its vk face until
-            // frame.rs's bind site migrates (its own landing).
-            buffer: vk::Buffer::from_raw(buffer.as_raw()),
-            memory: vk::DeviceMemory::from_raw(memory.as_raw()),
+            // L3l (the L3h-5 record's designated collapse): the field
+            // IS the ffi currency now — the local pair (resources.rs's
+            // own currency) is a SAME-TYPED handoff (the L3g-4/L3h-era
+            // vk round-trips DELETED, not accumulated).
+            buffer,
+            memory,
             vertex_count: admitted.vertex_count(),
         });
         Ok(())
