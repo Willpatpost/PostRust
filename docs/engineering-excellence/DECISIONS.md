@@ -5,6 +5,7 @@ Consult [owner rulings](RULINGS.md) for authorization and the
 records retain the scope and alternatives at the time of each decision.
 The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 
+- [Follow-up on the five partial assessments](#follow-up-on-the-five-partial-assessments)
 - [Scheduler results and final audit](#scheduler-results-and-final-audit)
 - [Editor ownership and simulation costs](#editor-ownership-and-simulation-costs)
 - [Workload admission and module boundaries](#workload-admission-and-module-boundaries)
@@ -27,6 +28,160 @@ The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 - [T10 oversized objects](#t10-oversized-objects)
 - [CD-11 shape mapping](#cd-11-shape-mapping)
 - [Engineering charter](#engineering-charter)
+
+## Follow-up on the five partial assessments
+
+2026-12-11 · `codex/docs-and-scalability`. The [original criteria](#plan-and-acceptance-criteria)
+still apply. Start with [phase 8](#phase-8--ten-assessments) for the previous
+findings. This review checks the same workloads and preserves the existing
+count pins, replay domains and full-history contract.
+
+| Priority | Grade | Plan and result |
+| --- | --- | --- |
+| 2. Modularity | Strong | Separate static collision queries and camera presentation from movement. Move batch validation and wire encoding out of the persistence authority. The old public paths remain available. All 64 player and 37 pipeline tests passed. |
+| 3. Scalability | **Partial** | Remove unrelated scheduler scans and bound cold query preparation. Both landed. A fresh integrity check still visits every retained revision, including revisions from other families. |
+| 6. Efficiency | Strong on measured bounded paths | Remove temporary transition collections, count every warm suspension and verify the Linux residency ladder. Full ledger mode still stores the history requested by its caller. |
+| 7. Documentation | Strong | Fix all 144 workspace Rustdoc warnings, including the original three crates' 108. Strict docs passed in the workspace and all three nondefault slice configurations. The Linux docs gate now enforces the workspace and featureless runs. |
+| 8. Lightweight source | Strong | One implementation calibrates both population runs, chooses scenarios and horizons, and checks double-run identity. Both runners select nearest ranks with one in-place sort per series. The W2 wrapper went from 356 lines to 154. |
+
+### Ownership and source census
+
+`player.rs` retains input, movement, driver and trace ownership. Its
+`collision` module owns broad-phase admission, candidate order and narrow
+queries, with its grid oracle beside it. The `camera` module owns pose,
+obstruction and interpolation. `pipeline/batch.rs` owns coverage checks,
+domain constants and the canonical batch codec. Authority, confirmation
+and retry remain together. The two parent files went from 6,277 and
+5,953 lines to 1,090 and 3,107. The six new source files include three
+test files. The tracked crate source census went from 315 files and
+371,998 physical lines to 321 and 372,054. Six files still exceed 5,000
+lines. A new boundary needs an independent reason to change.
+
+### What the measurements show
+
+- **Region deactivation.** The group index supplies unique IDs in sequence
+  order. Transitions reuse the set and install the new class membership
+  before removing the old one. Both staged
+  and class suspension now remove the dependency counters of the moved
+  blocked IDs directly. Arbitrary staged lists still validate duplicates
+  and missing IDs before moving anything. With 0, 64, 1,024 and 16,384
+  other events, warm single-event deactivation dropped from 3/2/2/2
+  median allocation calls to 0/0/0/0. At 16,384, median / p99 was
+  0.5 / 0.6 µs before and 0.4 / 0.6 µs after. This gate covers an empty witness ledger and warmed
+  queues. New storage, multi-node tree growth and witness reconstruction
+  can still allocate.
+- **Linux memory.** The mixed 10k fixture retained at most 512 records
+  with a 256-record retention target and chunk. Across ticks 600, 1,200,
+  2,400, 4,800 and 9,600 the final process reported VmHWM of 3,408,
+  3,436, 3,436, 3,436 and 3,436 KiB. Each interval after warm-up made
+  zero measured allocation calls. All five compacted fingerprints
+  matched the base. This measures a single headless process.
+- **W2.** Three interleaved Linux release runs per revision gave median
+  p50 / p99 of 23.693 / 44.428 µs before and 23.942 / 41.969 µs after.
+  Median process VmHWM was 30,048 and 23,708 KiB. The slight increase
+  in median tick time precludes a general speedup claim. All 65 compared
+  result lines matched, including nine double-run cells, five reason-coded
+  omissions, progress, backlog and digests. The budget-200 mixed workload
+  remains overloaded as described in phase 8.
+
+### Cold validation and the outstanding decision
+
+The SQLite adapter now prepares each record query lazily and reuses it
+within one transaction. It retains no row bytes across transactions.
+On Windows, 101 fresh read-only opens per case gave the following results
+in the debug scene battery. Each fresh projection and verified head had
+to equal those from an independent handle. The scene decode also had to
+match the slow parent walk byte for byte.
+
+| Unrelated revisions | Records verified | Before p50 / p99 ms | After p50 / p99 ms |
+| ---: | ---: | ---: | ---: |
+| 0 | 4 | 4.9152 / 5.9970 | 4.8825 / 5.9485 |
+| 16 | 20 | 5.1730 / 6.2550 | 5.0508 / 6.2950 |
+| 256 | 260 | 9.2427 / 12.2636 | 8.2043 / 9.7456 |
+
+**OWNER-RATIFICATION required before any trust change.** Keep complete
+cold verification. The trusted cursor test now changes an older record's
+bytes after closing an intact scene and preserves the hash key, scene
+row and head. Both read-only and writable opens must reject the damage.
+A lookup keyed only by head or a database-local checkpoint cannot detect
+this case. Batching the walk could bound work per step but would still
+leave total work linear. A separately trusted, immutable storage boundary
+would require an owner decision about which data it authenticates, how
+external changes invalidate it and how recovery verifies it on every
+platform. No such trust change was made. Regrade only after a bounded
+fresh-open ladder passes the corruption, reclamation and replay oracles.
+
+### Verification of the follow-up
+
+| Commit | Git tree | Evidence |
+| --- | --- | --- |
+| `1c0ac6ed` | `fc48809ad001e3f93375547ca234808763c764a1` | Baseline |
+| `c2b8f8f2` | `409de97ee9755cd2bec92721a018919506f96e68` | Modules, shared statistics and strict documentation |
+| `a1095bd9` | `1b89501f813292df10acaf8834eff7a5081cdbd6` | Group transitions and cold baseline with the same timing loop added to the test |
+| `e19bebda` | `5d152319fedfe46783f404d1db7a4c685593d108` | Prepared reads, refusal test and workspace library run |
+| `85763d0e` | `8a8eaaadeec5270725c975264649c9608c88d5df` | Final shared matrix and source census |
+
+The following local checks exited 0 with Rust 1.99.1.
+The workspace library run passed 2,265 tests with four ignored. The slice
+library rerun after the final matrix extraction passed 497 with three
+ignored. The 12 selected slice suites passed 145, and the core library
+and integration run passed 617 with one ignored. These counts overlap.
+The engine, state and save self-test pins match phase 8. The two park
+queue variants passed all eight cases. No hosted run is claimed.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --all-targets --no-default-features -- -D warnings
+cargo clippy --locked -p engine-slice --all-targets --no-default-features --features sqlite -- -D warnings
+cargo clippy --locked -p engine-slice --all-targets --no-default-features --features presentation -- -D warnings
+cargo run --locked -q -p engine-slice -- --fingerprint-selftest
+cargo run --locked -q -p engine-slice -- --save-selftest
+export RUSTDOCFLAGS='-D warnings'
+cargo doc --locked --workspace --no-deps --message-format short
+cargo doc --locked -p engine-slice --no-default-features --no-deps --message-format short
+cargo doc --locked -p engine-slice --no-deps --no-default-features --features sqlite --message-format short
+cargo doc --locked -p engine-slice --no-deps --no-default-features --features presentation --message-format short
+cargo test --locked --workspace --lib --no-fail-fast -- --test-threads=4
+cargo test --locked -p engine-slice --lib -- --test-threads=4
+cargo test --locked -p engine-core --lib --tests --no-fail-fast -- --test-threads=3
+cargo test --locked -p engine-core --lib player::
+cargo test --locked -p engine-persist --lib pipeline::
+cargo test --locked -p engine-persist --features sqlite --lib -- pp_b1_trusted_cursor_appends_do_zero_walk_work
+cargo test --locked -p engine-slice --no-default-features --test sustained_load
+cargo test --locked -p engine-slice --lib verified_projection_matches_the_parent_walk_with_unrelated_history -- --nocapture
+cargo test --locked -p engine-slice --features crash-test-seams,test-support \
+  --test sustained_load \
+  --test npc_memory_lane \
+  --test integration_demo \
+  --test history_retention \
+  --test sim_time_debt \
+  --test sample_alpha \
+  --test cli_corpus \
+  --test crossing_locality \
+  --test crossing \
+  --test replay_fixture \
+  --test npc_save \
+  --test pp_b2_compaction --no-fail-fast -- --test-threads=4
+cargo test --locked --workspace --doc --no-fail-fast
+cargo fmt --manifest-path scripts/perf-w2-10k-cell/Cargo.toml -- --check
+cargo clippy --offline --locked --manifest-path scripts/perf-w2-10k-cell/Cargo.toml -- -D warnings
+cargo run --locked --offline --release --manifest-path scripts/perf-w2-10k-cell/Cargo.toml
+cargo run --locked --release -p engine-slice --no-default-features --example park_bench -- --matrix
+cargo run --locked --release -p engine-slice --no-default-features --example park_bench -- --matrix --heap
+git ls-files 'crates/*/src/*.rs'
+CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu bash scripts/dep-census.sh
+bash scripts/ci-count-gate-selftest.sh
+bash scripts/ci-docs-gate.sh
+```
+
+The local audit bundle contains the probes and their logs. From the
+repository, run its `study.py` and `snapshots9.py` with Python. Both
+exited 0. Eight saves, twelve workload results and 48 Boardwalk snapshot
+comparisons matched between the base and final source trees. The Linux
+runs used Rust 1.99.1 in a network-disabled container under WSL. The
+bundle's residency probe uses the same featureless dependencies as W2.
+The following documentation commit changes no executable code.
 
 ## Scheduler results and final audit
 

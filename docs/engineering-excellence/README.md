@@ -9,6 +9,7 @@ also preserves the historical setup and orchestration instructions.
 | --- | --- |
 | What is active and what has landed? | [Live lanes](PROGRAM-REGISTER.md#live-lanes) and [implementation plan](DEVELOPMENT-PLAN.md) |
 | Where are the findings and workloads? | [Audit inventory](PROGRAM-REGISTER.md#audit-inventory), [December campaign](PROGRAM-REGISTER.md#december-campaign-and-workloads) and [deferred items](PROGRAM-REGISTER.md#deferred-engineering) |
+| What remains after the follow-up audit? | [Five assessments and cold validation decision](DECISIONS.md#follow-up-on-the-five-partial-assessments) |
 | How do the ten priorities stand after phase 8? | [Scheduler results, grades and local verification](DECISIONS.md#scheduler-results-and-final-audit) |
 | How do I run the park benchmark? | [Boardwalk results and reproduction](DECISIONS.md#boardwalk) |
 | What changed after the audit? | [Editor ownership and simulation costs](DECISIONS.md#editor-ownership-and-simulation-costs), [Workload admission and module boundaries](DECISIONS.md#workload-admission-and-module-boundaries), [Ten priorities](DECISIONS.md#ten-priorities) and [editor save measurements](DECISIONS.md#session-writes) |
