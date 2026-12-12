@@ -1383,8 +1383,7 @@ mod tests {
         runtime.close().unwrap();
     }
 
-    /// The service battery's real-persistence seam. Production opens
-    /// `SqliteMedium::open_existing`; this test-tier twin opens the
+    /// Production retains the session writer. This test opens the
     /// same store with the existing SQLite fault seam and/or places
     /// one foreign write after the service's advisory parent read.
     /// Every other step is the production outcome-adoption path:
@@ -1473,12 +1472,17 @@ mod tests {
         let mut object = service.object().clone();
         object.translation = [1.25, 0.0, -1.5];
         edited = edited.with_object(object).unwrap();
+        let initial_walk = service.writer.walk_stats().cold_walk_records;
         let outcome = service.save_document(&edited).unwrap();
         assert!(outcome.changed);
-        assert!(matches!(
-            outcome.durability,
-            Some(AppendOutcome::Accepted { .. })
-        ));
+        let Some(AppendOutcome::Accepted { id, .. }) = outcome.durability else {
+            panic!("the edit must commit");
+        };
+        // Independent reads must not replace the verified writer. Its
+        // head advances without walking the already validated prefix.
+        assert_eq!(service.writer.verified_head(), Some(id));
+        assert_eq!(service.writer.walk_stats().cold_walk_records, initial_walk);
+        assert_eq!(service.writer.walk_stats().last_append_walked, 0);
         assert_eq!(service.document(), &edited);
         assert_eq!(service.load_document().unwrap(), edited);
         service.close().unwrap();
