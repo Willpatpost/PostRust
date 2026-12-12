@@ -8,11 +8,13 @@ pub const END: u32 = 224;
 pub const CONTROL: u16 = 1;
 pub const DECISION: u16 = 2;
 const FLOAT: u32 = 100;
-const PRICE: u32 = 3;
-const WALLET: u32 = 30;
+const PRICE: u8 = 3;
+const WALLET: u8 = 30;
 const CYCLE: u32 = 8;
 const PATIENCE: u32 = 16;
 const CREW: usize = 2;
+// Targets include the exit. Wallets only decrease from WALLET.
+const _: () = assert!(RIDES <= u8::MAX as usize);
 mod checkpoint;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,8 +28,8 @@ enum Mode {
 #[derive(Debug, PartialEq, Eq)]
 struct Guest {
     pos: u8,
-    target: usize,
-    wallet: u32,
+    target: u8,
+    wallet: u8,
     joined: u32,
     mode: Mode,
 }
@@ -87,7 +89,7 @@ impl Park {
         let guests = (0..n)
             .map(|id| Guest {
                 pos: GATE,
-                target: choice(id, 0),
+                target: choice(id, 0) as u8,
                 wallet: WALLET,
                 joined: 0,
                 mode: Mode::Walking,
@@ -132,7 +134,7 @@ impl Park {
                 for id in ride.riders.drain(..) {
                     let guest = &mut self.guests[id];
                     guest.mode = Mode::Walking;
-                    guest.target = (i + 1 + choice(id, now) % 7) % RIDES;
+                    guest.target = ((i + 1 + choice(id, now) % 7) % RIDES) as u8;
                     self.crowd[guest.pos as usize] += 1;
                     self.totals.completed += 1;
                 }
@@ -145,7 +147,7 @@ impl Park {
                 }
                 ride.queue.pop_front();
                 guest.mode = Mode::Walking;
-                guest.target = (i + 1 + choice(id, now) % 7) % RIDES;
+                guest.target = ((i + 1 + choice(id, now) % 7) % RIDES) as u8;
                 self.crowd[guest.pos as usize] += 1;
                 self.totals.max_wait = self.totals.max_wait.max(wait);
                 self.totals.abandoned += 1;
@@ -170,7 +172,7 @@ impl Park {
                 let guest = &mut self.guests[id];
                 self.totals.max_wait = self.totals.max_wait.max(now - guest.joined);
                 guest.wallet -= PRICE;
-                self.totals.cash += PRICE;
+                self.totals.cash += u32::from(PRICE);
                 self.totals.boarded += 1;
                 guest.mode = Mode::Riding;
                 ride.riders.push(id);
@@ -189,9 +191,9 @@ impl Park {
             return guest.mode != Mode::Gone;
         }
         if self.tick >= EVACUATE || guest.wallet < PRICE {
-            guest.target = RIDES;
+            guest.target = RIDES as u8;
         }
-        let target = guest.target;
+        let target = usize::from(guest.target);
         self.crowd[guest.pos as usize] -= 1;
         guest.pos = self.routes.step(guest.pos, target, &self.crowd);
         self.totals.route_reads += 1;
@@ -224,7 +226,7 @@ impl Park {
                 assert!(!std::mem::replace(&mut seen[id], true));
                 let g = &self.guests[id];
                 assert_eq!(g.mode, mode);
-                assert_eq!(g.target, i);
+                assert_eq!(usize::from(g.target), i);
                 assert!(Routes::arrived(g.pos, i));
             }
         }
@@ -232,7 +234,7 @@ impl Park {
         let mut cash = self.totals.cash + self.totals.wages;
         let mut gone = 0;
         for (id, g) in self.guests.iter().enumerate() {
-            cash += g.wallet;
+            cash += u32::from(g.wallet);
             assert_eq!(seen[id], matches!(g.mode, Mode::Riding | Mode::Waiting));
             if g.mode == Mode::Walking {
                 crowd[g.pos as usize] += 1;
@@ -244,7 +246,7 @@ impl Park {
         }
         assert_eq!(self.crowd, crowd);
         assert_eq!(self.totals.exited, gone);
-        assert_eq!(cash, FLOAT + WALLET * self.guests.len() as u32);
+        assert_eq!(cash, FLOAT + u32::from(WALLET) * self.guests.len() as u32);
         assert_eq!(self.totals.boarded, self.totals.completed + onboard as u32);
     }
 }

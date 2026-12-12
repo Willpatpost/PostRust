@@ -1,5 +1,6 @@
 //! Run with cargo run --release -p engine-slice --no-default-features --example park_bench.
 //! The optional --matrix flag changes one independent variable at a time.
+//! Use --heap to time the original scheduler on the same guest layout.
 #[path = "../../tests/common/mod.rs"]
 mod common;
 mod model;
@@ -66,6 +67,8 @@ impl Case {
 fn verify(case: Case, expected: &[u8], locality: &mut Locality) -> (u64, u128, usize) {
     let mut reference = case.park();
     let mut replay = case.launch();
+    let mut ordered = case.launch();
+    ordered.prepare_ordered_lane(Field::Far);
     let mut trace = Fingerprinter::new();
     let mut recovery = 0;
     let mut saved = 0;
@@ -78,6 +81,12 @@ fn verify(case: Case, expected: &[u8], locality: &mut Locality) -> (u64, u128, u
             }
         }
         replay.run_tick();
+        ordered.run_tick();
+        assert_eq!(ordered.lane_report(), replay.lane_report());
+        assert!(
+            ordered.world() == &reference,
+            "ordered lane diverged at tick {tick}"
+        );
         reference.check();
         assert!(
             replay.world() == &reference,
@@ -93,6 +102,7 @@ fn verify(case: Case, expected: &[u8], locality: &mut Locality) -> (u64, u128, u
         trace.write_u64(logical);
         if tick == MID {
             let bytes = replay.save_bytes();
+            assert!(ordered.save_bytes() == bytes);
             saved = bytes.len();
             let start = Instant::now();
             let restored = Spine::<Park>::restore(&bytes, Diagnostics::new(Level::Off)).unwrap();
@@ -106,12 +116,18 @@ fn verify(case: Case, expected: &[u8], locality: &mut Locality) -> (u64, u128, u
         expected == replay.save_bytes(),
         "checkpoint continuation diverged"
     );
+    assert!(ordered.save_bytes() == expected);
     (trace.finish(), recovery, saved)
 }
 
-fn run(case: Case) -> u64 {
+fn run(case: Case, ordered: bool) -> u64 {
     let peak = PeakBytesScope::new();
     let mut s = case.launch();
+    let setup = Instant::now();
+    if ordered {
+        s.prepare_ordered_lane(Field::Far);
+    }
+    let prepare_ns = setup.elapsed().as_nanos();
     let mut times = [0u128; (END - WARM) as usize];
     let (mut calls, mut near, mut far) = (0, 0, 0);
     let mut max_late = 0;
@@ -154,7 +170,7 @@ fn run(case: Case) -> u64 {
     times.sort_unstable();
     let percentile = |p: usize| times[(p * times.len()).div_ceil(100) - 1];
     println!(
-        "guests={} side={} dormant={} edit_interval={} prior_records={} modeled_guest_line_misses={}/{} p50_ns={} p99_ns={} worst_ns={} allocations={} peak_heap_B={} executions={} backlog_ticks_near={} backlog_ticks_far={} late_max={} checkpoint_B={} restore_us={} trace={trace:016x} {t:?}",
+        "guests={} side={} dormant={} edit_interval={} prior_records={} modeled_guest_line_misses={}/{} ordered={ordered} prepare_ns={prepare_ns} p50_ns={} p99_ns={} worst_ns={} allocations={} peak_heap_B={} executions={} backlog_ticks_near={} backlog_ticks_far={} late_max={} checkpoint_B={} restore_us={} trace={trace:016x} {t:?}",
         case.guests,
         case.side,
         case.dormant,
@@ -178,11 +194,14 @@ fn run(case: Case) -> u64 {
 }
 
 fn main() {
-    let matrix = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => false,
-        [flag] if flag == "--matrix" => true,
-        _ => panic!("usage: park_bench [--matrix]"),
-    };
+    let (mut matrix, mut ordered) = (false, true);
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            "--matrix" => matrix = true,
+            "--heap" => ordered = false,
+            _ => panic!("usage: park_bench [--matrix] [--heap]"),
+        }
+    }
     for closed in [false, true] {
         routes::Routes::build(closed).check();
     }
@@ -202,7 +221,7 @@ fn main() {
         (10000, 0x69cb_0fbd_e69f_3958),
         (20000, 0x7974_b6a2_be69_bdf8),
     ] {
-        assert_eq!(run(Case { guests, ..base }), expected);
+        assert_eq!(run(Case { guests, ..base }, ordered), expected);
     }
     if matrix {
         for (case, expected) in [
@@ -223,7 +242,7 @@ fn main() {
             ),
             (Case { edits: 8, ..base }, 0x843f_ff7e_cfd9_d3ce),
         ] {
-            assert_eq!(run(case), expected);
+            assert_eq!(run(case, ordered), expected);
         }
     }
 }

@@ -150,9 +150,11 @@
 //!    F=4096); no registered-count cap warranted (the §3.1
 //!    park-time livelock rejection stands).
 
+mod ordered;
+use ordered::PlainLane;
 mod unfinished;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::num::{NonZeroU32, NonZeroU64};
 use unfinished::Unfinished;
@@ -1501,12 +1503,6 @@ type ClassIndex = BTreeMap<EventClass, ClassMembership>;
 
 // -- the T09 stage-2 keyed lane (D-EE-11; the design's §4) -----------
 //
-// The dual-representation lane queue: `Plain` is the literal std
-// `BinaryHeap` (the byte-identical never-materialized path — the
-// allocation pins hold by construction), `Keyed` the same contiguous
-// buffer plus a seq→slot positions map maintained at every sift
-// (O(log N) keyed extraction, flat in the unrelated population).
-
 // The T09 stage-2 census probes (the design's §6 test 1 — the
 // debug-tripwire discipline, zero production surface): test-only
 // THREAD-LOCAL counters the census battery reads around the
@@ -1869,30 +1865,25 @@ fn sift_down_no_map(buffer: &mut [Reverse<Pending>], start: usize) {
 /// one-way change allows a transition to extract m named obligations
 /// in O(m log N) without scanning unrelated queue members.
 enum LaneQueue {
-    /// The literal std path — permanently the arm a
-    /// never-materializing spine runs (the pinned scenario).
-    Plain(BinaryHeap<Reverse<Pending>>),
+    Plain(PlainLane),
     /// The indexed arm, adopted at the index-materialization instant.
     Keyed(IndexedLaneHeap),
 }
 
 impl Default for LaneQueue {
     fn default() -> Self {
-        LaneQueue::Plain(BinaryHeap::new())
+        LaneQueue::Plain(PlainLane::default())
     }
 }
 
 impl LaneQueue {
-    /// The adoption step (§4.3): `into_vec` hands the std heap's
-    /// buffer to the keyed form AS IS (it already satisfies the
-    /// keyed invariant — the same ordering), and the positions map
-    /// builds in one O(N) pass beside the class index's own build.
-    /// Idempotent (the caller gates on materialization, one-way).
+    /// The plain lane supplies a heap-ordered buffer even if an ordered
+    /// run was active. Adopting twice must never discard a live queue.
     fn adopt_keyed(&mut self) {
-        let LaneQueue::Plain(heap) = std::mem::take(self) else {
-            return;
-        };
-        *self = LaneQueue::Keyed(IndexedLaneHeap::adopt_buffer(heap.into_vec()));
+        if let Self::Plain(plain) = self {
+            let items = std::mem::take(plain).into_vec();
+            *self = Self::Keyed(IndexedLaneHeap::adopt_buffer(items));
+        }
     }
 
     fn push(&mut self, item: Reverse<Pending>) {
@@ -1944,10 +1935,8 @@ impl LaneQueue {
         }
     }
 
-    /// Consumes the lane's buffer for a bulk pass (§4.6) — O(1),
-    /// reusing the buffer: the Plain arm's `into_vec`, the Keyed
-    /// arm's buffer move with the positions map (and its capacity)
-    /// RETAINED for the rebuild that follows.
+    /// Take all entries for a bulk transition. Merge a split run if
+    /// present. Keyed lanes retain the positions table for the rebuild.
     fn take_buffer(&mut self) -> Vec<Reverse<Pending>> {
         match self {
             LaneQueue::Plain(heap) => std::mem::take(heap).into_vec(),
@@ -1955,13 +1944,10 @@ impl LaneQueue {
         }
     }
 
-    /// Re-heaps a bulk pass's retained buffer back into the lane in
-    /// its OWN representation (§4.6): the Plain arm's
-    /// `BinaryHeap::from` (today's exact code), the Keyed arm's
-    /// heapify + one-pass positions rebuild.
+    /// Restore the queue representation after a bulk transition.
     fn rebuild_from(&mut self, items: Vec<Reverse<Pending>>) {
         match self {
-            LaneQueue::Plain(heap) => *heap = BinaryHeap::from(items),
+            LaneQueue::Plain(heap) => *heap = PlainLane::from(items),
             LaneQueue::Keyed(keyed) => keyed.rebuild_from_buffer(items),
         }
     }
@@ -2006,12 +1992,12 @@ impl LaneQueue {
                 else {
                     // Not here: restore the drained buffer unchanged
                     // (the multiset is the lane's whole observable).
-                    *heap = BinaryHeap::from(items);
+                    *heap = PlainLane::from(items);
                     return None;
                 };
                 let removed = items.swap_remove(position);
                 note_keyed_rebuild_pass();
-                *heap = BinaryHeap::from(items);
+                *heap = PlainLane::from(items);
                 Some(removed)
             }
             LaneQueue::Keyed(keyed) => keyed.remove_by_seq(seq),
@@ -2029,7 +2015,7 @@ struct LaneQueueIter<'a> {
 /// The iterator arms (std's heap iterator and the keyed buffer's
 /// slice iterator — both yield heap-array order, both unspecified).
 enum LaneQueueIterInner<'a> {
-    Plain(std::collections::binary_heap::Iter<'a, Reverse<Pending>>),
+    Plain(ordered::Iter<'a>),
     Keyed(std::slice::Iter<'a, Reverse<Pending>>),
 }
 
@@ -2871,6 +2857,21 @@ impl<W: World> Spine<W> {
     ) -> Result<(), std::collections::TryReserveError> {
         self.ledger.try_reserve_exact(records)?;
         self.unfinished.reserve_ids(new_ids)
+    }
+
+    /// Prepare an already populated lane for mostly chronological follow-ups.
+    /// This optional O(n log n) setup reuses the current queue allocation.
+    /// Late or out-of-order arrivals retain their normal priority via the heap.
+    /// Indexed and empty lanes are unchanged. Bulk transitions and restore
+    /// discard this hint without changing any event or its execution order.
+    pub fn prepare_ordered_lane(&mut self, field: Field) {
+        let queue = match field {
+            Field::Near => &mut self.near_queue,
+            Field::Far => &mut self.far_queue,
+        };
+        if let LaneQueue::Plain(plain) = queue {
+            plain.prepare_ordered();
+        }
     }
 
     /// Events waiting in the near lane (due or not yet due).
@@ -3960,11 +3961,9 @@ impl<W: World> Spine<W> {
     }
 
     /// Partitions one lane into the reconstruction's decision
-    /// snapshot (the validation's read-only source): the buffer is
-    /// consumed in O(1) (`take_buffer` — `into_vec` on the Plain
-    /// arm, the keyed buffer on the Keyed arm, both reusing the
-    /// owned allocation), the sort exits it into canonical
-    /// `(due, seq)` order — the order a min-heap over unique keys
+    /// snapshot. A split run merges with its overflow heap before
+    /// the canonical sort. Other lanes transfer their buffer in O(1).
+    /// The sort establishes the order a min-heap over unique keys
     /// pops ascending (the IA-02
     /// canonical-visitation discipline) — and `extract_if` is the
     /// retain-style compaction yielding the matching half by value.
@@ -4096,18 +4095,11 @@ impl<W: World> Spine<W> {
         resumed
     }
 
-    /// Bulk-partitions one lane, holding matching entries and
-    /// heapifying the rest back into the same buffer (the A08a
-    /// linear shape, P2 design §4.2 step 1): the buffer is consumed
-    /// in O(1) reusing its allocation (`take_buffer`), `extract_if`
-    /// is the retain-style compaction that yields the removed entries
-    /// by value (no temp Vec — the held inserts receive them
-    /// directly), and the re-heapify returns them to the lane in its
-    /// OWN representation (std's `from` on the Plain arm; §4.6's
-    /// heapify + one-pass positions rebuild on the Keyed arm — the
-    /// added O(N) sits inside the pass's existing O(N log N), the
-    /// canonical sort below dominating). Net O(N log N) with zero
-    /// scratch allocations per call.
+    /// Bulk-partition one lane, holding matches by value via
+    /// `extract_if` and heapifying survivors. A split ordered run
+    /// may grow its buffer once to merge overflow. Otherwise the
+    /// partition reuses lane storage. Canonical sorting dominates
+    /// the O(N log N) pass, including the keyed positions rebuild.
     ///
     /// The taken buffer is **sorted into canonical `(due, seq)` order
     /// before the partition** (IA-02): the public `FnMut` predicate
@@ -4240,8 +4232,7 @@ impl<W: World> Spine<W> {
     /// buffer — the A08a linear shape (see
     /// [`Self::suspend_from_queue`]): the canonical pre-partition
     /// sort plus O(N) partition and the representation-preserving
-    /// re-heapify (§4.6), with zero scratch allocations (the
-    /// caller's `moved` Vec is the operation's output, not scratch).
+    /// re-heapify. A split run has the same merge cost as suspension.
     /// The sort gives the public predicate the canonical `(due, seq)`
     /// visitation (IA-02 — see
     /// [`Self::suspend_from_queue`]); every other
@@ -4344,14 +4335,8 @@ impl<W: World> Spine<W> {
     /// fingerprints, the returned count) derives from canonical
     /// keys, never from visitation order. A class with no queued
     /// members in a lane costs ONE set lookup (the early exit — the
-    /// dormant-region common case); with members, the lane's
-    /// representation decides the arm (T09 stage 2): the KEYED lane
-    /// extracts each member by name in O(log N) — flat in the
-    /// unrelated population, no unrelated entry visited — and the
-    /// pre-adoption PLAIN lane keeps the A08a buffer partition
-    /// (`into_vec`, membership-keyed `extract_if`,
-    /// `BinaryHeap::from`, zero scratch allocation), the arm a
-    /// never-materializing spine runs.
+    /// dormant-region common case). After adoption each queued
+    /// member is extracted by name in O(log N).
     pub fn suspend_class(&mut self, class: EventClass) -> u32 {
         self.materialize_class_index();
         // The member sets move OUT with the entries they name
@@ -4473,7 +4458,7 @@ impl<W: World> Spine<W> {
                     held.insert(pending.seq, pending);
                     suspended += 1;
                 }
-                *heap = BinaryHeap::from(items);
+                *heap = PlainLane::from(items);
             }
             LaneQueue::Keyed(keyed) => {
                 // The keyed extraction: one named removal per member —
@@ -4621,7 +4606,7 @@ impl<W: World> Spine<W> {
                     for Reverse(pending) in extracted {
                         moved.push(pending);
                     }
-                    *heap = BinaryHeap::from(items);
+                    *heap = PlainLane::from(items);
                 }
                 LaneQueue::Keyed(keyed) => {
                     for &(due, seq) in members.iter() {
@@ -7561,6 +7546,7 @@ fn record_wire_bytes(record: &ExecutionRecord) -> [u8; 31] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BinaryHeap;
 
     /// The prefix-summary chain's per-record bytes are the save
     /// encoding's per-record bytes — pinned exactly, so the summary
@@ -7619,6 +7605,72 @@ mod tests {
             .collect()
     }
 
+    // Exercise a wraparound stream mixed with a full ring, a late
+    // arrival and a released older sequence. Check both ways to consume
+    // the split representation, including keyed adoption on restore.
+    fn ordered_lane_matches_heap() {
+        for indexed in [false, true] {
+            let mut reference = Spine::with_reservation(SaveableNoopWorld, 12, 6);
+            let mut fast = Spine::with_reservation(SaveableNoopWorld, 12, 6);
+            for sp in [&mut reference, &mut fast] {
+                for field in [Field::Near, Field::Far] {
+                    let dep = sp.schedule(spec(4, field, 4, 0)).unwrap();
+                    sp.schedule(dep_spec(3, field, 1, 1, vec![dep])).unwrap();
+                    for i in 0..30 {
+                        sp.schedule(spec(2, field, 2 + i / 5, i)).unwrap();
+                    }
+                }
+            }
+            for field in [Field::Near, Field::Far] {
+                fast.prepare_ordered_lane(field);
+            }
+            for tick in 1..=28 {
+                for sp in [&mut reference, &mut fast] {
+                    for field in [Field::Near, Field::Far] {
+                        for i in 0..5 {
+                            sp.schedule(spec(2, field, tick + 7, i)).unwrap();
+                        }
+                        if tick % 4 == 0 {
+                            sp.schedule(spec(3, field, tick - 2, 0)).unwrap();
+                        }
+                    }
+                    if tick == 18 {
+                        if indexed {
+                            sp.warm_class_index();
+                            sp.suspend_class(EventClass(2));
+                            sp.resume_class(EventClass(2));
+                        } else {
+                            sp.suspend_matching(|v| v.class.0 == 2);
+                            sp.resume_matching(|v| v.class.0 == 2);
+                        }
+                    }
+                    sp.run_tick();
+                }
+                assert_eq!(reference.save_bytes(), fast.save_bytes());
+                assert_eq!(
+                    reference.lane_state_fingerprint(),
+                    fast.lane_state_fingerprint()
+                );
+                if tick == 11 {
+                    let mut restored = Spine::<SaveableNoopWorld>::restore(
+                        &fast.save_bytes(),
+                        Diagnostics::new(Level::Off),
+                    )
+                    .unwrap();
+                    restored.run_ticks(12);
+                    let mut control = Spine::<SaveableNoopWorld>::restore(
+                        &reference.save_bytes(),
+                        Diagnostics::new(Level::Off),
+                    )
+                    .unwrap();
+                    control.prepare_ordered_lane(Field::Far);
+                    control.run_ticks(12);
+                    assert_eq!(restored.save_bytes(), control.save_bytes());
+                }
+            }
+        }
+    }
+
     /// The A08a partition rebuilds each lane's heap from its own
     /// buffer (`into_vec` + heapify), so the proof these tests pin is
     /// that the CANONICAL `(due, seq)` enumeration — which save bytes,
@@ -7628,6 +7680,7 @@ mod tests {
     /// full suspend/resume cycle restores it element-for-element.
     #[test]
     fn bulk_partition_preserves_the_canonical_due_seq_order() {
+        ordered_lane_matches_heap();
         let mut spine = Spine::new(NoopWorld, 100);
         for i in 0..40u64 {
             let class = u16::try_from(i % 4).expect("class fits u16");

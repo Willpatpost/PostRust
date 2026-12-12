@@ -37,14 +37,14 @@ impl SaveWorld for Park {
         e.write_count(self.guests.len());
         for g in &self.guests {
             e.write_u8(g.pos);
-            e.write_u8(g.target as u8);
+            e.write_u8(g.target);
             e.write_u8(match g.mode {
                 Mode::Walking => 0,
                 Mode::Waiting => 1,
                 Mode::Riding => 2,
                 Mode::Gone => 3,
             });
-            e.write_u32(g.wallet);
+            e.write_u32(u32::from(g.wallet));
             e.write_u32(g.joined);
         }
         for ride in &self.rides {
@@ -102,7 +102,7 @@ impl SaveWorld for Park {
         let mut crowd = [0; CELLS];
         for _ in 0..n {
             let pos = d.read_u8()?;
-            let target = d.read_u8()? as usize;
+            let target = d.read_u8()?;
             let mode = match d.read_u8()? {
                 0 => Mode::Walking,
                 1 => Mode::Waiting,
@@ -110,9 +110,13 @@ impl SaveWorld for Park {
                 3 => Mode::Gone,
                 _ => return Err(INVALID),
             };
-            let wallet = d.read_u32()?;
+            let wallet = u8::try_from(d.read_u32()?).map_err(|_| INVALID)?;
             let joined = d.read_u32()?;
-            if pos as usize >= CELLS || target > RIDES || wallet > WALLET || joined > tick {
+            if pos as usize >= CELLS
+                || usize::from(target) > RIDES
+                || wallet > WALLET
+                || joined > tick
+            {
                 return Err(INVALID);
             }
             if mode == Mode::Walking {
@@ -140,7 +144,7 @@ impl SaveWorld for Park {
                     let id = d.read_u32()? as usize;
                     let g = guests.get(id).ok_or(INVALID)?;
                     if std::mem::replace(&mut seen[id], true)
-                        || g.target != i
+                        || usize::from(g.target) != i
                         || g.mode != mode
                         || !Routes::arrived(g.pos, i)
                     {
