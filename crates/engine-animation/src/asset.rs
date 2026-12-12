@@ -964,8 +964,10 @@ pub fn humanoid_admitted_rig() -> &'static HumanoidRig {
 /// memory frees, every other handle stays valid).
 #[derive(Debug, Default)]
 pub struct SkeletalArena {
-    skeletons: Vec<Option<SkeletonAsset>>,
-    clips: Vec<Option<ClipAsset>>,
+    skeletons: std::collections::BTreeMap<usize, SkeletonAsset>,
+    next_skeleton: usize,
+    clips: std::collections::BTreeMap<usize, ClipAsset>,
+    next_clip: usize,
 }
 
 impl SkeletalArena {
@@ -978,14 +980,15 @@ impl SkeletalArena {
     /// [`SkeletonAsset::new`]) and returns its handle.
     pub fn admit_skeleton(&mut self, joints: &[Joint]) -> Result<usize, SkeletonAdmissionError> {
         let asset = SkeletonAsset::new(joints)?;
-        self.skeletons.push(Some(asset));
-        Ok(self.skeletons.len() - 1)
+        Ok(self.adopt_skeleton(asset))
     }
 
     /// Takes an already-admitted skeleton into ownership.
     pub fn adopt_skeleton(&mut self, asset: SkeletonAsset) -> usize {
-        self.skeletons.push(Some(asset));
-        self.skeletons.len() - 1
+        let handle = self.next_skeleton;
+        self.next_skeleton = handle.checked_add(1).expect("asset handle space exhausted");
+        self.skeletons.insert(handle, asset);
+        handle
     }
 
     /// Admits a clip from raw track data (the same admission as
@@ -996,54 +999,51 @@ impl SkeletalArena {
         keyframes: Vec<AssetKeyframe>,
     ) -> Result<usize, ClipAdmissionError> {
         let asset = ClipAsset::new(duration, keyframes)?;
-        self.clips.push(Some(asset));
-        Ok(self.clips.len() - 1)
+        Ok(self.adopt_clip(asset))
     }
 
     /// Takes an already-admitted clip into ownership.
     pub fn adopt_clip(&mut self, asset: ClipAsset) -> usize {
-        self.clips.push(Some(asset));
-        self.clips.len() - 1
+        let handle = self.next_clip;
+        self.next_clip = handle.checked_add(1).expect("asset handle space exhausted");
+        self.clips.insert(handle, asset);
+        handle
     }
 
     /// The skeleton at `handle`, or `None` if the handle is unknown
     /// or its asset was released.
     pub fn skeleton(&self, handle: usize) -> Option<&SkeletonAsset> {
-        self.skeletons.get(handle).and_then(|slot| slot.as_ref())
+        self.skeletons.get(&handle)
     }
 
     /// The clip at `handle`, or `None` if the handle is unknown or
     /// its asset was released.
     pub fn clip(&self, handle: usize) -> Option<&ClipAsset> {
-        self.clips.get(handle).and_then(|slot| slot.as_ref())
+        self.clips.get(&handle)
     }
 
     /// Runtime asset release: drops the handle's skeleton. Returns
     /// whether a live asset was released (a second release, or an
     /// unknown handle, returns false).
     pub fn release_skeleton(&mut self, handle: usize) -> bool {
-        self.skeletons
-            .get_mut(handle)
-            .is_some_and(|slot| slot.take().is_some())
+        self.skeletons.remove(&handle).is_some()
     }
 
     /// Runtime asset release: drops the handle's clip. Returns
     /// whether a live asset was released (a second release, or an
     /// unknown handle, returns false).
     pub fn release_clip(&mut self, handle: usize) -> bool {
-        self.clips
-            .get_mut(handle)
-            .is_some_and(|slot| slot.take().is_some())
+        self.clips.remove(&handle).is_some()
     }
 
     /// The number of LIVE skeleton assets (released slots excluded).
     pub fn live_skeletons(&self) -> usize {
-        self.skeletons.iter().flatten().count()
+        self.skeletons.len()
     }
 
     /// The number of LIVE clip assets (released slots excluded).
     pub fn live_clips(&self) -> usize {
-        self.clips.iter().flatten().count()
+        self.clips.len()
     }
 }
 
@@ -2614,6 +2614,41 @@ mod tests {
                 &bytes[..],
                 "five-joint t={t}: the packed bytes match"
             );
+        }
+    }
+
+    #[test]
+    fn released_skeletons_and_clips_leave_no_history_or_reusable_handles() {
+        let mut arena = SkeletalArena::new();
+        let joints = crate::humanoid_skeleton();
+        let clip = crate::walk_clip();
+        for i in 0..4096 {
+            let handle = arena.admit_skeleton(&joints).unwrap();
+            let clip_handle = arena.adopt_clip(ClipAsset::from_compat(&clip).unwrap());
+            assert_eq!(clip_handle, i);
+            if i > 0 {
+                assert!(arena.clip(i - 1).is_none());
+            }
+            assert!(arena.release_clip(clip_handle));
+            assert!(arena.clips.is_empty());
+            assert_eq!(handle, i);
+            if i > 0 {
+                assert!(arena.skeleton(i - 1).is_none());
+            }
+            assert!(arena.release_skeleton(handle));
+            assert!(arena.skeletons.is_empty());
+            if [1, 64, 1024, 4096].contains(&(i + 1)) {
+                println!("cycles={} slots={}", i + 1, arena.skeletons.len());
+                #[cfg(target_os = "linux")]
+                println!(
+                    "{}",
+                    std::fs::read_to_string("/proc/self/status")
+                        .unwrap()
+                        .lines()
+                        .find(|line| line.starts_with("VmHWM:"))
+                        .unwrap()
+                );
+            }
         }
     }
 }

@@ -87,6 +87,11 @@ pub(super) struct OpStack {
 }
 
 impl OpStack {
+    pub(super) fn forget_object(&mut self, id: u64) {
+        self.undo.retain(|op| op.object != id);
+        self.redo.retain(|op| op.object != id);
+    }
+
     /// The history for a freshly opened project: EMPTY — undo does
     /// not survive restart (the owner's M3 ruling).
     pub(super) fn new() -> Self {

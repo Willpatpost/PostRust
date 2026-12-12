@@ -306,8 +306,16 @@ pub fn plan_visible_ranges<'a>(
     // 2. The material sort: each material's draw range intersected
     //    with the merged spans, in material order (the lit loop's
     //    bind-then-draw shape, one pair per surviving subrange).
+    // The merged spans are ordered and disjoint. Seek independently
+    // for each material so arbitrary material order remains valid.
     for (material, range) in table.iter().enumerate() {
-        for surviving in &buffers.merged {
+        let first = buffers
+            .merged
+            .partition_point(|span| span.end <= range.start);
+        for surviving in &buffers.merged[first..] {
+            if surviving.start >= range.end {
+                break;
+            }
             let start = range.start.max(surviving.start);
             let end = range.end.min(surviving.end);
             if start < end {
@@ -953,5 +961,52 @@ mod tests {
             "the scratch's capacity survives the replan (the reuse)"
         );
         assert_eq!(buffers.lit.len(), 3);
+    }
+
+    #[test]
+    fn alternating_visibility_matches_the_exhaustive_intersection() {
+        let mut buffers = PlanBuffers::default();
+        let frustum = FrustumPlanes::from_view_proj(&ortho_over([-2.; 3], [2.; 3]));
+        for n in [64, 256, 1024] {
+            let table: Vec<_> = (0..n).map(|i| i * 3..i * 3 + 3).collect();
+            let groups: Vec<_> = table
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let x = if i % 2 == 0 { 0. } else { 10. };
+                    PrimitiveGroup {
+                        range: r.clone(),
+                        bounds: box_at([x; 3], [x + 1.; 3]),
+                    }
+                })
+                .collect();
+            let mut ns = [0; 128];
+            let mut reference_ns = [0; 128];
+            let mut expected = Vec::with_capacity(n as usize);
+            for (elapsed, reference) in ns.iter_mut().zip(&mut reference_ns) {
+                let now = std::time::Instant::now();
+                let plan = plan_visible_ranges(&mut buffers, &groups, &table, &frustum);
+                *elapsed = now.elapsed().as_nanos();
+                let now = std::time::Instant::now();
+                expected.clear();
+                for (i, r) in table.iter().enumerate() {
+                    for span in plan.merged {
+                        let range = r.start.max(span.start)..r.end.min(span.end);
+                        if !range.is_empty() {
+                            expected.push((i as u32, range));
+                        }
+                    }
+                }
+                *reference = now.elapsed().as_nanos();
+                assert_eq!(plan.lit, expected.as_slice());
+                assert_eq!(plan.lit.len(), n as usize / 2);
+            }
+            ns.sort_unstable();
+            reference_ns.sort_unstable();
+            println!(
+                "materials={n} plan median_ns={} p99_ns={} exhaustive intersections median_ns={} p99_ns={}",
+                ns[64], ns[126], reference_ns[64], reference_ns[126]
+            );
+        }
     }
 }

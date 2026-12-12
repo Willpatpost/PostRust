@@ -147,3 +147,10 @@ in `FUTURE-APP.md` and `FUTURE-SCRIPTING-AND-DEPS.md`):
    discipline) — collision already exists in engine-core; the dynamics layer
    (rigid-body integration, constraint solver, islands, CCD) is future work sequenced
    after the editor.
+
+## Engineering review · 2026-12-11
+
+[Ten-priority remediation](DECISION-TEN-PRIORITIES.md) records the history target
+contract, independent repair of existing mesh identities, verified scene selection,
+resource admission, memory ownership, performance comparisons and CI pin changes.
+The dependency elimination and hardware acceptance decisions remain in force.

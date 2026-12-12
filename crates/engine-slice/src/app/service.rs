@@ -217,6 +217,8 @@ pub struct EditOutcome {
 /// durable value honestly appends nothing).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistoryOutcome {
+    /// The target of the applied operation, including recovered moves.
+    pub object: Option<u64>,
     pub applied: bool,
     pub translation: Option<[f32; 3]>,
     pub durability: Option<AppendOutcome>,
@@ -434,20 +436,21 @@ impl ProjectService {
     }
 
     fn load_document_at(root: &Path) -> ServiceResult<SceneDocument> {
-        let mut audit = SqliteMedium::open_read_only(root.join("store.db")).map_err(|error| {
-            ServiceError::Refusal(format!("read project {}: {error}", root.display()))
-        })?;
-        scene::load_document(&mut audit, &DOCUMENT_DECODE_LIMITS).map_err(ServiceError::Refusal)
+        Self::load_document_state_at(root).map(|(document, _)| document)
     }
 
     /// The open path's document load: the value plus whether the
     /// journal head already stores it (the FA-24 no-op condition —
     /// see [`Self::save_document`]).
     fn load_document_state_at(root: &Path) -> ServiceResult<(SceneDocument, bool)> {
-        let mut audit = SqliteMedium::open_read_only(root.join("store.db")).map_err(|error| {
+        let (mut audit, record) = SqliteMedium::open_read_only_with_latest(
+            root.join("store.db"),
+            scene::SCENE_FAMILY.as_bytes(),
+        )
+        .map_err(|error| {
             ServiceError::Refusal(format!("read project {}: {error}", root.display()))
         })?;
-        match scene::load_document_with_head(&mut audit, &DOCUMENT_DECODE_LIMITS)
+        match scene::decode_document_record(&mut audit, record, &DOCUMENT_DECODE_LIMITS)
             .map_err(ServiceError::Refusal)?
         {
             DocumentHead::Document(document) => Ok((document, true)),
@@ -822,6 +825,11 @@ impl ProjectService {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
         Self::require_accepted(self.append_structural_document(&successor)?)?;
+        #[cfg(feature = "presentation")]
+        {
+            self.ops.forget_object(id);
+            self.history.forget_object(id);
+        }
         Ok(object)
     }
 
@@ -1124,6 +1132,7 @@ impl ProjectService {
         self.ensure_writable()?;
         let Some(op) = self.ops.next_undo().or_else(|| self.history.next_tail()) else {
             return Ok(HistoryOutcome {
+                object: None,
                 applied: false,
                 translation: None,
                 durability: None,
@@ -1139,6 +1148,7 @@ impl ProjectService {
             self.ops.offer_redo(pair);
         }
         Ok(HistoryOutcome {
+            object: Some(op.object),
             applied: true,
             translation: Some(op.before),
             durability,
@@ -1153,6 +1163,7 @@ impl ProjectService {
         self.ensure_writable()?;
         let Some(op) = self.ops.next_redo() else {
             return Ok(HistoryOutcome {
+                object: None,
                 applied: false,
                 translation: None,
                 durability: None,
@@ -1162,6 +1173,7 @@ impl ProjectService {
         let popped = self.ops.redo().expect("the peeked redo op is present");
         debug_assert_eq!(popped, op);
         Ok(HistoryOutcome {
+            object: Some(op.object),
             applied: true,
             translation: Some(op.after),
             durability,

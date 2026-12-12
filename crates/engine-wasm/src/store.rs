@@ -193,24 +193,16 @@ impl Store {
     }
 
     /// Creates a host table entity (uninitialized slots).
-    pub fn define_table(&mut self, min: u32, max: Option<u32>) -> Table {
-        let handle = Table(self.tables.len() as u32);
-        self.tables.push(TableInst {
-            elements: vec![None; min as usize],
-            max,
-        });
-        handle
+    pub fn define_table(&mut self, min: u32, max: Option<u32>) -> Result<Table, Trap> {
+        self.alloc_table(&Limits { min, max })
     }
 
-    /// Creates a host memory entity (zero-filled).
-    pub fn define_memory(&mut self, min_pages: u32, max: Option<u32>) -> Memory {
-        let handle = Memory(self.memories.len() as u32);
-        self.memories.push(MemoryInst {
-            data: vec![0; min_pages as usize * WASM_PAGE_SIZE],
+    /// Creates a host memory under the same budget as guest memories.
+    pub fn define_memory(&mut self, min_pages: u32, max: Option<u32>) -> Result<Memory, Trap> {
+        self.alloc_memory(&Limits {
+            min: min_pages,
             max,
-        });
-        self.total_pages += min_pages;
-        handle
+        })
     }
 
     /// The signature of a function entity.
@@ -320,11 +312,17 @@ impl Store {
         if inst.max.is_some_and(|max| new_pages > max) {
             return Err(current);
         }
-        if self.total_pages + delta > self.limits.memory_pages {
+        if delta > self.limits.memory_pages.saturating_sub(self.total_pages) {
             return Err(current);
         }
         let inst = &mut self.memories[memory.0 as usize];
-        inst.data.resize(new_pages as usize * WASM_PAGE_SIZE, 0);
+        let bytes = (new_pages as usize)
+            .checked_mul(WASM_PAGE_SIZE)
+            .ok_or(current)?;
+        inst.data
+            .try_reserve_exact(bytes - inst.data.len())
+            .map_err(|_| current)?;
+        inst.data.resize(bytes, 0);
         self.total_pages += delta;
         Ok(current)
     }
@@ -333,14 +331,24 @@ impl Store {
     /// happened; this is the module's own definition).
     pub(crate) fn alloc_memory(&mut self, limits: &Limits) -> Result<Memory, Trap> {
         let pages = limits.min;
-        if self.total_pages + pages > self.limits.memory_pages {
+        if pages > WASM_MAX_PAGES
+            || limits.max.is_some_and(|m| m < pages || m > WASM_MAX_PAGES)
+            || pages > self.limits.memory_pages.saturating_sub(self.total_pages)
+        {
             // The store budget is the host's dial (DIALECT.md §4); a
             // module over it refuses typed at instantiation.
             return Err(Trap::Exhaustion(ExhaustionKind::MemoryPages));
         }
+        let failure = || Trap::Exhaustion(ExhaustionKind::MemoryPages);
+        let size = (pages as usize)
+            .checked_mul(WASM_PAGE_SIZE)
+            .ok_or_else(failure)?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(size).map_err(|_| failure())?;
+        data.resize(size, 0);
         let handle = Memory(self.memories.len() as u32);
         self.memories.push(MemoryInst {
-            data: vec![0; pages as usize * WASM_PAGE_SIZE],
+            data,
             max: limits.max,
         });
         self.total_pages += pages;
@@ -350,12 +358,17 @@ impl Store {
     /// Allocates an own table of `limits` (uninitialized elements —
     /// the 1.0 initial state).
     pub(crate) fn alloc_table(&mut self, limits: &Limits) -> Result<Table, Trap> {
-        if limits.min > self.limits.table_elems {
+        if limits.min > self.limits.table_elems || limits.max.is_some_and(|m| m < limits.min) {
             return Err(Trap::Exhaustion(ExhaustionKind::TableElems));
         }
+        let mut elements = Vec::new();
+        elements
+            .try_reserve_exact(limits.min as usize)
+            .map_err(|_| Trap::Exhaustion(ExhaustionKind::TableElems))?;
+        elements.resize(limits.min as usize, None);
         let handle = Table(self.tables.len() as u32);
         self.tables.push(TableInst {
-            elements: vec![None; limits.min as usize],
+            elements,
             max: limits.max,
         });
         Ok(handle)
@@ -427,4 +440,29 @@ impl std::fmt::Display for ExhaustionKind {
             ExhaustionKind::TableElems => f.write_str("table elements exhausted"),
         }
     }
+}
+
+#[test]
+fn host_limits_refuse_without_consuming_handles_or_pages() {
+    let mut store = Store::new(StoreLimits {
+        memory_pages: 1,
+        table_elems: 1,
+        ..Default::default()
+    });
+    assert!(store.define_memory(1, Some(0)).is_err());
+    let first = store.define_memory(1, None).unwrap();
+    assert_eq!(first.0, 0);
+    assert!(matches!(
+        store.define_memory(1, None),
+        Err(Trap::Exhaustion(ExhaustionKind::MemoryPages))
+    ));
+    assert_eq!(store.memory_pages(first), 1);
+    assert_eq!(store.total_pages, 1);
+    assert_eq!(store.memories.len(), 1);
+    assert!(store.define_table(1, Some(0)).is_err());
+    assert!(matches!(
+        store.define_table(2, None),
+        Err(Trap::Exhaustion(ExhaustionKind::TableElems))
+    ));
+    assert_eq!(store.define_table(1, None).unwrap().0, 0);
 }

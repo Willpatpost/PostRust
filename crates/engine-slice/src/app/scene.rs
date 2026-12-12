@@ -802,12 +802,27 @@ pub(super) fn save_document_with_before_append(
     append_prepared_document(medium, prepared)
 }
 
-// The production read half of the service's document boundary.
+// Independent parent-walk oracle for the verified open projection.
+#[cfg(test)]
 pub(super) fn load_document(
     medium: &mut impl CanonicalMedium,
     limits: &DocumentDecodeLimits,
 ) -> Result<SceneDocument, String> {
-    Ok(match load_document_with_head(medium, limits)? {
+    let mut next = medium.head().map_err(|e| e.to_string())?;
+    let mut found = None;
+    while let Some(id) = next {
+        let record = medium.read_record(&id).map_err(|e| e.to_string())?;
+        if record
+            .idempotency_key
+            .as_deref()
+            .is_some_and(|key| key.starts_with(SCENE_FAMILY.as_bytes()))
+        {
+            found = Some(record);
+            break;
+        }
+        next = record.parent;
+    }
+    Ok(match decode_document_record(medium, found, limits)? {
         DocumentHead::Document(document) | DocumentHead::Migrated(document) => document,
         DocumentHead::Unfounded(document) => document,
     })
@@ -835,37 +850,25 @@ pub(super) enum DocumentHead {
     Unfounded(SceneDocument),
 }
 
-/// The service open path's document load: the same family walk
-/// [`load_document`] performs, additionally reporting which form
-/// the head carried (one walk, one caller shape — the service's
-/// [`super::service::ProjectService::open`] consumes the form for
-/// its unchanged-save no-op condition).
-pub(super) fn load_document_with_head(
+/// Decode the scene selected by SQLite's mandatory verified cold walk.
+pub(super) fn decode_document_record(
     medium: &mut impl CanonicalMedium,
+    record: Option<RevisionRecord>,
     limits: &DocumentDecodeLimits,
 ) -> Result<DocumentHead, String> {
-    let mut next = medium.head().map_err(|error| error.to_string())?;
-    while let Some(id) = next {
-        let record = medium.read_record(&id).map_err(|error| error.to_string())?;
-        if record
-            .idempotency_key
-            .as_deref()
-            .is_some_and(|key| key.starts_with(SCENE_FAMILY.as_bytes()))
-        {
-            let [hash] = record.content_refs.as_slice() else {
-                return Err("authored scene revision must reference one object".to_owned());
-            };
-            let bytes = medium
-                .read_object(hash)
-                .map_err(|error| error.to_string())?;
-            let (document, form) = decode_family_head(&bytes, limits)
-                .map_err(|error| format!("read authored scene: {error}"))?;
-            return Ok(match form {
-                FamilyHeadForm::Document => DocumentHead::Document(document),
-                FamilyHeadForm::MigratedObject => DocumentHead::Migrated(document),
-            });
-        }
-        next = record.parent;
+    if let Some(record) = record {
+        let [hash] = record.content_refs.as_slice() else {
+            return Err("authored scene revision must reference one object".to_owned());
+        };
+        let bytes = medium
+            .read_object(hash)
+            .map_err(|error| error.to_string())?;
+        let (document, form) = decode_family_head(&bytes, limits)
+            .map_err(|error| format!("read authored scene: {error}"))?;
+        return Ok(match form {
+            FamilyHeadForm::Document => DocumentHead::Document(document),
+            FamilyHeadForm::MigratedObject => DocumentHead::Migrated(document),
+        });
     }
     // Projects created by the first terminal scaffold have only a runtime snapshot.
     SceneDocument::from_v1_object(&SceneObject::default())
@@ -1507,5 +1510,54 @@ mod tests {
             "instances of the definition add nothing to the union"
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn verified_projection_matches_the_parent_walk_with_unrelated_history() {
+        for n in [0, 16, 256] {
+            let root = scratch_root();
+            let dir = root.join("project");
+            let service = ProjectService::create(&dir).unwrap();
+            let doc = service.document().encode();
+            service.close().unwrap();
+            append_unrelated_records(&dir, n);
+            let (mut medium, record) = engine_persist::SqliteMedium::open_read_only_with_latest(
+                dir.join("store.db"),
+                super::SCENE_FAMILY.as_bytes(),
+            )
+            .unwrap();
+            let mut projected = [0; 101];
+            let mut reference = [0; 101];
+            for (a, b) in projected.iter_mut().zip(&mut reference) {
+                let now = std::time::Instant::now();
+                let super::DocumentHead::Document(loaded) = super::decode_document_record(
+                    &mut medium,
+                    record.clone(),
+                    &super::DOCUMENT_DECODE_LIMITS,
+                )
+                .unwrap() else {
+                    panic!()
+                };
+                *a = now.elapsed().as_nanos();
+                let now = std::time::Instant::now();
+                let walked =
+                    super::load_document(&mut medium, &super::DOCUMENT_DECODE_LIMITS).unwrap();
+                *b = now.elapsed().as_nanos();
+                assert_eq!(loaded.encode(), doc);
+                assert_eq!(loaded.encode(), walked.encode());
+            }
+            projected.sort_unstable();
+            reference.sort_unstable();
+            println!(
+                "unrelated={n} cold_validation_records={} projected median_ns={} p99_ns={} parent_walk median_ns={} p99_ns={}",
+                medium.walk_stats().cold_walk_records,
+                projected[50],
+                projected[99],
+                reference[50],
+                reference[99]
+            );
+            drop(medium);
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 }

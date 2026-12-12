@@ -8,7 +8,7 @@ use std::fmt::{Arguments, Write};
 use engine_renderer::overlay::{AtlasText, OverlayVertex, push_rect_px};
 use engine_shell::Keycode;
 
-use crate::app::inspector::{AXIS_NAMES, TransformGroup, format_axis};
+use crate::app::inspector::{AXIS_NAMES, TransformGroup};
 use crate::app::play::{PlayPhase, PlaySession};
 
 use super::{
@@ -16,7 +16,9 @@ use super::{
 };
 pub(super) use layout::Layout;
 use layout::Rect;
-use text::{field_window, fit, measure, path_label, wrap};
+#[cfg(test)]
+use text::fit;
+use text::{field_window, measure, path_label, wrap_rows};
 
 pub(super) const MENU_SIZE: (u32, u32) = (780, 460);
 pub(super) const TRANSFORM_GROUPS: [TransformGroup; 3] = [
@@ -205,6 +207,8 @@ impl Hub {
 pub(super) struct HubView {
     atlas: AtlasText,
     readout: String,
+    fitted: String,
+    project_path: Option<(std::path::PathBuf, f32, f32, String)>,
     pub(super) vertices: Vec<OverlayVertex>,
     pub(super) extent: (u32, u32),
 }
@@ -427,18 +431,37 @@ impl HubView {
         let (_, detail_scale) = layout.text_scale(1.0);
         let identity_width = (measure("Mesh 0000000000000000", detail_scale)[0] + 2.0).max(204.0);
         let path_width = inner_width - identity_width - 16.0;
-        self.path_detail(
+        let path = state.service.root();
+        let mut cached = self.project_path.take().filter(|(old, width, scale, _)| {
+            old.as_os_str() == path.as_os_str() && *width == path_width && *scale == detail_scale
+        });
+        let (_, _, _, label) = cached.get_or_insert_with(|| {
+            (
+                path.to_owned(),
+                path_width,
+                detail_scale,
+                path_label(path, path_width, detail_scale),
+            )
+        });
+        self.draw_text(
             layout,
             Rect::new(20.0, 41.0, path_width, 13.0),
-            "",
-            state.service.root(),
+            1.0,
+            label,
+            MUTED,
         );
+        self.project_path = cached;
+        let mut scratch = std::mem::take(&mut self.readout);
         if let Some(first) = references.first() {
-            let line = if references.len() == 1 {
-                format!("Mesh {}", &first.hash.hex()[..16])
+            scratch.clear();
+            if references.len() == 1 {
+                scratch.push_str("Mesh ");
+                for byte in &first.hash.as_bytes()[..8] {
+                    write!(scratch, "{byte:02x}").unwrap();
+                }
             } else {
-                format!("Meshes {}", references.len())
-            };
+                write!(scratch, "Meshes {}", references.len()).unwrap();
+            }
             self.line(
                 layout,
                 Rect::new(
@@ -448,7 +471,7 @@ impl HubView {
                     13.0,
                 ),
                 1.0,
-                &line,
+                &scratch,
                 ACCENT,
             );
         }
@@ -478,9 +501,10 @@ impl HubView {
         if selected == Some(object.id) {
             self.rect(layout, Rect::new(row.x, row.y, 3.0, row.h), ACCENT);
         }
-        let id = object.id.to_string();
+        scratch.clear();
+        write!(scratch, "{}", object.id).unwrap();
         let id_region = Rect::new(row.x + 8.0, row.y, 36.0, row.h);
-        self.line(layout, id_region, 1.0, &id, MUTED);
+        self.line(layout, id_region, 1.0, &scratch, MUTED);
         self.line(
             layout,
             Rect::new(
@@ -567,13 +591,9 @@ impl HubView {
                         if focused { ACCENT } else { EDGE },
                         if hovered { HOVERED } else { FIELD },
                     );
-                    self.line(
-                        layout,
-                        field_text_area(rect),
-                        1.0,
-                        &format_axis(values[axis]),
-                        PAPER,
-                    );
+                    scratch.clear();
+                    write!(scratch, "{}", values[axis]).unwrap();
+                    self.line(layout, field_text_area(rect), 1.0, &scratch, PAPER);
                 }
             }
         } else {
@@ -585,11 +605,13 @@ impl HubView {
                 2,
             );
         }
+        scratch.clear();
+        write!(scratch, "Ctrl+Z/Y {}", state.undo_depth()).unwrap();
         self.line(
             layout,
             Rect::new(panel.x + 12.0, panel.bottom() - 15.0, panel.w - 24.0, 13.0),
             1.0,
-            &format!("Ctrl+Z/Y {}", state.undo_depth()),
+            &scratch,
             MUTED,
         );
 
@@ -601,14 +623,16 @@ impl HubView {
             self.error(layout, content, error);
         } else {
             let [x, y, z] = state.edit.translation();
-            self.line(
-                layout,
-                content,
-                1.0,
-                &format!("Object {}  X {x:.2}  Y {y:.2}  Z {z:.2}", object.id),
-                MUTED,
-            );
+            scratch.clear();
+            write!(
+                scratch,
+                "Object {}  X {x:.2}  Y {y:.2}  Z {z:.2}",
+                object.id
+            )
+            .unwrap();
+            self.line(layout, content, 1.0, &scratch, MUTED);
         }
+        self.readout = scratch;
     }
 
     fn play(&mut self, layout: Layout, play: &PlaySession, error: Option<&str>) {
@@ -847,24 +871,27 @@ impl HubView {
         let (_, scale) = layout.text_scale(1.0);
         let step = 12.0 * scale;
         let max_lines = ((area.h + 4.0 * scale) / step).floor() as usize;
-        for (index, line) in wrap(text, area.w, scale, max_lines.min(limit))
-            .iter()
-            .enumerate()
-        {
-            let row = Rect::new(area.x, area.y + step * index as f32, area.w, step);
-            self.draw_text(layout, row, 1.0, line, color);
-        }
+        let mut buffer = std::mem::take(&mut self.fitted);
+        wrap_rows(
+            text,
+            area.w,
+            scale,
+            max_lines.min(limit),
+            &mut buffer,
+            |index, line| {
+                let row = Rect::new(area.x, area.y + step * index as f32, area.w, step);
+                self.draw_text(layout, row, 1.0, line, color);
+            },
+        );
+        self.fitted = buffer;
     }
 
     fn line(&mut self, layout: Layout, area: Rect, scale: f32, text: &str, color: [f32; 4]) {
         let (_, measured_scale) = layout.text_scale(scale);
-        self.draw_text(
-            layout,
-            area,
-            scale,
-            &fit(text, area.w, measured_scale),
-            color,
-        );
+        let mut buffer = std::mem::take(&mut self.fitted);
+        let shown = text::fit_into(text, area.w, measured_scale, &mut buffer);
+        self.draw_text(layout, area, scale, shown, color);
+        self.fitted = buffer;
     }
 
     fn draw_text(&mut self, layout: Layout, area: Rect, scale: f32, text: &str, color: [f32; 4]) {

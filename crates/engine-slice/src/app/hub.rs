@@ -49,6 +49,13 @@ use super::viewport;
 
 const RECENT_PAGE_SIZE: usize = 4;
 
+fn inspector_commit_result(save: super::SaveOutcome) -> super::ServiceResult<()> {
+    match save.durability {
+        None | Some(engine_persist::AppendOutcome::Accepted { .. }) => Ok(()),
+        Some(refusal) => Err(super::ServiceError::Durability(refusal)),
+    }
+}
+
 // ═══════════════ the M5 admitted-mesh envelope (the m5c lane) ═══════════════
 
 /// The admitted-mesh envelope's domain tag (M5 §1c + §1d): the
@@ -356,29 +363,24 @@ impl ProjectScreen {
             return Ok(());
         }
         let candidate = hash_object(envelope);
+        // Restoring existing content changes no scene references. Validate
+        // the individual mesh here and the complete preview at composition.
+        if references
+            .binary_search_by_key(&candidate, |r| r.hash)
+            .is_ok()
+        {
+            checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
+            return Ok(());
+        }
         if !self.composition.stale
             && let Some(current) = self.composition.placed_vertices
         {
-            // A reference to the same content is already included in the preview.
-            let additional = if references
-                .binary_search_by_key(&candidate, |reference| reference.hash)
-                .is_ok()
-            {
-                0
-            } else {
-                candidate_vertices
-            };
-            checked_preview_vertices(current, additional, limit)?;
+            checked_preview_vertices(current, candidate_vertices, limit)?;
             return Ok(());
         }
-        // The source just admitted by the importer supplies its own size. This
-        // also allows reimport to restore a missing copy under that identity.
         let mut total =
             checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
-        for reference in references
-            .iter()
-            .filter(|reference| reference.hash != candidate)
-        {
+        for reference in references {
             let mesh = read_placed_mesh(&self.service, reference)?;
             total = checked_preview_vertices(total, expanded_vertices(&mesh), limit)?;
         }
@@ -414,8 +416,10 @@ impl ProjectScreen {
         }
         match self.service.undo() {
             Ok(outcome) if outcome.applied => {
-                self.edit
-                    .restore(outcome.translation.expect("an applied undo names the pose"));
+                if outcome.object == Some(self.service.object().id) {
+                    self.edit
+                        .restore(outcome.translation.expect("an applied undo names the pose"));
+                }
                 // M5: the journaled inverse moved the working (and
                 // durable) translation — the placed mesh re-attaches
                 // at the restored pose.
@@ -444,8 +448,10 @@ impl ProjectScreen {
         }
         match self.service.redo() {
             Ok(outcome) if outcome.applied => {
-                self.edit
-                    .restore(outcome.translation.expect("an applied redo names the pose"));
+                if outcome.object == Some(self.service.object().id) {
+                    self.edit
+                        .restore(outcome.translation.expect("an applied redo names the pose"));
+                }
                 // M5: the journaled forward transaction moved the
                 // working (and durable) translation — the placed
                 // mesh re-attaches at the re-applied pose.
@@ -519,7 +525,7 @@ impl ProjectScreen {
                     object.scale[axis] = value;
                     self.service.set_object_scale(id, object.scale)
                 };
-                if let Err(error) = outcome {
+                if let Err(error) = outcome.and_then(inspector_commit_result) {
                     self.refusal = Some(error.to_string());
                 }
             }
@@ -818,6 +824,10 @@ impl Hub {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
+        if state.edit.drag_in_flight() {
+            self.error = Some("Release or cancel the drag before saving.".to_owned());
+            return;
+        }
         let id = state.service.object().id;
         let translation = state.edit.translation();
         match state.service.save_working_translation(id, translation) {
@@ -1375,7 +1385,7 @@ impl Hub {
         let group = state.inspector.group();
         state.inspector.end();
         state.commit_numeric(group, axis, value);
-        self.error = None;
+        self.error = state.take_refusal();
     }
 
     /// Cancels the active inspector entry — the Esc and click-away

@@ -1225,4 +1225,126 @@ mod tests {
         assert!(!one.drag);
         assert_eq!(one.pending, None);
     }
+    #[test]
+    fn recovered_undo_and_redo_keep_their_target_across_save() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let dir = root.join("Project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let first = service.object().clone();
+        let second = service
+            .create_object("Second".into(), [10., 0., 0.])
+            .unwrap();
+        service.remove_object(first.id).unwrap();
+        service.move_object(second, [20., 0., 0.]).unwrap();
+        service.restore_object(first.clone()).unwrap();
+        service.close().unwrap();
+        let mut hub = test_hub(&root);
+        hub.opened_project(ProjectService::open(&dir));
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Z, KeyModifiers::LCTRLMOD),
+        );
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        assert_eq!(state.edit.translation(), first.translation);
+        assert_eq!(
+            state.service.object_with(second).unwrap().translation,
+            [10., 0., 0.]
+        );
+        for (keycode, x) in [(Keycode::Y, 20.), (Keycode::Z, 10.)] {
+            dispatch(
+                &mut batch,
+                &mut input,
+                &mut geometry,
+                &mut hub,
+                key(keycode, KeyModifiers::LCTRLMOD),
+            );
+            let Screen::Project(state) = &hub.screen else {
+                panic!()
+            };
+            assert_eq!(state.edit.translation(), first.translation);
+            assert_eq!(
+                state.service.object_with(second).unwrap().translation,
+                [x, 0., 0.]
+            );
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::S, KeyModifiers::empty()),
+        );
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            service.object_with(second).unwrap().translation,
+            [10., 0., 0.]
+        );
+        assert_eq!(service.object().translation, first.translation);
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn save_during_drag_never_persists_a_cancelled_preview() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let dir = root.join("Project");
+        let mut hub = test_hub(&root);
+        hub.opened_project(ProjectService::create(&dir));
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        let mut geometry = LAUNCH;
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press, EXTENT);
+        let anchor = viewport::ground_point(origin, direction).unwrap();
+        let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        batch.begin(&mut hub);
+        for event in [
+            router_down(press[0], press[1]),
+            router_motion(target[0], target[1]),
+            key(Keycode::S, KeyModifiers::empty()),
+            router_escape(),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        assert_eq!(state.edit.translation(), [0.; 3]);
+        assert!(!state.edit.dirty());
+        assert_eq!(state.undo_depth(), 0);
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&dir).unwrap();
+        assert_eq!(service.object().translation, [0.0; 3]);
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn removed_targets_leave_no_undo_before_or_after_reopen() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let dir = root.join("Project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        service.move_object(1, [42., 0., 0.]).unwrap();
+        service.remove_object(1).unwrap();
+        assert!(!service.can_undo());
+        service.close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        assert_eq!(service.undo_depth(), 0);
+        assert!(!service.undo().unwrap().applied);
+        assert!(!service.can_undo());
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -659,7 +659,7 @@ mod tests {
         use std::time::Instant;
 
         let mut baseline_ns = [0; SAMPLES];
-        let (baseline_allocs, _, _) = crate::combat_adoption::measure_test_allocations(1, || {
+        let (baseline_allocs, _, _) = crate::test_allocations::measure(1, || {
             for (elapsed, translation) in baseline_ns.iter_mut().zip(translations) {
                 let started = Instant::now();
                 drop(black_box(crate_world_vertices(black_box(translation))));
@@ -667,7 +667,7 @@ mod tests {
             }
         });
         let mut retained_ns = [0; SAMPLES];
-        let (retained_allocs, _, _) = crate::combat_adoption::measure_test_allocations(1, || {
+        let (retained_allocs, _, _) = crate::test_allocations::measure(1, || {
             for (elapsed, translation) in retained_ns.iter_mut().zip(translations) {
                 let started = Instant::now();
                 rebuild_crate_world_vertices(&mut retained, black_box(translation));

@@ -689,7 +689,7 @@ mod runtime_tests {
             memory_pages: 1,
             ..StoreLimits::default()
         });
-        let host_memory = store.define_memory(1, None);
+        let host_memory = store.define_memory(1, None).unwrap();
         let imports = [Extern::Memory(host_memory)];
         let instance = Instance::new(&mut store, &module, &imports)
             .expect("the import fits the budget (counted once)");
@@ -724,7 +724,7 @@ mod runtime_tests {
             memory_pages: 2,
             ..StoreLimits::default()
         });
-        store.define_memory(1, None); // the host memory: 1 page of the budget
+        store.define_memory(1, None).unwrap(); // the host memory: 1 page of the budget
         for _ in 0..2 {
             let err = Instance::new(&mut store, &module, &[]).unwrap_err();
             assert!(

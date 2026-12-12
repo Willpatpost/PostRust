@@ -605,37 +605,24 @@ fn spec_mvp_corpus_accounts_exactly() {
     .expect("write the measured manifest");
     eprintln!("measured manifest: {}", report.display());
 
-    // The pinned manifest governs (empty while measuring: the first
-    // run produces the table above for review before pinning).
-    if !MANIFEST.is_empty() {
-        assert_eq!(
-            measured.len(),
-            MANIFEST.len(),
-            "the manifest and the fixture set must agree"
+    assert!(!MANIFEST.is_empty(), "the pinned corpus cannot be empty");
+    assert_eq!(
+        measured.len(),
+        MANIFEST.len(),
+        "the manifest and the fixture set must agree"
+    );
+    for ((name, outcome), (want_name, total, passed, text, cascade)) in
+        measured.iter().zip(MANIFEST)
+    {
+        assert_eq!(name, want_name);
+        assert_eq!(outcome.total, *total, "{name}: total");
+        assert_eq!(outcome.passed, *passed, "{name}: passed");
+        assert_eq!(outcome.text_unsupported, *text, "{name}: text");
+        assert_eq!(outcome.cascade_unsupported, *cascade, "{name}: cascade");
+        assert!(
+            outcome.unresolved.is_empty(),
+            "{name}: unresolved — {}",
+            outcome.unresolved.join("; ")
         );
-        for ((name, outcome), (want_name, total, passed, text, cascade)) in
-            measured.iter().zip(MANIFEST)
-        {
-            assert_eq!(name, want_name);
-            assert_eq!(outcome.total, *total, "{name}: total");
-            assert_eq!(outcome.passed, *passed, "{name}: passed");
-            assert_eq!(outcome.text_unsupported, *text, "{name}: text");
-            assert_eq!(outcome.cascade_unsupported, *cascade, "{name}: cascade");
-            assert!(
-                outcome.unresolved.is_empty(),
-                "{name}: unresolved — {}",
-                outcome.unresolved.join("; ")
-            );
-        }
-    } else {
-        // While unmeasured: no fixture may carry unresolved commands
-        // silently — the run either accounts everything or reports.
-        if !all_unresolved.is_empty() {
-            panic!(
-                "unresolved corpus commands (the manifest is not yet \
-                 pinned; resolve or account them):\n{}",
-                all_unresolved.join("\n")
-            );
-        }
     }
 }

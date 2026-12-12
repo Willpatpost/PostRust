@@ -437,7 +437,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # persist (wave-1b) = 2111; the CI run on this merge head is the
 # verifier of record.
 
-aggregate_passed=2137
+# Three core/animation cases and one renderer comparison.
+aggregate_passed=2141
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -507,10 +508,10 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=683' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=686' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 663/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2 + the dec2 v1w near-mask witness +1 + the depelim E-2 pod byte-identity witnesses +2 + the wave-2b host-trig battery +8, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 686/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
@@ -732,7 +733,7 @@ done
 # binaries).
 # The UI adds 20 unconditional tests in g1, including four from its
 # review. The Windows g1 result was 866/53/61 at tree 4e912cc0.
-[ "$heavy_sum_p" -eq 1232 ] && note "the three heavy-group passed pins sum to the current aggregate (1232)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1232"
+[ "$heavy_sum_p" -eq 1238 ] && note "the three heavy-group passed pins sum to the current aggregate (1238)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1238"
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 
