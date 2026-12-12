@@ -391,6 +391,12 @@ fn intersect_material_ranges(
 /// slice. Arbitrary material order stays valid — every range seeks
 /// on its own. The binary search is written out (rather than
 /// `partition_point`) so the test census can count its probes.
+/// (review LOW-2 truth-up) The base-seek comparison column in the
+/// PR body counts THIS written-out probe shape; the true 64766cfb
+/// base rode `std::partition_point`, whose measured counts on the
+/// same fixture are HIGHER (384/2048/10240 probes → totals
+/// 478/2430/11774 → 3.8/4.8/5.8x below the sweep) — the published
+/// seek-base ratios are therefore conservative, never overstated.
 fn seek_material_ranges<const COUNT: bool>(
     lit: &mut Vec<(u32, Range<u32>)>,
     merged: &[Range<u32>],
