@@ -459,7 +459,16 @@ n=$(grep -c 'expected_results=' "$wf")
 # the probe batteries (-2 persist): core 782 + persist 935 +
 # renderer 450 = 2167 — the merge-time composition of #257's
 # rebase onto post-#259 main.
-aggregate_passed=2167
+# (fa19, 2026-12-12) The adaptive sweep's 5 renderer tests move the
+# renderer shard + release pins 450 -> 455 (both sites; result lines
+# unchanged at 9); the shard sum control moves 2161 -> 2166 in step
+# on this branch (MEASURED at 1606f9b9; composes to 2169 at the merge
+# window behind #257's persist +3).
+# COMPOSED (2026-12-13, the #259 merge): core 782 + persist 934 +
+# renderer 455 = 2171 — the merge-time composition of #258's rebase
+# onto post-#259 main.
+# COMPOSED (2026-12-13, post-#257): core 782 + persist 935 + renderer 455 = 2172.
+aggregate_passed=2172
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
