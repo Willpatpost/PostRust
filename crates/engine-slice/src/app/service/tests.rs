@@ -3242,3 +3242,406 @@ fn remove_object_refuses_while_parented_to() {
     reopened.close().unwrap();
     remove_scratch_root(&root);
 }
+
+/// journal.rs:312's pattern, verbatim in shape (the audit's own
+/// unrelated-record fixture — the FA-07 batteries' K dial).
+fn append_unrelated_records(dir: &Path, count: usize) {
+    use engine_persist::{AppendOutcome, RevisionRecord};
+    let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+    let mut head = medium
+        .head()
+        .unwrap()
+        .expect("a created project has a head");
+    for step in 0..count {
+        let epoch = medium.read_record(&head).unwrap().epoch;
+        let record = RevisionRecord::regular(head, epoch, 10_000 + step as u64)
+            .with_idempotency_key(format!("postrust/test-history-noise/{step}").into_bytes());
+        head = match medium.append(&record, &[], Some(head)).unwrap() {
+            AppendOutcome::Accepted { id, .. } => id,
+            other => panic!("the unrelated append must be accepted: {other:?}"),
+        };
+    }
+}
+
+/// The FA-07 K-slope battery (the RED witness at base 64766cfb
+/// measured this invariant through the then-production walk and
+/// FAILED at [4, 20, 260] — the audited 1/17/257 class; evidence
+/// ~/.local/state/opencode/fa07-evidence/red-at-base-64766cfb.txt):
+/// the latest-document lookup's record reads are FLAT in unrelated
+/// history. The measurement drives the production seam
+/// `ProjectService::load_document` delegates to, and the reads are
+/// the medium's own deterministic counters, never asserted.
+#[test]
+fn fa07_latest_document_lookup_reads_are_flat_in_unrelated_history() {
+    let mut reads = Vec::new();
+    for unrelated in [0usize, 16, 256] {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let service = ProjectService::create(&dir).unwrap();
+        let born = service.document().encode();
+        service.close().unwrap();
+        append_unrelated_records(&dir, unrelated);
+        // The writer boundary refreshes the locator (the open's walk
+        // is the proof); the production lookup then serves from it.
+        let service = ProjectService::open(&dir).unwrap();
+        let (served, report) =
+            crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+                .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Locator,
+            "a refreshed locator serves the lookup"
+        );
+        assert_eq!(served.encode(), born, "the same authored bytes at every K");
+        // The public API delegates to the same seam.
+        assert_eq!(service.load_document().unwrap().encode(), born);
+        reads.push(report.record_reads);
+        drop(service);
+        remove_scratch_root(&root);
+    }
+    assert!(
+        reads.windows(2).all(|pair| pair[0] == pair[1]),
+        "the latest-document lookup must read a flat number of records \
+         regardless of unrelated history (measured {reads:?})"
+    );
+    assert_eq!(
+        reads[0], 1,
+        "the locator-served lookup reads exactly the named scene record"
+    );
+}
+
+/// The acceptance's same-authored-bytes law at every K, over all
+/// three audited scenarios: the v2 born document, the runtime-only
+/// legacy root (the unfounded locator — zero record reads), and the
+/// v1 migrated head. The locator-served document must be
+/// byte-identical to the verified walk's own selection.
+#[test]
+fn fa07_the_locator_serves_the_same_authored_bytes_at_every_k() {
+    for unrelated in [0usize, 16, 256] {
+        // ---- the v2 born document.
+        let root = scratch_root();
+        let dir = root.join("project");
+        let service = ProjectService::create(&dir).unwrap();
+        let born = service.document().encode();
+        service.close().unwrap();
+        append_unrelated_records(&dir, unrelated);
+        let service = ProjectService::open(&dir).unwrap();
+        let (served, report) =
+            crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+                .unwrap();
+        assert_eq!(report.path, crate::app::scene::LatestLookupPath::Locator);
+        assert_eq!(served.encode(), born);
+        drop(service);
+        remove_scratch_root(&root);
+
+        // ---- the runtime-only legacy root: no scene-family
+        // revision exists; the locator's unfounded form serves the
+        // recovery default with ZERO record reads, matching the
+        // verified walk's own unfounded selection.
+        let root = scratch_root();
+        let dir = root.join("project");
+        let runtime = crate::app::ProjectRuntime::create(&dir).unwrap();
+        runtime.close().unwrap();
+        append_unrelated_records(&dir, unrelated);
+        let default_bytes = SceneDocument::from_v1_object(&SceneObject::default())
+            .unwrap()
+            .encode();
+        let service = ProjectService::open(&dir).unwrap();
+        let (served, report) =
+            crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+                .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Locator,
+            "the unfounded locator serves the legacy root"
+        );
+        assert_eq!(report.record_reads, 0, "an absence is served, never walked");
+        assert_eq!(served.encode(), default_bytes);
+        drop(service);
+        remove_scratch_root(&root);
+
+        // ---- the v1 migrated head: the locator names the v1 scene
+        // record; the served document is its explicit migration,
+        // byte-identical to the verified walk's selection.
+        let root = scratch_root();
+        let dir = root.join("project");
+        create_v1_project(&dir, &[[4.0, 0.0, 0.0]]);
+        append_unrelated_records(&dir, unrelated);
+        let (mut walk_medium, record) = SqliteMedium::open_read_only_with_latest(
+            dir.join("store.db"),
+            crate::app::scene::SCENE_FAMILY.as_bytes(),
+        )
+        .unwrap();
+        let walked = match crate::app::scene::decode_document_record(
+            &mut walk_medium,
+            record,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap()
+        {
+            crate::app::scene::DocumentHead::Document(document)
+            | crate::app::scene::DocumentHead::Migrated(document) => document,
+            crate::app::scene::DocumentHead::Unfounded(_) => panic!("a v1 project has a head"),
+        };
+        drop(walk_medium);
+        let service = ProjectService::open(&dir).unwrap();
+        let (served, report) =
+            crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+                .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Locator,
+            "a migrated head is served by the locator (its own domain decoder)"
+        );
+        assert_eq!(report.record_reads, 1);
+        assert_eq!(served.encode(), walked.encode());
+        drop(service);
+        remove_scratch_root(&root);
+    }
+}
+
+/// The compatible historical lookup + the missing-locator case +
+/// repair: a project no locator row covers (every pre-locator
+/// project on disk — here, a v1 project the test seam built without
+/// a service boundary) is served by the mandatory verified walk —
+/// the legacy cost, with its honest measured slope — and the next
+/// writer boundary (the service open's own walk) repairs the
+/// locator.
+#[test]
+fn fa07_a_missing_locator_falls_back_to_the_verified_walk_and_the_open_repairs() {
+    let mut reads = Vec::new();
+    for unrelated in [0usize, 256] {
+        let root = scratch_root();
+        let dir = root.join("project");
+        create_v1_project(&dir, &[[2.0, 0.0, 0.0]]);
+        append_unrelated_records(&dir, unrelated);
+        // No service boundary has opened this project: no locator
+        // row exists — the pre-locator compatibility shape.
+        let (served, report) =
+            crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+                .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Walk,
+            "a missing locator degrades to the verified walk"
+        );
+        reads.push(report.record_reads);
+        // The walk's own answer, bit-compared.
+        let (mut walk_medium, record) = SqliteMedium::open_read_only_with_latest(
+            dir.join("store.db"),
+            crate::app::scene::SCENE_FAMILY.as_bytes(),
+        )
+        .unwrap();
+        let walked = match crate::app::scene::decode_document_record(
+            &mut walk_medium,
+            record,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap()
+        {
+            crate::app::scene::DocumentHead::Document(document)
+            | crate::app::scene::DocumentHead::Migrated(document) => document,
+            crate::app::scene::DocumentHead::Unfounded(_) => panic!("a v1 project has a head"),
+        };
+        drop(walk_medium);
+        assert_eq!(served.encode(), walked.encode());
+        // The next writer boundary repairs: the open's walk proves
+        // the chain and writes the locator under its head.
+        let service = ProjectService::open(&dir).unwrap();
+        let (repaired, report) =
+            crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+                .unwrap();
+        assert_eq!(report.path, crate::app::scene::LatestLookupPath::Locator);
+        assert_eq!(repaired.encode(), walked.encode());
+        drop(service);
+        remove_scratch_root(&root);
+    }
+    assert_eq!(
+        reads[1] - reads[0],
+        256,
+        "the fallback walk's honest slope: one record read per unrelated revision (measured {reads:?})"
+    );
+}
+
+/// The stale locator (the interrupted-save shape: an append committed
+/// and the advisory refresh lost — or a foreign family wrote between
+/// writer boundaries): the lookup degrades to the walk, stays
+/// correct, and the next writer boundary repairs it.
+#[test]
+fn fa07_a_stale_locator_falls_back_and_the_next_writer_boundary_repairs() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let service = ProjectService::create(&dir).unwrap();
+    let born = service.document().encode();
+    service.close().unwrap();
+    // The writer boundary proves the chain and writes the locator.
+    let service = ProjectService::open(&dir).unwrap();
+    drop(service);
+    // The chain advances WITHOUT a service boundary — the same shape
+    // an interrupted locator refresh leaves (proven head behind the
+    // observed head).
+    append_unrelated_records(&dir, 5);
+    let (served, report) =
+        crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+            .unwrap();
+    assert_eq!(
+        report.path,
+        crate::app::scene::LatestLookupPath::Walk,
+        "a stale locator degrades to the verified walk"
+    );
+    assert_eq!(served.encode(), born, "the fallback stays correct");
+    // The repair.
+    let service = ProjectService::open(&dir).unwrap();
+    let (repaired, report) =
+        crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+            .unwrap();
+    assert_eq!(report.path, crate::app::scene::LatestLookupPath::Locator);
+    assert_eq!(repaired.encode(), born);
+    drop(service);
+    remove_scratch_root(&root);
+}
+
+/// The invalid locator: a corrupt row, or a well-formed row whose
+/// claims fail re-verification (a nonexistent record, a real record
+/// outside the scene family, a mismatched content commitment) —
+/// every shape degrades to the walk and stays correct (a locator
+/// never authorizes the revision it names).
+#[test]
+fn fa07_an_invalid_locator_falls_back() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let service = ProjectService::create(&dir).unwrap();
+    let born = service.document().encode();
+    drop(service);
+    // The writer boundary proves the chain and writes the locator.
+    let service = ProjectService::open(&dir).unwrap();
+    drop(service);
+    // The real scene record and the proven head (the walk's own
+    // selection), for the forged commitments below.
+    let (walk_medium, record) = SqliteMedium::open_read_only_with_latest(
+        dir.join("store.db"),
+        crate::app::scene::SCENE_FAMILY.as_bytes(),
+    )
+    .unwrap();
+    let scene_record = record.as_ref().unwrap().id();
+    let scene_content = record.unwrap().content_refs[0];
+    let proven_head = walk_medium.verified_head().unwrap();
+    drop(walk_medium);
+    // A real record OUTSIDE the scene family (the chain interleaves
+    // the runtime's own records — the snapshot/checkpoint class):
+    // the parent scan's first non-scene record.
+    let unrelated_record = {
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let mut id = medium.head().unwrap().unwrap();
+        loop {
+            let record = medium.read_record(&id).unwrap();
+            let is_scene = record
+                .idempotency_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(crate::app::scene::SCENE_FAMILY.as_bytes()));
+            if !is_scene {
+                break id;
+            }
+            id = record.parent.expect("the chain reaches non-scene records");
+        }
+    };
+
+    let forge = |locator_bytes: &[u8]| {
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        medium
+            .write_advisory_row(crate::app::scene::SCENE_LOCATOR_KEY, locator_bytes)
+            .unwrap();
+    };
+    let locator_form = |scene_record: engine_persist::Hash, scene_content: engine_persist::Hash| {
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene-locator/1");
+        encoder.write_bytes(proven_head.as_bytes());
+        encoder.write_bytes(scene_record.as_bytes());
+        encoder.write_bytes(scene_content.as_bytes());
+        encoder.into_bytes()
+    };
+    let cases: Vec<Vec<u8>> = vec![
+        b"not-a-locator".to_vec(),
+        locator_form(engine_persist::Hash::ZERO, engine_persist::Hash::ZERO),
+        locator_form(
+            hash_object(b"a record that does not exist"),
+            hash_object(b"a record that does not exist"),
+        ),
+        locator_form(unrelated_record, hash_object(b"anything")),
+        locator_form(scene_record, engine_persist::Hash::ZERO),
+    ];
+    for case in &cases {
+        forge(case);
+        let (served, report) =
+            crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+                .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Walk,
+            "an invalid locator never serves (case {:?})",
+            case
+        );
+        assert_eq!(served.encode(), born, "the fallback stays correct");
+    }
+    // The positive control: the exact facts the walk proved, forged
+    // by hand through the same wire form — the locator SERVES them
+    // (the form's end-to-end fidelity: a correct claim is flat
+    // regardless of who wrote the row).
+    forge(&locator_form(scene_record, scene_content));
+    let (served, report) =
+        crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+            .unwrap();
+    assert_eq!(report.path, crate::app::scene::LatestLookupPath::Locator);
+    assert_eq!(report.record_reads, 1);
+    assert_eq!(served.encode(), born);
+    // The service's own writer boundary still repairs afterwards.
+    let service = ProjectService::open(&dir).unwrap();
+    let (repaired, report) =
+        crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+            .unwrap();
+    assert_eq!(report.path, crate::app::scene::LatestLookupPath::Locator);
+    assert_eq!(repaired.encode(), born);
+    drop(service);
+    remove_scratch_root(&root);
+}
+
+/// The publication cost, recorded separately (the acceptance's own
+/// accounting): an accepted save refreshes the locator from the
+/// append's own receipt at ZERO additional record reads — the one
+/// record read on the publication path is the pre-existing
+/// parent-epoch check, and the refreshed locator serves the saved
+/// document's bytes.
+#[test]
+fn fa07_a_save_refreshes_the_locator_at_zero_additional_record_reads() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let service = ProjectService::create(&dir).unwrap();
+    // create() writes the born locator (the append's own receipt);
+    // the reopen proves it under its walk.
+    let born_root = service.root().to_path_buf();
+    drop(service);
+    let mut service = ProjectService::open(&born_root).unwrap();
+    let before = service.writer.walk_stats().direct_record_reads;
+    let mut object = service.object().clone();
+    object.translation = [7.0, 0.0, 0.0];
+    let next = service.document().with_object(object).unwrap();
+    let receipt = service.save_document(&next).unwrap();
+    assert!(receipt.changed);
+    let after = service.writer.walk_stats().direct_record_reads;
+    assert_eq!(
+        after - before,
+        1,
+        "the publication path reads exactly the parent-epoch record; the locator refresh adds none"
+    );
+    let (served, report) =
+        crate::app::scene::load_latest_document(&dir.join("store.db"), &DOCUMENT_DECODE_LIMITS)
+            .unwrap();
+    assert_eq!(report.path, crate::app::scene::LatestLookupPath::Locator);
+    assert_eq!(
+        report.record_reads, 1,
+        "the new scene record is the served one"
+    );
+    assert_eq!(served.encode(), next.encode());
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}

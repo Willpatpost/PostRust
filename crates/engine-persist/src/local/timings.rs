@@ -30,6 +30,14 @@ pub struct AppendTimings {
 pub struct WalkStats {
     /// Records verified in the last cold walk.
     pub cold_walk_records: u64,
+    /// Records read through the handle's DIRECT read operations
+    /// (`read_record`), outside any walk — the FA-07 latest-document
+    /// lookup's measured cost: a locator-served lookup shows a flat
+    /// constant here (and zero cold walks), while the walk-served
+    /// fallback shows its records in `cold_walk_records` instead.
+    /// Never incremented by the walk readers (their reads are the
+    /// walk counters' own, never double-counted here).
+    pub direct_record_reads: u64,
     /// Records walked during the last append's validation phase
     /// (0 for an append to the already-verified head).
     pub last_append_walked: u64,

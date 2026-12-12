@@ -412,12 +412,27 @@ impl SqliteMedium {
         read_only: bool,
         observe: &mut dyn FnMut(&RevisionRecord),
     ) -> Result<Self, MediumError> {
+        let conn = Self::open_checked_connection(&db_path, read_only)?;
+        let medium = Self::finish_open(conn, db_path, read_only, None, observe)?;
+        if !read_only {
+            configure_writable(&medium.conn, &SqliteMediumConfig::default())?;
+        }
+        Ok(medium)
+    }
+
+    /// The connection-discipline half of every open: the flags-moded
+    /// connection, the WAL verification (journal_mode is persistent
+    /// in the database header — queried, never set, and verified on
+    /// the read-only connection too), and the migration-target
+    /// refusal (a pending target is not a live campaign — every open
+    /// mode refuses it, the unwalked advisory read included).
+    fn open_checked_connection(db_path: &Path, read_only: bool) -> Result<Connection, MediumError> {
         let (flags, operation) = if read_only {
             (OpenFlags::SQLITE_OPEN_READ_ONLY, "open read-only")
         } else {
             (OpenFlags::SQLITE_OPEN_READ_WRITE, "open existing database")
         };
-        let conn = Connection::open_with_flags(&db_path, flags | OpenFlags::SQLITE_OPEN_URI)
+        let conn = Connection::open_with_flags(db_path, flags | OpenFlags::SQLITE_OPEN_URI)
             .map_err(|e| sqlite_err(operation, e))?;
         // journal_mode is persistent in the database header — query
         // (never set) on a read-only connection and verify.
@@ -442,11 +457,145 @@ impl SqliteMedium {
                 ),
             });
         }
-        let medium = Self::finish_open(conn, db_path, read_only, None, observe)?;
-        if !read_only {
-            configure_writable(&medium.conn, &SqliteMediumConfig::default())?;
+        Ok(conn)
+    }
+
+    /// The FA-07 at-rest read-only open: the connection discipline of
+    /// [`Self::open_read_only`] (the WAL verification and the
+    /// migration-target refusal) WITHOUT the mandatory verified cold
+    /// walk — no trusted cursor is established, and any later
+    /// `head`/`validate` call on the handle cold-walks on demand
+    /// through the existing dispatch (the cursor discipline holds:
+    /// nothing is trusted until a walk validates it). This
+    /// constructor exists for exactly ONE class of caller: a lookup
+    /// that re-verifies every claim against the store's own
+    /// content-addressed bytes and treats every auxiliary row as
+    /// unverified input (the advisory-row contract — see
+    /// [`Self::advisory_row`]). It is never a substitute for the
+    /// verified open: skipping the cold walk is sound ONLY because
+    /// the caller's own verification (the locator's proven-head
+    /// equality plus the record and object hash checks) replaces it
+    /// for that isolated lookup; the open write path's mandatory
+    /// walk is untouched (the ten-priority FA-07 ruling: cold
+    /// validation still visits all required records).
+    pub fn open_read_only_unwalked(path: impl Into<PathBuf>) -> Result<Self, MediumError> {
+        let db_path = path.into();
+        let conn = Self::open_checked_connection(&db_path, true)?;
+        Ok(SqliteMedium {
+            conn,
+            db_path,
+            cursor: None,
+            read_only: true,
+            fault: None,
+            walks: WalkStats::default(),
+        })
+    }
+
+    /// The raw `meta.head` row — the observed head WITHOUT the walk
+    /// that would validate it. NEVER trusted on its own (the same
+    /// discipline every open applies to the row before its walk
+    /// confirms it): the FA-07 locator consumes it only as an
+    /// equality check against a head a prior verified walk proved,
+    /// and any mismatch degrades to the full walk. A store whose
+    /// head row names a divergent or corrupt chain is caught by that
+    /// walk, never by this accessor.
+    pub fn observed_head_unverified(&self) -> Result<Option<Hash>, MediumError> {
+        read_meta_head(&self.conn)
+    }
+
+    /// Whether any record row carries an idempotency key with the
+    /// given prefix — an UNVERIFIED existence probe over every row
+    /// in the store (the chain's records and any orphan alike).
+    /// NEVER an authority: its only sound use is the safe-direction
+    /// cross-check — disagreement with a caller's claim must
+    /// degrade that caller to the verified walk, while agreement
+    /// establishes absence among ALL rows, a superset of the
+    /// authoritative chain (exactly what an absence claim needs
+    /// re-verified; a present-but-orphan match still disagrees,
+    /// which is the safe direction). The probe reads no record
+    /// bytes and rides the idempotency-key index.
+    pub fn any_record_keyed(&self, prefix: &[u8]) -> Result<bool, MediumError> {
+        // The exclusive upper bound: the prefix through its last
+        // non-maximal byte, incremented (a plain text prefix always
+        // has one; the guard refuses the pathological all-0xFF form).
+        let position = prefix
+            .iter()
+            .rposition(|byte| *byte != 0xFF)
+            .ok_or_else(|| MediumError::Sqlite {
+                op: "probe record keys",
+                detail: "the key prefix is all 0xFF bytes".to_owned(),
+            })?;
+        let mut upper = prefix[..=position].to_vec();
+        upper[position] += 1;
+        let exists: bool = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM records WHERE idem >= ?1 AND idem < ?2)",
+                params![prefix, upper],
+                |row| row.get(0),
+            )
+            .map_err(|e| sqlite_err("probe record keys", e))?;
+        Ok(exists)
+    }
+
+    /// Reads one advisory row — a caller-owned, namespaced meta row
+    /// (`advisory/…`) the medium stores and returns verbatim. The
+    /// contract: an advisory row is NEVER trusted. It is written by
+    /// the store's single writer outside the append transaction, so
+    /// it can lag the chain (an interrupted write leaves it stale)
+    /// and it carries no chain authority of its own — every claim it
+    /// encodes must be re-verified by the caller against the store's
+    /// own content-addressed rows (the FA-07 locator's discipline:
+    /// proven-head equality, record and content hash verification,
+    /// and the full-walk fallback on any disagreement).
+    pub fn advisory_row(&self, key: &str) -> Result<Option<Vec<u8>>, MediumError> {
+        Self::check_advisory_key(key)?;
+        read_meta_row(&self.conn, key)
+    }
+
+    /// Writes one advisory row on the writable handle — a single
+    /// `BEGIN IMMEDIATE` transaction, the append path's own
+    /// contention discipline (BUSY at BEGIN is the typed contention
+    /// abort, never a silent retry). The row is deliberately NOT
+    /// transactional with any append: a crash between an accepted
+    /// append and this write leaves the row stale, which the
+    /// advisory contract handles as a routine fallback (the locator
+    /// degrades to the walk until the next writer boundary refreshes
+    /// it) — the append's own durability is never coupled to it.
+    pub fn write_advisory_row(&mut self, key: &str, value: &[u8]) -> Result<(), MediumError> {
+        Self::check_advisory_key(key)?;
+        if self.read_only {
+            return Err(MediumError::Sqlite {
+                op: "write advisory row",
+                detail: "the connection is read-only (the audit mode)".to_owned(),
+            });
         }
-        Ok(medium)
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| sqlite_err_or_contention("advisory row transaction", e))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )
+        .map_err(|e| sqlite_err_or_contention("write advisory row", e))?;
+        tx.commit()
+            .map_err(|e| sqlite_err_or_contention("commit advisory row", e))
+    }
+
+    /// The advisory keyspace's one rule: the key must live under the
+    /// reserved `advisory/` prefix, so no caller can shadow the
+    /// medium's own load-bearing meta rows (`head`, `authority`,
+    /// `provenance`, `migration-pending`).
+    fn check_advisory_key(key: &str) -> Result<(), MediumError> {
+        if key.starts_with("advisory/") {
+            Ok(())
+        } else {
+            Err(MediumError::Sqlite {
+                op: "check advisory key",
+                detail: format!("advisory rows must key under 'advisory/' (observed {key})"),
+            })
+        }
     }
 
     /// §6.1's target lifecycle (the review corrective): opens the
@@ -894,6 +1043,7 @@ impl CanonicalMedium for SqliteMedium {
     }
 
     fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+        self.walks.direct_record_reads += 1;
         let bytes = load_record_verified(&self.conn, id)?;
         RevisionRecord::decode(&bytes).map_err(MediumError::Format)
     }
