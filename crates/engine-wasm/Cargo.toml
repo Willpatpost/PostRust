@@ -7,7 +7,9 @@ description = "PostRust — the hand-rolled WebAssembly 1.0 (MVP) interpreter (W
 license.workspace = true
 
 # (wave-2a, 2026-12-08) ZERO dependencies, permanently: the owner-ruled
-# hand-rolled interpreter (FUTURE-DEPS-AT-SCALE.md ruling 1 — a NEW
+# hand-rolled interpreter (docs/engineering-excellence/
+# FUTURE-SCRIPTING-AND-DEPS.md, Dependency rulings section 1 item 1 —
+# the 2026-12-07 ruling; a NEW
 # dependency is an owner decision, and this lane is the hand-roll itself).
 # The dialect contract — what the MVP dialect admits and refuses, the
 # deterministic NaN/resource choices, the failure taxonomy — is

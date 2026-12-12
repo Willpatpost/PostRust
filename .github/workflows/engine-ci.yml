@@ -202,7 +202,10 @@ jobs:
       # owner's rig is Windows) while these pins are the LINUX
       # resolution this leg runs (29/21/15/61); local-only and the lock
       # census are platform-independent and match on both hosts (the
-      # reconciliation record lives in docs/depelim-baseline.md §A). Runs BEFORE Build (cargo tree
+      # reconciliation record lives in docs/engineering-excellence/
+      # FUTURE-SCRIPTING-AND-DEPS.md's census baseline; the full Part A
+      # probing record of the removed docs/depelim-baseline.md is
+      # readable at 4d0fd29). Runs BEFORE Build (cargo tree
       # resolves from the manifests + the committed Cargo.lock, no
       # compilation); Linux-only by the same OS-independence logic as
       # the two gates above PLUS a real platform fact: cargo tree

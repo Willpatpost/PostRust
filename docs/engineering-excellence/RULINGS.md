@@ -154,7 +154,8 @@ tabling step (implementation follows the mapping, under the guard). No
 ## 2026-12-04 — the CD-11 §4.2/§4.3 deltas (owner-delegated to the lead seat)
 
 The landed #165 mapping table
-(`docs/engineering-excellence/CD-11-F-23-RULED-SHAPE-MAPPING.md`) left two
+([DECISIONS.md's CD-11 shape mapping](DECISIONS.md#cd-11-shape-mapping) — the
+original `CD-11-F-23-RULED-SHAPE-MAPPING.md` at `4d0fd29`) left two
 deltas tabled for ruling (§4.2, §4.3). The owner delegated them to the lead
 seat's recommendation ("I will stand with whatever you recommend", owner relay
 2026-12-04); the resolutions were posted at
@@ -222,7 +223,8 @@ Dispatched with the set (owner GO, collision-free as listed):
 
 1. The CD-11/F-23 implementing lane — the ruled shape (the §4.2/§4.3 resolutions
    in the entry above) mapped against the source audit's verbatim Option A/B/C in
-   `docs/engineering-excellence/CD-11-F-23-RULED-SHAPE-MAPPING.md`; RED-first
+   [DECISIONS.md's CD-11 shape mapping](DECISIONS.md#cd-11-shape-mapping)
+   (the original `CD-11-F-23-RULED-SHAPE-MAPPING.md` readable at `4d0fd29`); RED-first
    batteries with teeth ×2 minimum; fail-closed preserved; no dedicated
    premise-proof record; the lane MEASURES the reclamation-cost delta; any
    divergence from the mapping table is stop-and-record, never silent
@@ -346,7 +348,10 @@ Linux-only by design). Disposition per the brief's own re-measure law
 ("never inherit this brief's numbers unmeasured") and the tie-break law (pins
 only from measured actuals): the census gate pins the MEASURED LINUX values,
 the reconciliation is recorded — never silently repined, never reinterpreted.
-The full probing record lives in `depelim-baseline.md` §A. The per-target
+The full probing record lives in the original `depelim-baseline.md` Part A
+(readable at `4d0fd29`; the [document-history](README.md#document-history) row maps
+it), whose maintained continuation is the [census
+baseline](FUTURE-SCRIPTING-AND-DEPS.md#census-baseline). The per-target
 inventories carry the same class of delta (persist sha2 files: 8 measured vs
 "~10"; bytemuck files: 13 measured vs "~30"; the ash 1,145 reconciles exactly
 as the non-`passes/` 13-file line subset of the full 2,416-line/21-file
@@ -471,15 +476,18 @@ graph, and the lock entirely.** The precompiled-blob interim is NOT taken
   graph and lock, including the gated petgraph/crunchy resolutions);
   local-only stays ZERO; the pinned-compiler law ("naga unchanged")
   becomes unnecessary — there is no compiler left to pin.
-- **Charter:** `docs/engineering-excellence/FUTURE-DEPS-AT-SCALE.md`
-  section 4 (the full lane brief is written at dispatch time, not now —
+- **Charter:** [FUTURE-SCRIPTING-AND-DEPS.md's shader-compiler
+  section](FUTURE-SCRIPTING-AND-DEPS.md#4-why-hand-roll-the-shader-compiler-the-e-6-charter)
+  (the E-6 charter, from the original `FUTURE-DEPS-AT-SCALE.md` §4 — readable at
+  `4d0fd29`; the full lane brief is written at dispatch time, not now —
   the lightweight-source law; register row E-6).
 
 The same 2026-12-07 session ruled the scripting stack (the hand-rolled
 WASM interpreter; rhai and wasmi never enter — wasmi sanctioned only as the
 interpreter arc's temporary dev-only differential-fuzz oracle, deleted
-before landing). That ruling's record of record is
-`docs/engineering-excellence/FUTURE-DEPS-AT-SCALE.md` (it amends
-`FUTURE-SCRIPTING-AND-DEPS.md`, the D-EE-13 ladder); it is noted here
+before landing). That ruling's record of record is the [dependency
+rulings](FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings) section of
+`FUTURE-SCRIPTING-AND-DEPS.md` (the original `FUTURE-DEPS-AT-SCALE.md`, readable
+at `4d0fd29`, amended the D-EE-13 ladder); it is noted here
 because the two rulings together fix the dependency end state the campaign
 is building toward: the SDL3 carve as the sole remaining registry surface.

@@ -331,7 +331,9 @@ declared until it closes; E-6 (the hand-rolled WGSL shader compiler) begins
 only after E-5 + DE-4 and `naga` remains until it closes; the SDL3 carve
 (`sdl3`/`sdl3-sys`/`sdl3-src` + `bitflags`/`libc`/`windows-link` + the C build
 toolchain) is the sole sanctioned registry surface** (the 2026-12-07
-FUTURE-DEPS-AT-SCALE ruling).
+FUTURE-DEPS-AT-SCALE ruling — the rulings live in the Dependency rulings
+section above; the original `FUTURE-DEPS-AT-SCALE.md` is readable at
+`4d0fd29`).
 
 #### The census, remeasured at this tree
 
@@ -452,8 +454,10 @@ re-measure law: "never inherit this brief's numbers unmeasured"). Where the
 brief's §2/§5 estimates diverge from the measurements, the divergence is
 recorded with its reconciliation — never silently repined, never
 reinterpreted. The census gate (`scripts/dep-census.sh`, wired into
-`engine-ci.yml` by this lane) pins the §A values; the count-gate selftest
-enforces the §A.4 arithmetic and the gate's structural shape.
+`engine-ci.yml` by this lane) pins the original record's Part A values
+(`depelim-baseline.md` §A, readable at `4d0fd29` via the Original-record
+permalink at this section's head); the count-gate selftest enforces the
+§A.4 arithmetic and the gate's structural shape.
 
 ---
 

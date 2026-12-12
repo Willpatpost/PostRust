@@ -1014,8 +1014,11 @@ the guide shipped in the directory IS the walkthrough script:
 - The reopen checks: the crate's identity/transform equality and the
   post-restart `Ctrl+Z` behavior (FIRST-RUN.txt's own claims, which the tree
   pins headlessly — §0).
-- Archived logs at the campaign logs dir (the rig-session precedent:
-  `RIG-SESSION-2026-11-30.md`, `RIG-SESSION-2026-12-01.md`).
+- Archived logs at the campaign logs dir (the rig-session precedent —
+  `RIG-SESSION-2026-11-30.md` / `RIG-SESSION-2026-12-01.md`, removed at the
+  2026-12-11 consolidation: the [document-history](README.md#document-history)
+  rows link the `4d0fd29` originals and map them to the
+  [device follow-ups](PROGRAM-REGISTER.md#device-follow-ups)).
 - **Honest-failure rule**: a refusal that differs from FIRST-RUN.txt's text,
   a fallback that does not render, or a crash is a FINDING recorded verbatim
   — never papered over; the gate stays open and the finding routes through
@@ -1078,7 +1081,9 @@ cargo test -p engine-slice --test render_lifecycle_faults --release -- \
 ```
 
 (the battery's own documented invocation; the rig's real-driver routing per
-`RIG-SESSION-2026-12-01.md` — `SDL_VIDEODRIVER=windows`, the rig driver does
+`RIG-SESSION-2026-12-01.md` — readable at `4d0fd29` via the
+[document-history](README.md#document-history) row — `SDL_VIDEODRIVER=windows`,
+the rig driver does
 not implement `VK_EXT_headless_surface`). Evidence to capture: the per-site
 CA-10 lines (failed, released, retried, elapsed), the validation counters,
 and — for the two arms specifically — the route each branch was driven
