@@ -10,11 +10,11 @@
 use std::cell::Cell;
 use std::ffi::{CStr, CString};
 
+use ash::Device;
 use ash::ext;
 use ash::khr;
 use ash::vk;
 use ash::vk::Handle;
-use ash::{Device, Instance};
 
 use sdl3::video::Window as SdlWindow;
 
@@ -71,28 +71,17 @@ pub(crate) struct VulkanContext {
     // `docs/depelim-e5-l2-bootstrap.md`.
     #[allow(dead_code)]
     pub entry: super::ffi::wrappers::Entry,
-    /// The ash Instance veneer REBUILT FROM OUR PROC CHAIN (design §9's
-    /// raw-handle seam): every cross-file consumer's instance-level call
-    /// rides the same loader pointers our `InstanceTable` loaded (the
-    /// closures ride our tables' proc fns — the pointers are identical to
-    /// what ash would load). The creation path itself rides the hand-rolled
-    /// chain; this field is the seam for the un-migrated callers. L3h:
-    /// this file's own queries + the interior instance trio
-    /// (sky_draw's/corner.rs's/resources.rs's property queries) moved to
-    /// the `ffi_instance` field below — this veneer serves the remaining
-    /// cross-file riders (textures.rs's format probes + the last band's
-    /// identical property queries) until their own landings.
-    pub instance: Instance,
     /// OUR instance wrapper (design §9's raw-handle seam — the twin of
     /// `ffi_device`'s shape; L3h): the SAME `create_instance`
-    /// construction BESIDE the ash veneer above — ONE construction, no
-    /// re-resolution (the L3c ruling's deferred collapse — the
-    /// `create_instance` local BECOMES this field). The context's own
-    /// queries + the collapsed interior seams read through
-    /// [`Self::ffi_instance`]. The veneer above serves the un-migrated
-    /// callers; this field serves the migrated reads with our types —
-    /// zero per-call conversions. The two coexist until the last
-    /// consumer's landing, when BOTH the veneer and this accessor die.
+    /// construction — ONE construction, no re-resolution (the L3c
+    /// ruling's deferred collapse — the `create_instance` local BECOMES
+    /// this field). The context's own queries + the collapsed interior
+    /// seams read through [`Self::ffi_instance`]. L3p: the ash Instance
+    /// veneer that stood beside it (the cross-file seam's field) is
+    /// RETIRED — reflection_draw's property query was its last reader,
+    /// so the field died with its last consumer (design §9's collapse
+    /// law; the final landing removes the ash types themselves). This
+    /// wrapper is the surviving instance face.
     pub(crate) ffi_instance: FfiInstance,
     pub messenger: vk::DebugUtilsMessengerEXT,
     /// OUR debug-utils loader (design §5-§6) — ALL of its call sites are
@@ -653,28 +642,13 @@ impl VulkanContext {
         // Drop/destroy ownership artifact is
         // `docs/depelim-e5-l2-bootstrap.md`).
 
-        // THE VENEER SEAM (design §9, named + dated in
-        // `docs/depelim-e5-l2-bootstrap.md`): the context's `instance`
-        // field is an ash veneer REBUILT FROM OUR PROC CHAIN — the
-        // PUBLIC ash 0.38 constructor (`Instance::load_with`, verified
-        // at source); the closure rides our table's proc fn; the
-        // pointers are identical to what ash would load. Every
-        // cross-file consumer's ash-typed instance call rides this
-        // veneer unchanged. (L3h: this file's own queries + the
-        // interior trio moved to the `ffi_instance` field — the
-        // `create_instance` local becomes that field; the field's doc
-        // records the split.)
+        // L3p: the ash Instance veneer that stood here (rebuilt from
+        // our proc chain for the un-migrated cross-file callers) is
+        // RETIRED — reflection_draw's property query was its last
+        // reader (design §9's collapse law; the final landing removes
+        // the ash types themselves). The `ffi_instance` field below is
+        // the ONE surviving instance face.
         let instance_handle = instance.handle();
-        // SAFETY: `load_with`'s contract — the loader closure resolves
-        // every instance-level name through our live GIPA (the same
-        // loader, the same table entries ash would load);
-        // `instance_handle` is the valid instance just created.
-        let instance_veneer = unsafe {
-            ash::Instance::load_with(
-                |name| instance.get_proc_addr(name),
-                vk::Instance::from_raw(instance_handle.as_raw()),
-            )
-        };
         // SAFETY: SDL FFI — the window reference outlives the call
         // and the instance handle is the live one just created; the
         // surface is an instance child destroyed before
@@ -1014,7 +988,9 @@ impl VulkanContext {
 
         let mut context = VulkanContext {
             entry,
-            instance: instance_veneer,
+            // L3p: the ash Instance veneer that stood beside this
+            // field is RETIRED (its last reader, reflection_draw's
+            // property query, rides `ffi_instance` now).
             // The SAME creation's our-wrapper (the handle + the table the
             // bootstrap loaded — one construction, no re-resolution; the
             // field doc states the coexistence — L3h).

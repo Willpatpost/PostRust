@@ -2764,15 +2764,14 @@ fn record_command_buffer(
         // region is disjoint per slot); the command buffer is
         // recording, before the scene pass; the targets were
         // ensured against the live extent and this same HDR pass
-        // object after the acquire. L3l: reflection_draw is
-        // un-migrated (design §8's LAST band) — its recording face
-        // is vk-typed (the command, the HDR pass handle, the
-        // extent); the frame's values convert at these named
-        // edges (value-identical raw handoffs; collapse at
-        // reflection_draw.rs's own migration — the L3a-4 row's
-        // class). The sub-recorders are unsafe fn contracts (the
-        // unsafe stays at their call sites — the frame's former
-        // whole-cascade block's contract, unchanged).
+        // object after the acquire. L3p (the L3l-4 row's designated
+        // collapse): reflection's command/extent faces flipped with
+        // its own migration — the frame's values are same-typed
+        // handoffs now (the era's conversions DELETED, the L3b
+        // truth-up law). The HDR pass holds post_draw's vk face (the
+        // LAST band's closer). The sub-recorder is an unsafe fn
+        // contract — the unsafe stays at its call site (the frame's
+        // former whole-cascade block's contract, unchanged).
         unsafe {
             // SAFETY: the mirrored params region is disjoint per slot
             // and this slot's fence wait passed (Phase 3 — the frame
@@ -2785,10 +2784,10 @@ fn record_command_buffer(
             reflection_state.record_reflection_pass(
                 ctx,
                 corner,
-                vk::CommandBuffer::from_raw(command.as_raw()),
+                command,
                 post_state.hdr_render_pass(),
                 slot,
-                vk::Extent2D {
+                ftypes::Extent2D {
                     width: extent.width,
                     height: extent.height,
                 },
@@ -2820,8 +2819,10 @@ fn record_command_buffer(
             // flow's ownership discipline).
             reflection_state.record_read_barrier(
                 ctx,
-                vk::CommandBuffer::from_raw(command.as_raw()),
+                command,
                 slot,
+                // HELD (post_draw's face): the shared-depth image is
+                // the post state's ash handle.
                 plan.depth_pair_waw().then(|| {
                     pipes
                         .shared_depth
@@ -3163,12 +3164,13 @@ fn record_command_buffer(
                 // inside the main render pass, past the scene
                 // draws; this slot's corner FrameParams region
                 // holds the true camera (the frame flow's write).
-                // L3l: reflection_draw's recording face is vk-typed
-                // (the LAST band) — the command converts at this
-                // named edge (value-identical); the sub-recorder
-                // is an unsafe fn (the unsafe stays at its call
-                // site — the frame's former whole-cascade block's
-                // contract, unchanged).
+                // L3p (the L3l-4 row's designated collapse):
+                // reflection's recording face is the ffi
+                // transcription's now — the command is a same-typed
+                // handoff (the era's conversion DELETED, the L3b
+                // truth-up law); the sub-recorder is an unsafe fn (the
+                // unsafe stays at its call site — the frame's former
+                // whole-cascade block's contract, unchanged).
                 if plan.uses.wet
                     && let (Some(reflection_state), Some(corner)) = (&pipes.reflection, &ctx.corner)
                 {
@@ -3181,7 +3183,7 @@ fn record_command_buffer(
                         reflection_state.record_ground_redraw(
                             ctx,
                             corner,
-                            vk::CommandBuffer::from_raw(command.as_raw()),
+                            command,
                             slot,
                             false,
                             corner.receiver_range(),

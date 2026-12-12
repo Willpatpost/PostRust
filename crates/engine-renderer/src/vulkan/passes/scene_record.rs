@@ -27,11 +27,6 @@ use crate::vulkan::corner;
 use crate::vulkan::ffi::types as ftypes;
 use crate::vulkan::shadow_draw;
 use crate::vulkan::sky_draw;
-use ash::vk;
-// The ash Handle trait — the L3a interior seams' ash→ffi conversions
-// read the ash handles' `as_raw` through it (the ffi side's `from_raw`
-// is inherent on the transcriptions; no conflict).
-use ash::vk::Handle;
 
 /// The wet-ground receiver redraw's placement inside the scene
 /// pass (the audit's finding 14 corrective): the recorder slots the
@@ -212,14 +207,14 @@ unsafe fn record_wet_receiver(
         // SAFETY: this function's documented contract — the same
         // argument the two arms' identical closures carried.
         unsafe {
+            // L3p (the L3a-4 row's designated collapse —
+            // reflection_draw's own migration): the command is a
+            // same-typed handoff now (the era's conversion DELETED,
+            // the L3b truth-up law).
             reflection_state.record_ground_redraw(
                 ctx,
                 corner,
-                // L3a seam (design §9): reflection_draw.rs is un-migrated
-                // — its record_ground_redraw takes the ash command-buffer
-                // handle; the raw-value conversion collapses at
-                // reflection_draw.rs's own landing.
-                vk::CommandBuffer::from_raw(cmd.as_raw()),
+                cmd,
                 slot,
                 ground.in_hdr(),
                 corner.receiver_range(),

@@ -42,6 +42,7 @@
 //! entry here (the same value the caller passed per call before the
 //! collapse — nothing runs between the call and the entry).
 
+use crate::vulkan::ffi::types as ftypes;
 use crate::vulkan::frame::{FramePolicy, InternalFrame};
 use crate::vulkan::frame_plan::FramePlan;
 use ash::vk;
@@ -363,12 +364,18 @@ fn ensure_extent_targets(
 ) -> Result<(), crate::vulkan::RendererError> {
     // L3l (the L3f-1 row's consumer edges — frame.rs's migration): the
     // swapchain state's extent/views/depth_format fields are the ffi
-    // transcription's now; the post/reflection target faces are vk-
-    // typed (post_draw/reflection_draw are design §8's LAST band —
-    // their own migrations own those flips). Every value below converts
-    // at THIS function's named edges (value-identical raw handoffs;
-    // the extent's u32 fields carry the same bits either way).
+    // transcription's now. L3p (the L3l-3 row's designated reflection
+    // edge): reflection's faces flipped with its own migration — its
+    // extent/depth_format are same-typed handoffs now (the era's
+    // conversions DELETED, the L3b truth-up law). post_draw's faces
+    // HOLD (the LAST band's closer): its extent converts at THIS
+    // function's named edge (value-identical raw handoff; the extent's
+    // u32 fields carry the same bits either way).
     let extent = vk::Extent2D {
+        width: swapchain.extent.width,
+        height: swapchain.extent.height,
+    };
+    let reflection_extent = ftypes::Extent2D {
         width: swapchain.extent.width,
         height: swapchain.extent.height,
     };
@@ -383,7 +390,7 @@ fn ensure_extent_targets(
         post_state.release_stale_targets(ctx, extent, swapchain.generation);
     }
     if let Some(reflection_state) = &mut pipes.reflection {
-        reflection_state.release_stale_targets(ctx, extent, swapchain.generation);
+        reflection_state.release_stale_targets(ctx, reflection_extent, swapchain.generation);
     }
     if let Some(shared_depth) = &mut pipes.shared_depth {
         shared_depth.release_if_stale(
@@ -418,11 +425,16 @@ fn ensure_extent_targets(
     {
         reflection_state.ensure_targets(
             ctx,
-            extent,
+            reflection_extent,
             corner,
+            // HELD (post_draw's face): the HDR pass rides the post
+            // state's ash-typed object (the LAST band's closer owns
+            // the flip).
             post_state.hdr_render_pass(),
             swapchain.generation,
-            vk::Format::from_raw(swapchain.depth_format.as_raw()),
+            // L3p: the depth format is a same-typed handoff now (the
+            // era's conversion DELETED).
+            swapchain.depth_format,
             &mut pipes.shared_depth,
         )?;
     }
