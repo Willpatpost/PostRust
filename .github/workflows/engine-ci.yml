@@ -313,13 +313,16 @@ jobs:
           # F-10 audit found ungated) AND the two engine-persist
           # reclamation seams (behind engine-persist's own
           # crash-test-seams feature, forwarded from engine-slice's)
-          # are nm-verified absent.
-          persist_arms=$(nm "$rlib" | grep -c "ARM_RECLAIM_MID_UNIT\|ARM_RECLAIM_LAST_UNIT" || true)
+          # are nm-verified absent. (PERSIST-RACE, 2026-12-12) The
+          # bound-journal creation-gap seam joins the set: its
+          # park/report surface is test-only behind the same feature
+          # and must be equally absent from the shipping artifact.
+          persist_arms=$(nm "$rlib" | grep -c "ARM_RECLAIM_MID_UNIT\|ARM_RECLAIM_LAST_UNIT\|creation_gap_seam" || true)
           if [ "$persist_arms" != "0" ]; then
-            echo "the feature-disabled build carries the reclamation crash-seam arms ($persist_arms matches)"
+            echo "the feature-disabled build carries the crash-seam arms ($persist_arms matches)"
             exit 1
           fi
-          echo "crash-seam isolation verified: 0 reclamation crash-seam symbols in the feature-disabled engine-persist rlib"
+          echo "crash-seam isolation verified: 0 crash-seam symbols (reclamation + creation-gap) in the feature-disabled engine-persist rlib"
           slice_rlib="target/debug/libengine_slice.rlib"
           if [ -f "$slice_rlib" ]; then
             arms=$(nm "$slice_rlib" | grep -c "ARM_RECLAIM_BEFORE_COMPLETION\|ARM_MID_INSTALL_EXIT\|ARM_AFTER_COVERING_EXIT\|ARM_AFTER_SK_EXIT\|ARM_RECLAIM_AFTER_AUDIT\|ARM_RECLAIM_AFTER_MEDIUM" || true)
