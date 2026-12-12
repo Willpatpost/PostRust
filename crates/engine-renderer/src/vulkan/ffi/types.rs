@@ -1,7 +1,7 @@
 //! The Vulkan registry transcription — the `repr(C)` type surface the
 //! measured renderer call closure requires.
 //!
-//! **Provenance (design `depelim-e5-design.md` §4, ruling DE-3):** every
+//! **Provenance (design `FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration` §4, ruling DE-3):** every
 //! type below is transcribed from the Khronos Vulkan registry, tag
 //! **v1.3.281** (Apache-2.0 OR MIT; ash's own registry pin, so the parity
 //! battery can cross-check byte-for-byte), via `vk.xml` — the registry is

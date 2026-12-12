@@ -1877,7 +1877,7 @@ mod tests {
     #[test]
     fn a_wide_near_mask_refuses_before_the_column_walks() {
         // (PR #176, the dec2 C3 gate-ordering item —
-        // docs/dec2consolidated.md:405-407) The v1 near-mask bound
+        // docs/engineering-excellence/PROGRAM-REGISTER.md#december-campaign-and-workloads) The v1 near-mask bound
         // fires at the READ, ahead of the seven 1,000-element column
         // walks: a wide mask refuses the section by its own typed
         // vocabulary before the decoder spends the column

@@ -1,5 +1,5 @@
 //! The hand-rolled platform library loader — the FFI core's only contact
-//! with the OS dynamic-loader surface (design `depelim-e5-design.md` §2,
+//! with the OS dynamic-loader surface (design `FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration` §2,
 //! ruling DE-3: **no `libloading`**; raw externs, zero new dependencies).
 //!
 //! **Provenance and parity:**

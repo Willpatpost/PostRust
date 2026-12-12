@@ -68,7 +68,7 @@ pub(crate) struct VulkanContext {
     // while the instance is alive would unload the library under live
     // handles. The context field is that guard (platform.rs's lifetime
     // law); the Drop/destroy ownership artifact is
-    // `docs/depelim-e5-l2-bootstrap.md`.
+    // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`.
     #[allow(dead_code)]
     pub entry: super::ffi::wrappers::Entry,
     /// OUR instance wrapper (design §9's raw-handle seam — the twin of
@@ -94,7 +94,7 @@ pub(crate) struct VulkanContext {
     /// and EVERY `destroy_surface` site (the partial-init ladders + the
     /// teardown manifest). The ash `surface_ext` loader that served the
     /// cross-file capabilities sites died at L3f (the seam collapse —
-    /// `docs/depelim-e5-l2-bootstrap.md` §3's seam 3).
+    /// `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams` §3's seam 3).
     pub surface_loader: SurfaceLoader,
     /// OUR VK_KHR_swapchain loader (design §5 — LANDED at L3f, the
     /// swapchain migration; the table resolves through this instance's
@@ -116,7 +116,7 @@ pub(crate) struct VulkanContext {
     /// [`Self::ffi_device`]) serves the migrated passes with our types —
     /// zero per-call conversions. The two coexist until the last
     /// consumer's landing, when BOTH the veneer and this accessor die
-    /// (the seam inventory: `docs/depelim-e5-l2-bootstrap.md` §3, folded
+    /// (the seam inventory: `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams` §3, folded
     /// with L3a's record in the E-5 evidence).
     pub(crate) ffi_device: FfiDevice,
     /// The context's graphics queue — L3l (the frame band — the L3i-3
@@ -640,7 +640,7 @@ impl VulkanContext {
         // owner for its object (our loaders/methods on the creation
         // path; the teardown manifest keeps its own order — the
         // Drop/destroy ownership artifact is
-        // `docs/depelim-e5-l2-bootstrap.md`).
+        // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`).
 
         // L3p: the ash Instance veneer that stood here (rebuilt from
         // our proc chain for the un-migrated cross-file callers) is
@@ -902,7 +902,7 @@ impl VulkanContext {
         let graphics_queue = device.get_device_queue(graphics_family, 0);
         // THE DEVICE VENEER SEAM (design §9 — the device-level twin of
         // the instance seam above, named + dated in
-        // `docs/depelim-e5-l2-bootstrap.md`): the context's `device`
+        // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`): the context's `device`
         // field is an ash veneer REBUILT FROM OUR PROC CHAIN — the
         // PUBLIC ash 0.38 constructor (`Device::load_with`, verified at
         // source); the closure rides our GDPA (ash's exact device-level
@@ -1979,13 +1979,13 @@ impl VulkanContext {
         // The teardown manifest keeps its order; the messenger + the
         // surface route through OUR loaders (the ash-typed handles
         // convert at the site — the raw-handle seam, named in
-        // `docs/depelim-e5-l2-bootstrap.md`), and the pipeline cache,
+        // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`), and the pipeline cache,
         // the device, and the instance ride OUR chain TOO (L3h — the
         // last three ash-veneer rungs flipped; the same raw handles,
         // the same loader pointers our tables loaded). Each object is
         // still destroyed EXACTLY ONCE by its manifest rung — the
         // Drop/destroy ownership artifact is
-        // `docs/depelim-e5-l2-bootstrap.md`.
+        // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`.
         if self.messenger != vk::DebugUtilsMessengerEXT::null() {
             // SAFETY: the live instance + the messenger this context
             // created (the field's non-null guard — the optional-

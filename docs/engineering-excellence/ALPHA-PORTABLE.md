@@ -15,7 +15,7 @@ first-Linux-tester caveat, the walkthrough checklist; see "The
 Linux platform section" below; the Windows alpha's definition stays
 pinned at `5c9d9d9` and untouched per the engagement's §2
 amendment). The 2026-12-03 P2-macOS ruling (RATIFIED —
-`DECISION-P2-macos-runtime-stack.md`, option a1: bundle +
+[P2 macOS runtime](DECISIONS.md#p2-macos-runtime), option a1: bundle +
 self-configure) adds the macOS platform section and the Linux SDL
 build-requirements statement (lane pp1m, docs-only; the macOS
 behavior itself is lane pp2c's implementation, live on this
@@ -541,7 +541,7 @@ The 2026-12-03 P2-macOS ruling closes the one platform without an
 in-box Vulkan loader: **the macOS alpha carries its own Vulkan
 stack beside the executable and configures itself at renderer
 start** — option (a1), bundle + self-configure, RATIFIED in
-`DECISION-P2-macos-runtime-stack.md` (the owner directive of
+[P2 macOS runtime](DECISIONS.md#p2-macos-runtime) (the owner directive of
 2026-12-03 ruled all six §10 points as drafted). The behavior is
 LIVE on this branch (lane pp2c's implementation:
 `crates/engine-renderer/src/vulkan/loader_stack.rs`, the context
@@ -615,7 +615,7 @@ refuses at construction, typed).
   directory — one command covers every entry); a
   quarantine-blocked dlopen lands in the typed bundled-loader-open
   refusal (below), never a silent failure. Codesigning stays
-  deferred to the installer stage per `FUTURE-APP.md`.
+  deferred to the installer stage per [Product direction](PROGRAM-REGISTER.md#product-direction).
 
 ### The measured macOS runtime pieces (the consolidated P0-mac record)
 
@@ -887,3 +887,163 @@ in-crate module's battery
 (`cargo test -p engine-slice --lib app::sample`), not in
 `tests/sample_alpha.rs` — which keeps the mesh-side legs and
 points here.
+
+## Windows and GPU checklist
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/R3-RIG-LEG-PREP.md)
+
+### 1. Owner leg 1 — the clean-Windows walkthrough (the exit demonstration)
+
+The M5 exit demonstration (`EDITOR-ROADMAP.md:85`), in its ratified current
+shape (the portable directory, §1e LAW — "install" = copy the directory; the
+installer question is owner-gated post-alpha). The authoritative checklist is
+`ALPHA-PORTABLE.md:221`–`:283` (items 1–7); this section is the R3-gate
+cut of it — what to build, what to run, what evidence to capture.
+
+#### 1.1 What to build (on the rig, before the clean machine)
+
+1. **Freeze the release tree.** Record `git rev-parse HEAD` FIRST — the
+   walkthrough report is meaningless without it (the replay fixture's own
+   recipe discipline). The expected candidate is the pp chain's composed
+   merge head; the Windows alpha's recorded definition pin is `5c9d9d9`
+   (`ALPHA-PORTABLE.md:13`–`:16`) — if the gate runs at a later head, the
+   report says so explicitly and the delta is named.
+2. `cargo build --release -p engine-slice` (exit 0; default features —
+   `sqlite` + `presentation`, `crash-test-seams` stays OFF;
+   `ALPHA-PORTABLE.md:146`–`:156`). No `--features` flag.
+3. Assemble the alpha directory per `ALPHA-PORTABLE.md:158`–`:184`: the exe,
+   `sample/crate-mesh.glb`, `sample/FIRST-RUN.txt` as `README.txt`, and
+   `vcruntime140.dll` from the build machine's `System32` (Windows
+   assemblies). NO sample-project step (the shipped default carries none —
+   the 2026-12-02 ruling (a); see §3's gated list).
+4. **Pre-flight the tree's own headless checks at the same head** (minutes,
+   no GPU): the E10 battery, the replay fixture, and the sample identity pin
+   (§0's commands) — the walkthrough's confidence that the tree it ships is
+   the tree the pins describe.
+
+#### 1.2 What to run (on the clean Windows machine)
+
+The machine: clean Windows 10/11, a Vulkan-capable GPU driver, no dev tools
+(`ALPHA-PORTABLE.md:226`–`:228`, item 1). Then exactly FIRST-RUN.txt's flow —
+the guide shipped in the directory IS the walkthrough script:
+
+1. **First run**: run `engine-slice.exe` (double-click, no arguments). The
+   project hub opens (New, Open, Recent, Settings, Guides, Quit). A missing
+   runtime piece fails here, visibly — this step proves the shipped
+   `vcruntime140.dll` and the driver's Vulkan loader on a machine that has
+   neither dev tools nor anything else installed.
+2. **The first project** (FIRST-RUN.txt "First run" step 2 + "Importing the
+   mesh yourself"): New project → Import (`I`) → `crate-mesh.glb` → placed
+   where the built-in crate was; then the authoring loop — select and move
+   the crate (drag + the inspector's numeric X field), Save (`S`), Play
+   (`P`) / move with WASD / jump / sprint / `C` camera toggle / Pause (`P`)
+   / Step One Tick (`T`) / Stop (`Esc` — the authored room returns), Save,
+   Quit (`Q`), reopen from the hub (same identity and transform), `Ctrl+Z`
+   after the reopen (the undo history survived the restart).
+3. **The two refusal legs** (FIRST-RUN.txt "Expected refusals"): delete the
+   mesh inside the project's `assets\` → reopen → the typed missing-asset
+   error with the built-in-crate fallback, edits still save, restore heals;
+   corrupt `crate-mesh.glb` → import → the typed refusal, the import form
+   stays live, the working asset untouched.
+
+#### 1.3 What evidence to capture (the E-8 discipline)
+
+- The release-tree SHA (step 1.1.1) and the build exit/status line.
+- Per walkthrough step: what was done, what appeared (the hub, the editor
+  room with the crate, the typed refusal text verbatim), pass/fail.
+- The reopen checks: the crate's identity/transform equality and the
+  post-restart `Ctrl+Z` behavior (FIRST-RUN.txt's own claims, which the tree
+  pins headlessly — §0).
+- Archived logs at the campaign logs dir (the rig-session precedent:
+  `RIG-SESSION-2026-11-30.md`, `RIG-SESSION-2026-12-01.md`).
+- **Honest-failure rule**: a refusal that differs from FIRST-RUN.txt's text,
+  a fallback that does not render, or a crash is a FINDING recorded verbatim
+  — never papered over; the gate stays open and the finding routes through
+  the lead as a new lane.
+
+### 2. Owner leg 2 — both semaphore-replacement branches on the physical GPU
+
+The frame-slot recovery's two replacement arms
+(`ALPHA-PORTABLE.md:267`–`:279`, item 6), all anchors at `39a22c2`:
+
+- **The ACQUIRE branch** — `crates/engine-renderer/src/vulkan/frame.rs:1805`–`:1810`:
+  `!semaphore_trusted` (a FAILED direct release present,
+  `frame.rs:1613`/`:1622`) may leave the acquire semaphore's signal
+  unconsumed; the arm replaces `frames.image_available[slot]`
+  ("release (acquire semaphore replacement)").
+- **The PRESENT branch** — `crates/engine-renderer/src/vulkan/frame.rs:1811`–`:1817`:
+  `replace_present_semaphore` (set when the first-use TRANSITION release's
+  present is rejected — out-of-date at `frame.rs:1752`–`:1761`, the
+  RENDER-13 hard-failure arm at `:1763`–`:1774`) replaces
+  `frames.present_semaphores[image_index]` ("release (present semaphore
+  replacement)") because the transition submit already consumed the acquire
+  wait.
+- **The shared mechanism** — both arms run only after the queue-idle drain
+  proof (`frame.rs:1799`–`:1804`), allocate a fresh semaphore
+  (`frame.rs:1828`–`:1831`), and swap through `replace_idle_semaphore`
+  (`frame.rs:1851`–`:1862`): the slot is swapped FIRST, so a FAILED
+  allocation leaves the old handle owned by frame teardown — never a
+  dangling destroy.
+
+**What is already proven (the automated halves, green at this tree):**
+
+- The CPU-side regression `semaphore_replacement_retires_only_after_a_successful_allocation`
+  (`frame.rs:3389`–`:3406`) pins the retire-only-after-success contract, and
+  `out_of_date_present_requests_recreation_after_submission`
+  (`frame.rs:3340`) pins the out-of-date latch — both in the engine-renderer
+  lib, green in CI on every leg (the astra pair, first rig-validated in the
+  2026-11-30 rig session).
+- The CA-10 fault battery `post_acquire_failures_release_the_slot`
+  (`engine-slice/tests/render_lifecycle_faults.rs:268`–`:347`) drives a
+  failure at each post-acquire boundary — including the present-semaphore
+  creation knob `LifecycleFaultSite::FramePresentSemaphore`
+  (`frame.rs:501`, `config.rs:211`–`:212`) — asserting the slot never strands
+  and the release stays validation-clean. `#[ignore]d`: rig/lavapipe only,
+  the serial release form (`render_lifecycle_faults.rs:53`–`:56`).
+
+**What the rig leg adds (the un-witnessed half):** the device-level behavior
+of BOTH replacement arms under a real presentation failure on the physical
+GPU — the arms' fresh `create_semaphore` succeeding or failing on a real
+driver after a real rejected/failed release present, with the stale-handle
+retire order and validation cleanliness witnessed on-device rather than
+CPU-modeled. Until it is witnessed, the "renderer teardown handles failed
+replacement cleanly" row of the roadmap's RELEASE DECISIONS table stays the
+gate it is (`ALPHA-PORTABLE.md:276`–`:279`).
+
+**The rig run form** (the E-8 discipline — release, serial, archived):
+
+```text
+cargo test -p engine-slice --test render_lifecycle_faults --release -- \
+    --ignored --nocapture --test-threads=1
+```
+
+(the battery's own documented invocation; the rig's real-driver routing per
+`RIG-SESSION-2026-12-01.md` — `SDL_VIDEODRIVER=windows`, the rig driver does
+not implement `VK_EXT_headless_surface`). Evidence to capture: the per-site
+CA-10 lines (failed, released, retried, elapsed), the validation counters,
+and — for the two arms specifically — the route each branch was driven
+through (an out-of-date at the direct release for the acquire arm; a
+rejected transition-release present for the present arm), with the recovery's
+typed error text if the fresh allocation itself fails. If neither arm can be
+driven by any available route on the rig, that is itself the finding to
+record (the gate language assumes both are reachable; the honest record
+names what was reachable and how).
+
+### 3. The GATED list — NOT in this prep, owner-gated
+
+- **First-run sample authoring at the installed path** — CD-06: keep
+  distribution closed until the M5 gates pass; the first-run authoring /
+  bootstrap choice is made AFTER the gate. The in-crate sample-project
+  generator (`app/sample.rs`, test-tier, presentation-gated) stays the
+  in-place-assembly tooling record; the SHIPPED alpha carries no
+  sample-project (the 2026-12-02 ruling (a)).
+- **Installer/distribute** — the §4 hard stop (`ALPHA-PORTABLE.md` header):
+  distributing the alpha is owner-gated; everything in this doc PREPARES it.
+  No installer tooling, no packaging dependencies (the §1e dependency-pillar
+  line).
+- **The R4 1a scripting-seam replay fixture** — future work on its own
+  register row (BLOCKED-ON-OWNER CD-11 adjacency); this lane did not
+  implement it and no gameplay item is in scope here.
+- **New dependencies of any kind** — CD-09/CD-10: an owner decision, never a
+  lane's convenience; this prep adds none (docs-only lane, zero source
+  changes).

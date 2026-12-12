@@ -1,4 +1,117 @@
-# Program Decisions (D-EE-*)
+# Engineering decisions and designs
+
+Consult [owner rulings](RULINGS.md) for authorization and the
+[register](PROGRAM-REGISTER.md) for implementation status. Individual
+records retain the scope and alternatives at the time of each decision.
+The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
+
+- [Session writes and verification](#session-writes)
+- [Program decisions D-EE-01 through D-EE-13](#program-decisions)
+- [Ten priorities](#ten-priorities)
+- [Editor preview budget](#editor-preview-budget)
+- [M4 journal undo](#m4-journal-undo)
+- [R2 scene document](#r2-scene-document)
+- [CA-14 scene contract](#ca-14-scene-contract)
+- [P5 rotation ledger](#p5-rotation-ledger)
+- [P2 macOS runtime](#p2-macos-runtime)
+- [E9 presentation interpolation](#e9-presentation-interpolation)
+- [E10 headless builds](#e10-headless-builds)
+- [E11 command line](#e11-command-line)
+- [G1 capture publication](#g1-capture-publication)
+- [G5 color and sampling](#g5-color-and-sampling)
+- [G8 resource growth](#g8-resource-growth)
+- [R9 cascade retirement](#r9-cascade-retirement)
+- [T10 oversized objects](#t10-oversized-objects)
+- [CD-11 shape mapping](#cd-11-shape-mapping)
+- [Engineering charter](#engineering-charter)
+
+## Session writes
+
+The editor keeps one verified SQLite writer while it holds the project
+lock. The same verified walk selects the scene and establishes the expected
+parent. The bounded undo walk uses that connection and recovery rejects a
+changed head. Each append still compares its parent in the transaction.
+An explicit disk audit opens an independent reader. Close drops the writer
+before checkpointing and releasing the lock.
+
+Reopening for every edit repeated cold validation and could select a new
+parent for an old in-memory document. Retaining the writer costs one live
+connection per open project. Trusting an auxiliary head without validation
+would change the recovery guarantee. Cold validation still scales with
+history. No schema, hash, save format, test count or grading rule changed.
+
+### Windows save comparison
+
+At each initial history depth, the test checkpoints a closed store and
+copies it. It performs 101 successive translations through the service and
+compares every accepted revision ID and durability outcome with the same
+append on a freshly opened copy. It checks encoded scene bytes on each
+edit and audits the final saved scene. Both chains grow during the run.
+Times include service work on the retained side and open, append and drop
+on the reference side. Median and p99 are sorted samples 51 and 100.
+
+| Initial unrelated records | Cold records | Retained median / p99 (ms) | Reopened median / p99 (ms) |
+| ---: | ---: | ---: | ---: |
+| 0 | 4 | 0.998 / 1.344 | 6.313 / 7.384 |
+| 16 | 20 | 0.992 / 1.478 | 6.527 / 7.232 |
+| 256 | 260 | 1.068 / 1.396 | 7.649 / 8.804 |
+
+The stale-parent test covers foreign commits both before preparation and
+between preparation and append. Timings are one Windows observation.
+The comparison does not measure total startup, hardware residency or
+cross-platform latency.
+
+### Feature coverage and reproduction
+
+Replay uses the storage-independent play module in the local-only build.
+Database-only backup and rotation cases require SQLite. The CLI checks
+successful campaign creation with SQLite and the explicit provider refusal
+without it. This resolves the local Clippy failure in the earlier
+[ten-priority review](#ten-priorities). Its original results remain below.
+
+The initial implementation at `a23290b8`, tree
+`dcb0f1d0d18afc96ac1488be941c2c4e8a6ba483`, passed the Windows workspace
+suite (3,364 passed, 76 ignored) and the focused local-only tests.
+Both commands exited 0.
+
+```text
+cargo test --locked --workspace --features engine-slice/crash-test-seams,engine-slice/test-support --no-fail-fast
+cargo test --locked -p engine-slice --no-default-features --no-fail-fast --test replay_fixture --test skin_admission --test pp_b3_rotation --test cli_corpus
+```
+
+The presentation-only Clippy check then caught a storage requirement in
+the sample tests. Mesh import can use the renderer without project storage.
+The FA-16 project memory test requires both features. The service test
+now checks the writer head against the accepted revision and requires zero
+previously verified records walked on a normal edit.
+
+The table above uses the release rerun with these changes at `d7d0e93f`,
+source tree `90f881e0a61940aef7f0c21b88a2f68851620706`. Only documentation,
+comment paths and documentation checks differ in the consolidation commit.
+The following Windows commands each exited 0. The presentation-only tests
+passed 33 cases. The editor tests passed 270 with three ignored.
+
+```text
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --no-default-features --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --no-default-features --features presentation --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings
+cargo test --locked -p engine-slice --no-default-features --features presentation --test sample_alpha --test replay_fixture --test cli_corpus
+cargo test --locked -p engine-slice --lib -- app:: --test-threads=4
+cargo test --locked --release -p engine-slice --lib -- verified_projection stale_parent_is --nocapture --test-threads=1
+```
+
+### Documentation scope
+
+Keep the original IDs, checklists, test contracts and choices in topic
+sections. Preserve dated owner text and separate earlier status reports
+from the active lane table. Repeated audit narratives, completed run logs,
+raw traces and obsolete dispatch instructions are linked by commit in the
+[document history](README.md#document-history). The gate counts images
+and checks local links across the collection.
+
+## Program decisions
 
 Accepted program-level decisions with rationale. Charter governs; these record
 choices the charter leaves open. Irreversible/owner-gated items are NOT decided
@@ -10,7 +123,7 @@ here (repository kept, formats, main merges, workflow edits).
 | D-EE-02 | Integration = `refactor/engineering-excellence`; lanes on `ee/<package>` branches in worktrees under `C:\Users\Willp\AppData\Local\Temp\opencode\ee\`; lanes merge to integration under orchestrator review; no PRs to main until final owner GO. | Charter §1/§7; worktree isolation avoids overlapping writers; Temp\opencode is pre-approved scratch. |
 | D-EE-03 | Gates strategy: lanes run fmt + clippy (touched crates) + brief-specified targeted tests; the orchestrator runs the full workspace gates (fmt, clippy --workspace --all-targets -- -D warnings, main-shard/heavy/renderer batteries) on the integrated tree at each integration point, serially. | Protocol §0.6 requires local gates before push; per-lane full workspace gates would thrash build time; benchmark runs serial per charter §3.1. |
 | D-EE-04 | Each lane worktree gets its own `target/` dir; at most 2 concurrent cargo invocations machine-wide; benchmarks serial only. | Shared target dirs across worktrees force full rebuilds (path-dependent package ids) and lock contention; disk is plentiful (3.4 TB); protects timings. |
-| D-EE-05 | Charter copied verbatim to `docs/engineering-excellence/DIRECTIVE.md` (harness attachment had no filesystem copy; provenance note inside). | Charter §2: no chat memory as sole authority. |
+| D-EE-05 | Charter copied verbatim to [Engineering charter](#engineering-charter) (harness attachment had no filesystem copy; provenance note inside). | Charter §2: no chat memory as sole authority. |
 | D-EE-06 | Test-count pins: if program work adds/removes tests, the `.github/workflows/engine-ci.yml` pins are corrected from measured actuals in batched `ci:` commits at integration points, per the repo's standing law; never a silent or unilateral gate change; final PR discloses every pin delta. | Repo law (CURRENT-STATUS §0) supersedes convenience; charter §8 requires no unilateral workflow edits — pin corrections from measured actuals are the repo's own established, evidence-carrying practice, kept narrow and documented. |
 | D-EE-07 | engine-core changes require a brief-scoped determinism argument in the lane report: which byte-packed/fingerprint paths are touched and why digests cannot move; any digest movement = explicit migration entry in the closure report. | Protocol §0.4; charter §4. |
 | D-EE-08 | Lavapipe parity pod stays un-rebuilt until a gate actually requires it (cross-platform visual gates or CI-mirror verification); rebuild recipe on record. | ~15 min rebuild + Docker maintenance cost; not needed for P1 lanes whose evidence is CPU-side; pod is currently empty by owner cleanup. |
@@ -126,7 +239,7 @@ reconciliation (recoverable via commit permalinks).
 ## D-EE-13 (2026-11-29, owner-ratified at the post-campaign discussion): the engine's future-work directions
 
 At the 38/38 campaign close, the owner ruled on the engine's product future (full plans
-in `FUTURE-APP.md` and `FUTURE-SCRIPTING-AND-DEPS.md`):
+in [Product direction](PROGRAM-REGISTER.md#product-direction) and `FUTURE-SCRIPTING-AND-DEPS.md`):
 1. **The product is a game-development engine editor** — standard desktop-app
    distribution (installer + GUI), front door = the industry-standard project hub
    (new/load/settings/guides/quit); projects = campaign roots; one project per editor
@@ -148,9 +261,3152 @@ in `FUTURE-APP.md` and `FUTURE-SCRIPTING-AND-DEPS.md`):
    (rigid-body integration, constraint solver, islands, CCD) is future work sequenced
    after the editor.
 
-## Engineering review · 2026-12-11
+## Ten priorities
 
-[Ten-priority remediation](DECISION-TEN-PRIORITIES.md) records the history target
-contract, independent repair of existing mesh identities, verified scene selection,
-resource admission, memory ownership, performance comparisons and CI pin changes.
-The dependency elimination and hardware acceptance decisions remain in force.
+This is the original review for #250. The [session write follow-up](#session-writes)
+supersedes its per-save validation cost and local-only Clippy result.
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-TEN-PRIORITIES.md)
+
+Review base `0dbb61c3`, implementation tree `8896ff3796954f33562dbff47fb98bcca5073dc3`.
+The implementation tree includes the tests, scripts and CI changes. The
+follow-up documentation describes the same source. The baseline is the
+December 11 audit. An individual green test cannot substitute for the
+other evidence in its row.
+
+### Plan and acceptance criteria
+
+| # | Acceptance criterion | Implementation and remaining verification |
+|---|---|---|
+| 1 | Formatting and warning-free lint across supported builds, current comments | Removed a stale constructor note. Ran the build matrix below. |
+| 2 | Core independent, renderer isolated from persistence, one composition root | Verified all seven manifests. Moved allocation measurement out of combat into shared test support. |
+| 3 | Unrelated work eliminated, end-to-end costs bounded by measured ladders | The document lookup reuses validation. The cold integrity walk still depends on chain length. Culling and reputation have separate scaling batteries. |
+| 4 | Current decisions, register, test and pin provenance | Linked this record from DECISIONS and the program register. The December 7 inventory is dated historical evidence. |
+| 5 | Named workloads, median and p99, exact output comparisons | Release results below. The summary verifies both raw runs and rejects missing or contradictory evidence. |
+| 6 | Warm builds allocate zero, lifetime storage tracks live assets, explicit resource limits | Six overlays enforce zero allocations. Arena churn covers skeletons and clips. CI runs isolated Linux VmHWM collection. Host Wasm constructors now return Result. |
+| 7 | Current graph, accurate behavior and traceable claims | Corrected graph, translation-only undo documentation and dated status. Commands and tree below. |
+| 8 | Retain abstractions only with real callers and remove obsolete modes | Removed the unpinned Wasm measurement branch. The allocation helper has three callers. The former scene reader remains a test oracle. |
+| 9 | No unrelated writes or stale active state, byte-identical replay and saves across platforms | Regression cases and both self-test pins below. Cross-platform verification belongs to the branch CI run. |
+| 10 | Dependency-free core and local-only build, no new direct dependency | Unchanged manifests and lock. Verified the existing Linux census. |
+
+### Decisions
+
+- **History.** Keep the object ID on the undo and redo receipts. A recovered
+  edit can legitimately target a surviving object other than the visible one.
+  Discarding all prior moves on a reorder would lose that history. A deletion
+  removes the target from both stacks and the recovered tail. Recovery requires
+  continuous presence and stops at an empty document. Save refuses an in-flight
+  drag. A numeric commit reports both definite refusal and uncertainty.
+- **Repair.** A verified existing content identity adds no new reference.
+  Allow each missing source to be restored independently. Keep the per-source
+  budget, the full budget for new references and complete validation during
+  composition. Requiring a complete preview before each repair deadlocks when
+  two files are missing.
+- **FA-07.** Select the first matching revision during the mandatory verified
+  SQLite walk. Expose the selection only on successful open. Refuse a gap
+  preceding a match. A separate latest-row query could select an orphan.
+  No schema, checkpoint or save format changed. Cold validation still visits
+  all required records. Skipping integrity checks to claim constant open time
+  would violate the correctness priority.
+- **FA-08.** Monotonic handles and ordered live maps preserve stale-handle
+  invalidation without tombstones. This trades vector indexing for logarithmic
+  lookup in the live set. Reusing plain indices could alias a later admission.
+- **FA-19.** Seek into sorted disjoint visible spans separately for every
+  material, retaining support for unsorted material tables. The exhaustive
+  oracle compares every ordered draw range.
+- **FA-26/27.** Dormancy uses the same eviction transition as deactivation.
+  The score folds the ordered classification map. A derived ordered candidate
+  index also keeps the public listing independent of unrelated history.
+  A mixed-phase differential test reconstructs both from canonical records.
+- **FA-02.** A verdict alone is insufficient. Check process labels, require
+  the runner's success verdict, compare raw oracle bytes or the runner's
+  selected logical lines and exclude defective routes from protocol coverage.
+  Empty input and stale-success controls run alongside valid examples.
+- **Resource admission.** Host and guest memory/table creation share admission
+  before mutating the store. Host callers must handle the fallible API. A
+  grayed-out or silently truncated resource would change execution semantics.
+
+### Windows release measurements
+
+The command below exited 0. Times are nanoseconds. Empty-candidate scores use
+1,024 evaluations per sample to avoid timer-resolution artifacts. Scene times
+exclude mandatory cold validation. The exhaustive culling column times only
+intersections. The candidate column includes visibility planning.
+
+```text
+cargo test --locked --release -p engine-core -p engine-slice -p engine-renderer -p engine-animation --lib -- verified_projection reputation_cost_ alternating_visibility editor_layout_reuses the_crate_is_a_separate_box released_skeletons --nocapture --test-threads=1
+```
+
+| Workload | Median | p99 | Reference median / p99 |
+|---|---:|---:|---:|
+| Scene, 0 unrelated revisions | 6,200 | 10,900 | 19,000 / 19,300 |
+| Scene, 16 | 6,500 | 10,800 | 124,900 / 130,200 |
+| Scene, 256 | 5,000 | 10,700 | 1,302,700 / 1,723,300 |
+| Alternating visibility, 64 materials | 600 | 800 | 1,400 / 1,700 |
+| Alternating visibility, 256 | 3,200 | 3,300 | 23,400 / 26,900 |
+| Alternating visibility, 1,024 | 15,300 | 18,900 | 341,300 / 404,100 |
+| Reputation, 0 / 64 / 1,024 / 4,096 unrelated records | 3,000 | 3,100 | Canonical scan checked separately |
+| Editor 780×460 | 4,000 | 6,100 | Cold and warm vertex bytes equal |
+| Compact 560×320 | 3,600 | 3,900 | Cold and warm vertex bytes equal |
+| Compact selected | 4,100 | 4,300 | Cold and warm vertex bytes equal |
+| Retained gizmo | 200 | 200 | 300 / 300 |
+
+The three scene inputs required 4, 20 and 260 validated records respectively.
+All 101 samples per size re-encoded to the original bytes. The culling test
+compares 128 samples per size. The editor, compact, compact selected, home,
+import-error and paused views each allocated zero times over 256 warmed builds.
+Gizmo allocations were 256 fresh and zero retained. Arena occupancy returned to
+zero after 1, 64, 1,024 and 4,096 release cycles. Slot counts alone cannot
+establish a process high-water mark.
+
+### Reproduction and CI counts
+
+The following checks exited 0 on the implementation sources. Git Bash ran the
+shell gates. On Windows set `CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu` for
+the Linux-only dependency census. It returned 7/7/0/45/55. The native Windows
+census exits 1 against those Linux pins because the build graph also resolves
+`windows-link` (46). This is why CI runs that gate on Linux.
+
+```text
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --no-default-features --lib --bins -- -D warnings
+cargo clippy --locked -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --no-default-features --features presentation --lib --bins -- -D warnings
+cargo test --locked -p engine-wasm
+cargo test --locked -p engine-slice --lib -- app:: --test-threads=4
+cargo metadata --locked --offline --no-deps --format-version 1
+python -X utf8 scripts/test-perf-double-run.py
+bash scripts/ci-count-gate-selftest.sh
+CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu bash scripts/dep-census.sh
+```
+
+Editor tests reported 270 passed and 3 ignored. Each of the following commands
+ran twice with identical stdout and exit 0. The fingerprints were
+`6504123a47cab66f` and `937bd3b6f56f07e0`. The save length was 1,209 and
+the FNV was `c6c1b46c7d21843b`.
+
+```text
+cargo run --locked -q -p engine-slice -- --fingerprint-selftest
+cargo run --locked -q -p engine-slice -- --save-selftest
+```
+
+The Windows commands in `.github/workflows/engine-ci.yml` measured
+757/2/25 for core, animation and shell combined, 450/0/9 for the renderer
+in both profiles and 872/53/61 for heavy g1 (passed/ignored/result lines).
+All exited 0. The three additional core/animation tests, one renderer test
+and six g1 tests have no OS restriction. The Linux g1 projection is 875 and
+Darwin core without shell is 686. CI verifies those projections. The Wasm
+battery adds one host-limit case. No ignored count, result-line pin,
+manifest count, save pin or fingerprint was relaxed.
+
+An additional `cargo clippy -p engine-slice --no-default-features --all-targets -- -D warnings`
+probe exited 101 because replay_fixture, cli_corpus and pp_b3_rotation import
+SQLite-only modules. The supported local-only library and binary checks above
+remain separate. No tests were disabled to make that probe pass.
+
+The in-progress workspace run (`cargo test --locked --workspace --features engine-slice/crash-test-seams,engine-slice/test-support --no-fail-fast`) exited
+101. A concurrent normal build replaced the shared executable and the
+late-window child reported that the park hook was unavailable. The complete
+target ran separately with `cargo test --locked -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test s6_soak`, exit 0, 34 passed.
+Keep differently featured binary builds out of a running integration suite.
+
+## Editor preview budget
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-EDITOR-PREVIEW-BUDGET.md)
+
+The editor limits the reference room and expanded imported triangles to 64 MiB
+of CPU vertex data (2,097,152 32-byte lit vertices). An indexed mesh counts by its
+index stream length because the current editor expands it into vertex order.
+The check runs before storing a new import or appending its reference. The
+same check and a fallible reservation guard composition when opening existing
+projects. A preview that cannot compose displays the room and editable crate
+with the refusal in the editor. Its saved references remain available for
+recovery.
+
+A per-file limit alone permits multiple individually valid meshes, or a compact
+index stream, to overrun the expanded preview. A persistence-level cap would
+couple the authored document format to the current renderer-facing layout.
+The editor uses the same 64 MiB scale as the existing single-source limit and
+applies it to the expanded vertex buffer. Individual asset sources retain
+their own admission rules. Import uses the last verified preview's vertex
+count when available. When opening a project without a current preview, it
+sizes the admitted sources under their recorded identities. Reimporting the
+same identity consumes its size only once, including when restoring a
+missing stored copy. Composition still verifies and decodes stored assets.
+The cap concerns one CPU preview vertex buffer. The importer, temporary
+copies during scene replacement, other scene tables, and GPU residency have
+their own costs.
+
+### Verification
+
+Implementation commit `b53222419116f3894ebb366885fe630dfbf16762`, tree
+`c29d8ebf606bc934e6ead6dbde5498f15cbf4a87`.
+
+The editor battery exercises hard refusal before asset publication with a
+warm and cold preview, exact-limit acceptance, same-identity reimport, and
+byte-preserving expansion of the indexed sample mesh. The project-switch
+case keeps an earlier scene resident and verifies that a project with a
+missing asset submits the room. It also covers a corrupt asset, retries and
+successful healing.
+
+`cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets
+-- -D warnings`, `bash scripts/ci-count-gate-selftest.sh`, and
+`bash scripts/ci-docs-gate.sh` each exited 0 on Windows. The CI filter
+self-test removes the vendor path from each event separately and verifies
+that both omissions are caught.
+
+The two Windows heavy g1 test commands in [engine-ci.yml](../../.github/workflows/engine-ci.yml)
+exited 0 and reported 866 passed, 53 ignored, and 61 result summaries,
+matching the workflow's count gate. The targeted
+`cargo test --locked -p engine-slice --test cli_corpus --test sample_alpha --test replay_fixture`
+also exited 0 with 39 passing tests. The
+`cargo test --locked -p engine-shell --test input_dispatch` command exited 0
+with 18 passing tests.
+
+#### Crate gizmo rebuilds
+
+`cargo test --locked -p engine-slice --lib the_crate_is_a_separate_box_at_its_authored_translation -- --nocapture --test-threads=1`
+exited 0 on Windows in the debug test profile at the same tree. Both routes
+emitted identical vertex bytes at all 256 translations. The retained path
+also reused its allocation after the gizmo was hidden and shown again.
+
+| Crate gizmo route | Allocations across 256 rebuilds | Median | p99 |
+| --- | ---: | ---: | ---: |
+| Fresh buffer | 256 | 800 ns | 800 ns |
+| Retained buffer | 0 | 600 ns | 600 ns |
+
+## M4 journal undo
+
+The recovery semantics below still apply. The session writer now serves
+the bounded recovery walk at open. Independent audits retain a separate reader.
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-M4-journal-as-undo.md)
+
+Status: **LANE-RECORDED, proceeding on the recorded choice** (the
+standing directive: a genuine trade is recorded with its
+OWNER-RATIFICATION basis and the queue never blocks). Lane m4b,
+branch `ee/m4-undo`, base `3bc8858`.
+
+### The owner's ratified decision this implements (M4M5 chain directive §1b, VERBATIM)
+
+> "(b) Journal-as-undo — OWNER-RATIFIED: undo entries are INVERSE
+> TRANSACTIONS through the existing commit pipeline (Project's
+> versioned authored-scene revisions) — no new durability surface,
+> no second journal, no rebuild-by-replay. The M3 in-memory op-log
+> is the adapter's input shape; M4's replay fixture is the second
+> consumer that earns the abstraction (AGENTS.md priority 8). Once
+> landed and proven (undo across a restart in the exit
+> demonstration), project-level undo may be advertised; not
+> before."
+
+The constraints that follow from it (also owner-ratified): NO new
+durability surface, NO second journal, NO rebuild-by-replay (state
+comes from the head via the normal load path — the walk recovers
+HISTORY, never re-executes it), and NO new format/public-API
+commitment (the recovery uses only stored shapes that exist at the
+base tree).
+
+### The recorded choice (what landed)
+
+1. **The journaled transactions.** An undo commits the op's
+   BEFORE-value through `Project::move_object` (the one append
+   path every save drives); a redo re-commits the AFTER-value. No
+   new write path. The pipeline's own no-op rule carries the
+   honest boundary: the inverse of an edit that was never journaled
+   forward appends NOTHING (the value already matches the durable
+   head), so nothing survives for it — witnessed
+   (`an_unjournaled_undo_leaves_no_history_to_survive`).
+
+2. **The recovery walk.** At project open, the scene-family
+   revision chain (the same family filter `scene::load` walks, read
+   head→parent through the read-only medium) is decoded and its
+   CONSECUTIVE contents diffed into before/after pairs — `SceneOp`'s
+   exact shape — bounded by `OP_HISTORY_DEPTH` (the newest 128
+   pairs retained; the oldest falls off, the op-stack's own
+   eviction semantics). The walk reads at most cap+1 scene
+   revisions plus the non-scene records interleaved among them —
+   bounded in history (priority 3), witnessed
+   (`the_recovery_is_bounded_by_the_op_history_cap`).
+
+3. **The recovered history lives BESIDE the op-stack, not in it.**
+   The tail is held by the adapter (`app/journal.rs`) from open to
+   close; the `OpStack` stays the in-session minting surface born
+   empty at open (the m3e exit demonstration's own assertions —
+   `ops.depth() == 0` after reopen, `!can_undo && !can_redo` — stay
+   green UNMODIFIED). The screen's undo consults the stack first
+   (the newest, in-session history), then the tail; a served pair
+   LEAVES the tail for the op-stack's redo branch
+   (`OpStack::offer_redo`), so redo re-applies it through the
+   ordinary pop and a new edit kills it under the owner's one
+   redo-clear rule.
+
+4. **Snapshot semantics, no mid-session re-walk.** The walk runs
+   ONCE at open. The journaled transactions this session appends
+   extend the chain ABOVE the recovered pairs and never re-enter
+   the walk — the undo's own inverse append can never be misread as
+   fresh history.
+
+5. **The walk's honest bound.** A record the walk cannot read or
+   decode ENDS the recoverable history there (the readable prefix
+   is what the tail holds) — the journal owns what it can prove;
+   the authoring surface is `scene::load`'s own contract and is
+   unaffected. Unreachable in practice on an intact store (the
+   head the walk starts from is the record `load` just decoded);
+   documented, not surfaced — the bounded-recovery default
+   `scene::load` itself set with the scaffold-era projects.
+
+### The alternatives considered
+
+- **Recovery INTO the op-stack at open** (commit the recovered
+  pairs via `OpStack::commit`): REJECTED — it breaks the m3e exit
+  demonstration's reopen assertions (`ops.depth() == 0`,
+  `!ops.can_undo()`) which the M4 mandate keeps green UNMODIFIED.
+  The m3e witness pins the owner's M3 ruling that the in-memory
+  STACK dies at close; §1b supersedes the SURVIVAL claim, not the
+  stack's own contract. The beside-the-stack shape satisfies both
+  rulings simultaneously.
+- **A lazy walk on demand** (diff the chain when the undo gesture
+  finds the stack empty): REJECTED — after an undo appends its
+  inverse, a re-walk from the new head would read the session's
+  own inverse appends as fresh history (undo-of-undo misread as
+  undo). The eager snapshot needs no position tracking and no
+  re-entrancy reasoning.
+- **Position derivation at reopen** (reconstruct the m3e
+  session's undo/redo CURSOR from the head's position in the
+  chain — e.g. a trailing inverse pair re-offered as redo): REJECTED
+  — it re-derives the closed session's transient branch state from
+  durable bytes the journal never committed to holding (the
+  in-memory branch was never a durability contract). The journal's
+  transitions recover as a linear, all-applied history; the
+  reopened author walks back from the head, which is exactly what
+  the exit demonstration's legs exercise.
+- **The combined depth cap** (stack 128 + tail 128 = at most 256
+  offerable): each surface is bounded at `OP_HISTORY_DEPTH`
+  individually; shrinking the tail as the stack grows was
+  considered and rejected (the tail is a snapshot of the journal's
+  already-recoverable history; trimming it discards reachable
+  states to chase a constant). The offer stays bounded — the
+  priority-3 law is the bound, not the constant.
+- **Duplicating `SceneObject::decode` in the adapter**: REJECTED —
+  two decoders for one format is the determinism pillar's enemy.
+  The one-word `pub(super)` visibility widening on
+  `scene.rs`'s existing `decode` (and `SCENE_FAMILY`) is the
+  minimal unavoidable companion, flagged in the lane report per
+  the m3e app.rs-declaration precedent.
+
+### The dirty-flag interplay (recorded, not a trade)
+
+The M3 flag derives from working-vs-last-SAVE-gesture
+(`EditMachine::mark_saved`), and the m3e witness itself asserts
+dirty after a redo in a state the journaled forward has already
+made durable — so the journaled undo/redo deliberately do NOT
+touch `machine.saved`. After a journaled undo the flag reads dirty
+until the next Save gesture, which then appends nothing (the state
+is already durable) and clears it: conservative by the flag's own
+M3 definition ("a committed edit the save has not written" — the
+write gesture, not the journal append), never a false negative.
+
+### The second consumer (priority 8, the §1b clause)
+
+The op-shape's consumers: the op-stack (the minter), the adapter
+(the journal tail's pairs recover INTO the shape). The m4c replay
+fixture (landed beside this lane as `tests/replay_fixture.rs`)
+consumes the scripting surface; the shape's serialization to a
+replay record remains the m4c/m4M5 territory — this lane adds no
+format commitment (the walk consumes only stored shapes).
+
+### The presentation gating (the considered choice + the owner's 2026-12-02 ruling, queued)
+
+As landed (m3e/m4b), the adapter and its ops surface ride the
+`presentation` feature gate (`app.rs`'s `#[cfg(feature =
+"presentation")] mod journal; mod ops;`): they were authored as
+hub-screen-tier consumers, and the gate was the E10-era default
+for everything under `app/` that the headless composition did not
+yet name. The content itself is pure CPU over engine-persist +
+scene — the `play.rs` always-compiled class — so the gating is a
+placement artifact of the landing order, not a capability
+boundary.
+
+THE OWNER'S RULING (2026-12-02, OWNER-RATIFIED — the owner
+reviewed the overnight-chain audit and ruled "I agree with both";
+the verbatim record lives in the campaign logs,
+`OWNER-DIRECTIVE-2026-12-02-audit-rulings.md`): un-gate
+`app/journal.rs` and `app/ops.rs` in a POST-ALPHA CLEANUP LANE,
+queued not dispatched (the `play.rs` class), while
+`inspector`/`outliner`/`hub` stay screen-tier gated; the E10
+headless gate re-pins from measured actuals at that lane. Nothing
+changes in this record's own semantics — the queue entry is the
+whole disposition.
+
+Recorded alongside, UNCHANGED (the audit-named asymmetry): the
+commit-side eviction is capped — the journal-recovered tail
+retains the newest `OP_HISTORY_DEPTH` (128) pairs, the oldest
+falling off — while the redo-side offer combines the stack and
+the tail for at most 256 offerable pairs (the alternatives'
+combined-cap bullet below records why each surface is bounded
+individually). The asymmetry stands as landed; any reconciliation
+of the two caps is the post-alpha cleanup lane's or the owner's
+call, never a silent change.
+
+## R2 scene document
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/designs/R2-D0-scene-document-contract.md)
+
+### 2. SCHEMA — the authored document, field by field
+
+**PROPOSED (owner-ratification pending).** The v2 authored document is a
+versioned `SceneDocument`: a canonically ordered object collection plus the
+asset-reference data, replacing the overload of `SceneObject` as the saved
+unit (§7.2 `:606` names this shape as the likely one; the container choice
+follows the wire, §4).
+
+#### 2.1 The wire form
+
+| # | Field | Wire form | Admission rule (decode) |
+|---|---|---|---|
+| 1 | document domain | length-prefixed tag `postrust/editor-scene/2` | `read_domain` gate — any other tag refuses `Domain` |
+| 2 | schema version | `u32` = 2 | must equal 2 — refuses `Version { observed, supported }` (the root-binding dual gate, `ledger.rs:1160`–`:1165`) |
+| 3 | id watermark | `u64` `next_id` | every object id `< next_id` (see §3.1) |
+| 4 | object count | `u64` | `read_count(MAX_DOCUMENT_OBJECTS, …)` + remaining-bytes bound (§7) |
+| 5 | objects | ×count | **strictly ascending by id** — one comparison enforces order and no-duplicate (the v1 reference rule lifted one level, `scene.rs:146`–`:148`); per object: |
+| 5a | object domain | tag `postrust/editor-scene/1` | the v1 tag **verbatim** — the embed property (§5.3) |
+| 5b | id | `u64` | nonzero, unique, ascending |
+| 5c | name | length-prefixed string | ≤ 256 bytes, nonblank after trim (v1 `:155`, `:197`) |
+| 5d | translation | 3 × `u32` (f32 bits) | finite (v1 `:197`) |
+| 5e | asset section | **only if ≥ 1 reference** | tag `postrust/editor-scene/assets/1`, count ≤ 4096, per reference the `u64` kind discriminant (only 0 defined; `SaveError::Enum` otherwise) + 32 identity bytes, strictly ascending by hash, never empty (v1 `:126`–`:133`, `:161`–`:165`) |
+| 6 | end | — | `finish()`: trailing bytes refuse `Trailing` |
+
+All integers little-endian `u64`/`u32` through the house `Encoder`/`Decoder`
+(`wire.rs`); every length/count is bounded before any allocation trusts it
+(`wire.rs:283`–`:312`). [predict] A one-object assetless v2 document is
+51 header bytes + the exact 64-byte v1 object = **115 bytes** (§5.5 pins it).
+
+#### 2.2 The Rust surface
+
+- `SceneDocument` is a **value type**: it exposes decode/encode and read-only
+  views; edits produce a new document value through the D2 service. This
+  satisfies §7.2's `:615` requirement — **the runtime never receives mutable
+  access to the authored document** — by construction rather than by
+  convention. The derived play instance is owned data produced by the
+  service's `derive` (§8 D2).
+- The **asset table** (§7.2 `:606`) is the *derived* deduplicated union of
+  the per-object reference sets, computed at decode, bounded by
+  `MAX_DOCUMENT_ASSETS` (§7). The wire carries per-object references only —
+  one canonical form, no table-vs-refs consistency field to validate (the
+  explicit-table alternative is OD-2).
+- `SceneObject` remains the per-object value; its v1 encoder/decoder is
+  reused as the per-object form **split into parse-without-finish and the
+  document-level finish** — one parse implementation, two callers, preserving
+  the "one decoder for one format" law (`scene.rs:137`–`:140`).
+
+---
+
+### 3. IDENTITY
+
+#### 3.1 Object identity — allocation and reuse [PROPOSED]
+
+- Ids are positive `u64`s, unique within a revision, allocated by the edit
+  service as `next_id` then `next_id += 1`.
+- `next_id` is **persisted in the document** (field 3): O(1) allocation, no
+  history scan (costs must stay flat in history — AGENTS.md priority 3), and
+  **never-reuse by construction**: deleting the highest-id object does not
+  lower the watermark, so a later create cannot collide with an object an
+  undo may restore (the selection/outliner stability D3 depends on).
+- Per-revision decode invariant: every object id `< next_id`. Lineage
+  invariant (journal-enforced, not per-revision decodable): `next_id` never
+  decreases across the revision chain — a decreasing watermark is a
+  noncanonical lineage, refused at the service boundary, never repaired.
+- The v1 born object (id 1) migrates to `next_id = 2` (§5.6).
+- The alternative (derive `max+1` at encode, no field) is OD-3.
+
+#### 3.2 The root binding — reconciled with the ledger's semantics
+
+The document **carries no location identity of its own**. Location is owned
+by exactly one record: the canonical journal-root binding
+(`engine-persist/journal-root/1`, `ledger.rs:1121`–`:1122`) — the
+owner-ratified Option A contract: ONE authoritative binding per newly bound
+campaign, strictly versioned, deterministic, **write-once**
+(`:1100`–`:1118`); installable only through the trusted in-crate admission,
+with the generic append refusing the whole binding family
+(`journal-root/generic-append-refused`, `:1224`–`:1233`); root id a stable
+nonzero identity distinct from the filesystem path; the location descriptor
+the normalized absolute path, and **a relocated root is a contradictory
+binding, never a silent rebind** (`:1191`–`:1192`).
+
+Consequences this contract adopts:
+
+1. A scene document's identity is `(the root binding's lineage, the
+   revision's content hash)` — nothing else. The document never duplicates
+   founding/root/location data (single source of truth; a second location
+   field would create exactly the contradictory-binding class the ledger
+   refuses).
+2. Relocating a project directory is the **root binding's** refusal path,
+   not a document concern; the document contract adds no relocation
+   semantics and must not soften the ledger's.
+3. Revision identity is the idempotency-key law already in force: the key is
+   domain bytes + `0x00` + parent + content hash (`scene.rs:247`–`:250`) —
+   v2 mints the same shape with the `/2` domain string. The family prefix
+   `postrust/editor-scene/` is UNCHANGED, so `load`'s filter
+   (`scene.rs:216`) and the M4 undo adapter's filter (`battery.rs:283`) keep
+   matching both versions.
+
+#### 3.3 Asset references — ownership and retention [PROPOSED]
+
+- Ownership: a reference is **content identity + admitted pipeline**
+  (`AssetRef`, `scene.rs:71`–`:86`) — the store's own SHA-256, reused, never
+  re-derived. The document owns *references*; the store owns *bytes*; the
+  renderer owns *admission* (the importer carries the renderer's admission
+  message verbatim, `gltf.rs:206`–`:209`, `:244`–`:246` — D2/D3 keep that
+  separation).
+- The retention floor is today's law, kept verbatim: an unreferenced-in-head
+  asset file is **not deleted** (history revisions may still reference it);
+  a missing file refuses `Missing` at read with the project usable; a
+   corrupt file refuses `Corrupt`, never repaired, never deleted
+  (`assets.rs:56`–`:62`, `:250`–`:270`).
+- **No garbage collection in D1** (OD-7): "referenced = alive" with the
+  files-never-deleted floor. A bounded sweep is a separate owner decision —
+  it touches destructive persistence policy, the same class as the
+  unratified CD-11 items (F-23), and does not ride a data-model lane.
+- Journal flatness is preserved by construction: asset bytes never enter
+  scene content (`scene.rs:77`–`:79`; `assets.rs:63`–`:67`); a revision's
+  content object is metadata-sized — [predict] ~115 bytes for the born
+  document, ~59–100 bytes per additional object, bounded by §7's ceilings.
+
+#### 3.4 Project / document / runtime / preference boundaries
+
+| Boundary | Owns | Today's truth at the base |
+|---|---|---|
+| **project** | the directory: journal (`store.db`), the `assets/` store, the preferences file | `Project::create/open/close` (`app.rs:75`, `:115`, `:186`); `asset_path` (`assets.rs:149`–`:151`) |
+| **document** | the authored scene revision chain: `SceneDocument` revisions + their content objects | `scene::save/load` (`scene.rs:233`, `:209`) — currently one object per revision |
+| **runtime** | the derived play instance + campaign machinery (spine, director, crossing) | held *inside* `Project` (`app.rs:67`–`:70`) — the entanglement D2 separates; the runtime receives no `&mut` document (§2.2) |
+| **preference** | shell/editor preferences (recent projects, window state) — never serialized into the document | the hub's preferences surface; no document field touches it |
+
+---
+
+### 4. ORDERING — deterministic bytes
+
+- **Canonical orders**: objects strictly ascending by id; each object's
+  references strictly ascending by hash. The encoder emits only the canonical
+  order; the decoder **refuses noncanonical order** (§7.2 `:614`) — one
+  comparison per collection enforces both order and no-duplicates, the v1
+  pattern (`scene.rs:146`–`:148`) lifted to both levels. Re-encoding a
+  decoded document is the identity function on bytes.
+- **Container vs wire** (§7.2 `:606`): `BTreeMap<id, _>` or a kept-sorted
+  `Vec` are both acceptable in-memory shapes because their iteration order
+  *is* the canonical wire order; the decision follows the wire/determinism
+  requirements, not container fashion. The contract fixes the WIRE; the D1
+  lane picks the container that makes the invariant locally provable.
+- **Platform determinism**: fixed field order; `f32` bit patterns with the
+  finiteness gate excluding NaN payloads (v1 `:197`); no map-iteration-order
+  or environment dependence anywhere in the encode path (the store's own
+  determinism precedent, `assets.rs:69`–`:72`). Identical logical documents
+  encode byte-identically on every platform — the new-byte determinism
+  promise of §5.4.
+- **Revision determinism**: the idempotency key derives from parent + content
+  hash (`scene.rs:247`–`:250`), so the same edit against the same parent is
+  idempotent at the journal (the chain's duplicate-key rule).
+
+---
+
+### 5. MIGRATION — from `postrust/editor-scene/1`
+
+#### 5.1 Unknown schema versions
+
+Typed refusal, never a guess: the document version gate refuses
+`Version { observed, supported }` (the root-binding form,
+`ledger.rs:1160`–`:1165`); an unknown *section* inside a known version
+refuses through the base decoder's `Trailing`/`Domain` (the v1
+unknown-section law, `scene.rs:26`–`:28`). A future `/3` is a new contract
+with its own explicit migration — version bumps are never interpreted
+across.
+
+#### 5.2 Never partial accept
+
+Decode is all-or-nothing on the house law: "decoding is fail-closed — none
+is silently repaired and none yields a success-shaped value for corrupted
+state" (`wire.rs:71`–`:73`). A document that refuses anywhere refuses
+whole: no object subset, no "best-effort" table, no field defaults. The
+failed-migration **non-destructive** requirement (§7.4 `:644`): the refusing
+revision's bytes are untouched, the prior good revision still loads, the
+project reopens usable — the `Missing`/`Corrupt` discipline's shape
+(`assets.rs:56`–`:62`).
+
+#### 5.3 The exact old-byte compatibility promise [PROPOSED]
+
+1. Every existing `postrust/editor-scene/1` revision **remains decodable
+   forever** — the v1 decoder is retained, not replaced (§7.2 `:610`).
+2. **No existing revision's bytes are ever rewritten** — the journal is
+   append-only; migration never rewrites history.
+3. **The per-object encoding inside a v2 document is byte-identical to the
+   v1 encoding of the same object** (field order, section rules, tags
+   verbatim — §2.1 rows 5a–5e). This is where §7.2's `:611` "assetless old
+   content remains byte-identical" bites: the assetless object form stays
+   byte-identical to the pre-asset form exactly as §1d established
+   (`scene.rs:93`–`:94`), now inside the document.
+4. A one-object assetless v2 document encodes as the v2 header + **the exact
+   v1 bytes of that object** — [predict] 51 + 64 = 115 bytes for the born
+   document. The document-level content hash necessarily differs from v1's
+   (the header is new bytes): a v2 save is a NEW revision, honestly stated;
+   the v1 born/moved pins remain the object-level witnesses inside it.
+5. A v2 revision carrying N objects decodes the object stream with the same
+   per-object parse the v1 decoder uses — a v1 reader meeting a v2 body
+   decodes the first object and refuses the rest as `Trailing`: fail-closed,
+   never partial (§5.2).
+
+#### 5.4 New-byte determinism
+
+Identical logical documents → identical bytes on every platform (§4); every
+revision's content hash derives only from those bytes; the idempotency key
+from parent + hash. Golden fixtures pin the forms (§5.5) and the D1 gates
+re-encode decoded fixtures and byte-compare (the round-trip identity).
+
+#### 5.5 Golden witnesses
+
+- **Existing (v1, [measured])**: `PINNED_BASE_BORN_FORM`,
+  `PINNED_BASE_MOVED_FORM`, `PINNED_BASE_BORN_HASH`
+  (`assets.rs:292`–`:325`) — unchanged, still the v1 witnesses.
+- **New (v2, to be [measured] by D1)**: the born-document bytes (the
+  115-byte form above, containing the pinned 64-byte v1 born form
+  **verbatim at a fixed offset** — the embed witness, the strongest form of
+  promise 3); the moved-document bytes; the migrated v1→v2 round-trip; and
+  the **refusal corpus**: unknown version (both gates), noncanonical order
+  (descending/duplicate ids; descending/duplicate hashes), excessive counts
+  (objects, per-object assets, table union), non-finite translation, blank
+  name, zero id, id ≥ `next_id`, empty asset section, trailing bytes.
+- Each corpus entry is a RED-able test (the house teeth discipline): the D1
+  lane writes the refusals as failing tests against the unmodified base
+  first.
+
+#### 5.6 Upgrade-on-next-save [PROPOSED]
+
+A v1 project opened after D1 loads through the v1 decoder; its **next save**
+mints a v2 revision (watermark initialized to `max(id)+1`, i.e. 2 for the
+born crate). The journal now holds both forms under the one family prefix;
+`load` and the M4 recovery walk decode each record by **its own** domain tag
+— two formats, two decoders, one walk (the `:137`–`:140` law). No dual-write
+window, no rewrite pass (the alternative is OD-8).
+
+---
+
+### 6. DURABILITY — interruption, recovery, undo, redo, conflict
+
+- **Interruption**: a save is one atomic journal append of one content
+  object with a deterministic idempotency key (`scene.rs:246`–`:258`) —
+  v2 inherits the transaction shape verbatim. An interrupted save leaves the
+  chain at the parent revision; an uncertain outcome is reported honestly
+  (`Unknown` → "Reopen the project to recover it", `:264`–`:266`) — never
+  guessed, never silently retried.
+- **Recovery**: reopen-and-walk — `load` from the head; the M4
+  journal-as-undo recovery walk decodes the whole family chain through the
+  same seam (`:137`–`:140`; `battery.rs:283`).
+- **Undo/redo**: the journal IS the undo log — undo granularity at D2 is
+  **the revision** (a saved document state); redo walks the DAG forward.
+  Object-level/command-level undo is D3 presentation, not a persistence
+  semantic (OD-10).
+- **Conflict**: two writers on one parent → `RejectedStaleParent` with the
+  reopen message (`:261`–`:263`). The document carries **no merge
+  semantics** — the journal's revision DAG is the only conflict authority;
+  divergence is resolved by the operator reopening, never by silent merge.
+- **Honest durability reporting** is a D2 service obligation (§7.3 `:628`),
+  carried as the typed append outcomes above — the service reports
+  `Accepted`/`RejectedStaleParent`/`Unknown` as-is.
+
+---
+
+### 7. BOUNDED DECODE — enforced budgets
+
+| Budget | Value [PROPOSED] | Enforcement |
+|---|---|---|
+| document objects | `MAX_DOCUMENT_OBJECTS = 2^16` | `read_count` at field 4: documented max **and** remaining-bytes bound (`wire.rs:283`–`:312`) |
+| name length | 256 bytes (unchanged, v1 `:155`) | `read_str` cap |
+| per-object asset references | 4096 (unchanged, `scene.rs:36`) | `read_count` per section |
+| document asset table (derived union) | `MAX_DOCUMENT_ASSETS = 2^20` | decode refuses when the union exceeds it (the F-25 ceiling class) |
+| reserved bytes | a `max_reserve_bytes` parameter | the T21 form (`npc_world_save.rs:505`–`:522`): every transient charged at requested capacity; **mandatory, no `u64::MAX` default** |
+
+**The F-24 citation, honestly**: `WIRE_MAXIMUM = u64::MAX` at
+`npc_world_save.rs:531`–`:534` is **documented-but-unenforced** (register
+F-24; CD-14's ruling is "leave open until the v2 anchor lands; then
+mandatory"). This contract is a v2-family anchor landing — it therefore
+ships its limits **mandatory at its own decode from day one** (the
+`read_count` + ceiling + reserve-budget pattern above), and explicitly does
+NOT decide CD-14 for the npc-world side (§10). The 2^20 table ceiling
+follows the register's F-25 class (fail-closed, typed, watch-item ceilings)
+rather than any unenforced convention.
+
+Corrupted length fields are rejected, never reserved (`wire.rs:283`–`:286`);
+the decode reserve is charged against `max_reserve_bytes` passed by the D2
+composition boundary — the lesson of F-24 applied to the new anchor.
+
+---
+
+### 8. The D1–D3 staircase — gates and evidence per stage
+
+**D1 — the deterministic authored document** (§7.2 `:604`–`:615`). The six
+audit requirements, each with its gate:
+
+| §7.2 requirement | Gate / evidence |
+|---|---|
+| old `/1` content remains decodable | the v1 battery unregressed; the v1 pins still hash to their identities |
+| assetless old content byte-identical | the embed witness: the pinned 64-byte v1 form verbatim inside the v2 document bytes |
+| new domain/version only with explicit migration + golden fixtures | the §5.5 fixture set, byte-compared; round-trip re-encode identity |
+| deterministic iteration/ID allocation/duplicate handling/failure | the refusal corpus (each RED-able first — the teeth discipline); allocation determinism tests |
+| decoder refuses noncanonical order/unknown versions/excessive counts/non-finite/trailing | the corpus above, one test per refusal class |
+| runtime never receives mutable access | the value-type surface (§2.2) + a compile-boundary check in the owning crate's battery |
+
+Plus: bounded-decode budgets enforced (§7); old-project migration fixture +
+failed-migration non-destructive test (§7.4 `:644` applies to every stage);
+fmt/clippy/owning-crate battery; fingerprint/save double-runs byte-identical
+for untouched surfaces; count companions per the pin discipline.
+
+**D2 — one project/application service boundary** (§7.3 `:617`–`:630`). The
+eight operations verbatim: create/open/close; load/save authored document;
+register/read/verify asset; apply a validated edit operation; undo/redo;
+derive a play instance; recover from interruption; report
+durability/confirmation honestly. Consumers: `hub.rs`, CLI commands, and
+tests — all through the boundary, no direct journal+campaign composition
+(the audit's `:630`; today's `Project` surface `app.rs:75`/`:115`/`:157`/`:186`
+and the asset store surface `assets.rs:158`+ fold into it). Gates: the
+service battery (each operation, each typed refusal); the hub rewire with
+the hotspot delta recorded (`hub.rs` is 4,880 physical lines — register
+§2.4); W11 (editor-cold-interactive) gains its stable workload; the F-15
+`assets.rs:153`–`:158` future-consumer prose corrected (the service IS the
+consumer — a C1-class doc truth fix that rides D2's lane, recorded here so
+it is not lost).
+
+**D3 — product features onto the document** (§7.4 `:632`–`:644`), only
+after D1/D2: multiple objects + stable selection/outliner identity;
+generalized transform/inspector operations; reusable asset instances vs
+definitions; richer scene/component data; first-run sample bootstrap
+(owner-gated via CD-06); scripting/behavior attachment (owner-gated via
+CD-09's ladder); deterministic project-revision bug reports + timeline
+tooling (rides the journal's replay — the determinism pillar). **Every step**
+carries: an old-project migration fixture, a failed-migration
+non-destructive test, save/reopen equivalence, undo/recovery evidence
+(`:644`).
+
+---
+
+### 9. Open decisions — OWNER-GATED (options + one-line recommendation)
+
+| # | Decision | Options | Recommendation |
+|---|---|---|---|
+| OD-1 | zero-object documents | allow (the D3 empty-project state) / refuse (strict v1 shape) | **allow** — deletion-to-empty is a product necessity; the born fixture stays one-object |
+| OD-2 | asset table wire form | derived-only / explicit table section | **derived-only** — one canonical form; no refs-vs-table consistency hazard |
+| OD-3 | id allocation | persisted `next_id` watermark / `max+1` at encode | **watermark** — O(1), never-reuse by construction; `max+1` reuses after delete and collides with undo |
+| OD-4 | per-object v1 tag in v2 | keep verbatim / strip (−31 bytes/object) | **keep** — the embed/byte-identity witness and per-object versioning; the bytes are metadata-sized |
+| OD-5 | budget numbers | 2^16 objects / 2^20 table / 4096 per-object / 256-byte names (as §7) / other | **as proposed** — each independently ratchetable later only via a versioned migration, never silently |
+| OD-6 | revision content shape | one content object per revision / per-object refs | **one object** — the v1 single-ref invariant the load/undo walks assume (`scene.rs:218`–`:220`); revisit only if D3 scale demands |
+| OD-7 | asset retention/GC | none in D1 (files never deleted) / bounded sweep | **none in D1** — destructive-path policy is CD-11-adjacent and owner-gated |
+| OD-8 | migration timing | upgrade-on-next-save / dual-write window | **upgrade-on-next-save** — history immutable, one writer form at a time |
+| OD-9 | version gates | dual (domain string + `u32` field, the root-binding form) / string-only (the consequence-batch form) | **dual** — the redundant explicit gate caught by both readers; precedented at `ledger.rs:1121`–`:1122` |
+| OD-10 | undo granularity at D2 | revision-level / command-level | **revision-level** — the journal IS the undo log; commands are D3 presentation |
+
+---
+
+### 10. The ratification boundary
+
+Ratifying THIS text authorizes: the D1 lane dispatch (non-gated under the
+standing overnight GO once the owner ratifies), bounded to this contract —
+schema, identity, ordering, migration, bounded decode as specified in
+§2–§7, with §9's open items resolved by the owner's rulings (or taken as
+recommended where the owner says "as proposed").
+
+It does NOT decide or authorize: the npc-world `WIRE_MAXIMUM`/CD-14 ruling
+(stays open per its own row); asset retention/GC (OD-7 stays owner-gated);
+the first-run sample authoring (CD-06); scripting hosts or any new
+dependency (CD-09/CD-10 — the dependency-free pillar); D2's service
+internals or D3's feature designs (each gets its own brief against this
+contract); any change to the root-binding contract (owned by the ledger,
+§3.2).
+
+**Acceptance for D0 itself**: this document filed at
+[R2 scene document](#r2-scene-document),
+indexed by exactly one README file-map row, landed through the lead-review
+channel (the lane never merges), with the docs gate green at the landed
+tree — and the owner's ratification recorded before any D1 work dispatches.
+
+## CA-14 scene contract
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/designs/CA-14-scene-contract.md)
+
+THE CA-14 DESIGN RECORD (F14/Q06/R06 — the scene contract's
+generalization), in the P5-design format. This module is the
+DESIGN artifact; the bounded first step it recommends is
+IMPLEMENTED in [`crate::scene_description`]
+([`TextureExtent`], [`crate::scene_description::DrawTable`],
+[`crate::scene_description::SceneMesh::admit_draws`]) and
+consumed in `vulkan/passes/corner.rs` (the retained typed table,
+the typed extent upload) and `vulkan/passes/shadow_draw.rs`
+(the typed whole-mesh count). The split is documented honestly
+below: what landed, what is deferred, and why.
+
+### Evidence
+
+The audit (F14, Q06/R06) against `95408c9`, verified on this
+tree (the line numbers have drifted with the R1 budget work,
+the substance unchanged):
+
+- `scene_description.rs` — [`crate::scene_description::
+  PASS_FAMILY_MATERIAL_COUNT`] = 3: the material table's length
+  is the pass families' COMPILED shape (shadow_draw's and
+  skinned_draw's `MATERIAL_COUNT` fixed arrays, the reflection
+  state's six reflected sets — `material·slots + slot`), so
+  attach refuses any other count. The corner authored exactly
+  three materials; the second scene (engine-slice's garage)
+  authors three to FIT the compiled shape — the S6 disposition
+  documented at the constant.
+- `GroundRoles::reflected: [Range<u32>; 2]` — the reflection's
+  range shape is a fixed two-entry array (the mirror reflects
+  exactly two building masses, the corner's authored content).
+- The albedo contract is one square RGBA8 shape
+  (`TEXTURE_SIZE²·4` bytes per texture — 256×256×4), checked as
+  a magic byte arithmetic and re-stated as a bare `Extent2D` at
+  the upload.
+
+The consequence the audit names: the PUBLIC scene contract
+encodes the FIRST pass family's assets. A scene whose authored
+shape differs — four materials, one reflected mass, non-square
+or per-material texture extents — cannot be attached at all
+(fail-visible, the S6 refusal), and the renderer's resource
+topology cannot be negotiated per pass. The garage proves
+reuse INSIDE the family's shape, not generalization beyond it.
+
+### Options
+
+1. **Full generalization in one lane** — dynamic material
+   counts through every per-material family (the shadowed and
+   skinned set arrays, the reflection's reflected-set layout,
+   the uniform tail's material slots), per-pass resource
+   negotiation at attach (each pass family declares the table
+   facts it needs — counts, extents, range shapes — and the
+   attach builds exactly those), a second resource topology
+   with different counts and dimensions, switch/release tests,
+   and matched captures. REJECTED for this lane: it rebuilds
+   the descriptor-set families of four pass modules, their
+   pipeline layouts, and the reflection set indexing — each
+   with device-battery evidence to re-pin (the rig ink gates)
+   — well beyond one lane's verified-change budget, and the
+   audit's own severity is Medium with NO live consumer outside
+   the compiled shape (both live scenes fit it).
+2. **Bounded first step + this design record** (the audit's
+   proposal split at its natural seam) — land the TYPED
+   contract surface the generalization builds on: the typed
+   texture extent (the shape named once, admission and upload
+   single-sourced through it) and the typed material/draw table
+   (the admission's whole validation moved into
+   `SceneMesh::admit_draws`, the retained `DrawTable` the pass
+   machinery consumes through named facts). The compiled-family
+   boundaries (the material-count equality, the two-entry
+   reflected array) stay the documented refusals they are
+   today. ACCEPTED — implemented in this lane.
+3. **Nothing until a real consumer needs it** — the S6
+   disposition extended. REJECTED: the audit asks for the
+   typed surface now because every month the contract stays
+   untyped, another consumer hard-codes the first family's
+   shape at its side of the boundary (the cost compounds).
+
+### Recommendation (what landed, and the migration plan)
+
+LANDED (this lane, `engine-renderer` only):
+
+- `TextureExtent` — the typed extent, `PROC_ALBEDO`
+  single-sourced from the generator's constants;
+  `SceneDescription::albedo_extent()` is the upload's source
+  (corner.rs's build consumes it instead of the raw constant).
+- `DrawTable` + `SceneMesh::admit_draws` — the whole draw-table
+  validation as a typed constructor (one-per-material,
+  first-start-0, non-inverted, contiguous, covering, and — with
+  CA-15 — triangle-aligned boundaries); the retained table
+  gives the consuming passes named facts
+  (`whole_mesh_vertex_count` for the depth pass, `ranges()` for
+  the lit loop) instead of raw-table re-derivations.
+- The admission-side tests: the typed extent's pins, the
+  aligned-builder pin (the ink-gate coherence), and CA-15's
+  misalignment witnesses.
+
+DEFERRED (the migration plan, one verified step per lane):
+
+1. **The material table's dynamic count** — the shadowed and
+   skinned per-material set families move from fixed arrays to
+   `Vec`-backed tables built at attach against the admitted
+   count (the corner's `sets: Vec<vk::DescriptorSet>` — already
+   dynamic — is the pattern; shadow_draw's `MATERIAL_COUNT`
+   arrays and skinned_draw's `sets:
+   [vk::DescriptorSet; MATERIAL_COUNT]` follow). The
+   uniform-tail's material slots size from the count. The
+   admission's equality check becomes an upper bound against
+   the NEGOTIATED count. Evidence: the attach battery plus the
+   rig ink gates (byte-identical captures for the existing
+   three-material scenes), a four-material fixture refusing
+   before the step and admitting after.
+2. **Per-pass resource negotiation at attach** — each pass
+   family declares the table facts it consumes (a small
+   `PassNeeds` record: material count, reflected-role count,
+   texture extent); the attach validates the description
+   against the DECLARED needs and builds exactly those
+   resources. The `GroundRoles::reflected` fixed array becomes
+   a negotiated count (the reflection set layout's
+   `material·slots + slot` indexing generalizes with it).
+3. **The second resource topology** — a scene fixture with
+   different counts and dimensions (e.g. five materials, one
+   reflected mass, 128×128 albedo), the invalid role/range
+   cases (a role naming a material the topology does not
+   carry, a range outside the negotiated count), switch/release
+   tests (attach → detach-by-drop → attach on fresh renderers),
+   and matched captures against the CPU oracle — the audit's
+   acceptance tests, each pinned device-side.
+4. **Texture extents per set/material** —
+   `SceneDescription::albedo_extent()` generalizes from the
+   single `PROC_ALBEDO` constant to the attached set's own
+   typed extents; the upload loop and the admission follow the
+   same type (no new arithmetic sites).
+
+The approved full-resolution reflection default (R06's
+"preserve the approved full-resolution reflection default") is
+untouched by every step — the reflection TARGETS' extents are
+pass-owned resources, not scene-contract data.
+
+### Acceptance tests for the deferred steps
+
+Each migration step lands with: the refusal-then-admission
+fixture pair at the admission boundary (device-free), the rig
+ink gates re-pinned byte-identical for every existing scene
+(the corner, the garage — the captures prove no existing
+contract moved), and the new-topology fixture's matched
+captures (the CPU oracle's own discipline).
+---
+
+<!-- RELOCATION PROVENANCE — NEW section added at the dec2 C2 landing
+     (2026-12-04); the 145 lines above are byte-identical to the
+     original module and are never edited. -->
+
+**Relocation provenance (dec2 C2, register row F-21).** This CA-14 design
+record was relocated verbatim from the compiled private module
+`crates/engine-renderer/src/scene_contract_design.rs` at origin tree
+`90e5026` (PR #145's merge head). The module was 145/145 lines of `//!`
+documentation with zero non-comment tokens and no executable consumers
+(dec2baseline.md §B.6, compiler-confirmed); its declaration
+`mod scene_contract_design;` was removed from
+`crates/engine-renderer/src/lib.rs` in the same landing. The `//!` line
+prefixes and the intra-doc references (`crate::scene_description` and kin)
+are the original module-documentation form, preserved byte-for-byte — they
+resolved inside `engine-renderer` at the origin tree and are retained here
+as historical text, not live links. The implemented first step the record
+recommains remains live in `crates/engine-renderer/src/scene_description.rs`
+(`TextureExtent`, `DrawTable`, `SceneMesh::admit_draws`).
+
+## P5 rotation ledger
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-P5-idempotent-ledger-publication.md)
+
+**Status:** IMPLEMENTED (this lane) · **OWNER-RATIFIED 2026-11-30** — the idempotent-publication
+law accepted as implemented on the owner's rig-session review: the chain-derived tick (§2.1,
+no wall-clock input representable), the write-once reuse (§2.2), the interrupted-authorship
+and empty-delta rules (§2.3), the head-adjacency in-process reuse closing §4's window (the
+shadow review's Phase B.2 catch accepted, the record's own honesty about the first draft's
+wrong claim preserved), the position-tied idempotency key
+`f(key-domain, directory content, parent head)` over the collision-classification
+alternative (§3 — the ambiguity made unrepresentable, the fail-closed-by-construction
+precedent), and the different-logical-cut boundary reading (§4). The five parked owner
+boundaries (§4's carried list) RATIFIED AS PARKED — owner-dispatched future work with
+their `[ASSUMPTION]` labels intact; the bloom/segment/cadence calibration
+(IDEA-BOARD §1 row 13) remains the one open rig leg among them. Ratification may still
+restate or extend any boundary below, never silently.
+
+**Scope:** PERSIST-05 (the historical-evidence residency / eviction re-landing). This decision
+record is self-contained: every claim is restated here with its source anchor, so it survives
+docs reorganization without losing meaning.
+
+### 1. The defect this decision closes (the t13/t14 revert's named blocker)
+
+The prior program's t13+t14 eviction (`7adb09b`, reverted at `74328f0`) broke the kill/resume
+convergence invariant — the resumed retirement's audit head must be byte-identical to the clean
+twin's — because the rotation-authored confirmed-ledger revision record was stamped with a
+WALL-CLOCK tick (`SystemTime::now().as_nanos()`). A revision record's identity is SHA-256 over
+its canonical bytes (tick included, `crates/engine-persist/src/record.rs`), so two INDEPENDENT
+executions of the same logical cut (the death-retry child and the clean twin) published ledger
+records with different identities, and every later append (the reclamation audit, the
+retirement's durable begin revision, the terminal completion marker — all of which embed their
+parent hash) inherited the divergence. The forensic record: both stores' ledger records sat at
+the same parent, the same epoch, the same content-derived key and the same content refs, and
+differed ONLY in the tick (wall-clock nanos ~4.3 s apart); the downstream audit/begin/marker
+records used the DETERMINISTIC `head.tick + 1` rule on both sides and inherited the split
+through their parents.
+
+### 2. The corrected law (as implemented)
+
+**A retry observing the same logical cut must reuse the same published result.** Three rules in
+`crates/engine-persist/src/residency.rs::author_confirmed_ledger` realize it:
+
+1. **Deterministic by cut.** The ledger revision's tick is derived from the chain — the head
+   record's own tick + 1, the same precedent every deterministic reclamation publication already
+   uses (the audit revision in `crates/engine-slice/src/crossing.rs`). The publication's bytes
+   are a pure function of (the parent head, the epoch, the directory content); no wall-clock
+   input can enter them. The API makes this unrepresentable otherwise: the authorship takes no
+   tick parameter at all.
+2. **Write-once.** The revision's idempotency key is derived from the directory's content
+   identity AND the parent head (see §3), so a retried authorship of the same cut finds the
+   installed record through the keyed descent and verifies it byte for byte — never a double
+   install, never a second boundary.
+3. **The interrupted-authorship retry reuses.** A rotation observing an INSTALLED boundary with
+   an EMPTY delta (the death-between-authorship-and-flip shape: the ledger was appended, the
+   flip never happened, nothing new was confirmed above the boundary) returns the installed
+   publication — the same revision and directory, verified standing through the medium's
+   hash-verified reads — never a second chained directory, never a double-counted cumulative.
+   The symmetric rule: an empty delta over an UNBOUNDED store (a rotation with no confirmed
+   history) publishes NOTHING — the store keeps the no-ledger compatibility shape of every
+   pre-eviction save.
+4. **The in-process retry reuses the head publication** (§4's closed window): when the current
+   head record's content refs contain the recomputed directory's identity — the session's own
+   first publication standing at the head after a post-append failure — the authorship returns
+   it, verified byte for byte (the head-adjacency rule; the shadow review's Phase B.2 finding).
+
+The convergence proofs live in `crates/engine-persist/src/residency_cold_differential.rs`
+(the same-cut twins on both providers, the interrupted-retry reuse, the empty-delta
+no-publication) and in `crates/engine-slice/tests/pp_b3_reclaim.rs` (the local rotation-retry
+convergence twin; the window-B death/resume twins over both providers asserting the
+byte-identical audit heads).
+
+### 3. The position-tied idempotency key (the adversarial pre-commit review's material finding)
+
+The first draft keyed the publication by the directory content ALONE — position-independent.
+The reviewed edge: the medium's reclaimed-key discipline (a reclaimed record's idempotency key
+stays spent forever — the S1-reuse rejection), while the ledger RECORDS stay reclaimable (only
+the directory/segment OBJECTS are reclamation survivors, by the survivor-closure expansion in
+`crates/engine-persist/src/reclaim/execution.rs`). A later publication arriving at the same
+content-derived key after the original record was reclaimed would find the key spent with the
+keyed descent unable to locate the gone record — the append refuses `duplicate-idempotency-key`
+on every retry: a LIVELOCK.
+
+**The close (option (a) of the reviewed alternatives): the key is
+`f(key-domain, directory content, parent head)`.** The authorship appends at the current head,
+which strictly advances, so a reclaimed publication's (content, parent) pair is unrepresentable
+at any later authorship — the only key recurrence is the genuine same-cut retry (the same head,
+the same content), which is exactly what the keyed descent must find and verify. Option (b) —
+a find-and-verify arm classifying key collisions — was rejected as the weaker close: it leaves
+the collision detectable but must then guess between "reuse" and "refuse", while the
+position-tied key makes the ambiguity unrepresentable.
+
+### 4. The owner boundary (documented, never silent)
+
+**The in-process retry after a post-append failure — CLOSED, not an open boundary.** A rotation failing
+AFTER the ledger append (the ownership-record fault clearing, a journal-manifest I/O error, an Unknown
+outcome that actually installed) and retried by the SAME session finds the head advanced to its own first
+ledger record while the session's cold-boundary state is still the pre-authorship one — the position-tied
+key recomputes against the moved parent and the keyed descent misses. The **head-adjacency reuse** closes
+it inside `author_confirmed_ledger`: when the current head record's content refs contain the recomputed
+directory's identity, the head IS this cut's own publication — reuse it, verified byte for byte. Sound
+against every other shape: a genuine new rotation at a ledger-topped head computes a DIFFERENT directory
+(its previous is the installed boundary's directory and its rows the new confirmations — a fresh process —
+or a superset chaining the stale previous — an in-process rotation after new confirms), so the hash
+equality is reachable only by the same-cut retry. Pinned at both levels: the battery's
+`an_in_process_retry_after_the_append_reuses_the_head_publication` (unit) and pp_b3_rotation's
+`a_manifest_fault_in_process_retry_converges_onto_the_clean_twin` (the session-level convergence over the
+manifest-fault window — the window this decision's first draft WRONGLY claimed untested; the shadow
+review's Phase B.2 finding proved it reachable and empirically double-publishing before the fix).
+
+**A retry after NEW confirmations is a different logical cut.** If confirmations land between the
+interrupted authorship and the retry, the retry's delta is non-empty and it publishes the
+INCREMENT chained onto the installed directory — a new record, correctly so (the cut changed).
+The convergence invariant covers the SAME cut only; the chain shapes of "one rotation, one
+publication" and "an interrupted publication plus its increment" are intentionally different
+histories. The reclamation death windows never re-rotate (the recovery completes the retirement
+without a second rotation), and the rotation driver's durability-retry path
+(`reestablish_pointer_durability`) re-establishes durability without re-rotating; the boundary
+is recorded here because the invariant's wording could otherwise be read as demanding cross-cut
+convergence.
+
+**The parked owner boundaries carried from the preserved t13/t14 design** (unchanged, still
+parked): the generic-append family gate for the confirmed-ledger domain; ledger tiering past
+the segment/sketch budgets (saturation REPORTED in stats, never silently accepted); the literal
+chain-reads streaming restage; the bloom/segment/cadence calibration
+([ASSUMPTION: pod-measured, rig calibration pending]); the journal decoded-history generational
+bound.
+
+### 5. The head-advance contract's agreement with P4's landed frontiers
+
+The rotation advances the canonical head by EXACTLY its ledger revision when it publishes (the
+pp_b4_maintenance observation pin), and by NOTHING when it reuses or publishes none. P4's
+`JournalFrontier` handles track the JOURNAL's committed-identity membership per generation and
+are untouched by this design: the post-flip tracked-key reseed derives from the retained
+transactions alone — the same derivation a fresh open performs — so the frontier's per-generation
+view and the reseeded obligation pins never disagree (both name the retained set; the
+`pp_b4_frontiers` oracle tests pin the frontier side, the rotation-retry twin pins the reseed
+side). The `JournalFrontier` root re-export in `crates/engine-persist/src/lib.rs` is P4's
+carried cosmetic follow-up, landed with this lane.
+
+### 6. The residency surface accounting (P4's carried flag)
+
+The eviction's resident-set reporting (the audit's RSS rows) accounts P4's ~56 B/node
+`FrontierNode` surface: it is a JOURNAL-side residency, reported through
+`JournalFrontier::retained_bytes_of` (the orchestration's census), deliberately NOT folded into
+the persist `RetentionStats` rows — the two surfaces name different owners (the journal
+generation's decoded evidence vs the confirmed map). The measurement rows in this lane's report
+print both families separately.
+
+## P2 macOS runtime
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-P2-macos-runtime-stack.md)
+
+### 3. The option space (the companion plan's P2 stage, verbatim)
+
+- **(a1) Bundle + self-configure:** ship `libvulkan.dylib` + the
+  MoltenVK dylib + the ICD json beside the exe; the app sets
+  `VK_ICD_FILENAMES` to the bundled ICD when present, before loader
+  construction; fail-closed typed refusal when neither a bundled nor
+  a system stack exists. A small, deliberate code change — red-first
+  witnesses (the bundled-present/bundled-absent/corrupt-ICD
+  refusals); a DECISION doc, owner-ratified. The standard
+  portable-app pattern.
+- **(a2) Bundle + a launcher:** a `.command` script exporting the
+  env vars — no code change, but double-click opens a Terminal
+  window (UX wart, and the close-kills-app class returns).
+- **(b) Require an SDK install:** docs-only; the heaviest ask of
+  testers; the honest fallback if (a1) proves unsound on the
+  evidence.
+- **(c) rpath/install_name patching of the shipped loader:**
+  post-build binary mutation — fragile, off house style; expected
+  REJECTED, recorded as considered.
+
+### 5. The selected option (a1) + its trades — RATIFIED
+
+**RATIFIED: the a1 selection itself** (vs a2/b/c above). The
+consolidated record's §4-1 finding states the expectation ("P2 must
+bundle/self-configure"); this doc drafted the shape; the owner
+directive of 2026-12-03 selected a1.
+
+The trades a1 accepts, recorded:
+
+1. **A renderer code change** (the self-configure + the loading
+   arms + the witnesses) where a2 would need none — bought back by
+   the front door staying "double-click the exe" on every platform.
+2. **An owner-side assembly step** in the macOS recipe (copying the
+   two Apache-2.0 dylibs + writing the manifest — §7 below), where
+   Windows ships one vcruntime copy and Linux none. The repo ships
+   CODE + RECIPE only: never a committed dylib, never a Cargo
+   dependency (bundling is packaging per §1e; the
+   dependency pillar is untouched), never a build.rs fetch.
+3. **A fail-closed posture on broken bundles** (§6.4): a partial or
+   corrupt bundle refuses typed instead of silently falling back to
+   the system loader — surfaces packaging errors at construction
+   with named files, at the cost of refusing on a machine where a
+   system loader WOULD have worked. The alternative (silent
+   fallback) hides exactly the defect the distributed alpha must
+   never ship with.
+4. **The `VK_ICD_FILENAMES` precedence choice** (§6.3): an explicit
+   user value wins over the bundled manifest — the developer
+   override (the owner's own differential-driver testing on the
+   MacBook is this workflow); the distributed alpha has no user env,
+   so the bundle applies where it must.
+
+### 6. The a1 implementation shape (ratified; implemented by pp2c)
+
+Everything in this section is the documented design, now
+implemented: the module is declared, the context seam is one call,
+and the decision cores the starting material stubbed are filled
+(§9). The §6.4 message drafts are implemented AS DRAFTED (their
+exact wording rides the composed PR for review before merge).
+
+#### 6.1 The loading seam (verified against the source at `7c8c9d8`)
+
+The loader is opened at exactly TWO places, both in
+`crates/engine-renderer/src/vulkan/context.rs::VulkanContext::new`
+(grep over every crate at this tree: these are the only
+`Entry::load` / `SDL_Vulkan_LoadLibrary` sites):
+
+- **:350** — `unsafe { Entry::load() }`, mapped to
+  `RendererError::NoLoader(format!("{error}"))`;
+- **:366** — `unsafe { sdl3::sys::vulkan::SDL_Vulkan_LoadLibrary(core::ptr::null()) }`,
+  mapped to `RendererError::Surface("SDL could not open the Vulkan
+  loader")`, with the load-bearing ordering comment (SDL must hold
+  the loader open BEFORE the window's `vulkan_instance_extensions`
+  query — its offscreen driver only advertises
+  `VK_EXT_headless_surface` when its own enumeration can see it).
+
+The self-configure must run BEFORE BOTH. The design moves the two
+opens into one new module — `engine-renderer/src/vulkan/loader_stack.rs`
+("the Vulkan runtime loader stack": detection, self-configuration,
+refusals, and the opening of both entry points — one concern per
+module, AGENTS.md priority 2) — leaving the context seam as ONE
+call (`loader_stack::open()?`) that returns the live ash `Entry`,
+with SDL's handle opened inside per the same ordering contract.
+
+#### 6.2 The loader-by-path mechanism (the measured blocker answered)
+
+Investigated at the pinned dependency versions (ash `0.38.0+1.3.281`,
+sdl3-sys `0.7.2+SDL-3.4.18`; registry sources read directly):
+
+- **dlopen BY NAME cannot find the bundle** — ash's `Entry::load()`
+  on macOS opens `"libvulkan.dylib"` by name, and no platform's
+  by-name search includes the executable's own directory; macOS 26
+  additionally does not search `/usr/local/lib` (the measured
+  blocker). REJECTED as the bundled mechanism.
+- **In-process `DYLD_FALLBACK_LIBRARY_PATH` is inert** — dyld reads
+  the `DYLD_*` variables at process LAUNCH; setting them via
+  `std::env::set_var` after start does not affect dlopen's search.
+  (This is why every battery leg needed the env var AT launch.)
+  REJECTED.
+- **The launcher route is option (a2)** — rejected at the option
+  level (§4), not the mechanism level.
+- **CHOSEN: explicit-path loading at BOTH entry points + the ICD
+  env var.** ash `0.38` exposes `Entry::load_from(path)` (loads the
+  Vulkan library from an explicit path — the same unsafe contract
+  as `load()`), and `SDL_Vulkan_LoadLibrary` takes a non-null
+  path argument. Both open the SAME absolute path (the bundled
+  `libvulkan.1.dylib` beside the exe), so dlopen returns the same
+  handle for both — ONE loaded loader library serves ash's function
+  table and SDL's `vkGetInstanceProcAddr`; this satisfies by
+  construction SDL's documented non-null-path contract ("retrieve
+  the functions through SDL unless you can guarantee path points to
+  the same loader library the application linked to"). The driver
+  itself needs no mechanism: `VK_ICD_FILENAMES` points the loader at
+  the bundled manifest (the loader's documented ICD override, read
+  at instance construction), and the loader resolves the manifest's
+  RELATIVE `library_path` against the manifest's own directory — so
+  `"./libMoltenVK.dylib"` beside the manifest needs no path
+  trickery and the directory stays relocatable.
+
+#### 6.3 The self-configuration + the recorded precedence
+
+At renderer construction (before either open): scan the
+executable's own directory (`current_exe().parent()`) for the three
+bundled names; when the layout is complete and no user
+`VK_ICD_FILENAMES` is set, write the bundled manifest's absolute
+path into `VK_ICD_FILENAMES` (`std::env::set_var` — unsafe in
+edition 2024; the SAFETY argument: the write is once, on the
+application's main thread, at renderer construction — after SDL's
+initialization reads (at `SDL_Init`, calling thread) and before the
+hub opens any project (the persistence workers spawn at project
+open, after `run_hub` constructs the renderer); no engine code
+reads the process environment from a background thread).
+
+**RATIFIED: the precedence.** An EXPLICIT user
+`VK_ICD_FILENAMES` wins over the bundled manifest (the environment
+is left untouched; the loader still opens from the bundle — the
+search blocker is orthogonal to driver selection). Rationale: the
+owner's differential-driver testing (MoltenVK against the second
+ICD) is exactly this workflow and must keep working on a bundled
+build; a distributed alpha has no user env, so the bundle applies
+precisely where it must. A set-but-empty value is an explicit user
+choice and also wins. The alternative (bundled always wins) was
+considered and rejected: it would break developer override on
+distributed builds for no self-containment gain.
+
+#### 6.4 The fail-closed typed refusals (draft messages)
+
+All through the EXISTING typed family — `RendererError::NoLoader`
+(payload-carrying, distinguishable, `Display`: `no Vulkan loader
+available — is a Vulkan runtime installed? ({payload})`) — no new
+enum arm; three payload classes:
+
+- **No stack** (bundle absent + the by-name system load failed; the
+  exact composition `open` executes on the system arm):
+  `no system Vulkan loader ({ash failure}) and no bundled stack
+  beside the executable — restore the alpha's bundled Vulkan files
+  (libvulkan.1.dylib, libMoltenVK.dylib, MoltenVK_icd.json) or
+  install a Vulkan runtime (MoltenVK or the Vulkan SDK)`.
+- **Partial bundle**: `the bundled Vulkan stack beside the
+  executable is incomplete — {missing names} missing; restore the
+  alpha's original files`.
+- **Corrupt manifest**: `the bundled Vulkan ICD manifest {path} is
+  corrupt ({problem}); restore the alpha's original files` — where
+  `{problem}` is one of: unreadable / not UTF-8 / past the 8 KiB
+  read bound / no `library_path` member / empty `library_path` /
+  `library_path` resolving to no file beside the manifest.
+- **Bundled loader open failure**: `the bundled Vulkan loader
+  {path} could not be opened ({error}); restore the alpha's
+  original files` (fail-closed: no silent system fallback once the
+  bundle is chosen).
+- **Off-macOS: byte-identical to today** — `NoLoader` carrying the
+  raw ash failure, unchanged (witnessed).
+
+**RATIFIED: the fail-closed partial/corrupt policy** (refuse,
+never silently fall back — §5.3) **and the message drafts above**
+(the family and mechanism are ratified; the exact wording rides the
+code-lane PR for review before merge).
+
+The manifest pre-flight is a BOUNDED member scan, not a JSON
+parser (the dependency pillar): read at most 8 KiB, extract the
+`library_path` string member, refuse if absent/empty/dangling. The
+loader itself remains the authority on full manifest validity; the
+pre-flight catches exactly the corruption classes that would
+otherwise surface as a confusing no-device refusal after a silent
+zero-ICD instance creation.
+
+#### 6.5 The cfg structure (macOS activation + the Linux-testable logic layer)
+
+- **The activation gate is ONE cfg'd constant** —
+  `BUNDLED_STACK_ACTIVATION: bool`, `true` only on
+  `cfg(target_os = "macos")`. Everything downstream reads it as a
+  plain `bool`: the decision core takes it as a PARAMETER
+  (`plan(scan, user_icd, activation)`), so the whole logic layer is
+  platform-independent and Linux-testable. Why the gate exists at
+  all: a clean Linux/Windows machine with a Vulkan driver has the
+  system loader in the default search — macOS uniquely lacks an
+  in-box one, and the bundled shape is a macOS-only packaging
+  concern (the directive's standing rule: bundling is packaging per
+  §1e).
+- **The dylib arms compile on EVERY platform** (ash's
+  `load_from`, SDL's path-taking call, the `set_var`) — gated at
+  runtime by the constant, not `#[cfg]`-hidden. Reason recorded:
+  the SHELL-15 lesson (cfg-hidden warning classes land unreviewed);
+  compiling the arms everywhere means the Linux clippy gate reviews
+  them, and the gate pair is pinned by twin witnesses (one runs per
+  platform — count-uniform across CI legs).
+- **The pod cannot execute macOS code** — stated honestly: the
+  logic witnesses run on Linux against a temp fake bundled layout
+  with injected env values; the platform-real arms (actually
+  dlopen'ing the bundled dylibs) are owner-MacBook verification legs
+  (§6.7). No CI runner carries a Vulkan loader to bundle (the
+  macos-15 runner has none, documented in the workflow), so no
+  cfg'd CI witness can load real dylibs either.
+
+#### 6.6 The red-first witness shapes (the post-ratification battery)
+
+All logic-layer, Linux-runnable (a temp fake bundled layout; the
+"dylibs" are content-free placeholders the logic only stats):
+
+1. `bundled_present_selects_the_bundled_icd` — the recipe's three
+   files + the recipe's manifest shape → the plan opens the bundled
+   loader by explicit path and applies the bundled manifest.
+2. `an_explicit_user_icd_environment_wins_over_the_bundled_stack` —
+   the precedence witness (no env write when the user value is set).
+3. `bundled_absent_without_a_system_stack_refuses_typed_with_the_corrective_hint`
+   — the plan keeps the system path; the load failure composes into
+   the typed `NoLoader` refusal with the hint (both remedies, the
+   three file names, the family `Display` prefix intact).
+4. `a_partial_bundled_layout_refuses_typed_naming_the_missing_file`
+   — fail-closed on a half-shipped bundle.
+5. `a_corrupt_bundled_icd_manifest_refuses_typed` — garbage
+   manifest.
+6. `an_icd_manifest_with_an_empty_library_path_refuses`.
+7. `an_icd_manifest_pointing_at_a_missing_library_refuses` — the
+   dangling-target check that pins the recipe's manifest-relative
+   `library_path` contract.
+8. `an_oversized_icd_manifest_refuses` — the bounded pre-flight.
+9. `the_bundled_activation_never_fires_off_macos` — a COMPLETE
+   layout with the gate closed still plans the system loader (the
+   unchanged Linux/Windows contract).
+10. `the_system_refusal_off_macos_keeps_the_family_message_exact` —
+    byte-identical to the pre-P2 refusal off macOS.
+11. The cfg-gate twin pair (the macOS witness asserts the gate
+    constant is true; the not-macOS twin asserts false) — one runs
+    per platform, holding the count uniform.
+
+RED-first discipline: the three logic cores stubbed to pre-change
+behavior (scan always Absent / plan always System / refusal
+passthrough) make every new-behavior witness fail for its own
+reason — the baseline the starting-material file on this branch
+already carries (§9).
+
+**Count-shape prediction (post-ratification measurement material —
+predicted BEFORE any measurement, shard-enumerated per the AUDIT-5
+lesson):** +11 per renderer-test leg (the 10 platform-independent
+witnesses + 1 cfg twin per platform; NO new test binary, so result
+lines unmoved) — the tests-shard renderer leg `398 → 409` passed /
+0 ignored / 9 result lines on ALL THREE OS legs (ubuntu, windows,
+macos-15) and the isolated renderer-release battery `398 → 409` /
+9 on ubuntu+windows; heavy g1/g2/g3, the macos-arm64 job, the E10
+headless composition (engine-renderer is excluded from its graph
+by the gate's own grep — the headless lib stays 134), and the
+fingerprint/save/sim pins all UNMOVED (no engine-core/engine-slice
+source touched). The workflow-verbatim measurement commands and the
+pin companion are the SEAT's, never the lane's.
+
+#### 6.7 The self-containment acceptance bar — OWNER RULES THE WHEN
+
+**The bar:** a Mac WITHOUT the Vulkan SDK opens the bundled alpha
+and the hub appears. **RATIFIED: the when + the form** — a FRESH
+TEST USER ACCOUNT on the MacBook (a genuinely separate machine, if
+conveniently available, repeats the leg before the final distribute
+ruling — not required for the ratification); **never breaking the
+owner's own environment to fake a clean machine** (the owner's
+`/usr/local/lib` stack stays untouched; a fresh user account has no
+`DYLD_*` env and no SDK — the honest clean-Mac analog).
+
+The verification legs (owner-MacBook, post-ratification):
+
+1. **The positive leg:** assemble the bundle per §7; on the clean
+   Mac/user, double-click (or `./engine-slice` from Finder) → the
+   hub window appears — through the bundled loader + MoltenVK, zero
+   env vars.
+2. **The negative legs:** remove the three bundled files → the
+   typed no-stack refusal with the hint; corrupt the manifest → the
+   typed packaging refusal; verify the app never silently degrades.
+3. **The developer-override leg:** `VK_ICD_FILENAMES` set to a
+   custom manifest → the custom driver wins (the precedence proof).
+4. **The determinism legs:** `--fingerprint-selftest` = the
+   platform-uniform pins through the bundled stack
+   (`engine=6504123a47cab66f` / `state=937bd3b6f56f07e0` — already
+   proven byte-exact on this hardware at `5c9d9d9`; the loader path
+   cannot move them, and the post-ratification lane re-proves it).
+
+### 7. The packaging recipe (owner-side assembly — the repo ships code + recipe only)
+
+The macOS copy list (SIX entries — the Windows four minus the CRT
+piece, plus the three Vulkan files; the layout contract the
+detection scans for):
+
+```text
+PostRustAlpha/
+  engine-slice            the release editor (no suffix)
+  README.txt              the first-run guide (copied from sample/FIRST-RUN.txt)
+  crate-mesh.glb          the walkthrough's import mesh (copied from sample/)
+  libvulkan.1.dylib       the Vulkan loader (Vulkan-Loader project, Apache-2.0)
+  libMoltenVK.dylib       the MoltenVK ICD runtime (Apache-2.0)
+  MoltenVK_icd.json       the ICD manifest (WRITTEN by this recipe)
+```
+
+- **Sources:** the build machine's installed stack — the owner's
+  MacBook carries both measured (`/usr/local/lib` loader 1.4.363 +
+  MoltenVK); the Vulkan SDK or `brew molten-vk` install provides
+  the same files. The two dylibs are COPIED, never patched (option
+  (c) rejected); the manifest is WRITTEN by the recipe (the SDK's
+  own manifest uses installation-relative paths that do not survive
+  copying — the recipe's manifest is the same shape with
+  `"library_path": "./libMoltenVK.dylib"`, keeping the directory
+  relocatable).
+- **The manifest content** (the exact shape the detection's member
+  scan reads):
+
+  ```json
+  {
+      "file_format_version" : "1.0.0",
+      "ICD" : {
+          "library_path" : "./libMoltenVK.dylib",
+          "api_version" : "1.2.357"
+      }
+  }
+  ```
+
+- **Pre-assembly verification (owner-side):** `otool -L` both
+  dylibs — expect Apple in-box frameworks + libSystem only (no
+  transitive bundling needed; the consolidated record's own `otool`
+  evidence class); check the dylibs' license notices at copy time
+  (§8).
+- **Quarantine note (recorded for the pp1m docs lane):** an
+  unsigned dylib beside an unsigned exe inherits the same
+  Gatekeeper quarantine handling as the exe itself (right-click
+  open or `xattr -d com.apple.quarantine` on the directory — one
+  command covers every entry); a quarantine-blocked dlopen lands
+  in the typed bundled-loader-open refusal, never a silent
+  failure. Codesigning stays deferred to the installer stage per
+  FUTURE-APP.
+- **P1-mac sequences AFTER the ruling** (the consolidated directive
+  §6.3): the ALPHA-PORTABLE macOS section + the FIRST-RUN.txt
+  macOS stub resolution are the pp1m lane's, shaped by this ruling.
+
+### 8. Licensing (the vcruntime-note pattern)
+
+`libvulkan.1.dylib` (the Vulkan-Loader project) and
+`libMoltenVK.dylib` (MoltenVK) are **Apache-2.0** — redistributable.
+Recorded beside the vcruntime note's pattern in ALPHA-PORTABLE (the
+Windows section's precedent: the one non-tree-origin file class
+the directory ships — here TWO dylibs; the manifest is
+recipe-authored content, not a redistributed file). The MIT OR
+Apache-2.0 tree (`LICENSE-MIT` / `LICENSE-APACHE`) is unaffected;
+no Cargo dependency is added (the dependency pillar untouched);
+nothing is committed to the repo (packaging per §1e). The standing
+rule this records: "shipping loader/MoltenVK dylibs beside the exe
+is PACKAGING, not a registry dep" (the platform-parity directive
+§7).
+
+### 9. The implementation (landed on the lane branch)
+
+`crates/engine-renderer/src/vulkan/loader_stack.rs` is declared in
+`vulkan.rs` and compiled into the renderer; the context seam is the
+single call `super::loader_stack::open()?` (§6.1). The three
+logic cores the starting material stubbed are filled (the bounded
+layout scan + manifest member pre-flight, the pure `plan` decision
+with the recorded precedence and the fail-closed refusals, the
+activation-aware no-stack refusal), and the `open` / SDL-open /
+env-apply arms (§6.2/§6.3) load the bundled loader by explicit path
+at both entry points. The §6.6 witness battery (12 test functions:
+the 10 platform-independent logic witnesses + the cfg-gate twin
+pair, one of which runs per platform) measured RED against the
+stubs (8 failed / 3 passed — the three unchanged-behavior pins) and
+GREEN after the fill (11 passed on Linux, 316 pre-existing lib
+tests filtered). The full gate set + the count companion + the
+off-macOS byte-identity witnesses are the pp2c lane's evidence
+(`reports/pp2c-<sha>.md` in the campaign logs); the
+platform-real macOS arms are the owner-MacBook legs (§6.7), since
+the pod cannot execute macOS code.
+
+### 10. The ratification points — RULED 2026-12-03 (all as drafted)
+
+1. **The a1 selection** (vs a2/b/c — §3/§4/§5).
+2. **The `VK_ICD_FILENAMES` precedence**: explicit user env wins
+   over the bundled manifest (§6.3).
+3. **The fail-closed partial/corrupt policy** and the refusal
+   message drafts (§6.4).
+4. **The bundled file names** (`libvulkan.1.dylib` /
+   `libMoltenVK.dylib` / `MoltenVK_icd.json` — the canonical SDK
+   names; §7).
+5. **The clean-Mac verification leg's when + form** (second machine
+   vs fresh test user account — §6.7).
+6. Implicit: the count-shape acceptance (§6.6) and the P1-mac
+   sequencing already ruled (§7's closing note).
+
+Nothing here blocks the queue: the draft IS the deliverable; the
+code stays unlanded; P0-linux / P1-linux / P3 research continue
+unchanged (the consolidated directive §6.4); the Windows gate stays
+owner-side at the pinned `5c9d9d9`, untouched.
+
+## E9 presentation interpolation
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-E9-interpolated-presentation.md)
+
+Status: **IMPLEMENTED** (lane-review-s7, E9 — "Render motion smoothly
+between authoritative ticks", CPU half) — **OWNER-RATIFIED
+2026-11-30**: D-1 (Option B first-person — the freshest orientation
+plus unconsumed pending look, zero presentation-added latency; Option
+A interpolation for the third-person follow), D-2 (the
+authoritative-ray reticle), and the ASTRA-AMENDED exact-boundary
+semantics (the plain fractional remainder INCLUDING zero — continuous
+windows, no sub-tick backward jump — with the scripted
+present-and-hold rule carrying the headless zero-lag reads the old
+boundary special case once served) all accepted on the owner's
+rig-session review, the amendment explicitly in ratification scope.
+The owner-rig display bars (input-to-photon latency, mouse-look and
+movement separately; 144/240 Hz perceptual chase-camera smoothness)
+remain open device legs — the ratification closes the design choice,
+not the device evidence. The overrule clause stays available: a
+localized revert with the witness corpus and the pinned batteries as
+the safety net.
+
+The project-review audit (E9) prescribes: "Keep previous and current
+render transforms and expose the fractional remainder of the
+fixed-step accumulator. Interpolate translation and shortest-arc
+rotation for remote actors and camera follow. Local first-person
+look needs its own latency choice because ordinary interpolation adds
+up to a tick of presentation delay. Compare applying pending look to
+the presentation camera against interpolation alone. Keep
+authoritative interaction rays and replay input tied to ticks and
+define reticle behavior explicitly. Snap both poses on teleports,
+reset, camera-mode changes and restore."
+
+### The implemented shape
+
+`PlayerDriver` keeps the PREVIOUS completed tick's post-step state
+beside the current one (snapshotted at the top of every executed
+tick) and exposes the accumulator's fractional remainder
+(`interpolation_fraction`). The pure presentation read
+`engine_core::player::interpolate_player_state(previous, current,
+alpha)` lerps translation, takes the shortest arc on rotation, and
+snaps on a camera-mode mismatch; `PlayerDriver::presentation_state`
+applies it at `render_alpha`. Live frames use the fractional remainder,
+including zero at the start of each tick window. Each window starts where
+the previous one ends, so a sub-tick read after an exact boundary does not
+jump backward. Outstanding ticks still present the current pose. Explicit
+scripted steps also present the current pose and hold it until another live
+tick opens a new interpolation window. The demos'
+presentation seams — `player_demo::presented_player_state` (the
+camera AND the third-person body proxy) and `EncounterFrame::camera`
+— read it; the authoritative simulation, traces, fingerprints,
+saves, replay, and interaction rays never do (pinned: equal final
+states and trace fingerprints under 60/144/240 Hz rendering with the
+presentation read executed every frame).
+
+### D-1 — the first-person look latency choice (OWNER-RATIFICATION REQUESTED)
+
+The audit asks to compare two options for the local first-person
+camera, because plain interpolation renders the instant up to one
+movement tick behind the accumulator (the standard no-extrapolation
+trade — the audit's own observation):
+
+- **Option A — interpolation alone**: the presented orientation is
+  `lerp(previous yaw, current yaw, alpha)`. Smooth, but the view
+  lags the mouse by up to one full tick (16.7 ms at the 60 Hz
+  movement tick) — on the perceptually dominant latency channel.
+  At an exact 1:1 render/tick cadence the lag is a constant full
+  tick (alpha pins to the boundary rule), which would be a strict
+  latency REGRESSION against the base behavior at 60 Hz displays.
+- **Option B — the freshest orientation plus the unconsumed pending
+  look (CHOSEN)**: the presented orientation is `state.yaw/pitch`
+  (the last completed tick — the newest authoritative orientation)
+  plus everything buffered in `pending_look` since, pitch-clamped
+  exactly as the tick clamps it. The view responds the SAME FRAME
+  the mouse moves (the driver already buffers per-frame look for
+  the next tick); when the tick consumes the pending look, the
+  presented orientation carries across the boundary BIT-EXACTLY
+  (the consumed pending becomes the new authoritative orientation —
+  no double-apply, no snap; pinned by test). Zero presentation-added
+  latency at every cadence, and smoothness driven by the input
+  cadence (the sum updates on every frame that delivers a mouse
+  delta).
+
+Chosen: **Option B for first person** (the audit's stated concern is
+latency; B is the only option that does not add any), **Option A for
+the third-person follow camera** (the audit's "camera follow"
+wording: the chase camera and the body proxy interpolate — smooth
+follow, at most one tick of presentation lag, the accepted
+camera-follow trade; pending look is NOT applied ahead of the tick
+there). The boundary continuity of B is exact, not approximate: at
+the tick, `state.yaw_new = state.yaw_old + pending`, so
+`state.yaw_old + pending == state.yaw_new + 0` bit-for-bit.
+
+Presentation-transient caveat (documented): the pending look is
+discarded on focus loss (`clear_pending_input`) alongside the sim's
+own discard, so the view's lead snaps back with it — no presented
+frame shows that discontinuity (focus-lost frames do not present).
+
+### D-2 — the reticle definition (explicit, as the audit demands)
+
+The reticle marks the AUTHORITATIVE interaction ray, never the
+interpolated view ray. In the encounter's third-person sight: the
+pre-fire ray's origin is `EncounterDemo::eye()` (the tick pose) and
+its aim is `look_direction(state.yaw, state.pitch)` — the same
+values a fired ray uses — so the `SightKey` changes only on logical
+ticks and the geometry query runs once per changed key exactly as
+before; the camera then re-aims AT the ray's contact, so the drawn
+reticle sits on the authoritative contact while the camera position
+interpolates (pinned by the encounter-frame test: mid-fraction the
+presented orientation differs from the ray's aim, and the key holds
+the authoritative one). In first person the reticle is the view
+center, which under D-1 leads the authoritative aim by at most the
+unconsumed pending look (bounded by one tick's look delta, zero at
+tick boundaries). Fired rays, hitscan, and replay input remain
+tick-tied in all modes.
+
+### Snap rules (both poses, per the audit)
+
+Constructor/rebuild (restore) starts snapped (`previous == current`)
+— the encounter's full-round reset rebuilds the driver and inherits
+this. `snap_presentation()` pins both poses and is called at the
+demo sites the driver cannot see: the camera-mode toggle (whose
+presentation effect the pure read also snaps via its mode-mismatch
+rule — the safety net for toggle sites outside this lane's files)
+and the encounter-frame tests' teleports. `set_world` is NOT a snap
+site (the swap never teleports the player — the existing invariant;
+pinned for the presentation endpoints too).
+
+### Owner-rig items (listed, not chased — the audit's display-run bar)
+
+- Input-to-photon latency on the target display (mouse-look and
+  movement separately; the CPU half proves the look channel adds
+  zero presentation delay by construction, but the end-to-end
+  number needs the rig).
+- Perceptual smoothness of the chase camera at 144/240 Hz vs the
+  base tick-quantized render (the CPU probe proves distinct
+  per-frame poses; the perceptual check is human).
+
+## E10 headless builds
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-E10-headless-presentation.md)
+
+Status: **IMPLEMENTED** (lane-review-x6, E10 — "Make headless application
+consumers able to omit the graphics toolchain") — **OWNER-RATIFIED
+2026-11-30**: all seven sub-decisions accepted on the owner's rig-session
+review — D-1 both graphics edges behind the one `presentation` feature
+(the audio-only-consumer split named as its two-line exit if such a
+consumer ever appears); D-2 the always-compiled `*-headless` twins; D-3
+the crowd-spine split (plain `CrowdAppearance` data, values verbatim,
+byte-identical by construction — the layering inversion fixed, not
+gated); D-4 the renderer-measuring diagnostics as presentation; D-5 the
+parse-time typed refusal (presentation keywords recognized, never
+falling through to the stdin prompt); D-6 the drift-pinned preference
+mirror; D-7 the headless-replay soak definition. No device legs — the
+feature is entirely source-level and the E10 composition gate runs in
+CI's config-batteries job. The overrule clause stays available: each is
+a localized revert with the witness corpus and the pinned batteries as
+the safety net.
+
+The project-review audit (E10) prescribes: "identify the smallest runnable
+headless composition (simulation, persistence, replay) and put the
+window/renderer routes behind a default-on PRESENTATION feature in the
+existing crate. Start at module imports and CLI dispatch. Where a demo
+mixes simulation and drawing, move only the presentation adapter; PRESERVE
+the shared gameplay transition for interactive and headless callers." The
+audit names the SQLite feature as the precedent ("the store provider can
+be selected independently") and leaves open where the window/GPU route
+lives and how far the headless composition reaches. Those are the choices
+recorded here.
+
+### The feature graph
+
+`engine-slice` gains a default-on `presentation` feature that owns BOTH
+graphics dependency edges:
+
+```toml
+default = ["sqlite", "presentation"]
+presentation = ["dep:engine-renderer", "dep:engine-shell"]
+engine-renderer = { path = "../engine-renderer", optional = true }
+engine-shell   = { path = "../engine-shell",   optional = true }
+```
+
+- **The default build is unchanged** (the full interactive surface,
+  byte-identical CLI contracts — verified by the unchanged pinned
+  batteries: heavy-shard counts, cli_corpus 21/21, the FNV/digest
+  selftest pins, the sim/presence fingerprints).
+- **The headless composition is `--no-default-features --features
+  sqlite`**: simulation, persistence, replay — `cargo tree -e no-dev`
+  shows NO sdl3/sdl3-sys/ash/vulkan/naga/cmake-rs/wayland node (measured;
+  the graph is engine-core + engine-persist + engine-animation + rusqlite
+  + sha2 only).
+- **A `--no-default-features` build is now BOTH local-only AND headless**
+  (the pre-existing pinned CI gate `cargo check -p engine-slice
+  --no-default-features` + the store_selection refusal test stay green in
+  exactly that configuration; the two refusals are separate typed errors,
+  each naming its own missing feature).
+
+**D-1 — both edges behind one feature (OWNER-RATIFICATION REQUESTED).**
+The audit asks "decide where the window/GPU route lives". Engine-shell
+carries the SDL window/input loop AND the audio device layer AND the
+RSS sampler; engine-renderer carries Vulkan/ash plus the naga
+build-time shader compile. A consumer that omits the renderer but keeps
+the shell still builds SDL from source (the shell's own dependency),
+which defeats the finding's toolchain-omission bar ("no SDL/CMake/
+Vulkan tooling"). One feature owning both edges is the smallest graph
+that meets the acceptance; the cost is that audio-only consumers
+(a hypothetical future headless-audio build) cannot select the shell
+alone. No such consumer exists today; if one appears, the split is a
+two-line feature addition (`shell = ["dep:engine-shell"]`).
+
+### The headless composition's reach
+
+**D-2 — the four `*-headless` demo twins stay always-compiled
+(OWNER-RATIFICATION REQUESTED).** The audit's minimal list is
+"simulation, persistence, replay". `--player-headless`,
+`--playable-headless`, `--combat-headless`, and the four
+`--encounter-*-headless` scenarios are pure simulation/replay (scripted
+intents, printed evidence, trace fingerprints — no GPU, no window), and
+the audit's own motivating sentence names "a consumer that only runs the
+NPC driver". Their modules needed the interactive/renderer halves gated
+anyway (the audit's "move only the presentation adapter" instruction),
+so keeping the headless twins costs nothing and keeps `--benchmark-
+perf-sweep` (which drives the combat spine) headless too.
+
+**D-3 — the crowd spine is split, not gated (byte-identical data).**
+`corner_population`'s placement table was authored as
+`[ProxyInstance; 24]` — simulation-side world content stored in the
+renderer's instance type. It is now `[CrowdAppearance; 24]` (plain data:
+pos/turn/scale/tint/pose_index/alpha, values verbatim) with a
+field-for-field `proxy()` conversion behind the feature. This keeps
+`corner_routes` (the routes), `corner_behavior` (the behavior spine),
+and `npc_memory_lane` (the journaled replay/recovery pipeline) in the
+headless composition — the crowd's walk routes, schedules, and
+placement data are the NPC driver's own content. The conversion is
+byte-identical by construction (the default configuration's packed-bytes
+FNV pins and population tests are unchanged).
+
+**D-4 — the renderer-measuring diagnostics are presentation.**
+`--benchmark-render` (per-frame derived-render CPU costs),
+`--benchmark-encounter` (drives the real shell), and
+`--benchmark-ripple-visibility` (reads the rain layer's renderer-facing
+state through `corner_weather`) measure renderer-side work and stay
+behind the feature with the routes they drive. The pure-CPU simulation
+benchmarks (`--benchmark-persistence`, `-instrumentation`,
+`-entity-scale`, `-locomotion`, `-behavior`, `-sustained-load`, the
+full matrix, the capacity envelope, `--benchmark-perf-sweep`) remain
+headless.
+
+### The headless CLI contract
+
+**D-5 — parse-time refusal with one typed message.** In a headless
+build every presentation mode keyword is still RECOGNIZED (`--render`
+is never "an unrecognized argument falling through to the stdin
+prompt") but refused during the single up-front parse pass:
+
+```
+error: the --render mode requires the `presentation` feature (this
+engine-slice build is headless: simulation, persistence, replay, and
+selftest modes remain available; rebuild with the presentation feature
+for the window/renderer modes)
+```
+
+`--demo-persist <dir>` WITHOUT `--headless` parses its full option set
+(the campaign options are feature-independent — see D-6) and refuses at
+dispatch, after the resolved-settings print, directing to
+`--demo-persist <dir> --headless`. The default configuration's CLI
+surface is byte-identical (cli_corpus and the bin unit tests are
+unchanged).
+
+**D-6 — the preference mirror.** `DemoOptions`'s `present`/`validation`
+fields — and the demo option structs' equivalents — carry
+`engine_slice::presentation_options::{PresentModePreference,
+ValidationPreference}`: an always-compiled EXACT mirror of the
+renderer's enums (same variants, same parse acceptance map, same
+`as_str` resolution, same `Debug` formatting). The one conversion to
+the renderer's own enums happens at `RenderConfig` construction behind
+the feature. This keeps `--demo-persist … --headless --present mailbox`
+parsing identically in every configuration (the headless path ignores
+the preference exactly as it always did) and keeps the
+resolved-settings prints byte-identical. `tests/headless_surface.rs`
+pins the mirror against the renderer's enums (parse parity, `as_str`,
+`Debug`, `to_renderer`) whenever both are present, so the families
+cannot drift.
+
+**D-7 — "soak" means the integrated soak's headless replay.** The
+constraint list's "soak" headless mode is the scenario-driven
+accelerated replay (`--demo-persist <dir> --headless --scenario
+stage6-v1 … [--evidence-dir …]`) — the deterministic evidence path —
+which runs green in the headless build. The Stage-1 `--soak <secs>` SDL
+loop soak is a window mode and is refused with the feature message
+(D-5).
+
+### Measurements (recorded; no thresholds, per the audit)
+
+Recorded in the lane report `reports/review-x6-<sha>.md`: cold build
+time and artifact size of the headless composition vs the default
+build, the `cargo tree -e no-dev` graphs, and the byte-identical
+fingerprint/selftest outputs across the two configurations.
+
+## E11 command line
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-E11-cli-strictness.md)
+
+Status: **IMPLEMENTED** (lane-review-x5, E11 — "Parse each command once and
+make the selected workload observable") — **OWNER-RATIFIED 2026-11-30**:
+all four sub-decisions accepted on the owner's rig-session review — D-1
+strictness unified everywhere (the compatibility argument accepted in
+full: the lenient contract never existed uniformly, the typo-silently-
+benchmarks-a-different-workload failure concentrates in the measurement
+spells, and the corpus shows no valid historical invocation relied on
+lenience; the one adapted test contract is the change working as
+intended); D-2 the house clamps stay clamps (strictness for unparseable
+text/missing values/unknown options/ambiguous modes only — never the
+pinned clamp contracts); D-3 the minimal resolved-settings print scope;
+D-4 the corpus-verified refusals on previously-silent shapes (the
+exit-code subtleties and the positional-prompt shape preserved
+deliberately). No device legs — fully source-level, corpus-pinned in
+CI. The overrule clause stays available: each is a one-line revert
+with the corpus as the safety net.
+
+The project-review audit (E11) prescribes a typed command enum parsed
+once, shared FPS/validation/present-mode/finite-duration parsers, loud
+refusal of ambiguous modes and bad values before any store or window,
+and printed resolved settings. It also notes the old FPS parser
+"explicitly tests lenient text handling" and asks for strictness "with a
+documented compatibility decision for interactive callers." That is the
+genuine choice this note records.
+
+### D-1 — FPS strictness applies to interactive callers too
+
+The old `parse_fps` returned `Ok(None)` for unparseable text
+(`--fps banana`), which every lenient mode treated as "keep the 60
+default" — while `--corner` (and `--scene`) already refused the same
+input with `--fps requires 1-1000 or uncapped`. The choice: keep the
+lenient contract for interactive modes, or unify on corner's strict
+form everywhere.
+
+**Decision: strict everywhere.** Rationale: (a) the two graphical
+modes an interactive user most likely types (`--corner`, `--scene`)
+already refused — the "lenient interactive contract" never existed
+uniformly; (b) the failure mode the audit names ("a typo can silently
+benchmark a different workload") is worst exactly in the measurement
+spells (`--fps uncapped` typos pacing at 60); (c) the corpus shows no
+valid historical invocation passing non-numeric FPS text. The adapted
+unit test is flagged in the lane report (`fps_non_numeric_values_
+stay_lenient` → `fps_non_numeric_values_are_refused` — the only
+existing test whose pinned contract changed; the corner-mode
+equivalent form was already strict).
+
+### D-2 — The house clamps stay clamps
+
+Out-of-range but parseable values keep their documented clamps
+(`--ticks`/`--frames` 1..=1_000_000, `--fps` 1..=1000, `--rate`/
+`--cadence` 1..=1000, `--budget`/`--sim-budget`/`--sim-near-reserve`
+1..=100_000, `--soak` 1..=3600). These are pinned pre-existing
+contracts (the unit battery asserts `0.clamp(1, 1_000_000) == 1`).
+Strictness applies to unparseable text, missing values, unknown
+options, and ambiguous mode selection — never to the clamps.
+
+### D-3 — Resolved-settings printing scope
+
+`--sim` prints `sim: ticks=… cadence=… presence=…` and `--demo-persist`
+prints one resolved line before any store/window work (the two
+automation modes whose selected workload was not otherwise visible up
+front). The other automation/benchmark commands already carry their
+resolved workload in their own output (`--player-headless` prints
+`script=… ticks=…`, the perf sweep prints `=== cell <name> ===`, the
+benchmark suites print their own identities) and the fingerprint/save
+selftests take no options and stay byte-exact two-line outputs (CI
+pins them). No settings line was added where output is pinned or
+already self-describing.
+
+### D-4 — Documented behavior changes on previously-silent shapes
+
+All of these were silently accepted before and are loud refusals now
+(none appears in the compatibility corpus — CI, README,
+docs/PLAYER-INPUT.md, and the test suites' real invocations):
+
+- Two different mode flags in one argv (the cascade resolved by
+  precedence order; `--fingerprint-selftest --sim --ticks 1` printed
+  only the selftest).
+- Unknown options in the lenient modes (`--sim`, `--render`,
+  `--player`, `--playable`, `--encounter`, `--combat`, `--window`,
+  `--soak`, `--demo-persist`, the benchmarks/selftests, and the
+  scripted headless scenarios).
+- Missing values everywhere the lenient parser silently skipped them
+  (e.g. `--sim --ticks` at end-of-argv, bare `--soak`,
+  `--demo-persist --headless` treating the flag as a directory name).
+- `--benchmark-perf-sweep` is honored anywhere in argv (it was
+  position-1-only, silently ignored later); a missing cell name is
+  refused at parse time with exit 1 (the unknown-cell refusal keeps
+  its historical exit 2 verbatim).
+- Flag-shaped tokens with no mode selected are refused (`--rendr`
+  fell through to the stdin prompt before); positional junk still
+  falls through to the prompt (the historical shape).
+
+Preserved verbatim: help precedence from any position, the C3-F5B
+integrated-soak guard (before mode dispatch), corner and scene's
+refusal messages and relational-rule order, the `--hud-scale` bounds
+refusal, the F-09 `--fps 0` refusal, the demo-persist soak-flag
+semantics (the lib's own strict parser, unchanged), and every CI-pinned
+output listed in the corpus.
+
+## G1 capture publication
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-G1-capture-publication-and-surface.md)
+
+Date: 2026-11-29 · Lane: `ee/review-g1` @ base `310898d` (recovered session; RED `3007ac5`) ·
+Status: **OWNER-RATIFIED 2026-11-30** — D-G1-1 (retry on a recovered pre-submit failure),
+D-G1-2 (option (A), the unclipped-swapchain opt-in), and D-G1-3 (the composite-alpha
+preference order) all ACCEPTED AS IMPLEMENTED on the owner's rig-session review. D-G1-2's
+option-(B) fallback STANDS until the owner-rig exposed-vs-occluded comparison runs, and the
+four owner-rig bars below remain open device legs — the ratification closes the design
+choice, not the device evidence. The campaign rule's overrule clause stays available: a
+restated clause is a localized revert with the pinned batteries as the safety net.
+
+The rendering audit (`audits/project-review-rendering.md` §R1 + §R3) names two genuine
+choices this lane had to make: where the capture publication boundary sits relative to the
+submission (R1's rule is directive — only the retry-vs-typed-drop arm is a choice), and
+*which* of the audit's two deterministic full-frame capture modes to build (R3's explicit
+fork). This document records both. The executable halves live in
+`engine_renderer::capture_publication` (the publication state machine),
+`engine_renderer::resolve_composite_alpha` + `CompositeAlphaChoice` (the surface
+negotiation), and `CaptureSurfacePreference` (the explicit capture mode); the witnesses
+are `crates/engine-renderer/tests/capture_publication_witness.rs`.
+
+### D-G1-1 — The publication boundary (R1)
+
+**Decision.** Command recording *returns* its copy intents (`RecordedCaptures`) and never
+marks a destination ready. The pending→ready transition, buffer identity and slot publish
+in `acquire_to_submit` **only after `queue_submit` accepts the command buffer and before
+presenting** (`publish_recorded_captures`). A pre-submit failure preserves the request for
+retry (the audit's first arm — the disposition's command-buffer reset and empty heal
+submission can no longer fake a fence-proven copy); the record-time destination mismatch
+keeps its typed drop (the landed refusal precedent — it records no copy, so it consumes
+the request at record time). A presentation-only failure cannot un-run the submission:
+the published readback stays valid.
+
+This is the audit's rule restated, not a trade-off; the one choice inside it — retry vs
+typed drop on a recovered pre-submit failure — is **retry** (the request survives; the
+next frame that records and submits publishes with its own slot). Rationale: the failure
+is recoverable by construction (the disposition heals the slot), the destination is still
+prepared and matching, and a drop would discard evidence the caller explicitly asked for.
+A typed drop remains reachable through the two honest paths: the record-time mismatch and
+the preparation-time refusals (`CaptureState::ensure`).
+
+**What this does NOT change.** The take-side fence discipline is untouched — a published
+capture still waits the recording slot's fence, which the *real* submission signaled.
+`ShadowMapReadback`'s replacement-drop contract (the buffer-generation pin) is untouched;
+the shadow family's buffer identity now publishes from the recording's returned intent at
+the same boundary as its slot (the audit names buffer identity explicitly).
+
+### D-G1-2 — The deterministic full-frame capture mode (R3's fork)
+
+The audit's two options:
+
+- **(A) An unclipped swapchain for capture** — `clipped = false` at swapchain creation.
+  With clipping enabled the presentation engine MAY discard obscured pixels and reads of
+  them return undefined values; with it disabled the application takes on the obligation
+  to write every pixel, which this renderer satisfies *by construction* (its passes are
+  full-frame: the sky/clear covers the target, the post chain's final store covers the
+  composite target).
+- **(B) A renderer-owned final image before presenting** — render to a private
+  attachment, copy to the capture destination, then blit/present. Driver-independent
+  (works even where the surface's images are clipped-only or lack `TRANSFER_SRC`), but
+  adds a full-extent image + a copy **every frame it is enabled**, and a second source of
+  truth for "the exact image the display receives" (the presented swapchain image).
+
+**Decision: (A), as an explicit opt-in** (`CaptureSurfacePreference::Unclipped` through
+`Renderer::set_capture_surface`; the default `Clipped` is today's presentation
+byte-for-byte). Rationale:
+
+1. Zero steady-state cost — the flag rides the existing swapchain creation; no new
+   image, no new copy, no new pass. The audit itself prices (B) as "storage/copy cost if
+   used continuously".
+2. The obligation (A) imposes on the application is one this renderer already meets —
+   full-frame writes are its shape (the plain path's sky/scene clears, the composed
+   path's post final store).
+3. Byte-identity is preserved by construction: the captured image *is* the presented
+   image (the same swapchain texels the display receives), whereas (B) introduces a
+   second image whose contents must be proven equal to the presented one.
+4. The residual risk of (A) is driver behavior (an implementation *may* still return
+   undefined texels for obscured regions of an unclipped swapchain in edge cases the
+   spec permits) — that is exactly the owner-rig's exposed-vs-occluded comparison bar,
+   not a CPU-verifiable property. If the rig finds a driver that misbehaves, (B) is the
+   named fallback and this decision flips; the `CaptureSurfacePreference` surface does
+   not change shape (a future `PrivateImage` variant threads the same setter).
+
+**The mode is explicit, never ambient**: `Clipped` default, `set_capture_surface` for the
+opt-in, one probe-gated swapchain recreation honors a change (the clipped flag is
+create-time state; the recreation rides the existing `needs_recreate` → probe → recreate
+flow, never an inline device-idle inside the setter).
+
+**Ruled out:** a `RenderConfig` field for the mode — `RenderConfig` carries four
+exhaustive construction literals in engine-slice (`render_orientation`,
+`render_overflow`, `census_vram`, `render_lifecycle_faults`) that this crate does not own;
+a field addition would break another package's exhaustiveness. The setter +
+`FramePolicy` threading (beside the present-mode preference it mirrors) is the additive
+form.
+
+### D-G1-3 — The composite-alpha negotiation and the output-alpha obligation (R3)
+
+The selection is pure and table-driven (`resolve_composite_alpha`): the FIRST mode in the
+opaque-window policy's preference order the capabilities table supports — `OPAQUE`
+(the compositor ignores alpha), then `PRE_MULTIPLIED`, then `POST_MULTIPLIED` (both: the
+opaque window holds through output alpha 1.0; premultiplied first, the safer blend
+semantics if a fragment ever leaks alpha below 1), then `INHERIT` (the native window's
+mode decides; read conservatively as blending). An empty table is a typed refusal (the
+spec requires a supported mode — an unusable surface is never a silent guess).
+
+**The obligation's CPU-side status (source-verified at this lane's base):** every
+full-frame write the renderer issues already carries alpha 1.0 — the plain path's three
+clear sites (`[r, g, b, 1.0]`: corner `FrameParams::clear_color`, shadowed
+`ShadowFrameParams::clear_color`, the postless default `[0.02, 0.02, 0.04, 1.0]`), the
+opaque fragment kinds (`sky.wgsl`, `lit_scene.wgsl`, `instanced_proxy.wgsl` all return
+`vec4(color, 1.0)`), and the composed path's post final store (`post.wgsl` returns
+`vec4(displayed, 1.0)` — the D-G5-3 encode rides the RGB channels only). The `MustBeOne`
+obligation is therefore satisfied by construction on the paths this renderer draws. The
+device-side residual — the translucent kinds' (rain, wet reflection, overlay) blend-state
+alpha-channel ops and any driver's actual compositing — is the owner-rig's comparison
+bar; no shader or clear was changed in this lane (zero byte movement on the OPAQUE
+surfaces that are today's and tomorrow's common case).
+
+### Owner-rig bars (not this lane's — CPU-verifiable half only)
+
+1. **The R1 device exercise (the audit's acceptance, verbatim):** on a validation-enabled
+   device, prefill both capture destinations with a known frame, request both on a
+   visibly different frame, and exercise the existing `FrameSubmit` fault knob — both
+   takes must report pending (post-fix they do: the failed frame never publishes), and
+   after retry both must return the new frame. Exercise the independent color-only,
+   shadow-only, and submit-success/present-deferred paths.
+2. **The exposed-vs-occluded comparison (R3):** captures of the same fixed scene with the
+   window exposed and partly occluded, `Clipped` vs `Unclipped` — the (A)-vs-(B) decision
+   evidence.
+3. **Driver variations:** the composite-alpha capabilities tables across the rig's
+   drivers (incl. any without OPAQUE — the negotiation's fallback order), and unclipped
+   swapchain creation behavior per driver.
+4. **The D-G5-3 composed-path re-baselining bars (binding carried flag):** every
+   capture-byte expectation authored on the COMPOSED path (sky+post+wet) must derive
+   against `color::srgb_encode_unit` (linear 0.5 → byte 188, linear 0.18 → byte 118) —
+   the post chain's final store carries the linear→sRGB encode. This lane moves no
+   composed-path bytes (no shader, clear, or pass change), but any future re-baseline of
+   the R1 acceptance's "visibly different frame" comparisons on the composed path must
+   use the encoded-value arithmetic, never raw linear dumps. The plain path is untouched.
+
+## G5 color and sampling
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-G5-color-and-sampling.md)
+
+Date: 2026-11-29 · Lane: `ee/review-g5` @ base `f34bfaa` · Status: **OWNER-RATIFIED
+2026-11-30** — all four sub-decisions accepted on the owner's rig-session review:
+D-G5-1 the procedural set as LinearData (truthful to the authored bytes, every pin
+preserved bit-for-bit; world-material assets Srgb + trilinear + offline mips through
+`TextureRole`), D-G5-2 the display-referred HUD convention, D-G5-3 the post-path
+linear→sRGB encode as an INTENDED visual delta (the audit's named defect fix —
+mid-tones brighten per the OETF: linear 0.5 → byte 188, 0.18 → 118 — explicitly
+acknowledged in ratification scope; the on-device visual confirmation and the
+receding-checkerboard capture remain open owner-rig bars), D-G5-4 the exact mip-chain
+residency accounting (the procedural set stays single-level, today's residency
+unchanged). The flagged follow-ups (the `*_SRGB` post generation, the direct-path
+encode, the composed-path overlay draw, the pooled mip copies) stay parked as
+owner-dispatched IDEA-BOARD items, not ratification scope. The overrule clause stays
+available: the named baseline movements become the override's responsibility.
+
+The rendering audit (`audits/project-review-rendering.md` §R2) requires the color and
+sampling contract to be defined *before* authoring textures, and explicitly leaves the
+intended semantics of the existing procedural bytes and HUD colors as a genuine choice.
+This document is that choice. The contract itself is executable in
+`engine_renderer::color` (semantics, transfer functions, display-transfer accounting,
+sampler policy) and `engine_renderer::textures` (offline mip chains); the tests in
+`crates/engine-renderer/tests/color_contract.rs` are the witnesses.
+
+### The contract (what every path must satisfy)
+
+1. **Input color semantics are per texture.** `ColorSemantics::Srgb` = authored sRGB
+   color bytes (photographed/painted art): they upload in `R8G8B8A8_SRGB` and the
+   *hardware* decodes at sample time, so the lit shader's
+   `textureSample` receives linear RGB on every path (alpha passes through undecoded —
+   Vulkan applies the conversion to RGB only). `ColorSemantics::LinearData` = numbers
+   that are already linear light (masks, data maps, and — per D-G5-1 below — the
+   procedural set): they upload in `R8G8B8A8_UNORM` and pass through unchanged. The
+   decode happens exactly once, at the sampling boundary; no shader ever re-decodes.
+2. **Lighting and HDR intermediates are linear.** The scene pass and the bloom chain
+   run in `R16G16B16A16_SFLOAT` (unchanged); the post composite's tonemap output is
+   display-referred linear in [0, 1].
+3. **Precisely one display transfer per supported surface format and color space.**
+   - `B8G8R8A8_UNORM` + `SRGB_NONLINEAR` (the preferred pair, unchanged): the post
+     shader encodes linear→sRGB before the store (`post.wgsl`
+     `presentation_encode`) — the application-side transfer.
+   - Any `*_SRGB` swapchain attachment + `SRGB_NONLINEAR`: the hardware encodes on
+     write; the shader must stay linear. **CPU-verified only in this lane** — the
+     device wiring needs a second, no-encode post shader generation selected at
+     pipeline build (`build.rs` + `post_draw.rs`, outside G5's file ownership); the
+     surface ladder therefore *refuses* sRGB-attachment-only surfaces fail-visibly
+     rather than double-encode. Follow-up flagged for the orchestrator/G4.
+   - Any non-`SRGB_NONLINEAR` color space (e.g. `EXT_COLORSPACE_SRGB_LINEAR`): typed
+     refusal at surface pick (needs the EXT swapchain-colorspace work; out of scope).
+   - **Direct (postless) rendering:** unchanged in this lane — the plain diagnostic
+     path keeps its linear scene values with no display transfer (its capture
+     baselines are the "plain" byte-equality surfaces). Its transfer is defined
+     (shader-side encode, same as post) but lands with a future lane; flagged.
+   - **Overlays/HUD:** tint colors are display-referred sRGB values authored for the
+     presentation target, blended *after* the display transfer with the pipeline's
+     source-over state (`SRC_ALPHA`, `ONE_MINUS_SRC_ALPHA`, alpha `ONE`/`ZERO`) —
+     `color::overlay_source_over` is the CPU reference. Today the overlay draws only
+     on the postless direct path (frame flow fact); the composed-path overlay draw is
+     a flagged follow-up, not a baseline movement.
+   - **Clears:** the HDR scene pass (and the postless main pass) clear with the
+     linear ambient color — input-space/linear, no transfer. The post and bloom passes
+     need no clear (fullscreen coverage / load).
+4. **Sampler policy per asset class.** World materials: offline mip chains +
+   trilinear (`LINEAR`/`LINEAR`/`MIPMAP_LINEAR`, repeat addressing). Pixel-art and
+   the glyph atlas: nearest (`NEAREST`/`NEAREST`/`NEAREST`) at a single level. The
+   procedural scene set: nearest, single level (D-G5-1).
+5. **Offline mips respect per-texture semantics.** An sRGB checker downsamples in
+   LINEAR light: decode the 2×2 box taps, average, re-encode (a 255/0 checker's
+   level-1 texel is byte 188, not the encoded-space average 128). Linear data boxes
+   directly. Chains are generated on the CPU at authoring time (`textures::
+   generate_mip_chain`), fixed operation order, deterministic.
+
+### D-G5-1 — the procedural textures are LINEAR data; their visual baseline is unchanged
+
+`proc_texture.rs` authors every texel by fixed *linear* arithmetic (`v·255` with no
+sRGB authoring step anywhere in the tree). Declaring them sRGB would be false to the
+bytes and would move every capture/digest baseline for zero information gain. Decision:
+the procedural scene albedo uploads `R8G8B8A8_UNORM` (linear data), samples nearest, at
+a single mip level — exactly today's device behavior. Every existing pin (FNV, digest,
+capture bytes) is preserved bit-for-bit. New world-material assets default to
+`Srgb` + trilinear + mips through `TextureRole::WorldMaterial`; the G4 lane's per-texture
+roles are the intended wiring surface.
+
+### D-G5-2 — HUD colors are display-referred
+
+The overlay tints (e.g. the diagnostic `[0.72, 1.0, 0.78, 0.85]`) are authored as the
+values meant to appear on the display, not as linear light. The contract treats them as
+display-referred sRGB blended after the transfer (the standard HUD convention), which is
+also exactly what today's postless overlay draw does with them. No baseline movement.
+
+### D-G5-3 — the post path's display transfer is an INTENDED visual delta (flagged)
+
+`post.wgsl` gains the linear→sRGB encode on its final store. This is the audit's named
+defect fix (post.wgsl:90 wrote tone-mapped values directly). The composed path's
+presented bytes change on any device: mid-tones brighten per the OETF — linear 0.5 now
+presents as byte 188 where it presented as 128; linear 0.18 as 118 where 46. Reference
+calculation: `color::srgb_encode_unit` (the IEC 61966-2-1 inverse EOTF,
+`12.92x | 1.055·x^{1/2.4}−0.055`), mirrored in WGSL. **Consequence for verification:**
+G1's full-frame capture baselines on the composed (sky+post+wet) path move on the rig;
+the plain path is untouched. Flagged for orchestrator verification — the lane's CPU
+witnesses pin both presentation paths' swatch arithmetic; the on-device delta and the
+receding-checkerboard capture are owner-rig items.
+
+### D-G5-4 — residency accounting for mip chains
+
+A full offline chain adds ~1/3 of base-level storage for a large square uncompressed
+texture (256² RGBA8: base 262,144 B, chain 349,524 B, overhead 87,380 B = 33.33%).
+`textures::mip_chain_storage_bytes` is the exact accounting function; the estimate is
+documented in the module (the audit accepts a documented estimate, no RSS required).
+The procedural set stays single-level, so today's measured residency is unchanged.
+
+## G8 resource growth
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-G8-resource-growth.md)
+
+Date: 2026-11-29 · Lane: `ee/review-g8` @ base `726a573` · Status: **OWNER-RATIFIED
+2026-11-30** — all six sub-decisions accepted on the owner's rig-session review:
+D-G8-1 the 16 MiB chunk budget with the engagement rule (chunking ONLY past the 64 MiB
+pool cap; everything under keeps the single-batch path byte-identically) — ratified
+WITH THE REVISIT CLAUSE STANDING (rig p99/worst-frame evidence, never silently);
+D-G8-2 the one-retiring-generation pressure policy (the targeted classified drain,
+typed stuck-fence/pressure refusals, never `device_wait_idle`); D-G8-3 the pose tier's
+shared-window drain — RATIFIED AS A NAMED DEFERRAL (full pose versioning needs
+versioned descriptor sets, the parked IDEA-BOARD §3.6 follow-up; the audit's
+device-wide-idle complaint is fixed regardless); D-G8-4 the scene-swap family
+boundary — ratified WITH THE REVISIT CLAUSE STANDING (the dynamic-count rebuild
+removes blockers one family at a time); D-G8-5 the census consolidation (final
+capacity identical, the rig literal already re-pinned 2→1 in tree); D-G8-6 the
+whole-row tiling grain (block-row-ready). The R10 acceptance battery (IDEA-BOARD
+row 9) remains an open owner-rig device leg — the ratification closes the design
+choice, not the device evidence. The overrule clause stays available: the named
+baseline movements become the override's responsibility.
+
+The rendering audit (`audits/project-review-rendering.md` §R10) demands growth planning,
+versioned backings with retirement-after-last-fence, an explicit old+new memory bound,
+bounded upload chunks with aggregated tickets, row-boundary tiling for oversized
+textures, and the retained retry/quarantine guarantees — plus G4's flagged F-3 (the
+`SceneLedger` retirement wired into `Renderer::attach_scene`). Several of those leave
+genuine parameter and policy choices to the implementer. This document is those
+choices. The executable contract lives in `engine_renderer::resource_growth` (the pure
+model) and its device wiring at the audit's named sites; the witnesses are
+`crates/engine-renderer/tests/resource_growth_witness.rs` plus the model's in-crate
+battery.
+
+### D-G8-1 — The chunk budget and when chunking engages
+
+**Decision.** `STAGING_CHUNK_BUDGET_BYTES = 16 MiB` (a quarter of the pool's 64 MiB
+cap). The chunked arm engages ONLY when the attach's JOINT staging demand (mesh + every
+single-level albedo, alignment-rounded — the pure `attach_staging_total`) exceeds the
+pool cap: every demand at or under the cap keeps today's single-batch path, its staged
+byte layout and recorded copies unchanged (byte-identical device contents; the capture
+and digest pins hold). A chunk is one batch, flushed and waited INLINE — the region
+recycles between chunks, so the backing settles at the chunk budget's power of two and
+never at the joint demand.
+
+**Rationale.** The audit's scenario is precisely "several individually admissible
+resources jointly exceed the configured staging footprint" — the >cap refusal. Demands
+under the cap already succeed in one batch; re-chunking them would change census
+counters (`upload_submits`) for zero benefit. The inline-per-chunk wait is required by
+the pool's own readiness discipline: a DEFERRED chunk keeps its region bound, so
+sequential deferred chunks would grow the backing toward the joint demand and hit the
+same cap.
+
+**Revisitable.** With rig evidence (p99/worst-frame on a >64 MiB stream), never
+silently. An owner may prefer a smaller budget (more, smaller chunks — smoother waits,
+more submits) or a two-chunks-in-flight overlap once the pool learns partial retirement.
+
+### D-G8-2 — The pressure policy (the old+new bound)
+
+**Decision.** At most ONE retiring generation per versioned arena (region, instance)
+and ONE retiring scene generation per renderer, at any time. A growth that would
+install beside an unadopted retirement does NOT stall and does NOT grow memory
+silently: it drains EXACTLY the pending retirement's unadopted slots' fences (the
+targeted, bounded, classified wait through the shared growth window — never
+`device_wait_idle`), reaps, and installs. A fence that never signals surfaces as the
+typed stuck-fence refusal (the existing vocabulary); the structurally-unreachable
+post-drain residue refuses typed with the byte numbers (`PressureRefused`'s device
+form). The scene replacement's bound is the ledger's own: `resident_generations() ≤ 2`
+(the swap holds old + new), enforced structurally by the swap's hold-out shape.
+
+**Rationale.** The audit's "bound old-plus-new memory and handle pressure explicitly
+(refusal/quarantine vocabulary, never a silent stall)". With `FRAMES_IN_FLIGHT = 2`, one
+retiring generation is the maximum a healthy frame loop can leave unadopted for one
+frame; a second would mean a stuck slot, which the typed refusal names honestly.
+
+### D-G8-3 — The pose tier keeps a (shared, targeted) drain; region/instance go versioned
+
+**Decision.** The region and instance arenas' growth is fully versioned (zero frame-path
+drains in the steady ramp; per-slot adoption at the Phase-3 fence wait). The pose tier's
+growth still drains before its binding-5 set rewrite — but through the shared window
+over the FRAME SLOTS' fences (every pending submission that binds the retained sets is
+a frame-slot submission; the staging pool's batches and the captures bind no scene
+sets), not the device-wide `device_wait_idle`. When pose grows together with either
+versioned arena in the same frame, the pressure arms share the window's already-drained
+slots.
+
+**Rationale.** Versioning the pose tier requires versioned DESCRIPTOR SETS (the audit's
+own "version backing buffers AND THEIR DESCRIPTOR SETS") — new pools/sets per pose
+generation, the shadowed family's binding-5 sets included. That is a verified-change
+budget beyond this lane (the rig ink gates pin the current set topology); the pure
+model (`VersionedBackings`) already carries the full contract, and the pose tier is its
+named consumer for the follow-up. The shared window still removes the device-wide idle
+from the pose growth — the audit's actual complaint.
+
+### D-G8-4 — The scene-swap family boundary (F-3's honest edge, the F-2 tie)
+
+**Decision.** A second `attach_scene` on a renderer whose scene is live is a
+REPLACEMENT through the landed `SceneLedger` (begin → publish → retire-on-last-fence →
+reap) WHEN no scene-binding pass family exists (shadow depth, skinned retained, main
+skinned, shadowed-populated, wet reflection, post — the families that bind the live
+scene's buffers or the corner group's layouts). If any exists, the attach keeps a typed
+refusal naming the blockers: those families need the dynamic-count rebuild against the
+new scene (the CA-14 design record's migration plan step 1 — the flagged
+generalization, [CA-14 scene contract](#ca-14-scene-contract)). The
+swappable shape (attach-only renderer, no scene-backed frame drew)
+covers the CI/test composition and the author-then-replace flow.
+
+**Rationale.** G4 landed the ledger as the data contract with the retirement wiring
+flagged (F-3); the wiring is honest only where the release is provable. The
+retirement's fence proof is per-slot (the frame stamps name the referencing slots; the
+wait is the growth window's classified drain — no device-wide idle). Retained
+population snapshots stay SAFE across a swap: the snapshot submission validates its
+material indices against the LIVE table every frame (the typed per-frame refusal, not a
+memory hazard).
+
+**Revisitable.** The family list is exactly `PipelineState::scene_binding_families_live`;
+the dynamic-count rebuild removes blockers one family at a time.
+
+### D-G8-5 — The reserve's census movement (a named baseline change)
+
+**Decision.** The monolithic attach batch reserves its backing ONCE from the scene
+counts (the pure `attach_staging_total`) instead of growing per staged item. The staged
+byte layout, the recorded copies, and the device-local contents are UNCHANGED; the
+observable movement is the census's `staging_pool_growth_events`: a fresh-pool attach
+that took two or three growth events now takes ONE (the same final power-of-two
+capacity — the model's `reserve_capacity_for_attach` oracle proves the equality).
+
+**Rationale.** The audit's "reserve from scene counts where possible". The final backing
+capacity is IDENTICAL; only the event count consolidates. The rig census batteries that
+assert `staging_pool_growth_events` after an attach must move by exactly this
+delta (−1 or −2 per fresh-pool attach; unchanged on a pre-grown pool) — listed in the
+lane report's owner-rig section for the re-pin.
+
+### D-G8-6 — Tiling granularity
+
+**Decision.** A texture larger than the chunk budget tiles on WHOLE-ROW boundaries
+(`plan_tiled_copies`; the grain is the row's bytes — width × texel, which is the
+block-row bytes for a future block-compressed format via the same parameter). The
+image stays in `TRANSFER_DST_OPTIMAL` across the intermediate chunks (the first chunk's
+pre-barrier transitions `UNDEFINED→TRANSFER_DST`, the last's post-barrier
+`TRANSFER_DST→SHADER_READ_ONLY`); each chunk's inline fence wait orders its tiles after
+the previous chunk's copies. The tiled-vs-linear differential (the model's oracle)
+proves the reassembly byte-equal.
+
+**Rationale.** Row granularity is the minimum the spec's tightly packed
+`cmd_copy_buffer_to_image` requires (a partial row cannot split); the audit's
+"row/block boundaries" is exactly this parameterized grain.
+
+## R9 cascade retirement
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-R9-cascade-for-retirement.md)
+
+Date: 2026-12-01 · Lane: `ee/cascade-for-retire` @ base `29a1963` (post-#126 main) ·
+Status: **OWNER-RATIFIED 2026-12-01** — the owner's evening directive §2e (verbatim
+in `OWNER-DIRECTIVE-2026-12-01-evening.md` §2): "The legacy cascade_for retirement —
+AUTHORIZED (row 5's device proof, §1 above). Red witness = removing the wrapper." The
+pre-authorization condition it cites was met on the rig
+(`RIG-SESSION-2026-12-01.md` §1 row 5: render_shadows 4/4 GREEN, captures
+byte-identical on device, `try_cascade_for` DEVICE-PROVEN). This document records the
+ONE trade the retirement forced beyond the lane brief's named file set — the
+stop-and-record law (`AGENTS.md`, the modularity priority's one-writer rule).
+
+### The decision
+
+**The retirement is COMPLETE, not wrapper-only.** Deleting `cascade_for`
+(`shadows.rs`) leaves every remaining referent compile-RED or stale, so the lane
+migrates ALL of them to the total constructor `try_cascade_for`:
+
+| Referent (base `29a1963`) | Disposition |
+|---|---|
+| `shadows.rs:383-404` the wrapper + its doc | DELETED (the directive's red witness) |
+| `shadows.rs:406-437` `refused_cascade` (the silent-fallback placeholder) | DELETED — dead after the migration (its only referents were the wrapper and the wrapper's own contract test) |
+| `shadows.rs:2625-2661` `the_compatibility_cascade_form_is_total_and_finite` | DELETED with its subject; every invariant it pinned retains a dedicated battery (point-scene `a_point_sized_scene_yields_a_finite_cascade`, planar `planar_scenes_yield_finite_cascades`, extreme/unrepresentable `extreme_finite_coordinates_stay_representable`, light refusal `invalid_light_vectors_are_refused`, bounds refusal `invalid_bounds_are_refused_at_the_constructor`, bit-identity `sound_cascades_stay_bit_identical_to_the_legacy_computation`) |
+| `shadow_filter.rs:148` import + `:249`/`:292`/`:330` call sites | MIGRATED to `try_cascade_for(...).expect(...)` — the existing message discipline ("the synthetic vertical cascade is valid" / "the corner scene's day-preset cascade is valid"), all valid synthetic inputs |
+| `engine-slice/tests/render_shadows.rs:92` `corner_cascade` | MIGRATED (`.expect("the corner scene's cascade is valid under this light")`) |
+| `engine-slice/tests/render_garage.rs:49` import + `:327` | MIGRATED (`.expect("the garage scene's cascade is valid over its authored bounds")`) |
+| `engine-slice/tests/render_post.rs:3577-3578` | MIGRATED (same corner-scene message) |
+| `scene_description.rs:9`/`:561`/`:695`/`:3005`, `submission.rs:2962`/`:3197` — comment mentions of the dead symbol | TRUTHED-UP to `try_cascade_for` / the generic "the shadow cascade constructor" (no code change; `submission.rs:3197` was stale at BASE — the wiring pin already called `try_cascade_for`) |
+
+Production code was already entirely on the total constructor
+(`submission.rs:1108`/`:3279`) — the retirement removes the last silently-refusing
+fallback shape from the public surface; no production caller ever moves onto or off
+one.
+
+### The trade (why the write set exceeds the lane brief's ownership list)
+
+The lane brief names `shadows.rs` + `shadow_filter.rs` as YOURS and lists
+engine-slice and the other renderer files as NOT YOURS — but the SAME brief commands
+"grep the whole workspace for any other `cascade_for(` referent — the retirement
+must be COMPLETE, no stragglers" and "truth-up every comment." The workspace grep
+(the brief's own first instruction) finds three engine-slice TEST consumers and six
+comment mentions; the RED witness proves them real (compile-RED at
+render_shadows.rs:92, render_garage.rs:49, render_post.rs:3578). The retirement is
+impossible inside the named set: a half-retirement that leaves the workspace RED is
+not a landing, and keeping the wrapper is what §2e authorizes removing.
+
+**Options considered.** (a) Stop and queue an engine-slice lane for the three test
+migrations — rejected: the owner directive authorizes the retirement NOW, the
+migrations are mechanical (test-only, zero production engine-slice code), and the
+operating rules forbid blocking the queue on ratification that already exists.
+(b) Retire only the renderer-side consumers and leave the wrapper for the
+engine-slice fixtures — rejected: that is the straggler shape the brief forbids and
+the defect class (a silent fallback) the retirement exists to remove.
+(c) Migrate the forced set inside this lane with the trade recorded here — TAKEN.
+
+**One-writer check (2026-12-01):** the running lanes' diffs were verified
+conflict-free — `ct` (engine-core cell_grid/combat + engine-slice combat_adoption)
+and `m3r` (engine-slice viewport/hub + renderer vulkan/frame.rs) touch ZERO files in
+this set; the m3r brief's landed territory (frame.rs) has no `cascade_for` referent.
+
+**OWNER-RATIFICATION markers:** the owner's §2e authorization (the retirement
+itself) + the brief's verbatim completeness and truth-up commands (the orchestrator
+staging the owner's directive). The deviation is flagged in the lane report and the
+campaign LOG for the seat's verification; the forced touches are minimal and
+enumerated in the table above.
+
+## T10 oversized objects
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/designs/T10-oversized-lane.md)
+
+### 2. What any mechanism must preserve (the invariant set)
+
+1. **Bit-identity with the linear path** — every result and every
+   mathematical tie. The re-sort-to-insertion-order discipline is the whole
+   trick (`player.rs:80–88`, `combat.rs:751–774`): any candidate source is
+   acceptable iff it delivers a conservative SUPERSET into the SAME re-sort.
+   The oversized-equivalence battery with its order-tie discriminator
+   (`player.rs:4539`) is the enforcement and must extend to every new shape.
+2. **No false negatives, proven** — a skipped collider must be a provable
+   no-op in the linear walk (every accumulator update is strict-< /
+   strictly-smaller (distance, id)). Conservative coverage is the proof
+   obligation for any structure that replaces the universal consultation.
+3. **The fail-closed domain rules win over every lane** — non-finite and
+   out-of-domain AABBs never become oversized entries silently (the raw NaN
+   faces the linear arms consult cannot be covered by any cell span;
+   `player.rs:549–553`). Typed admission/refusal, never silent degradation.
+4. **The allocation pins** — `spine_allocations` (18, 6880) / (9, 3024) and
+   the Q09 PINNED zero rows (linear arms 0 allocs; census warm 0) green and
+   unmoved; any grid-arm row movement is re-measured and recorded (the
+   companion-correction discipline), never silent.
+5. **The resident-entry bound** — total grid entries ≤ (cap + 1) × collider
+   count at every level; memory per collider bounded; total index budget
+   explicit. No dense world-space allocation (the galaxy rule).
+6. **The small-workload fast path** — below the gates, the exact linear
+   paths, bit-identical, forever (the charter's retained fast path; the
+   gates themselves are not this finding's to move).
+7. **No universal index** — the oversized lane stays per-family
+   (`StaticGrid` and `CombatantGrid` each carry their own; no shared
+   structure across the static and combatant populations — P2 §2.3's
+   rejection, unchanged).
+8. **Canonical tie order** — the (list, index) / slice-position order is the
+   contract; the re-sort restores it from ANY candidate source. Also the
+   construction itself canonical (per-cell lists in insertion order).
+9. **No new dependencies, no unsafe** — the workspace's standing rules.
+
+---
+
+### 3. The mechanism comparison
+
+The audit's four candidates, each specified enough to be falsifiable. Axes:
+complexity, memory per collider, total index budget, fallible build, typed
+admission, no false negatives, canonical tie order — plus the query cost at
+the three pathology shapes (K-dominated / dense / poison) and the
+small-workload tax.
+
+#### 3.1 Hierarchical BVH (over the oversized lane, or wholesale)
+
+A binary hierarchy over collider AABBs: build by Morton-sorting the
+insertion-stable indices and median-splitting (deterministic build — the P2
+design's own requirement, §2.1c), traverse per query with an explicit stack,
+collect overlapping leaves, deliver into the same re-sort.
+
+* **Complexity: highest.** A structure class the engine has never carried:
+~400–600 LoC in the house style (build, traversal, docs), a second
+determinism argument (the Morton order must be reproducible — it is, over
+integerized AABB centers, but it is a NEW canonical-order surface to pin),
+and a traversal whose visit order must be provably order-invisible (it is,
+through the re-sort — but the proof burden grows).
+* **Memory per collider** [estimate]: ~2 nodes × (24 B AABB + 8 B child
+  index) ≈ 48–64 B/collider, plus the leaf entries — comparable to a
+  grid's (cap+1)-bounded worst case, paid by EVERY collider if wholesale,
+  or only by the K oversized if lane-scoped.
+* **Total index budget**: O(N) or O(K) — bounded, fine.
+* **Fallible build**: O(K log K) with allocation; the domain-refusal shape
+  carries over (Option), allocation fallibility would want `try_reserve`.
+* **Typed admission**: unchanged domain rules apply at build.
+* **No false negatives**: conservative AABBs at every node — provable.
+* **Canonical tie order**: the re-sort absorbs it — preserved.
+* **Query cost**: the best asymptotics — O(log K + hits) for the
+  K-dominated shape, and the long-ray regime improves too (no cell-size
+  coupling). Dense buckets: still gathers hits only (better than the
+  grid's m′). Poison: unchanged (a domain failure is still whole-world).
+* **Small-workload tax**: below the gates nothing builds (no tax); at the
+  gates, the build is heavier than the grid's O(C).
+* **Honest placement**: the P2 design already deferred the BVH behind a
+  trigger (§2.6: "static collider count where grid cell-walk waste
+  measurably dominates"); this design extends that trigger with the K-row
+  (§5) rather than re-litigating it. The BVH's edge over the coarse grid
+  below materializes only at mixed scales spanning ≫ 1 decade or ray-heavy
+  K-dominated worlds — the exact shapes no workload presents.
+
+#### 3.2 Coarse oversized grid (the two-level grid)
+
+Keep the landed uniform grid exactly as it is for the in-cells population;
+replace the flat `oversized: Vec<…>` with a **second uniform hash grid at a
+coarser cell size** `GRID_OVERSIZED_CELL_SIZE = GRID_CELL_SIZE × L`
+(L ∈ {4, 8, 16} — pinned from the stage-1 matrix, not chosen here), carrying
+the oversized colliders under the SAME 64-cell cap discipline at the coarse
+scale, plus a **residual universal list** for the colliders beyond the
+coarse cap (the checked-product overflow class — the whole-domain collider,
+empty in every imaginable authored workload, but the lane's honesty
+requires it exist and be equivalence-pinned).
+
+* **Complexity: minimal.** The landed code instantiated twice — the insert
+  path (validate → spans → checked product → over-cap → residual), the
+  candidates path (walk coarse cells under the same query extent → extend →
+  the SAME single re-sort). ~100–200 LoC [estimate] with docs, no new
+  structure class, no new canonical-order surface (row-major over the
+  query's own spans, exactly as today).
+* **Memory per collider**: ≤ (64 + 1) coarse entries × 8 B = 520 B worst
+  case per oversized collider [estimate], typical ~8–64 entries; the
+  in-cells population's bound unchanged. Total index budget: the same
+  (cap+1) × count argument at each level — bounded, explicit.
+* **Fallible build**: identical Option-shape (domain refusal → poison,
+  unchanged rules).
+* **Typed admission**: unchanged — the domain rules still win over both
+  levels and the residual.
+* **No false negatives**: conservative coverage at the coarse scale over
+  the SAME query extent (a query's cell spans at the coarse size enclose
+  its conservative extent; an oversized collider overlapping the extent
+  shares a coarse cell) + the residual list — provable by the inclusive-span
+  argument the landed battery already pins, re-proven at the coarse scale.
+* **Canonical tie order**: coarse-grid candidates, residual candidates, and
+  base-grid candidates all enter the ONE re-sort — unchanged discipline,
+  order-invisible, tie-battery extends mechanically.
+* **Query cost**: the local sweep gathers only the nearby coarse cells'
+  oversized colliders — **the 2 km-away megastructure no longer costs the
+  local query**; the fan-out becomes O(local oversized + residual). Dense
+  buckets: unchanged (not this mechanism's target). Poison: unchanged.
+* **Small-workload tax**: zero below the gates; at the gates one extra
+  HashMap of typically tiny occupied-cell count [estimate: K ≤ a few
+  hundred coarse entries].
+* **Honest weaknesses**: still single-scale per level — a workload spanning
+  many collider-size decades needs a third level (the hierarchical grid,
+  the P2 §2.6 trigger); the residual list is the un-eliminated fan-out tail
+  (bounded by the authored workload, empty by construction in anything but
+  adversarial geometry); L is a knob the matrix must pin (too coarse → the
+  coarse buckets go dense with the same §1.4 gap one level up; too fine →
+  terrain slabs overflow to residual).
+
+#### 3.3 Per-region independent fallback (poison localization)
+
+Partition the world's colliders at build into P spatial regions (deterministic:
+a collider belongs to EVERY region its AABB overlaps — conservative); each
+region carries its own grid; a poisoning collider kills only its own
+region's grid (`Unusable` per region); a query consults every region its
+own conservative extent overlaps, merging candidates into the one re-sort.
+
+* **Complexity: moderate** — partition assignment, per-region storage, the
+  multi-region query fan-out (bounded by the query's own extent vs the
+  region size), ~150–300 LoC [estimate]. The boundary rule is a composition
+  concern the P2 design already scoped (§2.2.6: "boundary queries consult
+  the adjacent region's index").
+* **Memory per collider**: the same entries, redistributed — a collider
+  overlapping P′ regions is inserted in up to P′ of them (multiplicity
+  bounded by the region-size knob; a region-sized collider is 1–2, a
+  megastructure spanning the world is in all — which re-creates §1.2's
+  fan-out one level up unless combined with §3.2).
+* **Fallible build / typed admission**: per region — a failed region
+  degrades alone; the blast radius shrinks from world to region.
+* **No false negatives**: overlap-conservative assignment — provable.
+* **Canonical tie order**: merged re-sort — preserved.
+* **Query cost**: fixes the poison shape (the audit's "independent
+  per-region fallback"); does nothing for K-dominated or dense shapes on
+  its own.
+* **Honest placement**: warranted only when large worlds with mixed domain
+  validity exist — none does. Also note the observability half (§1.5): a
+  `pub fn broad_phase_state()`-shaped counter would discharge the "silent"
+  half without any structural change — a stage-1-adjacent candidate noted
+  for the orchestrator, not proposed here (this lane is design-only and the
+  census shows no workload needing it).
+
+#### 3.4 Partition-local frames (the large-world numerical architecture)
+
+World coordinates become region-local (an origin per region; the P2 §2.2.6
+seam and the save format's existing region-local discipline —
+`REGION_GRID` u8, `npc_world_save.rs:31,249` in this tree); the grid maps local
+coordinates; out-of-domain WORLD coordinates become **unrepresentable at
+admission** (typed refusal at the region boundary) rather than a runtime
+poison; cross-region identity via versioned mapping.
+
+* **Complexity: highest in CONTRACT surface, not LoC** — an owner-scope
+  architecture change (T21's own ruling: a region-partitioned world is
+  appropriate "if the architecture explicitly scopes them and provides
+  versioned cross-partition identity mapping"). Every collider authoring
+  site, the save adjacency, and the query API surface move.
+* **Memory / budget / fallibility / admission / negatives / ties**: as
+  §3.3 (it subsumes it), with the numerical-domain bonus that the ±4.2 M m
+  f32 edge stops being reachable at all.
+* **Honest placement**: the existing cell domain (|cell| < 2^21, i.e.
+  ±4,194,304 m — `player.rs:171–180`) already exceeds any region-local
+  world by ~three orders of magnitude, BY DESIGN. The frames change buys
+  numerical headroom and admission-time refusal for worlds that do not
+  exist; it is the T21/large-world lane's decision, recorded here as the
+  audit's fourth option with its scope named, **recommended PARKED** behind
+  the first actual large-world workload (and owner ruling regardless).
+
+#### 3.5 The comparison table
+
+| Axis | BVH (lane-scoped) | Coarse oversized grid | Per-region fallback | Partition-local frames |
+|---|---|---|---|---|
+| Complexity (LoC, new surfaces) | highest (~400–600; new build+traversal; Morton canonical-order pin) | **minimal (~100–200; the landed code twice)** | moderate (~150–300; assignment + fan-out) | highest (contract surface; owner-scope) |
+| Memory per collider [estimate] | ~48–64 B (nodes) | ≤ 520 B worst, ~64–512 B typical per OVERSIZED collider only; in-cells unchanged | same entries ×P′ multiplicity | as per-region |
+| Total index budget | O(K) bounded | (cap+1)×count at each level — bounded, explicit | bounded × region multiplicity | as per-region |
+| Fallible build (typed refusal) | Option shape carries; try_reserve for alloc | **identical Option shape (unchanged rules)** | per region | admission-time at the boundary |
+| Typed admission | unchanged | **unchanged** | unchanged | strongest (unrepresentable) |
+| No false negatives (proof) | conservative AABBs | **conservative coarse spans + residual — same proof, re-pinned** | overlap-conservative assignment | as per-region |
+| Canonical tie order | via the re-sort | **via the SAME re-sort — mechanically extended** | merged re-sort | merged re-sort |
+| Fixes K-dominated fan-out | yes (O(log K + hits)) | **yes (local coarse cells + residual)** | no (re-creates it one level up) | no (orthogonal) |
+| Fixes dense buckets | mostly | no (not its target) | no | no |
+| Fixes poison blast radius | no | no | **yes (per region)** | **yes (and unrepresentable)** |
+| Small-workload tax | none below gates | **none below gates** | none below gates | contract cost everywhere |
+| New deps / unsafe | none / none | **none / none** | none / none | none / none |
+
+---
+
+### 4. The recommendation
+
+**ONE recommendation, in the T09 staged shape:**
+
+**Stage 1 lands unconditionally — the audit's measurement matrix as battery
+and census rows (zero production change). Stage 2 — the coarse oversized
+grid (§3.2) — is pre-selected and lands ONLY behind the matrix's warrant
+gate. The BVH stays deferred behind the P2 §2.6 trigger extended with the
+K-row; the per-region fallback and partition-local frames are PARKED behind
+a large-world workload trigger (the frames change owner-scope regardless).**
+
+Why this shape and not "implement X now":
+
+1. **The census shows no workload warrants any mechanism.** K = 0 in every
+   measured row; no grid arm runs in any shipped configuration; the poison
+   is unreachable in every shipped world; the megastructure/terrain
+   workload does not exist. Landing any of §3.1–3.4 today would be
+   speculative generality — the charter's own bar, and the audit's
+   small-workload rule read in the owner's direction (the T09 §7 stage-1
+   warrant gate's exact language).
+2. **The obligation is nonetheless real and discharges honestly only
+   through measurement.** The audit's matrix (dense/clustered, long thin
+   walls, massive slabs, mixed sizes, many oversized, remote outlier, long
+   rays, repeated local sweeps, dynamic churn) has never been run; the
+   K-dominated and poison shapes have NO row at any scale. Stage 1 is the
+   obligation's discharge; PARK with the matrix recorded is the expected
+   honest outcome (acceptable per the T09 precedent — "a legitimate,
+   recorded outcome, not a failure").
+3. **If the warrant fires, the coarse grid is the pre-selected mechanism**
+   because it is the only candidate that fixes the named fan-out while
+   keeping every landed invariant mechanically: the same insert/candidates
+   discipline (no new canonical-order surface), the same fail-closed rules,
+   the same re-sort, the same resident bound re-derived at the coarse
+   scale, minimal LoC, no new deps, no unsafe. The BVH's superior
+   asymptotics pay only at scales/shape-mixes the matrix would have to
+   demonstrate first — and if it does, the trigger fires with the row in
+   hand (the honest order).
+4. **The warrant gate, stated falsifiably**: proceed to stage 2 only if a
+   matrix row shows the current grid arm ≥ ~2× the forced-linear arm (or a
+   per-tick fan-out share ≥ ~25% [estimate thresholds — the owner may
+   re-pin]) at a workload shape a composition could plausibly present —
+   K-dominated with K ≥ ~64 AND query volume ≥ the mover family's, or
+   poison at a world a large-world feature would actually author. Absent
+   that: PARK, matrix recorded, the trigger named in the cost-model row.
+
+---
+
+### 5. The test plan (the audit's matrix, made concrete)
+
+The stage-1 battery (extending the in-crate scaling battery's
+`city_block`/`cluster` fixtures and probe set, `player.rs:4740–4836`, and the
+Q09 census binary's table) — every row runs the grid arm against its
+forced-linear twin on the SAME world with the inline bit-identity oracle
+(`same_option_vec3` / `same_sweep` / `same_option_f32`, the landed
+discipline), because the oracle per shape IS the no-false-negatives proof:
+
+| Audit's shape | Fixture (concrete) | Counters recorded |
+|---|---|---|
+| dense/clustered | the landed `cluster` (exists) — extend to 8,192/32,768 | cells, entries, m′/m (multiplicity), narrow-phase count, medians+p99 |
+| long thin walls | 100 m × 0.3 m × 3 m walls, grid-aligned AND diagonal, count ∈ {8, 64, 256} | per-wall covered cells (→ oversized at ~64+ cells), K, fan-out per query |
+| massive slabs | 200 m × 200 m × 2 m terrain slabs, stacked/tiling, count ∈ {16, 64, 256} | K, coarse-scale occupancy (the L derivation row), fan-out |
+| mixed sizes | props (0.5–3 m) + walls + slabs at 10:2:1, total ∈ {512, 4,096} | the m+K split per query, crossover behavior |
+| many oversized | fixed local population (512 city-block) + K ∈ {0, 16, 64, 256, 1024} slabs remote from the probe street | **the K-slope row: per-query cost vs K at fixed locality — the §1.2 estimate's measurement** |
+| remote outlier | one collider at 10⁵ and 10⁶ m (in-domain) + one at the domain edge | in-domain-huge → oversized-not-poison (re-pin the landed control), edge behavior |
+| long rays | the landed diag probes (exists) — extend over the K-dominated worlds | the ray × K interaction (the residual/coarse walk) |
+| repeated local sweeps | the mover arms at the fixed street probe over every above shape, 1000-query windows | the per-tick fan-out shape (the §1.2 per-tick arithmetic) |
+| dynamic churn | combat roster rebuild cadence with oversized hitboxes present: rosters at {128, 2048} × K ∈ {0, 64, 256}, rebuild+query per revision | build cost vs K, the CombatIndex twin rows |
+
+Cross-cutting: build memory (resident entries, oversized length, the
+HashMap capacity witness), candidate multiplicity (pre-dedup vs post-dedup
+vs narrow-phase count — the §1.4 gap made numeric), narrow-phase work,
+medians AND p99 (the existing `mean_ns` discipline plus the p99 the audit
+names), and the allocation census rows re-run (grid-arm movement re-measured
+and recorded; the PINNED zero rows asserted unmoved).
+
+Stage-2 batteries (only if the warrant fires): the coarse-grid equivalence
+battery (every matrix shape's grid-vs-linear oracle through the two-level
+lane), the order-tie discriminator extended to many-oversized (the landed
+K=2 tie test's shape at K=64, first-in-insertion-order still winning), the
+residual admission test (a whole-domain collider at the coarse scale → ONE
+residual entry, equivalence pinned), the L-derivation row (occupancy vs L
+at the slab fixtures), and the K-flat slope (per-query cost flat in K at
+fixed locality — the mechanism's own claim, measured).
+
+---
+
+### 6. The staged landing plan (the allocation pins untouchable)
+
+**Stage 1 — the matrix (commit 1; zero production change).** The battery
+rows above in the in-crate scaling battery + the Q09 census binary's table
+extension; the cost-model doc row (the module docs' oversized paragraphs)
+gains the measured K-slope; the register's T10 row moves to
+measured-pending-warrant. **Gates**: every existing battery green; the
+allocation pins (spine (18, 6880) / (9, 3024); the Q09 PINNED zero rows)
+green unmoved by construction (no production code touched); the bit-identity
+oracle green on every new row; **the warrant decision recorded** (proceed /
+PARK, with the row that decided it); fmt / clippy `-D warnings` / full
+engine-core battery green with the count movement being exactly the new
+rows (the house CI-pin discipline — measured companion corrections, never
+silent).
+
+**Stage 2 — the coarse oversized grid (commit 2; WARRANT-GATED).** §3.2 in
+full: `oversized: Vec<…>` → the two-level lane (coarse grid + residual),
+both grids (StaticGrid and CombatantGrid — the per-family rule, no shared
+structure), L pinned from the stage-1 slab rows. **Gates**: the stage-2
+battery set above green (equivalence, order tie, residual admission,
+K-flat slope); every landed battery green (the oversized-equivalence pair
+unchanged in expectation — K=2 worlds route through the coarse grid and
+must stay bit-identical); the allocation pins green unmoved (the linear and
+census arms untouched by construction; the grid-arm rows re-measured and
+recorded — the table is evidence, movement documented); fmt / clippy /
+full battery; count movement exactly the new batteries. **Abort path**:
+if the stage-2 rows fail to beat the stage-1 K-slope by the claimed margin,
+the lane reverts and the finding re-parks with the negative result
+recorded — a failed mechanism landing is worse than PARK.
+
+**Stage 3 — the reconciliation (commit 3; only what stage 2's measurements
+warrant).** The poison-observability counter and/or the per-region fallback
+ONLY if the matrix showed poison-at-scale mattering (not expected — no
+large-world workload exists); otherwise the docs/register reconciliation
+only: the module cost-model rows re-pinned, the T10 register row moved to
+its measured disposition, the deferred triggers (BVH K-row, hierarchical
+third level, partition-local frames / T21 scope) recorded with their
+falsifiable conditions. **Gates**: docs-only if PARK (no battery movement
+beyond the doc pins); the full gate set otherwise.
+
+**The pins, stated once more**: the spine allocation pins and the Q09
+PINNED zero rows are untouchable throughout — by construction in every
+stage (no linear arm, no census path, no spine code is edited); any
+grid-arm allocation-row movement is re-measured and recorded in the
+companion commit, never silent. The 64-cell cap, the 128 gates, the
+`GRID_CELL_WASTE_FACTOR`, and the fail-closed domain rules are NOT this
+finding's to move (the T08 precedent's owner-conditions discipline: caps
+reported, not changed, unless measurement forces a re-pin through the
+owner).
+
+---
+
+### 7. Honest limits (what only measurement settles, and what this design refuses to claim)
+
+1. **Every §1.2/§1.3 number is an [estimate] or pod-observational anchor.**
+   The K-slope has no measured row at any scale; the per-tick fan-out
+   arithmetic is data-structure reasoning over cited code. The stage-1
+   matrix is the number-setter; the rig confirms (the E-8 company).
+2. **The census cannot prove the negative.** "No workload warrants it" is
+   true of every workload that exists; it is not a bound on future
+   workloads. The design's honesty is the trigger set (the warrant gate,
+   the BVH K-row, the large-world park), each falsifiable, not the claim
+   that T10 can be closed forever.
+3. **The K distribution of real megastructure worlds is unknown.** L (the
+   coarse scale), the residual class's emptiness, and whether two levels
+   suffice are all workload properties the matrix can only approximate
+   with authored shapes; a real terrain/megastructure feature would
+   re-derive them.
+4. **The dense-bucket gap is not fixed by any proposed mechanism.** §3.2
+   and §3.1 both leave m′-gathering unguarded (the waste guard still bounds
+   W only). The honest disposition is the recorded row (today's cluster
+   row extended); a candidates-gathered guard would change the crossover
+   semantics and is NOT proposed (it would need its own measured warrant —
+   noted as a possible stage-3 item, decided nothing).
+5. **The poison observability gap is real and unaddressed here.** No
+   public counter distinguishes gate-linear from poison-linear worlds
+   (§1.5); this design records it and leaves the counter to the
+   orchestrator's discretion (a trivially additive stage-3 item, not
+   proposed from a design-only lane).
+6. **Partition-local frames is scoped, not designed.** §3.4 names the
+   contract surface and the owner-scope ruling (T21's); a real design would
+   need the save-format, query-API, and cross-region-identity
+   specifications — out of scope here and out of warrant.
+7. **f32 precision at large coordinates is not a broad-phase question.**
+   The ±4.2 M m domain edge and the numerics beyond it are T20's domain;
+   no index structure repairs representability, and this design claims
+   nothing there.
+8. **No rig numbers exist for any stage-2 claim.** The K-flat slope, the
+   coarse occupancy, and the L derivation are predictions; the abort path
+   (§6 stage 2) exists because they can be wrong.
+
+## CD-11 shape mapping
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/CD-11-F-23-RULED-SHAPE-MAPPING.md)
+
+### 1. The ruled shape (verbatim)
+
+The owner ruled 2026-12-04 (the contact-session ruling set, filed verbatim at
+`~/postrust-logs/review-campaign/reports/dec2-owner-morning-rulings-2026-12-04-contact.md:13-17`
+— a dead previous-pod path; folded through PR #160 into
+`docs/dec2rulings.md:55` (readable at `79d5b04`), since carried into the
+dec2rulings register in `RULINGS.md`):
+
+> 2. CD-11 — RULED IN SHAPE, with an implementation guard:
+>    - SQLite provider: a deletion-prefix-shaped absence is ALWAYS external
+>      degradation (pass 1 deletes inside one transaction) — the tolerance must
+>      refuse it typed, naming the corruption possibility.
+>    - Local provider: the tolerance is evidence-gated — a prefix-shaped
+>      absence is accepted ONLY where the hash-chained journal proves the
+>      interruption at exactly that point; otherwise typed refusal.
+>    - Prior-batch premise trust: premises are trusted only where the journal
+>      chain proves them — never assumed.
+>    - GUARD: before implementing, table the source audit's VERBATIM Option
+>      A/B/C texts mapped against this shape. If the ruled shape is not
+>      expressible as a tabled option, or a materially better form exists,
+>      STOP-AND-RECORD with the delta for the owner — never silently
+>      reinterpret the ruling to fit an option.
+
+This document is that table. The ruled shape's four clauses, as named for the
+mapping:
+
+- **C1 (SQLite):** a deletion-prefix-shaped absence is always external
+  degradation on the SQLite provider — refuse it typed, naming the corruption
+  possibility.
+- **C2 (local):** the prefix tolerance is evidence-gated — acceptance only
+  where the hash-chained journal proves the interruption at exactly that
+  point; otherwise typed refusal.
+- **C3 (prior-batch):** premises are trusted only where the journal chain
+  proves them.
+- **C4 (never assumed):** premises are never assumed (the trust is proven or
+  absent — no third state).
+
+---
+
+### 3. THE MAPPING TABLE
+
+Current behavior, at `94a4f40` (this lane's own read of the two sites,
+cross-checked against sweep1 §4 — the anchors agree):
+
+- **Local provider** (`local/reclaim_exec.rs`): the manifest reread accepts an
+  absent retiring record only in the deletion-prefix shape (`:947-961` the
+  tolerance; `:962-978` the loop; a non-prefix absence refuses typed
+  `reclaim/absence-not-deletion-prefix` at `:976`); the platform tier gate
+  refuses `ProcessCrashOnly` (`:997-1001`); the begin-authority gate refuses
+  a beginless execution `execution/begin-absent` (`:1002-1012`); the range
+  digest is recomputed-and-matched ONLY when every range member is present
+  (`:1024-1052` — on a prefix-shaped resume the digest is NOT recomputed;
+  the begin-record's admission-time digest is the trusted value); PASS 1 then
+  deletes records one `fs::remove_file` at a time, newest-first, with NO
+  per-deletion journal append (`:1066-1087`; the crash seams are test-only,
+  `:1075-1086`, exits 10/11 under the `crash-test-seams` feature).
+- **SQLite provider** (`sqlite/reclaim_exec.rs`): the same prefix tolerance
+  (`:493-506` the comment; `:507-523` the loop; `:520` the non-prefix
+  refusal); the begin-authority verification runs in-transaction
+  (`:534-549`); the range digest is recomputed only when all present
+  (`:557-588`); PASS 1 is `DELETE FROM records` per unit INSIDE the one
+  caller transaction (`:592-602`) and PASS 2 hash-verifies each present row
+  before deleting it in the same transaction (`:610-633`).
+- **Prior-batch premise** (`ancestry_accounting.rs:63-80`): a prior-batch
+  member is not a surviving root; covered identities are classified Mandatory
+  with the per-identity `conditional_on_prior_batches` flag and the
+  batch-level `PriorBatchPremise::ConditionalOnPriorBatches` marker; "a
+  representation of dependence, NEVER a completion claim: the physical
+  absence of a prior member's record changes nothing"; below-boundary records
+  are protected conservatively.
+
+| Option (verbatim gist; full text §2) | C1 — SQLite typed refusal | C2 — local evidence gate | C3/C4 — prior-batch premise | CURRENT behavior (does it operate today?) |
+|---|---|---|---|---|
+| **A — "strict fail-closed"** (the deletion never proceeds on a prefix-shaped absence; typed refusal — `b21bd57`'s corrected test comment) | **EXPRESSES the clause** — Option A's refusal, scoped by the ruling itself to the SQLite provider (the ruling supplies the scope and the reason: pass 1's single transaction ⇒ the shape is always external degradation) plus the ruling's naming requirement. No reinterpretation needed. | **DIVERGES (over-strict)** — a blanket refusal also rejects the genuine local interruption the ruling deliberately keeps recoverable under evidence. | **SILENT** — Option A says nothing about prior-batch premises. | **NOT the operating behavior on either provider.** Both providers ACCEPT the prefix shape today (local `:947-978`, sqlite `:493-523`). The nearest in-tree kin: the beginless-prefix refusal `execution/begin-absent` (local `:1002-1012`, sqlite `:534-549`) — but that refuses on a missing BEGIN, not on the absence shape. |
+| **B — "the legacy recovery assumption"** (the proper-prefix absence IS the accepted interruption evidence, under the narrower trust that the range digest is not proven for absent members — `2db42b0`, ratification retracted `b21bd57`) | **DIVERGES (opposite)** — Option B's own text concedes the SQLite nuance ("the assumption there covers external degradation only") and accepts the shape anyway; the ruled C1 refuses it. | **DIVERGES (under-strict)** — the shape itself is the evidence; the ruled C2 demands journal proof of the interruption point. | **SILENT** — no prior-batch content. | **THIS IS the operating tolerance on both providers** — the prefix-shaped acceptance with the digest not recomputed for absent members (local `:947-961` + `:1024-1052`; sqlite `:493-506` + `:557-588`), now begin-gated (see the C column of Option C). Its one-time "ratification" was fabricated and retracted (`b21bd57`); the December record keeps it explicitly unratified. |
+| **C — "new durable evidence"** (the beginless prefix refuses; the authorized interruption recovers under the admitted begin — `b21bd57`'s definition, `7ac2296`'s landing) | **DIVERGES (under-strict for SQLite)** — Option C's begin-gating would ACCEPT a prefix shape wherever a valid begin exists; on SQLite that state is still always external degradation (the begin's commit and the deletion transaction are separate — degradation can land between them), which C1 must refuse. | **PARTIAL — the direction, not the evidence class.** Option C's durable evidence is the begin-record: it proves AUTHORIZATION (the MK, the audit, the admission-time digest, the seed) — it does NOT prove "the interruption at exactly that point." The ruled C2 demands point-proof. See §4.2: the two readings. | **SILENT** — the begin/completion records are not premise evidence; Option C says nothing about prior-batch trust. | **The operating GATE (local + sqlite):** the begin-authority verification is enforced in front of every deletion (local `:997-1012`, sqlite `:534-549`), with the three active p2r1 proofs (beginless refuses / authorized interruption recovers / fabricated digest refuses — `exclusion_tests.rs:2212`, `:2296`, `:2374`). So today = Option B's tolerance REACHABLE only through Option C's begin gate. |
+| *(no option — the second F-23 policy)* | — | — | **The ruled C3/C4 has no A/B/C text at all.** The options enumerate the deletion-prefix resume policy only; the prior-batch premise trust is the OTHER unratified policy named by §13.2. | **More conservative than ruled:** premises are NEVER trusted today — flagged `conditional_on_prior_batches`, absence changes nothing, below-boundary records protected as they stand (`ancestry_accounting.rs:63-80`). The ruled C3 ADDS a trust path on journal-chain proof that no current code exercises. |
+
+---
+
+### 4. THE VERDICT (and the guard's outcome)
+
+**One line: the ruled shape is NOT expressible as any single tabled option —
+it is a synthesis (SQLite = Option A scoped by the ruling itself; local =
+Option C's evidence-gating DIRECTION carried to an evidence class no tabled
+option names; prior-batch = outside the A/B/C space entirely), and TWO
+STOP-AND-RECORD deltas go to the owner below. The guard is LIVE and fires on
+the local clause.**
+
+#### 4.1 C1 (SQLite) — expressible: Option A, scoped by the ruling
+
+The ruled SQLite clause is Option A's strict fail-closed refusal, with the
+ruling itself supplying the scope (the SQLite provider only), the reason
+(pass 1 deletes inside one transaction, `sqlite/reclaim_exec.rs:592-602`, so a
+genuine interruption rolls back to all-present — `:496-498`), and the
+refusal-wording requirement ("naming the corruption possibility"). Nothing is
+reinterpreted: the option text and the clause agree once the ruling's own
+scope is applied. The current behavior diverges from BOTH the ruling and
+scoped Option A — it accepts the shape (`:507-523`) — and even a valid
+installed begin would not legitimize the shape there (the begin-gate at
+`:534-549` passes while the absence is still external degradation; Option
+B's own text conceded this). No delta needed: the implementing lane can build
+C1 as scoped Option A directly from the ruling.
+
+#### 4.2 C2 (local) — NOT expressible as a tabled option: STOP-AND-RECORD delta #1
+
+Option B is ruled out by the ruling's own words (the shape alone is not
+evidence — "accepted ONLY where the hash-chained journal proves the
+interruption"). Option C is the only tabled option with the right DIRECTION
+(evidence-gating, durable evidence) — but its durable evidence, the
+begin-record, proves that a reclamation was AUTHORIZED (and what the range
+digest was at admission), not WHERE the interruption stopped. Under Option C
+as enforced today, the interruption point is still inferred from the absence's
+prefix shape; PASS 1 writes no per-deletion journal evidence
+(`local/reclaim_exec.rs:1066-1087` — bare `fs::remove_file` per unit, no
+append between deletions).
+
+The ruling's words — "the hash-chained journal proves the interruption at
+exactly that point" — admit two readings, and the guard forbids this lane
+from picking one silently:
+
+- **The strong reading (the one the ruling's wording supports):** the journal
+  chain itself must carry interruption-point evidence — per-unit progress
+  records (a durable record appended per PASS-1 unit, or an equivalent
+  checkpointed cursor in the hash-chained chain), so the resume accepts the
+  absence only up to the last journaled unit and the chain's integrity proves
+  the point. No tabled option names this evidence class; Option C's
+  begin-record is not it. Implementing the strong reading is NEW durable
+  evidence beyond Option C — a materially stronger form than any tabled
+  option.
+- **The broad reading:** the installed begin (journal proof that an
+  authorized reclamation was underway) plus the prefix shape (which, given
+  the deterministic newest-first order, localizes the point) together "prove
+  the interruption at exactly that point." This reading IS Option C as
+  enforced today — nothing would change on the local provider. Adopting it
+  without the owner's confirmation would be exactly the silent
+  reinterpretation of Option C the guard forbids.
+
+**Delta #1 for the owner:** confirm which evidence class C2 names — (a) new
+per-unit interruption-point journal evidence (the strong reading; a new
+durable record class, the materially-better-form candidate), or (b) the
+installed begin plus the prefix shape (the broad reading; Option C as
+enforced). The ruling's phrasing ("proves the interruption at exactly that
+point") reads as (a); the current local behavior implements (b).
+
+#### 4.3 C3/C4 (prior-batch) — outside the A/B/C space: STOP-AND-RECORD delta #2
+
+All three options are SILENT on prior-batch premises: the A/B/C enumeration
+is the deletion-prefix resume policy only. The prior-batch premise /
+completion-receipt trust is the second unratified policy §13.2 names, with
+its own in-tree status text (`ancestry_accounting.rs:63-64`: "the
+completion-receipt trust policy remains UNRATIFIED"). The ruled C3/C4
+("premises are trusted only where the journal chain proves them — never
+assumed") therefore cannot be expressible as a tabled option — there is no
+tabled option for this policy at all.
+
+Current behavior is MORE conservative than the ruled shape (premises are
+never trusted — represented as `conditional_on_prior_batches`, never
+certified; a prior member's physical absence changes nothing). The ruled
+clause ADDS a trust path: journal-chain proof of a prior batch's completion.
+The natural existing evidence class is the completion-marker family —
+`reclamation-complete/2` Batch markers, installable only through the
+admission-controlled `publish_reclamation_complete` boundary
+(`reclaim/ledger.rs:277-301`) and discoverable/verifiable through the chain
+(`find_installed_completion` / `verify_reclamation_complete`, exercised by
+`exclusion_tests.rs:1531`). **Delta #2 for the owner:** confirm that the
+journal-chain proof C3 names is the prior batches' completion markers (the
+existing P2-F4 receipts), or whether a dedicated premise-proof record is
+wanted. This lane does not choose.
+
+#### 4.4 A materially better form than the ruling?
+
+No. The ruling's shape is sound and internally consistent (the SQLite/local
+split tracks the two providers' actual atomicity difference, which the
+code and sweep1 both corroborate). The only "better form" identified is the
+interruption-point journal evidence of §4.2's strong reading — which the
+ruling's own wording already implies, and which is therefore tabled as the
+delta for confirmation, not as a redesign. Nothing in this table weakens,
+reorders, or reinterprets the ruled clauses.
+
+---
+
+### 5. What the implementing lane must NOT do without the owner
+
+Per the guard ("never silently reinterpret the ruling to fit an option"):
+
+1. Do NOT implement C2 as Option C unchanged (begin + shape) and call it the
+   ruled shape — that is the broad reading and requires the owner's
+   confirmation (delta #1).
+2. Do NOT accept a prefix-shaped absence on the SQLite provider under any
+   begin/evidence combination — C1 is unconditional there ("ALWAYS external
+   degradation").
+3. Do NOT resolve prior-batch premises from marker presence alone without the
+   owner naming the evidence class (delta #2) — the current
+   never-certify-just-flag behavior stays until then.
+4. Do NOT treat the November in-tree "Option C ratified" comments
+   (§2.4) as superseding the 2026-12-04 ruling — the ruling is the later,
+   unambiguous owner decision, and it rules a shape, not an option label.
+
+---
+
+## Engineering charter
+
+[Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
+
+### 0. Read this first: mandate and scope
+
+You are the engineering orchestrator, not a solitary coding assistant. The chain of responsibility is owner -> independent technical lead -> you -> specialist implementation, research, measurement and independent review agents. You are responsible for the correctness of the integrated work, including work delegated to others. Do not delegate accountability. The owner has explicitly authorized substantial refactoring, optimization, simplification and documentation work, including replacing individual implementations when warranted. Routine engineering decisions, local experiments and reversible implementation choices do not need repeated owner approval. Continue across packages autonomously while preserving the acceptance boundary described below.
+
+The ambition is an original, broadly useful, open-source game engine that earns adoption because its engineering is extraordinary. High visual quality comparable to or surpassing Cyberpunk 2077, and computational efficiency inspired by RollerCoaster Tycoon, are long-term directional goals, not already-established performance facts or a literal comparison between unlike workloads. Do not solve performance problems by shrinking our ambitions. The intended first game includes galaxy-scale worlds, densely authored cities, procedural frontier, persistent systemic simulation, sophisticated combat and solo or 1–4 player host-authoritative co-op. The engine must be reusable for games unrelated to that first game. Do not design the engine around the current corner demo. Do not implement a whole game or every speculative production feature during this refactoring program. Design boundaries that can accommodate those capabilities and demonstrate them with representative workloads where needed.
+
+The eight non-negotiable criteria: code cleanliness; modularity; scalability; maintainability; optimality/efficiency/performance; lightweight design; speed; documentation. **All eight must individually reach at least 9/10, substantiated by evidence. A good average is not enough.** A 9/10 is an engineering judgment with explicit review criteria, not an automatically computed metric or a number you can award yourself. No lowered bars, changed definitions, cherry-picked workloads, reduced visual fidelity, weaker durability, removed functionality, concealed defects, easier tests or artificial score inflation. If a criterion cannot be established, state that clearly and continue to improve it. Do not claim a globally best engine based on internal benchmarks. The program must make meaningful progress and may end a work session with open work; do not confuse a session boundary with completion of the program.
+
+Maintain the original MIT OR Apache-2.0 licensing and attribution. Preserve source portability, current supported platform behavior, deterministic authoritative simulation, canonical save and recovery semantics, fail-closed authority, and approved player/co-op behavior. Preserve the approved deterministic jump behavior (configurable buffering later); foreground priority with explicit complete-primitive capacity handling; bounded approximate live diagnostic percentiles, rigorous benchmark statistics. Preserve planned host handoff requirements, not a requirement for seamless crash migration or paid dedicated servers. Do not ratify previously unratified gameplay, network transport, or irreversible public format decisions on behalf of the owner. The independence of rendering and authoritative world state must survive any performance changes.
+
+### 4. Engineering standards: optimization is not operator counting
+
+Optimize **work, latency, memory traffic, and resource lifetimes**, not the number of Rust operators or lines. Never replace a readable expression merely to reduce arithmetic operations without demonstrating an actual relevant benefit. LLVM may already optimize both forms identically. A branchless implementation can be slower, and a manual SIMD routine can be worse on some architectures. A heap allocation removed by a massive inline buffer can increase working-set size and cache misses. A shorter function can hide an expensive allocation or broad traversal. An abstraction can be zero-cost or can introduce indirection and code bloat: determine which.
+
+Order of investigation: avoid work entirely; use an appropriate complexity class and workload boundary; choose data-oriented storage and improve locality; eliminate repeated invariant calculations and copies; reuse allocations; reduce synchronization and blocking I/O; batch and amortize; parallelize independent expensive work deterministically where appropriate; profile and consider vectorization, layout, branch behavior or instruction-level tuning only after identifying a real hotspot. Use representative release code, not debug speed. Benchmark changes individually or against controlled groups. Inspect generated assembly, compiler IR or hardware counters where useful, not as mandatory ceremony. Prefer stable Rust and safe APIs; new unsafe only with documented local invariants, proof of necessity, scoped independent review, and applicable safety tooling. Do not add a dependency to avoid writing ten clear lines, nor reimplement mature complex primitives for vanity. Evaluate dependency cost, security maintenance, licensing, cross-platform behavior, runtime and build footprint, and alternatives. Favor simple, well-understood algorithms until scale justifies complexity.
+
+Never relax authoritative determinism by enabling unsafe floating-point transformations or approximate semantics unnoticed. Distinguish logical state, derived/cache state and cosmetic presentation. Visual approximation, LOD, temporal reuse, and GPU nondeterminism may be acceptable **where semantically cosmetic** and quality evidence meets the declared visual contract. Never silently discard authoritative obligations, committed consequences, saves, identities, memories, impacts or required work. Budget exhaustion must be observable, make progress and have documented handling. Preserve full visual quality and workload at the reference comparison; add optional quality/performance tiers only as deliberate features, not as a way to hide regressions. Do not remove significant functionality to reduce LOC, binary size, test counts or benchmark time.
+
+Use checked boundary contracts and explicit finite numerical domains. Validate expensive immutable data once at admission where safe; do not revalidate the whole invariant state on every hot-path operation merely because it is easy. Retain checks needed for untrusted input. Favor typed error/status distinctions over strings where they form reusable API contracts. Define overflow/underflow, identity lifetime, ordering, atomicity, cancellation, capacity and saturation behavior. Fail closed on authority and corruption; fail visibly on resource refusal. Make error paths maintainable, not just success paths short.
+
+### 5. Independent source audit — confirmed seed findings
+
+All paths below are relative to `crates/engine-<name>/src/` unless otherwise specified. Use exact current source, not stale line numbers; lines refer to the audited baseline (or unchanged previous baseline source). These are engineering leads, not predetermined required implementations. Each must be independently verified, addressed or given evidence-backed disposition. The 25 previous findings are still present in the baseline, except that some neighboring bugs were corrected. Additional findings are included in §6. Preserve existing good mechanisms: dependency-free core, stable ordering, reusable scratch, compact fixed-order numerical kernels, heap-based ordinary scheduling, separate authoritative persistence, content-addressed objects, explicit verified incremental chain traversal, mapped per-frame GPU storage, instancing/indirect submission, prebuilt audio PCM, bounded voices, statically specialized shaders, explicit synchronization and resource ownership.
+
+| ID | Source / evidence | Required engineering outcome |
+|---|---|---|
+| A01 | `persist/local.rs`, `sqlite.rs`, `reclaim.rs`, `pipeline.rs`; `renderer/vulkan.rs`; `core/spine.rs`. Multiple distinct responsibilities in large implementations. | Cohesive modules with clear ownership/invariants; count production code separately. Split by change reason, not arbitrary line targets. Avoid merely moving a god function. |
+| A02 | `core/particle.rs`, `npc_locomotion.rs`, `npc_behavior.rs`; `renderer/scene_record.rs`, `frame_prepare.rs`. Extensive historical commentary, repeated audit references. | Concise present-tense contracts, mathematical reasoning, safety/cost explanations; history in decision archive. Preserve valuable rationale. |
+| A03 | `renderer/renderer.rs`: `render_corner`, `render_corner_populated`, `render_corner_shadowed`, `render_corner_populated_shadowed`; `config.rs`: `DemoScenePreference`. | General, typed frame/scene submission and capabilities; demo scene authoring stays in slice. No new entry point for every feature combination. |
+| A04 | `renderer/vulkan.rs::render_frame` (~18 parameters; central preparation, upload, recording, presentation). | Clear frame input/state ownership, explicit phases, composable low-overhead passes. No unnecessary dynamic dispatch or allocation. |
+| A05 | `core/lib.rs`: `REGION_COUNT=8`, `NPC_COUNT=1000`, `REGION_GRID=16`; `npc_world_save.rs`; renderer scene capacities. | Move demo workload policy out of engine-wide constants; scalable identity, partition, configuration and format boundaries. Retain valid old saves or explicit migration. |
+| A06 | `renderer/animation.rs`, `slice/corner_routes.rs`. | Separate reusable animation representation/evaluation from GPU submission and demo assets. Minimize extra boundaries/copies; choose crate/module placement based on actual dependencies. |
+| A07 | `core/npc_perception.rs::PerceivedIndices::next` iterates supplied population; `npc_execution.rs::enumerate_witnesses`. | Local candidate discovery with deterministic order, stable identity and conservative broad phase. Support small linear fallback when faster. Query cost proportional to touched cells/candidates, not unrelated population. |
+| A08 | `core/spine.rs::suspend_from_queue`, `reclassify_queue`, `resume_matching` (~1128–1230), `collect_matching`. Heap pop/reinsert, temporary vectors, full scans for predicate selection. | Localized ownership/region operations or appropriate indexed/partitioned representation; evaluate linear bulk partition+heapify as an intermediate; preserve `(due, sequence)` total order, held/blocked/unfinished semantics and save/restore. Avoid lazy tombstone growth. |
+| A09 | `core/npc_memory.rs::witness_records` (~675), `witness_counts`, `pending_keys`, `activate`, `witness_classifications`. Full event-first ordered ledger scans, sorting, temporary vectors. | Witness-oriented index/range merge preserving canonical event-first wire order. Reconstruct necessary per-witness history, batch regional activation, avoid duplicated full records, bound resident caches while preserving durable history. |
+| A10 | `core/player.rs::CollisionWorld::sweep_axis`, `segment_hit`; `collision.rs`. Linear traversal of colliders per query. | Shared spatial broad phase suitable for static/dynamic and swept objects; exact existing narrow phase, tie-breaking and collision semantics. Avoid scanning unrelated world cells. |
+| A11 | `renderer/proxy_instances.rs::MAX_INSTANCES=4096`, `animation.rs::MAX_POSE_BLOCKS=4096`; `scene.rs::region_scene_capacity_vertices`. | Explicit resource budgets and scalable chunks/arena/residency rather than demo-global caps; preserve foreground priority, complete geometry, typed refusal and observable capacity. No silent truncation; don't increase constants as sole solution. |
+| A12 | `renderer/shaders/instanced_proxy_shadowed.wgsl`, `instanced_proxy_skinned_shadowed.wgsl`, other lit/shadow variants; draw module duplication. | Shared source of truth for duplicated lighting/shadow/layout semantics, build-time specialization if appropriate; no new runtime branch penalty. Audit shader variants and generated code. |
+| A13 | `persist/local.rs`, `sqlite.rs`, `reclaim.rs`, `pipeline.rs`, `medium.rs`, ancestry/recovery modules. | Separate pure validation/encoding/planning from backend I/O, orchestration and destructive execution. Preserve provider guarantees and independent verification. Reduce unnecessary duplication and representation churn. |
+| A14 | `renderer/vulkan.rs`, resource-specific draw modules, creation/replacement/destruction. | Explicit ownership, partial-failure cleanup and deferred retirement by completion; device-lost/resize lifecycle, scoped synchronization. Audit unsafe invariants and all resource lifetimes. |
+| A15 | `slice` mixes authored demo policy with reusable mechanisms, especially corner/region, worker and orchestration. | Extract mature general mechanisms; keep demo-only code in application/example packages; provide a non-corner minimal consumer and a second independent scene. Avoid speculative abstraction. |
+| A16 | `persist/pipeline.rs::confirm` (~1383–1422): per ordered attempted key, `batch.entries.iter().find(...)`; canonical batch entries sorted and unique (decode around 209). Up to 65,536 entries. | Replace repeated linear search with single ordered merge/zip or justified equivalent. Verify lengths, exact keys, payload, transaction, effect, canonical inclusion and revision. Linear key matching rather than O(N²); no weakened verification. Remaining map lookups may be logarithmic. |
+| A17 | `renderer/animation.rs::skin_matrices` (~420) recomputes rest transforms; `slice/corner_routes.rs::evaluate_population_poses_locomotion` (~617) regenerates rest pose per stationary NPC. | Cache immutable skeleton/inverse bind/rest data, share stationary pose where compatible, avoid unchanged pose work. Preserve matrix convention and exact visual/behavior contracts. Assess animation LOD and generic skeleton support. |
+| A18 | `renderer/proxy_instances.rs::repack_populations` (~262), `animation.rs::repack_poses` (~645), `renderer.rs` frame calls. Full validation/repack/upload, 96 B instance + 704 B prototype pose. | Validate immutable/changed inputs at safe boundary, persist resource residency/dirty generations, compact or share poses, upload necessary ranges only. Compare actual bytes, CPU cache/memory and GPU costs, including all-dirty case. Keep slot ownership. |
+| A19 | `renderer/shaders/ground_reflect.wgsl` (~126–200), per wet fragment loops all active rings. | Spatially local/tile or bounded local disturbance representation appropriate to scale. Preserve camera-correct signed displacement, reflection composition, ripple visibility and natural impact semantics. Use simple small-field path if demonstrably optimal; no quality reduction. |
+| A20 | `renderer/vulkan.rs`: per static upload staging allocate/copy/submit/fence wait (~3039, 3095); device-wide idle during swapchain recreation (~4900). | Prepare reusable batched asynchronous uploads, staging budget, completion and resource retirement; no blocking per asset in live streaming. Distinguish startup/resize where rare synchronous operation may be justified. No speculative transfer queue requirement; select from measured workload/device. |
+| A21 | `core/diag.rs::Diagnostics` (~55–135) unbounded `Vec<Record>` and synchronous stderr echo. | Bounded configurable diagnostic retention, explicit lost/overflow counters, structured sinks, lazy formatting, no hot-path synchronous I/O by default; full history external where needed. |
+| A22 | `core/spine.rs` execution ledger grows until explicit compaction; NPC memory ledgers and persistence confirmation/history caches grow. | Make retention and compaction a lifecycle policy with bounded active RAM and durable recoverable history. Distinguish required identity/dedup evidence from diagnostic history; no lost consequences. |
+| A23 | `renderer/skinned_draw.rs` max pose storage per slot, fixed emitter/ring/voice arrays and scratch budgets. | Measure size, peak/steady resident working set and replication by owner; choose demand-sized arenas/pools and explicit hard budgets where justified. No blanket replacement of small fixed arrays with heap allocations. |
+| A24 | `slice/corner_demo.rs::step_plain/step_composed`, free-look loop (~277, 1250+); `corner_weather.rs::update_and_build` hardcoded 1/60 step per frame. | Fixed simulation clock independent of render/present cadence; bounded catch-up, interpolation, pause/minimize, no duplicate input edges/audio triggers; preserve committed outcomes under differing frame schedules. Integrate existing timing mechanism rather than a second incompatible one. |
+| A25 | `shell/audio.rs::drain_commands` (~900) holds try-locked command mutex while starting voices (attenuation/pan/slot search). | Move commands into preallocated local storage and release before expensive work; preserve trigger/listener pairing, ordering/refusal, bounded callback work. Consider SPSC only if warranted; no custom unsafe lock-free structure for prestige. |
+
+### 6. Expanded audit — additional findings and investigation leads
+
+These supplement, rather than replace, A01–A25. A confirmed source observation is distinct from a measured runtime bottleneck or an executed correctness reproducer. Verify hypotheses by minimal reproducer before marking as confirmed. All source links can be constructed against `https://github.com/Willpatpost/PostRust/blob/5b9316742b2f9fe4d0fca2a9743275f91a2ff6aa/` plus path.
+
+**B01 — Scheduler budget is execution-count-only (confirmed structural gap).** `core/spine.rs::drain_due` (~1767) loops until `executed < cap`; moving a due event into `blocked` does not increment executed. One tick can therefore process arbitrarily many due blocked events relative to the execution cap. `execute_now` (~1908) releases all waiters synchronously, and `try_unblock` (~1953) checks the dependent's full dependency list each time. High fan-in/fan-out may multiply cost. Follow-up scheduling also needs explicit workload boundaries. Preserve the guarantee on actual executions and near/far fairness, while accounting for queue housekeeping, dependency transitions, fan-out and bounded continuation work. Do not drop dependencies or change observable order without deliberate compatibility/migration. Evaluate remaining-dependency counts and indexed waiters against adversarial graphs; ensure no starvation/deadlock. Work is not bounded just because handler count is bounded.
+
+**B02 — Journal working set may be enormous (confirmed).** `persist/journal.rs::read_journal_bytes` (~150–189) permits a 4 GiB file, reserves its length, reads entire file into a Vec. Recovery paths must be traced to identify peak memory and duplicate decoded objects. A cap is not a reasonable working-set budget. Evaluate incremental framed streaming/verified index/checkpoint and bounded buffers, preserve torn-tail detection, checksums, publication authority, ordering and exact recovery semantics. Never accept corrupt bytes to improve throughput. Measure cold and warm recovery at growth scales, peak memory and I/O read amplification. Do not claim every journal scan currently reads the whole file without tracing callers.
+
+**B03 — Composite snapshot copy amplification (confirmed source).** `persist/composite_reader.rs::read_composite_closure_with_memo` (~454–550) copies payload from decoded bytes and clones for memo, clones memoized payload on reuse; `composed_payloads` constructs another Vec. Memo saves verification/I/O but may multiply resident bytes. Investigate immutable shared verified backing, borrowed slices/ownership transfer, streaming consumption, bounded memo lifetime. Preserve verification scope and trust boundaries (do not reuse stale verification across a medium mutation). Also inspect `reclaim.rs::collect_unit_objects[_via]` (~3448): apparent duplicate record read, `objects.contains` linear duplicate detection, `StoredObject::new(bytes.clone())` for domain classification. Measure and remove avoidable clone, rehash, repeated read and quadratic membership checks without removing validation. Audit `pipeline.rs` PendingAttempt/key/coverage clones and other storage paths similarly; distinguish necessary owned durable data from scratch.
+
+**B04 — New NPC memory transaction bridge expands duplication and historical work (confirmed structure, failure hypothesis).** `slice/npc_memory_lane.rs::MemoryCommitBook`, `commit_witness_captures`, `complete_unresolved_episode`, `flush_witness_classifications` (~1166), `confirm_chain_held_episodes` (~1231). New code tracks claimed keys, episode membership and last full classification snapshot, scans tracked episodes into a temporary vector, obtains classification snapshots through global filter (`core/npc_memory.rs` ~911), clones whole snapshots into journal plans. Some episode memberships are removed on confirmation; do not claim all are forever retained. Claimed keys and classifications require a deliberate retention/index policy. Repeated full snapshots can amplify write volume as a witness's history grows; consider versioned deltas/checkpoints with deterministic replay and safe migration. Investigate whether classification-only flush's direct `stage -> capture? -> mark_applied?` path bypasses the unresolved-episode bookkeeping used by normal record capture, leading to inconsistent retry identity after failure. This is a source-derived hypothesis, not a reproduced failure. Consolidate the transaction lifecycle into a single explicit state machine used by record and classification-only episodes; preserve one logical episode/identity across retries, exact membership and scoped canonical confirmation. If format change needed, version and prove compatibility. Do not turn this into an unrelated persistence rewrite.
+
+**B05 — Finite particle arithmetic still needs a complete domain contract (partially addressed).** `core/particle.rs::EmitterConfig::validate` (~277–295) now checks velocity+jitter and lifetime displacement extents and checks `gravity*life*life` separately. Good progress on previous extreme finite values. But the combined Y excursion (initial position + velocity contribution + gravity contribution) is not bounded together; actual `tick_observing_kill_deaths` (~421–502) accepts any finite nonnegative dt and integrates before expiry, including dt larger than remaining lifetime, potentially causing nonfinite intermediate velocity/position or invalid kill impact. `dt*rate` may overflow then cap; discarded above-cap attempts aren't in pool overflow accounting. `overflow_total += dropped` uses u32 lifetime accumulation. Verify explicit examples (e.g., extreme finite dt, gravity and initial velocity combined, underflow/overflow, saturated cap, lifetime counter); establish accepted domain and no nonfinite observable output even on death callbacks; handle cap and lifetime counters observably. Prefer safe admission proof with meaningful dt/config limits and bounded substep policy over unnecessary per-particle branching. `set_volume` revalidates configuration on change: split immutable validation from changed-volume-dependent validation only if invariant holds. No weakening valid ordinary trajectories.
+
+**B06 — Interaction and combat candidate scans (confirmed).** `core/interaction.rs::select_target` (~69–145) walks supplied targets, computes sqrt and normalized direction; `core/combat.rs::resolve_attack` (~305–412) calls wall segment query then scans every combatant hitbox. Use the same spatial foundation as A07/A10 where appropriate, range/candidate early rejection that preserves inclusive/cone/occlusion/tie semantics, and a small-set fast path. Interaction exact-zero-distance branch appears to omit the lower-ID equal-distance tie logic used elsewhere; verify desired contract before optimizing. Do not optimize away meaningful collision/occlusion.
+
+**B07 — Rule table validation repeated on wake (confirmed).** `core/npc_execution.rs::evaluate_wake` (~150–202) validates rules every wake before the selector immediately returns the due commitment. `evaluate_witness` validates every invocation. A validated immutable policy handle may move invariant checks out of hot evaluation (retain safe boundary for externally supplied raw policy). Compare validation cost, allocation behavior, API usability, and mutation/version handling. Do not introduce a complicated type-state architecture solely to remove one tiny loop unless it also clarifies contracts.
+
+**B08 — Input buffer ownership transfers capacity (confirmed).** `shell/input.rs::poll` (~190–221) `mem::take`s vectors for pressed/released keyboard/mouse edges; next accumulator begins with empty vectors. This can cause churn on frames with new input even though idle polls are cheap. Evaluate caller-owned snapshot scratch, reusable double-buffer or bounded small representation, preserving event order, repeated input edges, focus/minimize semantics, arbitrary devices and no silent drops. Measure rather than assuming every frame allocates.
+
+**B09 — Surface extension selection spelling defect (confirmed).** `renderer/vulkan.rs::InstanceExtensionPlan::select` (~1134) newly enumerates `VK_KHR_metal_surface` instead of the actual `VK_EXT_metal_surface`. Source: Khronos reference https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_metal_surface.html . Fix or use ash/generated extension names rather than ad hoc string literals. Audit generic/platform surface dependencies, capability discovery, loader availability, and offscreen/headless/Metal paths. Not claiming that every macOS run currently fails; the wrong literal can misclassify SDL's platform extension and trigger inappropriate fallback if conditions hold.
+
+**B10 — Activation crossover measurement still asymmetric (confirmed).** `slice/behavior_measurement.rs::replay_once` (~731), `synthesis_once` (~862) start total timing at different setup boundaries; synthesis begins before constructing schedules and spine, replay after construction and quiet advance. Current code now explicitly admits synthesis digests are predicted and never installed in armed world. It leaves 250 vs 250k future wake chains (not interchangeable work). `TimingSamples` is bounded histogram upper-bound estimation, not exact raw percentiles. Do not base policy on this comparison. Construct matched initial conditions, time identical meaningful boundaries, install/evaluate actual reconstructed state and compare queue key/due multiplicity, RNG/needs/activity/route and authoritative consequences, include cost of follow-on work. If approximate policy is legitimate, report quality/semantic differences and measure both, not an equivalence claim. Use raw samples for exact benchmark percentiles, robust trial design, report 64-sample p99 limitations. Keep approximate histogram for live telemetry only where appropriate.
+
+**B11 — New ripple diagnostic overstates what it measures (confirmed documentation/measurement issue).** `slice/ripple_visibility.rs` module docs mention camera visibility, displacement RGB and gain variation. `run_arm` (~49) uses fixed eye, counts `active_count()>0`, varies only decimation and replays one arm's partial census. This is occupancy, not visible screen coverage, and no pixel displacement or gain arm is measured. Warm-start handling and claimed physical ground contacts need tracing: `report.deaths` can include lifetime deaths; separate true kill-plane contacts. Rename and document actual occupancy metric or implement the promised camera/frustum/occlusion/display evidence. Do not alter approved production ripple density solely to improve a metric. The owner already has a density knob; treat puddle/gain/density decisions as visual feature policy, not an optimization loophole.
+
+**B12 — Identity persistence integration is not established (follow-up).** `core/npc_behavior.rs::NpcIdentity::{wire_bytes,from_wire}` is an 11-byte codec; `core/npc_world_save.rs::NpcWorldSection` retains fixed-population arrays. Prior indexed source search only found identity type in its module/docs; reverify all callers. Make canonical persistent identities reusable and prove round-trip through actual authoritative storage when redesigning world representation, not just codec self-round-trip. Preserve format and stable IDs, explicitly migrate where necessary. Diagnostic digests are not necessarily complete future-state equivalence and should be documented by scope.
+
+**B13 — Persistence worker backpressure/HOL and scheduling (investigate).** `slice/worker.rs::submit_required`, `submit_probe` use blocking bounded send; `try_submit` nonblocking; synchronous reply receives appear in multiple adapters. Bounded queues are good but do not guarantee frame latency. Map caller paths and authority ordering, distinguish essential durable operations from opportunistic probes. Establish which calls can block the simulation/presentation thread, measure queue wait separately from service time, consider partitioned reads and priority/fairness or deferred completion where semantics permit. Never acknowledge a commit before it is durable or bypass the canonical medium. Avoid extra threads if overhead outweighs benefit.
+
+**B14 — Shader and pipeline resource cost (design review).** `renderer/reflection_draw.rs` uses full-size R16G16B16A16_SFLOAT reflection targets and per-slot resources; `post_draw.rs` has separate HDR/bloom targets. Profile actual VRAM, memory bandwidth, overlap and pass times by feature and resolution. Evaluate graph/resource lifetime aliasing only when lifetimes prove no hazards; eliminate redundant passes/clears/state binds, not needed effects. Do not silently reduce reflection resolution, effects or quality. Quality-equivalent alternatives must be evaluated with same camera/lighting/content and image evidence. `scene_record.rs` repeats variant pass ordering; consolidate semantic ordering without erasing specialized GPU pipelines.
+
+**B15 — Developer-facing API and build footprint (design review).** Workspace manifests show a dependency-free core and small direct dependency sets; SQLite bundled, SDL3 static, Naga build-time. Measure transitive runtime vs build/dev dependencies, feature closure, build cache, stripped and unstripped binary/library size, cold startup and memory with headless/minimal/full consumers. Audit duplicate math/hashing and wire routines for semantic necessity; do not replace SHA or deterministic math with incompatible shortcuts. Ensure minimal consumer does not pull unnecessary graphics/audio/storage or debug fixtures; application demos/benchmarks should not be required for library use. Evaluate build configuration only after checking current pinned toolchain/platform behavior. Public library adoption requires intuitive docs, minimal example, licensing notices, error handling, and a clear evolving API stability policy.
+
+**B16 — Whole-engine uncovered areas are mandatory audit work, not assumed clean.** Inspect save/restore and wire allocation/count bounds, checkpoint/reclaim/ancestry verification complexity, serialization copies, long-run history, player/physics integration, weapons and gameplay policy, schedule arithmetic and rollover, weather/LOD geometry, overlay/glyph paths, procedural textures, skinning/shadow variants, debug capture, pacing and input, resource teardown, platform feature negotiation, worker/orchestration/recovery, `crossing`/`session_chunks` and other integration modules. Audit actual dependency edges and unsafe scope, errors and panics on external inputs, numerical boundaries, cache locality and compile-time feature hygiene. Identify new concrete issues with exact source locations. Do not manufacture defects from aesthetic preferences, and do not assume the seed findings exhaust the codebase.
+
+### 7. Work packages and dependency plan
+
+The package breakdown is an initial scheduling recommendation. Refine it after inventory without removing any required quality outcomes. Parallelize independent work, coordinate shared interfaces, and integrate in dependency order. Each package should produce a useful independently reviewable result. A single enormous refactor across all crates is prohibited as a delivery strategy, not as an ambition. Keep main unchanged until the owner accepts final integration; package branches may merge into the integration branch under your review authority. If packages are large, subdivide with acceptance checkpoints.
+
+#### P0 — Baseline, source census, architecture and measurement scaffolding
+
+Tag and branch; build coverage map, baseline measurements and source-derived complexity ledger. Separate the workloads into headless simulation, storage, rendering, audio/shell, and maximal composition. Record what is known/unknown. Establish exact compatibility artifacts (authoritative state, event order, saved bytes/semantic migrations, resource behavior). Establish release baseline with reproducible commands; don't delay simple verified fixes while waiting for unavailable rig. Capture the old baseline before changes where possible; use baseline worktree, not a mutated approximation. Assign independent auditors across all five crates and shaders/build/manifests. Produce short target architecture, staged migration DAG and initial rubric acceptance contracts before broad changes.
+
+#### P1 — Direct improvements and correctness of cost contracts
+
+A16 ordered confirmation; A17 cached bind/rest transforms; A21 bounded diagnostics; A25 narrower audio command lock; B07 validated immutable rule policy; B08 input scratch ownership; B09 extension names; B05 numerical bounds/census; B04 transaction retry consolidation where confirmed; obvious duplicate reads/copies from B03. These can run in isolated lanes if ownership does not overlap. Do not arbitrarily change public behavior. Use concrete baseline/candidate measurements, complexity argument and independent code review. Prefer small, surgical commits. Fix B10/B11 evidence quality alongside measurement owner so no architectural decision relies on a bad harness.
+
+#### P2 — Simulation and spatial scalability
+
+A05, A07–A10, A22, A24, B01, B06, B12. Design common spatial query semantics (2D/3D, static/dynamic, hierarchy, conservative bounds, stable IDs and result ordering, large-world coordinate/local origin boundaries). Compare uniform grids/hash, hierarchical grid, BVH, sorted cell arrays or hybrids under representative density/motion. Do not implement a universal index before identifying real differing query needs. Retain simple small-workload fast path where faster. Share candidate discovery when it makes sense, not every query's narrow phase. Prove correctness of boundary, tie, update/removal, large coordinates and multi-region transitions; measure index maintenance plus queries. Scheduler alternatives should preserve existing authoritative event IDs and order. Investigate class/region ownership indexes, bounded housekeeping/dependency counters, partitioned queues/timing wheel only when actual workload warrants; compare queue structure and memory overhead, don't replace the event spine wholesale on fashion. Avoid O(global history) activation; index and checkpoint durable memory, cap active cache while retaining canonical history. Integrate independent simulation clock and presentation interpolation with bounded catch-up/backlog, input/audio edge semantics, paused/minimized behavior. Generalize world configuration and canonical identity; distinguish compatibility adapter from final reusable engine mechanism. Multi-scale synthetic worlds must not require allocating a full dense grid for the galaxy.
+
+#### P3 — Persistence and recovery architecture
+
+A13, A22, B02–B04, B12–B13. Start with invariant and ownership map: canonical medium, commit verification, journal, checkpoints, ancestry, reclaim, authority, recovery, orchestration and worker. Factor common pure operations while leaving actual backend durability differences explicit. Ordered verification, streaming bounded recovery, verified immutable payload ownership, read-amplification reduction, scoped memo lifetimes, incremental indexes/retention. Evaluate historical growth of dedup keys and confirmation evidence. Preserve hash domains, canonical order, existing formats or verified explicit migrations, journal fsync/transaction guarantees, fail-closed behavior, exactly-once and canonical confirmation. Verify large journals, repeated reopen, storage failures, interrupted operations and old saves. Measure end-to-end latency, I/O, peak memory and long-run growth. Never trade correctness/durability for throughput. No change to hosting/authority policy. Do not turn every provider into a generic trait hierarchy; make the simplest shared implementation that preserves provider distinctions.
+
+#### P4 — Renderer architecture and separation
+
+A01, A03–A06, A11–A12, A14–A15, B14–B15. Define a small scene-independent renderer submission contract with explicit frame inputs, camera(s), visible instances/resources, material/light/effect/pass requirements and output. Separate world-facing scene extraction from backend data, feature selection from authored corner geometry, frame lifetime from resource lifetime, and capture/diagnostics from normal production submission. Preserve current specialized shaders and direct Vulkan control. Factor shared shader semantics at build time if useful; maintain host/shader layout invariants with a clear source of truth. Build a thin pass coordinator (or justified graph) with explicit resource uses and lifetime, without needless allocations or runtime dispatch. Split Vulkan responsibilities (context/device capabilities; resource allocation/retirement; swapchain/presentation; frame synchronization/commands; uploads; pass resources; capture). Avoid merely moving central complexity into a generic context object. Establish resource handles/ownership and failure cleanup. Migrate demo through compatibility adapters only temporarily, then remove duplicated old paths when safe. Demonstrate a second non-corner scene using same public renderer API without editing renderer internals. Maintain all current effects, visual appearance and data flow. Do not reduce fidelity or content to speed up. Generalization must pay its way on small scenes too.
+
+#### P5 — GPU, animation, memory, and environmental scalability
+
+A11, A17–A20, A23, B14. Build on P4 interfaces: resource residency and explicit budgets, complete-primitive capacity policy, persistent instance/mesh/material/pose storage, dirty-range/batched uploads, reusable staging/retirement, visibility and LOD-driven work, CPU/GPU overlap. Select device memory strategy based on hardware (integrated vs discrete), data access and synchronization; do not assume host-visible is always slower or device-local always wins. Evaluate per-object allocation vs suballocation with Vulkan limits and fragmentation. Use indirect GPU authorship/visibility, GPU skin/particle or CPU alternatives only when evidence warrants; separate cosmetic from authoritative effects and respect determinism. Preserve conservative bounds, no false-negative culling, frame-slot ownership, multiple passes, visibility stability and graceful capacity saturation. Consider compact transform/pose layouts, shared animation palettes and unchanged updates; show costs including small/all-dirty workloads, CPU cycles and GPU bandwidth. Localize ripple/particle processing by emitter/visible region/tile while maintaining correct natural impacts and projected distortion. Measure combined scene rather than isolated improvements only. This is groundwork for high fidelity and world streaming, not a mandate to build every future graphics feature.
+
+#### P6 — Workspace, code cleanliness, API usability and documentation
+
+A01–A06, A12–A15, B15–B16. This runs incrementally alongside all packages, with final integration pass. Define public API boundaries, internal implementation visibility, coherent modules and minimal examples. Organize reusable mechanisms vs application policy; remove dead/superseded code after proof and provenance preservation. No artificial LOC quotas or file splitting. Consolidate duplicated policies/algorithms where contracts agree, leave purposeful specialization. Review dependency layering, feature matrix and headless library footprint. Prefer naming that communicates present meaning; reduce excessive `allow` directives by solving root problems, preserve justified local exemptions. Audit public input validation, error semantics, panics/unsafe and portability. Document current contracts and complexity, diagrams/data flow, practical quickstart and build/development guidance, platform support and limitations, examples showing independent use. Have a fresh-context agent attempt a minimal consumer using docs alone; fix ambiguities. Keep comments concise, especially in new code; remove duplicated historical prose while archiving rationale. Review docs against current code and distinguish planned vs shipped mechanisms. Don't remove historical records just to improve current docs size.
+
+#### P7 — Integrated acceptance and independent audit
+
+Re-audit full source tree at exact integration SHA, including changed and untouched production files; compare coverage ledger. Run representative end-to-end workloads, independent review of results and adversarial cases. Resolve open high-impact findings, record justified tradeoffs and remaining limitations. Check all eight rubrics separately (below). No package marked closed until independent evidence supports it. Have at least two independent reviewers assess entire integrated architecture, with focused reviewers for persistence authority, scheduler determinism and Vulkan/unsafe lifetime. Provide actionable final report, tag baseline verification, candidate SHA, dependency and module map, before/after evidence, performance tradeoffs, compatibility/migration, owner rig requirements and decision points. Prepare final integration PR; do not merge main. If quality remains below 9, keep work open rather than lower criteria. A final report must not mislabel unverified as accepted.
+
+### 8. Measurement and acceptance — evidence, not quotas
+
+The independent lead's previous source audit deliberately excluded test status. This engineering program must nevertheless use correctness and equivalence verification as guardrails: changes cannot be called excellent if they break behavior. Tests are evidence, not the purpose of the project. A green CI result or increased count does not prove cleanliness, scalability, speed or quality. Do not spend most of the program writing elaborate tests with no implementation improvement. Add targeted behavior/complexity/quality evidence proportional to the risk; preserve existing test gates and contracts. If existing test representation changes legitimately, document exact mapping, evidence and approval requirements; never weaken a threshold to make a candidate pass. Do not edit workflows or branch protection unilaterally; propose necessary narrowly scoped changes for approval when required. Do not bypass repository protections. Follow existing fmt/clippy/build/platform checks; any old or new warnings should be investigated rather than globally suppressed. Benchmark in release mode; do not substitute mock or debug timings for real production paths.
+
+#### 8.1 Establish workload contracts before optimization
+
+Select fixed representative workloads and record exact settings, seed, scene/content, logical ticks, active entities, geometry/shaders/effect quality, resolution, device, driver, OS/toolchain, compiler options, feature set, power mode, present/vsync policy and background load. Track actual work performed and result digests, not just requested work. Benchmark baseline and candidate in matched conditions, separate setup/steady-state/recovery, warm-up appropriate to workload, measure cold starts explicitly. Keep raw timings, trials, sample count and independent checks. Use exact sample percentile estimates for benchmark reports; document nearest-rank/interpolation, resolution, warm-up, variance and uncertainty. Use sufficient repeated trials and samples to support tail statistics; p99 from 64 samples is effectively a near-maximum, not a reliable universal tail characterization. Interleave A/B order where feasible, avoid profiler or parallel-agent contamination, report confidence/variation and observed noise floor. Do not report tiny differences below noise as gains. Do not add stage medians to obtain end-to-end medians; measure paired full path and each component separately. Measure CPU/GPU overlap instead of summing independent times. Observe peak and sustained memory, allocations AND reallocations, bytes, native/GPU allocations and resource lifetimes; instrumentation itself can alter measurements, report overhead and scope. Preserve the distinction between simulation work, cosmetic work, and external I/O.
+
+#### 8.2 Required workload matrix (initial; refine with evidence)
+
+- Headless small and typical simulation: idle, ordinary active 1k/5k/20k, higher scale e.g. 100k/1M **where practical for the relevant representation** (not necessarily fully simulated or rendered). State clearly which entities are logical, resident, active, event-driven, dormant or visual; do not report nominal population if only a fixed subset is truly exercised. Mix near/far, frequent and rare events, dependency fan-out/fan-in, backlog/overload, transitions with only local changes amid growing unrelated population, sustained multi-hour logical history/compaction. Measure total work, throughput, latency, backlog slope, per-tick work and max stalls. A bounded backlog over a short run is not proof of sustainable load.
+- Spatial: static/dynamic density, uniform and clustered distribution, sparse/large coordinate space, moving actors and queries, boundary cases, high candidate fraction, local vs global populations. Measure index build/update/removal, query candidates, exact returned set/order, memory, end-to-end cost, small-set fallback. Show scaling slopes, not only a single speedup.
+- Persistence: small/large batches including enough to exercise quadratic removal, varied journal/history lengths and transaction mix, append/verify/confirm/read/recover, cache hot/cold, retention/reclamation and composite snapshot; injected I/O failures and retries to ensure durable semantics. Measure fsync/SQLite transaction and CPU/hash separately, queue wait and service latency, bytes read/written, duplicate copies, RSS/peak. Preserve provider-specific guarantees. Use disposable fixture saves, never owner data.
+- Rendering: empty/minimal, current complete corner, a second non-corner authored scene, scaled instanced and animated populations, all-dirty vs mostly unchanged transforms, various visibility percentages, large resource loads/streaming, stress capacity and resize, post/shadows/wet/rain independently and combined, natural weather vs bounded stress. Match rendering quality and content exactly before claiming optimization; quantify image differences with explicit tolerances/semantics where non-bit-exact output is intended, owner visual judgment when needed. Measure renderer CPU, upload bytes/counts, draw/dispatch counts, GPU timestamps/pass time, frame interval/tail, VRAM/native allocations, churn and resource retirement. No lavapipe numbers as physical GPU performance. Headless correctness can establish logic but not hardware speed.
+- Shell/audio: active/inactive and saturation voices, event bursts, callback scheduling, lock hold/try-lock deferral, real device behavior when available, audio quality/trigger ordering, input bursts and fixed tick across differing frame rates, minimization and focus, frame pacing CPU consumption. Preallocated steady-state work should not unexpectedly allocate; report allocation scope.
+- Integrated maximal scene: all existing meaningful features and storage/simulation active as appropriate; steady-state, peak/backpressure, cold load, scene transitions and long-duration working set. Track total frame time p50/p95/p99/max, simulation work, actual visual output and frame pacing, sustained memory/VRAM and growth, allocations/reallocations, CPU/GPU utilization and synchronization, audio stats, persistence latency, backlog and refusal counters. Measure composition overhead, not sum of microbenchmarks.
+- Consumer/build footprint: minimal headless core, minimal renderer/shell, full engine/application. Measure dependency closure, feature effects, clean/incremental build, binary/library size (consistent strip/debug settings), startup time, RSS/VRAM, generated artifacts and source complexity. Use actual `cargo metadata/tree` and build output, not hypothetical dependency counts.
+
+The owner rig is Ryzen 7 9800X3D, NVIDIA RTX 5070 Ti, 32 GB DDR5-6400. Use it for representative physical GPU and system evidence when available; provide a concise reproducible owner-run script and exact requested outputs if you cannot access it. Do not invent measurements, claim a software rasterizer is the rig, or require the owner to do work agents can do themselves. Test portability and additional representative hardware tiers where accessible; disclose unavailable hardware. No fixed FPS target across incomparable scenes; define reference workloads and frame budgets before measurement and justify against actual intended use. For example, 60 Hz offers ~16.67 ms per frame and 144 Hz ~6.94 ms, but the engine's CPU/GPU budgets need headroom and actual scene context. Do not optimize merely to those examples. For source quality acceptance, demonstrate scalable mechanisms and bounded costs for existing capabilities; future unimplemented feature throughput cannot be certified.
+
+#### 8.3 Non-regression and tradeoffs
+
+Do not accept a material regression in latency, peak memory, allocations, visual fidelity, authority, durability, portability or usability merely to improve another axis. Some legitimate design improvements trade one resource for another (e.g. secondary index memory for query work, caching data for repeated CPU calculations). Quantify both sides and compare alternatives; show proportional working set and break-even workload. For material tradeoffs or quality/behavior changes not already authorized, request owner decision with evidence. Set tolerances before viewing candidate results based on workload and measured baseline noise; no universal arbitrary percent threshold. Regressions below noise are inconclusive rather than wins or losses. Keep baseline and candidate raw evidence. Prefer well-bounded engineering over premature complex optimization; justified retained simple path is acceptable only when its boundary and measurements meet rubric. Avoid perpetual experimentation for negligible gains; stop a package when its requirements are actually met, not when token quota runs out. Continue other ready work if a hardware-dependent gate is blocked.
+
+### 9. Eight independent 9/10 acceptance gates
+
+Use the following rubric as a minimum. Each reviewer must substantiate a score with specific source locations and evidence. The owner/independent technical lead determines acceptance; the orchestrator provides a recommendation and does not self-certify. Record baseline score, candidate assessment, evidence, residual risk and review owner for each axis. Scores are qualitative, not arithmetic averages, and no high score overrides a critical defect. These gates describe quality of implemented mechanisms and their extension boundaries, not a claim that the unfinished engine already offers every commercial feature. A missing essential scalability mechanism for an implemented workload is still a deficiency. Where runtime evidence is unavailable, mark the performance/speed claim unverified, not 9/10 by inspection alone.
+
+#### 9.1 Code cleanliness
+
+9/10 requires idiomatic, coherent Rust and shader code that a competent developer can understand without reconstructing project history; responsibility-focused modules and functions; clear types/ownership and meaningful names; consistent numerical, capacity and error contracts; no unnecessary duplication, obsolete paths, unexplained global state or sprawling coordination functions. A source review must show meaningful simplification in affected paths and no new needless framework. A reviewer should be able to trace critical success/failure paths from API to implementation. Unsafe code localized with documented invariants and justified necessity. Comments primarily state current contracts and rationale. No arbitrary maximum LOC, forced micro-functions, operator-count reduction or blanket stylistic churn. Clear remaining complexity is allowed when irreducible and well justified.
+
+#### 9.2 Modularity
+
+9/10 requires an acyclic, understandable dependency graph and explicit separation of simulation authority, persistence mechanisms, world/application policy, animation, rendering, platform and developer tooling; minimal public surfaces and explicit data ownership; scene-independent renderer entry point, independent fixed simulation loop and configurable workload identity/partition; interchangeable implementations only where a real boundary exists. Demonstrate a minimal headless consumer and a second non-corner renderer/application scenario without changing engine internals for authored content. Verify optional features do not pull unrelated systems. Changes to one subsystem should not force changes across unrelated modules. Avoid generalized context objects, service locators, gratuitous trait objects, generic framework duplication and monolithic cross-crate APIs.
+
+#### 9.3 Scalability
+
+9/10 requires major current full-global scans and quadratic paths addressed or restricted to explicitly bounded small-workload fast paths with a scalable production alternative. Local spatial queries and LOD transitions scale primarily with relevant candidates/obligations, including index maintenance. Scheduler work budgets account for housekeeping and dependency fan-out, and backlog/progress is visible. Historical persistence and NPC activation have deliberate indexing/retention and bounded active memory, with history preserved. Rendering has scalable instance/resource budget policy, visibility-driven/local work and nonblocking live streaming boundaries. Numerical representation can support large-world hierarchy and local coordinate systems without a global dense allocation; do not pretend whole-galaxy simulation is already implemented. Provide scaling curves at multiple sizes/densities and small workload evidence. Demonstrate no hidden fixed demo population and no false nominal-scale benchmark. Explain worst cases, capacity limits and saturation behavior. Do not claim O(1) if index updates, sorting or global scans remain elsewhere.
+
+#### 9.4 Maintainability
+
+9/10 requires shared sources of truth for common shader, format and state-machine semantics; no feature-combination explosion; explicit resource lifetimes, versioning/migration boundaries and failure/retry state machines; appropriately scoped APIs with invariants that are easy to audit; simple independent integration and developer workflow. Review complexity across core, renderer, storage and slice, not just file layout. Historical records preserved but separate from current reference. A fresh-context engineer should be able to make a representative extension without extensive unrelated edits or understanding every historical stage. Verify that deliberate specializations do not drift. No major duplicated logic with incompatible failure behavior left unexplained. Preserve provider distinctions and do not over-abstract.
+
+#### 9.5 Optimality / efficiency / performance
+
+9/10 requires evidence that significant avoidable work in existing mechanisms has been removed: invariant calculations, quadratic matching, unnecessary whole-history traversal, repeated data copies/repacking, needless allocations, unrelated entity work, synchronous resource uploads and excessive lock scope. Use appropriate algorithmic complexity, data layout, locality, amortization and synchronization. Profile representative release workloads; address important hotspots and quantify tradeoffs, not just remove operators. Match functionality, visual quality and authoritative state. Show baseline/candidate raw data, meaningful improvements or evidence existing mechanism is already a sound cost/benefit optimum for its bounded workload. No unexplained significant regression, no unreviewed safety/quality compromise. Record residual hotspots and why they are irreducible or appropriate for present capabilities. Do not claim mathematical global optimality.
+
+#### 9.6 Lightweight
+
+9/10 requires minimal dependency/feature closure for the chosen consumer, lean runtime and build separation, proportional resident memory/VRAM, bounded diagnostics/caches/queues, stable warmed resource lifecycle and minimal unnecessary copy/allocator churn. Measure release artifact size, startup, peak/sustained memory, native/GPU allocations, actual workload and long-lived history. Large retained buffers must justify capacity and replication; no unnecessary dependencies, test/demo runtime baggage or massive always-resident structures. Preserve rich functionality and useful developer tooling in optional appropriate targets. An unused source file or historical commit is not evidence of runtime bloat. Do not remove license records, required fallbacks, persistence evidence or functionality to shrink footprint.
+
+#### 9.7 Speed
+
+9/10 requires strong demonstrated latency/throughput for the implemented mechanisms, with bounded and predictable tail behavior on representative release workloads, matched baseline/candidate and declared budgets, realistic hardware (not only software GPU), and integrated frame/simulation/storage measurements. Separate steady, cold, transition, saturated and recovery behavior. CPU/GPU overlap and frame pacing must be understood; eliminate avoidable serial stalls and repeated work. For supported cases, show sustainable progress, not a growing hidden backlog. A regression in a small workload cannot be ignored merely because a large workload improves; justify measured tradeoffs explicitly. No FPS-only claims, no comparing incompatible game workloads, no overstating GPU or platform evidence. If physical hardware is unavailable, provide a precise runnable acceptance plan and leave that portion open until independently measured.
+
+#### 9.8 Documentation
+
+9/10 requires accurate and discoverable present-state docs; concise source API/invariant/complexity/safety comments; architecture maps and extension contracts; build/run quickstart and independent consumer examples; documented format migration, error/capacity and performance semantics; clear distinction among implemented behavior, prototype, experiment, limitation and future proposal. Historical decisions accessible without overwhelming normal source reading. No contradictions, stale claims of visibility/measurement or unexplained prerequisites. A fresh-context reviewer should be able to follow the docs and perform representative tasks, trace ownership and know how to benchmark and extend the engine. Keep the durable program register concise, with detailed evidence linked. No comment-count quota or doc page-count quota. Prefer accuracy over promotion.
+
+#### 9.9 Hard-stop conditions
+
+Regardless of subjective rating: unresolved material loss of authoritative state or durability, incorrect canonical identity/ordering, unsafe resource lifetime, hidden capacity loss, unexplained major performance regression, materially misleading evidence, unresolved high-severity source defect, or a required rubric lacking evidence prevents final acceptance. An open future feature with a sound boundary is not automatically a blocker, but a serious current mechanism deficiency is. The owner may approve explicitly described tradeoffs, not silently lower quality standards. If reviewers disagree, reconcile evidence and document the residual disagreement; do not average the scores to reach nine.

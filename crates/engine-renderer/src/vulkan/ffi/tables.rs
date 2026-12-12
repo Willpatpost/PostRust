@@ -1,5 +1,5 @@
 //! The function-pointer tables — the loaded command surface of the FFI
-//! bootstrap (design `depelim-e5-design.md` §3, ruling DE-3).
+//! bootstrap (design `FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration` §3, ruling DE-3).
 //!
 //! **The derivation rule** (design §3): a command enters a table only if the
 //! measured call surface (the L2a re-census's 99 commands —

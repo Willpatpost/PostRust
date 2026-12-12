@@ -45,7 +45,7 @@
 //!   walk consumes only stored shapes that exist at this tree.
 //!
 //! THE RECOVERY SEMANTICS (the recorded trade — see
-//! DECISION-M4-journal-as-undo.md): the walk runs ONCE at project
+//! DECISIONS.md#m4-journal-undo): the walk runs ONCE at project
 //! open, and the recovered pairs live in this adapter's tail
 //! BESIDE the op-stack — they are NOT committed into
 //! [`super::ops::OpStack`], which stays the in-session minting

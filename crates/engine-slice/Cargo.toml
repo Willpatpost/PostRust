@@ -33,7 +33,7 @@ sqlite = ["engine-persist/sqlite"]
 # the full interactive surface, byte-identical CLI contracts); the
 # HEADLESS composition is `--no-default-features --features sqlite`
 # (simulation, persistence, replay — no SDL/CMake/Vulkan toolchain,
-# no naga shader build; see DECISION-E10-headless-presentation.md).
+# no naga shader build; see DECISIONS.md#e10-headless-builds).
 # A `--no-default-features` build is BOTH local-only AND headless:
 # the store-selection refusal and the presentation refusal are
 # separate typed errors, each naming its own missing feature.

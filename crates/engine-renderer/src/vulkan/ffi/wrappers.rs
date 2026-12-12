@@ -1,9 +1,9 @@
 //! The Entry/Instance/Device wrappers + the three extension loaders (design
-//! `depelim-e5-design.md` §5-§6, ruling DE-3) — the thin owned surfaces the
+//! `FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration` §5-§6, ruling DE-3) — the thin owned surfaces the
 //! renderer's creation path rides.
 //!
 //! **Ownership posture (the DE-3 artifact, written out in
-//! `docs/depelim-e5-l2-bootstrap.md`):**
+//! `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`):**
 //!
 //! - [`Entry`] owns the [`LibraryHandle`] (the `dlopen`/`LoadLibraryA`
 //!   reference — its Drop closes the library, ash's `Arc<Library>` parity)

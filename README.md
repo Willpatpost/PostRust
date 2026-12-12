@@ -29,19 +29,10 @@ work, with Vulkan presentation on top.
 
 ## Status — read this first
 
-The maintained, always-current index is the engineering-excellence
-control plane:
-[`docs/engineering-excellence/README.md`](docs/engineering-excellence/README.md)
-- integrated capabilities with landing SHAs, what is in flight, measured
-coverage, and the next-actions queue. The detail records live alongside
-it: [`REMAINING-AUDIT-ITEMS-2026-12-07.md`](docs/engineering-excellence/REMAINING-AUDIT-ITEMS-2026-12-07.md)
-(the consolidated findings tracker - the single home for every open
-audit item),
-[`DECISIONS.md`](docs/engineering-excellence/DECISIONS.md)
-(the program decision ledger) and
-[`designs/`](docs/engineering-excellence/designs/) (the architecture
-decision records for the simulation, persistence, renderer and
-resource-residency work).
+The [engineering index](docs/engineering-excellence/README.md) links the
+[program register](docs/engineering-excellence/PROGRAM-REGISTER.md),
+[audit inventory](docs/engineering-excellence/PROGRAM-REGISTER.md#audit-inventory)
+and [design decisions](docs/engineering-excellence/DECISIONS.md).
 
 The earlier-era documents — the old status page, the stage narrative,
 the architecture blueprint and the pre-program decision ledger — were
@@ -131,7 +122,7 @@ workbench stdin prompt is available only through explicit `--stdin`;
 
 [Player controls](docs/PLAYER-INPUT.md) covers rebinding, mouse sensitivity, and encounter HUD scale.
 
-The built `engine-slice` executable has opt-in Tab completion. [Bash setup](docs/WORKBENCH-BASH.md) · [PowerShell setup](docs/WORKBENCH-POWERSHELL.md)
+The built `engine-slice` executable has opt-in Tab completion. [Bash setup](docs/README.md#bash-completion) · [PowerShell setup](docs/README.md#powershell-completion)
 
 ### One Corner of the City
 

@@ -2274,7 +2274,7 @@ impl PlayerDriver {
     ///
     /// DECISION-E9-look (the local first-person latency choice,
     /// OWNER-RATIFICATION REQUESTED — see
-    /// `DECISION-E9-interpolated-presentation.md`): in FIRST PERSON
+    /// `DECISIONS.md#e9-presentation-interpolation`): in FIRST PERSON
     /// the presented orientation is the FRESHEST authoritative
     /// orientation plus the unconsumed [`Self::advance`]-buffered
     /// pending look, pitch-clamped exactly as the tick clamps it —

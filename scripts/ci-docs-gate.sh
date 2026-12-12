@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-docs-gate.sh — the E1 docs gate (project review, 2026-11-29).
 #
-# Two checks on the contributor's first route into the engine:
+# Limit the docs tree to 15 files including images, then run two checks:
 #
 #   1. Link check: every LOCAL Markdown link in the maintained entry
 #      documents resolves to a file in the tree (http(s)/mailto and
@@ -18,18 +18,10 @@
 #      silently missing from the contributor map) and no phantom (a
 #      removed crate still advertised).
 #
-# Deliberately limited to the maintained ENTRY documents. The
-# program's evidence records (docs/engineering-excellence/audits/,
-# DECISIONS.md, FINDINGS.md, EVIDENCE.md, OVERNIGHT-LOG.md, the
-# registers) legitimately reference historical paths swept on
-# 2026-11-28 (commit 9012f4a; final shapes at ba46501) — their
-# meaning is archival and this gate must never force a rewrite of
-# evidence. A new entry document joins ENTRY_DOCS by an explicit,
-# reviewed edit of this list (mirroring the workspace inventory
-# guard's philosophy: an omission is an inventory review, never a
-# silent pass-through).
+# Check the full maintained collection. Retired records are addressed
+# by their immutable GitHub links in the engineering index.
 #
-# bash + grep + awk + cargo metadata only (runs locally and as a CI
+# bash + find + grep + awk + cargo metadata only (runs locally and as a CI
 # step on every OS; no build required — cargo metadata --no-deps
 # parses manifests without compiling).
 
@@ -44,18 +36,22 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 tab=$(printf '\t')
 
-# The maintained entry documents (see the header comment).
-# (nov29audit DOCS-05, 2026-11-30) EDITOR-ROADMAP.md and
-# ENGINE-REVIEW-2026-11-29.md join the inventory: the tree's most
-# link-heavy maintained documents (20+ deep #L anchors into the
-# crates), previously covered by neither this gate nor the
-# workflow's PR path filter. The inventory edit is owner-ratified
-# material - the register row carries the ratification item.
-# (2026-12-07 consolidation) ENGINE-REVIEW-2026-11-29.md leaves the
-# inventory: the superseded review was removed at the owner-ruled
-# docs consolidation (readable at a4ed3fb, the pre-consolidation
-# main).
-ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/engineering-excellence/README.md docs/EDITOR-ROADMAP.md"
+# Keep the expected paths explicit so losing a guide is a failure too.
+ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/BLENDER-AUTHORING-WALKTHROUGH.md
+docs/EDITOR-ROADMAP.md docs/engineering-excellence/README.md
+docs/engineering-excellence/ALPHA-PORTABLE.md docs/engineering-excellence/DECISIONS.md
+docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md
+docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md"
+
+if ! find docs -type f -print > "$tmp/files"; then
+  failed "cannot inventory docs/"
+fi
+count=$(awk 'END { print NR }' "$tmp/files")
+if [ "$count" -gt 15 ]; then
+  failed "docs/ contains $count files (maximum 15 including images)"
+else
+  note "docs/ contains $count of 15 allowed files"
+fi
 
 echo "entry-document link check:"
 for doc in $ENTRY_DOCS; do

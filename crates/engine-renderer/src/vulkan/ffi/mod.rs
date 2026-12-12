@@ -1,4 +1,4 @@
-//! The hand-rolled Vulkan FFI core (design `depelim-e5-design.md` §2,
+//! The hand-rolled Vulkan FFI core (design `FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration` §2,
 //! ruling DE-3) — the ash-replacement seam's data layer.
 //!
 //! - [`platform`] — the hand-rolled library loader (`dlopen`/

@@ -2463,7 +2463,7 @@ impl PipelineState {
     /// against the NEW scene's resources (the dynamic-count
     /// generalization the CA-14 design record's migration plan
     /// flags,
-    /// `docs/engineering-excellence/designs/CA-14-scene-contract.md`).
+    /// `docs/engineering-excellence/DECISIONS.md#ca-14-scene-contract`).
     /// A replacement attach on a renderer with ANY of
     /// these live refuses typed, naming them; the swappable shape is
     /// the attach-only renderer (no scene-backed frame drew yet —

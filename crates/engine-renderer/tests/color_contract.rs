@@ -1,6 +1,6 @@
 //! The G5 color-and-sampling contract witnesses (review-audit R2, lane
 //! `ee/review-g5` @ base `f34bfaa`; the decisions live in
-//! `docs/engineering-excellence/DECISION-G5-color-and-sampling.md`).
+//! `docs/engineering-excellence/DECISIONS.md#g5-color-and-sampling`).
 //!
 //! THE WITNESS DISCIPLINE (per the campaign rule: red first, committed
 //! before the fix):
