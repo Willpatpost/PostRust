@@ -3318,4 +3318,254 @@ mod tests {
             );
         }
     }
+
+    /// FA-26: the active-to-dormant transition through
+    /// `capture_dormant` must be the SAME eviction as ordinary
+    /// deactivation — no stale live view — and every public view must
+    /// agree between the two construction paths.
+    #[test]
+    fn capture_dormant_transition_matches_ordinary_deactivation_through_every_public_view() {
+        const BUDGET: usize = 2;
+        let rel = |event, delta| {
+            make_record(
+                event,
+                1,
+                MemoryKind::Relationship,
+                make_relationship(1, 9, delta),
+                TEST_TICK,
+            )
+        };
+        let epi = |event| {
+            make_record(
+                event,
+                1,
+                MemoryKind::Episodic,
+                make_episodic(1, event as u32, Tick(event), 3),
+                TEST_TICK,
+            )
+        };
+        let cand = |event, weight| {
+            make_record(
+                event,
+                1,
+                MemoryKind::ReputationCandidate,
+                make_candidate(1, 4, 2, weight),
+                TEST_TICK,
+            )
+        };
+        let (r1, r2, e3, e4, c5) = (rel(1, 5), rel(2, 7), epi(3), epi(4), cand(5, -3));
+
+        // ORDINARY: capture, deactivate, then capture while dormant.
+        let mut ordinary = MemoryLane::new();
+        ordinary.capture_and_apply(r1, BUDGET).unwrap();
+        ordinary.capture_and_apply(e3, BUDGET).unwrap();
+        assert!(ordinary.deactivate(1), "a live representation existed");
+        for record in [r2, e4, c5] {
+            ordinary.capture_dormant(record).unwrap();
+        }
+
+        // RECOVERY-ONLY: the same records, but the second capture
+        // arrives while the witness is still ACTIVE and must perform
+        // the transition itself.
+        let mut recovery = MemoryLane::new();
+        recovery.capture_and_apply(r1, BUDGET).unwrap();
+        recovery.capture_and_apply(e3, BUDGET).unwrap();
+        for record in [r2, e4, c5] {
+            recovery.capture_dormant(record).unwrap();
+        }
+
+        // Decide and confirm identically in both lanes.
+        for lane in [&mut ordinary, &mut recovery] {
+            assert_eq!(lane.classify(&c5.key, true), ClassifyOutcome::Classified);
+            assert_eq!(lane.confirm(&r1.key), ConfirmOutcome::Confirmed);
+        }
+
+        // EVERY PUBLIC VIEW AGREES, and the transition left no live
+        // entry (the FA-26 stale-view regression).
+        assert!(!recovery.is_active(1));
+        assert!(recovery.is_dormant(1));
+        assert!(
+            recovery.live(1).is_none(),
+            "capture_dormant must evict the stale live view"
+        );
+        assert_eq!(recovery.is_active(1), ordinary.is_active(1));
+        assert_eq!(recovery.is_dormant(1), ordinary.is_dormant(1));
+        assert_eq!(recovery.live(1), ordinary.live(1));
+        assert_eq!(
+            recovery.ledger().record(&r1.key),
+            ordinary.ledger().record(&r1.key)
+        );
+        assert!(recovery.ledger().is_captured(&r2.key));
+        assert!(recovery.ledger().is_confirmed(&r1.key));
+        assert!(!recovery.ledger().is_confirmed(&r2.key));
+        assert_eq!(
+            recovery.ledger().witness_records(1),
+            ordinary.ledger().witness_records(1)
+        );
+        assert_eq!(
+            recovery.ledger().pending_keys(1),
+            ordinary.ledger().pending_keys(1)
+        );
+        assert_eq!(
+            recovery.ledger().witness_counts(1),
+            ordinary.ledger().witness_counts(1)
+        );
+        assert_eq!(
+            recovery.ledger().candidate_records(),
+            ordinary.ledger().candidate_records()
+        );
+        assert_eq!(
+            recovery.witness_conservation(1),
+            ordinary.witness_conservation(1)
+        );
+        assert_eq!(
+            recovery.witness_classifications(1),
+            ordinary.witness_classifications(1)
+        );
+        assert_eq!(recovery.classification(&c5.key), Some(true));
+        assert_eq!(
+            recovery.reputation_score().unwrap(),
+            ordinary.reputation_score().unwrap()
+        );
+        assert_eq!(recovery.digest(), ordinary.digest());
+        assert_eq!(recovery.diagnostic_digest(), ordinary.diagnostic_digest());
+    }
+
+    /// FA-26: after the transition, a recovery-shaped replay (the
+    /// exact capture_dormant/classify/confirm/activate API sequence a
+    /// journal reopen drives) must reproduce every public view, match
+    /// an uninterrupted twin, and preserve the one retention order.
+    #[test]
+    fn capture_dormant_replay_matches_the_uninterrupted_twin_and_retention_order() {
+        const BUDGET: usize = 2;
+        let rel = |event, delta| {
+            make_record(
+                event,
+                1,
+                MemoryKind::Relationship,
+                make_relationship(1, 9, delta),
+                TEST_TICK,
+            )
+        };
+        let epi = |event| {
+            make_record(
+                event,
+                1,
+                MemoryKind::Episodic,
+                make_episodic(1, event as u32, Tick(event), 3),
+                TEST_TICK,
+            )
+        };
+        let cand = |event, weight| {
+            make_record(
+                event,
+                1,
+                MemoryKind::ReputationCandidate,
+                make_candidate(1, 4, 2, weight),
+                TEST_TICK,
+            )
+        };
+        let records = [rel(1, 5), epi(3), rel(2, 7), epi(4), cand(5, -3)];
+
+        let mut lane = MemoryLane::new();
+        lane.capture_and_apply(records[0], BUDGET).unwrap();
+        lane.capture_and_apply(records[1], BUDGET).unwrap();
+        for record in &records[2..] {
+            lane.capture_dormant(*record).unwrap();
+        }
+        assert!(
+            lane.live(1).is_none(),
+            "the recovery-only capture evicts the active live view"
+        );
+        assert_eq!(
+            lane.classify(&records[4].key, true),
+            ClassifyOutcome::Classified
+        );
+        assert_eq!(lane.confirm(&records[0].key), ConfirmOutcome::Confirmed);
+        lane.activate(1, BUDGET).unwrap();
+
+        // REPEAT CAPTURE after re-activation: the transition still
+        // evicts, and the next rebuild includes the new record.
+        let late = rel(6, 11);
+        lane.capture_dormant(late).unwrap();
+        assert!(lane.live(1).is_none());
+        lane.activate(1, BUDGET).unwrap();
+
+        // THE UNINTERRUPTED TWIN: the same canonical records, never
+        // deactivated.
+        let mut twin = MemoryLane::new();
+        for record in records.iter().copied().chain([late]) {
+            twin.capture_and_apply(record, BUDGET).unwrap();
+        }
+        assert_eq!(
+            twin.classify(&records[4].key, true),
+            ClassifyOutcome::Classified
+        );
+        assert_eq!(twin.confirm(&records[0].key), ConfirmOutcome::Confirmed);
+
+        assert_eq!(lane.live(1), twin.live(1));
+        assert_eq!(
+            lane.reputation_score().unwrap(),
+            twin.reputation_score().unwrap()
+        );
+        assert_eq!(lane.ledger().digest(), twin.ledger().digest());
+        assert_eq!(lane.digest(), twin.digest());
+        assert_eq!(lane.diagnostic_digest(), twin.diagnostic_digest());
+        let retained: Vec<u64> = lane
+            .live(1)
+            .unwrap()
+            .episodic()
+            .iter()
+            .map(|entry| entry.event)
+            .collect();
+        assert_eq!(
+            retained,
+            vec![3, 4],
+            "the one retention order keeps the largest event ids"
+        );
+
+        // SAVE/REOPEN: reconstruct from the canonical records,
+        // decisions and phases through the recovery API shape.
+        let snapshot: Vec<MemoryRecord> = lane
+            .ledger()
+            .witness_records(1)
+            .into_iter()
+            .copied()
+            .collect();
+        let decisions = lane.witness_classifications(1);
+        let confirmed: Vec<MemoryKey> = snapshot
+            .iter()
+            .map(|record| record.key)
+            .filter(|key| lane.ledger().is_confirmed(key))
+            .collect();
+        let mut reopened = MemoryLane::new();
+        for record in &snapshot {
+            assert_eq!(
+                reopened.capture_dormant(*record).unwrap(),
+                CaptureOutcome::Captured
+            );
+        }
+        for (key, accepted) in &decisions {
+            assert_eq!(
+                reopened.classify(key, *accepted),
+                ClassifyOutcome::Classified
+            );
+        }
+        for key in &confirmed {
+            assert_eq!(reopened.confirm(key), ConfirmOutcome::Confirmed);
+        }
+        reopened.activate(1, BUDGET).unwrap();
+        assert_eq!(reopened.live(1), lane.live(1));
+        assert_eq!(
+            reopened.witness_classifications(1),
+            lane.witness_classifications(1)
+        );
+        assert_eq!(
+            reopened.reputation_score().unwrap(),
+            lane.reputation_score().unwrap()
+        );
+        assert_eq!(reopened.digest(), lane.digest());
+        assert_eq!(reopened.diagnostic_digest(), lane.diagnostic_digest());
+        assert!(reopened.is_active(1) && !reopened.is_dormant(1));
+    }
 }
