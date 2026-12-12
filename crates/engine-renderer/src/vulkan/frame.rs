@@ -2937,11 +2937,10 @@ fn record_command_buffer(
         // same-typed handoffs now (the era's conversions DELETED, not
         // accumulated — the L3b truth-up law; pipelines.rs remains
         // their ONE create/destroy owner, unchanged).
-        // L3n (shadow_draw's own migration): the shadowed field's
-        // source COLLAPSED too (same-typed handoff now). The remaining
-        // LAST band's source (skinned_draw's vk faces) keeps its named
-        // conversions at their edges (its own migration owns those
-        // flips).
+        // L3n (shadow_draw's own migration) collapsed the shadowed
+        // field's source. L3o (skinned_draw's own migration) collapses
+        // the final three reads below: every pipeline face consumed by
+        // SceneTargetPipelines is one ffi currency now.
         let targets = scene_record::SceneTargetPipelines {
             // The sky field is a same-typed handoff — the L3a
             // ash→ffi conversion stood here while sky_draw was
@@ -2962,20 +2961,17 @@ fn record_command_buffer(
             // blended particle object — the third populated
             // kind).
             proxy_rain: Some(pipes.rain_pipeline),
-            // L3m named edges: skinned_draw's vk faces (design §8's
-            // LAST band — its own migration owns the flips).
-            proxy_skinned: pipes
-                .skinned
-                .as_ref()
-                .map(|s| ftypes::Pipeline::from_raw(s.pipeline().as_raw())),
+            // L3o (skinned_draw's own migration): the three pipeline
+            // faces are the ffi transcription's now — direct handoffs.
+            proxy_skinned: pipes.skinned.as_ref().map(|s| s.pipeline()),
             shadowed_proxy_skinned: pipes
                 .shadowed_proxy
                 .as_ref()
-                .map(|s| ftypes::Pipeline::from_raw(s.skinned_shadowed_pipeline().as_raw())),
+                .map(|s| s.skinned_shadowed_pipeline()),
             shadowed_proxy_vehicle: pipes
                 .shadowed_proxy
                 .as_ref()
-                .map(|s| ftypes::Pipeline::from_raw(s.plain_shadowed_pipeline().as_raw())),
+                .map(|s| s.plain_shadowed_pipeline()),
         };
         // The wet receiver's placement (finding 14): the ground
         // re-draw moved INSIDE the scene recorder, between the

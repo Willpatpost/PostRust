@@ -1609,13 +1609,14 @@ impl PostResources {
             // (shadowed or ordinary) was recorded, None when neither occurred
             // (the recorder's belt-check style guards skip un-ensured variants).
             // L3a seam (design §9 — the raw-handle conversion at the
-            // UN-MIGRATED CALLER's edge): scene_record's
-            // SceneTargetPipelines is ffi-typed (L3a migrated it wholly);
-            // the HDR pipelines below are still ash-CREATED — this file
-            // and pipelines.rs are un-migrated and remain their ONE
-            // create/destroy owner through the veneer (unchanged). The
-            // raw-value conversions collapse at post_draw.rs's own
-            // migration (the design's band order places it last).
+            // un-migrated caller's edge): scene_record's
+            // SceneTargetPipelines is ffi-typed (L3a migrated it wholly).
+            // This module's OWN HDR pipelines remain ash-created until
+            // post_draw.rs's migration (design §8's last pass); the
+            // aggregate's faces are ffi since L3m, and skinned_draw's
+            // producer faces are ffi since L3o. Their raw conversions
+            // collapse at post_draw.rs's own migration; the three direct
+            // skinned reads below are already one currency.
             let targets = scene_record::SceneTargetPipelines {
                 sky: self.sky_hdr.map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
                 lit: Some(ftypes::Pipeline::from_raw(self.lit_hdr.as_raw())),
@@ -1636,25 +1637,23 @@ impl PostResources {
                 // family-growth block); a postless populated frame
                 // never reaches this pass, and an unpopulated one
                 // never draws proxies (the belt-check guard below).
-                proxy_skinned: pipes
-                    .skinned
-                    .as_ref()
-                    .and_then(|s| s.skinned_hdr())
-                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
+                // L3o: the producer face is ffi-typed now — direct
+                // handoff replaces the era's value-identical round-trip.
+                proxy_skinned: pipes.skinned.as_ref().and_then(|s| s.skinned_hdr()),
                 // The shadowed arm's HDR variant — ensured at the first
                 // populated SHADOWED POST frame (the frame flow's
                 // family-growth block); the belt-check below stays as the
-                // not-yet-ensured safety net (the sky_hdr shape).
+                // not-yet-ensured safety net (the sky_hdr shape). L3o:
+                // both producer faces are ffi-typed now — direct
+                // handoffs replace the era's value-identical round-trips.
                 shadowed_proxy_skinned: pipes
                     .shadowed_proxy
                     .as_ref()
-                    .and_then(|s| s.skinned_shadowed_hdr())
-                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
+                    .and_then(|s| s.skinned_shadowed_hdr()),
                 shadowed_proxy_vehicle: pipes
                     .shadowed_proxy
                     .as_ref()
-                    .and_then(|s| s.plain_shadowed_hdr())
-                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
+                    .and_then(|s| s.plain_shadowed_hdr()),
             };
             // The wet receiver's placement (finding 14): the ground
             // re-draw moved INSIDE the scene recorder, between the

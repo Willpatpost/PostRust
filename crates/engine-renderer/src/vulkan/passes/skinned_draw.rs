@@ -91,10 +91,13 @@ use crate::animation::POSE_STRIDE;
 use crate::config::FRAMES_IN_FLIGHT;
 use crate::proxy_instances::INSTANCE_STRIDE;
 use crate::proxy_mesh::ProxyVertex;
+// The ash modules survive only at the three designated edges this
+// migration does not own: seam 9's `vk::Result` normalization, the
+// context's ash-typed `pipeline_cache` field, and the context's
+// ash-typed `physical_device` field (seam 8). The Handle trait carries
+// those two raw field reads; every object, command, and create-info in
+// this module is ffi-typed.
 use ash::vk;
-// The ash Handle trait — the L3c seam's ffi→ash conversions read the
-// ffi handles' `as_raw` through it (the ffi side's `from_raw` is
-// inherent on the transcriptions; no conflict — the L3a pattern).
 use ash::vk::Handle;
 
 // The FULL-CAP pose stride (the default cap's —
@@ -111,34 +114,11 @@ use ash::vk::Handle;
 /// table). One set per material here.
 const MATERIAL_COUNT: usize = crate::scene_description::PASS_FAMILY_MATERIAL_COUNT;
 
-/// Named seam (design §9 — the L3j consumer-edge class): this file is
-/// un-migrated, so the ash binding construction converts at each
-/// `create_sets` call edge to the migrated descriptors.rs face — a
-/// value-identical raw round-trip (the enums carry the registry's own
-/// bits; the `p_immutable_samplers` array rides pointer-identically:
-/// dispatchable handles are pointer-sized in both transcriptions, the
-/// L2a size/align battery pins the parity). Collapses at
-/// skinned_draw.rs's own migration (design §8's LAST band). Shared by
-/// the file's four `create_sets` sites.
-fn ffi_binding(b: vk::DescriptorSetLayoutBinding<'_>) -> ftypes::DescriptorSetLayoutBinding {
-    ftypes::DescriptorSetLayoutBinding {
-        binding: b.binding,
-        descriptor_type: ftypes::DescriptorType::from_raw(b.descriptor_type.as_raw()),
-        descriptor_count: b.descriptor_count,
-        stage_flags: ftypes::ShaderStageFlags::from_raw(b.stage_flags.as_raw()),
-        p_immutable_samplers: b.p_immutable_samplers.cast::<ftypes::Sampler>(),
-    }
-}
-
-/// Named seam (design §9) — the pool-size sibling of [`ffi_binding`]:
-/// the same value-identical raw round-trip at the `create_sets` call
-/// edges. Collapses at skinned_draw.rs's own migration.
-fn ffi_pool_size(s: vk::DescriptorPoolSize) -> ftypes::DescriptorPoolSize {
-    ftypes::DescriptorPoolSize {
-        ty: ftypes::DescriptorType::from_raw(s.ty.as_raw()),
-        descriptor_count: s.descriptor_count,
-    }
-}
+// L3j's file-private `ffi_binding` / `ffi_pool_size` pair collapses
+// here (design §9): descriptors.rs is migrated and this module now
+// constructs directly on its ftypes face. The immutable-sampler
+// binding states `descriptor_count` from the samplers' own length —
+// the §4b builder-derived-nested-count law (the L3j-4 SEGV class).
 
 /// The proxy vertex form a pipeline reads. The two kinds' mesh
 /// bindings differ: the npc kind's 64-byte
@@ -173,8 +153,8 @@ pub(super) enum ProxyVertexForm {
 /// replacement therefore rebuilds only the pass-bound pipelines
 /// ([`SkinnedProxyResources`]) and never re-creates this state.
 pub(crate) struct SkinnedRetained {
-    buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    buffer: ftypes::Buffer,
+    memory: ftypes::DeviceMemory,
     mapped: *mut core::ffi::c_void,
     slot_stride: u64,
     /// The pose carve's per-slot capacity, BLOCKS (P5 §1.3: the
@@ -189,13 +169,13 @@ pub(crate) struct SkinnedRetained {
     /// stamps' pose half carries the epoch of the carve it vouches
     /// for, so a grown carve can never inherit a surviving stamp.
     allocation_epoch: u64,
-    set_layout: vk::DescriptorSetLayout,
-    pool: vk::DescriptorPool,
-    sets: [vk::DescriptorSet; MATERIAL_COUNT],
+    set_layout: ftypes::DescriptorSetLayout,
+    pool: ftypes::DescriptorPool,
+    sets: [ftypes::DescriptorSet; MATERIAL_COUNT],
     /// The skinned pipeline layout (pass-agnostic — it wraps only
     /// the set layout above, so it transfers with the retained
     /// state; the pass-bound pipelines are built on it).
-    pipeline_layout: vk::PipelineLayout,
+    pipeline_layout: ftypes::PipelineLayout,
 }
 
 /// The alignment proof's live check, shared by the construction and
@@ -203,18 +183,18 @@ pub(crate) struct SkinnedRetained {
 /// header's quantum arithmetic covers the spec's minimums; the
 /// device gets the final word).
 ///
-/// SAFETY: querying the live physical device this context was built
-/// on (the corner's own build does the same).
+/// The query rides the context's ffi instance face; the wrapper
+/// carries the unsafe inside. The physical_device FIELD keeps its ash
+/// currency by seam 8's named hold, so its handle converts at this
+/// one edge (value-identical raw handoff; the field's type belongs to
+/// the final landing's context-residue owners).
 fn check_slot_alignment(ctx: &VulkanContext, slot_stride: u64) -> Result<(), RendererError> {
-    // SAFETY: the fn doc's contract — an instance-level query on
-    // the context's own live handles (the manifest's Lifetime
-    // invariant); the limits are a plain copy the check below
-    // reads.
-    let limits = unsafe {
-        ctx.instance
-            .get_physical_device_properties(ctx.physical_device)
-    }
-    .limits;
+    let limits = ctx
+        .ffi_instance()
+        .get_physical_device_properties(ftypes::PhysicalDevice::from_raw(
+            ctx.physical_device.as_raw(),
+        ))
+        .limits;
     let min_alignment = limits.min_storage_buffer_offset_alignment.max(1);
     if !slot_stride.is_multiple_of(min_alignment) {
         return Err(RendererError::Vulkan(format!(
@@ -244,17 +224,17 @@ impl SkinnedRetained {
         // covers the spec minimums; the device gets the final word).
         check_slot_alignment(ctx, slot_stride)?;
         let mut partial = SkinnedRetained {
-            buffer: vk::Buffer::null(),
-            memory: vk::DeviceMemory::null(),
+            buffer: ftypes::Buffer::null(),
+            memory: ftypes::DeviceMemory::null(),
             mapped: core::ptr::null_mut(),
             slot_stride,
             blocks_capacity: blocks,
             // T02 §2.3: this carve's publication mints its epoch.
             allocation_epoch: ctx.mint_resource_epoch(),
-            set_layout: vk::DescriptorSetLayout::null(),
-            pool: vk::DescriptorPool::null(),
-            sets: [vk::DescriptorSet::null(); MATERIAL_COUNT],
-            pipeline_layout: vk::PipelineLayout::null(),
+            set_layout: ftypes::DescriptorSetLayout::null(),
+            pool: ftypes::DescriptorPool::null(),
+            sets: [ftypes::DescriptorSet::null(); MATERIAL_COUNT],
+            pipeline_layout: ftypes::PipelineLayout::null(),
         };
         if let Err(error) = partial.build(ctx, corner) {
             partial.release(ctx);
@@ -314,11 +294,12 @@ impl SkinnedRetained {
         // dropping the bare handles on the floor as the pre-fix
         // tuple did. The staging/release events land on the census
         // pair (`arena_replacements`/`arena_replacement_frees`).
-        // L3g seam (design §9): resources.rs is migrated — the guard's
-        // usage-flag face is ffi; this file keeps its ash currency, so
-        // the committed handles round-trip at the binding below
-        // (value-identical). Collapses at skinned_draw.rs's own
-        // migration.
+        // L3g's named edge collapses here: resources.rs and this
+        // module share the ftypes face, so the scoped owner's handles
+        // are direct handoffs. The replacement allocation remains
+        // outside command recording; only the set rewrites below ride
+        // the GrowthWindow-drained path, and every rewrite is a stack
+        // local (no conversion allocates where the ash era did not).
         let replacement = ScopedMappedBuffer::create(
             ctx,
             ftypes::BufferUsageFlags::STORAGE_BUFFER,
@@ -343,44 +324,38 @@ impl SkinnedRetained {
         // falsified).
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::PoseGrowthIdle)?;
         window.drain_all(ctx)?;
-        let (ffi_buffer, ffi_memory, mapped) = replacement.commit();
-        let buffer = vk::Buffer::from_raw(ffi_buffer.as_raw());
-        let memory = vk::DeviceMemory::from_raw(ffi_memory.as_raw());
-        let storage_dynamic = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
+        let (buffer, memory, mapped) = replacement.commit();
+        let storage_dynamic = ftypes::DescriptorType::STORAGE_BUFFER_DYNAMIC;
         for set in self.sets {
-            let poses = [vk::DescriptorBufferInfo::default()
-                .buffer(buffer)
-                .range(slot_stride)];
-            // SAFETY: the sets are this state's own, allocated for
-            // exactly this binding (the construction write's shape);
-            // the device is idle so no pending command buffer
-            // references them.
-            unsafe {
-                ctx.device.update_descriptor_sets(
-                    &[vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(5)
-                        .descriptor_type(storage_dynamic)
-                        .buffer_info(&poses)],
-                    &[],
-                );
-            }
+            let poses = [ftypes::DescriptorBufferInfo {
+                buffer,
+                offset: 0,
+                range: slot_stride,
+            }];
+            // The write's count/pointer pair is stated from the same
+            // one-element slice its pointer rides (§4a). The sets are
+            // this state's own and the window drained every reader;
+            // the wrapper carries the FFI unsafe inside.
+            let writes = [ftypes::WriteDescriptorSet {
+                dst_set: set,
+                dst_binding: 5,
+                descriptor_type: storage_dynamic,
+                descriptor_count: poses.len() as u32,
+                p_buffer_info: poses.as_ptr(),
+                ..Default::default()
+            }];
+            ctx.ffi_device().update_descriptor_sets(&writes, &[]);
         }
-        // SAFETY: the growth window above drained every frame
-        // slot's fence — the COMPLETE dependency for the old
-        // carve's readers (the fn doc's discipline) — and the sets
-        // were re-pointed at the replacement first, so nothing
-        // pending references the old pair when it dies; the
-        // shadowed-proxy family's stale binding is re-ensured by
-        // the ladder immediately after this call (the fn doc's own
-        // contract); the unmap guard makes the unmap exactly-once.
-        unsafe {
-            if !self.mapped.is_null() {
-                ctx.device.unmap_memory(self.memory);
-            }
-            ctx.device.destroy_buffer(self.buffer, None);
-            ctx.device.free_memory(self.memory, None);
+        // The growth window above drained every frame slot's fence —
+        // the COMPLETE dependency for the old carve's readers — and
+        // the sets were re-pointed before this destruction. The
+        // unmap guard keeps the unmap exactly-once; the wrappers
+        // carry the documented FFI unsafe inside.
+        if !self.mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.memory);
         }
+        ctx.ffi_device().destroy_buffer(self.buffer);
+        ctx.ffi_device().free_memory(self.memory);
         self.buffer = buffer;
         self.memory = memory;
         self.mapped = mapped;
@@ -423,93 +398,93 @@ impl SkinnedRetained {
     ) -> Result<(), RendererError> {
         // The mapped pose storage: one disjoint region per frame
         // slot, each holding a full bounded pose population (the
-        // instance buffer's carve).
-        // L3g seam (design §9): resources.rs is migrated — as above
-        // (the initial carve's arm): the usage flag converts at the call
-        // and the handles round-trip into the state's ash currency
-        // (value-identical). Collapses at skinned_draw.rs's own
-        // migration.
-        let (ffi_buffer, ffi_memory, mapped) = create_mapped_buffer(
+        // instance buffer's carve). L3g's named edge collapses: the
+        // helper and this module are same-typed now — direct handoff.
+        let (buffer, memory, mapped) = create_mapped_buffer(
             ctx,
             ftypes::BufferUsageFlags::STORAGE_BUFFER,
             self.slot_stride * FRAMES_IN_FLIGHT as u64,
         )?;
-        (self.buffer, self.memory, self.mapped) = (
-            vk::Buffer::from_raw(ffi_buffer.as_raw()),
-            vk::DeviceMemory::from_raw(ffi_memory.as_raw()),
-            mapped,
-        );
+        (self.buffer, self.memory, self.mapped) = (buffer, memory, mapped);
 
         // The skinned set layout: the corner's own binding set (0
         // albedo + immutable sampler, 2 FrameParams dynamic, 3
         // material static) plus binding 5 — the pose storage, read
         // in the VERTEX stage (the Era-2 skinning convention; the
         // build's binding map passes 5 through unchanged).
-        let frag = vk::ShaderStageFlags::FRAGMENT;
-        let vert = vk::ShaderStageFlags::VERTEX;
-        let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
-        let uniform_dynamic = vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
-        let uniform = vk::DescriptorType::UNIFORM_BUFFER;
-        let storage_dynamic = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
-        // L3c seam (design §9 — the raw-handle conversion at the
-        // un-migrated caller's edge): corner.rs is migrated — the
-        // sampler is ffi-typed; this file is still ash-currency
-        // (unchanged). Collapses at skinned_draw.rs's own landing
-        // (design §8's LAST band).
-        let samplers = [vk::Sampler::from_raw(corner.nearest_sampler().as_raw())];
-        let binding = |index, ty, stages| {
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(index)
-                .descriptor_type(ty)
-                .descriptor_count(1)
-                .stage_flags(stages)
-        };
+        let frag = ftypes::ShaderStageFlags::FRAGMENT;
+        let vert = ftypes::ShaderStageFlags::VERTEX;
+        let combined = ftypes::DescriptorType::COMBINED_IMAGE_SAMPLER;
+        let uniform_dynamic = ftypes::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
+        let uniform = ftypes::DescriptorType::UNIFORM_BUFFER;
+        let storage_dynamic = ftypes::DescriptorType::STORAGE_BUFFER_DYNAMIC;
+        // L3c + L3j's named edges collapse together: corner.rs and
+        // descriptors.rs share this module's ftypes face now. The
+        // first binding's descriptor_count comes from the samplers'
+        // own length (§4b); its pointer rides the same slice.
+        let samplers = [corner.nearest_sampler()];
         let bindings = [
-            binding(0, combined, frag).immutable_samplers(&samplers),
-            binding(2, uniform_dynamic, frag | vert),
-            binding(3, uniform, frag),
-            binding(5, storage_dynamic, vert),
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: samplers.len() as u32,
+                stage_flags: frag,
+                p_immutable_samplers: samplers.as_ptr(),
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 2,
+                descriptor_type: uniform_dynamic,
+                descriptor_count: 1,
+                stage_flags: frag | vert,
+                ..Default::default()
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 3,
+                descriptor_type: uniform,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 5,
+                descriptor_type: storage_dynamic,
+                descriptor_count: 1,
+                stage_flags: vert,
+                ..Default::default()
+            },
         ];
         let sizes = [combined, uniform_dynamic, uniform, storage_dynamic].map(|ty| {
-            vk::DescriptorPoolSize {
+            ftypes::DescriptorPoolSize {
                 ty,
                 descriptor_count: MATERIAL_COUNT as u32,
             }
         });
-        let ffi_bindings = bindings.map(ffi_binding);
-        let ffi_sizes = sizes.map(ffi_pool_size);
-        let (pool, set_layout, sets) =
-            create_sets(ctx, &ffi_bindings, &ffi_sizes, MATERIAL_COUNT as u32)?;
-        // L3j named seam (design §9): the returns carry the migrated
-        // face — the value-identical handoffs join this file's ash
-        // currency here; collapses at skinned_draw.rs's own migration.
-        let pool = vk::DescriptorPool::from_raw(pool.as_raw());
-        let set_layout = vk::DescriptorSetLayout::from_raw(set_layout.as_raw());
-        let sets = sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
+        let (pool, set_layout, sets) = create_sets(ctx, &bindings, &sizes, MATERIAL_COUNT as u32)?;
 
         // The set writes: every binding points at the corner's OWN
         // resources (the texture views, the uniform buffer's
         // FrameParams regions and immutable material tail) plus this
         // state's pose buffer — written ONCE here, before any
-        // submission (the corner set writes' discipline).
+        // submission (the corner set writes' discipline). L3c's
+        // consumer edges are same-typed handoffs now.
         let frame_range = CornerResources::frame_params_size();
+        let uniform_buffer = corner.uniform_buffer();
         for (material, set) in sets.iter().enumerate() {
-            // L3c seam (design §9 — the caller's edge): the ffi view +
-            // uniform handles round-trip to this file's ash currency at
-            // each construction (the samplers' seam above — the same
-            // class). Collapses at skinned_draw.rs's own landing.
-            let image = [vk::DescriptorImageInfo::default()
-                .image_view(vk::ImageView::from_raw(
-                    corner.texture_view(material).as_raw(),
-                ))
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-            let frame = [vk::DescriptorBufferInfo::default()
-                .buffer(vk::Buffer::from_raw(corner.uniform_buffer().as_raw()))
-                .range(frame_range)];
-            let material_info = [vk::DescriptorBufferInfo::default()
-                .buffer(vk::Buffer::from_raw(corner.uniform_buffer().as_raw()))
-                .offset(corner.material_offset(material))
-                .range(std::mem::size_of::<[f32; 4]>() as u64)];
+            let image = [ftypes::DescriptorImageInfo {
+                image_view: corner.texture_view(material),
+                image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                ..Default::default()
+            }];
+            let frame = [ftypes::DescriptorBufferInfo {
+                buffer: uniform_buffer,
+                offset: 0,
+                range: frame_range,
+            }];
+            let material_info = [ftypes::DescriptorBufferInfo {
+                buffer: uniform_buffer,
+                offset: corner.material_offset(material),
+                range: std::mem::size_of::<[f32; 4]>() as u64,
+            }];
             // The pose binding's range is the CONCRETE per-slot
             // region (SLOT_STRIDE), NEVER VK_WHOLE_SIZE: Vulkan
             // forbids a nonzero dynamic offset on a WHOLE_SIZE
@@ -524,37 +499,49 @@ impl SkinnedRetained {
             // slot_stride) — exactly this slot's region, and tighter
             // than WHOLE_SIZE (the shader cannot index past its
             // slot's bound).
-            let poses = [vk::DescriptorBufferInfo::default()
-                .buffer(self.buffer)
-                .range(self.slot_stride)];
-            let write = vk::WriteDescriptorSet::default().dst_set(*set);
-            // SAFETY: fresh sets; the corner resources and the pose
-            // buffer outlive the pool (owned by this state / the
-            // context); all offsets/ranges are the corner's own
-            // arithmetic.
-            unsafe {
-                ctx.device.update_descriptor_sets(
-                    &[
-                        write
-                            .dst_binding(0)
-                            .descriptor_type(combined)
-                            .image_info(&image),
-                        write
-                            .dst_binding(2)
-                            .descriptor_type(uniform_dynamic)
-                            .buffer_info(&frame),
-                        write
-                            .dst_binding(3)
-                            .descriptor_type(uniform)
-                            .buffer_info(&material_info),
-                        write
-                            .dst_binding(5)
-                            .descriptor_type(storage_dynamic)
-                            .buffer_info(&poses),
-                    ],
-                    &[],
-                );
-            }
+            let poses = [ftypes::DescriptorBufferInfo {
+                buffer: self.buffer,
+                offset: 0,
+                range: self.slot_stride,
+            }];
+            // The §4a count/pointer-pair law at every write; every
+            // slice and write is a stack local on the construction
+            // path (no conversion allocation).
+            let writes = [
+                ftypes::WriteDescriptorSet {
+                    dst_set: *set,
+                    dst_binding: 0,
+                    descriptor_type: combined,
+                    descriptor_count: image.len() as u32,
+                    p_image_info: image.as_ptr(),
+                    ..Default::default()
+                },
+                ftypes::WriteDescriptorSet {
+                    dst_set: *set,
+                    dst_binding: 2,
+                    descriptor_type: uniform_dynamic,
+                    descriptor_count: frame.len() as u32,
+                    p_buffer_info: frame.as_ptr(),
+                    ..Default::default()
+                },
+                ftypes::WriteDescriptorSet {
+                    dst_set: *set,
+                    dst_binding: 3,
+                    descriptor_type: uniform,
+                    descriptor_count: material_info.len() as u32,
+                    p_buffer_info: material_info.as_ptr(),
+                    ..Default::default()
+                },
+                ftypes::WriteDescriptorSet {
+                    dst_set: *set,
+                    dst_binding: 5,
+                    descriptor_type: storage_dynamic,
+                    descriptor_count: poses.len() as u32,
+                    p_buffer_info: poses.as_ptr(),
+                    ..Default::default()
+                },
+            ];
+            ctx.ffi_device().update_descriptor_sets(&writes, &[]);
         }
         self.pool = pool;
         self.set_layout = set_layout;
@@ -564,15 +551,17 @@ impl SkinnedRetained {
         // the set layout above, so the retained state owns it; every
         // per-generation pipeline — main-pass and HDR — is built on
         // it, with the SKINNED vertex input and this set family).
-        // SAFETY: the layout is owned by this state immediately; the
-        // create-info slices live through the call.
-        self.pipeline_layout = unsafe {
-            ctx.device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&[self.set_layout]),
-                None,
-            )
-        }
-        .map_err(|e| RendererError::vk(e, "skinned proxy layout"))?;
+        let layouts = [self.set_layout];
+        self.pipeline_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
+                set_layout_count: layouts.len() as u32,
+                p_set_layouts: layouts.as_ptr(),
+                ..Default::default()
+            })
+            .map_err(|e| {
+                RendererError::vk(vk::Result::from_raw(e.as_raw()), "skinned proxy layout")
+            })?;
         Ok(())
     }
 
@@ -584,21 +573,16 @@ impl SkinnedRetained {
     pub(super) fn build_pipeline(
         &self,
         ctx: &VulkanContext,
-        render_pass: vk::RenderPass,
+        render_pass: ftypes::RenderPass,
         what: &str,
-    ) -> Result<vk::Pipeline, RendererError> {
-        // L3g seam (design §9): resources.rs is migrated — the
-        // returned module is ffi-typed; the round-trip sits at the
-        // creation edge so the pipeline builder + the exactly-once
-        // drain below ride the ash value. Collapses at
-        // skinned_draw.rs's own migration.
-        let module = vk::ShaderModule::from_raw(
-            create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy_skinned.spv")),
-            )?
-            .as_raw(),
-        );
+    ) -> Result<ftypes::Pipeline, RendererError> {
+        // L3g's named edge collapses: the shader-module helper is
+        // same-typed now. The caller still owns the exactly-once drain
+        // after pipeline creation.
+        let module = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy_skinned.spv")),
+        )?;
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -607,9 +591,10 @@ impl SkinnedRetained {
             ProxyVertexForm::Skinned,
             what,
         );
-        // SAFETY: consumed by the pipeline above (or the build failed
-        // with none alive); destroyed exactly once.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        // Consumed by the pipeline above (or the build failed with
+        // none alive); destroyed exactly once (the wrapper carries
+        // the FFI unsafe inside).
+        ctx.ffi_device().destroy_shader_module(module);
         result
     }
 
@@ -630,21 +615,29 @@ impl SkinnedRetained {
     fn pipeline_from_module(
         &self,
         ctx: &VulkanContext,
-        module: vk::ShaderModule,
-        layout: vk::PipelineLayout,
-        render_pass: vk::RenderPass,
+        module: ftypes::ShaderModule,
+        layout: ftypes::PipelineLayout,
+        render_pass: ftypes::RenderPass,
         form: ProxyVertexForm,
         what: &str,
-    ) -> Result<vk::Pipeline, RendererError> {
+    ) -> Result<ftypes::Pipeline, RendererError> {
+        // The MANUAL pipeline create-info states every count the ash
+        // builders derived (§4a/§4b). The arrays below are stack
+        // locals alive through the call; the single-pointer wrapper
+        // pins the registry's one-info shape.
         let stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(module)
-                .name(c"vs_main"),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(module)
-                .name(c"fs_main"),
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::VERTEX,
+                module,
+                p_name: c"vs_main".as_ptr(),
+                ..Default::default()
+            },
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::FRAGMENT,
+                module,
+                p_name: c"fs_main".as_ptr(),
+                ..Default::default()
+            },
         ];
         // Binding 0: the proxy mesh at VERTEX rate — the form's own
         // stride (the 64-byte SkinnedVertex for the npc kind, the
@@ -653,21 +646,21 @@ impl SkinnedRetained {
         // INSTANCE_STRIDE; the skinned form's location 10 reads the
         // params vec4's pose index at byte offset 80, the plain form
         // stops at the tint's 64).
-        let mesh_binding = vk::VertexInputBindingDescription {
+        let mesh_binding = ftypes::VertexInputBindingDescription {
             binding: 0,
             stride: match form {
                 ProxyVertexForm::Skinned => std::mem::size_of::<crate::animation::SkinnedVertex>(),
                 ProxyVertexForm::Plain => std::mem::size_of::<ProxyVertex>(),
             } as u32,
-            input_rate: vk::VertexInputRate::VERTEX,
+            input_rate: ftypes::VertexInputRate::VERTEX,
         };
-        let instance_binding = vk::VertexInputBindingDescription {
+        let instance_binding = ftypes::VertexInputBindingDescription {
             binding: 1,
             stride: INSTANCE_STRIDE as u32,
-            input_rate: vk::VertexInputRate::INSTANCE,
+            input_rate: ftypes::VertexInputRate::INSTANCE,
         };
         let bindings = [mesh_binding, instance_binding];
-        let vec4 = vk::Format::R32G32B32A32_SFLOAT;
+        let vec4 = ftypes::Format::R32G32B32A32_SFLOAT;
         // The shared prefix: the mesh's pos/normal/uv at locations
         // 0-2 and the instance columns at 3-7 — every form's input.
         // The skinned form extends it with the skinning tail
@@ -679,67 +672,67 @@ impl SkinnedRetained {
         // (offsets 32/48 would read the next vertex, past the buffer
         // at the last one).
         let all_attributes = [
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 0,
                 binding: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: std::mem::offset_of!(ProxyVertex, pos) as u32,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 1,
                 binding: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: std::mem::offset_of!(ProxyVertex, normal) as u32,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 2,
                 binding: 0,
-                format: vk::Format::R32G32_SFLOAT,
+                format: ftypes::Format::R32G32_SFLOAT,
                 offset: std::mem::offset_of!(ProxyVertex, uv) as u32,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 3,
                 binding: 1,
                 format: vec4,
                 offset: 0,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 4,
                 binding: 1,
                 format: vec4,
                 offset: 16,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 5,
                 binding: 1,
                 format: vec4,
                 offset: 32,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 6,
                 binding: 1,
                 format: vec4,
                 offset: 48,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 7,
                 binding: 1,
                 format: vec4,
                 offset: 64,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 8,
                 binding: 0,
-                format: vk::Format::R32G32B32A32_UINT,
+                format: ftypes::Format::R32G32B32A32_UINT,
                 offset: 32,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 9,
                 binding: 0,
                 format: vec4,
                 offset: 48,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 10,
                 binding: 1,
                 format: vec4,
@@ -750,58 +743,88 @@ impl SkinnedRetained {
             ProxyVertexForm::Skinned => 11,
             ProxyVertexForm::Plain => 8,
         }];
-        let inputs = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&bindings)
-            .vertex_attribute_descriptions(attributes);
+        let inputs = ftypes::PipelineVertexInputStateCreateInfo {
+            vertex_binding_description_count: bindings.len() as u32,
+            p_vertex_binding_descriptions: bindings.as_ptr(),
+            vertex_attribute_description_count: attributes.len() as u32,
+            p_vertex_attribute_descriptions: attributes.as_ptr(),
+            ..Default::default()
+        };
         // The plain proxy pipeline's own states: CCW winding, FILL,
         // back-cull, LESS depth with write, one sample, RGBA write,
         // dynamic viewport/scissor.
-        let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
-        let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::BACK)
-            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
-            .line_width(1.0);
-        let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-        let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(true)
-            .depth_compare_op(vk::CompareOp::LESS);
-        let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA)];
-        let color_blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-        let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-        let dynamic_state =
-            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-        let info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&stages)
-            .vertex_input_state(&inputs)
-            .input_assembly_state(&assembly)
-            .viewport_state(&viewport_state)
-            .rasterization_state(&rasterizer)
-            .multisample_state(&multisampling)
-            .depth_stencil_state(&depth)
-            .color_blend_state(&color_blend)
-            .dynamic_state(&dynamic_state)
-            .layout(layout)
-            .render_pass(render_pass)
-            .subpass(0);
-        // SAFETY: the module/layout/render pass are live (the caller
-        // owns the module; the layout belongs to the family's state
-        // and outlives this pipeline; the pass is the ensure's); the
-        // returned pipeline is owned by the caller's state.
-        unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[info], None)
-        }
-        .map_err(|(_, error)| RendererError::vk(error, what))
-        .map(|mut pipelines| pipelines.remove(0))
+        let assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+            topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+            ..Default::default()
+        };
+        // The era's count-only viewport/scissor setters left their
+        // pointers null; the scalar form reproduces those bytes
+        // exactly (the sky-era precedent's wording).
+        let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+            viewport_count: 1,
+            scissor_count: 1,
+            ..Default::default()
+        };
+        let rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+            polygon_mode: ftypes::PolygonMode::FILL,
+            cull_mode: ftypes::CullModeFlags::BACK,
+            front_face: ftypes::FrontFace::COUNTER_CLOCKWISE,
+            line_width: 1.0,
+            ..Default::default()
+        };
+        let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+            rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+            ..Default::default()
+        };
+        let depth = ftypes::PipelineDepthStencilStateCreateInfo {
+            depth_test_enable: ftypes::TRUE,
+            depth_write_enable: ftypes::TRUE,
+            depth_compare_op: ftypes::CompareOp::LESS,
+            ..Default::default()
+        };
+        let blend_attachments = [ftypes::PipelineColorBlendAttachmentState {
+            color_write_mask: ftypes::ColorComponentFlags::RGBA,
+            ..Default::default()
+        }];
+        let color_blend = ftypes::PipelineColorBlendStateCreateInfo {
+            attachment_count: blend_attachments.len() as u32,
+            p_attachments: blend_attachments.as_ptr(),
+            ..Default::default()
+        };
+        let dynamic_states = [
+            ftypes::DynamicState::VIEWPORT,
+            ftypes::DynamicState::SCISSOR,
+        ];
+        let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+            dynamic_state_count: dynamic_states.len() as u32,
+            p_dynamic_states: dynamic_states.as_ptr(),
+            ..Default::default()
+        };
+        let info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: stages.len() as u32,
+            p_stages: stages.as_ptr(),
+            p_vertex_input_state: &inputs,
+            p_input_assembly_state: &assembly,
+            p_viewport_state: &viewport_state,
+            p_rasterization_state: &rasterizer,
+            p_multisample_state: &multisampling,
+            p_depth_stencil_state: &depth,
+            p_color_blend_state: &color_blend,
+            p_dynamic_state: &dynamic_state,
+            layout,
+            render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // Interior seam (design §9): pipeline_cache remains ash-typed
+        // (the context-residue landlord owns the field); its handle
+        // converts at this named edge. The wrapper carries the FFI
+        // unsafe inside; seam 9's result normalization is held for the
+        // final landing.
+        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        ctx.ffi_device()
+            .create_graphics_pipelines(cache, &info)
+            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
     }
 
     /// Copies this frame's pose bytes into `slot`'s mapped region.
@@ -832,12 +855,12 @@ impl SkinnedRetained {
 
     /// The skinned pipeline layout (the recording binds it with the
     /// skinned sets).
-    pub(super) fn pipeline_layout(&self) -> vk::PipelineLayout {
+    pub(super) fn pipeline_layout(&self) -> ftypes::PipelineLayout {
         self.pipeline_layout
     }
 
     /// The per-material skinned set (the npc kind's material's set).
-    pub(super) fn set(&self, material: u32) -> Option<vk::DescriptorSet> {
+    pub(super) fn set(&self, material: u32) -> Option<ftypes::DescriptorSet> {
         self.sets.get(material as usize).copied()
     }
 
@@ -848,7 +871,7 @@ impl SkinnedRetained {
 
     /// The pose storage buffer handle (the shadowed-populated
     /// state's set writes bind it at binding 5).
-    pub(super) fn pose_buffer(&self) -> vk::Buffer {
+    pub(super) fn pose_buffer(&self) -> ftypes::Buffer {
         self.buffer
     }
 
@@ -868,12 +891,13 @@ impl SkinnedRetained {
         &self,
         ctx: &VulkanContext,
         spv: &[u8],
-        depth_render_pass: vk::RenderPass,
-        layout: vk::PipelineLayout,
+        depth_render_pass: ftypes::RenderPass,
+        layout: ftypes::PipelineLayout,
         what: &str,
-    ) -> Result<vk::Pipeline, RendererError> {
-        // L3g seam: as above.
-        let module = vk::ShaderModule::from_raw(create_shader_module(ctx, spv)?.as_raw());
+    ) -> Result<ftypes::Pipeline, RendererError> {
+        // L3g's named edge collapses: the shader-module helper and
+        // this module are same-typed now.
+        let module = create_shader_module(ctx, spv)?;
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -882,12 +906,13 @@ impl SkinnedRetained {
             ProxyVertexForm::Skinned,
             what,
         );
-        // SAFETY: the module was consumed by the pipeline creation
-        // inside (Vulkan allows destroying a shader module once
-        // every pipeline referencing it is created; a failed
-        // creation leaves no pipeline reading it); destroyed
-        // exactly once — this line runs on both arms of `result`.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        // The module was consumed by the pipeline creation inside
+        // (Vulkan allows destroying a shader module once every
+        // pipeline referencing it is created; a failed creation
+        // leaves no pipeline reading it); destroyed exactly once —
+        // this line runs on both arms of `result` (the wrapper
+        // carries the FFI unsafe inside).
+        ctx.ffi_device().destroy_shader_module(module);
         result
     }
 
@@ -900,12 +925,13 @@ impl SkinnedRetained {
         &self,
         ctx: &VulkanContext,
         spv: &[u8],
-        depth_render_pass: vk::RenderPass,
-        layout: vk::PipelineLayout,
+        depth_render_pass: ftypes::RenderPass,
+        layout: ftypes::PipelineLayout,
         what: &str,
-    ) -> Result<vk::Pipeline, RendererError> {
-        // L3g seam: as above.
-        let module = vk::ShaderModule::from_raw(create_shader_module(ctx, spv)?.as_raw());
+    ) -> Result<ftypes::Pipeline, RendererError> {
+        // L3g's named edge collapses: the shader-module helper and
+        // this module are same-typed now.
+        let module = create_shader_module(ctx, spv)?;
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -914,12 +940,13 @@ impl SkinnedRetained {
             ProxyVertexForm::Plain,
             what,
         );
-        // SAFETY: the module was consumed by the pipeline creation
-        // inside (Vulkan allows destroying a shader module once
-        // every pipeline referencing it is created; a failed
-        // creation leaves no pipeline reading it); destroyed
-        // exactly once — this line runs on both arms of `result`.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        // The module was consumed by the pipeline creation inside
+        // (Vulkan allows destroying a shader module once every
+        // pipeline referencing it is created; a failed creation
+        // leaves no pipeline reading it); destroyed exactly once —
+        // this line runs on both arms of `result` (the wrapper
+        // carries the FFI unsafe inside).
+        ctx.ffi_device().destroy_shader_module(module);
         result
     }
 
@@ -932,12 +959,13 @@ impl SkinnedRetained {
         &self,
         ctx: &VulkanContext,
         spv: &[u8],
-        render_pass: vk::RenderPass,
-        layout: vk::PipelineLayout,
+        render_pass: ftypes::RenderPass,
+        layout: ftypes::PipelineLayout,
         what: &str,
-    ) -> Result<vk::Pipeline, RendererError> {
-        // L3g seam: as above.
-        let module = vk::ShaderModule::from_raw(create_shader_module(ctx, spv)?.as_raw());
+    ) -> Result<ftypes::Pipeline, RendererError> {
+        // L3g's named edge collapses: the shader-module helper and
+        // this module are same-typed now.
+        let module = create_shader_module(ctx, spv)?;
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -946,12 +974,13 @@ impl SkinnedRetained {
             ProxyVertexForm::Skinned,
             what,
         );
-        // SAFETY: the module was consumed by the pipeline creation
-        // inside (Vulkan allows destroying a shader module once
-        // every pipeline referencing it is created; a failed
-        // creation leaves no pipeline reading it); destroyed
-        // exactly once — this line runs on both arms of `result`.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        // The module was consumed by the pipeline creation inside
+        // (Vulkan allows destroying a shader module once every
+        // pipeline referencing it is created; a failed creation
+        // leaves no pipeline reading it); destroyed exactly once —
+        // this line runs on both arms of `result` (the wrapper
+        // carries the FFI unsafe inside).
+        ctx.ffi_device().destroy_shader_module(module);
         result
     }
 
@@ -963,12 +992,13 @@ impl SkinnedRetained {
         &self,
         ctx: &VulkanContext,
         spv: &[u8],
-        render_pass: vk::RenderPass,
-        layout: vk::PipelineLayout,
+        render_pass: ftypes::RenderPass,
+        layout: ftypes::PipelineLayout,
         what: &str,
-    ) -> Result<vk::Pipeline, RendererError> {
-        // L3g seam: as above.
-        let module = vk::ShaderModule::from_raw(create_shader_module(ctx, spv)?.as_raw());
+    ) -> Result<ftypes::Pipeline, RendererError> {
+        // L3g's named edge collapses: the shader-module helper and
+        // this module are same-typed now.
+        let module = create_shader_module(ctx, spv)?;
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -977,12 +1007,13 @@ impl SkinnedRetained {
             ProxyVertexForm::Plain,
             what,
         );
-        // SAFETY: the module was consumed by the pipeline creation
-        // inside (Vulkan allows destroying a shader module once
-        // every pipeline referencing it is created; a failed
-        // creation leaves no pipeline reading it); destroyed
-        // exactly once — this line runs on both arms of `result`.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        // The module was consumed by the pipeline creation inside
+        // (Vulkan allows destroying a shader module once every
+        // pipeline referencing it is created; a failed creation
+        // leaves no pipeline reading it); destroyed exactly once —
+        // this line runs on both arms of `result` (the wrapper
+        // carries the FFI unsafe inside).
+        ctx.ffi_device().destroy_shader_module(module);
         result
     }
 
@@ -990,41 +1021,40 @@ impl SkinnedRetained {
     /// fully-built and the partial state (null handles denote
     /// partial construction).
     pub(super) fn release(&mut self, ctx: &VulkanContext) {
-        // SAFETY: owned by the VulkanContext, which releases this
-        // state only at its own teardown — AFTER the owning Renderer
-        // destroyed every PipelineState (Renderer::drop: frames →
-        // swapchain → pipes.destroy → ctx.destroy; the replacement
-        // path destroys an outgoing state only after a device wait)
-        // — so every pipeline that read these objects is already
-        // destroyed, and no in-flight submission references them.
-        unsafe {
-            if self.pipeline_layout != vk::PipelineLayout::null() {
-                ctx.device
-                    .destroy_pipeline_layout(self.pipeline_layout, None);
-            }
-            if self.pool != vk::DescriptorPool::null() {
-                ctx.device.destroy_descriptor_pool(self.pool, None);
-            }
-            if self.set_layout != vk::DescriptorSetLayout::null() {
-                ctx.device
-                    .destroy_descriptor_set_layout(self.set_layout, None);
-            }
-            if !self.mapped.is_null() {
-                ctx.device.unmap_memory(self.memory);
-                self.mapped = core::ptr::null_mut();
-            }
-            if self.buffer != vk::Buffer::null() {
-                ctx.device.destroy_buffer(self.buffer, None);
-            }
-            if self.memory != vk::DeviceMemory::null() {
-                ctx.device.free_memory(self.memory, None);
-            }
-            self.pipeline_layout = vk::PipelineLayout::null();
-            self.pool = vk::DescriptorPool::null();
-            self.set_layout = vk::DescriptorSetLayout::null();
-            self.buffer = vk::Buffer::null();
-            self.memory = vk::DeviceMemory::null();
+        // Owned by VulkanContext, which releases this state only at
+        // its own teardown — AFTER the owning Renderer destroyed
+        // every PipelineState (Renderer::drop: frames → swapchain →
+        // pipes.destroy → ctx.destroy; the replacement path destroys
+        // an outgoing state only after a device wait) — so every
+        // pipeline that read these objects is already destroyed, and
+        // no in-flight submission references them. The wrappers carry
+        // the FFI unsafe inside; the rung order is unchanged.
+        if self.pipeline_layout != ftypes::PipelineLayout::null() {
+            ctx.ffi_device()
+                .destroy_pipeline_layout(self.pipeline_layout);
         }
+        if self.pool != ftypes::DescriptorPool::null() {
+            ctx.ffi_device().destroy_descriptor_pool(self.pool);
+        }
+        if self.set_layout != ftypes::DescriptorSetLayout::null() {
+            ctx.ffi_device()
+                .destroy_descriptor_set_layout(self.set_layout);
+        }
+        if !self.mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.memory);
+            self.mapped = core::ptr::null_mut();
+        }
+        if self.buffer != ftypes::Buffer::null() {
+            ctx.ffi_device().destroy_buffer(self.buffer);
+        }
+        if self.memory != ftypes::DeviceMemory::null() {
+            ctx.ffi_device().free_memory(self.memory);
+        }
+        self.pipeline_layout = ftypes::PipelineLayout::null();
+        self.pool = ftypes::DescriptorPool::null();
+        self.set_layout = ftypes::DescriptorSetLayout::null();
+        self.buffer = ftypes::Buffer::null();
+        self.memory = ftypes::DeviceMemory::null();
     }
 }
 
@@ -1041,11 +1071,11 @@ impl SkinnedRetained {
 pub(crate) struct SkinnedProxyResources {
     /// The main-pass skinned lit pipeline (vs_main/fs_main of
     /// instanced_proxy_skinned.spv).
-    pipeline: vk::Pipeline,
+    pipeline: ftypes::Pipeline,
     /// The HDR-pass variant (created lazily at the first populated
     /// POST frame — the ensure_shadowed_hdr precedent; built on the
     /// same retained layout, which is pass-agnostic).
-    skinned_hdr: Option<vk::Pipeline>,
+    skinned_hdr: Option<ftypes::Pipeline>,
 }
 
 impl SkinnedProxyResources {
@@ -1056,7 +1086,7 @@ impl SkinnedProxyResources {
     pub(super) fn new(
         ctx: &VulkanContext,
         retained: &SkinnedRetained,
-        main_render_pass: vk::RenderPass,
+        main_render_pass: ftypes::RenderPass,
     ) -> Result<Self, RendererError> {
         // The skinned lit pipeline: the SAME rasterizer (the proxy
         // meshes wind CCW about their outward normals), depth
@@ -1079,7 +1109,7 @@ impl SkinnedProxyResources {
         &mut self,
         ctx: &VulkanContext,
         retained: &SkinnedRetained,
-        hdr_render_pass: vk::RenderPass,
+        hdr_render_pass: ftypes::RenderPass,
     ) -> Result<(), RendererError> {
         if self.skinned_hdr.is_some() {
             return Ok(());
@@ -1091,12 +1121,12 @@ impl SkinnedProxyResources {
     }
 
     /// The main-pass skinned pipeline handle.
-    pub(super) fn pipeline(&self) -> vk::Pipeline {
+    pub(super) fn pipeline(&self) -> ftypes::Pipeline {
         self.pipeline
     }
 
     /// The HDR-pass skinned pipeline handle, when ensured.
-    pub(super) fn skinned_hdr(&self) -> Option<vk::Pipeline> {
+    pub(super) fn skinned_hdr(&self) -> Option<ftypes::Pipeline> {
         self.skinned_hdr
     }
 
@@ -1104,19 +1134,18 @@ impl SkinnedProxyResources {
     /// fully-built and the partial state (null/absent handles denote
     /// partial construction).
     pub(super) fn release(&mut self, ctx: &VulkanContext) {
-        // SAFETY: owned by this state; the owning PipelineState is
-        // destroyed only while the device is idle (replacement waits;
-        // teardown waits). The RETAINED layout/sets/pose-buffer these
-        // pipelines read are the context's and outlive this state.
-        unsafe {
-            if let Some(hdr) = self.skinned_hdr.take() {
-                ctx.device.destroy_pipeline(hdr, None);
-            }
-            if self.pipeline != vk::Pipeline::null() {
-                ctx.device.destroy_pipeline(self.pipeline, None);
-            }
-            self.pipeline = vk::Pipeline::null();
+        // Owned by this state; the owning PipelineState is destroyed
+        // only while the device is idle (replacement waits; teardown
+        // waits). The RETAINED layout/sets/pose-buffer these pipelines
+        // read are the context's and outlive this state. The wrapper
+        // carries the FFI unsafe inside.
+        if let Some(hdr) = self.skinned_hdr.take() {
+            ctx.ffi_device().destroy_pipeline(hdr);
         }
+        if self.pipeline != ftypes::Pipeline::null() {
+            ctx.ffi_device().destroy_pipeline(self.pipeline);
+        }
+        self.pipeline = ftypes::Pipeline::null();
     }
 }
 
@@ -1126,34 +1155,34 @@ impl SkinnedProxyResources {
 /// state (the indirect-command precedent).
 pub(crate) struct ShadowedProxyResources {
     /// The npc cast pipeline (the shadow state's depth pass).
-    skinned_depth_pipeline: vk::Pipeline,
-    skinned_depth_layout: vk::PipelineLayout,
-    skinned_depth_set: vk::DescriptorSet,
-    skinned_depth_pool: vk::DescriptorPool,
-    skinned_depth_set_layout: vk::DescriptorSetLayout,
+    skinned_depth_pipeline: ftypes::Pipeline,
+    skinned_depth_layout: ftypes::PipelineLayout,
+    skinned_depth_set: ftypes::DescriptorSet,
+    skinned_depth_pool: ftypes::DescriptorPool,
+    skinned_depth_set_layout: ftypes::DescriptorSetLayout,
     /// The vehicle cast pipeline (reuses the shadow state's own
     /// depth set at record time — no descriptors here).
-    plain_depth_pipeline: vk::Pipeline,
+    plain_depth_pipeline: ftypes::Pipeline,
     /// The npc receiving pipeline (the main render pass).
-    skinned_shadowed_pipeline: vk::Pipeline,
-    skinned_shadowed_layout: vk::PipelineLayout,
-    skinned_shadowed_sets: [vk::DescriptorSet; MATERIAL_COUNT * 2],
-    skinned_shadowed_pool: vk::DescriptorPool,
-    skinned_shadowed_set_layout: vk::DescriptorSetLayout,
+    skinned_shadowed_pipeline: ftypes::Pipeline,
+    skinned_shadowed_layout: ftypes::PipelineLayout,
+    skinned_shadowed_sets: [ftypes::DescriptorSet; MATERIAL_COUNT * 2],
+    skinned_shadowed_pool: ftypes::DescriptorPool,
+    skinned_shadowed_set_layout: ftypes::DescriptorSetLayout,
     /// The vehicle receiving pipeline (the main render pass).
-    plain_shadowed_pipeline: vk::Pipeline,
-    plain_shadowed_layout: vk::PipelineLayout,
-    plain_shadowed_sets: [vk::DescriptorSet; MATERIAL_COUNT * 2],
-    plain_shadowed_pool: vk::DescriptorPool,
-    plain_shadowed_set_layout: vk::DescriptorSetLayout,
+    plain_shadowed_pipeline: ftypes::Pipeline,
+    plain_shadowed_layout: ftypes::PipelineLayout,
+    plain_shadowed_sets: [ftypes::DescriptorSet; MATERIAL_COUNT * 2],
+    plain_shadowed_pool: ftypes::DescriptorPool,
+    plain_shadowed_set_layout: ftypes::DescriptorSetLayout,
     /// The npc receiving pipeline's HDR variant (the post chain's HDR
     /// scene pass — the same shader module, layout, and sets as the
     /// main-pass pipeline, built against the post state's HDR render
     /// pass; lazily created at the first populated SHADOWED POST frame,
     /// the `SkinnedProxyResources::ensure_hdr` precedent).
-    skinned_shadowed_hdr: Option<vk::Pipeline>,
+    skinned_shadowed_hdr: Option<ftypes::Pipeline>,
     /// The vehicle receiving pipeline's HDR variant (the same shape).
-    plain_shadowed_hdr: Option<vk::Pipeline>,
+    plain_shadowed_hdr: Option<ftypes::Pipeline>,
     /// The pose buffer handle this state's binding-5 sets were
     /// written against (P5 §1.3, A11/R1): the staleness token for
     /// [`Self::ensure_pose_binding`]. The retained pose storage can
@@ -1162,7 +1191,7 @@ pub(crate) struct ShadowedProxyResources {
     /// which the growth rewrites — are PER-GENERATION, so a growth
     /// leaves them pointing at a destroyed buffer until this
     /// re-ensure rewrites them.
-    pose_binding_buffer: vk::Buffer,
+    pose_binding_buffer: ftypes::Buffer,
     /// The pose region RANGE this state's binding-5 sets were
     /// written with (the retained's live slot stride at build time —
     /// re-recorded together with the buffer above).
@@ -1179,26 +1208,26 @@ impl ShadowedProxyResources {
         shadows: &super::shadow_draw::ShadowResources,
         retained: &SkinnedRetained,
         corner: &CornerResources,
-        main_render_pass: vk::RenderPass,
+        main_render_pass: ftypes::RenderPass,
     ) -> Result<Self, RendererError> {
         let _slots = FRAMES_IN_FLIGHT as usize;
         let mut partial = ShadowedProxyResources {
-            skinned_depth_pipeline: vk::Pipeline::null(),
-            skinned_depth_layout: vk::PipelineLayout::null(),
-            skinned_depth_set: vk::DescriptorSet::null(),
-            skinned_depth_pool: vk::DescriptorPool::null(),
-            skinned_depth_set_layout: vk::DescriptorSetLayout::null(),
-            plain_depth_pipeline: vk::Pipeline::null(),
-            skinned_shadowed_pipeline: vk::Pipeline::null(),
-            skinned_shadowed_layout: vk::PipelineLayout::null(),
-            skinned_shadowed_sets: [vk::DescriptorSet::null(); MATERIAL_COUNT * 2],
-            skinned_shadowed_pool: vk::DescriptorPool::null(),
-            skinned_shadowed_set_layout: vk::DescriptorSetLayout::null(),
-            plain_shadowed_pipeline: vk::Pipeline::null(),
-            plain_shadowed_layout: vk::PipelineLayout::null(),
-            plain_shadowed_sets: [vk::DescriptorSet::null(); MATERIAL_COUNT * 2],
-            plain_shadowed_pool: vk::DescriptorPool::null(),
-            plain_shadowed_set_layout: vk::DescriptorSetLayout::null(),
+            skinned_depth_pipeline: ftypes::Pipeline::null(),
+            skinned_depth_layout: ftypes::PipelineLayout::null(),
+            skinned_depth_set: ftypes::DescriptorSet::null(),
+            skinned_depth_pool: ftypes::DescriptorPool::null(),
+            skinned_depth_set_layout: ftypes::DescriptorSetLayout::null(),
+            plain_depth_pipeline: ftypes::Pipeline::null(),
+            skinned_shadowed_pipeline: ftypes::Pipeline::null(),
+            skinned_shadowed_layout: ftypes::PipelineLayout::null(),
+            skinned_shadowed_sets: [ftypes::DescriptorSet::null(); MATERIAL_COUNT * 2],
+            skinned_shadowed_pool: ftypes::DescriptorPool::null(),
+            skinned_shadowed_set_layout: ftypes::DescriptorSetLayout::null(),
+            plain_shadowed_pipeline: ftypes::Pipeline::null(),
+            plain_shadowed_layout: ftypes::PipelineLayout::null(),
+            plain_shadowed_sets: [ftypes::DescriptorSet::null(); MATERIAL_COUNT * 2],
+            plain_shadowed_pool: ftypes::DescriptorPool::null(),
+            plain_shadowed_set_layout: ftypes::DescriptorSetLayout::null(),
             skinned_shadowed_hdr: None,
             plain_shadowed_hdr: None,
             pose_binding_buffer: retained.pose_buffer(),
@@ -1217,16 +1246,16 @@ impl ShadowedProxyResources {
         shadows: &super::shadow_draw::ShadowResources,
         retained: &SkinnedRetained,
         corner: &CornerResources,
-        main_render_pass: vk::RenderPass,
+        main_render_pass: ftypes::RenderPass,
     ) -> Result<(), RendererError> {
-        let frag = vk::ShaderStageFlags::FRAGMENT;
-        let vert = vk::ShaderStageFlags::VERTEX;
+        let frag = ftypes::ShaderStageFlags::FRAGMENT;
+        let vert = ftypes::ShaderStageFlags::VERTEX;
         let both = vert | frag;
-        let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
-        let uniform_dynamic = vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
-        let uniform = vk::DescriptorType::UNIFORM_BUFFER;
-        let sampled = vk::DescriptorType::SAMPLED_IMAGE;
-        let storage_dynamic = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
+        let combined = ftypes::DescriptorType::COMBINED_IMAGE_SAMPLER;
+        let uniform_dynamic = ftypes::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
+        let uniform = ftypes::DescriptorType::UNIFORM_BUFFER;
+        let sampled = ftypes::DescriptorType::SAMPLED_IMAGE;
+        let storage_dynamic = ftypes::DescriptorType::STORAGE_BUFFER_DYNAMIC;
 
         // --- The skinned DEPTH set (the npc cast): binding 0 = the
         // light matrix (the shadow uniform's light-matrix region at
@@ -1236,84 +1265,84 @@ impl ShadowedProxyResources {
         // VK_WHOLE_SIZE with a dynamic offset, VUID-06715). The
         // shader's OWN declarations (shadow_depth_skinned.wgsl) are
         // the layout's source of truth.
-        let binding = |index: u32, ty: vk::DescriptorType, stages: vk::ShaderStageFlags| {
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(index)
-                .descriptor_type(ty)
-                .descriptor_count(1)
-                .stage_flags(stages)
+        let binding = |index: u32, ty: ftypes::DescriptorType, stages: ftypes::ShaderStageFlags| {
+            ftypes::DescriptorSetLayoutBinding {
+                binding: index,
+                descriptor_type: ty,
+                descriptor_count: 1,
+                stage_flags: stages,
+                ..Default::default()
+            }
         };
         let depth_bindings = [
             binding(0, uniform_dynamic, vert),
             binding(5, storage_dynamic, vert),
         ];
-        let depth_sizes = [uniform_dynamic, storage_dynamic].map(|ty| vk::DescriptorPoolSize {
+        let depth_sizes = [uniform_dynamic, storage_dynamic].map(|ty| ftypes::DescriptorPoolSize {
             ty,
             descriptor_count: 1,
         });
-        let ffi_depth_bindings = depth_bindings.map(ffi_binding);
-        let ffi_depth_sizes = depth_sizes.map(ffi_pool_size);
+        // L3j + L3c's named edges collapse: descriptors.rs, shadow_draw,
+        // and this module share one ftypes face. The returned pool /
+        // layout / sets are direct handoffs.
         let (pool, layout, [set]) =
-            super::descriptors::create_sets::<1>(ctx, &ffi_depth_bindings, &ffi_depth_sizes, 1)?;
-        // L3j named seam (design §9): the same value-identical handoffs
-        // as the skinned family's other sites; collapses at
-        // skinned_draw.rs's own migration.
-        let pool = vk::DescriptorPool::from_raw(pool.as_raw());
-        let layout = vk::DescriptorSetLayout::from_raw(layout.as_raw());
-        let set = vk::DescriptorSet::from_raw(set.as_raw());
-        let light = [vk::DescriptorBufferInfo::default()
-            // Named edge (design §9 — the LAST band, inverted
-            // direction): the shadow state's faces are ffi-typed now
-            // (its own migration); this file keeps its vk currency —
-            // the handle converts here (value-identical raw handoff);
-            // collapses at skinned_draw.rs's own landing.
-            .buffer(vk::Buffer::from_raw(shadows.frame_buffer().as_raw()))
-            .offset(u64::from(shadows.light_offset()))
-            .range(64)];
-        let poses = [vk::DescriptorBufferInfo::default()
-            .buffer(retained.pose_buffer())
-            .range(retained.slot_bytes())];
-        // SAFETY: a fresh set; the shadow uniform and pose buffer
-        // outlive this pool (their states own them).
-        unsafe {
-            ctx.device.update_descriptor_sets(
-                &[
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(0)
-                        .descriptor_type(uniform_dynamic)
-                        .buffer_info(&light),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(5)
-                        .descriptor_type(storage_dynamic)
-                        .buffer_info(&poses),
-                ],
-                &[],
-            );
-        }
+            super::descriptors::create_sets::<1>(ctx, &depth_bindings, &depth_sizes, 1)?;
+        let light = [ftypes::DescriptorBufferInfo {
+            buffer: shadows.frame_buffer(),
+            offset: u64::from(shadows.light_offset()),
+            range: 64,
+        }];
+        let poses = [ftypes::DescriptorBufferInfo {
+            buffer: retained.pose_buffer(),
+            offset: 0,
+            range: retained.slot_bytes(),
+        }];
+        // Fresh set; the shadow uniform and pose buffer outlive this
+        // pool. Each write's count is its own slice's length (§4a);
+        // every local is stack-resident.
+        let writes = [
+            ftypes::WriteDescriptorSet {
+                dst_set: set,
+                dst_binding: 0,
+                descriptor_type: uniform_dynamic,
+                descriptor_count: light.len() as u32,
+                p_buffer_info: light.as_ptr(),
+                ..Default::default()
+            },
+            ftypes::WriteDescriptorSet {
+                dst_set: set,
+                dst_binding: 5,
+                descriptor_type: storage_dynamic,
+                descriptor_count: poses.len() as u32,
+                p_buffer_info: poses.as_ptr(),
+                ..Default::default()
+            },
+        ];
+        ctx.ffi_device().update_descriptor_sets(&writes, &[]);
         self.skinned_depth_pool = pool;
         self.skinned_depth_set_layout = layout;
         self.skinned_depth_set = set;
-        // SAFETY: ash FFI — a fresh device object owned by this
-        // state from installation; the set layout referenced is the
-        // one just created and pushed above (the finding-G
-        // discipline at family scale — `release` unwinds exactly
-        // what exists).
-        self.skinned_depth_layout = unsafe {
-            ctx.device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&[layout]),
-                None,
-            )
-        }
-        .map_err(|e| RendererError::vk(e, "skinned shadow depth layout"))?;
+        // The layout is owned by this state from creation; release
+        // unwinds exactly what exists (finding G). The wrapper carries
+        // the FFI unsafe inside; seam 9's normalization is held.
+        let layouts = [layout];
+        self.skinned_depth_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
+                set_layout_count: layouts.len() as u32,
+                p_set_layouts: layouts.as_ptr(),
+                ..Default::default()
+            })
+            .map_err(|e| {
+                RendererError::vk(
+                    vk::Result::from_raw(e.as_raw()),
+                    "skinned shadow depth layout",
+                )
+            })?;
         self.skinned_depth_pipeline = retained.build_skinned_depth_pipeline(
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth_skinned.spv")),
-            // Named edge: as above (the shadow state's depth pass is
-            // ffi-typed now; this file keeps its vk currency —
-            // collapses at skinned_draw.rs's own landing).
-            vk::RenderPass::from_raw(shadows.depth_render_pass().as_raw()),
+            shadows.depth_render_pass(),
             self.skinned_depth_layout,
             "skinned shadow depth pipeline",
         )?;
@@ -1323,11 +1352,8 @@ impl ShadowedProxyResources {
         self.plain_depth_pipeline = retained.build_plain_depth_pipeline(
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth_instanced.spv")),
-            // Named edges: as above (the shadow state's depth
-            // pass/layout are ffi-typed now — collapses at
-            // skinned_draw.rs's own landing).
-            vk::RenderPass::from_raw(shadows.depth_render_pass().as_raw()),
-            vk::PipelineLayout::from_raw(shadows.depth_layout().as_raw()),
+            shadows.depth_render_pass(),
+            shadows.depth_layout(),
             "plain shadow depth pipeline",
         )?;
 
@@ -1341,12 +1367,18 @@ impl ShadowedProxyResources {
         // the pose buffer's per-slot region. The shaders' OWN
         // declarations (instanced_proxy_skinned_shadowed.wgsl) are
         // the layout's source of truth.
-        // L3c seam (design §9 — the caller's edge): the same class as
-        // the first set-build's sites above. Collapses at skinned_draw's
-        // own landing.
-        let samplers = [vk::Sampler::from_raw(corner.nearest_sampler().as_raw())];
+        // L3c's consumer edges collapse: corner/shadow are same-typed
+        // now. Binding 0's count comes from the samplers' own length
+        // (§4b); its pointer rides the same slice.
+        let samplers = [corner.nearest_sampler()];
         let skinned_bindings = [
-            binding(0, combined, frag).immutable_samplers(&samplers),
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: samplers.len() as u32,
+                stage_flags: frag,
+                p_immutable_samplers: samplers.as_ptr(),
+            },
             binding(2, uniform_dynamic, both),
             binding(3, uniform, frag),
             binding(4, sampled, frag),
@@ -1356,102 +1388,112 @@ impl ShadowedProxyResources {
         let slots = FRAMES_IN_FLIGHT as usize;
         let skinned_sizes =
             [combined, uniform_dynamic, uniform, sampled, storage_dynamic].map(|ty| {
-                vk::DescriptorPoolSize {
+                ftypes::DescriptorPoolSize {
                     ty,
                     descriptor_count: set_count,
                 }
             });
-        let ffi_skinned_bindings = skinned_bindings.map(ffi_binding);
-        let ffi_skinned_sizes = skinned_sizes.map(ffi_pool_size);
         let (skinned_pool, skinned_layout, skinned_sets) =
             super::descriptors::create_sets::<{ MATERIAL_COUNT * 2 }>(
                 ctx,
-                &ffi_skinned_bindings,
-                &ffi_skinned_sizes,
+                &skinned_bindings,
+                &skinned_sizes,
                 set_count,
             )?;
-        // L3j named seam (design §9): the same value-identical handoffs
-        // as this file's other create_sets sites; collapses at
-        // skinned_draw.rs's own migration.
-        let skinned_pool = vk::DescriptorPool::from_raw(skinned_pool.as_raw());
-        let skinned_layout = vk::DescriptorSetLayout::from_raw(skinned_layout.as_raw());
-        let skinned_sets = skinned_sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
+        let uniform_buffer = corner.uniform_buffer();
+        let shadow_frame_buffer = shadows.frame_buffer();
         for material in 0..MATERIAL_COUNT {
-            // L3c seam (design §9 — the caller's edge): the ffi view +
-            // uniform handles round-trip to this file's ash currency at
-            // each construction (the first set-build's sites — the same
-            // class). Collapses at skinned_draw.rs's own landing.
-            let view = vk::ImageView::from_raw(corner.texture_view(material).as_raw());
-            let material_info = [vk::DescriptorBufferInfo::default()
-                .buffer(vk::Buffer::from_raw(corner.uniform_buffer().as_raw()))
-                .offset(corner.material_offset(material))
-                .range(std::mem::size_of::<[f32; 4]>() as u64)];
+            let view = corner.texture_view(material);
+            let material_info = [ftypes::DescriptorBufferInfo {
+                buffer: uniform_buffer,
+                offset: corner.material_offset(material),
+                range: std::mem::size_of::<[f32; 4]>() as u64,
+            }];
             for slot in 0..slots {
                 let set = skinned_sets[material * slots + slot];
-                let image = [vk::DescriptorImageInfo::default()
-                    .image_view(view)
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-                // Named edges (design §9 — the LAST band, inverted
-                // direction): the shadow state's map view + frame
-                // uniform are ffi-typed now (its own migration); this
-                // file keeps its vk currency — the handles convert
-                // here (value-identical raw handoffs); collapse at
-                // skinned_draw.rs's own landing.
-                let map = [vk::DescriptorImageInfo::default()
-                    .image_view(vk::ImageView::from_raw(shadows.map_view(slot).as_raw()))
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-                let frame = [vk::DescriptorBufferInfo::default()
-                    .buffer(vk::Buffer::from_raw(shadows.frame_buffer().as_raw()))
-                    .range(super::shadow_draw::SHADOW_FRAME_PARAMS_SIZE)];
-                let poses = [vk::DescriptorBufferInfo::default()
-                    .buffer(retained.pose_buffer())
-                    .range(retained.slot_bytes())];
-                let write = vk::WriteDescriptorSet::default().dst_set(set);
-                // SAFETY: fresh sets; every resource outlives the
-                // pool (the states own them).
-                unsafe {
-                    ctx.device.update_descriptor_sets(
-                        &[
-                            write
-                                .dst_binding(0)
-                                .descriptor_type(combined)
-                                .image_info(&image),
-                            write
-                                .dst_binding(2)
-                                .descriptor_type(uniform_dynamic)
-                                .buffer_info(&frame),
-                            write
-                                .dst_binding(3)
-                                .descriptor_type(uniform)
-                                .buffer_info(&material_info),
-                            write
-                                .dst_binding(4)
-                                .descriptor_type(sampled)
-                                .image_info(&map),
-                            write
-                                .dst_binding(5)
-                                .descriptor_type(storage_dynamic)
-                                .buffer_info(&poses),
-                        ],
-                        &[],
-                    );
-                }
+                let image = [ftypes::DescriptorImageInfo {
+                    image_view: view,
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
+                }];
+                let map = [ftypes::DescriptorImageInfo {
+                    image_view: shadows.map_view(slot),
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
+                }];
+                let frame = [ftypes::DescriptorBufferInfo {
+                    buffer: shadow_frame_buffer,
+                    offset: 0,
+                    range: super::shadow_draw::SHADOW_FRAME_PARAMS_SIZE,
+                }];
+                let poses = [ftypes::DescriptorBufferInfo {
+                    buffer: retained.pose_buffer(),
+                    offset: 0,
+                    range: retained.slot_bytes(),
+                }];
+                // Every write's count is its own slice's length; all
+                // locals are stack-resident on the construction path.
+                let writes = [
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 0,
+                        descriptor_type: combined,
+                        descriptor_count: image.len() as u32,
+                        p_image_info: image.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 2,
+                        descriptor_type: uniform_dynamic,
+                        descriptor_count: frame.len() as u32,
+                        p_buffer_info: frame.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 3,
+                        descriptor_type: uniform,
+                        descriptor_count: material_info.len() as u32,
+                        p_buffer_info: material_info.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 4,
+                        descriptor_type: sampled,
+                        descriptor_count: map.len() as u32,
+                        p_image_info: map.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 5,
+                        descriptor_type: storage_dynamic,
+                        descriptor_count: poses.len() as u32,
+                        p_buffer_info: poses.as_ptr(),
+                        ..Default::default()
+                    },
+                ];
+                ctx.ffi_device().update_descriptor_sets(&writes, &[]);
             }
         }
         self.skinned_shadowed_pool = skinned_pool;
         self.skinned_shadowed_set_layout = skinned_layout;
         self.skinned_shadowed_sets = skinned_sets;
-        // SAFETY: ash FFI — a fresh device object owned by this
-        // state from installation; the set layout referenced is the
-        // one just created and pushed above (the finding-G
-        // discipline at family scale).
-        self.skinned_shadowed_layout = unsafe {
-            ctx.device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&[skinned_layout]),
-                None,
-            )
-        }
-        .map_err(|e| RendererError::vk(e, "skinned shadowed layout"))?;
+        // The layout is owned by this state from installation; the
+        // wrapper carries the FFI unsafe inside; seam 9 is held.
+        let layouts = [skinned_layout];
+        self.skinned_shadowed_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
+                set_layout_count: layouts.len() as u32,
+                p_set_layouts: layouts.as_ptr(),
+                ..Default::default()
+            })
+            .map_err(|e| {
+                RendererError::vk(vk::Result::from_raw(e.as_raw()), "skinned shadowed layout")
+            })?;
         self.skinned_shadowed_pipeline = retained.build_skinned_lit_pipeline(
             ctx,
             include_bytes!(concat!(
@@ -1468,96 +1510,111 @@ impl ShadowedProxyResources {
         // PLAIN vehicle shader (instanced_proxy_shadowed.spv,
         // locations 0-7) is the pipeline's own input.
         let plain_bindings = [
-            binding(0, combined, frag).immutable_samplers(&samplers),
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: samplers.len() as u32,
+                stage_flags: frag,
+                p_immutable_samplers: samplers.as_ptr(),
+            },
             binding(2, uniform_dynamic, both),
             binding(3, uniform, frag),
             binding(4, sampled, frag),
         ];
         let plain_sizes =
-            [combined, uniform_dynamic, uniform, sampled].map(|ty| vk::DescriptorPoolSize {
+            [combined, uniform_dynamic, uniform, sampled].map(|ty| ftypes::DescriptorPoolSize {
                 ty,
                 descriptor_count: set_count,
             });
-        let ffi_plain_bindings = plain_bindings.map(ffi_binding);
-        let ffi_plain_sizes = plain_sizes.map(ffi_pool_size);
         let (plain_pool, plain_layout, plain_sets) =
             super::descriptors::create_sets::<{ MATERIAL_COUNT * 2 }>(
                 ctx,
-                &ffi_plain_bindings,
-                &ffi_plain_sizes,
+                &plain_bindings,
+                &plain_sizes,
                 set_count,
             )?;
-        // L3j named seam (design §9): the same value-identical handoffs
-        // as this file's other create_sets sites; collapses at
-        // skinned_draw.rs's own migration.
-        let plain_pool = vk::DescriptorPool::from_raw(plain_pool.as_raw());
-        let plain_layout = vk::DescriptorSetLayout::from_raw(plain_layout.as_raw());
-        let plain_sets = plain_sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
         for material in 0..MATERIAL_COUNT {
-            // L3c seam (design §9 — the caller's edge): the same class
-            // as the set-build sites above. Collapses at skinned_draw's
-            // own landing.
-            let view = vk::ImageView::from_raw(corner.texture_view(material).as_raw());
-            let material_info = [vk::DescriptorBufferInfo::default()
-                .buffer(vk::Buffer::from_raw(corner.uniform_buffer().as_raw()))
-                .offset(corner.material_offset(material))
-                .range(std::mem::size_of::<[f32; 4]>() as u64)];
+            let view = corner.texture_view(material);
+            let material_info = [ftypes::DescriptorBufferInfo {
+                buffer: uniform_buffer,
+                offset: corner.material_offset(material),
+                range: std::mem::size_of::<[f32; 4]>() as u64,
+            }];
             for slot in 0..slots {
                 let set = plain_sets[material * slots + slot];
-                let image = [vk::DescriptorImageInfo::default()
-                    .image_view(view)
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-                // Named edges: as the skinned kind's sites above (the
-                // shadow state's faces are ffi-typed now — collapses
-                // at skinned_draw.rs's own landing).
-                let map = [vk::DescriptorImageInfo::default()
-                    .image_view(vk::ImageView::from_raw(shadows.map_view(slot).as_raw()))
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-                let frame = [vk::DescriptorBufferInfo::default()
-                    .buffer(vk::Buffer::from_raw(shadows.frame_buffer().as_raw()))
-                    .range(super::shadow_draw::SHADOW_FRAME_PARAMS_SIZE)];
-                let write = vk::WriteDescriptorSet::default().dst_set(set);
-                // SAFETY: fresh sets; every resource outlives the
-                // pool.
-                unsafe {
-                    ctx.device.update_descriptor_sets(
-                        &[
-                            write
-                                .dst_binding(0)
-                                .descriptor_type(combined)
-                                .image_info(&image),
-                            write
-                                .dst_binding(2)
-                                .descriptor_type(uniform_dynamic)
-                                .buffer_info(&frame),
-                            write
-                                .dst_binding(3)
-                                .descriptor_type(uniform)
-                                .buffer_info(&material_info),
-                            write
-                                .dst_binding(4)
-                                .descriptor_type(sampled)
-                                .image_info(&map),
-                        ],
-                        &[],
-                    );
-                }
+                let image = [ftypes::DescriptorImageInfo {
+                    image_view: view,
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
+                }];
+                let map = [ftypes::DescriptorImageInfo {
+                    image_view: shadows.map_view(slot),
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
+                }];
+                let frame = [ftypes::DescriptorBufferInfo {
+                    buffer: shadow_frame_buffer,
+                    offset: 0,
+                    range: super::shadow_draw::SHADOW_FRAME_PARAMS_SIZE,
+                }];
+                // As above: each count is its own slice's length; the
+                // arrays and writes are stack locals.
+                let writes = [
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 0,
+                        descriptor_type: combined,
+                        descriptor_count: image.len() as u32,
+                        p_image_info: image.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 2,
+                        descriptor_type: uniform_dynamic,
+                        descriptor_count: frame.len() as u32,
+                        p_buffer_info: frame.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 3,
+                        descriptor_type: uniform,
+                        descriptor_count: material_info.len() as u32,
+                        p_buffer_info: material_info.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 4,
+                        descriptor_type: sampled,
+                        descriptor_count: map.len() as u32,
+                        p_image_info: map.as_ptr(),
+                        ..Default::default()
+                    },
+                ];
+                ctx.ffi_device().update_descriptor_sets(&writes, &[]);
             }
         }
         self.plain_shadowed_pool = plain_pool;
         self.plain_shadowed_set_layout = plain_layout;
         self.plain_shadowed_sets = plain_sets;
-        // SAFETY: ash FFI — a fresh device object owned by this
-        // state from installation; the set layout referenced is the
-        // one just created and pushed above (the finding-G
-        // discipline at family scale).
-        self.plain_shadowed_layout = unsafe {
-            ctx.device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&[plain_layout]),
-                None,
-            )
-        }
-        .map_err(|e| RendererError::vk(e, "plain shadowed proxy layout"))?;
+        // The layout is owned by this state from installation; the
+        // wrapper carries the FFI unsafe inside; seam 9 is held.
+        let layouts = [plain_layout];
+        self.plain_shadowed_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
+                set_layout_count: layouts.len() as u32,
+                p_set_layouts: layouts.as_ptr(),
+                ..Default::default()
+            })
+            .map_err(|e| {
+                RendererError::vk(
+                    vk::Result::from_raw(e.as_raw()),
+                    "plain shadowed proxy layout",
+                )
+            })?;
         // The VEHICLE kind's shader — instanced_proxy_shadowed.spv
         // (the PLAIN vertex input), never the skinned variant: the
         // skinned module's locations 8-10 do not exist in the
@@ -1610,28 +1667,29 @@ impl ShadowedProxyResources {
         // for exactly this binding (the build's own write shape).
         // The stall is the renderer's own ordered-teardown helper.
         super::device_idle(ctx)?;
-        let storage_dynamic = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
-        let poses = [vk::DescriptorBufferInfo::default()
-            .buffer(buffer)
-            .range(range)];
-        let write = |set: vk::DescriptorSet| {
-            vk::WriteDescriptorSet::default()
-                .dst_set(set)
-                .dst_binding(5)
-                .descriptor_type(storage_dynamic)
-                .buffer_info(&poses)
+        let storage_dynamic = ftypes::DescriptorType::STORAGE_BUFFER_DYNAMIC;
+        let poses = [ftypes::DescriptorBufferInfo {
+            buffer,
+            offset: 0,
+            range,
+        }];
+        let write = |set: ftypes::DescriptorSet| ftypes::WriteDescriptorSet {
+            dst_set: set,
+            dst_binding: 5,
+            descriptor_type: storage_dynamic,
+            descriptor_count: poses.len() as u32,
+            p_buffer_info: poses.as_ptr(),
+            ..Default::default()
         };
         // The depth set first, then every skinned receiving set (the
         // plain vehicle family has no pose binding — the build's own
-        // shape); two updates, no allocation.
-        // SAFETY: the writes reference only this state's own sets and
-        // the live retained buffer; the device is idle.
-        unsafe {
-            ctx.device
-                .update_descriptor_sets(&[write(self.skinned_depth_set)], &[]);
-            let receiving = self.skinned_shadowed_sets.map(write);
-            ctx.device.update_descriptor_sets(&receiving, &[]);
-        }
+        // shape); two updates. The fixed-size map result is an array,
+        // not a heap collection: the GrowthWindow-driven pose-tier
+        // rewrite keeps the ash era's zero-allocation posture.
+        ctx.ffi_device()
+            .update_descriptor_sets(&[write(self.skinned_depth_set)], &[]);
+        let receiving = self.skinned_shadowed_sets.map(write);
+        ctx.ffi_device().update_descriptor_sets(&receiving, &[]);
         self.pose_binding_buffer = buffer;
         self.pose_binding_range = range;
         Ok(())
@@ -1648,7 +1706,7 @@ impl ShadowedProxyResources {
         slot: usize,
         shadows_frame_stride: u32,
         skinned_pose_offset: u32,
-    ) -> (vk::PipelineLayout, vk::DescriptorSet, [u32; 2]) {
+    ) -> (ftypes::PipelineLayout, ftypes::DescriptorSet, [u32; 2]) {
         let set = self.skinned_shadowed_sets[material as usize * 2 + slot];
         (
             self.skinned_shadowed_layout,
@@ -1664,7 +1722,7 @@ impl ShadowedProxyResources {
         material: u32,
         slot: usize,
         shadows_frame_stride: u32,
-    ) -> (vk::PipelineLayout, vk::DescriptorSet, u32) {
+    ) -> (ftypes::PipelineLayout, ftypes::DescriptorSet, u32) {
         let set = self.plain_shadowed_sets[material as usize * 2 + slot];
         (
             self.plain_shadowed_layout,
@@ -1674,12 +1732,12 @@ impl ShadowedProxyResources {
     }
 
     /// The main-pass skinned shadowed pipeline handle.
-    pub(super) fn skinned_shadowed_pipeline(&self) -> vk::Pipeline {
+    pub(super) fn skinned_shadowed_pipeline(&self) -> ftypes::Pipeline {
         self.skinned_shadowed_pipeline
     }
 
     /// The main-pass plain shadowed pipeline handle.
-    pub(super) fn plain_shadowed_pipeline(&self) -> vk::Pipeline {
+    pub(super) fn plain_shadowed_pipeline(&self) -> ftypes::Pipeline {
         self.plain_shadowed_pipeline
     }
 
@@ -1697,7 +1755,7 @@ impl ShadowedProxyResources {
         &mut self,
         ctx: &VulkanContext,
         retained: &SkinnedRetained,
-        hdr_render_pass: vk::RenderPass,
+        hdr_render_pass: ftypes::RenderPass,
     ) -> Result<(), RendererError> {
         if self.skinned_shadowed_hdr.is_none() {
             self.skinned_shadowed_hdr = Some(retained.build_skinned_lit_pipeline(
@@ -1724,12 +1782,12 @@ impl ShadowedProxyResources {
     }
 
     /// The npc kind's HDR-pass shadowed pipeline handle, when ensured.
-    pub(super) fn skinned_shadowed_hdr(&self) -> Option<vk::Pipeline> {
+    pub(super) fn skinned_shadowed_hdr(&self) -> Option<ftypes::Pipeline> {
         self.skinned_shadowed_hdr
     }
 
     /// The vehicle kind's HDR-pass shadowed pipeline handle, when ensured.
-    pub(super) fn plain_shadowed_hdr(&self) -> Option<vk::Pipeline> {
+    pub(super) fn plain_shadowed_hdr(&self) -> Option<ftypes::Pipeline> {
         self.plain_shadowed_hdr
     }
 
@@ -1737,67 +1795,67 @@ impl ShadowedProxyResources {
     /// fully-built and the partial state (null handles denote
     /// partial construction).
     pub(super) fn release(&mut self, ctx: &VulkanContext) {
-        // SAFETY: owned by this state; the owning PipelineState is
-        // destroyed only while the device is idle (replacement waits;
-        // teardown waits), after the pipelines reading the
-        // shadow state's depth pass and the skinned state's pose
-        // buffer.
-        unsafe {
-            for pipeline in [
-                self.skinned_depth_pipeline,
-                self.plain_depth_pipeline,
-                self.skinned_shadowed_pipeline,
-                self.plain_shadowed_pipeline,
-                self.skinned_shadowed_hdr.unwrap_or(vk::Pipeline::null()),
-                self.plain_shadowed_hdr.unwrap_or(vk::Pipeline::null()),
-            ] {
-                if pipeline != vk::Pipeline::null() {
-                    ctx.device.destroy_pipeline(pipeline, None);
-                }
+        // Owned by this state; the owning PipelineState is destroyed
+        // only while the device is idle (replacement waits; teardown
+        // waits), after the pipelines reading the shadow state's depth
+        // pass and the skinned state's pose buffer. The wrappers carry
+        // the FFI unsafe inside; the four destruction rungs keep their
+        // exact order.
+        for pipeline in [
+            self.skinned_depth_pipeline,
+            self.plain_depth_pipeline,
+            self.skinned_shadowed_pipeline,
+            self.plain_shadowed_pipeline,
+            self.skinned_shadowed_hdr
+                .unwrap_or(ftypes::Pipeline::null()),
+            self.plain_shadowed_hdr.unwrap_or(ftypes::Pipeline::null()),
+        ] {
+            if pipeline != ftypes::Pipeline::null() {
+                ctx.ffi_device().destroy_pipeline(pipeline);
             }
-            for layout in [
-                self.skinned_depth_layout,
-                self.skinned_shadowed_layout,
-                self.plain_shadowed_layout,
-            ] {
-                if layout != vk::PipelineLayout::null() {
-                    ctx.device.destroy_pipeline_layout(layout, None);
-                }
-            }
-            for pool in [
-                self.skinned_depth_pool,
-                self.skinned_shadowed_pool,
-                self.plain_shadowed_pool,
-            ] {
-                if pool != vk::DescriptorPool::null() {
-                    ctx.device.destroy_descriptor_pool(pool, None);
-                }
-            }
-            for layout in [
-                self.skinned_depth_set_layout,
-                self.skinned_shadowed_set_layout,
-                self.plain_shadowed_set_layout,
-            ] {
-                if layout != vk::DescriptorSetLayout::null() {
-                    ctx.device.destroy_descriptor_set_layout(layout, None);
-                }
-            }
-            self.skinned_depth_pipeline = vk::Pipeline::null();
-            self.plain_depth_pipeline = vk::Pipeline::null();
-            self.skinned_shadowed_pipeline = vk::Pipeline::null();
-            self.plain_shadowed_pipeline = vk::Pipeline::null();
-            self.skinned_shadowed_hdr = None;
-            self.plain_shadowed_hdr = None;
-            self.skinned_depth_layout = vk::PipelineLayout::null();
-            self.skinned_shadowed_layout = vk::PipelineLayout::null();
-            self.plain_shadowed_layout = vk::PipelineLayout::null();
-            self.skinned_depth_pool = vk::DescriptorPool::null();
-            self.skinned_shadowed_pool = vk::DescriptorPool::null();
-            self.plain_shadowed_pool = vk::DescriptorPool::null();
-            self.skinned_depth_set_layout = vk::DescriptorSetLayout::null();
-            self.skinned_shadowed_set_layout = vk::DescriptorSetLayout::null();
-            self.plain_shadowed_set_layout = vk::DescriptorSetLayout::null();
         }
+        for layout in [
+            self.skinned_depth_layout,
+            self.skinned_shadowed_layout,
+            self.plain_shadowed_layout,
+        ] {
+            if layout != ftypes::PipelineLayout::null() {
+                ctx.ffi_device().destroy_pipeline_layout(layout);
+            }
+        }
+        for pool in [
+            self.skinned_depth_pool,
+            self.skinned_shadowed_pool,
+            self.plain_shadowed_pool,
+        ] {
+            if pool != ftypes::DescriptorPool::null() {
+                ctx.ffi_device().destroy_descriptor_pool(pool);
+            }
+        }
+        for layout in [
+            self.skinned_depth_set_layout,
+            self.skinned_shadowed_set_layout,
+            self.plain_shadowed_set_layout,
+        ] {
+            if layout != ftypes::DescriptorSetLayout::null() {
+                ctx.ffi_device().destroy_descriptor_set_layout(layout);
+            }
+        }
+        self.skinned_depth_pipeline = ftypes::Pipeline::null();
+        self.plain_depth_pipeline = ftypes::Pipeline::null();
+        self.skinned_shadowed_pipeline = ftypes::Pipeline::null();
+        self.plain_shadowed_pipeline = ftypes::Pipeline::null();
+        self.skinned_shadowed_hdr = None;
+        self.plain_shadowed_hdr = None;
+        self.skinned_depth_layout = ftypes::PipelineLayout::null();
+        self.skinned_shadowed_layout = ftypes::PipelineLayout::null();
+        self.plain_shadowed_layout = ftypes::PipelineLayout::null();
+        self.skinned_depth_pool = ftypes::DescriptorPool::null();
+        self.skinned_shadowed_pool = ftypes::DescriptorPool::null();
+        self.plain_shadowed_pool = ftypes::DescriptorPool::null();
+        self.skinned_depth_set_layout = ftypes::DescriptorSetLayout::null();
+        self.skinned_shadowed_set_layout = ftypes::DescriptorSetLayout::null();
+        self.plain_shadowed_set_layout = ftypes::DescriptorSetLayout::null();
     }
 
     /// Records the proxy casts into this slot's shadow map, INSIDE
@@ -1820,7 +1878,7 @@ impl ShadowedProxyResources {
     pub(super) unsafe fn record_depth_casts(
         &self,
         ctx: &VulkanContext,
-        cmd: vk::CommandBuffer,
+        cmd: ftypes::CommandBuffer,
         _corner: &CornerResources,
         shadows: &super::shadow_draw::ShadowResources,
         retained: &SkinnedRetained,
@@ -1834,41 +1892,25 @@ impl ShadowedProxyResources {
 
         // NPC kind (the skinned depth pipeline)
         if upload.npc_count > 0 {
-            // SAFETY: the command buffer is recording inside the
-            // shadow depth pass (the caller began it); the pipeline,
-            // layout, and set are this state's own (the manifest's
-            // Ownership invariant); the dynamic offsets are this
-            // slot's regions — the shadow uniform's slot stride and
-            // the pose carve's slot stride, both construction-
-            // validated against the device limits (the alignment
-            // check and the CA-12 carve bound).
-            unsafe {
-                ctx.device.cmd_bind_pipeline(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.skinned_depth_pipeline,
-                );
-                ctx.device.cmd_bind_descriptor_sets(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.skinned_depth_layout,
-                    0,
-                    &[self.skinned_depth_set],
-                    &[frame_offset, pose_offset],
-                );
-            }
-            // L3d seam (design §9 — the caller's edge): proxy_draw.rs is
-            // on the ffi chain — its bind entry point takes the ffi
-            // command-buffer handle; this file stays un-migrated (design
-            // §8's LAST band), so the cmd round-trips value-identically
-            // at this edge. Collapses at skinned_draw.rs's own landing.
-            proxy.bind_kind_buffers(
-                ctx,
-                ftypes::CommandBuffer::from_raw(cmd.as_raw()),
-                super::proxy_draw::ProxyKind::Npc,
-                slot,
-                upload,
+            // The command buffer is recording inside the shadow depth
+            // pass; the pipeline, layout, set, instance buffer, and
+            // indirect buffer are live owner state. The wrappers carry
+            // the documented FFI unsafe inside. L3d's cmd / proxy-handle
+            // seams collapse: every value is already ftypes-typed.
+            ctx.ffi_device().cmd_bind_pipeline(
+                cmd,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                self.skinned_depth_pipeline,
             );
+            ctx.ffi_device().cmd_bind_descriptor_sets(
+                cmd,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                self.skinned_depth_layout,
+                0,
+                &[self.skinned_depth_set],
+                &[frame_offset, pose_offset],
+            );
+            proxy.bind_kind_buffers(ctx, cmd, super::proxy_draw::ProxyKind::Npc, slot, upload);
             match upload.mode {
                 crate::ProxyDrawMode::PerInstance => {
                     let range = super::proxy_draw::kind_instance_range(
@@ -1880,43 +1922,20 @@ impl ShadowedProxyResources {
                     let base =
                         proxy.slot_bytes() * slot as u64 + range.start * INSTANCE_STRIDE as u64;
                     for index in 0..upload.npc_count as u64 {
-                        // SAFETY: the recording contract continues —
-                        // the instance buffer is the proxy state's
-                        // own mapped carve, and the binding-1 offset
-                        // lands inside this slot's region (the
-                        // range math above, bounded by the validated
-                        // capacity).
-                        unsafe {
-                            ctx.device.cmd_bind_vertex_buffers(
-                                cmd,
-                                1,
-                                // L3d seam (design §9 — the caller's edge):
-                                // the instance carve's handle is ffi-typed
-                                // (proxy_draw migrated); this engine-renderer
-                                // file stays ash-typed, so the handle
-                                // round-trips value-identically into this
-                                // file's ash bind currency. Collapses at
-                                // skinned_draw.rs's own landing.
-                                &[vk::Buffer::from_raw(proxy.instances().as_raw())],
-                                &[base + index * INSTANCE_STRIDE as u64],
-                            );
-                        }
-                        // SAFETY: the same recording contract — a
-                        // one-instance draw against the bound state.
-                        unsafe {
-                            ctx.device.cmd_draw(cmd, proxy.npc_vertices(), 1, 0, 0);
-                        }
+                        ctx.ffi_device().cmd_bind_vertex_buffers(
+                            cmd,
+                            1,
+                            &[proxy.instances()],
+                            &[base + index * INSTANCE_STRIDE as u64],
+                        );
+                        ctx.ffi_device()
+                            .cmd_draw(cmd, proxy.npc_vertices(), 1, 0, 0);
                         calls += 1;
                     }
                 }
                 crate::ProxyDrawMode::Instanced => {
-                    // SAFETY: the same recording contract — one
-                    // instanced draw for the whole npc kind, the
-                    // count within the region's validated bound.
-                    unsafe {
-                        ctx.device
-                            .cmd_draw(cmd, proxy.npc_vertices(), upload.npc_count, 0, 0);
-                    }
+                    ctx.ffi_device()
+                        .cmd_draw(cmd, proxy.npc_vertices(), upload.npc_count, 0, 0);
                     calls += 1;
                 }
                 crate::ProxyDrawMode::Indirect => {
@@ -1925,27 +1944,13 @@ impl ShadowedProxyResources {
                          command buffer unreachable",
                     );
                     let offset = (slot * crate::proxy_indirect::INDIRECT_SLOT_BYTES) as u64;
-                    // SAFETY: the same recording contract — the
-                    // indirect buffer is the proxy state's own, and
-                    // the offset is this slot's npc command at +0 in
-                    // the fixed 48-byte kind order (the manifest's
-                    // 6-E2 block shape), drawCount 1.
-                    unsafe {
-                        ctx.device.cmd_draw_indirect(
-                            cmd,
-                            // L3d seam (design §9 — the caller's edge): the
-                            // indirect buffer's handle is ffi-typed
-                            // (proxy_draw migrated); this file stays
-                            // ash-typed, so the handle round-trips
-                            // value-identically into this file's ash draw
-                            // currency. Collapses at skinned_draw.rs's own
-                            // landing.
-                            vk::Buffer::from_raw(indirect.buffer().as_raw()),
-                            offset,
-                            1,
-                            crate::proxy_indirect::INDIRECT_COMMAND_BYTES as u32,
-                        );
-                    }
+                    ctx.ffi_device().cmd_draw_indirect(
+                        cmd,
+                        indirect.buffer(),
+                        offset,
+                        1,
+                        crate::proxy_indirect::INDIRECT_COMMAND_BYTES as u32,
+                    );
                     ctx.indirect_draws_issued
                         .set(ctx.indirect_draws_issued.get() + 1);
                     calls += 1;
@@ -1955,37 +1960,25 @@ impl ShadowedProxyResources {
 
         // Vehicle kind (the plain depth pipeline)
         if upload.vehicle_count > 0 {
-            // SAFETY: the same depth-pass recording contract — the
-            // shadow state's own depth layout and set (the recording
-            // binds the family the state was built for), this slot's
-            // dynamic offset within the construction-validated
-            // stride.
-            unsafe {
-                ctx.device.cmd_bind_pipeline(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.plain_depth_pipeline,
-                );
-                // Named edges (design §9 — the LAST band, inverted
-                // direction): the shadow state's depth layout/set are
-                // ffi-typed now (its own migration); this file keeps
-                // its vk currency — the handles convert here
-                // (value-identical raw handoffs); collapse at
-                // skinned_draw.rs's own landing.
-                ctx.device.cmd_bind_descriptor_sets(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    vk::PipelineLayout::from_raw(shadows.depth_layout().as_raw()),
-                    0,
-                    &[vk::DescriptorSet::from_raw(shadows.depth_set().as_raw())],
-                    &[frame_offset],
-                );
-            }
-            // L3d seam (design §9 — the caller's edge): as the npc kind's
-            // bind above; collapses at skinned_draw.rs's own landing.
+            // The same depth-pass recording contract: the shadow
+            // state's own depth layout and set, this slot's validated
+            // offset, and proxy_draw's same-typed handles.
+            ctx.ffi_device().cmd_bind_pipeline(
+                cmd,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                self.plain_depth_pipeline,
+            );
+            ctx.ffi_device().cmd_bind_descriptor_sets(
+                cmd,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                shadows.depth_layout(),
+                0,
+                &[shadows.depth_set()],
+                &[frame_offset],
+            );
             proxy.bind_kind_buffers(
                 ctx,
-                ftypes::CommandBuffer::from_raw(cmd.as_raw()),
+                cmd,
                 super::proxy_draw::ProxyKind::Vehicle,
                 slot,
                 upload,
@@ -2001,47 +1994,25 @@ impl ShadowedProxyResources {
                     let base =
                         proxy.slot_bytes() * slot as u64 + range.start * INSTANCE_STRIDE as u64;
                     for index in 0..upload.vehicle_count as u64 {
-                        // SAFETY: the recording contract continues —
-                        // the instance buffer is the proxy state's
-                        // own mapped carve, the binding-1 offset
-                        // inside this slot's region (the range math
-                        // above, bounded by the validated capacity).
-                        unsafe {
-                            ctx.device.cmd_bind_vertex_buffers(
-                                cmd,
-                                1,
-                                // L3d seam (design §9 — the caller's edge):
-                                // the instance carve's handle is ffi-typed
-                                // (proxy_draw migrated); this engine-renderer
-                                // file stays ash-typed, so the handle
-                                // round-trips value-identically into this
-                                // file's ash bind currency. Collapses at
-                                // skinned_draw.rs's own landing.
-                                &[vk::Buffer::from_raw(proxy.instances().as_raw())],
-                                &[base + index * INSTANCE_STRIDE as u64],
-                            );
-                        }
-                        // SAFETY: the same recording contract — a
-                        // one-instance draw against the bound state.
-                        unsafe {
-                            ctx.device.cmd_draw(cmd, proxy.vehicle_vertices(), 1, 0, 0);
-                        }
+                        ctx.ffi_device().cmd_bind_vertex_buffers(
+                            cmd,
+                            1,
+                            &[proxy.instances()],
+                            &[base + index * INSTANCE_STRIDE as u64],
+                        );
+                        ctx.ffi_device()
+                            .cmd_draw(cmd, proxy.vehicle_vertices(), 1, 0, 0);
                         calls += 1;
                     }
                 }
                 crate::ProxyDrawMode::Instanced => {
-                    // SAFETY: the same recording contract — one
-                    // instanced draw for the whole vehicle kind, the
-                    // count within the region's validated bound.
-                    unsafe {
-                        ctx.device.cmd_draw(
-                            cmd,
-                            proxy.vehicle_vertices(),
-                            upload.vehicle_count,
-                            0,
-                            0,
-                        );
-                    }
+                    ctx.ffi_device().cmd_draw(
+                        cmd,
+                        proxy.vehicle_vertices(),
+                        upload.vehicle_count,
+                        0,
+                        0,
+                    );
                     calls += 1;
                 }
                 crate::ProxyDrawMode::Indirect => {
@@ -2052,23 +2023,13 @@ impl ShadowedProxyResources {
                     let offset = (slot * crate::proxy_indirect::INDIRECT_SLOT_BYTES
                         + crate::proxy_indirect::INDIRECT_COMMAND_BYTES)
                         as u64;
-                    // SAFETY: the same recording contract — the
-                    // indirect buffer is the proxy state's own, and
-                    // the offset is this slot's vehicle command at
-                    // +16 in the fixed 48-byte kind order (the
-                    // manifest's 6-E2 block shape), drawCount 1.
-                    unsafe {
-                        ctx.device.cmd_draw_indirect(
-                            cmd,
-                            // L3d seam (design §9 — the caller's edge): as
-                            // the npc kind's indirect draw above; collapses
-                            // at skinned_draw.rs's own landing.
-                            vk::Buffer::from_raw(indirect.buffer().as_raw()),
-                            offset,
-                            1,
-                            crate::proxy_indirect::INDIRECT_COMMAND_BYTES as u32,
-                        );
-                    }
+                    ctx.ffi_device().cmd_draw_indirect(
+                        cmd,
+                        indirect.buffer(),
+                        offset,
+                        1,
+                        crate::proxy_indirect::INDIRECT_COMMAND_BYTES as u32,
+                    );
                     ctx.indirect_draws_issued
                         .set(ctx.indirect_draws_issued.get() + 1);
                     calls += 1;

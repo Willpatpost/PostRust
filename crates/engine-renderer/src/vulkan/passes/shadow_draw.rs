@@ -1229,17 +1229,15 @@ impl ShadowResources {
         if let (Some(shadowed_proxy), Some(proxy_state), Some(retained_state), Some(upload_state)) =
             (shadowed_proxy, proxy, retained, upload)
         {
-            // Named edge (design §9 — the LAST band, inverted
-            // direction): skinned_draw's `record_depth_casts` keeps
-            // its vk-typed command face (the un-migrated neighbor —
-            // its own landing owns the flip; the L3d-3 row's class).
-            // The frame's command converts here (value-identical raw
-            // handoff). SAFETY: the sub-recorder's documented
-            // contract — the depth-pass recording, this slot's state.
+            // L3o (the L3d-3 inverted class resolves): the shadow and
+            // skinned command faces are the same ffi transcription now —
+            // a direct handoff replaces the era's conversion.
+            // SAFETY: the sub-recorder's documented contract — the
+            // depth-pass recording, this slot's state.
             unsafe {
                 shadowed_proxy.record_depth_casts(
                     ctx,
-                    vk::CommandBuffer::from_raw(cmd.as_raw()),
+                    cmd,
                     corner,
                     self,
                     retained_state,

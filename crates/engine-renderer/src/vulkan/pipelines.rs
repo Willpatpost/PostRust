@@ -939,15 +939,14 @@ impl PipelineState {
                 "the retained ensure above makes a missing retained \
                  state unreachable",
             );
-            // L3m named edge: the pass-bound family's construction face
-            // stays vk-typed (skinned_draw is design §8's LAST band —
-            // its own migration owns that flip); this module's render
-            // pass is the ffi transcription's now — the same-bits
-            // conversion happens at THIS edge (value-identical).
+            // L3o (the L3m record's designated collapse — skinned_draw's
+            // own migration): the pass-bound family's construction face
+            // is the ffi transcription's now; this same-typed handoff
+            // replaces the era's conversion.
             self.skinned = Some(skinned_draw::SkinnedProxyResources::new(
                 ctx,
                 retained,
-                vk::RenderPass::from_raw(self.render_pass.as_raw()),
+                self.render_pass,
             )?);
         }
         Ok(())
@@ -1026,15 +1025,15 @@ impl PipelineState {
             "the skinned ensure discipline makes a missing retained \
              state unreachable on a shadowed populated frame",
         );
-        // L3m named edge: the shadowed-populated family's construction
-        // face stays vk-typed (skinned_draw — design §8's LAST band);
-        // the same-bits conversion happens at THIS edge (value-identical).
+        // L3o (the L3m record's designated collapse — skinned_draw's
+        // own migration): the shadowed-populated family's construction
+        // face is the ffi transcription's now; direct handoff.
         self.shadowed_proxy = Some(skinned_draw::ShadowedProxyResources::new(
             ctx,
             shadows,
             retained,
             corner,
-            vk::RenderPass::from_raw(self.render_pass.as_raw()),
+            self.render_pass,
         )?);
         Ok(())
     }
@@ -1327,7 +1326,13 @@ impl PipelineState {
                     "the skinned ensure discipline makes a populated frame's \
                      missing retained state unreachable",
                 );
-                skinned_state.ensure_hdr(ctx, retained, post_state.hdr_render_pass())?;
+                // L3o: this module's skinned HDR face is ffi-typed now.
+                // post_draw's HDR render-pass handle remains vk-typed by
+                // design §8's LAST-band hold, so the named consumer edge
+                // converts into ftypes at this call.
+                let hdr_render_pass =
+                    ftypes::RenderPass::from_raw(post_state.hdr_render_pass().as_raw());
+                skinned_state.ensure_hdr(ctx, retained, hdr_render_pass)?;
             }
             // The Era-2 package C companion: a populated POST frame
             // needs the rain kind's HDR pipeline variant (the HDR
@@ -1371,7 +1376,13 @@ impl PipelineState {
                     "the skinned ensure discipline makes a populated frame's \
                      missing retained state unreachable",
                 );
-                shadowed_proxy_state.ensure_hdr(ctx, retained, post_state.hdr_render_pass())?;
+                // L3o: this module's shadowed HDR face is ffi-typed now.
+                // post_draw's HDR render-pass handle remains vk-typed by
+                // design §8's LAST-band hold, so the named consumer edge
+                // converts into ftypes at this call.
+                let hdr_render_pass =
+                    ftypes::RenderPass::from_raw(post_state.hdr_render_pass().as_raw());
+                shadowed_proxy_state.ensure_hdr(ctx, retained, hdr_render_pass)?;
             }
             if uses.sky
                 && let (Some(post_state), Some(sky_state)) = (&mut self.post, &self.sky)
