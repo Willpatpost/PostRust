@@ -756,10 +756,13 @@ pub(super) fn recreate_swapchain(
         // comparison's vk currency, the freshly picked face untouched).
         || new_format != vk::Format::from_raw(swapchain.format.as_raw())
     {
-        // `PipelineState::new`'s format faces stay vk-typed (the
-        // pipelines.rs face-hold — its own migration owns the flip);
-        // the state's ffi depth format converts at the call edge
-        // (named; value-identical).
+        // L3m (pipelines.rs's own migration): `PipelineState::new`'s
+        // format faces hold their vk currency as a DESIGNED
+        // creation-input face (the config-currency holds — the
+        // upstreams' faces, the L3l-3 creation-input precedent; the
+        // module converts them ONCE at its head, named); the state's
+        // ffi depth format converts at the call edge (named;
+        // value-identical).
         let mut replacement = PipelineState::new(
             ctx,
             new_format,
@@ -782,7 +785,11 @@ pub(super) fn recreate_swapchain(
         // window's drains are all no-ops — the shape stays uniform
         // with the frame path's ladder).
         let mut replication_window = super::pipelines::GrowthWindow::new(&frames.in_flight);
-        if pipes.region_vbo != vk::Buffer::null()
+        // L3m (pipelines.rs's own migration): PipelineState's region_vbo
+        // face is the ffi transcription's now — the compare is
+        // same-typed (the value and the semantics unchanged; the null
+        // sentinel is the same zero bit).
+        if pipes.region_vbo != ftypes::Buffer::null()
             && let Err(error) = replacement.ensure_region_capacity(
                 ctx,
                 // Replicate the OUTGOING carve exactly (the plan's
@@ -900,12 +907,17 @@ pub(super) fn recreate_swapchain(
         // family-growth block creates them against the LIVE
         // states' layouts at the first frame that needs them.
         if pipes.post.is_some()
-            // L3l: ensure_post_resources' format faces stay vk-typed
-            // (the pipelines.rs face-hold — its own migration owns the
-            // flip); the state's ffi depth format converts at the call
-            // edge (named; value-identical).
-            && let Err(error) =
-                replacement.ensure_post_resources(ctx, new_format, vk::Format::from_raw(depth_format.as_raw()))
+            // L3m (the L3l-3 record's designated point —
+            // pipelines.rs's own migration):
+            // ensure_post_resources' format faces flipped to the ffi
+            // transcription's currency; `new_format` arrives vk-typed
+            // (pick_surface_format's held face — the type-literal
+            // residue's owner) and converts at THIS named edge
+            // (value-identical); the state's ffi depth format is a
+            // same-typed handoff now (the era's conversion DELETED —
+            // the L3b truth-up law).
+            && let Err(error) = replacement
+                .ensure_post_resources(ctx, ftypes::Format::from_raw(new_format.as_raw()), depth_format)
         {
             replacement.destroy(ctx);
             return Err(error);
@@ -914,9 +926,17 @@ pub(super) fn recreate_swapchain(
     } else {
         None
     };
-    let render_pass_for_new = replacement_pipes
-        .as_ref()
-        .map_or(pipes.render_pass, |replacement| replacement.render_pass);
+    // L3m (pipelines.rs's own migration): PipelineState's render_pass
+    // face is the ffi transcription's now; SwapchainState::new keeps its
+    // vk creation-input param (the L3f-1 clause — new()'s four head
+    // conversions), so the same-bits conversion happens at THIS named
+    // edge (value-identical — both arms of the map_or).
+    let render_pass_for_new = vk::RenderPass::from_raw(
+        replacement_pipes
+            .as_ref()
+            .map_or(pipes.render_pass, |replacement| replacement.render_pass)
+            .as_raw(),
+    );
     match SwapchainState::new(
         ctx,
         window_size,

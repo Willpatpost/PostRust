@@ -182,19 +182,19 @@ impl GrowthWindow<'_> {
 /// when every slot adopted ("retire the old backing after its last
 /// referencing fence").
 struct RetiringRegionCarve {
-    buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    buffer: ftypes::Buffer,
+    memory: ftypes::DeviceMemory,
     mapped: *mut core::ffi::c_void,
-    slot_bytes: vk::DeviceSize,
+    slot_bytes: ftypes::DeviceSize,
     gate: RetirementGate,
 }
 
 /// Render pass, pipelines, and the scene/overlay vertex + index buffers.
 pub(crate) struct PipelineState {
-    pub render_pass: vk::RenderPass,
-    pub(super) lit_pipeline: vk::Pipeline,
-    pub(super) lit_layout: vk::PipelineLayout,
-    pub(super) proxy_pipeline: vk::Pipeline,
+    pub render_pass: ftypes::RenderPass,
+    pub(super) lit_pipeline: ftypes::Pipeline,
+    pub(super) lit_layout: ftypes::PipelineLayout,
+    pub(super) proxy_pipeline: ftypes::Pipeline,
     /// The Era-2 package C rain pipeline (the third populated kind):
     /// the unlit blended particle pipeline — ONE object,
     /// render-pass-bound (created in the corner branch of pipeline
@@ -206,19 +206,19 @@ pub(crate) struct PipelineState {
     /// particle.wgsl's header). Destroyed in the proxy pipeline's
     /// release path; re-created by the replacement discipline (a
     /// replacement rebuilds it in its own assembly).
-    pub(super) rain_pipeline: vk::Pipeline,
-    pub(super) proxy_layout: vk::PipelineLayout,
-    pub scene_pipeline: vk::Pipeline,
-    pub scene_layout: vk::PipelineLayout,
-    pub overlay_pipeline: vk::Pipeline,
-    pub overlay_layout: vk::PipelineLayout,
-    pub scene_vbo: vk::Buffer,
-    pub scene_vbo_memory: vk::DeviceMemory,
-    pub scene_ibo: vk::Buffer,
-    pub scene_ibo_memory: vk::DeviceMemory,
+    pub(super) rain_pipeline: ftypes::Pipeline,
+    pub(super) proxy_layout: ftypes::PipelineLayout,
+    pub scene_pipeline: ftypes::Pipeline,
+    pub scene_layout: ftypes::PipelineLayout,
+    pub overlay_pipeline: ftypes::Pipeline,
+    pub overlay_layout: ftypes::PipelineLayout,
+    pub scene_vbo: ftypes::Buffer,
+    pub scene_vbo_memory: ftypes::DeviceMemory,
+    pub scene_ibo: ftypes::Buffer,
+    pub scene_ibo_memory: ftypes::DeviceMemory,
     pub scene_index_count: u32,
-    pub region_vbo: vk::Buffer,
-    pub region_vbo_memory: vk::DeviceMemory,
+    pub region_vbo: ftypes::Buffer,
+    pub region_vbo_memory: ftypes::DeviceMemory,
     /// The Cycle 6-E instanced-proxy resources (the two mesh VBOs +
     /// the mapped per-slot instance buffer), created LAZILY at the
     /// first populated corner frame — the region-buffer precedent:
@@ -295,7 +295,7 @@ pub(crate) struct PipelineState {
     /// pattern as the overlay).
     pub region_capacity: u32,
     /// Byte size of one frame slot's region-scene region.
-    pub region_slot_bytes: vk::DeviceSize,
+    pub region_slot_bytes: ftypes::DeviceSize,
     /// T02 (strict audit IV, §2.3): the region carve's ALLOCATION
     /// EPOCH — minted at this carve's publications (the initial
     /// carve and the growth commit), keeping the carve-identity
@@ -356,11 +356,11 @@ pub(crate) struct PipelineState {
 /// the attach battery can prove a failed-and-rolled-back attach
 /// released every staged object.
 struct CornerPipelineGroup {
-    lit_layout: vk::PipelineLayout,
-    lit_pipeline: vk::Pipeline,
-    proxy_layout: vk::PipelineLayout,
-    proxy_pipeline: vk::Pipeline,
-    rain_pipeline: vk::Pipeline,
+    lit_layout: ftypes::PipelineLayout,
+    lit_pipeline: ftypes::Pipeline,
+    proxy_layout: ftypes::PipelineLayout,
+    proxy_pipeline: ftypes::Pipeline,
+    rain_pipeline: ftypes::Pipeline,
     /// The context that created the objects — `Drop` reaches the
     /// device through it.
     ///
@@ -379,11 +379,11 @@ struct CornerPipelineGroup {
 impl CornerPipelineGroup {
     fn new(ctx: &VulkanContext) -> Self {
         Self {
-            lit_layout: vk::PipelineLayout::null(),
-            lit_pipeline: vk::Pipeline::null(),
-            proxy_layout: vk::PipelineLayout::null(),
-            proxy_pipeline: vk::Pipeline::null(),
-            rain_pipeline: vk::Pipeline::null(),
+            lit_layout: ftypes::PipelineLayout::null(),
+            lit_pipeline: ftypes::Pipeline::null(),
+            proxy_layout: ftypes::PipelineLayout::null(),
+            proxy_pipeline: ftypes::Pipeline::null(),
+            rain_pipeline: ftypes::Pipeline::null(),
             ctx,
         }
     }
@@ -400,11 +400,11 @@ impl CornerPipelineGroup {
         state.proxy_layout = self.proxy_layout;
         state.proxy_pipeline = self.proxy_pipeline;
         state.rain_pipeline = self.rain_pipeline;
-        self.lit_layout = vk::PipelineLayout::null();
-        self.lit_pipeline = vk::Pipeline::null();
-        self.proxy_layout = vk::PipelineLayout::null();
-        self.proxy_pipeline = vk::Pipeline::null();
-        self.rain_pipeline = vk::Pipeline::null();
+        self.lit_layout = ftypes::PipelineLayout::null();
+        self.lit_pipeline = ftypes::Pipeline::null();
+        self.proxy_layout = ftypes::PipelineLayout::null();
+        self.proxy_pipeline = ftypes::Pipeline::null();
+        self.rain_pipeline = ftypes::Pipeline::null();
     }
 }
 
@@ -425,32 +425,32 @@ impl Drop for CornerPipelineGroup {
         // partially-built group; the census pair below counts only
         // the non-null releases (one per object the group still
         // owns — the destruction half of the no-leak proof).
-        // SAFETY: the handles are this group's own staged set (or
-        // null no-ops per that spec rule); each is destroyed
+        // L3m: the group's staged set releases through our chain (the
+        // wrappers carry the unsafe inside — the SAFETY contract rides
+        // as a comment): the handles are this group's own staged set
+        // (or null no-ops per that spec rule); each is destroyed
         // exactly once — `adopt_into` nulls the handles it moved
         // into the live state, and a dropped group was never
         // installed, so no command buffer ever bound its pipelines
         // (the CA-01 staging discipline).
-        unsafe {
-            ctx.device.destroy_pipeline(self.lit_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.lit_layout, None);
-            ctx.device.destroy_pipeline(self.proxy_pipeline, None);
-            ctx.device.destroy_pipeline(self.rain_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.proxy_layout, None);
-        }
-        if self.lit_pipeline != vk::Pipeline::null() {
+        ctx.ffi_device().destroy_pipeline(self.lit_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.lit_layout);
+        ctx.ffi_device().destroy_pipeline(self.proxy_pipeline);
+        ctx.ffi_device().destroy_pipeline(self.rain_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.proxy_layout);
+        if self.lit_pipeline != ftypes::Pipeline::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        if self.lit_layout != vk::PipelineLayout::null() {
+        if self.lit_layout != ftypes::PipelineLayout::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        if self.proxy_pipeline != vk::Pipeline::null() {
+        if self.proxy_pipeline != ftypes::Pipeline::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        if self.rain_pipeline != vk::Pipeline::null() {
+        if self.rain_pipeline != ftypes::Pipeline::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        if self.proxy_layout != vk::PipelineLayout::null() {
+        if self.proxy_layout != ftypes::PipelineLayout::null() {
             ctx.record_corner_pipeline_object_free();
         }
     }
@@ -472,23 +472,23 @@ impl PipelineState {
         // Partial-initialization cleanup (corrective finding G): handles
         // start dead; on failure `destroy` releases exactly what exists.
         let mut state = PipelineState {
-            render_pass: vk::RenderPass::null(),
-            lit_pipeline: vk::Pipeline::null(),
-            lit_layout: vk::PipelineLayout::null(),
-            proxy_pipeline: vk::Pipeline::null(),
-            rain_pipeline: vk::Pipeline::null(),
-            proxy_layout: vk::PipelineLayout::null(),
-            scene_pipeline: vk::Pipeline::null(),
-            scene_layout: vk::PipelineLayout::null(),
-            overlay_pipeline: vk::Pipeline::null(),
-            overlay_layout: vk::PipelineLayout::null(),
-            scene_vbo: vk::Buffer::null(),
-            scene_vbo_memory: vk::DeviceMemory::null(),
-            scene_ibo: vk::Buffer::null(),
-            scene_ibo_memory: vk::DeviceMemory::null(),
+            render_pass: ftypes::RenderPass::null(),
+            lit_pipeline: ftypes::Pipeline::null(),
+            lit_layout: ftypes::PipelineLayout::null(),
+            proxy_pipeline: ftypes::Pipeline::null(),
+            rain_pipeline: ftypes::Pipeline::null(),
+            proxy_layout: ftypes::PipelineLayout::null(),
+            scene_pipeline: ftypes::Pipeline::null(),
+            scene_layout: ftypes::PipelineLayout::null(),
+            overlay_pipeline: ftypes::Pipeline::null(),
+            overlay_layout: ftypes::PipelineLayout::null(),
+            scene_vbo: ftypes::Buffer::null(),
+            scene_vbo_memory: ftypes::DeviceMemory::null(),
+            scene_ibo: ftypes::Buffer::null(),
+            scene_ibo_memory: ftypes::DeviceMemory::null(),
             scene_index_count: 0,
-            region_vbo: vk::Buffer::null(),
-            region_vbo_memory: vk::DeviceMemory::null(),
+            region_vbo: ftypes::Buffer::null(),
+            region_vbo_memory: ftypes::DeviceMemory::null(),
             region_capacity: 0,
             region_slot_bytes: 0,
             region_allocation_epoch: 0,
@@ -537,12 +537,12 @@ impl PipelineState {
             // The pool-unavailable arm keeps the per-object helper.
             let mut staging_batch = ctx.begin_staging_batch()?;
             let vertex_bytes = engine_animation::pod::cast_slice(&vertices);
-            // L3g seam (design §9): resources.rs is migrated —
-            // its usage-flag face is ffi; this file keeps its
-            // ash currency, so the request converts at the
-            // call and handles round-trip at the assignments
-            // (value-identical). Collapses at pipelines.rs's
-            // own migration (design §8's mid band).
+            // L3g seam (design §9 — COLLAPSED at this landing — the
+            // L3b truth-up law): resources.rs is migrated AND this
+            // module migrated with it — the usage flags, the returned
+            // buffer/memory handles, and the state's fields are one
+            // currency: the assignments are same-typed handoffs (the
+            // era's raw-value round-trips DELETED, not accumulated).
             let (scene_vbo, scene_vbo_memory) = match &mut staging_batch {
                 Some(batch) => create_device_local_buffer_staged(
                     batch,
@@ -555,8 +555,10 @@ impl PipelineState {
                     vertex_bytes,
                 ),
             }?;
-            self.scene_vbo = vk::Buffer::from_raw(scene_vbo.as_raw());
-            self.scene_vbo_memory = vk::DeviceMemory::from_raw(scene_vbo_memory.as_raw());
+            self.scene_vbo = scene_vbo;
+            self.scene_vbo_memory = scene_vbo_memory;
+            // L3g seam (design §9 — COLLAPSED at this landing, as the
+            // VBO pair above).
             let index_bytes = engine_animation::pod::cast_slice(&indices);
             let (scene_ibo, scene_ibo_memory) = match &mut staging_batch {
                 Some(batch) => create_device_local_buffer_staged(
@@ -570,8 +572,8 @@ impl PipelineState {
                     index_bytes,
                 ),
             }?;
-            self.scene_ibo = vk::Buffer::from_raw(scene_ibo.as_raw());
-            self.scene_ibo_memory = vk::DeviceMemory::from_raw(scene_ibo_memory.as_raw());
+            self.scene_ibo = scene_ibo;
+            self.scene_ibo_memory = scene_ibo_memory;
             if let Some(batch) = staging_batch.as_mut() {
                 // T16/T03: the flush's TYPED disposition. On
                 // `SubmittedUnwaited` the scene VBO/IBO destinations
@@ -586,10 +588,10 @@ impl PipelineState {
                     FlushDisposition::Completed | FlushDisposition::Deferred { .. } => {}
                     FlushDisposition::NotSubmitted(error) => return Err(error),
                     FlushDisposition::SubmittedUnwaited { error, .. } => {
-                        self.scene_vbo = vk::Buffer::null();
-                        self.scene_vbo_memory = vk::DeviceMemory::null();
-                        self.scene_ibo = vk::Buffer::null();
-                        self.scene_ibo_memory = vk::DeviceMemory::null();
+                        self.scene_vbo = ftypes::Buffer::null();
+                        self.scene_vbo_memory = ftypes::DeviceMemory::null();
+                        self.scene_ibo = ftypes::Buffer::null();
+                        self.scene_ibo_memory = ftypes::DeviceMemory::null();
                         return Err(error);
                     }
                 }
@@ -640,7 +642,7 @@ impl PipelineState {
         // is exactly the number this ensure computed on its own at
         // the base).
         let target = step.target().unwrap_or(self.region_capacity);
-        if self.region_vbo != vk::Buffer::null() {
+        if self.region_vbo != ftypes::Buffer::null() {
             if target <= self.region_capacity {
                 return Ok(());
             }
@@ -671,20 +673,20 @@ impl PipelineState {
             // device-wide idle).
             self.drain_region_pressure(ctx, window)?;
             let region_capacity = target;
-            let region_slot_bytes = region_capacity as vk::DeviceSize
-                * std::mem::size_of::<SceneVertex>() as vk::DeviceSize;
-            let region_size = region_slot_bytes * FRAMES_IN_FLIGHT as vk::DeviceSize;
+            let region_slot_bytes = region_capacity as ftypes::DeviceSize
+                * std::mem::size_of::<SceneVertex>() as ftypes::DeviceSize;
+            let region_size = region_slot_bytes * FRAMES_IN_FLIGHT as ftypes::DeviceSize;
             // CA-11 (the growth-handle-loss fix): the replacement
             // pair lives in a SCOPED OWNER from creation to commit —
             // a failure below drops the guard, which destroys the
             // NEW buffer and memory (the old bindings intact). The
             // staging/release events land on the census pair
             // (`arena_replacements`/`arena_replacement_frees`).
-            // L3g seam (design §9): resources.rs is migrated — the
-            // guard's usage-flag face is ffi (the size rides as the
-            // same u64); the committed handles round-trip into the
-            // state's ash currency below (value-identical). Collapses
-            // at pipelines.rs's own migration.
+            // L3g seam (design §9 — COLLAPSED at this landing, the
+            // L3b truth-up law): resources.rs is migrated AND this
+            // module migrated with it — the guard's usage-flag face,
+            // the committed handles, and the state's fields are one
+            // currency (the size rides as the same u64).
             let replacement = ScopedMappedBuffer::create(
                 ctx,
                 ftypes::BufferUsageFlags::VERTEX_BUFFER,
@@ -709,8 +711,8 @@ impl PipelineState {
                 slot_bytes: self.region_slot_bytes,
                 gate: RetirementGate::new(FRAMES_IN_FLIGHT as usize),
             });
-            self.region_vbo = vk::Buffer::from_raw(region_vbo.as_raw());
-            self.region_vbo_memory = vk::DeviceMemory::from_raw(region_vbo_memory.as_raw());
+            self.region_vbo = region_vbo;
+            self.region_vbo_memory = region_vbo_memory;
             self.region_mapped = region_mapped;
             self.region_capacity = region_capacity;
             self.region_slot_bytes = region_slot_bytes;
@@ -727,14 +729,15 @@ impl PipelineState {
             return Ok(());
         }
         self.region_capacity = target;
-        self.region_slot_bytes = self.region_capacity as vk::DeviceSize
-            * std::mem::size_of::<SceneVertex>() as vk::DeviceSize;
-        let region_size = self.region_slot_bytes * FRAMES_IN_FLIGHT as vk::DeviceSize;
-        // L3g seam (design §9): as above (the initial carve's arm).
+        self.region_slot_bytes = self.region_capacity as ftypes::DeviceSize
+            * std::mem::size_of::<SceneVertex>() as ftypes::DeviceSize;
+        let region_size = self.region_slot_bytes * FRAMES_IN_FLIGHT as ftypes::DeviceSize;
+        // L3g seam (design §9 — COLLAPSED at this landing, as the
+        // replacement path's arm above).
         let (region_vbo, region_vbo_memory, region_mapped) =
             create_mapped_buffer(ctx, ftypes::BufferUsageFlags::VERTEX_BUFFER, region_size)?;
-        self.region_vbo = vk::Buffer::from_raw(region_vbo.as_raw());
-        self.region_vbo_memory = vk::DeviceMemory::from_raw(region_vbo_memory.as_raw());
+        self.region_vbo = region_vbo;
+        self.region_vbo_memory = region_vbo_memory;
         self.region_mapped = region_mapped;
         // T02 §2.3: the initial carve's publication mints its epoch.
         self.region_allocation_epoch = ctx.mint_resource_epoch();
@@ -802,16 +805,16 @@ impl PipelineState {
         while index < self.region_retiring.len() {
             if self.region_retiring[index].gate.ready() {
                 let carve = self.region_retiring.remove(index);
-                // SAFETY: the backing is this state's own; every
+                // L3m: the release rides our chain (the wrappers carry
+                // the unsafe inside — the SAFETY contract rides as a
+                // comment): the backing is this state's own; every
                 // referencing submission's fence signaled (the
                 // adoption proof).
-                unsafe {
-                    if !carve.mapped.is_null() {
-                        ctx.device.unmap_memory(carve.memory);
-                    }
-                    ctx.device.destroy_buffer(carve.buffer, None);
-                    ctx.device.free_memory(carve.memory, None);
+                if !carve.mapped.is_null() {
+                    ctx.ffi_device().unmap_memory(carve.memory);
                 }
+                ctx.ffi_device().destroy_buffer(carve.buffer);
+                ctx.ffi_device().free_memory(carve.memory);
             } else {
                 index += 1;
             }
@@ -936,10 +939,15 @@ impl PipelineState {
                 "the retained ensure above makes a missing retained \
                  state unreachable",
             );
+            // L3m named edge: the pass-bound family's construction face
+            // stays vk-typed (skinned_draw is design §8's LAST band —
+            // its own migration owns that flip); this module's render
+            // pass is the ffi transcription's now — the same-bits
+            // conversion happens at THIS edge (value-identical).
             self.skinned = Some(skinned_draw::SkinnedProxyResources::new(
                 ctx,
                 retained,
-                self.render_pass,
+                vk::RenderPass::from_raw(self.render_pass.as_raw()),
             )?);
         }
         Ok(())
@@ -961,9 +969,14 @@ impl PipelineState {
             .corner
             .as_ref()
             .ok_or_else(|| RendererError::Vulkan("shadows require an attached scene".into()))?;
+        // L3m named edge: shadow_draw's construction face stays
+        // vk-typed (design §8's LAST band — its own migration owns the
+        // flip); this module's render pass is the ffi transcription's
+        // now — the same-bits conversion happens at THIS edge
+        // (value-identical).
         self.shadows = Some(shadow_draw::ShadowResources::new(
             ctx,
-            self.render_pass,
+            vk::RenderPass::from_raw(self.render_pass.as_raw()),
             corner,
         )?);
         Ok(())
@@ -1012,12 +1025,15 @@ impl PipelineState {
             "the skinned ensure discipline makes a missing retained \
              state unreachable on a shadowed populated frame",
         );
+        // L3m named edge: the shadowed-populated family's construction
+        // face stays vk-typed (skinned_draw — design §8's LAST band);
+        // the same-bits conversion happens at THIS edge (value-identical).
         self.shadowed_proxy = Some(skinned_draw::ShadowedProxyResources::new(
             ctx,
             shadows,
             retained,
             corner,
-            self.render_pass,
+            vk::RenderPass::from_raw(self.render_pass.as_raw()),
         )?);
         Ok(())
     }
@@ -1034,16 +1050,13 @@ impl PipelineState {
         if self.sky.is_some() {
             return Ok(());
         }
-        // L3b seam (design §9 — the raw-handle conversion at the
-        // UN-MIGRATED CALLER's edge): sky_draw is migrated — its state
-        // takes the ffi-typed render pass; PipelineState still creates
-        // its render pass as ash-typed through the veneer and remains
-        // its ONE owner (unchanged). The raw-value conversion collapses
-        // at pipelines.rs's own migration.
-        self.sky = Some(sky_draw::SkyResources::new(
-            ctx,
-            ftypes::RenderPass::from_raw(self.render_pass.as_raw()),
-        )?);
+        // L3b seam (design §9 — COLLAPSED at this landing — the L3b
+        // truth-up law): sky_draw is migrated AND this module migrated
+        // with it — the render pass is this module's currency AND
+        // sky_draw's consumption face: a same-typed handoff (the
+        // era's raw-value conversion DELETED, not accumulated). This
+        // state remains sky resources' ONE owner (unchanged).
+        self.sky = Some(sky_draw::SkyResources::new(ctx, self.render_pass)?);
         Ok(())
     }
 
@@ -1054,11 +1067,20 @@ impl PipelineState {
     /// extent-bound targets are NOT built here (they need the
     /// live swapchain's extent and views — the frame flow ensures
     /// them after the acquire); a no-op once allocated.
+    ///
+    /// L3m (the L3l-3 record's designated point — this module's own
+    /// migration): the format/depth faces flipped to the ffi
+    /// transcription's currency — the swapchain state's format edges
+    /// (frame.rs's migration flipped those fields) are same-typed
+    /// handoffs now; post_draw's construction face stays vk-typed
+    /// (design §8's LAST band — its own migration owns that flip)
+    /// and the same-bits conversion happens at the PostResources::new
+    /// edge below (named, value-identical).
     pub(crate) fn ensure_post_resources(
         &mut self,
         ctx: &VulkanContext,
-        swapchain_format: vk::Format,
-        depth_format: vk::Format,
+        swapchain_format: ftypes::Format,
+        depth_format: ftypes::Format,
     ) -> Result<(), RendererError> {
         if self.post.is_some() {
             return Ok(());
@@ -1068,12 +1090,16 @@ impl PipelineState {
                 "the post chain requires an attached scene".into(),
             ));
         }
+        // L3m named edges (the final band's construction face): post_draw
+        // takes vk-typed formats + layouts; this module's faces are the
+        // ffi transcription's now — the same-bits conversions happen at
+        // THESE edges (value-identical).
         self.post = Some(post_draw::PostResources::new(
             ctx,
-            swapchain_format,
-            depth_format,
-            self.lit_layout,
-            self.proxy_layout,
+            vk::Format::from_raw(swapchain_format.as_raw()),
+            vk::Format::from_raw(depth_format.as_raw()),
+            vk::PipelineLayout::from_raw(self.lit_layout.as_raw()),
+            vk::PipelineLayout::from_raw(self.proxy_layout.as_raw()),
         )?);
         Ok(())
     }
@@ -1099,11 +1125,16 @@ impl PipelineState {
                 "the wet reflection requires the post state's HDR render pass".into(),
             )
         })?;
+        // L3m named edge: reflection_draw's construction face stays
+        // vk-typed (design §8's LAST band — its own migration owns the
+        // flip; the HDR pass rides post_draw's vk face already); this
+        // module's render pass is the ffi transcription's now — the
+        // same-bits conversion happens at THIS edge (value-identical).
         self.reflection = Some(reflection_draw::ReflectionResources::new(
             ctx,
             corner,
             post.hdr_render_pass(),
-            self.render_pass,
+            vk::RenderPass::from_raw(self.render_pass.as_raw()),
         )?);
         Ok(())
     }
@@ -1260,16 +1291,14 @@ impl PipelineState {
         if uses.post {
             // L3l (the L3f-1 row's consumer edge — frame.rs's migration):
             // the swapchain state's format/depth_format fields are the
-            // ffi transcription's now; `ensure_post_resources`'s
-            // format faces stay vk-typed (pipelines.rs's own migration
-            // owns that flip — its bodies feed post_draw's vk
-            // construction currency); the same-bits conversion happens
-            // at THIS named edge (value-identical).
-            self.ensure_post_resources(
-                ctx,
-                vk::Format::from_raw(swapchain.format.as_raw()),
-                vk::Format::from_raw(swapchain.depth_format.as_raw()),
-            )?;
+            // ffi transcription's now. L3m (this module's own migration
+            // — the L3l-3 record's designated point):
+            // `ensure_post_resources`'s format faces flipped with them —
+            // the arguments are same-typed handoffs now (the era's
+            // same-bits conversions DELETED, not accumulated; the
+            // method's conversion to post_draw's vk construction face
+            // is named at that edge).
+            self.ensure_post_resources(ctx, swapchain.format, swapchain.depth_format)?;
             if uses.shadow_depth
                 && let (Some(post_state), Some(shadow_state)) = (&mut self.post, &self.shadows)
             {
@@ -1306,7 +1335,12 @@ impl PipelineState {
             if uses.populated
                 && let Some(post_state) = &mut self.post
             {
-                let proxy_layout = self.proxy_layout;
+                // L3m named edge: post_draw's ensure_rain_hdr construction
+                // face stays vk-typed (design §8's LAST band); this
+                // module's layout is the ffi transcription's now — the
+                // same-bits conversion happens at THIS edge
+                // (value-identical).
+                let proxy_layout = vk::PipelineLayout::from_raw(self.proxy_layout.as_raw());
                 post_state.ensure_rain_hdr(ctx, proxy_layout)?;
             }
             // The Era-2 companion's shadowed half: a populated SHADOWED
@@ -1333,12 +1367,14 @@ impl PipelineState {
             if uses.sky
                 && let (Some(post_state), Some(sky_state)) = (&mut self.post, &self.sky)
             {
-                // L3b seam (design §9 — the raw-handle conversion at the
-                // UN-MIGRATED CALLER's edge): sky_draw's set_and_layout
-                // hands back the ffi-typed layout; post_draw.rs is
-                // un-migrated — ensure_sky_hdr takes the ash-typed
-                // layout. The raw-value conversion collapses at
-                // pipelines.rs's own migration (design §8's mid band).
+                // L3b seam (design §9 — HELD, named: the L3b-4 record's
+                // ensure_sky_hdr PARAMETER half): sky_draw's
+                // set_and_layout hands back its ffi-typed layout (that
+                // module migrated at L3b — this side collapsed at L3m
+                // above); post_draw.rs is UN-migrated — its ensure_sky_hdr
+                // takes the ash-typed layout face (design §8's LAST band
+                // owns that flip). The raw-value conversion stays at THIS
+                // edge until post_draw's own landing.
                 let layout = sky_state.set_and_layout().1;
                 post_state.ensure_sky_hdr(ctx, vk::PipelineLayout::from_raw(layout.as_raw()))?;
             }
@@ -1350,18 +1386,12 @@ impl PipelineState {
         // post chain's own ensure so the pass exists; the chain itself
         // stays optional.
         if uses.wet {
-            // L3l (the L3f-1 row's consumer edge — frame.rs's migration):
-            // the swapchain state's format/depth_format fields are the
-            // ffi transcription's now; `ensure_post_resources`'s
-            // format faces stay vk-typed (pipelines.rs's own migration
-            // owns that flip — its bodies feed post_draw's vk
-            // construction currency); the same-bits conversion happens
-            // at THIS named edge (value-identical).
-            self.ensure_post_resources(
-                ctx,
-                vk::Format::from_raw(swapchain.format.as_raw()),
-                vk::Format::from_raw(swapchain.depth_format.as_raw()),
-            )?;
+            // L3l/L3m (as the post arm above): the swapchain state's
+            // format/depth_format fields are the ffi transcription's
+            // and `ensure_post_resources` flipped with them — the
+            // arguments are same-typed handoffs now (the era's
+            // conversions DELETED, not accumulated).
+            self.ensure_post_resources(ctx, swapchain.format, swapchain.depth_format)?;
             self.ensure_reflection_resources(ctx)?;
         }
 
@@ -1380,18 +1410,17 @@ impl PipelineState {
     ) -> Result<(), RendererError> {
         // Shader modules are consumed by the pipelines; tracked so they
         // are destroyed exactly once whether the build succeeds or fails.
-        let mut modules: Vec<vk::ShaderModule> = Vec::new();
+        let mut modules: Vec<ftypes::ShaderModule> = Vec::new();
         let result = Self::assemble_pipelines(ctx, color_format, depth_format, out, &mut modules);
-        // SAFETY: the modules were consumed by the pipeline
-        // creations inside (Vulkan allows destroying a shader
-        // module once every pipeline referencing it is created);
-        // each is destroyed exactly once — the vec drains here,
-        // and the failure arm's partial state owns its created
-        // pipeline objects separately (finding G's discipline).
-        unsafe {
-            for module in modules.drain(..) {
-                ctx.device.destroy_shader_module(module, None);
-            }
+        // The modules were consumed by the pipeline creations inside
+        // (Vulkan allows destroying a shader module once every pipeline
+        // referencing it is created); each is destroyed exactly once —
+        // the vec drains here (L3m: through our chain — resources.rs
+        // returned them in this currency already; no round-trip), and
+        // the failure arm's partial state owns its created pipeline
+        // objects separately (finding G's discipline).
+        for module in modules.drain(..) {
+            ctx.ffi_device().destroy_shader_module(module);
         }
         result
     }
@@ -1401,194 +1430,230 @@ impl PipelineState {
         color_format: vk::Format,
         depth_format: vk::Format,
         out: &mut PipelineState,
-        modules: &mut Vec<vk::ShaderModule>,
+        modules: &mut Vec<ftypes::ShaderModule>,
     ) -> Result<(), RendererError> {
-        let color_attachment = vk::AttachmentDescription::default()
-            .format(color_format)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::PRESENT_SRC_KHR);
+        // L3m — the module head (the L3l-3 creation-input precedent):
+        // PipelineState::new's format faces HOLD their vk currency — the
+        // config's construction-time pick (renderer.rs) and the
+        // swapchain's recreate path each hold their own upstream faces
+        // (the type-literal residue's owners — final landing). This
+        // module's bodies are the ffi transcription's currency now; the
+        // conversion happens ONCE here, named (value-identical — the
+        // same registry bits).
+        let color_format = ftypes::Format::from_raw(color_format.as_raw());
+        let depth_format = ftypes::Format::from_raw(depth_format.as_raw());
+        // The attachment descriptions are MANUAL (the L2b standing
+        // law — the fields the ash-era builder chained are stated
+        // explicitly; the un-statted stencil ops keep the Default the
+        // era's zero-fill left for the color attachment).
+        let color_attachment = ftypes::AttachmentDescription {
+            format: color_format,
+            samples: ftypes::SampleCountFlags::TYPE_1,
+            load_op: ftypes::AttachmentLoadOp::CLEAR,
+            store_op: ftypes::AttachmentStoreOp::STORE,
+            initial_layout: ftypes::ImageLayout::UNDEFINED,
+            final_layout: ftypes::ImageLayout::PRESENT_SRC_KHR,
+            ..Default::default()
+        };
         // The depth attachment's stencil ops are DONT_CARE for the
         // same reason post_draw.rs and shadow_draw.rs state
         // (corrective finding 4): no pipeline in this renderer
         // performs stencil operations — the attachment is depth
-        // testing only. Explicit rather than defaulted: ash's
-        // AttachmentDescription::default() zero-fills, and
-        // stencil_load_op = 0 is LOAD, which the validation layer
-        // rejects for a stencil-capable format (the D24 fallback)
-        // with an UNDEFINED initialLayout — VUID-VkAttachmentDescription-
-        // format-06700 (the forced-D24 post-lifecycle gate caught
-        // exactly this: the pass was silent on D32 only because
-        // D32_SFLOAT has no stencil aspect).
-        let depth_attachment = vk::AttachmentDescription::default()
-            .format(depth_format)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-        let attachments = [color_attachment, depth_attachment];
-        let color_reference = vk::AttachmentReference {
-            attachment: 0,
-            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        // testing only. Explicit rather than defaulted: the
+        // transcription's zero-fill leaves stencil_load_op = 0 (LOAD),
+        // which the validation layer rejects for a stencil-capable
+        // format (the D24 fallback) with an UNDEFINED initialLayout —
+        // VUID-VkAttachmentDescription-format-06700 (the forced-D24
+        // post-lifecycle gate caught exactly this: the pass was silent
+        // on D32 only because D32_SFLOAT has no stencil aspect).
+        let depth_attachment = ftypes::AttachmentDescription {
+            format: depth_format,
+            samples: ftypes::SampleCountFlags::TYPE_1,
+            load_op: ftypes::AttachmentLoadOp::CLEAR,
+            store_op: ftypes::AttachmentStoreOp::DONT_CARE,
+            stencil_load_op: ftypes::AttachmentLoadOp::DONT_CARE,
+            stencil_store_op: ftypes::AttachmentStoreOp::DONT_CARE,
+            initial_layout: ftypes::ImageLayout::UNDEFINED,
+            final_layout: ftypes::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            ..Default::default()
         };
-        let depth_reference = vk::AttachmentReference {
+        let attachments = [color_attachment, depth_attachment];
+        let color_reference = ftypes::AttachmentReference {
+            attachment: 0,
+            layout: ftypes::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        };
+        let depth_reference = ftypes::AttachmentReference {
             attachment: 1,
-            layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            layout: ftypes::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
         };
         let color_references = [color_reference];
-        let subpass = vk::SubpassDescription::default()
-            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-            .color_attachments(&color_references)
-            .depth_stencil_attachment(&depth_reference);
-        let dependency = vk::SubpassDependency::default()
-            .src_subpass(vk::SUBPASS_EXTERNAL)
-            .dst_subpass(0)
-            .src_stage_mask(
-                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                    | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
-            )
-            .src_access_mask(vk::AccessFlags::empty())
-            .dst_stage_mask(
-                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                    | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
-            )
-            .dst_access_mask(
-                vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-                    | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-            );
+        // The count/pointer-pair law (the ash-era builder derived the
+        // count from the slice's len() invisibly — stated instead):
+        // color_attachment_count IS the same slice p_color_attachments
+        // rides.
+        let subpass = ftypes::SubpassDescription {
+            pipeline_bind_point: ftypes::PipelineBindPoint::GRAPHICS,
+            color_attachment_count: color_references.len() as u32,
+            p_color_attachments: color_references.as_ptr(),
+            p_depth_stencil_attachment: &depth_reference,
+            ..Default::default()
+        };
+        let dependency = ftypes::SubpassDependency {
+            src_subpass: ftypes::SUBPASS_EXTERNAL,
+            dst_subpass: 0,
+            src_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                | ftypes::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+            src_access_mask: ftypes::AccessFlags::empty(),
+            dst_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                | ftypes::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+            dst_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE
+                | ftypes::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ..Default::default()
+        };
         let subpasses = [subpass];
         let dependencies = [dependency];
-        let render_pass_info = vk::RenderPassCreateInfo::default()
-            .attachments(&attachments)
-            .subpasses(&subpasses)
-            .dependencies(&dependencies);
-        // SAFETY: ash FFI — a fresh device object owned by `out`
-        // from creation (the partial state's finding-G discipline:
-        // `destroy` releases exactly what exists); the create-info
-        // references the stack locals above, alive for the call.
-        out.render_pass = unsafe { ctx.device.create_render_pass(&render_pass_info, None) }
-            .map_err(|error| RendererError::vk(error, "create_render_pass"))?;
+        // The render pass's create-info is MANUAL (the L2b standing
+        // law): the THREE count/pointer pairs are each stated from the
+        // same slice its pointer rides (the ash-era builder's
+        // count-derivation is stated instead of implied).
+        let render_pass_info = ftypes::RenderPassCreateInfo {
+            attachment_count: attachments.len() as u32,
+            p_attachments: attachments.as_ptr(),
+            subpass_count: subpasses.len() as u32,
+            p_subpasses: subpasses.as_ptr(),
+            dependency_count: dependencies.len() as u32,
+            p_dependencies: dependencies.as_ptr(),
+            ..Default::default()
+        };
+        // L3m: the create rides our chain (the wrapper carries the
+        // unsafe inside — the create-info's arrays are stack locals
+        // alive for the call); the fresh pass is `out`'s own from
+        // creation (the partial state's finding-G discipline:
+        // `destroy` releases exactly what exists). The error rides the
+        // seam-9 choke (the vk::Result normalization — the error
+        // surface's own migration is the final landing's).
+        out.render_pass = ctx
+            .ffi_device()
+            .create_render_pass(&render_pass_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_render_pass")
+            })?;
 
         let scene_vert = include_bytes!(concat!(env!("OUT_DIR"), "/scene.vert.spv"));
         let scene_frag = include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv"));
         let atlas_spv = include_bytes!(concat!(env!("OUT_DIR"), "/overlay_atlas.spv"));
 
-        // L3g seam (design §9): resources.rs is migrated — the
-        // returned module is ffi-typed; this file keeps its ash
-        // currency, so the handle round-trips at this edge (the
-        // module-drain + stage reads below ride the ash value).
-        // Collapses at pipelines.rs's own migration.
-        let scene_vert_module =
-            vk::ShaderModule::from_raw(create_shader_module(ctx, scene_vert)?.as_raw());
+        // L3g seam (design §9 — COLLAPSED at this landing, the L3b
+        // truth-up law — all FOUR module sites): resources.rs is
+        // migrated AND this module migrated with it — the returned
+        // module is this module's currency AND the stages' consumption
+        // face (the era's raw round-trips DELETED, not accumulated;
+        // the module-drain + stage reads ride the same value).
+        let scene_vert_module = create_shader_module(ctx, scene_vert)?;
         modules.push(scene_vert_module);
-        // L3g seam (design §9): resources.rs is migrated — the
-        // returned module is ffi-typed; this file keeps its ash
-        // currency, so the handle round-trips at this edge (the
-        // module-drain + stage reads below ride the ash value).
-        // Collapses at pipelines.rs's own migration.
-        let scene_frag_module =
-            vk::ShaderModule::from_raw(create_shader_module(ctx, scene_frag)?.as_raw());
+        let scene_frag_module = create_shader_module(ctx, scene_frag)?;
         modules.push(scene_frag_module);
-        // L3g seam (design §9): resources.rs is migrated — the
-        // returned module is ffi-typed; this file keeps its ash
-        // currency, so the handle round-trips at this edge (the
-        // module-drain + stage reads below ride the ash value).
-        // Collapses at pipelines.rs's own migration.
-        let overlay_vert_module =
-            vk::ShaderModule::from_raw(create_shader_module(ctx, atlas_spv)?.as_raw());
+        let overlay_vert_module = create_shader_module(ctx, atlas_spv)?;
         modules.push(overlay_vert_module);
-        // L3g seam (design §9): resources.rs is migrated — the
-        // returned module is ffi-typed; this file keeps its ash
-        // currency, so the handle round-trips at this edge (the
-        // module-drain + stage reads below ride the ash value).
-        // Collapses at pipelines.rs's own migration.
-        let overlay_frag_module =
-            vk::ShaderModule::from_raw(create_shader_module(ctx, atlas_spv)?.as_raw());
+        let overlay_frag_module = create_shader_module(ctx, atlas_spv)?;
         modules.push(overlay_frag_module);
 
-        let push_range = vk::PushConstantRange::default()
-            .stage_flags(vk::ShaderStageFlags::VERTEX)
-            .offset(0)
-            .size(64);
+        let push_range = ftypes::PushConstantRange {
+            stage_flags: ftypes::ShaderStageFlags::VERTEX,
+            offset: 0,
+            size: 64,
+        };
         let push_ranges = [push_range];
-        let scene_layout_info =
-            vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&push_ranges);
-        // SAFETY: ash FFI — a fresh device object owned by `out`
-        // (finding G's partial-state discipline); the create-info
-        // references the local range array, alive for the call.
-        out.scene_layout = unsafe { ctx.device.create_pipeline_layout(&scene_layout_info, None) }
-            .map_err(|error| RendererError::vk(error, "scene layout"))?;
-        // Named seam site (design §9): the foundation's layout face is
-        // migrated at L3j (the ffi currency); this file's un-migrated
-        // ash pipeline-layout creation takes the value-identical raw
-        // handle. Collapses at pipelines.rs's own migration.
-        let layouts = [vk::DescriptorSetLayout::from_raw(
-            ctx.descriptors.layout.as_raw(),
-        )];
-        let overlay_layout_info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts);
-        // SAFETY: ash FFI — the set layout referenced is the
-        // context's own live descriptor foundation (it outlives
-        // every pipeline state — the manifest's Ownership
-        // invariant); the created layout is `out`'s own.
-        out.overlay_layout = unsafe {
-            ctx.device
-                .create_pipeline_layout(&overlay_layout_info, None)
-        }
-        .map_err(|error| RendererError::vk(error, "overlay layout"))?;
+        // The count/pointer-pair law: push_constant_range_count IS the
+        // same slice p_push_constant_ranges rides.
+        let scene_layout_info = ftypes::PipelineLayoutCreateInfo {
+            push_constant_range_count: push_ranges.len() as u32,
+            p_push_constant_ranges: push_ranges.as_ptr(),
+            ..Default::default()
+        };
+        out.scene_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&scene_layout_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "scene layout")
+            })?;
+        // L3j seam (design §9 — COLLAPSED at this landing — the L3b
+        // truth-up law): the foundation's layout face is the ffi
+        // transcription's currency (descriptors.rs migrated at L3j)
+        // and this module's own now — the set-layouts slice is a
+        // same-typed handoff (the era's raw round-trip DELETED).
+        let layouts = [ctx.descriptors.layout];
+        // The count/pointer-pair law: set_layout_count IS the same
+        // slice p_set_layouts rides. The set layout referenced is the
+        // context's own live descriptor foundation (it outlives every
+        // pipeline state — the manifest's Ownership invariant); the
+        // created layout is `out`'s own.
+        let overlay_layout_info = ftypes::PipelineLayoutCreateInfo {
+            set_layout_count: layouts.len() as u32,
+            p_set_layouts: layouts.as_ptr(),
+            ..Default::default()
+        };
+        out.overlay_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&overlay_layout_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "overlay layout")
+            })?;
 
-        let scene_binding = vk::VertexInputBindingDescription {
+        let scene_binding = ftypes::VertexInputBindingDescription {
             binding: 0,
             stride: std::mem::size_of::<SceneVertex>() as u32,
-            input_rate: vk::VertexInputRate::VERTEX,
+            input_rate: ftypes::VertexInputRate::VERTEX,
         };
         let scene_attributes = [
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: 0,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 1,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: 12,
             },
         ];
-        let overlay_binding = vk::VertexInputBindingDescription {
+        let overlay_binding = ftypes::VertexInputBindingDescription {
             binding: 0,
             stride: std::mem::size_of::<OverlayVertex>() as u32,
-            input_rate: vk::VertexInputRate::VERTEX,
+            input_rate: ftypes::VertexInputRate::VERTEX,
         };
         let overlay_attributes = [
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 0,
-                format: vk::Format::R32G32_SFLOAT,
+                format: ftypes::Format::R32G32_SFLOAT,
                 offset: 0,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 1,
-                format: vk::Format::R32G32B32A32_SFLOAT,
+                format: ftypes::Format::R32G32B32A32_SFLOAT,
                 offset: 8,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 2,
-                format: vk::Format::R32G32_SFLOAT,
+                format: ftypes::Format::R32G32_SFLOAT,
                 offset: std::mem::offset_of!(OverlayVertex, uv) as u32,
             },
         ];
 
-        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
+        // The viewport/scissor ride the DYNAMIC states — the counts
+        // state what the ash-era builder stated (its scalar setters
+        // left the pointers null; the bytes are reproduced exactly;
+        // the smoke-proven sky form the audits pin).
+        let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+            viewport_count: 1,
+            scissor_count: 1,
+            ..Default::default()
+        };
         // The orientation corrective (A5 — the winding audit): with
         // `perspective()` no longer negating Y, exactly ONE Y flip
         // remains on every geometry chain — the shader-boundary
@@ -1604,73 +1669,125 @@ impl PipelineState {
         // corrected) — no earlier test ever asserted overlay pixels,
         // so the glyphs had never actually rendered. Both pipelines
         // still cull BACK faces.
-        let scene_rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::BACK)
-            .front_face(vk::FrontFace::CLOCKWISE)
-            .line_width(1.0);
-        let overlay_rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::BACK)
-            .front_face(vk::FrontFace::CLOCKWISE)
-            .line_width(1.0);
-        let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-        let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-        let dynamic_state =
-            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-        let color_blend_attachment = vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA);
-        let color_blend_attachments = [color_blend_attachment];
-        let color_blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&color_blend_attachments);
-
-        let scene_depth = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(true)
-            .depth_compare_op(vk::CompareOp::LESS);
-        let scene_bindings = [scene_binding];
-        let scene_vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&scene_bindings)
-            .vertex_attribute_descriptions(&scene_attributes);
-        let scene_input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-        let scene_stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(scene_vert_module)
-                .name(ENTRY_MAIN),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(scene_frag_module)
-                .name(ENTRY_MAIN),
+        let scene_rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+            polygon_mode: ftypes::PolygonMode::FILL,
+            cull_mode: ftypes::CullModeFlags::BACK,
+            front_face: ftypes::FrontFace::CLOCKWISE,
+            line_width: 1.0,
+            ..Default::default()
+        };
+        let overlay_rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+            polygon_mode: ftypes::PolygonMode::FILL,
+            cull_mode: ftypes::CullModeFlags::BACK,
+            front_face: ftypes::FrontFace::CLOCKWISE,
+            line_width: 1.0,
+            ..Default::default()
+        };
+        let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+            rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+            ..Default::default()
+        };
+        let dynamic_states = [
+            ftypes::DynamicState::VIEWPORT,
+            ftypes::DynamicState::SCISSOR,
         ];
-        let scene_info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&scene_stages)
-            .vertex_input_state(&scene_vertex_input)
-            .input_assembly_state(&scene_input_assembly)
-            .viewport_state(&viewport_state)
-            .rasterization_state(&scene_rasterizer)
-            .multisample_state(&multisampling)
-            .depth_stencil_state(&scene_depth)
-            .color_blend_state(&color_blend)
-            .dynamic_state(&dynamic_state)
-            .layout(out.scene_layout)
-            .render_pass(out.render_pass)
-            .subpass(0);
-        // SAFETY: ash FFI — every handle the create-info references
-        // is live: the shader modules are tracked in `modules`
-        // (destroyed only after this function returns), the layout
-        // and render pass were created into `out` above, and the
-        // pipeline cache is the context's own device-lifetime
-        // object; the batch holds exactly one create-info, so the
-        // [0] index is in bounds, and the created pipeline is
-        // `out`'s own (finding G).
-        out.scene_pipeline = unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[scene_info], None)
-        }
-        .map_err(|(_, error)| RendererError::vk(error, "scene pipeline"))?[0];
+        // The count/pointer-pair law: dynamic_state_count IS the same
+        // slice p_dynamic_states rides.
+        let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+            dynamic_state_count: dynamic_states.len() as u32,
+            p_dynamic_states: dynamic_states.as_ptr(),
+            ..Default::default()
+        };
+        let color_blend_attachment = ftypes::PipelineColorBlendAttachmentState {
+            color_write_mask: ftypes::ColorComponentFlags::RGBA,
+            ..Default::default()
+        };
+        let color_blend_attachments = [color_blend_attachment];
+        // The count/pointer-pair law: attachment_count IS the same
+        // slice p_attachments rides.
+        let color_blend = ftypes::PipelineColorBlendStateCreateInfo {
+            attachment_count: color_blend_attachments.len() as u32,
+            p_attachments: color_blend_attachments.as_ptr(),
+            ..Default::default()
+        };
+
+        let scene_depth = ftypes::PipelineDepthStencilStateCreateInfo {
+            depth_test_enable: ftypes::TRUE,
+            depth_write_enable: ftypes::TRUE,
+            depth_compare_op: ftypes::CompareOp::LESS,
+            ..Default::default()
+        };
+        let scene_bindings = [scene_binding];
+        // The count/pointer-pair laws: each count IS the same slice
+        // its pointer rides.
+        let scene_vertex_input = ftypes::PipelineVertexInputStateCreateInfo {
+            vertex_binding_description_count: scene_bindings.len() as u32,
+            p_vertex_binding_descriptions: scene_bindings.as_ptr(),
+            vertex_attribute_description_count: scene_attributes.len() as u32,
+            p_vertex_attribute_descriptions: scene_attributes.as_ptr(),
+            ..Default::default()
+        };
+        let scene_input_assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+            topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+            ..Default::default()
+        };
+        let scene_stages = [
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::VERTEX,
+                module: scene_vert_module,
+                p_name: ENTRY_MAIN.as_ptr(),
+                ..Default::default()
+            },
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::FRAGMENT,
+                module: scene_frag_module,
+                p_name: ENTRY_MAIN.as_ptr(),
+                ..Default::default()
+            },
+        ];
+        // The graphics-pipeline create-info is MANUAL (the L2b
+        // standing law — the §4a count/pointer-pair state at every
+        // array; the era's builder-derived counts are stated instead
+        // of implied). The state pointers ride the stack locals above,
+        // alive for the call; the tail Default reproduces the era's
+        // zero-fill (base_pipeline_handle/index included — the bytes
+        // are the ash-era's exactly).
+        let scene_info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: scene_stages.len() as u32,
+            p_stages: scene_stages.as_ptr(),
+            p_vertex_input_state: &scene_vertex_input,
+            p_input_assembly_state: &scene_input_assembly,
+            p_viewport_state: &viewport_state,
+            p_rasterization_state: &scene_rasterizer,
+            p_multisample_state: &multisampling,
+            p_depth_stencil_state: &scene_depth,
+            p_color_blend_state: &color_blend,
+            p_dynamic_state: &dynamic_state,
+            layout: out.scene_layout,
+            render_pass: out.render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // The creation rides our chain (the wrapper carries the unsafe
+        // inside — the SAFETY contract: every handle the create-info
+        // references is live: the shader modules are tracked in
+        // `modules` (destroyed only after this function returns), the
+        // layout and render pass were created into `out` above, and
+        // the pipeline cache is the context's own device-lifetime
+        // object; the single requested creation produces no valid
+        // handle on failure, so nothing leaks; the created pipeline is
+        // `out`'s own (finding G)). Interior seam (design §9): the
+        // context's pipeline_cache field is ash-typed — the raw
+        // round-trip collapses at the context-residue landing that
+        // owns the field type (the named edge the L3b sky-era
+        // precedent carries).
+        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        out.scene_pipeline = ctx
+            .ffi_device()
+            .create_graphics_pipelines(cache, &scene_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "scene pipeline")
+            })?;
 
         if let Some(corner) = &ctx.corner {
             // CA-01: the corner group STAGES here too — the
@@ -1682,60 +1799,89 @@ impl PipelineState {
             group.adopt_into(out);
         }
 
-        let overlay_blend_attachment = vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA)
-            .blend_enable(true)
-            .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
-            .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-            .color_blend_op(vk::BlendOp::ADD)
-            .src_alpha_blend_factor(vk::BlendFactor::ONE)
-            .dst_alpha_blend_factor(vk::BlendFactor::ZERO)
-            .alpha_blend_op(vk::BlendOp::ADD);
+        let overlay_blend_attachment = ftypes::PipelineColorBlendAttachmentState {
+            color_write_mask: ftypes::ColorComponentFlags::RGBA,
+            blend_enable: ftypes::TRUE,
+            src_color_blend_factor: ftypes::BlendFactor::SRC_ALPHA,
+            dst_color_blend_factor: ftypes::BlendFactor::ONE_MINUS_SRC_ALPHA,
+            color_blend_op: ftypes::BlendOp::ADD,
+            src_alpha_blend_factor: ftypes::BlendFactor::ONE,
+            dst_alpha_blend_factor: ftypes::BlendFactor::ZERO,
+            alpha_blend_op: ftypes::BlendOp::ADD,
+        };
         let overlay_blend_attachments = [overlay_blend_attachment];
-        let overlay_blend = vk::PipelineColorBlendStateCreateInfo::default()
-            .attachments(&overlay_blend_attachments);
-        let overlay_no_depth = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(false)
-            .depth_write_enable(false);
+        // The count/pointer-pair law: attachment_count IS the same
+        // slice p_attachments rides.
+        let overlay_blend = ftypes::PipelineColorBlendStateCreateInfo {
+            attachment_count: overlay_blend_attachments.len() as u32,
+            p_attachments: overlay_blend_attachments.as_ptr(),
+            ..Default::default()
+        };
+        let overlay_no_depth = ftypes::PipelineDepthStencilStateCreateInfo {
+            depth_test_enable: 0,
+            depth_write_enable: 0,
+            ..Default::default()
+        };
         let overlay_bindings = [overlay_binding];
-        let overlay_vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&overlay_bindings)
-            .vertex_attribute_descriptions(&overlay_attributes);
-        let overlay_input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+        // The count/pointer-pair laws: each count IS the same slice
+        // its pointer rides.
+        let overlay_vertex_input = ftypes::PipelineVertexInputStateCreateInfo {
+            vertex_binding_description_count: overlay_bindings.len() as u32,
+            p_vertex_binding_descriptions: overlay_bindings.as_ptr(),
+            vertex_attribute_description_count: overlay_attributes.len() as u32,
+            p_vertex_attribute_descriptions: overlay_attributes.as_ptr(),
+            ..Default::default()
+        };
+        let overlay_input_assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+            topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+            ..Default::default()
+        };
         let overlay_stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(overlay_vert_module)
-                .name(c"vs_main"),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(overlay_frag_module)
-                .name(c"fs_main"),
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::VERTEX,
+                module: overlay_vert_module,
+                p_name: c"vs_main".as_ptr(),
+                ..Default::default()
+            },
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::FRAGMENT,
+                module: overlay_frag_module,
+                p_name: c"fs_main".as_ptr(),
+                ..Default::default()
+            },
         ];
-        let overlay_info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&overlay_stages)
-            .vertex_input_state(&overlay_vertex_input)
-            .input_assembly_state(&overlay_input_assembly)
-            .viewport_state(&viewport_state)
-            .rasterization_state(&overlay_rasterizer)
-            .multisample_state(&multisampling)
-            .depth_stencil_state(&overlay_no_depth)
-            .color_blend_state(&overlay_blend)
-            .dynamic_state(&dynamic_state)
-            .layout(out.overlay_layout)
-            .render_pass(out.render_pass)
-            .subpass(0);
-        // SAFETY: ash FFI — the same live-reference discipline as
-        // the scene pipeline above (the tracked modules, `out`'s
-        // layout and render pass, the context's cache); one
-        // create-info, so [0] is in bounds; the created pipeline is
-        // `out`'s own.
-        out.overlay_pipeline = unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[overlay_info], None)
-        }
-        .map_err(|(_, error)| RendererError::vk(error, "overlay pipeline"))?[0];
+        // The graphics-pipeline create-info is MANUAL (as the scene
+        // pipeline's above — the §4a state at every array; the tail
+        // Default reproduces the era's zero-fill exactly).
+        let overlay_info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: overlay_stages.len() as u32,
+            p_stages: overlay_stages.as_ptr(),
+            p_vertex_input_state: &overlay_vertex_input,
+            p_input_assembly_state: &overlay_input_assembly,
+            p_viewport_state: &viewport_state,
+            p_rasterization_state: &overlay_rasterizer,
+            p_multisample_state: &multisampling,
+            p_depth_stencil_state: &overlay_no_depth,
+            p_color_blend_state: &overlay_blend,
+            p_dynamic_state: &dynamic_state,
+            layout: out.overlay_layout,
+            render_pass: out.render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // The creation rides our chain (the same live-reference
+        // discipline as the scene pipeline above — the tracked modules,
+        // `out`'s layout and render pass, the context's cache; the
+        // single requested creation produces no valid handle on
+        // failure; the created pipeline is `out`'s own;
+        // `pipeline_cache`'s interior seam is named at the scene
+        // creation above).
+        out.overlay_pipeline = ctx
+            .ffi_device()
+            .create_graphics_pipelines(cache, &overlay_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "overlay pipeline")
+            })?;
 
         Ok(())
     }
@@ -1773,58 +1919,88 @@ impl PipelineState {
     fn assemble_corner_pipelines(
         ctx: &VulkanContext,
         corner: &corner::CornerResources,
-        render_pass: vk::RenderPass,
+        render_pass: ftypes::RenderPass,
     ) -> Result<CornerPipelineGroup, RendererError> {
         // The branch's shared config, verbatim (the scene pipeline's
-        // own assembly above defines each value's contract).
-        let scene_binding = vk::VertexInputBindingDescription {
+        // own assembly above defines each value's contract) — MANUAL
+        // transcriptions of the era's builder chains (the L2b
+        // standing law; the tail Defaults reproduce the era's
+        // zero-fill exactly).
+        let scene_binding = ftypes::VertexInputBindingDescription {
             binding: 0,
             stride: std::mem::size_of::<SceneVertex>() as u32,
-            input_rate: vk::VertexInputRate::VERTEX,
+            input_rate: ftypes::VertexInputRate::VERTEX,
         };
         let scene_attributes = [
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: 0,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 1,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: 12,
             },
         ];
-        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
-        let scene_rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::BACK)
-            .front_face(vk::FrontFace::CLOCKWISE)
-            .line_width(1.0);
-        let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-        let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-        let dynamic_state =
-            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-        let color_blend_attachment = vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA);
+        let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+            viewport_count: 1,
+            scissor_count: 1,
+            ..Default::default()
+        };
+        let scene_rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+            polygon_mode: ftypes::PolygonMode::FILL,
+            cull_mode: ftypes::CullModeFlags::BACK,
+            front_face: ftypes::FrontFace::CLOCKWISE,
+            line_width: 1.0,
+            ..Default::default()
+        };
+        let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+            rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+            ..Default::default()
+        };
+        let dynamic_states = [
+            ftypes::DynamicState::VIEWPORT,
+            ftypes::DynamicState::SCISSOR,
+        ];
+        // The count/pointer-pair law: dynamic_state_count IS the same
+        // slice p_dynamic_states rides.
+        let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+            dynamic_state_count: dynamic_states.len() as u32,
+            p_dynamic_states: dynamic_states.as_ptr(),
+            ..Default::default()
+        };
+        let color_blend_attachment = ftypes::PipelineColorBlendAttachmentState {
+            color_write_mask: ftypes::ColorComponentFlags::RGBA,
+            ..Default::default()
+        };
         let color_blend_attachments = [color_blend_attachment];
-        let color_blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&color_blend_attachments);
-        let scene_depth = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(true)
-            .depth_compare_op(vk::CompareOp::LESS);
-        let scene_input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-        let stage = |flags, module, name| {
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(flags)
-                .module(module)
-                .name(name)
+        // The count/pointer-pair law: attachment_count IS the same
+        // slice p_attachments rides.
+        let color_blend = ftypes::PipelineColorBlendStateCreateInfo {
+            attachment_count: color_blend_attachments.len() as u32,
+            p_attachments: color_blend_attachments.as_ptr(),
+            ..Default::default()
+        };
+        let scene_depth = ftypes::PipelineDepthStencilStateCreateInfo {
+            depth_test_enable: ftypes::TRUE,
+            depth_write_enable: ftypes::TRUE,
+            depth_compare_op: ftypes::CompareOp::LESS,
+            ..Default::default()
+        };
+        let scene_input_assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+            topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+            ..Default::default()
+        };
+        let stage = |flags: ftypes::ShaderStageFlags, module: ftypes::ShaderModule, name: &CStr| {
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: flags,
+                module,
+                p_name: name.as_ptr(),
+                ..Default::default()
+            }
         };
 
         // The lit mesh pipeline (lit_scene.spv — the shader pair the
@@ -1832,7 +2008,7 @@ impl PipelineState {
         // 32-byte stride, the normal/uv attributes at the LitVertex
         // offsets, CCW front face (the lit meshes wind about their
         // outward normals).
-        let mut modules: Vec<vk::ShaderModule> = Vec::new();
+        let mut modules: Vec<ftypes::ShaderModule> = Vec::new();
         let mut group = CornerPipelineGroup::new(ctx);
         let result = Self::assemble_corner_pipeline_objects(
             ctx,
@@ -1851,13 +2027,14 @@ impl PipelineState {
             stage,
             &mut modules,
         );
-        // SAFETY: the modules were consumed by the pipeline creations
-        // above (or the build failed — the pipelines that captured a
-        // module exist only after its creation call succeeded).
-        unsafe {
-            for module in modules.drain(..) {
-                ctx.device.destroy_shader_module(module, None);
-            }
+        // The modules were consumed by the pipeline creations above
+        // (or the build failed — the pipelines that captured a module
+        // exist only after its creation call succeeded); each is
+        // destroyed exactly once — the vec drains here through our
+        // chain (L3m: resources.rs returned them in this currency
+        // already; no round-trip).
+        for module in modules.drain(..) {
+            ctx.ffi_device().destroy_shader_module(module);
         }
         result.map(|()| group)
     }
@@ -1872,103 +2049,129 @@ impl PipelineState {
     fn assemble_corner_pipeline_objects(
         ctx: &VulkanContext,
         corner: &corner::CornerResources,
-        render_pass: vk::RenderPass,
+        render_pass: ftypes::RenderPass,
         group: &mut CornerPipelineGroup,
-        scene_binding: &vk::VertexInputBindingDescription,
-        scene_attributes: &[vk::VertexInputAttributeDescription; 2],
-        viewport_state: &vk::PipelineViewportStateCreateInfo,
-        scene_rasterizer: &vk::PipelineRasterizationStateCreateInfo,
-        multisampling: &vk::PipelineMultisampleStateCreateInfo,
-        color_blend: &vk::PipelineColorBlendStateCreateInfo,
-        scene_depth: &vk::PipelineDepthStencilStateCreateInfo,
-        scene_input_assembly: &vk::PipelineInputAssemblyStateCreateInfo,
-        dynamic_state: &vk::PipelineDynamicStateCreateInfo,
+        scene_binding: &ftypes::VertexInputBindingDescription,
+        scene_attributes: &[ftypes::VertexInputAttributeDescription; 2],
+        viewport_state: &ftypes::PipelineViewportStateCreateInfo,
+        scene_rasterizer: &ftypes::PipelineRasterizationStateCreateInfo,
+        multisampling: &ftypes::PipelineMultisampleStateCreateInfo,
+        color_blend: &ftypes::PipelineColorBlendStateCreateInfo,
+        scene_depth: &ftypes::PipelineDepthStencilStateCreateInfo,
+        scene_input_assembly: &ftypes::PipelineInputAssemblyStateCreateInfo,
+        dynamic_state: &ftypes::PipelineDynamicStateCreateInfo,
         stage: impl Fn(
-            vk::ShaderStageFlags,
-            vk::ShaderModule,
+            ftypes::ShaderStageFlags,
+            ftypes::ShaderModule,
             &'static std::ffi::CStr,
-        ) -> vk::PipelineShaderStageCreateInfo,
-        modules: &mut Vec<vk::ShaderModule>,
+        ) -> ftypes::PipelineShaderStageCreateInfo,
+        modules: &mut Vec<ftypes::ShaderModule>,
     ) -> Result<(), RendererError> {
         use crate::lit_mesh::LitVertex;
-        // L3g seam (design §9): as above (the lit modules' arm) —
-        // the round-trip sits at the creation edge so the
-        // module-drain + stage reads below ride the ash value.
-        let module = vk::ShaderModule::from_raw(
-            create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
-            )?
-            .as_raw(),
-        );
+        // L3g seam (design §9 — COLLAPSED at this landing — the
+        // L3b truth-up law, all THREE module arms): resources.rs is
+        // migrated AND this module migrated with it — the returned
+        // module is this module's currency AND the stages' consumption
+        // face (the era's raw round-trips DELETED, not accumulated;
+        // the module-drain + stage reads ride the same value).
+        let module = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
+        )?;
         modules.push(module);
         // CA-01 fault knob: the step succeeded — a plan armed here
         // fires with the module created, exercising the caller's
         // module-drain release.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::LitModule)?;
-        // L3c seam (design §9 — the raw-handle conversion at the
-        // un-migrated caller's edge): corner.rs is migrated — the
-        // layout field is ffi-typed; this file remains un-migrated and
-        // creates the lit layout ash-typed through the veneer (the
-        // group's scoped owner, unchanged). The conversion collapses at
-        // pipelines.rs's own migration (design §8's mid band).
-        let layouts = [vk::DescriptorSetLayout::from_raw(corner.layout.as_raw())];
-        // SAFETY: corner owns its descriptor layout across pipeline replacements;
-        // the group's scoped owner owns the pipeline layout immediately.
-        group.lit_layout = unsafe {
-            ctx.device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts),
-                None,
-            )
-        }
-        .map_err(|e| RendererError::vk(e, "lit layout"))?;
+        // L3c seam (design §9 — COLLAPSED at this landing — the
+        // L3b truth-up law): corner.rs is migrated AND this module
+        // migrated with it — the layout field is this module's
+        // currency now (the era's raw round-trip DELETED). The
+        // pipeline layout's create-info is MANUAL (the count/pointer
+        // law — `set_layout_count` states the same slice its pointer
+        // rides). The contract comment rides on (the wrapper carries
+        // the unsafe inside): corner owns its descriptor layout across
+        // pipeline replacements; the group's scoped owner owns the
+        // pipeline layout immediately.
+        let layouts = [corner.layout];
+        let lit_layout_info = ftypes::PipelineLayoutCreateInfo {
+            set_layout_count: layouts.len() as u32,
+            p_set_layouts: layouts.as_ptr(),
+            ..Default::default()
+        };
+        group.lit_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&lit_layout_info)
+            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "lit layout"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::LitLayout)?;
         let stages = [
-            stage(vk::ShaderStageFlags::VERTEX, module, c"vs_main"),
-            stage(vk::ShaderStageFlags::FRAGMENT, module, c"fs_main"),
+            stage(ftypes::ShaderStageFlags::VERTEX, module, c"vs_main"),
+            stage(ftypes::ShaderStageFlags::FRAGMENT, module, c"fs_main"),
         ];
-        let bindings = [vk::VertexInputBindingDescription {
+        let bindings = [ftypes::VertexInputBindingDescription {
             stride: size_of::<LitVertex>() as u32,
             ..*scene_binding
         }];
         let attributes = [
             scene_attributes[0],
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 offset: std::mem::offset_of!(LitVertex, normal) as u32,
                 ..scene_attributes[1]
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 2,
                 binding: 0,
-                format: vk::Format::R32G32_SFLOAT,
+                format: ftypes::Format::R32G32_SFLOAT,
                 offset: std::mem::offset_of!(LitVertex, uv) as u32,
             },
         ];
-        let inputs = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&bindings)
-            .vertex_attribute_descriptions(&attributes);
+        // The count/pointer-pair laws: each count IS the same slice
+        // its pointer rides.
+        let inputs = ftypes::PipelineVertexInputStateCreateInfo {
+            vertex_binding_description_count: bindings.len() as u32,
+            p_vertex_binding_descriptions: bindings.as_ptr(),
+            vertex_attribute_description_count: attributes.len() as u32,
+            p_vertex_attribute_descriptions: attributes.as_ptr(),
+            ..Default::default()
+        };
         // The corner mesh winds CCW about its outward normals.
-        let raster = scene_rasterizer.front_face(vk::FrontFace::COUNTER_CLOCKWISE);
-        let info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&stages)
-            .vertex_input_state(&inputs)
-            .input_assembly_state(scene_input_assembly)
-            .viewport_state(viewport_state)
-            .rasterization_state(&raster)
-            .multisample_state(multisampling)
-            .depth_stencil_state(scene_depth)
-            .color_blend_state(color_blend)
-            .dynamic_state(dynamic_state)
-            .layout(group.lit_layout)
-            .render_pass(render_pass)
-            .subpass(0);
-        // SAFETY: same render pass, depth and viewport contract as the world pipeline.
-        group.lit_pipeline = unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[info], None)
-        }
-        .map_err(|(_, e)| RendererError::vk(e, "lit pipeline"))?[0];
+        let mut raster = *scene_rasterizer;
+        raster.front_face = ftypes::FrontFace::COUNTER_CLOCKWISE;
+        // The graphics-pipeline create-info is MANUAL (the L2b
+        // standing law — the §4a state at every array; the tail
+        // Default reproduces the era's zero-fill exactly).
+        let info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: stages.len() as u32,
+            p_stages: stages.as_ptr(),
+            p_vertex_input_state: &inputs,
+            p_input_assembly_state: scene_input_assembly,
+            p_viewport_state: viewport_state,
+            p_rasterization_state: &raster,
+            p_multisample_state: multisampling,
+            p_depth_stencil_state: scene_depth,
+            p_color_blend_state: color_blend,
+            p_dynamic_state: dynamic_state,
+            layout: group.lit_layout,
+            render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // The creation rides our chain (the same live-reference
+        // discipline as the scene pipeline — the tracked modules, the
+        // group's layout, the render pass, the context's cache; the
+        // single requested creation produces no valid handle on
+        // failure, so nothing leaks; created handle goes to the group's
+        // scoped owner (CA-01); the same render pass, depth and
+        // viewport contract as the world pipeline). `pipeline_cache`'s
+        // interior seam (the ash-typed field) is the named edge the
+        // L3b sky-era precedent carries — it collapses at the
+        // context-residue landing that owns the field type.
+        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        group.lit_pipeline = ctx
+            .ffi_device()
+            .create_graphics_pipelines(cache, &info)
+            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "lit pipeline"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::LitPipeline)?;
 
@@ -1985,110 +2188,124 @@ impl PipelineState {
         // as R32G32B32A32_SFLOAT: the four column-major matrix
         // columns then the tint vec4 — the
         // proxy_instances::pack layout, byte-pinned by tests).
-        // L3g seam (design §9): as above (the proxy modules' arm) —
-        // the round-trip sits at the creation edge so the
-        // module-drain + stage reads below ride the ash value.
-        let module = vk::ShaderModule::from_raw(
-            create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv")),
-            )?
-            .as_raw(),
-        );
+        // L3g seam (design §9 — COLLAPSED at this landing, as the
+        // lit module's arm above — the L3b truth-up law).
+        let module = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv")),
+        )?;
         modules.push(module);
         // CA-01 fault knob: the proxy module exists — the drain below
         // releases it when a later step's plan fires.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::ProxyModule)?;
-        // SAFETY: corner owns its descriptor layout across pipeline
+        // The same corner-owned layout, the same MANUAL
+        // count/pointer-pair create-info (the SAFETY contract rides on
+        // as a comment — the wrapper carries the unsafe inside):
+        // corner owns its descriptor layout across pipeline
         // replacements; the group's scoped owner owns the pipeline
         // layout immediately.
-        group.proxy_layout = unsafe {
-            ctx.device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts),
-                None,
-            )
-        }
-        .map_err(|e| RendererError::vk(e, "proxy layout"))?;
+        let proxy_layout_info = ftypes::PipelineLayoutCreateInfo {
+            set_layout_count: layouts.len() as u32,
+            p_set_layouts: layouts.as_ptr(),
+            ..Default::default()
+        };
+        group.proxy_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&proxy_layout_info)
+            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "proxy layout"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::ProxyLayout)?;
         let proxy_stages = [
-            stage(vk::ShaderStageFlags::VERTEX, module, c"vs_main"),
-            stage(vk::ShaderStageFlags::FRAGMENT, module, c"fs_main"),
+            stage(ftypes::ShaderStageFlags::VERTEX, module, c"vs_main"),
+            stage(ftypes::ShaderStageFlags::FRAGMENT, module, c"fs_main"),
         ];
-        let mesh_binding = vk::VertexInputBindingDescription {
+        let mesh_binding = ftypes::VertexInputBindingDescription {
             binding: 0,
             stride: std::mem::size_of::<crate::proxy_mesh::ProxyVertex>() as u32,
-            input_rate: vk::VertexInputRate::VERTEX,
+            input_rate: ftypes::VertexInputRate::VERTEX,
         };
-        let instance_binding = vk::VertexInputBindingDescription {
+        let instance_binding = ftypes::VertexInputBindingDescription {
             binding: 1,
             stride: crate::proxy_instances::INSTANCE_STRIDE as u32,
-            input_rate: vk::VertexInputRate::INSTANCE,
+            input_rate: ftypes::VertexInputRate::INSTANCE,
         };
         let proxy_bindings = [mesh_binding, instance_binding];
-        let vec4 = vk::Format::R32G32B32A32_SFLOAT;
+        let vec4 = ftypes::Format::R32G32B32A32_SFLOAT;
         let proxy_attributes = [
             scene_attributes[0],
             scene_attributes[1],
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 2,
                 binding: 0,
-                format: vk::Format::R32G32_SFLOAT,
+                format: ftypes::Format::R32G32_SFLOAT,
                 offset: std::mem::offset_of!(crate::proxy_mesh::ProxyVertex, uv) as u32,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 3,
                 binding: 1,
                 format: vec4,
                 offset: 0,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 4,
                 binding: 1,
                 format: vec4,
                 offset: 16,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 5,
                 binding: 1,
                 format: vec4,
                 offset: 32,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 6,
                 binding: 1,
                 format: vec4,
                 offset: 48,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 location: 7,
                 binding: 1,
                 format: vec4,
                 offset: 64,
             },
         ];
-        let proxy_inputs = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&proxy_bindings)
-            .vertex_attribute_descriptions(&proxy_attributes);
-        let proxy_info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&proxy_stages)
-            .vertex_input_state(&proxy_inputs)
-            .input_assembly_state(scene_input_assembly)
-            .viewport_state(viewport_state)
-            .rasterization_state(&raster)
-            .multisample_state(multisampling)
-            .depth_stencil_state(scene_depth)
-            .color_blend_state(color_blend)
-            .dynamic_state(dynamic_state)
-            .layout(group.proxy_layout)
-            .render_pass(render_pass)
-            .subpass(0);
-        // SAFETY: same render pass, depth and viewport contract as the lit pipeline.
-        group.proxy_pipeline = unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[proxy_info], None)
-        }
-        .map_err(|(_, e)| RendererError::vk(e, "proxy pipeline"))?[0];
+        // The count/pointer-pair laws: each count IS the same slice
+        // its pointer rides.
+        let proxy_inputs = ftypes::PipelineVertexInputStateCreateInfo {
+            vertex_binding_description_count: proxy_bindings.len() as u32,
+            p_vertex_binding_descriptions: proxy_bindings.as_ptr(),
+            vertex_attribute_description_count: proxy_attributes.len() as u32,
+            p_vertex_attribute_descriptions: proxy_attributes.as_ptr(),
+            ..Default::default()
+        };
+        // The graphics-pipeline create-info is MANUAL (as the lit
+        // pipeline's above — the §4a state at every array; the tail
+        // Default reproduces the era's zero-fill exactly).
+        let proxy_info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: proxy_stages.len() as u32,
+            p_stages: proxy_stages.as_ptr(),
+            p_vertex_input_state: &proxy_inputs,
+            p_input_assembly_state: scene_input_assembly,
+            p_viewport_state: viewport_state,
+            p_rasterization_state: &raster,
+            p_multisample_state: multisampling,
+            p_depth_stencil_state: scene_depth,
+            p_color_blend_state: color_blend,
+            p_dynamic_state: dynamic_state,
+            layout: group.proxy_layout,
+            render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // The creation rides our chain (as the lit pipeline's above —
+        // `cache`'s interior seam is named there; the same render
+        // pass, depth and viewport contract as the lit pipeline).
+        group.proxy_pipeline = ctx
+            .ffi_device()
+            .create_graphics_pipelines(cache, &proxy_info)
+            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "proxy pipeline"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::ProxyPipeline)?;
 
@@ -2108,58 +2325,67 @@ impl PipelineState {
         // alpha ONE/ZERO, ADD). The layout is the SAME corner
         // proxy layout, so the rain material's corner sets bind
         // unchanged.
-        // L3g seam (design §9): as above (the rain module's arm) —
-        // the round-trip sits at the creation edge so the
-        // module-drain + stage reads below ride the ash value.
-        let rain_module = vk::ShaderModule::from_raw(
-            create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/particle.spv")),
-            )?
-            .as_raw(),
-        );
+        // L3g seam (design §9 — COLLAPSED at this landing, as the
+        // module arms above — the L3b truth-up law).
+        let rain_module = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/particle.spv")),
+        )?;
         modules.push(rain_module);
         // CA-01 fault knob: the rain module exists — the drain below
         // releases it when the rain pipeline's plan fires.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::RainModule)?;
         let rain_stages = [
-            stage(vk::ShaderStageFlags::VERTEX, rain_module, c"vs_main"),
-            stage(vk::ShaderStageFlags::FRAGMENT, rain_module, c"fs_main"),
+            stage(ftypes::ShaderStageFlags::VERTEX, rain_module, c"vs_main"),
+            stage(ftypes::ShaderStageFlags::FRAGMENT, rain_module, c"fs_main"),
         ];
-        let rain_depth = scene_depth.depth_write_enable(false);
-        let rain_blend_attachment = vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA)
-            .blend_enable(true)
-            .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
-            .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-            .color_blend_op(vk::BlendOp::ADD)
-            .src_alpha_blend_factor(vk::BlendFactor::ONE)
-            .dst_alpha_blend_factor(vk::BlendFactor::ZERO)
-            .alpha_blend_op(vk::BlendOp::ADD);
+        let mut rain_depth = *scene_depth;
+        rain_depth.depth_write_enable = 0;
+        let rain_blend_attachment = ftypes::PipelineColorBlendAttachmentState {
+            color_write_mask: ftypes::ColorComponentFlags::RGBA,
+            blend_enable: ftypes::TRUE,
+            src_color_blend_factor: ftypes::BlendFactor::SRC_ALPHA,
+            dst_color_blend_factor: ftypes::BlendFactor::ONE_MINUS_SRC_ALPHA,
+            color_blend_op: ftypes::BlendOp::ADD,
+            src_alpha_blend_factor: ftypes::BlendFactor::ONE,
+            dst_alpha_blend_factor: ftypes::BlendFactor::ZERO,
+            alpha_blend_op: ftypes::BlendOp::ADD,
+        };
         let rain_blend_attachments = [rain_blend_attachment];
-        let rain_blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&rain_blend_attachments);
-        let rain_info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&rain_stages)
-            .vertex_input_state(&proxy_inputs)
-            .input_assembly_state(scene_input_assembly)
-            .viewport_state(viewport_state)
-            .rasterization_state(&raster)
-            .multisample_state(multisampling)
-            .depth_stencil_state(&rain_depth)
-            .color_blend_state(&rain_blend)
-            .dynamic_state(dynamic_state)
-            .layout(group.proxy_layout)
-            .render_pass(render_pass)
-            .subpass(0);
-        // SAFETY: same render pass and viewport contract as the
-        // proxy pipeline; the module/layout are the live objects
-        // above.
-        group.rain_pipeline = unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[rain_info], None)
-        }
-        .map_err(|(_, e)| RendererError::vk(e, "rain pipeline"))?[0];
+        // The count/pointer-pair law: attachment_count IS the same
+        // slice p_attachments rides.
+        let rain_blend = ftypes::PipelineColorBlendStateCreateInfo {
+            attachment_count: rain_blend_attachments.len() as u32,
+            p_attachments: rain_blend_attachments.as_ptr(),
+            ..Default::default()
+        };
+        // The graphics-pipeline create-info is MANUAL (as the proxy
+        // pipeline's above — the §4a state at every array; the tail
+        // Default reproduces the era's zero-fill exactly).
+        let rain_info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: rain_stages.len() as u32,
+            p_stages: rain_stages.as_ptr(),
+            p_vertex_input_state: &proxy_inputs,
+            p_input_assembly_state: scene_input_assembly,
+            p_viewport_state: viewport_state,
+            p_rasterization_state: &raster,
+            p_multisample_state: multisampling,
+            p_depth_stencil_state: &rain_depth,
+            p_color_blend_state: &rain_blend,
+            p_dynamic_state: dynamic_state,
+            layout: group.proxy_layout,
+            render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // The creation rides our chain (as the proxy pipeline's above
+        // — `cache`'s interior seam is named there; the same render
+        // pass and viewport contract; the module/layout are the live
+        // objects above).
+        group.rain_pipeline = ctx
+            .ffi_device()
+            .create_graphics_pipelines(cache, &rain_info)
+            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "rain pipeline"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::RainPipeline)?;
         Ok(())
@@ -2194,7 +2420,7 @@ impl PipelineState {
         &mut self,
         ctx: &VulkanContext,
     ) -> Result<(), RendererError> {
-        if self.lit_pipeline != vk::Pipeline::null() {
+        if self.lit_pipeline != ftypes::Pipeline::null() {
             return Ok(());
         }
         let Some(corner) = ctx.corner.as_ref() else {
@@ -2267,113 +2493,114 @@ impl PipelineState {
     /// quarantined-then-retried attach leaves the pair equal, the
     /// same proof a rolled-back attach carries.
     pub(crate) fn release_corner_group(&mut self, ctx: &VulkanContext) {
-        // SAFETY: the handles are this state's own (adopted from the
-        // group's commit); the null-handle destroys are no-ops per
-        // the spec's destroy semantics.
-        unsafe {
-            ctx.device.destroy_pipeline(self.lit_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.lit_layout, None);
-            ctx.device.destroy_pipeline(self.proxy_pipeline, None);
-            ctx.device.destroy_pipeline(self.rain_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.proxy_layout, None);
-        }
-        if self.lit_pipeline != vk::Pipeline::null() {
+        // The handles are this state's own (adopted from the group's
+        // commit); the null-handle destroys are no-ops per the spec's
+        // destroy semantics. L3m: the releases ride our chain (the
+        // wrappers carry the unsafe inside — the SAFETY contract rides
+        // as this comment); the census-pair counts below ride
+        // unchanged.
+        ctx.ffi_device().destroy_pipeline(self.lit_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.lit_layout);
+        ctx.ffi_device().destroy_pipeline(self.proxy_pipeline);
+        ctx.ffi_device().destroy_pipeline(self.rain_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.proxy_layout);
+        if self.lit_pipeline != ftypes::Pipeline::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        if self.lit_layout != vk::PipelineLayout::null() {
+        if self.lit_layout != ftypes::PipelineLayout::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        if self.proxy_pipeline != vk::Pipeline::null() {
+        if self.proxy_pipeline != ftypes::Pipeline::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        if self.rain_pipeline != vk::Pipeline::null() {
+        if self.rain_pipeline != ftypes::Pipeline::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        if self.proxy_layout != vk::PipelineLayout::null() {
+        if self.proxy_layout != ftypes::PipelineLayout::null() {
             ctx.record_corner_pipeline_object_free();
         }
-        self.lit_pipeline = vk::Pipeline::null();
-        self.lit_layout = vk::PipelineLayout::null();
-        self.proxy_pipeline = vk::Pipeline::null();
-        self.rain_pipeline = vk::Pipeline::null();
-        self.proxy_layout = vk::PipelineLayout::null();
+        self.lit_pipeline = ftypes::Pipeline::null();
+        self.lit_layout = ftypes::PipelineLayout::null();
+        self.proxy_pipeline = ftypes::Pipeline::null();
+        self.rain_pipeline = ftypes::Pipeline::null();
+        self.proxy_layout = ftypes::PipelineLayout::null();
     }
 
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
-        // SAFETY: the destruction-order manifest (vulkan.rs) — the
-        // caller (the owning Renderer's Drop, or the recreation
-        // swap after its device wait) already idled the device, so
-        // no pending submission references anything below; the
-        // family states release first, the shared-depth images only
-        // AFTER both families' bundles (the load-bearing order
-        // noted inside), the mapped region unmaps before its
-        // buffer and memory die, and every plain handle is this
-        // state's own field released exactly once (null entries are
-        // no-ops per the spec — finding G's partial-state
-        // discipline).
-        unsafe {
-            if let Some(proxy) = self.proxy.take() {
-                proxy.destroy(ctx);
-            }
-            if let Some(shadows) = self.shadows.take() {
-                shadows.destroy(ctx);
-            }
-            if let Some(sky) = self.sky.take() {
-                sky.destroy(ctx);
-            }
-            if let Some(post) = self.post.take() {
-                post.destroy(ctx);
-            }
-            if let Some(reflection) = self.reflection.take() {
-                reflection.destroy(ctx);
-            }
-            // THE B14/R5 RELEASE ORDER (load-bearing): the shared
-            // depth images die only AFTER both families' bundles —
-            // their framebuffers bound views of these images, and
-            // the object-lifetime rule requires every view (and the
-            // framebuffers referencing it) destroyed before the
-            // image it views.
-            if let Some(mut shared_depth) = self.shared_depth.take() {
-                shared_depth.release(ctx);
-            }
-            if let Some(mut skinned) = self.skinned.take() {
-                skinned.release(ctx);
-            }
-            if let Some(mut shadowed_proxy) = self.shadowed_proxy.take() {
-                shadowed_proxy.release(ctx);
-            }
-            if !self.region_mapped.is_null() {
-                ctx.device.unmap_memory(self.region_vbo_memory);
-                self.region_mapped = core::ptr::null_mut();
-            }
-            ctx.device.destroy_buffer(self.region_vbo, None);
-            ctx.device.free_memory(self.region_vbo_memory, None);
-            // R10: the retiring region carves release under the same
-            // proof (this destroy runs only while the device is idle
-            // — the recreation/teardown waits — so no pending
-            // submission reads them).
-            for carve in self.region_retiring.drain(..) {
-                if !carve.mapped.is_null() {
-                    ctx.device.unmap_memory(carve.memory);
-                }
-                ctx.device.destroy_buffer(carve.buffer, None);
-                ctx.device.free_memory(carve.memory, None);
-            }
-            ctx.device.destroy_buffer(self.scene_ibo, None);
-            ctx.device.free_memory(self.scene_ibo_memory, None);
-            ctx.device.destroy_buffer(self.scene_vbo, None);
-            ctx.device.free_memory(self.scene_vbo_memory, None);
-            ctx.device.destroy_pipeline(self.lit_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.lit_layout, None);
-            ctx.device.destroy_pipeline(self.proxy_pipeline, None);
-            ctx.device.destroy_pipeline(self.rain_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.proxy_layout, None);
-            ctx.device.destroy_pipeline(self.overlay_pipeline, None);
-            ctx.device
-                .destroy_pipeline_layout(self.overlay_layout, None);
-            ctx.device.destroy_pipeline(self.scene_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.scene_layout, None);
-            ctx.device.destroy_render_pass(self.render_pass, None);
+        // The destruction-order manifest (vulkan.rs) — the caller (the
+        // owning Renderer's Drop, or the recreation swap after its
+        // device wait) already idled the device, so no pending
+        // submission references anything below; the family states
+        // release first, the shared-depth images only AFTER both
+        // families' bundles (the load-bearing order noted inside), the
+        // mapped region unmaps before its buffer and memory die, and
+        // every plain handle is this state's own field released exactly
+        // once (null entries are no-ops per the spec — finding G's
+        // partial-state discipline). L3m: every release below rides our
+        // chain (the wrappers carry the unsafe inside — the SAFETY
+        // contract rides as this comment); the ORDER is unchanged rung
+        // for rung.
+        if let Some(proxy) = self.proxy.take() {
+            proxy.destroy(ctx);
         }
+        if let Some(shadows) = self.shadows.take() {
+            shadows.destroy(ctx);
+        }
+        if let Some(sky) = self.sky.take() {
+            sky.destroy(ctx);
+        }
+        if let Some(post) = self.post.take() {
+            post.destroy(ctx);
+        }
+        if let Some(reflection) = self.reflection.take() {
+            reflection.destroy(ctx);
+        }
+        // THE B14/R5 RELEASE ORDER (load-bearing): the shared depth
+        // images die only AFTER both families' bundles — their
+        // framebuffers bound views of these images, and the
+        // object-lifetime rule requires every view (and the
+        // framebuffers referencing it) destroyed before the image it
+        // views.
+        if let Some(mut shared_depth) = self.shared_depth.take() {
+            shared_depth.release(ctx);
+        }
+        if let Some(mut skinned) = self.skinned.take() {
+            skinned.release(ctx);
+        }
+        if let Some(mut shadowed_proxy) = self.shadowed_proxy.take() {
+            shadowed_proxy.release(ctx);
+        }
+        if !self.region_mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.region_vbo_memory);
+            self.region_mapped = core::ptr::null_mut();
+        }
+        ctx.ffi_device().destroy_buffer(self.region_vbo);
+        ctx.ffi_device().free_memory(self.region_vbo_memory);
+        // R10: the retiring region carves release under the same
+        // proof (this destroy runs only while the device is idle — the
+        // recreation/teardown waits — so no pending submission reads
+        // them).
+        for carve in self.region_retiring.drain(..) {
+            if !carve.mapped.is_null() {
+                ctx.ffi_device().unmap_memory(carve.memory);
+            }
+            ctx.ffi_device().destroy_buffer(carve.buffer);
+            ctx.ffi_device().free_memory(carve.memory);
+        }
+        ctx.ffi_device().destroy_buffer(self.scene_ibo);
+        ctx.ffi_device().free_memory(self.scene_ibo_memory);
+        ctx.ffi_device().destroy_buffer(self.scene_vbo);
+        ctx.ffi_device().free_memory(self.scene_vbo_memory);
+        ctx.ffi_device().destroy_pipeline(self.lit_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.lit_layout);
+        ctx.ffi_device().destroy_pipeline(self.proxy_pipeline);
+        ctx.ffi_device().destroy_pipeline(self.rain_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.proxy_layout);
+        ctx.ffi_device().destroy_pipeline(self.overlay_pipeline);
+        ctx.ffi_device()
+            .destroy_pipeline_layout(self.overlay_layout);
+        ctx.ffi_device().destroy_pipeline(self.scene_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.scene_layout);
+        ctx.ffi_device().destroy_render_pass(self.render_pass);
     }
 }
