@@ -88,7 +88,7 @@ mod rows;
 mod walks;
 
 use meta::{
-    META_MIGRATION_PENDING, META_PROVENANCE, SCHEMA_SQL, configure_writable,
+    META_AUTHORITY, META_MIGRATION_PENDING, META_PROVENANCE, SCHEMA_SQL, configure_writable,
     decode_migration_pending, migration_pending_bytes, read_meta_head, read_meta_row,
     verify_authority_row,
 };
@@ -425,7 +425,7 @@ impl SqliteMedium {
     /// in the database header — queried, never set, and verified on
     /// the read-only connection too), and the migration-target
     /// refusal (a pending target is not a live campaign — every open
-    /// mode refuses it, the unwalked advisory read included).
+    /// mode refuses it, the unwalked read included).
     fn open_checked_connection(db_path: &Path, read_only: bool) -> Result<Connection, MediumError> {
         let (flags, operation) = if read_only {
             (OpenFlags::SQLITE_OPEN_READ_ONLY, "open read-only")
@@ -470,8 +470,8 @@ impl SqliteMedium {
     /// constructor exists for exactly ONE class of caller: a lookup
     /// that re-verifies every claim against the store's own
     /// content-addressed bytes and treats every auxiliary row as
-    /// unverified input (the advisory-row contract — see
-    /// [`Self::advisory_row`]). It is never a substitute for the
+    /// unverified input — every claim re-verified against the
+    /// store's own rows). It is never a substitute for the
     /// verified open: skipping the cold walk is sound ONLY because
     /// the caller's own verification (the locator's proven-head
     /// equality plus the record and object hash checks) replaces it
@@ -503,99 +503,16 @@ impl SqliteMedium {
         read_meta_head(&self.conn)
     }
 
-    /// Whether any record row carries an idempotency key with the
-    /// given prefix — an UNVERIFIED existence probe over every row
-    /// in the store (the chain's records and any orphan alike).
-    /// NEVER an authority: its only sound use is the safe-direction
-    /// cross-check — disagreement with a caller's claim must
-    /// degrade that caller to the verified walk, while agreement
-    /// establishes absence among ALL rows, a superset of the
-    /// authoritative chain (exactly what an absence claim needs
-    /// re-verified; a present-but-orphan match still disagrees,
-    /// which is the safe direction). The probe reads no record
-    /// bytes and rides the idempotency-key index.
-    pub fn any_record_keyed(&self, prefix: &[u8]) -> Result<bool, MediumError> {
-        // The exclusive upper bound: the prefix through its last
-        // non-maximal byte, incremented (a plain text prefix always
-        // has one; the guard refuses the pathological all-0xFF form).
-        let position = prefix
-            .iter()
-            .rposition(|byte| *byte != 0xFF)
-            .ok_or_else(|| MediumError::Sqlite {
-                op: "probe record keys",
-                detail: "the key prefix is all 0xFF bytes".to_owned(),
-            })?;
-        let mut upper = prefix[..=position].to_vec();
-        upper[position] += 1;
-        let exists: bool = self
-            .conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM records WHERE idem >= ?1 AND idem < ?2)",
-                params![prefix, upper],
-                |row| row.get(0),
-            )
-            .map_err(|e| sqlite_err("probe record keys", e))?;
-        Ok(exists)
-    }
-
-    /// Reads one advisory row — a caller-owned, namespaced meta row
-    /// (`advisory/…`) the medium stores and returns verbatim. The
-    /// contract: an advisory row is NEVER trusted. It is written by
-    /// the store's single writer outside the append transaction, so
-    /// it can lag the chain (an interrupted write leaves it stale)
-    /// and it carries no chain authority of its own — every claim it
-    /// encodes must be re-verified by the caller against the store's
-    /// own content-addressed rows (the FA-07 locator's discipline:
-    /// proven-head equality, record and content hash verification,
-    /// and the full-walk fallback on any disagreement).
-    pub fn advisory_row(&self, key: &str) -> Result<Option<Vec<u8>>, MediumError> {
-        Self::check_advisory_key(key)?;
-        read_meta_row(&self.conn, key)
-    }
-
-    /// Writes one advisory row on the writable handle — a single
-    /// `BEGIN IMMEDIATE` transaction, the append path's own
-    /// contention discipline (BUSY at BEGIN is the typed contention
-    /// abort, never a silent retry). The row is deliberately NOT
-    /// transactional with any append: a crash between an accepted
-    /// append and this write leaves the row stale, which the
-    /// advisory contract handles as a routine fallback (the locator
-    /// degrades to the walk until the next writer boundary refreshes
-    /// it) — the append's own durability is never coupled to it.
-    pub fn write_advisory_row(&mut self, key: &str, value: &[u8]) -> Result<(), MediumError> {
-        Self::check_advisory_key(key)?;
-        if self.read_only {
-            return Err(MediumError::Sqlite {
-                op: "write advisory row",
-                detail: "the connection is read-only (the audit mode)".to_owned(),
-            });
-        }
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|e| sqlite_err_or_contention("advisory row transaction", e))?;
-        tx.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
-            params![key, value],
-        )
-        .map_err(|e| sqlite_err_or_contention("write advisory row", e))?;
-        tx.commit()
-            .map_err(|e| sqlite_err_or_contention("commit advisory row", e))
-    }
-
-    /// The advisory keyspace's one rule: the key must live under the
-    /// reserved `advisory/` prefix, so no caller can shadow the
-    /// medium's own load-bearing meta rows (`head`, `authority`,
-    /// `provenance`, `migration-pending`).
-    fn check_advisory_key(key: &str) -> Result<(), MediumError> {
-        if key.starts_with("advisory/") {
-            Ok(())
-        } else {
-            Err(MediumError::Sqlite {
-                op: "check advisory key",
-                detail: format!("advisory rows must key under 'advisory/' (observed {key})"),
-            })
-        }
+    /// The raw `meta.authority` row — readable on every open mode,
+    /// including the at-rest one. NEVER trusted on its own (the same
+    /// discipline every open applies before its walk confirms it):
+    /// the FA-07 lookup stores the copy a VERIFIED walk validated
+    /// (`verify_authority_row` passed against it at open) and later
+    /// reads compare against that stored copy — a post-walk tamper
+    /// degrades the lookup to the walked fallback, which refuses
+    /// exactly as the verified opens do.
+    pub fn authority_row_bytes(&self) -> Result<Option<Vec<u8>>, MediumError> {
+        read_meta_row(&self.conn, META_AUTHORITY)
     }
 
     /// §6.1's target lifecycle (the review corrective): opens the

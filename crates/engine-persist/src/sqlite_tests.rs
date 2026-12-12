@@ -962,34 +962,6 @@ fn pp_b4_an_open_under_a_held_write_lock_is_the_typed_contention() {
 // (the latest-scene locator's substrate — engine-slice owns the
 // locator; these batteries pin the substrate's own laws)
 
-/// The advisory rows' contract: round-trip under the reserved
-/// namespace, the namespace refusal for the medium's own meta keys
-/// (no caller shadows `head`/`authority`/`provenance`), the
-/// missing-row None, and the read-only write refusal.
-#[test]
-fn fa07_advisory_rows_round_trip_and_refuse_foreign_keys() {
-    let path = temp_db("advisory");
-    let mut medium = SqliteMedium::open(&path).unwrap();
-    let founding = founding("advisory");
-    medium.append(&founding, &[], None).unwrap();
-    medium
-        .write_advisory_row("advisory/probe", b"payload")
-        .unwrap();
-    let mut at_rest = SqliteMedium::open_read_only_unwalked(&path).unwrap();
-    assert_eq!(
-        at_rest.advisory_row("advisory/probe").unwrap().as_deref(),
-        Some(&b"payload"[..])
-    );
-    assert!(at_rest.advisory_row("advisory/absent").unwrap().is_none());
-    // The namespace refusal — both directions.
-    assert!(medium.write_advisory_row("head", b"attack").is_err());
-    assert!(at_rest.advisory_row("head").is_err());
-    // The read-only handle refuses the write (the audit mode).
-    assert!(at_rest.write_advisory_row("advisory/probe", b"x").is_err());
-    drop(at_rest);
-    cleanup_db(&path);
-}
-
 /// The unwalked open's contract: the connection discipline holds
 /// (a non-WAL database refuses exactly as the verified opens do),
 /// NO trusted cursor is established (zero cold-walk records, no
@@ -1033,27 +1005,16 @@ fn fa07_the_unwalked_open_establishes_no_trusted_cursor() {
     assert_eq!(at_rest.head().unwrap(), Some(founding.id()));
     assert_eq!(at_rest.walk_stats().last_append_walked, 1);
     assert_eq!(at_rest.verified_head(), Some(founding.id()));
+    // The raw authority row is readable at rest (the FA-07 lookup
+    // stores the copy the walked open validated and compares later
+    // reads against it).
+    let authority = at_rest.authority_row_bytes().unwrap().unwrap();
     drop(at_rest);
-    cleanup_db(&path);
-}
-
-/// The key-prefix existence probe: presence and absence over real
-/// keys, and the pathological all-0xFF prefix's typed refusal.
-#[test]
-fn fa07_the_key_prefix_probe_reports_presence_and_refuses_the_pathological_prefix() {
-    let path = temp_db("probe");
-    let mut medium = SqliteMedium::open(&path).unwrap();
-    let founding = founding("probe");
-    medium.append(&founding, &[], None).unwrap();
-    let record =
-        RevisionRecord::regular(founding.id(), 0, 1).with_idempotency_key(b"postrust/x/1".to_vec());
-    medium.append(&record, &[], Some(founding.id())).unwrap();
-    drop(medium);
-    let at_rest = SqliteMedium::open_read_only_unwalked(&path).unwrap();
-    assert!(at_rest.any_record_keyed(b"postrust/x/").unwrap());
-    assert!(at_rest.any_record_keyed(b"postrust/x").unwrap());
-    assert!(!at_rest.any_record_keyed(b"postrust/y/").unwrap());
-    assert!(at_rest.any_record_keyed(&[0xFF, 0xFF]).is_err());
-    drop(at_rest);
+    let walked = SqliteMedium::open_read_only(&path).unwrap();
+    assert_eq!(
+        walked.authority_row_bytes().unwrap().as_deref(),
+        Some(&authority[..])
+    );
+    drop(walked);
     cleanup_db(&path);
 }

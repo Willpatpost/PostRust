@@ -999,168 +999,114 @@ pub(super) fn decode_family_head(
     }
 }
 
-// ---------------------------------------- the FA-07 validated latest-scene
-// locator (plan §3, the audited 1/17/257 sequence's remainder): the
-// ten-priority ruling moved the latest-document selection onto the
-// mandatory verified cold walk and recorded what remained — "the
-// cold integrity walk still depends on chain length". The locator
-// is the plan's bounded half for the LOOKUP the audit isolated
-// ("document lookup, isolated from runtime and undo recovery"):
-// a VALIDATED cache of a verified walk's own answer, tied to the
-// head that walk proved, so the latest-document lookup reads a
-// FLAT number of records instead of the whole chain of unrelated
-// revisions. The open write path's mandatory walk is untouched
-// (the ruling's law: cold validation still visits all required
-// records) — the locator serves re-reads, never the open's
-// verification.
+// ---------------------------------------- the FA-07 session-anchored
+// latest-scene lookup (plan §3, the audited 1/17/257 sequence's
+// remainder; remediated per the first review's REQUEST-CHANGES):
+// the ten-priority ruling moved the latest-document selection onto
+// the mandatory verified cold walk and recorded what remained —
+// "the cold integrity walk still depends on chain length". This
+// lookup serves the audit's isolated measurement ("document lookup,
+// isolated from runtime and undo recovery") at a FLAT number of
+// record reads, anchored to the ONE proof the system already
+// mandates: the open's own verified walk.
 //
-// **The trust theorem (why a locator never authorizes an unverified
-// revision):** the row names the head a full verified walk proved
-// and the scene revision that walk selected (or the append's own
-// accepted record). A lookup consumes it ONLY when the store's
-// observed head row EQUALS that proven head — the single-writer
-// append contract moves `meta.head` only inside committed append
-// transactions, so equality means the chain is exactly the one the
-// walk verified — and then re-verifies every claim against the
-// store's own content-addressed rows: the named record's bytes
-// hash-check at its identity, its idempotency key carries the
-// scene family, its single content reference matches the locator's
-// commitment, and the content object's bytes hash-check at that
-// reference. The unfounded form — the one claim with no content
-// bytes to re-verify — carries its own absence cross-check: any
-// record keyed under the family anywhere in the store disagrees
-// with the claim (a forged or corrupt unfounded locator can never
-// suppress a scene document that exists). Any disagreement — a
-// missing, stale, invalid or
-// interrupted locator — degrades to the compatible fallback: the
-// same mandatory verified walk that has always served the lookup,
-// correct for every chain ever written. The locator adds no new
-// trust root: it trusts exactly what the walk trusts (the head row
-// plus content-addressed rows), never a latest-row query (the
-// ruling's orphan hazard — a locator names a proven chain position,
-// never a "newest matching row").
+// **Why the anchor is the session's walk, never a disk row (the
+// review's BLOCKER, closed structurally):** a persisted "latest
+// scene" row is an unverified auxiliary row by nature — its claims
+// (the named record is ON the chain, and is the NEWEST scene
+// revision under the head) have no O(1) re-verification, so a
+// forged row naming a prior revision or an orphan serves stale
+// bytes as latest (the review demonstrated exactly that at this
+// lane's pre-remediation head). The sound flat path instead holds
+// the facts the open's mandatory walk ITSELF established — the
+// walk's own order, head to founding, selecting the newest family
+// record and validating the whole chain including the authority
+// row — and carries them forward under two invariants the store
+// already enforces: the single-writer append contract (the journal
+// lock the crossing holds while the service is open; `meta.head`
+// moves only inside committed append transactions) and the
+// head-equality check every lookup re-runs against the disk (any
+// drift — a foreign or uncertain append, a head-row rewrite —
+// degrades to the walked fallback, which refuses exactly as the
+// verified opens do). The lookup never trusts anything a disk
+// writer could forge in isolation: it re-reads and hash-verifies
+// the head record, the named scene record, and the content object
+// against the session's walk-proven facts, and compares the
+// authority row against the copy the walked open validated.
+//
+// **What the flat path refuses (the review's HIGH, closed):** every
+// corruption present at open — the mandatory walk refused it before
+// the service could exist; and every corruption it can observe
+// mid-session — a missing head row (the lookup degrades to the
+// walk, which refuses the store exactly as the verified opens do),
+// a corrupt head record or named record (the hash-verified re-read
+// fails, degrading to the walk), a tampered authority row (the
+// comparison fails, degrading to the walk), a corrupt content
+// object or malformed document (the decode propagates — the walked
+// fallback refuses the same bytes identically). The disclosed
+// residual, precisely: a mid-session corruption of records the flat
+// path does not re-read (rows below an unchanged head, written by a
+// process that bypasses both the journal lock and SQLite's own
+// write serialization) is not observed by THAT lookup — it can
+// never yield wrong served bytes (the served record and its content
+// are hash-verified against the walk-proven facts, and an unchanged
+// head means no newer scene record can legally exist), and the next
+// walked boundary (any open, any append's validation, or the
+// fallback) refuses the corrupt store. Correctness outranks speed:
+// the flat path serves only what the session's own mandatory walk
+// proved.
+//
+// **The unfounded form (the review's MEDIUM, closed by removal —
+// and the lesson applied to the anchor itself):** the first
+// implementation's absence probe read the denormalized `idem`
+// column, not canonical record bytes (the engine's own
+// RecordIdemSuppressed corpus shows the column can diverge), and
+// its replacement-by-facts would have served the `None` claim
+// flat. An absence claim has no bounded sound re-verification at
+// all — so the probe is deleted AND the unfounded form never
+// serves flat: it always takes the walked fallback, which
+// establishes the unfounded document exactly as the pre-locator
+// lookup did (correctness outranks speed; the legacy runtime-only
+// root keeps the base cost, never an unsound shortcut).
 //
 // **The bounded history walk (the undo recovery below) NEVER
-// consults the locator.** A locator cannot authorize an unverified
+// consults these facts.** A locator cannot authorize an unverified
 // revision: every revision the undo walk recovers is read,
 // hash-verified and decoded by that walk itself, under its own
 // budgets — the recovery's independence is structural (no code
 // path joins the two), not merely conventional.
 
-/// The locator row's meta key — the `advisory/` namespace
-/// engine-persist reserves for caller-owned rows that are NEVER
-/// trusted on their own (the advisory contract: written by the
-/// single writer outside the append transaction, re-verified by
-/// every consumer).
-pub(super) const SCENE_LOCATOR_KEY: &str = "advisory/editor-scene-locator";
-
-/// The locator's versioned wire domain — the fail-closed identity
-/// every versioned form carries (a reader that does not know the
-/// form refuses it typed, never guesses).
-const SCENE_LOCATOR_DOMAIN: &str = "postrust/editor-scene-locator/1";
-
-/// The validated latest-scene locator: the proven head, the newest
-/// scene-family revision under it, and that revision's single
-/// content object. The unfounded form carries [`Hash::ZERO`] as the
-/// scene record — a walk-proven ABSENCE of any scene revision under
-/// the proven head (the runtime-only legacy root), which the lookup
-/// serves with zero record reads.
+/// The session's walk-proven latest-scene facts — established by
+/// the open's mandatory verified walk (the selection it already
+/// performs) and re-established by every accepted append from the
+/// append's own receipt. `scene: None` is the walk-proven absence
+/// (the runtime-only legacy root).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SceneLocator {
-    /// The chain head the writing walk verified (or the append
+pub(super) struct LatestSceneFacts {
+    /// The chain head the proving walk verified (or the append
     /// accepted). Equality with the store's observed head row is
-    /// the locator's entire validity condition.
-    proven_head: Hash,
-    /// The newest scene-family revision on that chain — `Hash::ZERO`
-    /// for the unfounded form.
-    scene_record: Hash,
-    /// That revision's single content object (the belt-and-braces
-    /// commitment: the served record's content reference must match
-    /// it exactly).
-    scene_content: Hash,
-}
-
-impl SceneLocator {
-    /// The unfounded form — no scene revision exists under
-    /// `proven_head` (proven by the writing walk).
-    fn unfounded(proven_head: Hash) -> Self {
-        Self {
-            proven_head,
-            scene_record: Hash::ZERO,
-            scene_content: Hash::ZERO,
-        }
-    }
-
-    fn encode(&self) -> Vec<u8> {
-        let mut encoder = Encoder::new();
-        encoder.write_str(SCENE_LOCATOR_DOMAIN);
-        encoder.write_bytes(self.proven_head.as_bytes());
-        encoder.write_bytes(self.scene_record.as_bytes());
-        encoder.write_bytes(self.scene_content.as_bytes());
-        encoder.into_bytes()
-    }
-
-    /// Fail-closed decode: the domain tag, three exact-width
-    /// identities, no trailing bytes (a corrupt or future-form row
-    /// is the invalid-locator case — the caller falls back to the
-    /// walk, never repairs a guess).
-    fn decode(bytes: &[u8]) -> Result<Self, SaveError> {
-        let mut decoder = Decoder::new(bytes);
-        decoder.read_domain(SCENE_LOCATOR_DOMAIN)?;
-        let proven_head = Self::read_identity(&mut decoder)?;
-        let scene_record = Self::read_identity(&mut decoder)?;
-        let scene_content = Self::read_identity(&mut decoder)?;
-        decoder.finish()?;
-        Ok(Self {
-            proven_head,
-            scene_record,
-            scene_content,
-        })
-    }
-
-    fn read_identity(decoder: &mut Decoder) -> Result<Hash, SaveError> {
-        let bytes = decoder.read_bytes(Hash::WIDTH, SCENE_LOCATOR_DOMAIN)?;
-        Hash::from_bytes(bytes).ok_or(SaveError::Integrity(
-            "editor-scene/invalid-locator-identity",
-        ))
-    }
-}
-
-/// Writes the locator on the writable handle — the writer boundary's
-/// refresh (service `open`, after the mandatory walk proved the
-/// chain and selected the scene revision; service save, from the
-/// append's own accepted record). The write is a single-row advisory
-/// transaction, deliberately NOT coupled to any append: an
-/// interrupted refresh leaves the previous locator, which the
-/// lookup handles as the routine stale case (fallback to the walk)
-/// until the next writer boundary repairs it.
-pub(super) fn write_scene_locator(
-    medium: &mut SqliteMedium,
-    proven_head: Hash,
-    scene: Option<(Hash, Hash)>,
-) -> Result<(), engine_persist::MediumError> {
-    let locator = match scene {
-        Some((scene_record, scene_content)) => SceneLocator {
-            proven_head,
-            scene_record,
-            scene_content,
-        },
-        None => SceneLocator::unfounded(proven_head),
-    };
-    medium.write_advisory_row(SCENE_LOCATOR_KEY, &locator.encode())
+    /// the facts' entire validity condition — the single-writer
+    /// append contract moves `meta.head` only inside committed
+    /// transactions, so equality means the chain is exactly the one
+    /// the walk verified.
+    pub(super) proven_head: Hash,
+    /// The newest scene-family revision under that head and its
+    /// single content object — `None` when the walk proved no scene
+    /// revision exists under the head.
+    pub(super) scene: Option<(Hash, Hash)>,
 }
 
 /// Which path served one latest-document lookup — the K-slope
 /// batteries' measured report (production drops it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LatestLookupPath {
-    /// The locator served the lookup under a matching proven head
-    /// (flat reads: the named record and its content object).
-    Locator,
-    /// The compatible fallback — the mandatory verified walk (a
-    /// missing, stale, invalid or interrupted locator; the legacy
-    /// cost, correct for every chain ever written, including every
-    /// pre-locator project on disk).
+    /// The session's walk-proven facts served the lookup under a
+    /// matching observed head (flat reads: the head record, the
+    /// named record, and the content object — hash-verified).
+    Anchored,
+    /// The compatible fallback — the mandatory verified walk (the
+    /// facts are missing or stale, or any re-verification failed;
+    /// the legacy cost, correct for every chain ever written).
     Walk,
 }
 
@@ -1176,98 +1122,84 @@ pub(super) struct LatestLookupReport {
 
 /// The latest-document lookup (the audit's isolated measurement):
 /// serves the newest scene-family document at the store's head
-/// through the locator when it is valid, through the mandatory
-/// verified walk otherwise. Every claim the locator makes is
-/// re-verified against the store's own bytes (the trust theorem
-/// above); a failure BEFORE the record verifies degrades to the
-/// walk, a failure AFTER it (the content object or its decode)
-/// propagates — the walk would refuse the same store identically,
-/// so the locator never softens a real corruption.
+/// through the session's walk-proven facts when they hold, through
+/// the mandatory verified walk otherwise. `authority` is the
+/// authority-row copy the proving walk validated — a later read
+/// that differs (a post-walk tamper) degrades to the walk.
 pub(super) fn load_latest_document(
     store: &Path,
+    facts: &LatestSceneFacts,
+    authority: &[u8],
     limits: &DocumentDecodeLimits,
 ) -> Result<(SceneDocument, LatestLookupReport), String> {
     let mut medium = SqliteMedium::open_read_only_unwalked(store)
         .map_err(|error| format!("open the store at rest: {error}"))?;
+    // The head row is read WITHOUT trust: its only sound use here is
+    // the equality check against the head the session's walk proved.
+    // A missing row degrades to the walk (which refuses the store
+    // exactly as the verified opens do); a corrupt row is the
+    // at-rest open's own typed error.
     let observed = medium
         .observed_head_unverified()
         .map_err(|error| format!("read the observed head: {error}"))?;
-    let row = medium
-        .advisory_row(SCENE_LOCATOR_KEY)
-        .map_err(|error| format!("read the scene locator: {error}"))?;
-    // The invalid row decodes to None-by-Decode-error: a corrupt or
-    // future-form locator is the advisory contract's routine case —
-    // the walk serves the lookup and the next writer boundary
-    // overwrites the row.
-    if let (Some(observed), Some(locator)) = (
-        observed,
-        row.as_deref()
-            .and_then(|bytes| SceneLocator::decode(bytes).ok()),
-    ) && locator.proven_head == observed
-    {
-        // The unfounded form: a walk-proven absence, served with
-        // zero record reads (the runtime-only legacy root). The
-        // absence claim is the one claim with no content bytes to
-        // re-verify, so it carries its own cross-check: any record
-        // keyed under the family anywhere in the store (on-chain or
-        // orphan) DISAGREES with the claim — a forged or corrupt
-        // unfounded locator can never suppress a scene document that
-        // exists, and the disagreement degrades to the walk (the
-        // safe direction; an orphan-only match equally degrades,
-        // never serves).
-        if locator.scene_record == Hash::ZERO {
-            // `any_record_keyed` reports PRESENCE; the unfounded
-            // claim needs absence.
-            let scene_records_absent = !medium
-                .any_record_keyed(SCENE_FAMILY.as_bytes())
-                .map_err(|error| format!("probe the scene family: {error}"))?;
-            if scene_records_absent {
-                let document = SceneDocument::from_v1_object(&SceneObject::default())
-                    .map_err(|error| format!("read authored scene: {error}"))?;
-                return Ok((
-                    document,
-                    LatestLookupReport {
-                        path: LatestLookupPath::Locator,
-                        record_reads: medium.walk_stats().direct_record_reads,
-                    },
-                ));
-            }
-            // A record keyed under the family exists: the unfounded
-            // claim failed re-verification — the walk is the
-            // authority.
-        }
-        // The named record must verify at its own identity (the
-        // content-addressed row), carry the scene family, and match
-        // the locator's content commitment — every claim re-verified
-        // before the locator serves anything.
-        let record = medium.read_record(&locator.scene_record);
-        let verified = record.is_ok_and(|record| {
-            record
-                .idempotency_key
-                .as_deref()
-                .is_some_and(|key| key.starts_with(SCENE_FAMILY.as_bytes()))
-                && record.content_refs.as_slice() == [locator.scene_content]
-        });
+    let anchored = observed == Some(facts.proven_head)
+        && medium
+            .authority_row_bytes()
+            .map_err(|error| format!("read the authority row: {error}"))?
+            .as_deref()
+            .is_some_and(|row| row == authority);
+    if anchored && let Some((scene_record, scene_content)) = facts.scene {
+        // The unfounded form (facts.scene == None) NEVER serves
+        // flat: an absence claim has no bounded re-verification
+        // (reading every record's canonical bytes is the only sound
+        // proof, and the denormalized key column is not truth — the
+        // engine's own RecordIdemSuppressed corpus), so it always
+        // takes the walked fallback below, which establishes the
+        // unfounded document exactly as the pre-locator lookup did.
+        // Re-verify the durable bytes the lookup consumes: the head
+        // record (hash-verified — a corrupt head degrades to the
+        // walk), then the named scene record — its bytes hash-check
+        // at its identity, its key carries the family, and its
+        // single content reference matches the walk-proven
+        // commitment. Any failure degrades to the walk, never a
+        // guessed serve.
+        let head_record_ok =
+            facts.proven_head == scene_record || medium.read_record(&facts.proven_head).is_ok();
+        let verified = head_record_ok
+            && medium.read_record(&scene_record).is_ok_and(|record| {
+                record
+                    .idempotency_key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with(SCENE_FAMILY.as_bytes()))
+                    && record.content_refs.as_slice() == [scene_content]
+            });
         if verified {
+            // The answer bytes: read and hash-verify the content
+            // object, then decode through the family's own domain
+            // dispatch (v2 document or v1 migration). A failure here
+            // propagates — the walked fallback refuses the same
+            // bytes identically, so the flat path never softens a
+            // real corruption.
             let bytes = medium
-                .read_object(&locator.scene_content)
+                .read_object(&scene_content)
                 .map_err(|error| format!("read the scene content: {error}"))?;
             let (document, _form) = decode_family_head(&bytes, limits)
                 .map_err(|error| format!("read authored scene: {error}"))?;
             return Ok((
                 document,
                 LatestLookupReport {
-                    path: LatestLookupPath::Locator,
+                    path: LatestLookupPath::Anchored,
                     record_reads: medium.walk_stats().direct_record_reads,
                 },
             ));
         }
-        // A mismatched or unreadable named record: the locator's
-        // claims failed re-verification — the walk is the authority.
+        // The facts failed re-verification — the walk is the
+        // authority.
     }
     // The compatible fallback: the mandatory verified walk, exactly
     // the lookup's pre-locator shape (the selection riding the cold
-    // walk — the ten-priority ruling's own form).
+    // walk — the ten-priority ruling's own form, refusing everything
+    // the verified opens refuse).
     let (mut walked, record) =
         SqliteMedium::open_read_only_with_latest(store, SCENE_FAMILY.as_bytes())
             .map_err(|error| format!("open the verified store: {error}"))?;
@@ -1287,6 +1219,8 @@ pub(super) fn load_latest_document(
     ))
 }
 
+// ------------------------------------------------- the bounded history
+// walk core (relocated from the presentation-gated journal module —
 // one canonical form, D0 §2.2's law): the undo recovery and the
 // referenced-asset inventory consume the SAME walk, so the budgets
 // and the loop live here, in a module both compositions compile.
@@ -1994,58 +1928,5 @@ mod tests {
             );
             fs::remove_dir_all(root).unwrap();
         }
-    }
-    /// WITNESS (the FA-07 locator's own wire form): the three
-    /// identities round-trip byte-exactly; every noncanonical shape
-    /// refuses typed — a wrong domain, a truncated identity, a
-    /// trailing byte, a short row — never a guessed decode (the
-    /// fail-closed law every versioned form carries; the refusal is
-    /// the lookup's invalid-locator fallback).
-    #[test]
-    fn the_scene_locator_form_round_trips_and_refuses_noncanonical_shapes() {
-        use super::{SCENE_LOCATOR_DOMAIN, SceneLocator};
-        use engine_core::Decoder;
-        use engine_persist::Hash;
-        let identity = |seed: u8| Hash::from_bytes(&[seed; Hash::WIDTH as usize]).unwrap();
-        let locator = SceneLocator {
-            proven_head: identity(1),
-            scene_record: identity(2),
-            scene_content: identity(3),
-        };
-        let bytes = locator.encode();
-        assert_eq!(SceneLocator::decode(&bytes).unwrap(), locator);
-        // The unfounded form round-trips identically.
-        let unfounded = SceneLocator::unfounded(identity(4));
-        assert_eq!(
-            SceneLocator::decode(&unfounded.encode()).unwrap(),
-            unfounded
-        );
-        // A wrong domain refuses (the version identity).
-        let wrong_domain = {
-            let mut encoder = Encoder::new();
-            encoder.write_str("postrust/editor-scene-locator/2");
-            encoder.write_bytes(&[0u8; Hash::WIDTH as usize]);
-            encoder.write_bytes(&[0u8; Hash::WIDTH as usize]);
-            encoder.write_bytes(&[0u8; Hash::WIDTH as usize]);
-            encoder.into_bytes()
-        };
-        assert!(SceneLocator::decode(&wrong_domain).is_err());
-        // A truncated identity refuses.
-        assert!(SceneLocator::decode(&bytes[..bytes.len() - 1]).is_err());
-        // A trailing byte refuses.
-        let mut trailing = bytes.clone();
-        trailing.push(0);
-        assert!(SceneLocator::decode(&trailing).is_err());
-        // A short row refuses.
-        assert!(SceneLocator::decode(b"po").is_err());
-        // The wire form is fixed-width and domain-led (the shape the
-        // service battery forges independently).
-        let mut decoder = Decoder::new(&bytes);
-        assert_eq!(
-            decoder
-                .read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")
-                .unwrap(),
-            SCENE_LOCATOR_DOMAIN
-        );
     }
 }

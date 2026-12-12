@@ -956,71 +956,92 @@ late-window child reported that the park hook was unavailable. The complete
 target ran separately with `cargo test --locked -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test s6_soak`, exit 0, 34 passed.
 Keep differently featured binary builds out of a running integration suite.
 
-## FA-07 latest-scene locator (2026-12-12, PR #257, base `64766cfb`)
+## FA-07 latest-scene locator (2026-12-12, PR #257, base `64766cfb`; remediated same day per the first review's REQUEST-CHANGES)
 
 The [ten priorities](#ten-priorities) FA-07 ruling moved the latest-document
 selection onto the mandatory verified cold walk and recorded the remainder:
 "The cold integrity walk still depends on chain length." This decision lands
 the plan §3 locator for the lookup the foundation audit isolated ("document
-lookup, isolated from runtime and undo recovery"), and it does not touch the
+lookup, isolated from runtime and undo recovery"), without touching the
 ruling's law — the open write path's mandatory walk still visits all required
 records.
 
-Measured first at base `64766cfb` (the audit's own instrumented-copy method;
-evidence in the PR body): the lookup path read **K+3 / K+4 / K+5** records at
-0/16/256 unrelated revisions (runtime-only legacy root / v2 born document /
-v1 migrated head) against the audited **1/17/257** — the same O(revisions)
-class. The RED witness measured `[4, 20, 260]` and failed at base.
+Measured first at base `64766cfb`: the lookup path read **K+3 / K+4 / K+5**
+records at 0/16/256 unrelated revisions (runtime-only legacy root / v2 born
+document / v1 migrated head) against the audited **1/17/257**. The RED witness
+measured `[4, 20, 260]` and failed at base.
 
-The design: a **validated cache of a verified walk's own answer, tied to the
-head that walk proved** — an advisory meta row (`advisory/editor-scene-locator`,
-the `postrust/editor-scene-locator/1` wire form) naming the proven head, the
-newest scene-family revision under it, and that revision's single content
-object. The trust theorem, in one sentence: **a locator never authorizes an
-unverified revision** — the row is consumed only when the store's observed
-head row equals the proven head (the single-writer append contract moves
-`meta.head` only inside committed transactions, so equality means the chain is
-exactly the one the writing walk verified), and every claim is then
-re-verified against the store's own content-addressed rows: the named record's
-bytes hash-check at its identity, its idempotency key carries the scene
-family, its single content reference matches the locator's commitment, and
-the content object's bytes hash-check at that reference. The unfounded form —
-the one claim with no bytes to re-verify — carries an absence cross-check:
-any family-keyed record anywhere in the store (on-chain or orphan) disagrees
-with the claim, so a forged or corrupt unfounded locator can never suppress a
-scene document that exists (a forged-locator false-serve hazard this lane's
-own battery caught before it landed). A locator adds no new trust root — it
-trusts exactly what the walk trusts (the head row plus content-addressed
-rows), never a latest-row query (the ten-priority ruling's orphan hazard).
+**The first design and why it was refused.** A persisted advisory meta row
+naming (proven head, newest scene record, content commitment) served the
+lookup under a head-equality check. The first review's adversarial pass
+proved the trust theorem incomplete: the row's *recency* and *chain-membership*
+claims have no bounded re-verification, so a forged row naming a prior
+revision (or an orphan family-keyed row) served stale bytes as latest —
+demonstrated RED at the pre-remediation head; the unwalked read-only open
+served through corruptions the verified walk refuses; and the unfounded
+absence probe read the denormalized key column, which the engine's own
+`RecordIdemSuppressed` corpus shows can diverge from the canonical bytes.
+Correctness outranks speed: **an optimization that cannot prove behavioral
+equivalence with the slower path does not land.**
 
-**The specified degradation:** any missing, stale, invalid or interrupted
-locator falls back to the compatible historical lookup — the same mandatory
-verified walk that always served the lookup, correct for every chain ever
-written, including every pre-locator project on disk. The interrupted-locator
-shape is deliberate: the advisory refresh is not transactional with the
-append (an accepted save is durable and reported as-is; a lost refresh only
-degrades the lookup to the walk until the next writer boundary repairs it),
-while the service open's refresh is fail-closed (an unwritable store refuses
-at open — it could not accept saves either). The undo-history recovery walk
-stays structurally independent — no code path joins it to the locator.
+**The remediated design — the session's walk-proven anchor.** The flat path
+holds, in the open service, exactly what the system already mandates: the
+facts the open's OWN verified walk established (the walk's selection — the
+newest scene-family record — under the head it verified) plus the
+authority-row copy that walk validated, re-established by every accepted
+append from its own receipt. `load_document` serves from those facts only
+when the store's observed head row still equals the proven head (the
+single-writer append contract moves `meta.head` only inside committed
+transactions, and the crossing holds the journal lock while the service is
+open, so equality means the chain is exactly the one the walk verified) and
+the authority row still matches the validated copy; it then re-reads and
+hash-verifies the head record, the named scene record (key, single content
+reference) and the content object — the served bytes come from disk, so the
+audit still observes the durable truth independently of the writer's
+in-memory document. Any drift or failed re-verification — a foreign or
+uncertain append, a tampered authority row, a corrupt head or named record —
+degrades to the mandatory verified walk, which remains exactly the
+pre-locator lookup for every chain ever written, refusing everything the
+verified opens refuse. The advisory row, its write path, and the absence
+probe are **deleted, not hardened**: nothing a disk writer could forge in
+isolation is consumed.
 
-**Alternatives rejected:** bounding the cold walk itself with a stop-the-walk
-checkpoint (the cursor's key/reachability universe would need cumulative
-re-serialization per checkpoint — the checkpoint design's own rejection — and
-the walk-side trust model is the reclamation machinery's, a much larger
-change); a SQL latest-row query (the ruled-out orphan hazard); caching the
-document in the open service (the audit path must observe disk independently
-of the writer).
+**The disclosed residual, precisely:** a mid-session corruption of records
+the flat path does not re-read (rows below an unchanged head, written by a
+process bypassing both the journal lock and SQLite's write serialization) is
+not observed by that lookup — it can never yield wrong served bytes (the
+served record and content are hash-verified against the walk-proven facts,
+and an unchanged head means no newer scene record can legally exist), and
+the next walked boundary (any open, any append's validation, or the fallback)
+refuses the corrupt store.
+
+**The unfounded form never serves flat:** an absence claim has no bounded
+sound re-verification at all (only reading every record's canonical bytes
+proves it), so a chain with no scene revision always takes the walked
+fallback — the legacy runtime-only root keeps the base cost, never an
+unsound shortcut.
 
 **Measured acceptance (the K-slope batteries, the medium's own counters):**
-the locator-served lookup reads **exactly 1 record** (0 for the unfounded
-root) at every K, with byte-identical authored documents across all three
-audited scenarios; the fallback walk's honest slope (+1 per unrelated record)
-is separately pinned; the publication cost is zero additional record reads.
-The full-open cost is unchanged by design (the cold walk is the validation
-law) — the measured context finding (the runtime crossing recovery owns ~15
-of the 16 per-record reads in a full fresh open) is recorded for a future
-lane, out of FA-07's scope.
+the anchored lookup reads a **constant at most 2 records** (the head record
+and the named scene record — 1 when the scene record IS the head, the
+post-save shape), never growing with unrelated history, with byte-identical
+authored documents at every K; the fallback walk's honest slope (+1 per
+unrelated record) is separately pinned; the publication cost is zero
+additional record reads; an uncertain append reconciles through the head
+drift (installed → the walk serves the new revision; not installed → the
+facts remain the proven truth — pinned by the existing commit-window
+battery). The full-open cost is unchanged by design (the cold walk is the
+validation law) — the measured context finding (the runtime crossing
+recovery owns ~15 of the 16 per-record reads in a full fresh open) is
+recorded for a future lane, out of FA-07's scope.
+
+**Alternatives rejected:** a stop-the-walk checkpoint (the cursor's
+key/reachability universe needs cumulative re-serialization per checkpoint —
+the checkpoint design's own rejection); a SQL latest-row query (the ruled-out
+orphan hazard); hardening the advisory row (no bounded proof exists for
+recency or membership — the review's demonstration); caching the document in
+the open service without disk re-reads (the audit path must observe the
+durable bytes).
 
 ## Editor preview budget
 
