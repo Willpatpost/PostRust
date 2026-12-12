@@ -1600,11 +1600,17 @@ jobs:
           # bounds-restitution witness (both faces, e=0.5) —
           # MEASURED 777/2/25 at 3f7b21dc; Darwin composes 706; the
           # shard sum control moves 2160 -> 2161.
-          expected=777
+          # (fa26, 2026-12-12) The dormant-witness transition + fold
+          # batteries' 5 engine-core tests (platform-independent,
+          # zero cfg gates): MEASURED 782/2/25 at the lane tree
+          # 7b5c6006 (engine-core debug 510/0/1 + release serial
+          # 510/0/1); Darwin composes 706 -> 711; the shard sum
+          # control moves 2161 -> 2166 in step on this branch.
+          expected=782
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=706
+            expected=711
             expected_ignored=1
             expected_results=18
           fi
