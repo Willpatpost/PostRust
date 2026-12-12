@@ -3264,10 +3264,16 @@ enumerated in the table above.
    out-of-domain AABBs never become oversized entries silently (the raw NaN
    faces the linear arms consult cannot be covered by any cell span;
    `player.rs:549–553`). Typed admission/refusal, never silent degradation.
-4. **The allocation pins** — `spine_allocations` (18, 6880) / (9, 3024) and
+4. **The allocation pins** — `spine_allocations` (13, 6160) / (3, 2112) and
    the Q09 PINNED zero rows (linear arms 0 allocs; census warm 0) green and
    unmoved; any grid-arm row movement is re-measured and recorded (the
-   companion-correction discipline), never silent.
+   companion-correction discipline), never silent. *(Truth-up 2026-12-12:
+   this record's original values (18, 6880) / (9, 3024) predate the
+   sustained-load/encounter landings; the pins now measure 13/6160 cold and
+   3/2112 warm — `crates/engine-core/tests/spine_allocations.rs`'s
+   `PINNED_COLD`/`PINNED_WARM`, the measured movement recorded in the
+   sustained-load admission record above (`## Editor ownership and
+   simulation costs`: 19/7072 → 13/6160 cold, 9/3024 → 3/2112 warm).)*
 5. **The resident-entry bound** — total grid entries ≤ (cap + 1) × collider
    count at every level; memory per collider bounded; total index budget
    explicit. No dense world-space allocation (the galaxy rule).
@@ -3547,7 +3553,8 @@ rows above in the in-crate scaling battery + the Q09 census binary's table
 extension; the cost-model doc row (the module docs' oversized paragraphs)
 gains the measured K-slope; the register's T10 row moves to
 measured-pending-warrant. **Gates**: every existing battery green; the
-allocation pins (spine (18, 6880) / (9, 3024); the Q09 PINNED zero rows)
+allocation pins (spine (13, 6160) / (3, 2112) — truth-up 2026-12-12 from the
+measured `PINNED_COLD`/`PINNED_WARM`, see §2 item 4's note; the Q09 PINNED zero rows)
 green unmoved by construction (no production code touched); the bit-identity
 oracle green on every new row; **the warrant decision recorded** (proceed /
 PARK, with the row that decided it); fmt / clippy `-D warnings` / full
