@@ -87,9 +87,14 @@ use super::{
 };
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::post::BLOOM_STRENGTH;
+// L3q: the remaining ash surface is exactly the named holds —
+// seam 9's `vk::Result` normalization, the context target-helper
+// family's vk info faces (the L3h-7 bastion/counter ride), the
+// context's `depth_aspect` + `pipeline_cache` faces, and the
+// presentation-contract error's Debug read. The ash Handle trait
+// serves those ash handles' `as_raw` reads (the ffi side's
+// `from_raw` is inherent on the transcriptions).
 use ash::vk;
-// The ash Handle trait — the L3a post_draw.rs seam's ash→ffi
-// conversions read the ash handles' `as_raw` through it.
 use ash::vk::Handle;
 
 /// The HDR scene target's color format: 16-bit float per channel —
@@ -97,7 +102,7 @@ use ash::vk::Handle;
 /// disc deliberately exceeds 1.0 so it blooms). Required, not
 /// negotiated, for this package's scope (core Vulkan; universally
 /// supported as a color attachment).
-const HDR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+const HDR_FORMAT: ftypes::Format = ftypes::Format::R16G16B16A16_SFLOAT;
 
 /// The post pass's parameter block — post.wgsl's PostParams,
 /// byte-identical (a vec4 then a scalar, WGSL uniform layout:
@@ -135,7 +140,7 @@ const _: () = assert!(
 pub(crate) struct PostFrameInputs<'a> {
     pub slot: usize,
     pub image_index: u32,
-    pub extent: vk::Extent2D,
+    pub extent: ftypes::Extent2D,
     /// The HDR scene pass's clear color — the SAME value the main
     /// pass would clear with (the corner/shadowed convention).
     pub clear_color: [f32; 4],
@@ -144,7 +149,7 @@ pub(crate) struct PostFrameInputs<'a> {
     /// The per-kind corner material sets the frame flow validated
     /// (npc, vehicle, rain — the rain kind's joined the Era-2
     /// package C; the array grew from two to three).
-    pub proxy_sets: Option<[vk::DescriptorSet; 3]>,
+    pub proxy_sets: Option<[ftypes::DescriptorSet; 3]>,
     pub shadowed: Option<&'a ShadowFrameParams>,
     pub sky: Option<&'a SkyFrameParams>,
     /// The wet reflection's ground re-draw placement (the frame
@@ -175,9 +180,9 @@ struct PostTargets {
     /// Vulkan permits handle reuse, so a numerical view handle could
     /// recur after destruction). (corrective finding 7)
     swapchain_generation: u64,
-    hdr_images: Vec<vk::Image>,
-    hdr_memories: Vec<vk::DeviceMemory>,
-    hdr_views: Vec<vk::ImageView>,
+    hdr_images: Vec<ftypes::Image>,
+    hdr_memories: Vec<ftypes::DeviceMemory>,
+    hdr_views: Vec<ftypes::ImageView>,
     /// THE B14/R5 TWO-PHASE DEPTH OWNERSHIP: on a CREATING build
     /// (no matching shared bundle) these hold the registered handles
     /// for the fault-injection unwind — a fault anywhere later in
@@ -186,34 +191,34 @@ struct PostTargets {
     /// both vectors EMPTY in a committed bundle (the release drains
     /// are then no-ops). On a REUSING build (the wet-first order)
     /// they stay empty throughout.
-    hdr_depth_images: Vec<vk::Image>,
-    hdr_depth_memories: Vec<vk::DeviceMemory>,
-    hdr_depth_views: Vec<vk::ImageView>,
-    bloom_a_images: Vec<vk::Image>,
-    bloom_a_memories: Vec<vk::DeviceMemory>,
-    bloom_a_views: Vec<vk::ImageView>,
-    bloom_b_images: Vec<vk::Image>,
-    bloom_b_memories: Vec<vk::DeviceMemory>,
-    bloom_b_views: Vec<vk::ImageView>,
+    hdr_depth_images: Vec<ftypes::Image>,
+    hdr_depth_memories: Vec<ftypes::DeviceMemory>,
+    hdr_depth_views: Vec<ftypes::ImageView>,
+    bloom_a_images: Vec<ftypes::Image>,
+    bloom_a_memories: Vec<ftypes::DeviceMemory>,
+    bloom_a_views: Vec<ftypes::ImageView>,
+    bloom_b_images: Vec<ftypes::Image>,
+    bloom_b_memories: Vec<ftypes::DeviceMemory>,
+    bloom_b_views: Vec<ftypes::ImageView>,
     /// Per frame slot (the HDR scene pass's target).
-    hdr_framebuffers: Vec<vk::Framebuffer>,
+    hdr_framebuffers: Vec<ftypes::Framebuffer>,
     /// Per frame slot (the bright and vertical-blur passes write
     /// bloom_a; the horizontal blur writes bloom_b).
-    bloom_a_framebuffers: Vec<vk::Framebuffer>,
-    bloom_b_framebuffers: Vec<vk::Framebuffer>,
+    bloom_a_framebuffers: Vec<ftypes::Framebuffer>,
+    bloom_b_framebuffers: Vec<ftypes::Framebuffer>,
     /// Per swapchain image (the post pass's target).
-    post_framebuffers: Vec<vk::Framebuffer>,
+    post_framebuffers: Vec<ftypes::Framebuffer>,
     /// The bloom chain's per-slot sets: bright (reads the HDR
     /// view), blur_h (reads bloom_a), blur_v (reads bloom_b) —
     /// one pool, the shared single-binding layout.
-    bloom_pool: vk::DescriptorPool,
-    bright_sets: [vk::DescriptorSet; 2],
-    blur_h_sets: [vk::DescriptorSet; 2],
-    blur_v_sets: [vk::DescriptorSet; 2],
+    bloom_pool: ftypes::DescriptorPool,
+    bright_sets: [ftypes::DescriptorSet; 2],
+    blur_h_sets: [ftypes::DescriptorSet; 2],
+    blur_v_sets: [ftypes::DescriptorSet; 2],
     /// The post pass's per-slot sets (the HDR view, the final mip
     /// view, the linear sampler, the PostParams uniform).
-    post_pool: vk::DescriptorPool,
-    post_sets: [vk::DescriptorSet; 2],
+    post_pool: ftypes::DescriptorPool,
+    post_sets: [ftypes::DescriptorSet; 2],
 }
 
 /// THE B14/R5 SHARED DEPTH ATTACHMENTS (P5's aliasing decision —
@@ -257,8 +262,8 @@ pub(crate) struct SharedDepthTargets {
     /// same key domain the post and reflection bundles key on (only
     /// a recreation, already device-idle, can change it).
     swapchain_generation: u64,
-    images: Vec<vk::Image>,
-    memories: Vec<vk::DeviceMemory>,
+    images: Vec<ftypes::Image>,
+    memories: Vec<ftypes::DeviceMemory>,
 }
 
 impl SharedDepthTargets {
@@ -269,8 +274,8 @@ impl SharedDepthTargets {
     pub(super) fn new(
         extent: (u32, u32),
         swapchain_generation: u64,
-        images: Vec<vk::Image>,
-        memories: Vec<vk::DeviceMemory>,
+        images: Vec<ftypes::Image>,
+        memories: Vec<ftypes::DeviceMemory>,
     ) -> Self {
         Self {
             extent,
@@ -289,7 +294,7 @@ impl SharedDepthTargets {
 
     /// The per-slot images — the second family's view creation and
     /// the reflection state's WAW barrier consume these handles.
-    pub(super) fn images(&self) -> &[vk::Image] {
+    pub(super) fn images(&self) -> &[ftypes::Image] {
         &self.images
     }
 
@@ -302,10 +307,13 @@ impl SharedDepthTargets {
         // idle-device and framebuffer-first ordering proofs.
         unsafe {
             for memory in self.memories.drain(..) {
-                ctx.free_target_memory(memory);
+                // The context target-helper family's vk handle face
+                // (the L3h-7 bastion) — the raw seam converts at this
+                // drain edge, value-identical.
+                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
             }
             for image in self.images.drain(..) {
-                ctx.destroy_target_image(image);
+                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
             }
         }
     }
@@ -340,21 +348,26 @@ impl SharedDepthTargets {
 pub(super) fn create_shared_depth_view(
     ctx: &VulkanContext,
     site: TargetFaultSite,
-    image: vk::Image,
-    format: vk::Format,
-    views: &mut Vec<vk::ImageView>,
+    image: ftypes::Image,
+    format: ftypes::Format,
+    views: &mut Vec<ftypes::ImageView>,
     what: &str,
 ) -> Result<(), RendererError> {
+    // The context target-helper family keeps its vk info face (the
+    // L3h-7 bastion — the era's builder rides byte-for-byte at the
+    // seam); the format converts at this named edge, and the created
+    // view converts back to the ffi transcription immediately (the
+    // helper's counter ride holds).
     let subresource = vk::ImageSubresourceRange {
-        aspect_mask: super::depth_aspect(format),
+        aspect_mask: super::depth_aspect(vk::Format::from_raw(format.as_raw())),
         level_count: 1,
         layer_count: 1,
         ..Default::default()
     };
     let view_info = vk::ImageViewCreateInfo::default()
-        .image(image)
+        .image(vk::Image::from_raw(image.as_raw()))
         .view_type(vk::ImageViewType::TYPE_2D)
-        .format(format)
+        .format(vk::Format::from_raw(format.as_raw()))
         .subresource_range(subresource);
     // Fault check before view creation (the caller family's site).
     ctx.check_target_fault(site, TargetFaultStage::View)?;
@@ -362,7 +375,7 @@ pub(super) fn create_shared_depth_view(
     // partial-bundle release unwinds it on a later fault (the
     // finding-8 immediate-registration discipline).
     let view = unsafe { ctx.create_target_image_view(&view_info, what) }?;
-    views.push(view);
+    views.push(ftypes::ImageView::from_raw(view.as_raw()));
     Ok(())
 }
 
@@ -373,31 +386,31 @@ pub(crate) struct PostResources {
     /// The HDR scene pass (RGBA16F color + depth; color's final
     /// layout SHADER_READ_ONLY_OPTIMAL — the bloom and post passes
     /// sample it).
-    hdr_pass: vk::RenderPass,
+    hdr_pass: ftypes::RenderPass,
     /// The post pass (the swapchain's color format, no depth; the
     /// composite + tonemap, leaving the image in PRESENT_SRC_KHR).
-    post_pass: vk::RenderPass,
+    post_pass: ftypes::RenderPass,
     /// The bloom passes (RGBA16F, no depth, load DONT_CARE — the
     /// fullscreen triangle overwrites every texel; final layout
     /// SHADER_READ_ONLY_OPTIMAL).
-    bloom_pass: vk::RenderPass,
+    bloom_pass: ftypes::RenderPass,
     /// The renderer's depth format (the HDR depth attachments
     /// share it — the corrective-F discipline).
-    depth_format: vk::Format,
+    depth_format: ftypes::Format,
     /// The corner lit pipeline bound to the HDR pass (the same
     /// layout, shader, and state as the main one — the render pass
     /// differs, which is the compatibility boundary).
-    lit_hdr: vk::Pipeline,
+    lit_hdr: ftypes::Pipeline,
     /// The instanced-proxy pipeline bound to the HDR pass.
-    proxy_hdr: vk::Pipeline,
+    proxy_hdr: ftypes::Pipeline,
     /// The shadowed lit pipeline bound to the HDR pass — created
     /// at the first SHADOWED post frame (the shadow state's own
     /// lazy existence precedes it; the frame flow ensures that
     /// order).
-    shadowed_hdr: Option<vk::Pipeline>,
+    shadowed_hdr: Option<ftypes::Pipeline>,
     /// The sky pipeline bound to the HDR pass — created at the
     /// first SKY post frame (the same ordering argument).
-    sky_hdr: Option<vk::Pipeline>,
+    sky_hdr: Option<ftypes::Pipeline>,
     /// The rain kind's pipeline bound to the HDR pass (the unlit
     /// blended particle variant — the Era-2 package C third
     /// populated kind), created at the first populated POST frame
@@ -405,22 +418,22 @@ pub(crate) struct PostResources {
     /// module and corner proxy layout as the main-pass rain
     /// pipeline, built against THIS pass's R16G16B16A16
     /// attachments). Idempotent; re-ensured on replacement.
-    rain_hdr: Option<vk::Pipeline>,
-    bright_pipeline: vk::Pipeline,
-    blur_h_pipeline: vk::Pipeline,
-    blur_v_pipeline: vk::Pipeline,
-    post_pipeline: vk::Pipeline,
-    bloom_layout: vk::DescriptorSetLayout,
-    post_layout: vk::DescriptorSetLayout,
+    rain_hdr: Option<ftypes::Pipeline>,
+    bright_pipeline: ftypes::Pipeline,
+    blur_h_pipeline: ftypes::Pipeline,
+    blur_v_pipeline: ftypes::Pipeline,
+    post_pipeline: ftypes::Pipeline,
+    bloom_layout: ftypes::DescriptorSetLayout,
+    post_layout: ftypes::DescriptorSetLayout,
     /// The pipeline layouts wrapping the descriptor layouts (the
     /// pipelines bind these; the sets bind the descriptor layouts).
-    bloom_pipeline_layout: vk::PipelineLayout,
-    post_pipeline_layout: vk::PipelineLayout,
+    bloom_pipeline_layout: ftypes::PipelineLayout,
+    post_pipeline_layout: ftypes::PipelineLayout,
     /// The linear, CLAMP_TO_EDGE sampler the post pass's bilinear
     /// bloom upsample reads through.
-    sampler: vk::Sampler,
-    params_buffer: vk::Buffer,
-    params_memory: vk::DeviceMemory,
+    sampler: ftypes::Sampler,
+    params_buffer: ftypes::Buffer,
+    params_memory: ftypes::DeviceMemory,
     params_mapped: *mut core::ffi::c_void,
     targets: Option<PostTargets>,
 }
@@ -430,16 +443,23 @@ pub(crate) struct PostResources {
 /// survive target rebuilds, so they are created once here).
 fn create_layout(
     ctx: &VulkanContext,
-    bindings: &[vk::DescriptorSetLayoutBinding<'_>],
-) -> Result<vk::DescriptorSetLayout, RendererError> {
-    // SAFETY: fresh object; the caller owns it from creation.
-    unsafe {
-        ctx.device.create_descriptor_set_layout(
-            &vk::DescriptorSetLayoutCreateInfo::default().bindings(bindings),
-            None,
-        )
-    }
-    .map_err(|error| RendererError::vk(error, "post descriptor set layout"))
+    bindings: &[ftypes::DescriptorSetLayoutBinding],
+) -> Result<ftypes::DescriptorSetLayout, RendererError> {
+    // The count/pointer-pair law: binding_count IS the same slice
+    // p_bindings rides (the ash-era builder derived it — stated).
+    let info = ftypes::DescriptorSetLayoutCreateInfo {
+        binding_count: bindings.len() as u32,
+        p_bindings: bindings.as_ptr(),
+        ..Default::default()
+    };
+    ctx.ffi_device()
+        .create_descriptor_set_layout(&info)
+        .map_err(|error| {
+            RendererError::vk(
+                vk::Result::from_raw(error.as_raw()),
+                "post descriptor set layout",
+            )
+        })
 }
 
 /// Allocates a pool and `N` sets FROM a given layout (the post
@@ -448,38 +468,47 @@ fn create_layout(
 /// allocation counters).
 fn create_pool_sets<const N: usize>(
     ctx: &VulkanContext,
-    layout: vk::DescriptorSetLayout,
-    sizes: &[vk::DescriptorPoolSize],
+    layout: ftypes::DescriptorSetLayout,
+    sizes: &[ftypes::DescriptorPoolSize],
     capacity: u32,
-) -> Result<(vk::DescriptorPool, [vk::DescriptorSet; N]), RendererError> {
-    // SAFETY: fresh pool; the sets allocated from it reference the
-    // caller's live layout; on allocation failure the pool is
-    // released before the error escapes.
-    unsafe {
-        let pool = ctx
-            .device
-            .create_descriptor_pool(
-                &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(capacity)
-                    .pool_sizes(sizes),
-                None,
-            )
-            .map_err(|error| RendererError::vk(error, "post descriptor pool"))?;
-        ctx.descriptor_pools.set(ctx.descriptor_pools.get() + 1);
-        match ctx.device.allocate_descriptor_sets(
-            &vk::DescriptorSetAllocateInfo::default()
-                .descriptor_pool(pool)
-                .set_layouts(&[layout; N]),
-        ) {
-            Ok(sets) => {
-                ctx.descriptor_sets
-                    .set(ctx.descriptor_sets.get() + N as u64);
-                Ok((pool, std::array::from_fn(|index| sets[index])))
-            }
-            Err(error) => {
-                ctx.device.destroy_descriptor_pool(pool, None);
-                Err(RendererError::vk(error, "post descriptor sets"))
-            }
+) -> Result<(ftypes::DescriptorPool, [ftypes::DescriptorSet; N]), RendererError> {
+    // The create-infos are MANUAL (the L2b law): max_sets/pool_size_count
+    // + the pool-size pointer; the allocate info's set-layout count +
+    // pointer (the same [layout; N] array its count rides). The wrapper
+    // carries the unsafe inside; on allocation failure the pool is
+    // released before the error escapes (the era's order).
+    let pool_info = ftypes::DescriptorPoolCreateInfo {
+        max_sets: capacity,
+        pool_size_count: sizes.len() as u32,
+        p_pool_sizes: sizes.as_ptr(),
+        ..Default::default()
+    };
+    let pool = ctx
+        .ffi_device()
+        .create_descriptor_pool(&pool_info)
+        .map_err(|error| {
+            RendererError::vk(vk::Result::from_raw(error.as_raw()), "post descriptor pool")
+        })?;
+    ctx.descriptor_pools.set(ctx.descriptor_pools.get() + 1);
+    let layouts = [layout; N];
+    let allocate_info = ftypes::DescriptorSetAllocateInfo {
+        descriptor_pool: pool,
+        descriptor_set_count: layouts.len() as u32,
+        p_set_layouts: layouts.as_ptr(),
+        ..Default::default()
+    };
+    match ctx.ffi_device().allocate_descriptor_sets(&allocate_info) {
+        Ok(sets) => {
+            ctx.descriptor_sets
+                .set(ctx.descriptor_sets.get() + N as u64);
+            Ok((pool, std::array::from_fn(|index| sets[index])))
+        }
+        Err(error) => {
+            ctx.ffi_device().destroy_descriptor_pool(pool);
+            Err(RendererError::vk(
+                vk::Result::from_raw(error.as_raw()),
+                "post descriptor sets",
+            ))
         }
     }
 }
@@ -494,32 +523,32 @@ impl PostResources {
     /// safe: `release` frees exactly what exists.
     pub(super) fn new(
         ctx: &VulkanContext,
-        swapchain_format: vk::Format,
-        depth_format: vk::Format,
-        lit_layout: vk::PipelineLayout,
-        proxy_layout: vk::PipelineLayout,
+        swapchain_format: ftypes::Format,
+        depth_format: ftypes::Format,
+        lit_layout: ftypes::PipelineLayout,
+        proxy_layout: ftypes::PipelineLayout,
     ) -> Result<Self, RendererError> {
         let mut partial = PostResources {
-            hdr_pass: vk::RenderPass::null(),
-            post_pass: vk::RenderPass::null(),
-            bloom_pass: vk::RenderPass::null(),
+            hdr_pass: ftypes::RenderPass::null(),
+            post_pass: ftypes::RenderPass::null(),
+            bloom_pass: ftypes::RenderPass::null(),
             depth_format,
-            lit_hdr: vk::Pipeline::null(),
-            proxy_hdr: vk::Pipeline::null(),
+            lit_hdr: ftypes::Pipeline::null(),
+            proxy_hdr: ftypes::Pipeline::null(),
             shadowed_hdr: None,
             sky_hdr: None,
             rain_hdr: None,
-            bright_pipeline: vk::Pipeline::null(),
-            blur_h_pipeline: vk::Pipeline::null(),
-            blur_v_pipeline: vk::Pipeline::null(),
-            post_pipeline: vk::Pipeline::null(),
-            bloom_layout: vk::DescriptorSetLayout::null(),
-            post_layout: vk::DescriptorSetLayout::null(),
-            bloom_pipeline_layout: vk::PipelineLayout::null(),
-            post_pipeline_layout: vk::PipelineLayout::null(),
-            sampler: vk::Sampler::null(),
-            params_buffer: vk::Buffer::null(),
-            params_memory: vk::DeviceMemory::null(),
+            bright_pipeline: ftypes::Pipeline::null(),
+            blur_h_pipeline: ftypes::Pipeline::null(),
+            blur_v_pipeline: ftypes::Pipeline::null(),
+            post_pipeline: ftypes::Pipeline::null(),
+            bloom_layout: ftypes::DescriptorSetLayout::null(),
+            post_layout: ftypes::DescriptorSetLayout::null(),
+            bloom_pipeline_layout: ftypes::PipelineLayout::null(),
+            post_pipeline_layout: ftypes::PipelineLayout::null(),
+            sampler: ftypes::Sampler::null(),
+            params_buffer: ftypes::Buffer::null(),
+            params_memory: ftypes::DeviceMemory::null(),
             params_mapped: core::ptr::null_mut(),
             targets: None,
         };
@@ -533,9 +562,9 @@ impl PostResources {
     fn build(
         &mut self,
         ctx: &VulkanContext,
-        swapchain_format: vk::Format,
-        lit_layout: vk::PipelineLayout,
-        proxy_layout: vk::PipelineLayout,
+        swapchain_format: ftypes::Format,
+        lit_layout: ftypes::PipelineLayout,
+        proxy_layout: ftypes::PipelineLayout,
     ) -> Result<(), RendererError> {
         // --- the HDR scene render pass: RGBA16F color (final
         // layout SHADER_READ — the bloom/post passes sample it) +
@@ -544,80 +573,103 @@ impl PostResources {
         // availability barrier — consistent with the pass it
         // replaces; the acquire's COLOR_ATTACHMENT_OUTPUT wait
         // covers it either way).
-        let color_attachment = vk::AttachmentDescription::default()
-            .format(HDR_FORMAT)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        // The attachment descriptions are MANUAL (the L2b standing law —
+        // the era's builder chained plain field setters; the color
+        // attachment's un-stated stencil ops keep the Default zero-fill
+        // the builder left, the depth's DONT_CARE pair is corrective
+        // finding 4's explicit form).
+        let color_attachment = ftypes::AttachmentDescription {
+            format: HDR_FORMAT,
+            samples: ftypes::SampleCountFlags::TYPE_1,
+            load_op: ftypes::AttachmentLoadOp::CLEAR,
+            store_op: ftypes::AttachmentStoreOp::STORE,
+            initial_layout: ftypes::ImageLayout::UNDEFINED,
+            final_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ..Default::default()
+        };
         // The depth attachment's stencil ops are DONT_CARE because the
         // depth pass writes only depth (no stencil operations), and
         // the HDR depth attachment is used only for depth testing,
         // not for stencil. The format may be D24_S8, but the
         // attachment doesn't use stencil operations (corrective
         // finding 4).
-        let depth_attachment = vk::AttachmentDescription::default()
-            .format(self.depth_format)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-        let attachments = [color_attachment, depth_attachment];
-        let color_reference = vk::AttachmentReference {
-            attachment: 0,
-            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        let depth_attachment = ftypes::AttachmentDescription {
+            format: self.depth_format,
+            samples: ftypes::SampleCountFlags::TYPE_1,
+            load_op: ftypes::AttachmentLoadOp::CLEAR,
+            store_op: ftypes::AttachmentStoreOp::DONT_CARE,
+            stencil_load_op: ftypes::AttachmentLoadOp::DONT_CARE,
+            stencil_store_op: ftypes::AttachmentStoreOp::DONT_CARE,
+            initial_layout: ftypes::ImageLayout::UNDEFINED,
+            final_layout: ftypes::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            ..Default::default()
         };
-        let depth_reference = vk::AttachmentReference {
+        let attachments = [color_attachment, depth_attachment];
+        let color_reference = ftypes::AttachmentReference {
+            attachment: 0,
+            layout: ftypes::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+        };
+        let depth_reference = ftypes::AttachmentReference {
             attachment: 1,
-            layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+            layout: ftypes::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
         };
         let color_references = [color_reference];
-        let subpass = vk::SubpassDescription::default()
-            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-            .color_attachments(&color_references)
-            .depth_stencil_attachment(&depth_reference);
-        let dependency = vk::SubpassDependency::default()
-            .src_subpass(vk::SUBPASS_EXTERNAL)
-            .dst_subpass(0)
-            .src_stage_mask(
-                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                    | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
-            )
-            .src_access_mask(vk::AccessFlags::empty())
-            .dst_stage_mask(
-                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                    | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
-            )
-            .dst_access_mask(
-                vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-                    | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-            );
+        // The count/pointer-pair law: color_attachment_count IS the
+        // same slice p_color_attachments rides; the depth pointer is a
+        // single struct (no count field).
+        let subpass = ftypes::SubpassDescription {
+            pipeline_bind_point: ftypes::PipelineBindPoint::GRAPHICS,
+            color_attachment_count: color_references.len() as u32,
+            p_color_attachments: color_references.as_ptr(),
+            p_depth_stencil_attachment: &depth_reference,
+            ..Default::default()
+        };
+        let dependency = ftypes::SubpassDependency {
+            src_subpass: ftypes::SUBPASS_EXTERNAL,
+            dst_subpass: 0,
+            src_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                | ftypes::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+            src_access_mask: ftypes::AccessFlags::empty(),
+            dst_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                | ftypes::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+            dst_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE
+                | ftypes::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ..Default::default()
+        };
         // The ordering the bloom and composite passes rely on (finding 9):
         // the color writes (and final transition to SHADER_READ) happen
         // before the bloom pass's fragment reads and the composite's
         // final fragment reads. Vulkan orders the final transition before
         // the visibility operations of outgoing external dependencies.
-        let outgoing_dependency = vk::SubpassDependency::default()
-            .src_subpass(0)
-            .dst_subpass(vk::SUBPASS_EXTERNAL)
-            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ);
+        let outgoing_dependency = ftypes::SubpassDependency {
+            src_subpass: 0,
+            dst_subpass: ftypes::SUBPASS_EXTERNAL,
+            src_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            src_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            dst_stage_mask: ftypes::PipelineStageFlags::FRAGMENT_SHADER,
+            dst_access_mask: ftypes::AccessFlags::SHADER_READ,
+            ..Default::default()
+        };
         let subpasses = [subpass];
         let dependencies = [dependency, outgoing_dependency];
-        let render_pass_info = vk::RenderPassCreateInfo::default()
-            .attachments(&attachments)
-            .subpasses(&subpasses)
-            .dependencies(&dependencies);
-        // SAFETY: fresh object; the partial state owns it from
-        // creation and `release` frees it exactly once.
-        self.hdr_pass = unsafe { ctx.device.create_render_pass(&render_pass_info, None) }
-            .map_err(|error| RendererError::vk(error, "post HDR render pass"))?;
+        // The THREE count/pointer pairs are each stated from the same
+        // slice its pointer rides (the L2b law — the ash-era builder
+        // derived them invisibly).
+        let render_pass_info = ftypes::RenderPassCreateInfo {
+            attachment_count: attachments.len() as u32,
+            p_attachments: attachments.as_ptr(),
+            subpass_count: subpasses.len() as u32,
+            p_subpasses: subpasses.as_ptr(),
+            dependency_count: dependencies.len() as u32,
+            p_dependencies: dependencies.as_ptr(),
+            ..Default::default()
+        };
+        self.hdr_pass = ctx
+            .ffi_device()
+            .create_render_pass(&render_pass_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "post HDR render pass")
+            })?;
 
         // --- the bloom render pass: one RGBA16F attachment (load
         // DONT_CARE — the fullscreen triangle overwrites every
@@ -627,57 +679,79 @@ impl PostResources {
         // fragment reads, and the prior READS happen-before this
         // pass's color writes (the vertical blur writes the image
         // the horizontal blur just read).
-        let bloom_attachment = vk::AttachmentDescription::default()
-            .format(HDR_FORMAT)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let bloom_attachment = ftypes::AttachmentDescription {
+            format: HDR_FORMAT,
+            samples: ftypes::SampleCountFlags::TYPE_1,
+            load_op: ftypes::AttachmentLoadOp::DONT_CARE,
+            store_op: ftypes::AttachmentStoreOp::STORE,
+            initial_layout: ftypes::ImageLayout::UNDEFINED,
+            final_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ..Default::default()
+        };
         let bloom_attachments = [bloom_attachment];
-        let bloom_color_reference = vk::AttachmentReference {
+        let bloom_color_reference = ftypes::AttachmentReference {
             attachment: 0,
-            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            layout: ftypes::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
         };
         let bloom_color_references = [bloom_color_reference];
-        let bloom_subpass = vk::SubpassDescription::default()
-            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-            .color_attachments(&bloom_color_references);
-        let read_dependency = vk::SubpassDependency::default()
-            .src_subpass(vk::SUBPASS_EXTERNAL)
-            .dst_subpass(0)
-            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ);
-        let write_dependency = vk::SubpassDependency::default()
-            .src_subpass(vk::SUBPASS_EXTERNAL)
-            .dst_subpass(0)
-            .src_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .src_access_mask(vk::AccessFlags::SHADER_READ)
-            .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .dst_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE);
+        let bloom_subpass = ftypes::SubpassDescription {
+            pipeline_bind_point: ftypes::PipelineBindPoint::GRAPHICS,
+            color_attachment_count: bloom_color_references.len() as u32,
+            p_color_attachments: bloom_color_references.as_ptr(),
+            ..Default::default()
+        };
+        let read_dependency = ftypes::SubpassDependency {
+            src_subpass: ftypes::SUBPASS_EXTERNAL,
+            dst_subpass: 0,
+            src_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            src_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            dst_stage_mask: ftypes::PipelineStageFlags::FRAGMENT_SHADER,
+            dst_access_mask: ftypes::AccessFlags::SHADER_READ,
+            ..Default::default()
+        };
+        let write_dependency = ftypes::SubpassDependency {
+            src_subpass: ftypes::SUBPASS_EXTERNAL,
+            dst_subpass: 0,
+            src_stage_mask: ftypes::PipelineStageFlags::FRAGMENT_SHADER,
+            src_access_mask: ftypes::AccessFlags::SHADER_READ,
+            dst_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            dst_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            ..Default::default()
+        };
         // The ordering the composite pass relies on (finding 9): the
         // bloom pass's color writes (and final transition to SHADER_READ)
         // happen before the composite's fragment reads. Vulkan orders
         // the final transition before the visibility operations of
         // outgoing external dependencies.
-        let outgoing_dependency = vk::SubpassDependency::default()
-            .src_subpass(0)
-            .dst_subpass(vk::SUBPASS_EXTERNAL)
-            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ);
+        let outgoing_dependency = ftypes::SubpassDependency {
+            src_subpass: 0,
+            dst_subpass: ftypes::SUBPASS_EXTERNAL,
+            src_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            src_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            dst_stage_mask: ftypes::PipelineStageFlags::FRAGMENT_SHADER,
+            dst_access_mask: ftypes::AccessFlags::SHADER_READ,
+            ..Default::default()
+        };
         let bloom_subpasses = [bloom_subpass];
         let bloom_dependencies = [read_dependency, write_dependency, outgoing_dependency];
-        let bloom_pass_info = vk::RenderPassCreateInfo::default()
-            .attachments(&bloom_attachments)
-            .subpasses(&bloom_subpasses)
-            .dependencies(&bloom_dependencies);
-        // SAFETY: as above.
-        self.bloom_pass = unsafe { ctx.device.create_render_pass(&bloom_pass_info, None) }
-            .map_err(|error| RendererError::vk(error, "post bloom render pass"))?;
+        let bloom_pass_info = ftypes::RenderPassCreateInfo {
+            attachment_count: bloom_attachments.len() as u32,
+            p_attachments: bloom_attachments.as_ptr(),
+            subpass_count: bloom_subpasses.len() as u32,
+            p_subpasses: bloom_subpasses.as_ptr(),
+            dependency_count: bloom_dependencies.len() as u32,
+            p_dependencies: bloom_dependencies.as_ptr(),
+            ..Default::default()
+        };
+        self.bloom_pass = ctx
+            .ffi_device()
+            .create_render_pass(&bloom_pass_info)
+            .map_err(|error| {
+                RendererError::vk(
+                    vk::Result::from_raw(error.as_raw()),
+                    "post bloom render pass",
+                )
+            })?;
 
         // --- the post render pass: the swapchain's color format,
         // no depth, load DONT_CARE (the fullscreen triangle
@@ -689,78 +763,100 @@ impl PostResources {
         // final mip (ordered behind every prior pass's writes by
         // the chained bloom dependencies), plus the main pass's
         // acquire-side form for the swapchain image itself.
-        let post_attachment = vk::AttachmentDescription::default()
-            .format(swapchain_format)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::PRESENT_SRC_KHR);
+        let post_attachment = ftypes::AttachmentDescription {
+            format: swapchain_format,
+            samples: ftypes::SampleCountFlags::TYPE_1,
+            load_op: ftypes::AttachmentLoadOp::DONT_CARE,
+            store_op: ftypes::AttachmentStoreOp::STORE,
+            initial_layout: ftypes::ImageLayout::UNDEFINED,
+            final_layout: ftypes::ImageLayout::PRESENT_SRC_KHR,
+            ..Default::default()
+        };
         let post_attachments = [post_attachment];
-        let post_color_reference = vk::AttachmentReference {
+        let post_color_reference = ftypes::AttachmentReference {
             attachment: 0,
-            layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+            layout: ftypes::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
         };
         let post_color_references = [post_color_reference];
-        let post_subpass = vk::SubpassDescription::default()
-            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-            .color_attachments(&post_color_references);
-        let post_read_dependency = vk::SubpassDependency::default()
-            .src_subpass(vk::SUBPASS_EXTERNAL)
-            .dst_subpass(0)
-            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ);
-        let post_acquire_dependency = vk::SubpassDependency::default()
-            .src_subpass(vk::SUBPASS_EXTERNAL)
-            .dst_subpass(0)
-            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .src_access_mask(vk::AccessFlags::empty())
-            .dst_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .dst_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE);
+        let post_subpass = ftypes::SubpassDescription {
+            pipeline_bind_point: ftypes::PipelineBindPoint::GRAPHICS,
+            color_attachment_count: post_color_references.len() as u32,
+            p_color_attachments: post_color_references.as_ptr(),
+            ..Default::default()
+        };
+        let post_read_dependency = ftypes::SubpassDependency {
+            src_subpass: ftypes::SUBPASS_EXTERNAL,
+            dst_subpass: 0,
+            src_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            src_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            dst_stage_mask: ftypes::PipelineStageFlags::FRAGMENT_SHADER,
+            dst_access_mask: ftypes::AccessFlags::SHADER_READ,
+            ..Default::default()
+        };
+        let post_acquire_dependency = ftypes::SubpassDependency {
+            src_subpass: ftypes::SUBPASS_EXTERNAL,
+            dst_subpass: 0,
+            src_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            src_access_mask: ftypes::AccessFlags::empty(),
+            dst_stage_mask: ftypes::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+            dst_access_mask: ftypes::AccessFlags::COLOR_ATTACHMENT_WRITE,
+            ..Default::default()
+        };
         let post_subpasses = [post_subpass];
         let post_dependencies = [post_read_dependency, post_acquire_dependency];
-        let post_pass_info = vk::RenderPassCreateInfo::default()
-            .attachments(&post_attachments)
-            .subpasses(&post_subpasses)
-            .dependencies(&post_dependencies);
-        // SAFETY: as above.
-        self.post_pass = unsafe { ctx.device.create_render_pass(&post_pass_info, None) }
-            .map_err(|error| RendererError::vk(error, "post render pass"))?;
+        let post_pass_info = ftypes::RenderPassCreateInfo {
+            attachment_count: post_attachments.len() as u32,
+            p_attachments: post_attachments.as_ptr(),
+            subpass_count: post_subpasses.len() as u32,
+            p_subpasses: post_subpasses.as_ptr(),
+            dependency_count: post_dependencies.len() as u32,
+            p_dependencies: post_dependencies.as_ptr(),
+            ..Default::default()
+        };
+        self.post_pass = ctx
+            .ffi_device()
+            .create_render_pass(&post_pass_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "post render pass")
+            })?;
 
         // --- the PostParams uniform (written once per extent at
         // target build; NO per-frame writes — the chain's only
         // uniform is extent-static).
-        // L3g seam (design §9): resources.rs is migrated — this file
-        // keeps its ash currency, so the usage flag converts at the
-        // call and the handles round-trip at the binding below
-        // (value-identical). Collapses at post_draw.rs's own migration.
-        let (ffi_params_buffer, ffi_params_memory, params_mapped) = create_mapped_buffer(
+        // L3g seam COLLAPSED here: resources.rs is migrated — the mapped
+        // buffer's usage face and returned handles are this module's
+        // ffi currency now (the era's round-trips DELETED, the L3b
+        // truth-up law).
+        let (params_buffer, params_memory, params_mapped) = create_mapped_buffer(
             ctx,
             ftypes::BufferUsageFlags::UNIFORM_BUFFER,
             size_of::<PostParams>() as u64,
         )?;
-        let params_buffer = vk::Buffer::from_raw(ffi_params_buffer.as_raw());
-        let params_memory = vk::DeviceMemory::from_raw(ffi_params_memory.as_raw());
         self.params_buffer = params_buffer;
         self.params_memory = params_memory;
         self.params_mapped = params_mapped;
 
         // --- the linear sampler (the post pass's bilinear bloom
         // upsample; CLAMP_TO_EDGE so the sub-divisible extent tail
-        // and the borders read the edge texels).
-        let sampler_info = vk::SamplerCreateInfo::default()
-            .mag_filter(vk::Filter::LINEAR)
-            .min_filter(vk::Filter::LINEAR)
-            .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
-            .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-            .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-            .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE);
-        // SAFETY: one live device owns this sampler until the
-        // state's teardown.
-        self.sampler = unsafe { ctx.device.create_sampler(&sampler_info, None) }
-            .map_err(|error| RendererError::vk(error, "post sampler"))?;
+        // and the borders read the edge texels). The create-info is
+        // MANUAL (the L2b law — every setter the era chained is a
+        // plain field assignment, verified at the ash-source sweep;
+        // the Default tail reproduces the era's zero-fill).
+        let sampler_info = ftypes::SamplerCreateInfo {
+            mag_filter: ftypes::Filter::LINEAR,
+            min_filter: ftypes::Filter::LINEAR,
+            mipmap_mode: ftypes::SamplerMipmapMode::NEAREST,
+            address_mode_u: ftypes::SamplerAddressMode::CLAMP_TO_EDGE,
+            address_mode_v: ftypes::SamplerAddressMode::CLAMP_TO_EDGE,
+            address_mode_w: ftypes::SamplerAddressMode::CLAMP_TO_EDGE,
+            ..Default::default()
+        };
+        self.sampler = ctx
+            .ffi_device()
+            .create_sampler(&sampler_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "post sampler")
+            })?;
         // SAFETY: the allocation counter is the context's own
         // (every sampler creation increments it — the textures
         // module's discipline).
@@ -771,82 +867,96 @@ impl PostResources {
         // The post pass's: post.wgsl's finalized map — 0 the HDR
         // scene, 1 the final bloom mip, 2 the sampler, 3 the
         // PostParams uniform.
-        let sampled = vk::DescriptorType::SAMPLED_IMAGE;
-        let frag = vk::ShaderStageFlags::FRAGMENT;
-        let bloom_bindings = [vk::DescriptorSetLayoutBinding::default()
-            .binding(0)
-            .descriptor_type(sampled)
-            .descriptor_count(1)
-            .stage_flags(frag)];
-        // SAFETY: fresh object; the partial state owns it.
+        let sampled = ftypes::DescriptorType::SAMPLED_IMAGE;
+        let frag = ftypes::ShaderStageFlags::FRAGMENT;
+        let bloom_bindings = [ftypes::DescriptorSetLayoutBinding {
+            binding: 0,
+            descriptor_type: sampled,
+            descriptor_count: 1,
+            stage_flags: frag,
+            ..Default::default()
+        }];
         self.bloom_layout = create_layout(ctx, &bloom_bindings)?;
         let post_bindings = [
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(0)
-                .descriptor_type(sampled)
-                .descriptor_count(1)
-                .stage_flags(frag),
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: sampled,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
             // Binding 4 — NOT 1 — for the mip: post.wgsl's header
             // documents the build's binding-map remap (WGSL binding
             // 1 compiles onto descriptor 0, the 6-A atlas share —
             // a binding-1 mip would alias the scene target).
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(4)
-                .descriptor_type(sampled)
-                .descriptor_count(1)
-                .stage_flags(frag),
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(2)
-                .descriptor_type(vk::DescriptorType::SAMPLER)
-                .descriptor_count(1)
-                .stage_flags(frag),
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(3)
-                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
-                .descriptor_count(1)
-                .stage_flags(frag),
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 4,
+                descriptor_type: sampled,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 2,
+                descriptor_type: ftypes::DescriptorType::SAMPLER,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 3,
+                descriptor_type: ftypes::DescriptorType::UNIFORM_BUFFER,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
         ];
-        // SAFETY: as above.
         self.post_layout = create_layout(ctx, &post_bindings)?;
         // The pipeline layouts wrapping them (the bloom and post
-        // pipelines bind these).
+        // pipelines bind these). The create-infos are MANUAL (the L2b
+        // law): set_layout_count IS the same one-element array
+        // p_set_layouts rides; the push-constant counterpart stays the
+        // zero the era's builder left.
         let layouts = [self.bloom_layout];
-        // SAFETY: the descriptor layout is owned above; the partial
-        // state owns the pipeline layout immediately.
-        self.bloom_pipeline_layout = unsafe {
-            ctx.device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts),
-                None,
-            )
-        }
-        .map_err(|error| RendererError::vk(error, "post bloom pipeline layout"))?;
+        let bloom_layout_info = ftypes::PipelineLayoutCreateInfo {
+            set_layout_count: layouts.len() as u32,
+            p_set_layouts: layouts.as_ptr(),
+            ..Default::default()
+        };
+        self.bloom_pipeline_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&bloom_layout_info)
+            .map_err(|error| {
+                RendererError::vk(
+                    vk::Result::from_raw(error.as_raw()),
+                    "post bloom pipeline layout",
+                )
+            })?;
         let layouts = [self.post_layout];
-        // SAFETY: as above.
-        self.post_pipeline_layout = unsafe {
-            ctx.device.create_pipeline_layout(
-                &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts),
-                None,
-            )
-        }
-        .map_err(|error| RendererError::vk(error, "post pipeline layout"))?;
+        let post_layout_info = ftypes::PipelineLayoutCreateInfo {
+            set_layout_count: layouts.len() as u32,
+            p_set_layouts: layouts.as_ptr(),
+            ..Default::default()
+        };
+        self.post_pipeline_layout = ctx
+            .ffi_device()
+            .create_pipeline_layout(&post_layout_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "post pipeline layout")
+            })?;
 
         // --- the pipelines. The scene variants mirror the main
         // pass's exactly (the same shader modules, vertex inputs,
         // rasterizers, depth, and blend — only the bound render
         // pass and layout owner differ, which is the whole
         // compatibility boundary).
-        // L3g seam (design §9): resources.rs is migrated — the
-        // returned module is ffi-typed; the round-trip sits at
-        // the creation edge so the stage/pipeline builders + the
-        // exactly-once drain below ride the ash value.
-        // Collapses at post_draw.rs's own migration.
-        let lit_module = vk::ShaderModule::from_raw(
-            super::create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
-            )?
-            .as_raw(),
-        );
+        // L3g seam COLLAPSED here: resources.rs is migrated — the
+        // returned module is this module's ffi currency (the era's
+        // raw round-trip DELETED, the L3b truth-up law).
+        let lit_module = super::create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
+        )?;
         let lit_result = Self::scene_pipeline(
             ctx,
             lit_module,
@@ -857,17 +967,14 @@ impl PostResources {
         );
         // SAFETY: consumed by the pipeline above (or failed with
         // none alive); destroyed exactly once.
-        unsafe { ctx.device.destroy_shader_module(lit_module, None) };
+        ctx.ffi_device().destroy_shader_module(lit_module);
         self.lit_hdr = lit_result?;
 
         // L3g seam: as above.
-        let proxy_module = vk::ShaderModule::from_raw(
-            super::create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv")),
-            )?
-            .as_raw(),
-        );
+        let proxy_module = super::create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv")),
+        )?;
         let proxy_result = Self::scene_pipeline(
             ctx,
             proxy_module,
@@ -877,20 +984,17 @@ impl PostResources {
             true,
         );
         // SAFETY: as above.
-        unsafe { ctx.device.destroy_shader_module(proxy_module, None) };
+        ctx.ffi_device().destroy_shader_module(proxy_module);
         self.proxy_hdr = proxy_result?;
 
         // --- the bloom and post pipelines (the fullscreen-
         // triangle form — no vertex input, no depth, no culling,
         // dynamic viewport/scissor; the sky pipeline's own shape).
         // L3g seam: as above.
-        let bloom_module = vk::ShaderModule::from_raw(
-            super::create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/bloom.spv")),
-            )?
-            .as_raw(),
-        );
+        let bloom_module = super::create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/bloom.spv")),
+        )?;
         let bloom_result: Result<(), RendererError> = (|| {
             for (entry, which) in [(c"fs_bright", 0usize), (c"fs_blur_h", 1), (c"fs_blur_v", 2)] {
                 let pipeline = Self::fullscreen_pipeline(
@@ -910,7 +1014,7 @@ impl PostResources {
             Ok(())
         })();
         // SAFETY: as above.
-        unsafe { ctx.device.destroy_shader_module(bloom_module, None) };
+        ctx.ffi_device().destroy_shader_module(bloom_module);
         bloom_result?;
 
         // --- the post pipeline. §3.3 (the sRGB post generation,
@@ -925,15 +1029,21 @@ impl PostResources {
         // format outside the presentation contract refuses typed
         // here (the belt behind the surface ladder's own refusal —
         // never a silent double-encode).
+        // The presentation-contract refusal's Debug read needs the
+        // ash-typed format (the ffi transcription carries no Debug —
+        // L3k's recorded edge); the conversion is value-identical and
+        // the error text is byte-identical (ash's variant-name form).
+        let swapchain_format_vk = vk::Format::from_raw(swapchain_format.as_raw());
         let transfer = crate::textures::display_transfer_for(
-            ftypes::Format::from_raw(swapchain_format.as_raw()),
+            swapchain_format,
             ftypes::ColorSpaceKHR::SRGB_NONLINEAR,
         )
         .ok_or_else(|| {
             RendererError::Vulkan(format!(
                 "the post generation serves the presentation contract's pairs (plain UNORM \
                  or _SRGB under SRGB_NONLINEAR); the swapchain's {swapchain_format:?} is \
-                 outside it"
+                 outside it",
+                swapchain_format = swapchain_format_vk
             ))
         })?;
         let post_spv: &[u8] = match transfer {
@@ -945,8 +1055,7 @@ impl PostResources {
             }
         };
         // L3g seam: as above.
-        let post_module =
-            vk::ShaderModule::from_raw(super::create_shader_module(ctx, post_spv)?.as_raw());
+        let post_module = super::create_shader_module(ctx, post_spv)?;
         let post_result = Self::fullscreen_pipeline(
             ctx,
             post_module,
@@ -956,7 +1065,7 @@ impl PostResources {
             "post composite pipeline",
         );
         // SAFETY: as above.
-        unsafe { ctx.device.destroy_shader_module(post_module, None) };
+        ctx.ffi_device().destroy_shader_module(post_module);
         self.post_pipeline = post_result?;
 
         Ok(())
@@ -970,50 +1079,56 @@ impl PostResources {
     /// instance-rate vertex input.
     fn scene_pipeline(
         ctx: &VulkanContext,
-        module: vk::ShaderModule,
-        layout: vk::PipelineLayout,
-        render_pass: vk::RenderPass,
+        module: ftypes::ShaderModule,
+        layout: ftypes::PipelineLayout,
+        render_pass: ftypes::RenderPass,
         what: &str,
         proxy: bool,
-    ) -> Result<vk::Pipeline, RendererError> {
+    ) -> Result<ftypes::Pipeline, RendererError> {
+        // The stages are MANUAL (the L2b law — the name pointers are the
+        // CStr literals' own; the era's builder stored the same pointers).
         let stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(module)
-                .name(c"vs_main"),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(module)
-                .name(c"fs_main"),
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::VERTEX,
+                module,
+                p_name: c"vs_main".as_ptr(),
+                ..Default::default()
+            },
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::FRAGMENT,
+                module,
+                p_name: c"fs_main".as_ptr(),
+                ..Default::default()
+            },
         ];
         use crate::lit_mesh::LitVertex;
         use crate::proxy_mesh::ProxyVertex;
-        let mesh_binding = vk::VertexInputBindingDescription {
+        let mesh_binding = ftypes::VertexInputBindingDescription {
             binding: 0,
             stride: if proxy {
                 size_of::<ProxyVertex>() as u32
             } else {
                 size_of::<LitVertex>() as u32
             },
-            input_rate: vk::VertexInputRate::VERTEX,
+            input_rate: ftypes::VertexInputRate::VERTEX,
         };
         let base_attributes = [
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: 0,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 1,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: 12,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 2,
-                format: vk::Format::R32G32_SFLOAT,
+                format: ftypes::Format::R32G32_SFLOAT,
                 offset: if proxy {
                     std::mem::offset_of!(ProxyVertex, uv) as u32
                 } else {
@@ -1024,14 +1139,14 @@ impl PostResources {
         // The 6-E instance-rate binding for the proxy variant: the
         // packed transform + tint columns (the
         // proxy_instances::pack layout).
-        let instance_binding = vk::VertexInputBindingDescription {
+        let instance_binding = ftypes::VertexInputBindingDescription {
             binding: 1,
             stride: crate::proxy_instances::INSTANCE_STRIDE as u32,
-            input_rate: vk::VertexInputRate::INSTANCE,
+            input_rate: ftypes::VertexInputRate::INSTANCE,
         };
-        let vec4 = vk::Format::R32G32B32A32_SFLOAT;
+        let vec4 = ftypes::Format::R32G32B32A32_SFLOAT;
         let instance_attributes =
-            [3, 4, 5, 6, 7].map(|location| vk::VertexInputAttributeDescription {
+            [3, 4, 5, 6, 7].map(|location| ftypes::VertexInputAttributeDescription {
                 binding: 1,
                 location,
                 format: vec4,
@@ -1054,56 +1169,93 @@ impl PostResources {
         } else {
             (&[mesh_binding], &base_attributes)
         };
-        let inputs = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(bindings)
-            .vertex_attribute_descriptions(attributes);
-        let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
+        // The count/pointer-pair law: each count IS the same slice its
+        // pointer rides (the ash-era builder derived both invisibly).
+        let inputs = ftypes::PipelineVertexInputStateCreateInfo {
+            vertex_binding_description_count: bindings.len() as u32,
+            p_vertex_binding_descriptions: bindings.as_ptr(),
+            vertex_attribute_description_count: attributes.len() as u32,
+            p_vertex_attribute_descriptions: attributes.as_ptr(),
+            ..Default::default()
+        };
+        let assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+            topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+            ..Default::default()
+        };
+        // The era's scalar count setters left the pointers null — the
+        // manual form states the counts and leaves the pointers null
+        // (the sky-era precedent's exact bytes).
+        let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+            viewport_count: 1,
+            scissor_count: 1,
+            ..Default::default()
+        };
         // The corner and proxy meshes wind CCW about their outward
         // normals (the lit convention).
-        let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::BACK)
-            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
-            .line_width(1.0);
-        let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-        let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(true)
-            .depth_compare_op(vk::CompareOp::LESS);
-        let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA)];
-        let blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-        let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-        let dynamic_state =
-            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-        let info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&stages)
-            .vertex_input_state(&inputs)
-            .input_assembly_state(&assembly)
-            .viewport_state(&viewport_state)
-            .rasterization_state(&rasterizer)
-            .multisample_state(&multisampling)
-            .depth_stencil_state(&depth)
-            .color_blend_state(&blend)
-            .dynamic_state(&dynamic_state)
-            .layout(layout)
-            .render_pass(render_pass)
-            .subpass(0);
-        // SAFETY: the module/layout/render pass are the caller's
-        // live objects; the pipeline is returned to the state that
-        // owns it.
-        unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[info], None)
-        }
-        .map_err(|(_, error)| RendererError::vk(error, what))
-        .map(|pipelines| pipelines[0])
+        let rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+            polygon_mode: ftypes::PolygonMode::FILL,
+            cull_mode: ftypes::CullModeFlags::BACK,
+            front_face: ftypes::FrontFace::COUNTER_CLOCKWISE,
+            line_width: 1.0,
+            ..Default::default()
+        };
+        let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+            rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+            ..Default::default()
+        };
+        let depth = ftypes::PipelineDepthStencilStateCreateInfo {
+            depth_test_enable: ftypes::TRUE,
+            depth_write_enable: ftypes::TRUE,
+            depth_compare_op: ftypes::CompareOp::LESS,
+            ..Default::default()
+        };
+        let blend_attachments = [ftypes::PipelineColorBlendAttachmentState {
+            color_write_mask: ftypes::ColorComponentFlags::RGBA,
+            ..Default::default()
+        }];
+        let blend = ftypes::PipelineColorBlendStateCreateInfo {
+            attachment_count: blend_attachments.len() as u32,
+            p_attachments: blend_attachments.as_ptr(),
+            ..Default::default()
+        };
+        let dynamic_states = [
+            ftypes::DynamicState::VIEWPORT,
+            ftypes::DynamicState::SCISSOR,
+        ];
+        let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+            dynamic_state_count: dynamic_states.len() as u32,
+            p_dynamic_states: dynamic_states.as_ptr(),
+            ..Default::default()
+        };
+        // The graphics-pipeline create-info is MANUAL (the L2b law):
+        // stage_count/state pointers/layout/render_pass; the Default
+        // tail reproduces the era's zero-fill (base_pipeline_handle/
+        // index included — L3m-5's verified form).
+        let info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: stages.len() as u32,
+            p_stages: stages.as_ptr(),
+            p_vertex_input_state: &inputs,
+            p_input_assembly_state: &assembly,
+            p_viewport_state: &viewport_state,
+            p_rasterization_state: &rasterizer,
+            p_multisample_state: &multisampling,
+            p_depth_stencil_state: &depth,
+            p_color_blend_state: &blend,
+            p_dynamic_state: &dynamic_state,
+            layout,
+            render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // The context's pipeline_cache field is ash-typed (the named
+        // hold — the context-residue landlord); the raw round-trip at
+        // this edge is value-identical. The wrapper carries the unsafe
+        // inside; the single requested creation produces no valid
+        // handle on failure, so nothing leaks.
+        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        ctx.ffi_device()
+            .create_graphics_pipelines(cache, &info)
+            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
     }
 
     /// The shadowed lit pipeline against the HDR pass (created at
@@ -1112,19 +1264,17 @@ impl PostResources {
     pub(super) fn ensure_shadowed_hdr(
         &mut self,
         ctx: &VulkanContext,
-        shadowed_layout: vk::PipelineLayout,
+        shadowed_layout: ftypes::PipelineLayout,
     ) -> Result<(), RendererError> {
         if self.shadowed_hdr.is_some() {
             return Ok(());
         }
-        // L3g seam: as above.
-        let module = vk::ShaderModule::from_raw(
-            super::create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene_shadowed.spv")),
-            )?
-            .as_raw(),
-        );
+        // L3g seam COLLAPSED here: the returned module is this module's
+        // ffi currency (the era's raw round-trip DELETED).
+        let module = super::create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene_shadowed.spv")),
+        )?;
         let result = Self::scene_pipeline(
             ctx,
             module,
@@ -1135,7 +1285,7 @@ impl PostResources {
         );
         // SAFETY: consumed by the pipeline above (or failed with
         // none alive); destroyed exactly once.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        ctx.ffi_device().destroy_shader_module(module);
         self.shadowed_hdr = Some(result?);
         Ok(())
     }
@@ -1145,16 +1295,14 @@ impl PostResources {
     pub(super) fn ensure_sky_hdr(
         &mut self,
         ctx: &VulkanContext,
-        sky_layout: vk::PipelineLayout,
+        sky_layout: ftypes::PipelineLayout,
     ) -> Result<(), RendererError> {
         if self.sky_hdr.is_some() {
             return Ok(());
         }
         // L3g seam: as above.
-        let module = vk::ShaderModule::from_raw(
-            super::create_shader_module(ctx, include_bytes!(concat!(env!("OUT_DIR"), "/sky.spv")))?
-                .as_raw(),
-        );
+        let module =
+            super::create_shader_module(ctx, include_bytes!(concat!(env!("OUT_DIR"), "/sky.spv")))?;
         // The sky pipeline's own shape: no vertex input, NO depth
         // test and NO write, no culling (the fullscreen triangle).
         let result = Self::fullscreen_pipeline(
@@ -1167,7 +1315,7 @@ impl PostResources {
         );
         // SAFETY: consumed by the pipeline above (or failed with
         // none alive); destroyed exactly once.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        ctx.ffi_device().destroy_shader_module(module);
         self.sky_hdr = Some(result?);
         Ok(())
     }
@@ -1181,19 +1329,16 @@ impl PostResources {
     pub(super) fn ensure_rain_hdr(
         &mut self,
         ctx: &VulkanContext,
-        proxy_layout: vk::PipelineLayout,
+        proxy_layout: ftypes::PipelineLayout,
     ) -> Result<(), RendererError> {
         if self.rain_hdr.is_some() {
             return Ok(());
         }
         // L3g seam: as above.
-        let module = vk::ShaderModule::from_raw(
-            super::create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/particle.spv")),
-            )?
-            .as_raw(),
-        );
+        let module = super::create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/particle.spv")),
+        )?;
         let result = Self::rain_hdr_pipeline(
             ctx,
             module,
@@ -1203,7 +1348,7 @@ impl PostResources {
         );
         // SAFETY: consumed by the pipeline above (or failed with
         // none alive); destroyed exactly once.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        ctx.ffi_device().destroy_shader_module(module);
         self.rain_hdr = Some(result?);
         Ok(())
     }
@@ -1220,61 +1365,65 @@ impl PostResources {
     /// the helper for one caller.
     fn rain_hdr_pipeline(
         ctx: &VulkanContext,
-        module: vk::ShaderModule,
-        layout: vk::PipelineLayout,
-        render_pass: vk::RenderPass,
+        module: ftypes::ShaderModule,
+        layout: ftypes::PipelineLayout,
+        render_pass: ftypes::RenderPass,
         what: &str,
-    ) -> Result<vk::Pipeline, RendererError> {
+    ) -> Result<ftypes::Pipeline, RendererError> {
         let stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(module)
-                .name(c"vs_main"),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(module)
-                .name(c"fs_main"),
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::VERTEX,
+                module,
+                p_name: c"vs_main".as_ptr(),
+                ..Default::default()
+            },
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::FRAGMENT,
+                module,
+                p_name: c"fs_main".as_ptr(),
+                ..Default::default()
+            },
         ];
         use crate::proxy_mesh::ProxyVertex;
-        let mesh_binding = vk::VertexInputBindingDescription {
+        let mesh_binding = ftypes::VertexInputBindingDescription {
             binding: 0,
             stride: size_of::<ProxyVertex>() as u32,
-            input_rate: vk::VertexInputRate::VERTEX,
+            input_rate: ftypes::VertexInputRate::VERTEX,
         };
         // The 6-E instance-rate binding: the packed transform + tint
         // columns (the proxy_instances::pack layout — location 7's
         // .a is the instance alpha, the Era-2 package C claim).
-        let instance_binding = vk::VertexInputBindingDescription {
+        let instance_binding = ftypes::VertexInputBindingDescription {
             binding: 1,
             stride: crate::proxy_instances::INSTANCE_STRIDE as u32,
-            input_rate: vk::VertexInputRate::INSTANCE,
+            input_rate: ftypes::VertexInputRate::INSTANCE,
         };
         let bindings = [mesh_binding, instance_binding];
-        let vec4 = vk::Format::R32G32B32A32_SFLOAT;
+        let vec4 = ftypes::Format::R32G32B32A32_SFLOAT;
         // The mesh's pos/normal/uv at locations 0-2 (the normal is
         // present in the format and ignored by the shader).
         let mesh_attributes = [
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 0,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: 0,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 1,
-                format: vk::Format::R32G32B32_SFLOAT,
+                format: ftypes::Format::R32G32B32_SFLOAT,
                 offset: 12,
             },
-            vk::VertexInputAttributeDescription {
+            ftypes::VertexInputAttributeDescription {
                 binding: 0,
                 location: 2,
-                format: vk::Format::R32G32_SFLOAT,
+                format: ftypes::Format::R32G32_SFLOAT,
                 offset: std::mem::offset_of!(ProxyVertex, uv) as u32,
             },
         ];
         let instance_attributes =
-            [3, 4, 5, 6, 7].map(|location| vk::VertexInputAttributeDescription {
+            [3, 4, 5, 6, 7].map(|location| ftypes::VertexInputAttributeDescription {
                 binding: 1,
                 location,
                 format: vec4,
@@ -1290,67 +1439,93 @@ impl PostResources {
             instance_attributes[3],
             instance_attributes[4],
         ];
-        let inputs = vk::PipelineVertexInputStateCreateInfo::default()
-            .vertex_binding_descriptions(&bindings)
-            .vertex_attribute_descriptions(&all_attributes);
-        let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
+        let inputs = ftypes::PipelineVertexInputStateCreateInfo {
+            vertex_binding_description_count: bindings.len() as u32,
+            p_vertex_binding_descriptions: bindings.as_ptr(),
+            vertex_attribute_description_count: all_attributes.len() as u32,
+            p_vertex_attribute_descriptions: all_attributes.as_ptr(),
+            ..Default::default()
+        };
+        let assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+            topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+            ..Default::default()
+        };
+        let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+            viewport_count: 1,
+            scissor_count: 1,
+            ..Default::default()
+        };
         // The corner and proxy meshes wind CCW about their outward
         // normals (the lit convention); the rain streak quad follows
         // it.
-        let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::BACK)
-            .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
-            .line_width(1.0);
-        let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+        let rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+            polygon_mode: ftypes::PolygonMode::FILL,
+            cull_mode: ftypes::CullModeFlags::BACK,
+            front_face: ftypes::FrontFace::COUNTER_CLOCKWISE,
+            line_width: 1.0,
+            ..Default::default()
+        };
+        let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+            rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+            ..Default::default()
+        };
         // The rain contract: depth TEST on, depth WRITE off — rain
         // is occluded by geometry, never occludes.
-        let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(true)
-            .depth_write_enable(false)
-            .depth_compare_op(vk::CompareOp::LESS);
-        // The overlay precedent's attachment state verbatim.
-        let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA)
-            .blend_enable(true)
-            .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
-            .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-            .color_blend_op(vk::BlendOp::ADD)
-            .src_alpha_blend_factor(vk::BlendFactor::ONE)
-            .dst_alpha_blend_factor(vk::BlendFactor::ZERO)
-            .alpha_blend_op(vk::BlendOp::ADD)];
-        let blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-        let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-        let dynamic_state =
-            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-        let info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&stages)
-            .vertex_input_state(&inputs)
-            .input_assembly_state(&assembly)
-            .viewport_state(&viewport_state)
-            .rasterization_state(&rasterizer)
-            .multisample_state(&multisampling)
-            .depth_stencil_state(&depth)
-            .color_blend_state(&blend)
-            .dynamic_state(&dynamic_state)
-            .layout(layout)
-            .render_pass(render_pass)
-            .subpass(0);
-        // SAFETY: the module/layout/render pass are the caller's
-        // live objects; the pipeline is returned to the state that
-        // owns it.
-        unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[info], None)
-        }
-        .map_err(|(_, error)| RendererError::vk(error, what))
-        .map(|pipelines| pipelines[0])
+        let depth = ftypes::PipelineDepthStencilStateCreateInfo {
+            depth_test_enable: ftypes::TRUE,
+            depth_write_enable: ftypes::FALSE,
+            depth_compare_op: ftypes::CompareOp::LESS,
+            ..Default::default()
+        };
+        // The overlay precedent's attachment state verbatim (all eight
+        // fields explicit — the era's full builder chain, L3m-5's
+        // full-field literal precedent).
+        let blend_attachments = [ftypes::PipelineColorBlendAttachmentState {
+            blend_enable: ftypes::TRUE,
+            src_color_blend_factor: ftypes::BlendFactor::SRC_ALPHA,
+            dst_color_blend_factor: ftypes::BlendFactor::ONE_MINUS_SRC_ALPHA,
+            color_blend_op: ftypes::BlendOp::ADD,
+            src_alpha_blend_factor: ftypes::BlendFactor::ONE,
+            dst_alpha_blend_factor: ftypes::BlendFactor::ZERO,
+            alpha_blend_op: ftypes::BlendOp::ADD,
+            color_write_mask: ftypes::ColorComponentFlags::RGBA,
+        }];
+        let blend = ftypes::PipelineColorBlendStateCreateInfo {
+            attachment_count: blend_attachments.len() as u32,
+            p_attachments: blend_attachments.as_ptr(),
+            ..Default::default()
+        };
+        let dynamic_states = [
+            ftypes::DynamicState::VIEWPORT,
+            ftypes::DynamicState::SCISSOR,
+        ];
+        let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+            dynamic_state_count: dynamic_states.len() as u32,
+            p_dynamic_states: dynamic_states.as_ptr(),
+            ..Default::default()
+        };
+        let info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: stages.len() as u32,
+            p_stages: stages.as_ptr(),
+            p_vertex_input_state: &inputs,
+            p_input_assembly_state: &assembly,
+            p_viewport_state: &viewport_state,
+            p_rasterization_state: &rasterizer,
+            p_multisample_state: &multisampling,
+            p_depth_stencil_state: &depth,
+            p_color_blend_state: &blend,
+            p_dynamic_state: &dynamic_state,
+            layout,
+            render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // The pipeline_cache interior seam as scene_pipeline's; the
+        // wrapper carries the unsafe inside.
+        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        ctx.ffi_device()
+            .create_graphics_pipelines(cache, &info)
+            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
     }
 
     /// A fullscreen-triangle pipeline (the bloom and post passes'
@@ -1358,72 +1533,97 @@ impl PostResources {
     /// viewport/scissor).
     fn fullscreen_pipeline(
         ctx: &VulkanContext,
-        module: vk::ShaderModule,
+        module: ftypes::ShaderModule,
         fragment_entry: &core::ffi::CStr,
-        layout: vk::PipelineLayout,
-        render_pass: vk::RenderPass,
+        layout: ftypes::PipelineLayout,
+        render_pass: ftypes::RenderPass,
         what: &str,
-    ) -> Result<vk::Pipeline, RendererError> {
+    ) -> Result<ftypes::Pipeline, RendererError> {
         let stages = [
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(module)
-                .name(c"vs_main"),
-            vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::FRAGMENT)
-                .module(module)
-                .name(fragment_entry),
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::VERTEX,
+                module,
+                p_name: c"vs_main".as_ptr(),
+                ..Default::default()
+            },
+            ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::FRAGMENT,
+                module,
+                p_name: fragment_entry.as_ptr(),
+                ..Default::default()
+            },
         ];
-        let inputs = vk::PipelineVertexInputStateCreateInfo::default();
-        let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-            .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-        let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-            .viewport_count(1)
-            .scissor_count(1);
-        let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-            .polygon_mode(vk::PolygonMode::FILL)
-            .cull_mode(vk::CullModeFlags::NONE)
-            .line_width(1.0);
-        let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-            .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-        let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-            .depth_test_enable(false)
-            .depth_write_enable(false);
-        let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-            .color_write_mask(vk::ColorComponentFlags::RGBA)];
-        let blend =
-            vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-        let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-        let dynamic_state =
-            vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-        let info = vk::GraphicsPipelineCreateInfo::default()
-            .stages(&stages)
-            .vertex_input_state(&inputs)
-            .input_assembly_state(&assembly)
-            .viewport_state(&viewport_state)
-            .rasterization_state(&rasterizer)
-            .multisample_state(&multisampling)
-            .depth_stencil_state(&depth)
-            .color_blend_state(&blend)
-            .dynamic_state(&dynamic_state)
-            .layout(layout)
-            .render_pass(render_pass)
-            .subpass(0);
-        // SAFETY: the module/layout/render pass are the caller's
-        // live objects; the pipeline is returned to the state that
-        // owns it.
-        unsafe {
-            ctx.device
-                .create_graphics_pipelines(ctx.pipeline_cache, &[info], None)
-        }
-        .map_err(|(_, error)| RendererError::vk(error, what))
-        .map(|pipelines| pipelines[0])
+        let inputs = ftypes::PipelineVertexInputStateCreateInfo::default();
+        let assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+            topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+            ..Default::default()
+        };
+        let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+            viewport_count: 1,
+            scissor_count: 1,
+            ..Default::default()
+        };
+        let rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+            polygon_mode: ftypes::PolygonMode::FILL,
+            cull_mode: ftypes::CullModeFlags::NONE,
+            line_width: 1.0,
+            ..Default::default()
+        };
+        let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+            rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+            ..Default::default()
+        };
+        let depth = ftypes::PipelineDepthStencilStateCreateInfo {
+            depth_test_enable: ftypes::FALSE,
+            depth_write_enable: ftypes::FALSE,
+            ..Default::default()
+        };
+        let blend_attachments = [ftypes::PipelineColorBlendAttachmentState {
+            color_write_mask: ftypes::ColorComponentFlags::RGBA,
+            ..Default::default()
+        }];
+        let blend = ftypes::PipelineColorBlendStateCreateInfo {
+            attachment_count: blend_attachments.len() as u32,
+            p_attachments: blend_attachments.as_ptr(),
+            ..Default::default()
+        };
+        let dynamic_states = [
+            ftypes::DynamicState::VIEWPORT,
+            ftypes::DynamicState::SCISSOR,
+        ];
+        let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+            dynamic_state_count: dynamic_states.len() as u32,
+            p_dynamic_states: dynamic_states.as_ptr(),
+            ..Default::default()
+        };
+        let info = ftypes::GraphicsPipelineCreateInfo {
+            stage_count: stages.len() as u32,
+            p_stages: stages.as_ptr(),
+            p_vertex_input_state: &inputs,
+            p_input_assembly_state: &assembly,
+            p_viewport_state: &viewport_state,
+            p_rasterization_state: &rasterizer,
+            p_multisample_state: &multisampling,
+            p_depth_stencil_state: &depth,
+            p_color_blend_state: &blend,
+            p_dynamic_state: &dynamic_state,
+            layout,
+            render_pass,
+            subpass: 0,
+            ..Default::default()
+        };
+        // The pipeline_cache interior seam as scene_pipeline's; the
+        // wrapper carries the unsafe inside.
+        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        ctx.ffi_device()
+            .create_graphics_pipelines(cache, &info)
+            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
     }
 
     /// The HDR scene render pass object (the wet reflection's pass
     /// rides it — the attachment descriptions are identical, so the
     /// reflection framebuffers bind this pass directly).
-    pub(super) fn hdr_render_pass(&self) -> vk::RenderPass {
+    pub(super) fn hdr_render_pass(&self) -> ftypes::RenderPass {
         self.hdr_pass
     }
 
@@ -1449,8 +1649,8 @@ impl PostResources {
     pub(super) fn ensure_targets(
         &mut self,
         ctx: &VulkanContext,
-        extent: vk::Extent2D,
-        swapchain_views: &[vk::ImageView],
+        extent: ftypes::Extent2D,
+        swapchain_views: &[ftypes::ImageView],
         swapchain_generation: u64,
         shared_depth: &mut Option<SharedDepthTargets>,
     ) -> Result<(), RendererError> {
@@ -1498,7 +1698,7 @@ impl PostResources {
     pub(super) fn release_stale_targets(
         &mut self,
         ctx: &VulkanContext,
-        extent: vk::Extent2D,
+        extent: ftypes::Extent2D,
         swapchain_generation: u64,
     ) {
         let stale = self.targets.as_ref().is_some_and(|targets| {
@@ -1534,7 +1734,7 @@ impl PostResources {
         &self,
         ctx: &VulkanContext,
         pipes: &PipelineState,
-        cmd: vk::CommandBuffer,
+        cmd: ftypes::CommandBuffer,
         inputs: &PostFrameInputs<'_>,
     ) -> u32 {
         let targets = self
@@ -1543,19 +1743,19 @@ impl PostResources {
             .expect("the frame flow ensures the targets before recording");
         let slot = inputs.slot;
         let clear = [
-            vk::ClearValue {
-                color: vk::ClearColorValue {
+            ftypes::ClearValue {
+                color: ftypes::ClearColorValue {
                     float32: inputs.clear_color,
                 },
             },
-            vk::ClearValue {
-                depth_stencil: vk::ClearDepthStencilValue {
+            ftypes::ClearValue {
+                depth_stencil: ftypes::ClearDepthStencilValue {
                     depth: 1.0,
                     stencil: 0,
                 },
             },
         ];
-        let full_viewport = vk::Viewport {
+        let full_viewport = ftypes::Viewport {
             x: 0.0,
             y: 0.0,
             width: inputs.extent.width as f32,
@@ -1563,12 +1763,12 @@ impl PostResources {
             min_depth: 0.0,
             max_depth: 1.0,
         };
-        let full_scissor = vk::Rect2D {
+        let full_scissor = ftypes::Rect2D {
             extent: inputs.extent,
-            offset: vk::Offset2D { x: 0, y: 0 },
+            offset: ftypes::Offset2D { x: 0, y: 0 },
         };
         let bloom_extent = crate::post::bloom_extent((inputs.extent.width, inputs.extent.height));
-        let bloom_viewport = vk::Viewport {
+        let bloom_viewport = ftypes::Viewport {
             x: 0.0,
             y: 0.0,
             width: bloom_extent.0 as f32,
@@ -1576,215 +1776,213 @@ impl PostResources {
             min_depth: 0.0,
             max_depth: 1.0,
         };
-        let bloom_scissor = vk::Rect2D {
-            extent: vk::Extent2D {
+        let bloom_scissor = ftypes::Rect2D {
+            extent: ftypes::Extent2D {
                 width: bloom_extent.0,
                 height: bloom_extent.1,
             },
-            offset: vk::Offset2D { x: 0, y: 0 },
+            offset: ftypes::Offset2D { x: 0, y: 0 },
         };
         let mut proxy_calls = 0;
 
         // 1. the HDR scene pass — the main pass's draw sequence,
-        //    verbatim, through the HDR pipelines.
-        // SAFETY: this slot's framebuffer and the per-slot images;
-        // the draw states are the same disciplines the main pass
-        // records (each write_frame happens after the slot's fence
-        // wait — the frame flow's own proof).
-        unsafe {
-            ctx.device.cmd_begin_render_pass(
-                cmd,
-                &vk::RenderPassBeginInfo::default()
-                    .render_pass(self.hdr_pass)
-                    .framebuffer(targets.hdr_framebuffers[slot])
-                    .render_area(full_scissor)
-                    .clear_values(&clear),
-                vk::SubpassContents::INLINE,
-            );
-            ctx.device.cmd_set_viewport(cmd, 0, &[full_viewport]);
-            ctx.device.cmd_set_scissor(cmd, 0, &[full_scissor]);
-            // The unified corner-scene recorder (finding 20, Phase B):
-            // extracts the shared sky/corner/shadowed-ordinary/proxy sequence
-            // from the HDR pass. Returns Some(proxy_calls) when corner-family
-            // (shadowed or ordinary) was recorded, None when neither occurred
-            // (the recorder's belt-check style guards skip un-ensured variants).
-            // L3a seam (design §9 — the raw-handle conversion at the
-            // un-migrated caller's edge): scene_record's
-            // SceneTargetPipelines is ffi-typed (L3a migrated it wholly).
-            // This module's OWN HDR pipelines remain ash-created until
-            // post_draw.rs's migration (design §8's last pass); the
-            // aggregate's faces are ffi since L3m, and skinned_draw's
-            // producer faces are ffi since L3o. Their raw conversions
-            // collapse at post_draw.rs's own migration; the three direct
-            // skinned reads below are already one currency.
-            let targets = scene_record::SceneTargetPipelines {
-                sky: self.sky_hdr.map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
-                lit: Some(ftypes::Pipeline::from_raw(self.lit_hdr.as_raw())),
-                shadowed: self
-                    .shadowed_hdr
-                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
-                proxy: Some(ftypes::Pipeline::from_raw(self.proxy_hdr.as_raw())),
-                // The rain kind's HDR variant — ensured at the first
-                // populated post frame (the frame flow's
-                // family-growth block); the belt-check guard below
-                // stays as the not-yet-ensured safety net (the
-                // sky_hdr shape).
-                proxy_rain: self
-                    .rain_hdr
-                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
-                // The npc kind's HDR skinned variant — ensured at the
-                // first populated post frame (the frame flow's
-                // family-growth block); a postless populated frame
-                // never reaches this pass, and an unpopulated one
-                // never draws proxies (the belt-check guard below).
-                // L3o: the producer face is ffi-typed now — direct
-                // handoff replaces the era's value-identical round-trip.
-                proxy_skinned: pipes.skinned.as_ref().and_then(|s| s.skinned_hdr()),
-                // The shadowed arm's HDR variant — ensured at the first
-                // populated SHADOWED POST frame (the frame flow's
-                // family-growth block); the belt-check below stays as the
-                // not-yet-ensured safety net (the sky_hdr shape). L3o:
-                // both producer faces are ffi-typed now — direct
-                // handoffs replace the era's value-identical round-trips.
-                shadowed_proxy_skinned: pipes
-                    .shadowed_proxy
-                    .as_ref()
-                    .and_then(|s| s.skinned_shadowed_hdr()),
-                shadowed_proxy_vehicle: pipes
-                    .shadowed_proxy
-                    .as_ref()
-                    .and_then(|s| s.plain_shadowed_hdr()),
-            };
-            // The wet receiver's placement (finding 14): the ground
-            // re-draw moved INSIDE the scene recorder, between the
-            // opaque kinds and the translucent rain kind — the
-            // ordered blend (the recorder's own comments document
-            // the defect this corrects; the main pass passes its
-            // own Main variant). The placement arrives as the frame
-            // plan's derived field (S3) — the HDR variant for a wet
-            // post frame, `None` on the dry one.
-            let ground = inputs.ground;
-            match scene_record::record_corner_scene(
+        //    verbatim, through the HDR pipelines. The recording calls
+        //    ride the ffi chain (the wrappers carry the unsafe inside);
+        //    the per-slot framebuffer/images and the write_frame
+        //    disciplines are the frame flow's own proof.
+        // The begin-info is MANUAL (the L2b law): clear_value_count IS
+        // the same array p_clear_values rides. ZERO-PER-FRAME-
+        // ALLOCATION: a stack local, as the era's builder was.
+        let begin_info = ftypes::RenderPassBeginInfo {
+            render_pass: self.hdr_pass,
+            framebuffer: targets.hdr_framebuffers[slot],
+            render_area: full_scissor,
+            clear_value_count: clear.len() as u32,
+            p_clear_values: clear.as_ptr(),
+            ..Default::default()
+        };
+        ctx.ffi_device()
+            .cmd_begin_render_pass(cmd, &begin_info, ftypes::SubpassContents::INLINE);
+        ctx.ffi_device().cmd_set_viewport(cmd, 0, &[full_viewport]);
+        ctx.ffi_device().cmd_set_scissor(cmd, 0, &[full_scissor]);
+        // The unified corner-scene recorder (finding 20, Phase B):
+        // extracts the shared sky/corner/shadowed-ordinary/proxy sequence
+        // from the HDR pass. Returns Some(proxy_calls) when corner-family
+        // (shadowed or ordinary) was recorded, None when neither occurred
+        // (the recorder's belt-check style guards skip un-ensured variants).
+        // L3a/L3o seams COLLAPSED here: scene_record's
+        // SceneTargetPipelines is ffi-typed, this module's HDR
+        // pipelines are the ffi transcription's now, and the
+        // producer faces are ffi since L3m/L3o — every handoff is
+        // same-typed (the era's raw conversions DELETED).
+        let scene_targets = scene_record::SceneTargetPipelines {
+            sky: self.sky_hdr,
+            lit: Some(self.lit_hdr),
+            shadowed: self.shadowed_hdr,
+            proxy: Some(self.proxy_hdr),
+            // The rain kind's HDR variant — ensured at the first
+            // populated post frame (the frame flow's
+            // family-growth block); the belt-check guard below
+            // stays as the not-yet-ensured safety net (the
+            // sky_hdr shape).
+            proxy_rain: self.rain_hdr,
+            // The npc kind's HDR skinned variant — ensured at the
+            // first populated post frame (the frame flow's
+            // family-growth block); a postless populated frame
+            // never reaches this pass, and an unpopulated one
+            // never draws proxies (the belt-check guard below).
+            proxy_skinned: pipes.skinned.as_ref().and_then(|s| s.skinned_hdr()),
+            // The shadowed arm's HDR variant — ensured at the first
+            // populated SHADOWED POST frame (the frame flow's
+            // family-growth block); the belt-check below stays as the
+            // not-yet-ensured safety net (the sky_hdr shape).
+            shadowed_proxy_skinned: pipes
+                .shadowed_proxy
+                .as_ref()
+                .and_then(|s| s.skinned_shadowed_hdr()),
+            shadowed_proxy_vehicle: pipes
+                .shadowed_proxy
+                .as_ref()
+                .and_then(|s| s.plain_shadowed_hdr()),
+        };
+        // The wet receiver's placement (finding 14): the ground
+        // re-draw moved INSIDE the scene recorder, between the
+        // opaque kinds and the translucent rain kind — the
+        // ordered blend (the recorder's own comments document
+        // the defect this corrects; the main pass passes its
+        // own Main variant). The placement arrives as the frame
+        // plan's derived field (S3) — the HDR variant for a wet
+        // post frame, `None` on the dry one.
+        let ground = inputs.ground;
+        // SAFETY: `cmd` is recording inside the HDR scene pass (the
+        // caller's contract); the recorder's own documented contract
+        // (the same one the era's inline unsafe block carried) holds —
+        // the wrapper carries the unsafe inside itself, and this call
+        // stays the one explicit unsafe op.
+        let recorded = unsafe {
+            scene_record::record_corner_scene(
                 ctx,
                 pipes,
-                // L3a seam (design §9 — as the construction above):
-                // post_draw.rs is un-migrated, so the command buffer and
-                // the proxy sets arrive ash-typed; the raw-value
-                // conversions collapse at post_draw.rs's own migration.
-                ftypes::CommandBuffer::from_raw(cmd.as_raw()),
+                cmd,
                 slot,
-                targets,
+                scene_targets,
                 inputs.corner_params,
                 inputs.shadowed,
                 inputs.sky,
                 inputs.proxy,
-                inputs
-                    .proxy_sets
-                    .map(|sets| sets.map(|set| ftypes::DescriptorSet::from_raw(set.as_raw()))),
+                inputs.proxy_sets,
                 ground,
                 inputs.visible,
-            ) {
-                Some(calls) => {
-                    proxy_calls = calls;
-                }
-                None => {
-                    // Neither corner-family draw ran; the recorder's belt-check
-                    // guards skipped the un-ensured variants (e.g. self.sky_hdr
-                    // or self.shadowed_hdr not yet created).
-                }
+            )
+        };
+        match recorded {
+            Some(calls) => {
+                proxy_calls = calls;
             }
-            // The Era-1 wet reflection's ground re-draw inside the
-            // HDR scene pass moved INTO the recorder (finding 14 —
-            // see the ground argument above; the mirrored-scene pass
-            // and its barrier preceded this pass, the frame flow's
-            // recording order).
-            ctx.device.cmd_end_render_pass(cmd);
+            None => {
+                // Neither corner-family draw ran; the recorder's belt-check
+                // guards skipped the un-ensured variants (e.g. self.sky_hdr
+                // or self.shadowed_hdr not yet created).
+            }
         }
+        // The Era-1 wet reflection's ground re-draw inside the
+        // HDR scene pass moved INTO the recorder (finding 14 —
+        // see the ground argument above; the mirrored-scene pass
+        // and its barrier preceded this pass, the frame flow's
+        // recording order).
+        ctx.ffi_device().cmd_end_render_pass(cmd);
 
         // 2–4. the bloom chain: bright (hdr → bloom_a), blur H
         //      (bloom_a → bloom_b), blur V (bloom_b → bloom_a, the
         //      final mip). One render pass, three framebuffers.
-        // SAFETY: the per-slot targets and sets; the passes'
-        // external dependencies order the writes and reads (the
-        // module header's synchronization notes).
-        unsafe {
-            let passes = [
-                (
-                    self.bright_pipeline,
-                    targets.bright_sets[slot],
-                    targets.bloom_a_framebuffers[slot],
-                ),
-                (
-                    self.blur_h_pipeline,
-                    targets.blur_h_sets[slot],
-                    targets.bloom_b_framebuffers[slot],
-                ),
-                (
-                    self.blur_v_pipeline,
-                    targets.blur_v_sets[slot],
-                    targets.bloom_a_framebuffers[slot],
-                ),
-            ];
-            for (pipeline, set, framebuffer) in passes {
-                ctx.device.cmd_begin_render_pass(
-                    cmd,
-                    &vk::RenderPassBeginInfo::default()
-                        .render_pass(self.bloom_pass)
-                        .framebuffer(framebuffer)
-                        .render_area(bloom_scissor)
-                        .clear_values(&[]),
-                    vk::SubpassContents::INLINE,
-                );
-                ctx.device.cmd_set_viewport(cmd, 0, &[bloom_viewport]);
-                ctx.device.cmd_set_scissor(cmd, 0, &[bloom_scissor]);
-                ctx.device
-                    .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
-                ctx.device.cmd_bind_descriptor_sets(
-                    cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.bloom_pipeline_layout,
-                    0,
-                    &[set],
-                    &[],
-                );
-                ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
-                ctx.device.cmd_end_render_pass(cmd);
-            }
+        // the per-slot targets and sets; the passes' external
+        // dependencies order the writes and reads (the module
+        // header's synchronization notes).
+        let passes = [
+            (
+                self.bright_pipeline,
+                targets.bright_sets[slot],
+                targets.bloom_a_framebuffers[slot],
+            ),
+            (
+                self.blur_h_pipeline,
+                targets.blur_h_sets[slot],
+                targets.bloom_b_framebuffers[slot],
+            ),
+            (
+                self.blur_v_pipeline,
+                targets.blur_v_sets[slot],
+                targets.bloom_a_framebuffers[slot],
+            ),
+        ];
+        for (pipeline, set, framebuffer) in passes {
+            // The begin-info is MANUAL (the L2b law): the empty clear
+            // pair is stated explicitly (0/null), a stack local —
+            // zero per-frame allocation.
+            let begin_info = ftypes::RenderPassBeginInfo {
+                render_pass: self.bloom_pass,
+                framebuffer,
+                render_area: bloom_scissor,
+                clear_value_count: 0,
+                p_clear_values: core::ptr::null(),
+                ..Default::default()
+            };
+            ctx.ffi_device().cmd_begin_render_pass(
+                cmd,
+                &begin_info,
+                ftypes::SubpassContents::INLINE,
+            );
+            ctx.ffi_device().cmd_set_viewport(cmd, 0, &[bloom_viewport]);
+            ctx.ffi_device().cmd_set_scissor(cmd, 0, &[bloom_scissor]);
+            ctx.ffi_device()
+                .cmd_bind_pipeline(cmd, ftypes::PipelineBindPoint::GRAPHICS, pipeline);
+            ctx.ffi_device().cmd_bind_descriptor_sets(
+                cmd,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                self.bloom_pipeline_layout,
+                0,
+                &[set],
+                &[],
+            );
+            ctx.ffi_device().cmd_draw(cmd, 3, 1, 0, 0);
+            ctx.ffi_device().cmd_end_render_pass(cmd);
         }
 
         // 5. the post pass — the composite + tonemap into the
         //    acquired swapchain image, leaving it in PRESENT_SRC.
-        // SAFETY: the framebuffer is this frame's acquired image's;
-        // the set binds this slot's HDR and final-mip views; the
-        // pass's dependencies order the scene and blur writes
-        // before the composite's reads, and the acquire semaphore
-        // (waited at COLOR_ATTACHMENT_OUTPUT by the submission)
-        // covers the swapchain image.
-        unsafe {
-            ctx.device.cmd_begin_render_pass(
-                cmd,
-                &vk::RenderPassBeginInfo::default()
-                    .render_pass(self.post_pass)
-                    .framebuffer(targets.post_framebuffers[inputs.image_index as usize])
-                    .render_area(full_scissor)
-                    .clear_values(&[]),
-                vk::SubpassContents::INLINE,
-            );
-            ctx.device.cmd_set_viewport(cmd, 0, &[full_viewport]);
-            ctx.device.cmd_set_scissor(cmd, 0, &[full_scissor]);
-            ctx.device
-                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.post_pipeline);
-            ctx.device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.post_pipeline_layout,
-                0,
-                &[targets.post_sets[slot]],
-                &[],
-            );
-            ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
-            ctx.device.cmd_end_render_pass(cmd);
-        }
+        // the framebuffer is this frame's acquired image's; the set
+        // binds this slot's HDR and final-mip views; the pass's
+        // dependencies order the scene and blur writes before the
+        // composite's reads, and the acquire semaphore (waited at
+        // COLOR_ATTACHMENT_OUTPUT by the submission) covers the
+        // swapchain image.
+        let begin_info = ftypes::RenderPassBeginInfo {
+            render_pass: self.post_pass,
+            framebuffer: targets.post_framebuffers[inputs.image_index as usize],
+            render_area: full_scissor,
+            clear_value_count: 0,
+            p_clear_values: core::ptr::null(),
+            ..Default::default()
+        };
+        ctx.ffi_device()
+            .cmd_begin_render_pass(cmd, &begin_info, ftypes::SubpassContents::INLINE);
+        ctx.ffi_device().cmd_set_viewport(cmd, 0, &[full_viewport]);
+        ctx.ffi_device().cmd_set_scissor(cmd, 0, &[full_scissor]);
+        ctx.ffi_device().cmd_bind_pipeline(
+            cmd,
+            ftypes::PipelineBindPoint::GRAPHICS,
+            self.post_pipeline,
+        );
+        ctx.ffi_device().cmd_bind_descriptor_sets(
+            cmd,
+            ftypes::PipelineBindPoint::GRAPHICS,
+            self.post_pipeline_layout,
+            0,
+            &[targets.post_sets[slot]],
+            &[],
+        );
+        ctx.ffi_device().cmd_draw(cmd, 3, 1, 0, 0);
+        ctx.ffi_device().cmd_end_render_pass(cmd);
         proxy_calls
     }
 
@@ -1795,51 +1993,52 @@ impl PostResources {
     /// Releases every handle exactly once; valid for both the
     /// fully-built and the partial state.
     fn release(&mut self, ctx: &VulkanContext) {
-        // SAFETY: owned by this state; destroyed only while the
-        // device is idle (replacement waits; teardown waits), after
-        // the pipelines that reference these objects.
-        unsafe {
-            if let Some(mut targets) = self.targets.take() {
-                targets.release(ctx);
-            }
-            if !self.params_mapped.is_null() {
-                ctx.device.unmap_memory(self.params_memory);
-                self.params_mapped = core::ptr::null_mut();
-            }
-            ctx.device.destroy_buffer(self.params_buffer, None);
-            ctx.device.free_memory(self.params_memory, None);
-            ctx.device.destroy_sampler(self.sampler, None);
-            ctx.device.destroy_pipeline(self.post_pipeline, None);
-            ctx.device.destroy_pipeline(self.blur_v_pipeline, None);
-            ctx.device.destroy_pipeline(self.blur_h_pipeline, None);
-            ctx.device.destroy_pipeline(self.bright_pipeline, None);
-            if let Some(pipeline) = self.sky_hdr.take() {
-                ctx.device.destroy_pipeline(pipeline, None);
-            }
-            if let Some(pipeline) = self.rain_hdr.take() {
-                ctx.device.destroy_pipeline(pipeline, None);
-            }
-            if let Some(pipeline) = self.shadowed_hdr.take() {
-                ctx.device.destroy_pipeline(pipeline, None);
-            }
-            ctx.device.destroy_pipeline(self.proxy_hdr, None);
-            ctx.device.destroy_pipeline(self.lit_hdr, None);
-            // Framebuffers before the render passes they reference.
-            ctx.device.destroy_render_pass(self.post_pass, None);
-            ctx.device.destroy_render_pass(self.bloom_pass, None);
-            ctx.device.destroy_render_pass(self.hdr_pass, None);
-            ctx.device
-                .destroy_descriptor_set_layout(self.post_layout, None);
-            ctx.device
-                .destroy_descriptor_set_layout(self.bloom_layout, None);
-            // The pipeline layouts die with the pipelines they
-            // feed (after them — the vkDestroyDevice object-tracking
-            // check that caught this order the first execution).
-            ctx.device
-                .destroy_pipeline_layout(self.bloom_pipeline_layout, None);
-            ctx.device
-                .destroy_pipeline_layout(self.post_pipeline_layout, None);
+        // Owned by this state; destroyed only while the device is idle
+        // (replacement waits; teardown waits), after the pipelines
+        // that reference these objects. The wrappers carry the unsafe
+        // inside; the order is the era's rung-for-rung (targets ->
+        // unmap -> params buffer/memory -> sampler -> pipelines ->
+        // passes -> descriptor layouts -> pipeline layouts).
+        if let Some(mut targets) = self.targets.take() {
+            targets.release(ctx);
         }
+        if !self.params_mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.params_memory);
+            self.params_mapped = core::ptr::null_mut();
+        }
+        ctx.ffi_device().destroy_buffer(self.params_buffer);
+        ctx.ffi_device().free_memory(self.params_memory);
+        ctx.ffi_device().destroy_sampler(self.sampler);
+        ctx.ffi_device().destroy_pipeline(self.post_pipeline);
+        ctx.ffi_device().destroy_pipeline(self.blur_v_pipeline);
+        ctx.ffi_device().destroy_pipeline(self.blur_h_pipeline);
+        ctx.ffi_device().destroy_pipeline(self.bright_pipeline);
+        if let Some(pipeline) = self.sky_hdr.take() {
+            ctx.ffi_device().destroy_pipeline(pipeline);
+        }
+        if let Some(pipeline) = self.rain_hdr.take() {
+            ctx.ffi_device().destroy_pipeline(pipeline);
+        }
+        if let Some(pipeline) = self.shadowed_hdr.take() {
+            ctx.ffi_device().destroy_pipeline(pipeline);
+        }
+        ctx.ffi_device().destroy_pipeline(self.proxy_hdr);
+        ctx.ffi_device().destroy_pipeline(self.lit_hdr);
+        // Framebuffers before the render passes they reference.
+        ctx.ffi_device().destroy_render_pass(self.post_pass);
+        ctx.ffi_device().destroy_render_pass(self.bloom_pass);
+        ctx.ffi_device().destroy_render_pass(self.hdr_pass);
+        ctx.ffi_device()
+            .destroy_descriptor_set_layout(self.post_layout);
+        ctx.ffi_device()
+            .destroy_descriptor_set_layout(self.bloom_layout);
+        // The pipeline layouts die with the pipelines they
+        // feed (after them — the vkDestroyDevice object-tracking
+        // check that caught this order the first execution).
+        ctx.ffi_device()
+            .destroy_pipeline_layout(self.bloom_pipeline_layout);
+        ctx.ffi_device()
+            .destroy_pipeline_layout(self.post_pipeline_layout);
     }
 }
 
@@ -1849,16 +2048,16 @@ impl PostTargets {
     #[allow(clippy::too_many_arguments)]
     fn build(
         ctx: &VulkanContext,
-        extent: vk::Extent2D,
-        swapchain_views: &[vk::ImageView],
-        hdr_pass: vk::RenderPass,
-        bloom_pass: vk::RenderPass,
-        post_pass: vk::RenderPass,
-        bloom_layout: vk::DescriptorSetLayout,
-        post_layout: vk::DescriptorSetLayout,
-        sampler: vk::Sampler,
-        depth_format: vk::Format,
-        params_buffer: vk::Buffer,
+        extent: ftypes::Extent2D,
+        swapchain_views: &[ftypes::ImageView],
+        hdr_pass: ftypes::RenderPass,
+        bloom_pass: ftypes::RenderPass,
+        post_pass: ftypes::RenderPass,
+        bloom_layout: ftypes::DescriptorSetLayout,
+        post_layout: ftypes::DescriptorSetLayout,
+        sampler: ftypes::Sampler,
+        depth_format: ftypes::Format,
+        params_buffer: ftypes::Buffer,
         params_mapped: *mut core::ffi::c_void,
         swapchain_generation: u64,
         shared_depth: &mut Option<SharedDepthTargets>,
@@ -1882,12 +2081,12 @@ impl PostTargets {
             bloom_a_framebuffers: Vec::new(),
             bloom_b_framebuffers: Vec::new(),
             post_framebuffers: Vec::new(),
-            bloom_pool: vk::DescriptorPool::null(),
-            bright_sets: [vk::DescriptorSet::null(); 2],
-            blur_h_sets: [vk::DescriptorSet::null(); 2],
-            blur_v_sets: [vk::DescriptorSet::null(); 2],
-            post_pool: vk::DescriptorPool::null(),
-            post_sets: [vk::DescriptorSet::null(); 2],
+            bloom_pool: ftypes::DescriptorPool::null(),
+            bright_sets: [ftypes::DescriptorSet::null(); 2],
+            blur_h_sets: [ftypes::DescriptorSet::null(); 2],
+            blur_v_sets: [ftypes::DescriptorSet::null(); 2],
+            post_pool: ftypes::DescriptorPool::null(),
+            post_sets: [ftypes::DescriptorSet::null(); 2],
         };
         if let Err(error) = partial.build_targets(
             ctx,
@@ -1938,16 +2137,16 @@ impl PostTargets {
     fn build_targets(
         &mut self,
         ctx: &VulkanContext,
-        extent: vk::Extent2D,
-        swapchain_views: &[vk::ImageView],
-        hdr_pass: vk::RenderPass,
-        bloom_pass: vk::RenderPass,
-        post_pass: vk::RenderPass,
-        bloom_layout: vk::DescriptorSetLayout,
-        post_layout: vk::DescriptorSetLayout,
-        sampler: vk::Sampler,
-        depth_format: vk::Format,
-        params_buffer: vk::Buffer,
+        extent: ftypes::Extent2D,
+        swapchain_views: &[ftypes::ImageView],
+        hdr_pass: ftypes::RenderPass,
+        bloom_pass: ftypes::RenderPass,
+        post_pass: ftypes::RenderPass,
+        bloom_layout: ftypes::DescriptorSetLayout,
+        post_layout: ftypes::DescriptorSetLayout,
+        sampler: ftypes::Sampler,
+        depth_format: ftypes::Format,
+        params_buffer: ftypes::Buffer,
         params_mapped: *mut core::ffi::c_void,
         swapchain_generation: u64,
         shared_depth: &Option<SharedDepthTargets>,
@@ -1990,18 +2189,24 @@ impl PostTargets {
         // The diagnostic fault-injection seam (corrective findings 3+8)
         // checks before each fallible step. On the first matching fault,
         // returns RendererError::InjectedFault instead of proceeding.
-        let create_image = |format: vk::Format,
+        // The create-infos here stay the era's ash builders because the
+        // context's target-helper family HOLDS its vk info faces (the
+        // L3h-7 bastion record — the counters ride those helpers; the
+        // era's constructions ride byte-for-byte at the seam, the
+        // handles convert at the registration/drain edges). The device
+        // calls themselves ride our chain.
+        let create_image = |format: ftypes::Format,
                             image_extent: (u32, u32),
-                            usage: vk::ImageUsageFlags,
-                            aspect: vk::ImageAspectFlags,
-                            images: &mut Vec<vk::Image>,
-                            memories: &mut Vec<vk::DeviceMemory>,
-                            views: &mut Vec<vk::ImageView>,
+                            usage: ftypes::ImageUsageFlags,
+                            aspect: ftypes::ImageAspectFlags,
+                            images: &mut Vec<ftypes::Image>,
+                            memories: &mut Vec<ftypes::DeviceMemory>,
+                            views: &mut Vec<ftypes::ImageView>,
                             what: &str|
          -> Result<(), RendererError> {
             let image_info = vk::ImageCreateInfo::default()
                 .image_type(vk::ImageType::TYPE_2D)
-                .format(format)
+                .format(vk::Format::from_raw(format.as_raw()))
                 .extent(vk::Extent3D {
                     width: image_extent.0,
                     height: image_extent.1,
@@ -2011,31 +2216,27 @@ impl PostTargets {
                 .array_layers(1)
                 .samples(vk::SampleCountFlags::TYPE_1)
                 .tiling(vk::ImageTiling::OPTIMAL)
-                .usage(usage)
+                .usage(vk::ImageUsageFlags::from_raw(usage.as_raw()))
                 .sharing_mode(vk::SharingMode::EXCLUSIVE);
             // Fault check before image creation (site: Post, stage: Image)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Image)?;
             // SAFETY: fresh object; push it to the partial bundle's
             // image vector immediately so release() can free it on error.
             let image = unsafe { ctx.create_target_image(&image_info, what) }?;
+            let image = ftypes::Image::from_raw(image.as_raw());
             images.push(image);
-            // SAFETY: ash FFI — the image was just created and
-            // pushed to the partial bundle (the immediate-
+            // The image was just created and pushed (the immediate-
             // registration discipline); the requirements query is a
-            // plain copy.
-            let requirements = unsafe { ctx.device.get_image_memory_requirements(image) };
+            // plain copy through our chain.
+            let requirements = ctx.ffi_device().get_image_memory_requirements(image);
             // Fault check before memory type lookup (site: Post, stage: MemoryLookup)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::MemoryLookup)?;
-            // L3g seam (design §9): resources.rs is migrated — this
-            // file keeps its ash currency, so the flags request converts
-            // at this edge (value-identical). Collapses at post_draw.rs's
-            // own migration.
+            // L3g seam COLLAPSED here: resources.rs's find_memory_type
+            // is migrated — the flags are the same-typed constant now.
             let memory_index = find_memory_type(
                 ctx,
                 requirements.memory_type_bits,
-                ftypes::MemoryPropertyFlags::from_raw(
-                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
-                ),
+                ftypes::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
             let memory_info = vk::MemoryAllocateInfo::default()
@@ -2046,42 +2247,45 @@ impl PostTargets {
             // SAFETY: push the memory immediately after allocation
             // (it's bound to the image we just pushed).
             let memory = unsafe { ctx.allocate_target_memory(&memory_info, what) }?;
+            let memory = ftypes::DeviceMemory::from_raw(memory.as_raw());
             memories.push(memory);
             // Fault check before memory binding (site: Post, stage: Bind)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Bind)?;
-            // SAFETY: the image and memory are the partial bundle's
-            // own fresh pair (both pushed above, index-aligned),
-            // each never bound before (Vulkan allows exactly one
-            // binding), sized by the requirements the same pair
-            // produced.
-            unsafe { ctx.device.bind_image_memory(image, memory, 0) }
-                .map_err(|error| RendererError::vk(error, what))?;
+            // The image and memory are the partial bundle's own fresh
+            // pair (both pushed above, index-aligned), each never bound
+            // before (Vulkan allows exactly one binding), sized by the
+            // requirements the same pair produced. The bind rides our
+            // chain; seam 9's shape at the choke.
+            ctx.ffi_device()
+                .bind_image_memory(image, memory, 0)
+                .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))?;
             let subresource = vk::ImageSubresourceRange {
-                aspect_mask: aspect,
+                aspect_mask: vk::ImageAspectFlags::from_raw(aspect.as_raw()),
                 level_count: 1,
                 layer_count: 1,
                 ..Default::default()
             };
             let view_info = vk::ImageViewCreateInfo::default()
-                .image(image)
+                .image(vk::Image::from_raw(image.as_raw()))
                 .view_type(vk::ImageViewType::TYPE_2D)
-                .format(format)
+                .format(vk::Format::from_raw(format.as_raw()))
                 .subresource_range(subresource);
             // Fault check before view creation (site: Post, stage: View)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::View)?;
             // SAFETY: push the view immediately after creation.
             let view = unsafe { ctx.create_target_image_view(&view_info, what) }?;
-            views.push(view);
+            views.push(ftypes::ImageView::from_raw(view.as_raw()));
             Ok(())
         };
-        let color_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+        let color_usage =
+            ftypes::ImageUsageFlags::COLOR_ATTACHMENT | ftypes::ImageUsageFlags::SAMPLED;
         for _slot in 0..slots {
             // Color images: aspect is COLOR.
             create_image(
                 HDR_FORMAT,
                 scene_extent,
                 color_usage,
-                vk::ImageAspectFlags::COLOR,
+                ftypes::ImageAspectFlags::COLOR,
                 &mut self.hdr_images,
                 &mut self.hdr_memories,
                 &mut self.hdr_views,
@@ -2091,7 +2295,7 @@ impl PostTargets {
                 HDR_FORMAT,
                 bloom_extent,
                 color_usage,
-                vk::ImageAspectFlags::COLOR,
+                ftypes::ImageAspectFlags::COLOR,
                 &mut self.bloom_a_images,
                 &mut self.bloom_a_memories,
                 &mut self.bloom_a_views,
@@ -2101,7 +2305,7 @@ impl PostTargets {
                 HDR_FORMAT,
                 bloom_extent,
                 color_usage,
-                vk::ImageAspectFlags::COLOR,
+                ftypes::ImageAspectFlags::COLOR,
                 &mut self.bloom_b_images,
                 &mut self.bloom_b_memories,
                 &mut self.bloom_b_views,
@@ -2146,8 +2350,12 @@ impl PostTargets {
                 create_image(
                     depth_format,
                     scene_extent,
-                    vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
-                    super::depth_aspect(depth_format),
+                    ftypes::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
+                    // L3h-7's context face: depth_aspect stays
+                    // ash-typed; the conversion is value-identical.
+                    ftypes::ImageAspectFlags::from_raw(
+                        super::depth_aspect(vk::Format::from_raw(depth_format.as_raw())).as_raw(),
+                    ),
                     &mut self.hdr_depth_images,
                     &mut self.hdr_depth_memories,
                     &mut self.hdr_depth_views,
@@ -2155,33 +2363,41 @@ impl PostTargets {
                 )?;
             }
         }
-        // The HDR scene framebuffers: color + depth per slot.
+        // The HDR scene framebuffers: color + depth per slot. The
+        // create-info stays the era's ash builder (the context
+        // target-helper family's held vk info face — the L3h-7
+        // bastion); the ffi handles convert at this named edge and
+        // the created framebuffer converts back immediately.
         for slot in 0..slots {
-            let attachments = [self.hdr_views[slot], self.hdr_depth_views[slot]];
+            let attachments = [
+                vk::ImageView::from_raw(self.hdr_views[slot].as_raw()),
+                vk::ImageView::from_raw(self.hdr_depth_views[slot].as_raw()),
+            ];
             let info = vk::FramebufferCreateInfo::default()
-                .render_pass(hdr_pass)
+                .render_pass(vk::RenderPass::from_raw(hdr_pass.as_raw()))
                 .attachments(&attachments)
                 .width(extent.width)
                 .height(extent.height)
                 .layers(1);
             // Fault check before framebuffer creation (site: Post, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Framebuffer)?;
+            // SAFETY: fresh object; the partial state owns it.
             let framebuffer =
-                // SAFETY: fresh object; the partial state owns it.
                 unsafe { ctx.create_target_framebuffer(&info, "post HDR framebuffer") }?;
-            self.hdr_framebuffers.push(framebuffer);
+            self.hdr_framebuffers
+                .push(ftypes::Framebuffer::from_raw(framebuffer.as_raw()));
         }
         // The bloom framebuffers: one per mip target per slot
         // (both mip targets share the bloom render pass —
         // identical attachment descriptions).
-        let create_framebuffer = |pass: vk::RenderPass,
-                                  view: vk::ImageView,
+        let create_framebuffer = |pass: ftypes::RenderPass,
+                                  view: ftypes::ImageView,
                                   fb_extent: (u32, u32),
                                   what: &str|
-         -> Result<vk::Framebuffer, RendererError> {
-            let attachments = [view];
+         -> Result<ftypes::Framebuffer, RendererError> {
+            let attachments = [vk::ImageView::from_raw(view.as_raw())];
             let info = vk::FramebufferCreateInfo::default()
-                .render_pass(pass)
+                .render_pass(vk::RenderPass::from_raw(pass.as_raw()))
                 .attachments(&attachments)
                 .width(fb_extent.0)
                 .height(fb_extent.1)
@@ -2189,7 +2405,8 @@ impl PostTargets {
             // Fault check before framebuffer creation (site: Post, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Framebuffer)?;
             // SAFETY: fresh object; the partial state owns it.
-            unsafe { ctx.create_target_framebuffer(&info, what) }
+            let framebuffer = unsafe { ctx.create_target_framebuffer(&info, what) }?;
+            Ok(ftypes::Framebuffer::from_raw(framebuffer.as_raw()))
         };
         for slot in 0..slots {
             let framebuffer = create_framebuffer(
@@ -2218,8 +2435,8 @@ impl PostTargets {
         // (bright reads the HDR view, blur_h reads bloom_a, blur_v
         // reads bloom_b) and the post pass's (the HDR view, the
         // final mip view, the sampler, the uniform).
-        let sampled = vk::DescriptorType::SAMPLED_IMAGE;
-        let bloom_sizes = [vk::DescriptorPoolSize {
+        let sampled = ftypes::DescriptorType::SAMPLED_IMAGE;
+        let bloom_sizes = [ftypes::DescriptorPoolSize {
             ty: sampled,
             descriptor_count: 6,
         }];
@@ -2236,41 +2453,49 @@ impl PostTargets {
             ];
             let images: Vec<_> = sources
                 .iter()
-                .map(|&(_, view)| {
-                    vk::DescriptorImageInfo::default()
-                        .image_view(view)
-                        .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                .map(|&(_, view)| ftypes::DescriptorImageInfo {
+                    image_view: view,
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
                 })
                 .collect();
             let writes: Vec<_> = sources
                 .iter()
                 .zip(&images)
                 .map(|(&(set, _), image)| {
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(0)
-                        .descriptor_type(sampled)
-                        .image_info(std::slice::from_ref(image))
+                    // The count/pointer-pair law at every write: the
+                    // descriptor count IS the same slice's len() its
+                    // pointer rides (the §4b extension included).
+                    let image_info = std::slice::from_ref(image);
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 0,
+                        descriptor_type: sampled,
+                        descriptor_count: image_info.len() as u32,
+                        p_image_info: image_info.as_ptr(),
+                        ..Default::default()
+                    }
                 })
                 .collect();
-            // SAFETY: fresh sets from a live pool; the views and
-            // the pool share this bundle's lifetime.
-            unsafe { ctx.device.update_descriptor_sets(&writes, &[]) };
+            // Fresh sets from a live pool; the views and the pool
+            // share this bundle's lifetime (the wrapper carries the
+            // unsafe inside).
+            ctx.ffi_device().update_descriptor_sets(&writes, &[]);
             self.bright_sets[slot] = bloom_sets[slot];
             self.blur_h_sets[slot] = bloom_sets[slots + slot];
             self.blur_v_sets[slot] = bloom_sets[2 * slots + slot];
         }
         let post_sizes = [
-            vk::DescriptorPoolSize {
+            ftypes::DescriptorPoolSize {
                 ty: sampled,
                 descriptor_count: 4,
             },
-            vk::DescriptorPoolSize {
-                ty: vk::DescriptorType::SAMPLER,
+            ftypes::DescriptorPoolSize {
+                ty: ftypes::DescriptorType::SAMPLER,
                 descriptor_count: 2,
             },
-            vk::DescriptorPoolSize {
-                ty: vk::DescriptorType::UNIFORM_BUFFER,
+            ftypes::DescriptorPoolSize {
+                ty: ftypes::DescriptorType::UNIFORM_BUFFER,
                 descriptor_count: 2,
             },
         ];
@@ -2280,42 +2505,69 @@ impl PostTargets {
         self.post_pool = post_pool;
         for (slot, &set) in post_sets.iter().enumerate() {
             let images = [
-                vk::DescriptorImageInfo::default()
-                    .image_view(self.hdr_views[slot])
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-                vk::DescriptorImageInfo::default()
-                    .image_view(self.bloom_a_views[slot])
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL),
-                vk::DescriptorImageInfo::default().sampler(sampler),
+                ftypes::DescriptorImageInfo {
+                    image_view: self.hdr_views[slot],
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
+                },
+                ftypes::DescriptorImageInfo {
+                    image_view: self.bloom_a_views[slot],
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
+                },
+                ftypes::DescriptorImageInfo {
+                    sampler,
+                    ..Default::default()
+                },
             ];
-            let buffer = [vk::DescriptorBufferInfo::default()
-                .buffer(params_buffer)
-                .range(size_of::<PostParams>() as u64)];
+            let buffer = [ftypes::DescriptorBufferInfo {
+                buffer: params_buffer,
+                range: size_of::<PostParams>() as u64,
+                ..Default::default()
+            }];
+            // The count/pointer-pair law at every write (each count
+            // from the same slice its pointer rides).
+            let scene_info = std::slice::from_ref(&images[0]);
+            let bloom_info = std::slice::from_ref(&images[1]);
+            let sampler_info = std::slice::from_ref(&images[2]);
             let writes = [
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(0)
-                    .descriptor_type(sampled)
-                    .image_info(std::slice::from_ref(&images[0])),
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(4)
-                    .descriptor_type(sampled)
-                    .image_info(std::slice::from_ref(&images[1])),
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(2)
-                    .descriptor_type(vk::DescriptorType::SAMPLER)
-                    .image_info(std::slice::from_ref(&images[2])),
-                vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(3)
-                    .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
-                    .buffer_info(&buffer),
+                ftypes::WriteDescriptorSet {
+                    dst_set: set,
+                    dst_binding: 0,
+                    descriptor_type: sampled,
+                    descriptor_count: scene_info.len() as u32,
+                    p_image_info: scene_info.as_ptr(),
+                    ..Default::default()
+                },
+                ftypes::WriteDescriptorSet {
+                    dst_set: set,
+                    dst_binding: 4,
+                    descriptor_type: sampled,
+                    descriptor_count: bloom_info.len() as u32,
+                    p_image_info: bloom_info.as_ptr(),
+                    ..Default::default()
+                },
+                ftypes::WriteDescriptorSet {
+                    dst_set: set,
+                    dst_binding: 2,
+                    descriptor_type: ftypes::DescriptorType::SAMPLER,
+                    descriptor_count: sampler_info.len() as u32,
+                    p_image_info: sampler_info.as_ptr(),
+                    ..Default::default()
+                },
+                ftypes::WriteDescriptorSet {
+                    dst_set: set,
+                    dst_binding: 3,
+                    descriptor_type: ftypes::DescriptorType::UNIFORM_BUFFER,
+                    descriptor_count: buffer.len() as u32,
+                    p_buffer_info: buffer.as_ptr(),
+                    ..Default::default()
+                },
             ];
-            // SAFETY: fresh set from a live pool; every referenced
-            // object shares or outlives this bundle's lifetime.
-            unsafe { ctx.device.update_descriptor_sets(&writes, &[]) };
+            // Fresh set from a live pool; every referenced object
+            // shares or outlives this bundle's lifetime (the wrapper
+            // carries the unsafe inside).
+            ctx.ffi_device().update_descriptor_sets(&writes, &[]);
             self.post_sets[slot] = set;
         }
         Ok(())
@@ -2333,19 +2585,19 @@ impl PostTargets {
             // Framebuffers before the render passes they reference
             // (the passes themselves are the parent's).
             for framebuffer in self.post_framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(framebuffer);
+                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
             }
             for framebuffer in self.bloom_b_framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(framebuffer);
+                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
             }
             for framebuffer in self.bloom_a_framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(framebuffer);
+                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
             }
             for framebuffer in self.hdr_framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(framebuffer);
+                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
             }
-            ctx.device.destroy_descriptor_pool(self.post_pool, None);
-            ctx.device.destroy_descriptor_pool(self.bloom_pool, None);
+            ctx.ffi_device().destroy_descriptor_pool(self.post_pool);
+            ctx.ffi_device().destroy_descriptor_pool(self.bloom_pool);
             // The images and memories drain INDEPENDENTLY, not zipped:
             // a partial construction (the finding-8 fault points —
             // memory lookup, allocation, or bind failing after the
@@ -2355,40 +2607,40 @@ impl PostTargets {
             // For a fully-built bundle the vectors are balanced and
             // this destroys exactly what the zip did.
             for memory in self.bloom_b_memories.drain(..) {
-                ctx.free_target_memory(memory);
+                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
             }
             for image in self.bloom_b_images.drain(..) {
-                ctx.destroy_target_image(image);
+                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
             }
             for view in self.bloom_b_views.drain(..) {
-                ctx.destroy_target_image_view(view);
+                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
             }
             for memory in self.bloom_a_memories.drain(..) {
-                ctx.free_target_memory(memory);
+                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
             }
             for image in self.bloom_a_images.drain(..) {
-                ctx.destroy_target_image(image);
+                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
             }
             for view in self.bloom_a_views.drain(..) {
-                ctx.destroy_target_image_view(view);
+                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
             }
             for memory in self.hdr_depth_memories.drain(..) {
-                ctx.free_target_memory(memory);
+                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
             }
             for image in self.hdr_depth_images.drain(..) {
-                ctx.destroy_target_image(image);
+                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
             }
             for view in self.hdr_depth_views.drain(..) {
-                ctx.destroy_target_image_view(view);
+                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
             }
             for memory in self.hdr_memories.drain(..) {
-                ctx.free_target_memory(memory);
+                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
             }
             for image in self.hdr_images.drain(..) {
-                ctx.destroy_target_image(image);
+                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
             }
             for view in self.hdr_views.drain(..) {
-                ctx.destroy_target_image_view(view);
+                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
             }
         }
     }
