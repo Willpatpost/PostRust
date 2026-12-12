@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-docs-gate.sh — the E1 docs gate (project review, 2026-11-29).
 #
-# Limit the docs tree to 15 files including images, then run two checks:
+# Run two checks on the maintained documentation.
 #
 #   1. Link check: every LOCAL Markdown link in the maintained entry
 #      documents resolves to a file in the tree (http(s)/mailto and
@@ -21,7 +21,7 @@
 # Check the full maintained collection. Retired records are addressed
 # by their immutable GitHub links in the engineering index.
 #
-# bash + find + grep + awk + cargo metadata only (runs locally and as a CI
+# bash + grep + awk + cargo metadata only (runs locally and as a CI
 # step on every OS; no build required — cargo metadata --no-deps
 # parses manifests without compiling).
 
@@ -40,18 +40,8 @@ tab=$(printf '\t')
 ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/BLENDER-AUTHORING-WALKTHROUGH.md
 docs/EDITOR-ROADMAP.md docs/engineering-excellence/README.md
 docs/engineering-excellence/ALPHA-PORTABLE.md docs/engineering-excellence/DECISIONS.md
-docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md
+docs/engineering-excellence/DEVELOPMENT-PLAN.md docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md
 docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md"
-
-if ! find docs -type f -print > "$tmp/files"; then
-  failed "cannot inventory docs/"
-fi
-count=$(awk 'END { print NR }' "$tmp/files")
-if [ "$count" -gt 15 ]; then
-  failed "docs/ contains $count files (maximum 15 including images)"
-else
-  note "docs/ contains $count of 15 allowed files"
-fi
 
 echo "entry-document link check:"
 for doc in $ENTRY_DOCS; do

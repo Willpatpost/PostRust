@@ -108,8 +108,10 @@ Keep the original IDs, checklists, test contracts and choices in topic
 sections. Preserve dated owner text and separate earlier status reports
 from the active lane table. Repeated audit narratives, completed run logs,
 raw traces and obsolete dispatch instructions are linked by commit in the
-[document history](README.md#document-history). The gate counts images
-and checks local links across the collection.
+[document history](README.md#document-history). The documentation gate checks local
+links and the workspace crate list. The development plan stays at
+[its established path](DEVELOPMENT-PLAN.md) so remote sessions can use
+the same entry point. Keep assignments in the [register](PROGRAM-REGISTER.md#live-lanes).
 
 ## Program decisions
 

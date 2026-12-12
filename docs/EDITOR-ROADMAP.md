@@ -2,7 +2,7 @@
 
 PostRust opens to a desktop project hub. The reference workflow is implemented through importing a static mesh, editing its translation, playing the room, saving, and reopening the project. The first distribution decision still depends on a clean Windows walkthrough and physical GPU recovery evidence. Using the editor for valuable projects has a separate data-safety gate. This assessment covers commit `2732a70`, source tree `cff7385`, on 2026-12-07. [Release checklist](engineering-excellence/ALPHA-PORTABLE.md#windows-and-gpu-checklist) · [Remaining audit items](engineering-excellence/PROGRAM-REGISTER.md#audit-inventory)
 
-Use the [development plan](engineering-excellence/PROGRAM-REGISTER.md#implementation-and-acceptance) for implementation order, tests and handoffs. The [program register](engineering-excellence/PROGRAM-REGISTER.md) owns assignments and the [rulings log](engineering-excellence/RULINGS.md) owns decisions. The original November 29 proposal is preserved at [the preceding revision](https://github.com/Willpatpost/PostRust/blob/2732a70/docs/EDITOR-ROADMAP.md).
+Use the [development plan](engineering-excellence/DEVELOPMENT-PLAN.md) for implementation order, tests and handoffs. The [program register](engineering-excellence/PROGRAM-REGISTER.md) owns assignments and the [rulings log](engineering-excellence/RULINGS.md) owns decisions. The original November 29 proposal is preserved at [the preceding revision](https://github.com/Willpatpost/PostRust/blob/2732a70/docs/EDITOR-ROADMAP.md).
 
 The first five milestones describe the December 7 baseline. For later work,
 see [layout and keyboard operation](#layout-and-keyboard-operation),
@@ -175,9 +175,7 @@ For cross-platform review, repeat at 100%, 125%, 150%, and 200% where supported.
 
 ### Windows results
 
-The walkthrough used the original and shortened quarter turns on Windows at 100% scaling. Client sizes were 780 × 460 at launch, about 780 × 317 when shortened, and about 1920 × 1009 maximized. The maximized and invalid-file screenshots came from integrated UI tree `acc9f06c20cb2ed27ea489b07d9f362c8a9e63e0`. The compact screenshot below includes the subsequent Outliner text centering fix.
-
-![Compact project view with the Outliner above the Inspector and Y rotation set to 0.3](authoring/transform-compact.jpg)
+The walkthrough used the original and shortened quarter turns on Windows at 100% scaling. Client sizes were 780 × 460 at launch, about 780 × 317 when shortened, and about 1920 × 1009 maximized.
 
 At compact size the three selectors, X/Y/Z fields, and undo hint were visible together. The Size X draft survived maximization with focus and caret intact. The edited stair reopened with mesh identity `531edf5ff7ff81fa` after the source GLB was moved. Turn Y = 0.3 and Size X = 1.25 reopened with it. The schema step stores rotation and scale values durably. Viewport and play composition still apply translation alone at this step. [Transform schema PR #242](https://github.com/Willpatpost/PostRust/pull/242)
 
@@ -222,8 +220,6 @@ The Windows test used the [loading platform](../examples/blender-loading-platfor
 | 150% | Opened Import using the scaled button. A missing path with spaces and a non-ASCII character kept its error and path after canceling the mouse-opened picker. Backspace edited the path without another click. |
 | 175% | Selected the compact Outliner and Turn controls, then checked the full identity and Inspector in the maximized view. In Play, right-click paused at tick 313, Step Tick advanced to 314, and Stop returned to the same project. |
 | 200% | The layout battery covers this scale at the 1920 × 1008 test extent. Both attached displays offered presets up to 175%, so native 200% remains open. |
-
-![The loading platform at the 175% Windows preset with its full mesh identity and all three Inspector groups visible](authoring/platform-dpi-175.jpg)
 
 On the code and asset tree `2c4f14ec5fde42ad6fe4766b139ad2cacb7669af`, before the branch incorporated the latest UI review, these commands exited 0 on Windows. The app library passed 260 tests with 3 ignored.
 

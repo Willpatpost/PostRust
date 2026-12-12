@@ -4,7 +4,7 @@
 [Dependency rulings](../../docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings)
 ruling 1 (the hand-rolled house interpreter, safe Rust, WASM MVP dialect,
 `wasmi` never a dependency) and
-[Implementation plan §5 Wave-2a](../../docs/engineering-excellence/PROGRAM-REGISTER.md#implementation-and-acceptance)
+[Implementation plan §5 Wave-2a](../../docs/engineering-excellence/DEVELOPMENT-PLAN.md#5-dependencies-and-gameplay)
 (the lane brief: this table precedes the code; the tests cite it).
 
 **What this crate is:** a WebAssembly interpreter for the binary format of

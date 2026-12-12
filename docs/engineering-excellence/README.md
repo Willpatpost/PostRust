@@ -7,7 +7,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
-| What is active and what has landed? | [Live lanes](PROGRAM-REGISTER.md#live-lanes) and [implementation plan](PROGRAM-REGISTER.md#implementation-and-acceptance) |
+| What is active and what has landed? | [Live lanes](PROGRAM-REGISTER.md#live-lanes) and [implementation plan](DEVELOPMENT-PLAN.md) |
 | Where are the findings and workloads? | [Audit inventory](PROGRAM-REGISTER.md#audit-inventory), [December campaign](PROGRAM-REGISTER.md#december-campaign-and-workloads) and [deferred items](PROGRAM-REGISTER.md#deferred-engineering) |
 | What changed after the audit? | [Ten priorities](DECISIONS.md#ten-priorities) and [editor save measurements](DECISIONS.md#session-writes) |
 | Why does a subsystem work this way? | [Decisions and design contracts](DECISIONS.md) |
@@ -63,11 +63,11 @@ and [the register consolidation](https://github.com/Willpatpost/PostRust/tree/79
 | [README.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/README.md) | Retained as [README](../README.md). |
 | [WORKBENCH-BASH.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/WORKBENCH-BASH.md) | [Bash completion](../README.md#bash-completion) |
 | [WORKBENCH-POWERSHELL.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/WORKBENCH-POWERSHELL.md) | [PowerShell completion](../README.md#powershell-completion) |
-| [authoring/import-refused.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/import-refused.jpg) | Retained illustration in [BLENDER-AUTHORING-WALKTHROUGH](../BLENDER-AUTHORING-WALKTHROUGH.md). |
-| [authoring/platform-dpi-175.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/platform-dpi-175.jpg) | Retained illustration in [EDITOR-ROADMAP](../EDITOR-ROADMAP.md). |
-| [authoring/quarter-turn-edited.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/quarter-turn-edited.jpg) | Retained illustration in [BLENDER-AUTHORING-WALKTHROUGH](../BLENDER-AUTHORING-WALKTHROUGH.md). |
-| [authoring/quarter-turn-original.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/quarter-turn-original.jpg) | Retained illustration in [BLENDER-AUTHORING-WALKTHROUGH](../BLENDER-AUTHORING-WALKTHROUGH.md). |
-| [authoring/transform-compact.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/transform-compact.jpg) | Retained illustration in [EDITOR-ROADMAP](../EDITOR-ROADMAP.md). |
+| [authoring/import-refused.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/import-refused.jpg) | Archived screenshot. The walkthroughs describe the checks in text. |
+| [authoring/platform-dpi-175.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/platform-dpi-175.jpg) | Archived screenshot. The walkthroughs describe the checks in text. |
+| [authoring/quarter-turn-edited.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/quarter-turn-edited.jpg) | Archived screenshot. The walkthroughs describe the checks in text. |
+| [authoring/quarter-turn-original.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/quarter-turn-original.jpg) | Archived screenshot. The walkthroughs describe the checks in text. |
+| [authoring/transform-compact.jpg](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/authoring/transform-compact.jpg) | Archived screenshot. The walkthroughs describe the checks in text. |
 | [dec2consolidated.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/dec2consolidated.md) | [December campaign and workloads](PROGRAM-REGISTER.md#december-campaign-and-workloads) |
 | [depelim-baseline.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/depelim-baseline.md) | [Census baseline](FUTURE-SCRIPTING-AND-DEPS.md#census-baseline) Superseded E-0 counts remain in the original. |
 | [depelim-e5-design.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/depelim-e5-design.md) | [Vulkan migration](FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration) |
@@ -88,7 +88,7 @@ and [the register consolidation](https://github.com/Willpatpost/PostRust/tree/79
 | [engineering-excellence/DECISION-R9-cascade-for-retirement.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-R9-cascade-for-retirement.md) | [R9 cascade retirement](DECISIONS.md#r9-cascade-retirement) |
 | [engineering-excellence/DECISION-TEN-PRIORITIES.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-TEN-PRIORITIES.md) | [Ten priorities](DECISIONS.md#ten-priorities) |
 | [engineering-excellence/DECISIONS.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISIONS.md) | Retained as [DECISIONS](DECISIONS.md). |
-| [engineering-excellence/DEVELOPMENT-PLAN.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DEVELOPMENT-PLAN.md) | [Implementation and acceptance](PROGRAM-REGISTER.md#implementation-and-acceptance) |
+| [engineering-excellence/DEVELOPMENT-PLAN.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DEVELOPMENT-PLAN.md) | [Development plan](DEVELOPMENT-PLAN.md) |
 | [engineering-excellence/DIRECTIVE.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md) | [Engineering charter](DECISIONS.md#engineering-charter) Historical orchestration steps remain in the original. |
 | [engineering-excellence/FOUNDATION-AUDIT-2026-12-06-CONTINUATION.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/FOUNDATION-AUDIT-2026-12-06-CONTINUATION.md) | Findings and follow-ups indexed as FA-01 through FA-27 in the [audit inventory](PROGRAM-REGISTER.md#audit-inventory). |
 | [engineering-excellence/FOUNDATION-AUDIT-2026-12-06.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/FOUNDATION-AUDIT-2026-12-06.md) | Findings and follow-ups indexed as FA-01 through FA-27 in the [audit inventory](PROGRAM-REGISTER.md#audit-inventory). |
