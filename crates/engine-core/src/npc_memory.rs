@@ -57,11 +57,16 @@
 //! insertion sites; no digest reads them), PHASE-BLIND (`confirm`
 //! moves a record between phases without changing the key set, so it
 //! never touches them), and pure functions of the canonical maps
-//! (the rebuild-equals-maintained invariant is pinned by test). What
-//! stays linear ON PURPOSE (§5.3's documented boundary):
-//! `candidate_records` — the shared reputation fold is lane-scope,
-//! needs ALL candidates regardless of witness, and is rare; a
-//! kind-index is the future shape only if ever measured.
+//! (the rebuild-equals-maintained invariant is pinned by test). The
+//! shared reputation fold is lane-scope and needs ALL candidates
+//! regardless of witness, so it once scanned both phase maps and
+//! sorted; FA-27 measured that cost (0/64/1,024/4,096 unrelated
+//! records visited per query with zero candidates) and replaced it
+//! with two derived ordered reads: `candidate_records` walks the
+//! phase-independent `candidate_keys` index, and the score folds the
+//! ordered classification map (the decided candidates) directly.
+//! Both are flat-to-logarithmic in ledger size and never scan
+//! unrelated history; the K-slope battery pins the visit count.
 //!
 //! # THE POLICY BOUNDARY
 //! Which event classes produce which record kinds, the radii, and the
@@ -77,6 +82,30 @@ use crate::fingerprint::Fingerprinter;
 use crate::npc_perception::PerceptionTrace;
 use crate::wire::{Decoder, SaveError};
 use std::collections::{BTreeMap, BTreeSet};
+
+// -- FA-27's fold-visit probe (the T09 thread-local discipline) -----
+//
+// Test-only, zero production surface: one count per classification
+// entry the shared-reputation fold examines. The lib test binary runs
+// batteries on parallel threads, so the counter is thread-local — a
+// global would race the concurrently-running K-slope and equivalence
+// batteries into the exact `== decided` assertions. The note helper
+// compiles to an empty `#[inline]` body in non-test builds.
+#[cfg(test)]
+thread_local! {
+    /// Classification entries examined by `reputation_score`'s ordered
+    /// fold (FA-27's fold-visit measure; the audited pre-index fold
+    /// visited every pending+confirmed record instead).
+    static REPUTATION_FOLD_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Records one classification entry examined by the shared-reputation
+/// fold (see `REPUTATION_FOLD_VISITS`). Test-only; empty in production.
+#[inline]
+fn note_reputation_fold_visit() {
+    #[cfg(test)]
+    REPUTATION_FOLD_VISITS.with(|visits| visits.set(visits.get() + 1));
+}
 
 /// The record kind tag (the key's third field).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -367,6 +396,18 @@ impl std::fmt::Display for MemoryLaneError {
 }
 
 impl std::error::Error for MemoryLaneError {}
+
+/// THE SHARED-REPUTATION FOLD'S CHECKED ADD: the one arithmetic step
+/// the ordered fold takes per accepted candidate, extracted so the
+/// overflow behavior is directly testable at the i64 boundary (real
+/// candidate weights are i32, so a lane-level overflow would need
+/// billions of records; the helper pins the exact semantics).
+#[inline]
+fn checked_reputation_add(score: i64, weight: i64) -> Result<i64, MemoryLaneError> {
+    score
+        .checked_add(weight)
+        .ok_or(MemoryLaneError::ArithmeticOverflow)
+}
 
 /// Capture outcome for [`MemoryLedger::capture`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -681,7 +722,18 @@ pub struct MemoryLedger {
     /// overhead) — the price of O(log + own) witness access; the
     /// canonical maps stay the single authority.
     witness_index: BTreeMap<u32, BTreeSet<MemoryKey>>,
-    /// Phase-independent membership for the public candidate listing.
+    /// THE DERIVED CANDIDATE-KEY INDEX (FA-27): every captured
+    /// ReputationCandidate key, in canonical `MemoryKey` order,
+    /// PHASE-INDEPENDENT (confirmation moves a record between the
+    /// phase maps without changing the key set, so it never touches
+    /// this index). Maintained at the ONE key-set mutation site
+    /// (`capture`, exactly on `Captured` for the candidate kind — the
+    /// duplicate guards keep a re-delivery from ever reaching it);
+    /// there is no removal site. WIRE-INVISIBLE like `witness_index`:
+    /// a recovered lane replays through capture, no digest reads it,
+    /// and its value is a pure function of the canonical maps. It
+    /// serves the public candidate listing in O(C log L) for C
+    /// candidates — no scan of unrelated history.
     candidate_keys: BTreeSet<MemoryKey>,
 }
 
@@ -863,7 +915,10 @@ impl MemoryLedger {
         hasher.finish()
     }
 
-    /// All candidates in canonical key order, independent of confirmation.
+    /// All candidates in canonical key order, independent of
+    /// confirmation — served by the derived `candidate_keys` index
+    /// (FA-27), so the listing is O(C log L) for C candidates and
+    /// never scans unrelated history.
     pub fn candidate_records(&self) -> Vec<&MemoryRecord> {
         self.candidate_keys
             .iter()
@@ -1081,8 +1136,14 @@ impl MemoryLane {
     /// ledger and hold the witness DORMANT — counted, never
     /// materialized (the materialization is the [`Self::activate`]
     /// rebuild, exactly the captured-before-discard discipline a fresh
-    /// session starts from). THE EXACTLY-ONCE GUARD is the ledger's
-    /// own: a duplicate key is the matching `Already*` no-op.
+    /// session starts from). A successful capture runs the SAME
+    /// eviction transition as ordinary [`Self::deactivate`]: the
+    /// witness leaves `active`, enters `dormant`, and any live
+    /// representation is removed — the active/dormant/live views
+    /// agree in one transition, so a witness captured while still
+    /// live cannot expose a stale score (FA-26). THE EXACTLY-ONCE
+    /// GUARD is the ledger's own: a duplicate key is the matching
+    /// `Already*` no-op and changes no representation.
     pub fn capture_dormant(
         &mut self,
         record: MemoryRecord,
@@ -1148,27 +1209,31 @@ impl MemoryLane {
 
     /// THE SHARED CAMPAIGN REPUTATION (M-08: one shared score, fed by
     /// classified candidates only — design §5.2/§5.3). The fold over
-    /// the LEDGER's ReputationCandidate records in canonical key order: a
+    /// the CLASSIFICATION map's accepted keys in canonical key order: a
     /// candidate whose durable classification decision is ACCEPTED
     /// contributes its weight (checked i64 accumulation — overflow fails
     /// closed); pending, rejected, and never-classified candidates
-    /// contribute NOTHING. Durable by construction: the fold reads the
-    /// ledger + the classification decisions, never the live
-    /// representations — a deactivation cannot change the score.
+    /// contribute NOTHING. Classification admits only captured
+    /// candidates, and its `MemoryKey` order is the ledger's canonical
+    /// order, so this is the same inclusion and checked-add order the
+    /// old ledger-scan fold produced — with O(D log L) work for D
+    /// decided candidates instead of O(L log L) over all records,
+    /// flat-to-logarithmic in ledger size (FA-27's visit counter and
+    /// K-slope battery pin it). Durable by
+    /// construction: the fold reads the ledger + the classification
+    /// decisions, never the live representations — a deactivation
+    /// cannot change the score.
     pub fn reputation_score(&self) -> Result<i64, MemoryLaneError> {
         let mut score: i64 = 0;
-        // Classification admits only captured candidates. Its ordered
-        // keys already have the exact order of the ledger merge.
         for (key, &accepted) in &self.classifications {
+            note_reputation_fold_visit();
             if accepted {
                 let record = self.ledger.record(key).expect("classified record exists");
                 let weight = match &record.delta {
                     MemoryDelta::ReputationCandidate { weight, .. } => i64::from(*weight),
                     _ => unreachable!("classification requires a candidate"),
                 };
-                score = score
-                    .checked_add(weight)
-                    .ok_or(MemoryLaneError::ArithmeticOverflow)?;
+                score = checked_reputation_add(score, weight)?;
             }
         }
         Ok(score)
@@ -3319,6 +3384,62 @@ mod tests {
         }
     }
 
+    // ------------------------------------------------------------------
+    // FA-26 / FA-27 — the plan §3 regressions (separate evidence)
+    // ------------------------------------------------------------------
+
+    /// Reset FA-27's fold-visit counter (test-only).
+    fn reset_fold_visits() {
+        REPUTATION_FOLD_VISITS.with(|visits| visits.set(0));
+    }
+
+    /// Read FA-27's fold-visit counter (test-only).
+    fn fold_visits() -> u64 {
+        REPUTATION_FOLD_VISITS.with(|visits| visits.get())
+    }
+
+    /// FA-27's independent LINEAR ORACLE: the pre-index fold shape,
+    /// reading the canonical maps directly (pending then confirmed,
+    /// canonical key sort), the classification lookup, and the same
+    /// checked i64 accumulation — the acceptance reference for
+    /// candidate inclusion, order, refusal and overflow.
+    fn linear_reputation_oracle(lane: &MemoryLane) -> Result<i64, MemoryLaneError> {
+        let mut candidates: Vec<&MemoryRecord> = lane
+            .ledger
+            .pending
+            .values()
+            .chain(lane.ledger.confirmed.values())
+            .filter(|record| matches!(record.delta, MemoryDelta::ReputationCandidate { .. }))
+            .collect();
+        candidates.sort_unstable_by_key(|record| record.key);
+        let mut score = 0i64;
+        for record in candidates {
+            if lane.classifications.get(&record.key) == Some(&true) {
+                let weight = match &record.delta {
+                    MemoryDelta::ReputationCandidate { weight, .. } => i64::from(*weight),
+                    _ => unreachable!("filtered above"),
+                };
+                score = checked_reputation_add(score, weight)?;
+            }
+        }
+        Ok(score)
+    }
+
+    /// The linear oracle's candidate key order (the pre-index
+    /// `candidate_records` shape: both phase maps, canonical sort).
+    fn linear_candidate_keys(lane: &MemoryLane) -> Vec<MemoryKey> {
+        let mut keys: Vec<MemoryKey> = lane
+            .ledger
+            .pending
+            .values()
+            .chain(lane.ledger.confirmed.values())
+            .filter(|record| matches!(record.delta, MemoryDelta::ReputationCandidate { .. }))
+            .map(|record| record.key)
+            .collect();
+        keys.sort_unstable();
+        keys
+    }
+
     /// FA-26: the active-to-dormant transition through
     /// `capture_dormant` must be the SAME eviction as ordinary
     /// deactivation — no stale live view — and every public view must
@@ -3567,5 +3688,284 @@ mod tests {
         assert_eq!(reopened.digest(), lane.digest());
         assert_eq!(reopened.diagnostic_digest(), lane.diagnostic_digest());
         assert!(reopened.is_active(1) && !reopened.is_dormant(1));
+    }
+
+    /// FA-27: the shared-reputation fold's visit count and latency are
+    /// flat in unrelated history at a fixed candidate/classification
+    /// population, and the result matches the linear oracle across
+    /// mixed pending/confirmed state.
+    #[test]
+    fn reputation_fold_visits_are_flat_in_unrelated_history() {
+        const CANDIDATES: u64 = 8;
+        let mut score_ns = [0u64; 4];
+        let mut list_ns = [0u64; 4];
+        let mut visits_seen = [0u64; 4];
+        let mut decided_seen = [0u64; 4];
+        for (i, unrelated) in [0u64, 64, 1024, 4096].into_iter().enumerate() {
+            let mut lane = MemoryLane::new();
+            // Unrelated history: relationship records for OTHER
+            // witnesses.
+            for event in 0..unrelated {
+                let witness = 100 + (event % 7) as u32;
+                lane.capture_dormant(make_record(
+                    event + 1,
+                    witness,
+                    MemoryKind::Relationship,
+                    make_relationship(witness, 3, 1),
+                    TEST_TICK,
+                ))
+                .unwrap();
+            }
+            // Fixed candidate population, mixed phases/decisions.
+            let mut candidate_keys = Vec::new();
+            for c in 0..CANDIDATES {
+                let key = MemoryKey {
+                    event: 10_000 + c,
+                    witness: 1 + (c % 2) as u32,
+                    kind: MemoryKind::ReputationCandidate,
+                };
+                let record = make_record(
+                    key.event,
+                    key.witness,
+                    key.kind,
+                    make_candidate(key.witness, 4, 2, c as i32 - 3),
+                    TEST_TICK,
+                );
+                lane.capture_dormant(record).unwrap();
+                candidate_keys.push(key);
+            }
+            for (j, key) in candidate_keys.iter().enumerate() {
+                if j % 2 == 0 {
+                    assert_eq!(lane.confirm(key), ConfirmOutcome::Confirmed);
+                }
+                if j % 3 != 0 {
+                    assert_eq!(lane.classify(key, j % 2 == 0), ClassifyOutcome::Classified);
+                }
+            }
+            let decided = lane.classifications.len() as u64;
+            assert!(decided > 0 && decided < CANDIDATES);
+
+            // The fold visits the ordered classification entries only.
+            reset_fold_visits();
+            let score = lane.reputation_score().unwrap();
+            let visits = fold_visits();
+            visits_seen[i] = visits;
+            decided_seen[i] = decided;
+            assert_eq!(score, linear_reputation_oracle(&lane).unwrap());
+
+            // The public candidate listing is exactly the fixed
+            // candidate population, independent of unrelated history.
+            let listed = lane.ledger().candidate_records();
+            assert_eq!(listed.len() as u64, CANDIDATES);
+            assert_eq!(
+                listed.iter().map(|record| record.key).collect::<Vec<_>>(),
+                linear_candidate_keys(&lane)
+            );
+
+            // Timed reads (batched to lift the ~tens-of-ns fold above
+            // timer noise); the assertions are the robust flatness ones.
+            score_ns[i] = median_ns(32, || {
+                for _ in 0..256 {
+                    std::hint::black_box(std::hint::black_box(&lane).reputation_score().unwrap());
+                }
+            });
+            list_ns[i] = median_ns(32, || {
+                std::hint::black_box(std::hint::black_box(&lane).ledger().candidate_records());
+            });
+            println!(
+                "unrelated={unrelated} candidates={CANDIDATES} decided={decided} \
+                 visits={visits} score_batch_ns={} list_median_ns={}",
+                score_ns[i], list_ns[i]
+            );
+        }
+        assert_eq!(
+            visits_seen, decided_seen,
+            "the fold visits only decided candidates, independent of unrelated history"
+        );
+        assert!(
+            score_ns[3] <= 10 * score_ns[0] + 200_000,
+            "the fold is flat in unrelated history: {score_ns:?}"
+        );
+        assert!(
+            list_ns[3] <= 10 * list_ns[0] + 50_000,
+            "the candidate listing is flat in unrelated history: {list_ns:?}"
+        );
+    }
+
+    /// FA-27: the fold's checked-add order and overflow are the
+    /// linear oracle's, and classification refusals leave the score
+    /// untouched.
+    #[test]
+    fn reputation_fold_checked_add_order_and_refusals_match_the_linear_oracle() {
+        let key = |event| MemoryKey {
+            event,
+            witness: 1,
+            kind: MemoryKind::ReputationCandidate,
+        };
+        let add_all = |weights: &[i64]| -> Result<i64, MemoryLaneError> {
+            let mut score = 0i64;
+            for &weight in weights {
+                score = checked_reputation_add(score, weight)?;
+            }
+            Ok(score)
+        };
+        let oracle = |weights: &[i64]| -> Result<i64, MemoryLaneError> {
+            let mut score = 0i64;
+            for &weight in weights {
+                score = score
+                    .checked_add(weight)
+                    .ok_or(MemoryLaneError::ArithmeticOverflow)?;
+            }
+            Ok(score)
+        };
+        for weights in [
+            &[1i64, 2, 3][..],
+            &[i64::MAX, 0, 0][..],
+            &[i64::MAX, 1][..],
+            &[i64::MAX, 1, -1][..],
+            &[-1, i64::MAX, 1][..],
+            &[i64::MIN, -1][..],
+        ] {
+            assert_eq!(add_all(weights), oracle(weights), "weights={weights:?}");
+        }
+        assert_eq!(
+            add_all(&[i64::MAX, 1]),
+            Err(MemoryLaneError::ArithmeticOverflow)
+        );
+        assert_eq!(
+            add_all(&[-1, i64::MAX, 1]),
+            Ok(i64::MAX),
+            "the fold's order is the oracle's order"
+        );
+
+        // Real-lane refusal behavior: unknown/non-candidate keys and
+        // repeat decisions never enter the fold.
+        let mut lane = MemoryLane::new();
+        let candidate = make_record(
+            1,
+            1,
+            MemoryKind::ReputationCandidate,
+            make_candidate(1, 4, 2, 7),
+            TEST_TICK,
+        );
+        let relationship = make_record(
+            2,
+            1,
+            MemoryKind::Relationship,
+            make_relationship(1, 9, 1),
+            TEST_TICK,
+        );
+        lane.capture_dormant(candidate).unwrap();
+        lane.capture_dormant(relationship).unwrap();
+        assert_eq!(lane.classify(&key(999), true), ClassifyOutcome::Unknown);
+        assert_eq!(
+            lane.classify(&relationship.key, true),
+            ClassifyOutcome::Unknown
+        );
+        assert_eq!(
+            lane.classify(&candidate.key, true),
+            ClassifyOutcome::Classified
+        );
+        assert_eq!(
+            lane.classify(&candidate.key, false),
+            ClassifyOutcome::AlreadyClassified
+        );
+        assert_eq!(lane.reputation_score().unwrap(), 7);
+        assert_eq!(
+            lane.reputation_score().unwrap(),
+            linear_reputation_oracle(&lane).unwrap()
+        );
+        assert_eq!(lane.witness_classifications(1), vec![(candidate.key, true)]);
+    }
+
+    /// FA-27: update (candidate capture), rebuild (activate), and
+    /// memory cost at a fixed candidate population as unrelated
+    /// history grows.
+    #[test]
+    fn reputation_update_rebuild_and_memory_costs_are_measured() {
+        const CANDIDATES: u64 = 8;
+        let mut update_ns = [0u64; 4];
+        let mut activate_ns = [0u64; 4];
+        for (i, unrelated) in [0u64, 64, 1024, 4096].into_iter().enumerate() {
+            let mut lane = MemoryLane::new();
+            let mut unrelated_records = Vec::new();
+            for event in 0..unrelated {
+                unrelated_records.push(make_record(
+                    event + 1,
+                    7,
+                    MemoryKind::Relationship,
+                    make_relationship(7, 3, 1),
+                    TEST_TICK,
+                ));
+            }
+            let mut candidate_records = Vec::new();
+            for c in 0..CANDIDATES {
+                candidate_records.push(make_record(
+                    20_000 + c,
+                    1,
+                    MemoryKind::ReputationCandidate,
+                    make_candidate(1, 4, 2, c as i32),
+                    TEST_TICK,
+                ));
+            }
+            for record in unrelated_records.iter().chain(&candidate_records) {
+                lane.capture_dormant(*record).unwrap();
+            }
+
+            // UPDATE: the fixed candidate set captured into a lane
+            // already holding the unrelated history (the setup is
+            // outside the timed region).
+            let mut update_samples = Vec::with_capacity(16);
+            for _ in 0..16 {
+                let mut scratch = MemoryLane::new();
+                for record in &unrelated_records {
+                    scratch.capture_dormant(*record).unwrap();
+                }
+                let started = std::time::Instant::now();
+                for record in &candidate_records {
+                    std::hint::black_box(scratch.capture_dormant(*record).unwrap());
+                }
+                update_samples.push(started.elapsed().as_nanos() as u64);
+            }
+            update_samples.sort_unstable();
+            update_ns[i] = update_samples[8];
+
+            // REBUILD: activate a witness with a fixed own history
+            // (the clone is outside the timed region).
+            let mut activate_samples = Vec::with_capacity(16);
+            for _ in 0..16 {
+                let mut scratch = lane.clone();
+                let started = std::time::Instant::now();
+                std::hint::black_box(scratch.activate(1, 8).unwrap());
+                activate_samples.push(started.elapsed().as_nanos() as u64);
+            }
+            activate_samples.sort_unstable();
+            activate_ns[i] = activate_samples[8];
+
+            let listed = lane.ledger().candidate_records();
+            println!(
+                "unrelated={unrelated} candidates={CANDIDATES} update_ns={} \
+                 activate_ns={} lane_bytes={} ledger_bytes={} key_bytes={} \
+                 candidate_key_payload_bytes={} candidate_vec_len={} \
+                 candidate_vec_capacity={}",
+                update_ns[i],
+                activate_ns[i],
+                std::mem::size_of::<MemoryLane>(),
+                std::mem::size_of::<MemoryLedger>(),
+                std::mem::size_of::<MemoryKey>(),
+                CANDIDATES as usize * std::mem::size_of::<MemoryKey>(),
+                listed.len(),
+                listed.capacity(),
+            );
+            assert_eq!(listed.len() as u64, CANDIDATES);
+        }
+        assert!(
+            update_ns[3] <= 10 * update_ns[0] + 100_000,
+            "the candidate update is flat in unrelated history: {update_ns:?}"
+        );
+        assert!(
+            activate_ns[3] <= 10 * activate_ns[0] + 100_000,
+            "the rebuild is flat in unrelated history: {activate_ns:?}"
+        );
     }
 }
