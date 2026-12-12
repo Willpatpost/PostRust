@@ -287,7 +287,7 @@ impl ProjectService {
     /// The schema ladder, step 1: sets one object's instance
     /// reference — `Some(id)` instantiates the held definition,
     /// `None` detaches. The edit rides the D2 value seam
-    /// ([`SceneDocument::with_object`]): the instance-reference
+    /// ([`SceneDocument::with_object`](crate::app::scene::SceneDocument::with_object)): the instance-reference
     /// admission is the decoder's own one rule (a definition this
     /// document does not hold refuses typed), and the FA-24 no-op
     /// law carries unchanged — setting the reference to the value
@@ -317,7 +317,7 @@ impl ProjectService {
 
     /// The schema ladder, step 2: sets one object's rotation — its
     /// Euler-angle triple (radians). The edit rides the D2 value
-    /// seam ([`SceneDocument::with_object`]): the field-integrity
+    /// seam ([`SceneDocument::with_object`](crate::app::scene::SceneDocument::with_object)): the field-integrity
     /// gate is the decoder's own one rule (a non-finite rotation
     /// refuses typed, exactly as a non-finite translation does),
     /// and the FA-24 no-op law carries through the bit-exact

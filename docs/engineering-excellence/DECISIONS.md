@@ -5,6 +5,7 @@ Consult [owner rulings](RULINGS.md) for authorization and the
 records retain the scope and alternatives at the time of each decision.
 The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 
+- [Editor ownership and simulation costs](#editor-ownership-and-simulation-costs)
 - [Workload admission and module boundaries](#workload-admission-and-module-boundaries)
 - [Session writes and verification](#session-writes)
 - [Program decisions D-EE-01 through D-EE-13](#program-decisions)
@@ -25,6 +26,134 @@ The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 - [T10 oversized objects](#t10-oversized-objects)
 - [CD-11 shape mapping](#cd-11-shape-mapping)
 - [Engineering charter](#engineering-charter)
+
+## Editor ownership and simulation costs
+
+Phases 3–5 on `codex/docs-and-scalability`. All observations below are
+local Windows runs. The commands exited 0 on the indicated Git trees.
+No wire migration or dependency change was needed.
+
+| Revision | Tree | Evidence |
+| --- | --- | --- |
+| `1b78f9d9` | `e91f07a8e33b4fbe00733a3a31b651f765567351` | Before |
+| `e29935f6` | `30c1fbb848acd1ffcae1e093df8dfb6b836a3ef3` | Phase 3 |
+| `757ae592` | `de933d3c108ecdeee60f301270d1885f4f7108f1` | Phase 4 |
+| `13c1d439` | `7338334d9cbbb9fcf0e790af4d7cf7c6f4c0fb77` | Phase 5 |
+
+### Phase 3 · Editor and frame ownership
+
+The hub keeps event order and the active screen. Path input, project
+operations, mesh import and preview assembly each have a module.
+The service owns write authority and failure handling. Authoring commands
+live in `service/edits.rs`. The schema owns `SceneDocument::same_encoding`.
+An encoder comparison checks this allocation-free decision against the
+actual bytes, including signed zero. Encoding both documents on every edit
+would duplicate large buffers. Vulkan upload and recording now return to
+one frame owner for synchronization, submission and publication.
+
+Editor tests passed 270 with three ignored, SQLite-only service 28 with
+one ignored, and renderer frame and capture 28. Physical GPU acceptance
+remains separate.
+
+```sh
+cargo test --locked -p engine-slice --lib -- app:: --test-threads=4
+cargo test --locked -p engine-slice --no-default-features --features sqlite --lib -- app::service:: --test-threads=4
+cargo test --locked -p engine-renderer --lib -- vulkan::frame:: capture
+```
+
+### Phase 4 · Region transitions and steady-state allocation
+
+A class alone cannot isolate a memory region. The world maps the existing
+class and payload to an optional group. The spine tracks live IDs through
+queued, blocked and held states, drops completed IDs and reconstructs the
+index on restore or replacement. This costs an extra ordered entry per
+grouped event and moves keyed-heap adoption to admission. Encoding the
+region in the event class would change existing identities. The staged
+transition census compares against scans and checks three member moves
+per direction with up to 16,384 unrelated obligations.
+
+Unfinished membership packs 64 consecutive IDs per sparse word. Empty
+words are removed. The hash table retains capacity and compacted
+fingerprinting sorts live words to keep canonical ascending order. This
+trades scratch space at fingerprint time for fewer structural allocations
+during execution. Full history still grows. Callers with a known window
+can reserve record and ID capacity before timing. Neither hint caps work.
+
+| Workload | Before median / p99 µs | After median / p99 µs | Before / after allocation calls |
+| --- | ---: | ---: | ---: |
+| Suspend one, 0 unrelated | 0.4 / 0.5 | 0.4 / 0.8 | 4 / 3 per call, median |
+| Suspend one, 16,384 unrelated | 431.9 / 471.3 | 0.5 / 0.6 | 4 / 2 per call, median |
+| Mixed LOD 10k, full history | 35.3 / 56.8 | 21.7 / 26.8 | 17,995 / 0 per window |
+| Mixed LOD 10k, bounded history | 122.6 / 153.3 | 108.8 / 124.9 | 17,992 / 0 per window |
+
+The local audit probe used `cargo run --offline --locked --release --manifest-path "$dir/Cargo.toml" --bin study`.
+It ran 10 warm-up and 101 measured deactivations, reactivating between
+samples. For 1k, 10k, 20k and 65,536 entities it used seed 1337, budget
+200, reserve 60 and 60 warm-up plus 540 measured ticks. The after runs
+reserved 108,000 fresh IDs and, for full history, 108,000 records before
+measurement. Without reservation the 10k run still made three full-history
+growth allocations and zero bounded-history allocations. PowerShell
+`Get-FileHash` matched all eight saves to baseline. All twelve workload
+fingerprints matched. The external probe stayed local. The sustained test
+repeats the two 10k allocation gates against unreserved controls.
+
+The two-wave structural allocation test measured six fewer calls and
+912 fewer bytes in each wave after replacing the per-ID tree. Exact pins
+changed from 19/7072 to 13/6160 cold and from 9/3024 to 3/2112 warm.
+Core passed 617 with one ignored. The three slice batteries passed 37.
+The standalone W2 run completed nine double-run cells.
+
+```sh
+cargo test --locked -p engine-core --lib --tests --no-fail-fast -- --test-threads=3
+cargo test --locked -p engine-slice --test sustained_load --test npc_memory_lane --test history_retention -- --test-threads=4
+cargo run --locked --offline --release --manifest-path scripts/perf-w2-10k-cell/Cargo.toml --target-dir "$dir/w2"
+```
+
+### Boardwalk
+
+Phase 5 uses a fixed seed. Run the [headless benchmark](../../crates/engine-slice/examples/park_bench/main.rs)
+with the following command. Omit `--matrix` for the four population rows.
+
+```sh
+cargo run --locked --release -p engine-slice --no-default-features --example park_bench -- --matrix
+```
+
+One active 8×8 plaza holds eight rides and two technicians. A near-lane
+service event runs every tick and each active guest makes a far-lane
+decision every fourth tick. The budget is one plus the population divided
+by four, rounded up. The park changes crossings every 32 ticks and calls
+an evacuation at tick 128. The workload includes route rebuilding,
+congestion, queue abandonment, finite seats, servicing and cash transfers.
+The map outside this plaza is sparse and dormant.
+
+Two runs of all eight cases met every logical deadline and allocated
+zero times inside ticks 17–224 after setup, reservation and warm-up.
+The table reports the first run. Recovery times are single samples.
+
+| Guests | Median / p99 / worst µs | Peak heap B | Tick 93 save B | Restore µs |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 27.3 / 34.3 / 36.4 | 1,997,696 | 782,842 | 1,487 |
+| 5,000 | 147.4 / 195.6 / 246.9 | 10,273,568 | 3,898,586 | 6,520 |
+| 10,000 | 320.5 / 357.6 / 387.9 | 20,537,888 | 7,793,280 | 13,602 |
+| 20,000 | 698.4 / 881.4 / 1,154.6 | 41,066,528 | 15,582,580 | 27,540 |
+
+At 5k, changing only the map side to 4,096, dormant districts to 65,535,
+prior executions to 100,000 or the edit interval to eight yielded median
+/ p99 µs of 146.9 / 167.6, 145.8 / 174.2, 146.8 / 163.4 and
+149.5 / 165.9 respectively. The heap counter tracks requested live bytes
+on the simulation thread through setup and ticks. A separate
+`target/release/examples/park_bench.exe --matrix` run sampled via
+PowerShell `Process.PeakWorkingSet64` reached 135,180,288 B for the
+whole process including verification. Cache misses are a software
+estimate for the first guest line read per decision, using a 32 KiB
+eight-way LRU model. Hardware cache counters and rendering are unmeasured.
+
+Verification runs outside timing. An ordered reference loop shares the
+game rules and bypasses the scheduler. It compares the entire park and
+its digest every tick. Distance tables also match a relaxation solver.
+Checks cover money and passenger conservation, queue order, the tick 93
+round trip and final save equality after replay. The eight traces are
+pinned. These are measurements of this scenario only.
 
 ## Workload admission and module boundaries
 

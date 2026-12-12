@@ -32,7 +32,7 @@
 //! With execution budget `B`, the admission caps `D`/`F`/`K`
 //! ([`HousekeepingAdmission`]), `n` the pending population, and
 //! `hk ≤ 4.5·B + 4F` the whole-tick housekeeping-unit bound (see
-//! [`housekeeping_cap`]'s ceiling paragraph), the ENGINE-bounded work
+//! `housekeeping_cap`'s ceiling paragraph), the ENGINE-bounded work
 //! per tick is the closed form
 //! `O(B·(F + K·(D + log n)) + hk·D·log n)`:
 //!
@@ -50,13 +50,13 @@
 //!
 //! The `log n` term is the pending population's heap/B-tree depth —
 //! the engine's per-tick work is population-log, never
-//! population-linear. (The T09 regional-locality finding's queued
+//! population-linear. The T09 regional-locality finding's queued
 //! half is closed by the keyed lane's named extraction — O(m log N)
-//! per class-keyed transition, flat in the unrelated population,
-//! once the class index materializes; the never-materialized path
-//! keeps the literal std heap, so every spine that never makes a
-//! class-keyed call pays nothing. The predicate forms keep their
-//! canonical-sort contract by design — IA-02.)
+//! per class-keyed transition without scanning unrelated events
+//! once the class index materializes. A world with transition groups
+//! adopts keyed queues when the first grouped event enters the spine.
+//! Other worlds retain the plain heap until an indexed operation.
+//! Predicate queries retain their canonical ordering (IA-02).
 //!
 //! **The ceiling's precise scope (R3, D-EE-11 — not a universal
 //! claim over the CURRENT configuration):** the closed form holds
@@ -112,7 +112,7 @@
 //! these rows are what close B01 alongside the landed bounds:
 //!
 //! 1. **The 1.5× `[ASSUMPTION]` re-pin: CONFIRMED from measured
-//!    actuals** (see [`housekeeping_cap`]): the worst healthy
+//!    actuals** (see `housekeeping_cap`): the worst healthy
 //!    per-tick housekeeping-per-execution ratio across the sustained
 //!    matrix is 2048/2049 ≈ 1.00 (the aligned production herd's
 //!    drain tick); the saturated 50%-declarer mix holds 0.99 at
@@ -355,7 +355,7 @@ impl<'a> ExecCtx<'a> {
     /// swept 2026-11-28, recoverable at `ba46501`).
     /// Beyond the K admission bound
     /// ([`HousekeepingAdmission::max_follow_ups`]) the emission is
-    /// cropped at emission — never silently (see [`Self::admit`]).
+    /// cropped at emission — never silently (see `Self::admit`).
     pub fn follow_up(
         &mut self,
         delay: u64,
@@ -395,7 +395,7 @@ impl<'a> ExecCtx<'a> {
     /// Schedules at a fixed logical time. `tick` may lie in the past — a
     /// late arrival; the spine records it and the safe watermark can
     /// retreat. Beyond the K admission bound the emission is cropped
-    /// at emission (see [`Self::admit`]).
+    /// at emission (see `Self::admit`).
     pub fn schedule_at(
         &mut self,
         tick: Tick,
@@ -434,7 +434,7 @@ impl<'a> ExecCtx<'a> {
     /// operation, [`Spine::reclassify_matching`]). Identity,
     /// dependencies, and accounting are identical to [`Self::follow_up`].
     /// Beyond the K admission bound the emission is cropped at
-    /// emission (see [`Self::admit`]).
+    /// emission (see `Self::admit`).
     pub fn follow_up_in_field(
         &mut self,
         field: Field,
@@ -1864,26 +1864,10 @@ fn sift_down_no_map(buffer: &mut [Reverse<Pending>], start: usize) {
     }
 }
 
-/// The lane queue's dual representation (T09 stage 2 — the design's
-/// §4.1): `Plain` is the LITERAL std `BinaryHeap` every spine starts
-/// with and keeps until its first class-keyed call; `Keyed` is the
-/// same contiguous buffer plus the seq→slot positions map (see
-/// [`IndexedLaneHeap`]). `materialize_class_index` adopts `Keyed` at
-/// the same instant it builds the class index — the CA-08 lazy gate
-/// extended from the index to the lane buffers, with NO new laziness
-/// rule invented: a spine whose driver never calls a class-keyed API
-/// executes the byte-identical std code path end to end, so the
-/// `spine_allocations` pins hold BY CONSTRUCTION for the LANE FORM,
-/// not by a growth-policy argument (the pins' post-CORE-03 values —
-/// (19, 7072) cold / (9, 3024) warm, unchanged — carry the
-/// `blocked_index` root node at the scenario's first park,
-/// independent of this representation); a restored spine
-/// resumes `Plain` + `None` and re-adopts on its first class-keyed
-/// call (wire-invisible, the retention-policy discipline). One-way,
-/// like the index's materialization. The keyed arm's class-keyed
-/// transitions extract their own members in O(m log N) — FLAT in the
-/// unrelated population — while push/pop keep the contiguous-buffer
-/// sift locality plus one L1-resident hash probe per sift swap.
+/// Both lanes start as a standard binary heap. Building the class index
+/// adopts the same contiguous buffer plus a sequence-to-slot map. This
+/// one-way change allows a transition to extract m named obligations
+/// in O(m log N) without scanning unrelated queue members.
 enum LaneQueue {
     /// The literal std path — permanently the arm a
     /// never-materializing spine runs (the pinned scenario).
@@ -2071,9 +2055,7 @@ impl<'a> Iterator for LaneQueueIter<'a> {
 pub struct Spine<W: World> {
     clock: Tick,
     next_seq: u64,
-    /// The near lane's queue in the dual representation (T09 stage
-    /// 2 — see [`LaneQueue`]): `Plain` until the first class-keyed
-    /// call, `Keyed` from the index-materialization instant on.
+    /// The near queue switches to keyed extraction with the class index.
     near_queue: LaneQueue,
     /// The far lane's queue (see `near_queue`).
     far_queue: LaneQueue,
@@ -2267,31 +2249,9 @@ pub struct Spine<W: World> {
     /// fingerprint-invisible — the same class of state as
     /// `max_executed_index`.
     scratch_follow_ups: Vec<EventSpec>,
-    /// The derived class-locality index (CA-08/F08 — the regional
-    /// scheduler-locality index): `EventClass` → that class's
-    /// membership across both lane queues, the blocked map, and the
-    /// held set, maintained at every obligation-mutation site once
-    /// materialized. `None` — the default — is the UNMATERIALIZED
-    /// state: no class-keyed call has ever run, every maintenance
-    /// site short-circuits on a `None` check, and the generic
-    /// scheduling main path pays nothing (the `spine_allocations`
-    /// pins' scenario never materializes — the F09 adoption-boundary
-    /// discipline applied to the spine: the index is built only when
-    /// a class-keyed transition actually occurs, the first such call
-    /// rebuilding it from canonical state in one pass).
-    ///
-    /// DERIVED, never serialized, never fingerprinted (the
-    /// `held_index` / `remaining_deps` / `witness_index` precedent):
-    /// the canonical structures (queues, `blocked`, `held`) stay the
-    /// single authority; the index is a pure function of them
-    /// (rebuild-equals-maintained, pinned by test), a restored spine
-    /// starts `None` and reconstructs on its first class-keyed call,
-    /// and save bytes, fingerprints, and every statistic are
-    /// untouched by its existence. Memory cost, once live: one
-    /// `BTreeSet` entry per unfinished obligation (~the price
-    /// `witness_index` pays per captured key) — the price of
-    /// class-keyed transitions that touch only their own members;
-    /// entries vanish when a class's last member leaves.
+    /// Derived membership across both queues, blocked and held events.
+    /// Materialized on demand or at admission of the first grouped event.
+    /// Neither index changes the event class or the wire representation.
     class_index: Option<ClassIndex>,
     // Derived from all live obligations. A held event stays in its
     // group until execution, including when its dependencies change.
@@ -2843,9 +2803,7 @@ impl<W: World> Spine<W> {
         Spine {
             clock: Tick::ZERO,
             next_seq: 0,
-            // The dual representation's start: Plain, the literal std
-            // heap (T09 §4.3 — adoption happens only at the first
-            // class-keyed call, never at construction).
+            // Keyed lanes are adopted together with the class index.
             near_queue: LaneQueue::default(),
             far_queue: LaneQueue::default(),
             blocked: BTreeMap::new(),
@@ -4316,22 +4274,9 @@ impl<W: World> Spine<W> {
 
     // --------------------------- CA-08: the class-keyed indexed forms
 
-    /// Materializes the class-locality index from canonical state —
-    /// the F09 adoption-boundary discipline applied to the spine: the
-    /// build is paid once, by the FIRST class-keyed call, and every
-    /// mutation site maintains the index from then on. Idempotent;
-    /// the one-pass rebuild is the same shape the restore path's
-    /// first class-keyed call performs (wire-invisibility).
-    ///
-    /// T09 STAGE 2 (§4.3): the SAME instant adopts the keyed lane
-    /// representation — `into_vec` hands each std heap's buffer to
-    /// the indexed form AS IS (already a valid heap array under the
-    /// keyed invariant — the same ordering), and the positions maps
-    /// build in one O(N) pass beside the index's own build, so no
-    /// new laziness rule is invented: a spine with no class-keyed
-    /// call keeps `Plain` AND `None` (the `spine_allocations` pins
-    /// hold by construction); a restored spine resumes `Plain` +
-    /// `None` and re-adopts here on demand (wire-invisible).
+    /// Adopt both keyed heaps alongside the class index. The first
+    /// indexed operation or grouped admission pays the one-time build.
+    /// Restore rebuilds it when grouped obligations are already present.
     fn materialize_class_index(&mut self) {
         if self.class_index.is_some() {
             return;
@@ -4374,14 +4319,9 @@ impl<W: World> Spine<W> {
     /// membership instead of their cold scan fallbacks, and the
     /// mutating staged form ([`Self::suspend_ids_staged`]) never
     /// pays the adoption inside its measured window. Idempotent
-    /// (a warm spine is a no-op), wire-invisible (the index and the
-    /// lane representation never reach the save — a restored spine
-    /// resumes cold and re-warms on demand), and O(population) ONCE
-    /// — the session's first crossing pays it at this boundary,
-    /// never per phase. The ordinary director path needs no such
-    /// boundary (its first class-keyed call materializes in place);
-    /// the six-phase crossing does, because its preparation query is
-    /// read-only and could not materialize itself.
+    /// and wire-invisible. The first crossing can pay for the build
+    /// before its read-only preparation queries. Grouped worlds that
+    /// already have a warm index need no further preparation.
     pub fn warm_class_index(&mut self) {
         self.materialize_class_index();
     }
@@ -6190,7 +6130,7 @@ impl<W: World> Spine<W> {
     // ------------------------------------------------------------ internals
 
     /// Drains due events from one lane, executing up to `cap` and
-    /// performing at most [`housekeeping_cap`]`(cap)` units of
+    /// performing at most `housekeeping_cap(cap)` units of
     /// housekeeping work (B01). Causality-blocked events park without
     /// consuming execution budget (no work was done) and keep their
     /// original `(due, seq)` priority on reentry; each park and each
@@ -6686,8 +6626,7 @@ fn fingerprint_deps(fp: &mut Fingerprinter, event: &Event) {
 // (execution order). Derived — `known` (dense allocation), `executed`
 // (the complement of unfinished), `waiting_on`, `held_index`,
 // `max_executed_index`, `remaining_deps` (B01's derived
-// remaining-dependency counts), `class_index` (CA-08's class-locality
-// membership, rebuilt on the first class-keyed call) — is rebuilt from
+// remaining-dependency counts), class and group membership — is rebuilt from
 // those canonical sources through the same code paths the live spine
 // uses. Observational — `LaneReport`, `LaneTotals`, `SuspensionStats`,
 // `RetentionStats`, `Diagnostics` — is not logical state: a restored
@@ -7050,12 +6989,7 @@ impl<W: SaveWorld> Spine<W> {
         let mut spine = Spine {
             clock,
             next_seq,
-            // Plain + None on every restore (T09 §4.3): the lane
-            // representation never rides the wire — the restored
-            // spine re-adopts Keyed at its first class-keyed call,
-            // rebuilding the positions map from the pushed-in
-            // canonical order (wire-invisible, the retention-policy
-            // discipline).
+            // Load plain heaps first, then rebuild any grouped memberships.
             near_queue: LaneQueue::default(),
             far_queue: LaneQueue::default(),
             blocked: BTreeMap::new(),
@@ -7093,9 +7027,7 @@ impl<W: SaveWorld> Spine<W> {
             backlog_at_break_near: 0,
             backlog_at_break_far: 0,
             scratch_follow_ups: Vec::new(),
-            // Wire-invisible (CA-08): the class-locality index never
-            // reaches the save — a restored spine reconstructs it on
-            // its first class-keyed call, from these canonical parts.
+            // Both indexes are derived from the canonical obligations.
             class_index: None,
             transition_groups: BTreeMap::new(),
             // The derived declared-fan-in counts rebuild below, from
@@ -10961,7 +10893,7 @@ mod tests {
     /// and production-representative fan-in mixes, and re-pins the
     /// multiple from measured actuals only (the placeholder
     /// protocol — the numbers here are the pin's evidence, cited in
-    /// [`housekeeping_cap`]'s doc).
+    /// `housekeeping_cap`'s doc).
     ///
     /// MEASURED (this tree): the worst healthy per-tick ratio is
     /// 2048/2049 ≈ 1.00 (the aligned production herd's drain tick —
