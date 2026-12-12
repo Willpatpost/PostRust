@@ -1607,6 +1607,30 @@ mod tests {
                 super::SCENE_FAMILY.as_bytes(),
             )
             .unwrap();
+            // A fresh connection must re-establish authority, even when
+            // the newest scene is unchanged. Compare every selected record
+            // and verified head with the independent handle above.
+            let mut cold = [0; 101];
+            for sample in &mut cold {
+                let now = std::time::Instant::now();
+                let (reader, selected) = engine_persist::SqliteMedium::open_read_only_with_latest(
+                    dir.join("store.db"),
+                    super::SCENE_FAMILY.as_bytes(),
+                )
+                .unwrap();
+                *sample = now.elapsed().as_nanos();
+                assert_eq!(reader.verified_head(), medium.verified_head());
+                assert_eq!(selected, record);
+                assert_eq!(
+                    reader.walk_stats().cold_walk_records,
+                    medium.walk_stats().cold_walk_records
+                );
+            }
+            cold.sort_unstable();
+            println!(
+                "unrelated={n} fresh_open median_ns={} p99_ns={}",
+                cold[50], cold[99]
+            );
             let mut projected = [0; 101];
             let mut reference = [0; 101];
             for (a, b) in projected.iter_mut().zip(&mut reference) {

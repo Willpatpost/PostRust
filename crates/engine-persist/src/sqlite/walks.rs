@@ -12,7 +12,7 @@
 //! provider-side (the L9 record's four differences, each with its
 //! disposition documented in the core's module doc): the loaders
 //! (the `records`-table record loads, the `objects`-table content
-//! loads, and the `record_exists` presence probe — all inside the
+//! loads, and the record presence probe — all inside the
 //! caller's transaction), and the free-fns-and-stats shape (the
 //! wrappers over `(&Connection, &mut Option<SqliteCursor>, &mut
 //! WalkStats)`, the post-invalidation cold walks counted into
@@ -25,7 +25,8 @@
 
 use std::collections::BTreeSet;
 
-use super::compat::Connection;
+use super::compat::{Connection, Statement, params};
+use super::sqlite_err;
 
 use crate::chain_walk::{
     ChainReads, STREAM_CHUNK_BYTES, ValidationOutcome, VerifiedPrefix, WalkCursor, WalkedChain,
@@ -38,8 +39,8 @@ use crate::medium::MediumError;
 use crate::record::RevisionRecord;
 
 use super::rows::{
-    load_referenced_object, load_referenced_record, object_length, read_object_prefix,
-    read_object_window, record_exists,
+    READ_RECORD, RECORD_PRESENT, load_referenced_object, load_referenced_record, object_length,
+    read_object_prefix, read_object_window,
 };
 
 /// The session-scoped trusted cursor (the §5.3.2 model — identical
@@ -51,16 +52,38 @@ pub(super) type SqliteCursor = WalkCursor;
 /// seam: the transaction-scoped, hash-verified row loads (the
 /// `records` table for record bytes, the `objects` table for content
 /// bytes — both escalating a hash mismatch to referenced corruption)
-/// and the `record_exists` presence probe the compacted walk's gap
+/// and the record presence probe the compacted walk's gap
 /// detection consumes. ONE `&Connection` backs a whole walk (the
 /// caller's transaction — the single coordination-scoped borrow).
 pub(super) struct SqliteChainReads<'a> {
-    pub(super) conn: &'a Connection,
+    conn: &'a Connection,
+    read: Option<Statement<'a>>,
+    present: Option<Statement<'a>>,
+}
+
+impl<'a> SqliteChainReads<'a> {
+    // Keep statements inside one read transaction. Lazy preparation leaves
+    // a verified-head append at zero record queries. Never cache row bytes.
+    pub(super) fn new(conn: &'a Connection) -> Self {
+        Self {
+            conn,
+            read: None,
+            present: None,
+        }
+    }
 }
 
 impl ChainReads for SqliteChainReads<'_> {
     fn read_record_bytes(&mut self, id: &Hash) -> Result<Vec<u8>, MediumError> {
-        load_referenced_record(self.conn, id)
+        let read = match &mut self.read {
+            Some(read) => read,
+            None => self.read.insert(
+                self.conn
+                    .prepare(READ_RECORD)
+                    .map_err(|e| sqlite_err("read record", e))?,
+            ),
+        };
+        load_referenced_record(read, id)
     }
 
     fn read_object_bytes(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
@@ -68,7 +91,17 @@ impl ChainReads for SqliteChainReads<'_> {
     }
 
     fn record_present(&mut self, id: &Hash) -> Result<bool, MediumError> {
-        record_exists(self.conn, id)
+        let present = match &mut self.present {
+            Some(present) => present,
+            None => self.present.insert(
+                self.conn
+                    .prepare(RECORD_PRESENT)
+                    .map_err(|e| sqlite_err("record exists", e))?,
+            ),
+        };
+        present
+            .exists(params![id.as_bytes()])
+            .map_err(|e| sqlite_err("record exists", e))
     }
 
     // (T29) The unverified bounded prefix read: the streaming
@@ -123,7 +156,7 @@ impl ChainReads for SqliteChainReads<'_> {
 /// MK's skip table covers the gap. An uncovered absence is hard
 /// corruption — fail closed, never assumed reclamation.
 pub(super) fn walk_chain(conn: &Connection, head: Hash) -> Result<WalkedChain, MediumError> {
-    let mut reads = SqliteChainReads { conn };
+    let mut reads = SqliteChainReads::new(conn);
     crate::chain_walk::walk_chain(&mut reads, head)
 }
 
@@ -141,7 +174,7 @@ pub(super) fn walk_chain_excluding(
     head: Hash,
     exclude: &BTreeSet<Hash>,
 ) -> Result<WalkedChain, MediumError> {
-    let mut reads = SqliteChainReads { conn };
+    let mut reads = SqliteChainReads::new(conn);
     core_walk_chain_excluding(&mut reads, head, exclude)
 }
 
@@ -158,7 +191,7 @@ pub(super) fn validate_observed(
     walks: &mut WalkStats,
     observed: Option<Hash>,
 ) -> Result<(), MediumError> {
-    let mut reads = SqliteChainReads { conn };
+    let mut reads = SqliteChainReads::new(conn);
     let outcome = core_validate_observed(&mut reads, cursor, observed)?;
     match outcome {
         ValidationOutcome::NoObservedHead => {}

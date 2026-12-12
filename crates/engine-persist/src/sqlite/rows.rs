@@ -4,7 +4,7 @@
 //! classification, and the hash-verified row loads. These change
 //! when the table-level storage discipline changes.
 
-use super::compat::{Connection, params};
+use super::compat::{Connection, Statement, params};
 
 use crate::hash::{Hash, hash_object};
 use crate::medium::{AppendOutcome, MediumError, StoredObject, UnknownReason};
@@ -134,11 +134,7 @@ pub(super) fn insert_record_once(
     record_id: &Hash,
 ) -> Result<(), MediumError> {
     let existing: Option<Vec<u8>> = tx
-        .query_row(
-            "SELECT bytes FROM records WHERE hash = ?1",
-            params![record_id.as_bytes()],
-            |row| row.get(0),
-        )
+        .query_row(READ_RECORD, params![record_id.as_bytes()], |row| row.get(0))
         .map(Some)
         .or_else(no_rows_as_none)
         .map_err(|e| sqlite_err("read existing record", e))?;
@@ -280,15 +276,20 @@ pub(super) fn read_object_window(
     Ok(read)
 }
 
-/// Reads and verifies the `meta.head` row: the empty blob is the
+pub(super) const READ_RECORD: &str = "SELECT bytes FROM records WHERE hash = ?1";
+pub(super) const RECORD_PRESENT: &str = "SELECT 1 FROM records WHERE hash = ?1";
+
 /// Loads a record row's canonical bytes, hash-verified.
 pub(super) fn load_record_verified(conn: &Connection, id: &Hash) -> Result<Vec<u8>, MediumError> {
-    let bytes: Option<Vec<u8>> = conn
-        .query_row(
-            "SELECT bytes FROM records WHERE hash = ?1",
-            params![id.as_bytes()],
-            |row| row.get(0),
-        )
+    let mut read = conn
+        .prepare(READ_RECORD)
+        .map_err(|e| sqlite_err("read record", e))?;
+    verified_row(&mut read, id)
+}
+
+fn verified_row(read: &mut Statement<'_>, id: &Hash) -> Result<Vec<u8>, MediumError> {
+    let bytes: Option<Vec<u8>> = read
+        .query_row(params![id.as_bytes()], |row| row.get(0))
         .map(Some)
         .or_else(no_rows_as_none)
         .map_err(|e| sqlite_err("read record", e))?;
@@ -333,21 +334,13 @@ fn load_object(conn: &Connection, hash: &Hash) -> Result<Vec<u8>, MediumError> {
     bytes.ok_or(MediumError::MissingObject { hash: *hash })
 }
 
-// ------------------------------------------------------------- the walks
-
-/// The cold founding → HEAD walk (the complete validation): every
-/// record row hash-verified and decoded, epoch-linked with checked
-/// arithmetic, key-unique; every referenced object loaded and
-/// hash-verified; every `depends_on` resolving to a strictly earlier
-/// revision of the same authoritative history (retained, or
-/// reclaim-indexed with its indexed epoch). Rebuilds the cursor.
-///
-/// **The compacted mode (PP-B3):** an absent parent ROW is a
-/// legitimately-reclaimed revision only when the most recent on-chain
 /// The walk's referenced record load — escalates a hash mismatch to
 /// `ReferencedObjectCorrupt` (fail closed; the row is never replaced).
-pub(super) fn load_referenced_record(conn: &Connection, id: &Hash) -> Result<Vec<u8>, MediumError> {
-    load_record_verified(conn, id).map_err(|error| match error {
+pub(super) fn load_referenced_record(
+    read: &mut Statement<'_>,
+    id: &Hash,
+) -> Result<Vec<u8>, MediumError> {
+    verified_row(read, id).map_err(|error| match error {
         MediumError::HashMismatch { .. } => MediumError::ReferencedObjectCorrupt { hash: *id },
         other => other,
     })
@@ -368,11 +361,7 @@ pub(super) fn load_referenced_object(
 /// covering MK's skip table; the binding is the raw identity bytes,
 /// the table's established key form).
 pub(super) fn record_exists(conn: &Connection, id: &Hash) -> Result<bool, MediumError> {
-    match conn.query_row(
-        "SELECT 1 FROM records WHERE hash = ?1",
-        params![id.as_bytes()],
-        |_| Ok(()),
-    ) {
+    match conn.query_row(RECORD_PRESENT, params![id.as_bytes()], |_| Ok(())) {
         Ok(()) => Ok(true),
         Err(super::compat::Error::QueryReturnedNoRows) => Ok(false),
         Err(error) => Err(sqlite_err("record exists", error)),

@@ -517,7 +517,7 @@ impl SqliteMedium {
         let cursor = match observed {
             Some(head) => {
                 let walked = crate::chain_walk::walk_observing(
-                    &mut walks::SqliteChainReads { conn: &tx },
+                    &mut walks::SqliteChainReads::new(&tx),
                     head,
                     &std::collections::BTreeSet::new(),
                     observe,
