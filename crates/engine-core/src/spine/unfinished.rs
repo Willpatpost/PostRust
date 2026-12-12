@@ -2,7 +2,8 @@
 //! Empty words leave the table so space tracks peak live work, even
 //! when one old obligation remains parked through millions of ticks.
 
-use super::{RemainingDepsHasherBuilder, Sha256};
+use super::RemainingDepsHasherBuilder;
+use crate::sha256::Sha256;
 use std::collections::HashMap;
 
 #[derive(Default)]

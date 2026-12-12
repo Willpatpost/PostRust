@@ -1,6 +1,11 @@
 //! Shared test worlds and slow oracles for the spine batteries.
+use super::codec::{record_wire_bytes, write_record_entry};
+use super::lane::{IndexedLaneHeap, slot_index};
 use super::*;
+use crate::event::ScheduleKind;
+use crate::wire::{Decoder, Encoder, SaveError, SaveWorld};
 use std::collections::BinaryHeap;
+use std::num::NonZeroU64;
 
 /// The prefix-summary chain's per-record bytes are the save
 /// encoding's per-record bytes — pinned exactly, so the summary
