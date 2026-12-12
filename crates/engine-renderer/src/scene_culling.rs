@@ -306,27 +306,276 @@ pub fn plan_visible_ranges<'a>(
     // 2. The material sort: each material's draw range intersected
     //    with the merged spans, in material order (the lit loop's
     //    bind-then-draw shape, one pair per surviving subrange).
-    // The merged spans are ordered and disjoint. Seek independently
-    // for each material so arbitrary material order remains valid.
+    //    The merged spans are ordered and disjoint by construction;
+    //    the table's order is NOT assumed, so the intersection picks
+    //    the cheaper of the two order-preserving paths (see
+    //    `intersect_material_ranges`).
+    intersect_material_ranges(&mut buffers.lit, &buffers.merged, table);
+    SurvivingRanges {
+        lit: &buffers.lit,
+        merged: &buffers.merged,
+    }
+}
+
+// ═══════════════ the material-range × span intersection ═══════════════
+
+/// Whether `table`'s ranges start in non-decreasing order — the
+/// production [`crate::scene_description::DrawTable`] shape
+/// (material order, contiguous, covering) and the precondition for
+/// the linear sweep. The planner does NOT require it: an arbitrary
+/// material order takes the indexed seek below.
+fn ranges_start_sorted(table: &[Range<u32>]) -> bool {
+    table.windows(2).all(|pair| pair[0].start <= pair[1].start)
+}
+
+/// `floor(log2(n))` (0 for `n <= 1`) — the seek's per-range probe
+/// bound in the [`sweep_is_cheaper`] cost model.
+fn floor_log2(n: usize) -> u32 {
+    if n <= 1 {
+        0
+    } else {
+        (usize::BITS - 1) - n.leading_zeros()
+    }
+}
+
+/// THE STRUCTURE CHOICE, measured: the merged spans are ordered and
+/// disjoint, so a range's intersections are one contiguous slice of
+/// them. Two order-preserving ways to find that slice exist:
+///
+/// - the INDEXED SEEK — a binary search per material, O(log S) span
+///   probes, valid for ANY material order (the retained
+///   generality);
+/// - the SWEEP — one monotone cursor across the spans for all
+///   materials, O(R + S) inspections, valid when the table's starts
+///   are non-decreasing (the production shape).
+///
+/// The sweep only wins when its span-advance inspections beat the
+/// seek's probes: with the compiled THREE-material table a sparse
+/// visibility pattern leaves hundreds of thousands of spans, and
+/// the seek's ~3·log2(S) probes crush an O(S) sweep. The audited
+/// one-material-per-group shape is the opposite (R ≈ S), where the
+/// sweep wins. Both produce the identical material-ordered pairs.
+fn sweep_is_cheaper(ranges: usize, spans: usize) -> bool {
+    if spans == 0 {
+        return false;
+    }
+    let seek_probes = (ranges as u64).saturating_mul(u64::from(floor_log2(spans)) + 1);
+    let sweep_inspections = (spans as u64).saturating_add(ranges as u64);
+    sweep_inspections < seek_probes
+}
+
+/// Whether `table` takes the sweep: its starts must be ordered, and
+/// the measured cost model must prefer it.
+fn use_sweep(table: &[Range<u32>], merged: &[Range<u32>]) -> bool {
+    ranges_start_sorted(table) && sweep_is_cheaper(table.len(), merged.len())
+}
+
+/// The material sort's two paths behind one selection. Both emit
+/// exactly the old nested loop's pairs — material order, then span
+/// order within the material — so the output is bit-identical to
+/// the exhaustive oracle (the tests' differential).
+fn intersect_material_ranges(
+    lit: &mut Vec<(u32, Range<u32>)>,
+    merged: &[Range<u32>],
+    table: &[Range<u32>],
+) {
+    if use_sweep(table, merged) {
+        sweep_material_ranges::<false>(lit, merged, table);
+    } else {
+        seek_material_ranges::<false>(lit, merged, table);
+    }
+}
+
+/// The INDEXED SEEK: each material independently binary-searches the
+/// first span ending past its start, then walks the intersecting
+/// slice. Arbitrary material order stays valid — every range seeks
+/// on its own. The binary search is written out (rather than
+/// `partition_point`) so the test census can count its probes.
+fn seek_material_ranges<const COUNT: bool>(
+    lit: &mut Vec<(u32, Range<u32>)>,
+    merged: &[Range<u32>],
+    table: &[Range<u32>],
+) {
     for (material, range) in table.iter().enumerate() {
-        let first = buffers
-            .merged
-            .partition_point(|span| span.end <= range.start);
-        for surviving in &buffers.merged[first..] {
+        let mut lo = 0usize;
+        let mut hi = merged.len();
+        while lo < hi {
+            if COUNT {
+                note_probe();
+            }
+            let mid = lo + (hi - lo) / 2;
+            if merged[mid].end <= range.start {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let mut index = lo;
+        while index < merged.len() {
+            if COUNT {
+                note_visit();
+            }
+            let surviving = &merged[index];
             if surviving.start >= range.end {
                 break;
             }
             let start = range.start.max(surviving.start);
             let end = range.end.min(surviving.end);
             if start < end {
-                buffers.lit.push((material as u32, start..end));
+                lit.push((material as u32, start..end));
+                if COUNT {
+                    note_emit();
+                }
             }
+            index += 1;
         }
     }
-    SurvivingRanges {
-        lit: &buffers.lit,
-        merged: &buffers.merged,
+}
+
+/// The SWEEP: one monotone cursor across the ordered, disjoint
+/// spans for every material in table order. Requires non-decreasing
+/// range starts ([`ranges_start_sorted`]); the cursor never rewinds,
+/// so a span that ended at or before an earlier range's start can
+/// never intersect a later one. Within each material the walk emits
+/// the same ordered intersections the seek does.
+fn sweep_material_ranges<const COUNT: bool>(
+    lit: &mut Vec<(u32, Range<u32>)>,
+    merged: &[Range<u32>],
+    table: &[Range<u32>],
+) {
+    let mut first = 0usize;
+    for (material, range) in table.iter().enumerate() {
+        while first < merged.len() && merged[first].end <= range.start {
+            if COUNT {
+                note_advance();
+            }
+            first += 1;
+        }
+        let mut index = first;
+        while index < merged.len() {
+            if COUNT {
+                note_visit();
+            }
+            let surviving = &merged[index];
+            if surviving.start >= range.end {
+                break;
+            }
+            let start = range.start.max(surviving.start);
+            let end = range.end.min(surviving.end);
+            if start < end {
+                lit.push((material as u32, start..end));
+                if COUNT {
+                    note_emit();
+                }
+            }
+            index += 1;
+        }
     }
+}
+
+/// The test-only comparison census (the charter's "count range×span
+/// comparisons"): binary-search probes, sweep advances, inner-loop
+/// span visits and emitted pairs. Compiled out of every non-test
+/// build — the production paths call the same functions with
+/// `COUNT = false`, so the counters cost nothing outside tests.
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct IntersectionCensus {
+    probes: u64,
+    advances: u64,
+    visits: u64,
+    emits: u64,
+}
+
+#[cfg(test)]
+mod census {
+    use std::cell::Cell;
+
+    use super::IntersectionCensus;
+
+    thread_local! {
+        static CENSUS: Cell<IntersectionCensus> = const { Cell::new(IntersectionCensus {
+            probes: 0,
+            advances: 0,
+            visits: 0,
+            emits: 0,
+        }) };
+    }
+
+    pub(super) fn reset() {
+        CENSUS.with(|cell| cell.set(IntersectionCensus::default()));
+    }
+
+    pub(super) fn take() -> IntersectionCensus {
+        let census = CENSUS.with(Cell::get);
+        reset();
+        census
+    }
+
+    fn update(f: impl FnOnce(&mut IntersectionCensus)) {
+        CENSUS.with(|cell| {
+            let mut census = cell.get();
+            f(&mut census);
+            cell.set(census);
+        });
+    }
+
+    pub(super) fn probe() {
+        update(|census| census.probes += 1);
+    }
+
+    pub(super) fn advance() {
+        update(|census| census.advances += 1);
+    }
+
+    pub(super) fn visit() {
+        update(|census| census.visits += 1);
+    }
+
+    pub(super) fn emit() {
+        update(|census| census.emits += 1);
+    }
+}
+
+#[inline]
+fn note_probe() {
+    #[cfg(test)]
+    census::probe();
+}
+
+#[inline]
+fn note_advance() {
+    #[cfg(test)]
+    census::advance();
+}
+
+#[inline]
+fn note_visit() {
+    #[cfg(test)]
+    census::visit();
+}
+
+#[inline]
+fn note_emit() {
+    #[cfg(test)]
+    census::emit();
+}
+
+/// The measured twin of [`intersect_material_ranges`]: the same
+/// selection and the same path, with the census armed. Test-only.
+#[cfg(test)]
+fn measured_intersections(
+    lit: &mut Vec<(u32, Range<u32>)>,
+    merged: &[Range<u32>],
+    table: &[Range<u32>],
+) -> IntersectionCensus {
+    census::reset();
+    if use_sweep(table, merged) {
+        sweep_material_ranges::<true>(lit, merged, table);
+    } else {
+        seek_material_ranges::<true>(lit, merged, table);
+    }
+    census::take()
 }
 
 // ═══════════════ the counting oracle ═══════════════
@@ -1006,6 +1255,330 @@ mod tests {
             println!(
                 "materials={n} plan median_ns={} p99_ns={} exhaustive intersections median_ns={} p99_ns={}",
                 ns[64], ns[126], reference_ns[64], reference_ns[126]
+            );
+        }
+    }
+
+    /// The test table/span vector type (the clippy type-complexity
+    /// alias) and the one-element literal (the single-range-in-vec
+    /// lint's named form).
+    type Ranges = Vec<Range<u32>>;
+
+    fn one_span(range: Range<u32>) -> Ranges {
+        vec![range]
+    }
+
+    /// The old nested-loop material sort — the DIFFERENTIAL ORACLE
+    /// (kept verbatim in shape: every material × every span, in
+    /// order, no seek and no sweep). The charter's bit-identity bar
+    /// is equality against THIS path.
+    fn exhaustive_intersections(
+        merged: &[Range<u32>],
+        table: &[Range<u32>],
+    ) -> Vec<(u32, Range<u32>)> {
+        let mut expected = Vec::new();
+        for (material, range) in table.iter().enumerate() {
+            for span in merged {
+                let start = range.start.max(span.start);
+                let end = range.end.min(span.end);
+                if start < end {
+                    expected.push((material as u32, start..end));
+                }
+            }
+        }
+        expected
+    }
+
+    /// Every selected path equals the exhaustive oracle, in order,
+    /// for one case. `sweep_valid` marks the sweep's precondition
+    /// (non-decreasing table starts); the seek is always valid.
+    fn check_against_exhaustive(merged: &[Range<u32>], table: &[Range<u32>], sweep_valid: bool) {
+        let expected = exhaustive_intersections(merged, table);
+        let mut adaptive = Vec::new();
+        intersect_material_ranges(&mut adaptive, merged, table);
+        assert_eq!(
+            adaptive, expected,
+            "adaptive path, merged={merged:?} table={table:?}"
+        );
+        let mut sought = Vec::new();
+        seek_material_ranges::<false>(&mut sought, merged, table);
+        assert_eq!(
+            sought, expected,
+            "seek path, merged={merged:?} table={table:?}"
+        );
+        if sweep_valid {
+            assert!(ranges_start_sorted(table), "the sweep's precondition");
+            let mut swept = Vec::new();
+            sweep_material_ranges::<false>(&mut swept, merged, table);
+            assert_eq!(
+                swept, expected,
+                "sweep path, merged={merged:?} table={table:?}"
+            );
+        }
+    }
+
+    /// Deterministic xorshift — the fuzz's only randomness (no
+    /// dependency, replayable from its seed).
+    fn xorshift(state: &mut u64) -> u64 {
+        let mut x = *state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *state = x;
+        x
+    }
+
+    /// Random ordered, non-adjacent spans (the merged-span
+    /// invariant), including the empty set.
+    fn random_spans(state: &mut u64, max_spans: usize) -> Vec<Range<u32>> {
+        let count = (xorshift(state) % (max_spans as u64 + 1)) as usize;
+        let mut spans = Vec::with_capacity(count);
+        let mut cursor = 0u32;
+        for _ in 0..count {
+            let start = cursor + (xorshift(state) % 5) as u32;
+            let len = 1 + (xorshift(state) % 8) as u32;
+            spans.push(start..start + len);
+            cursor = start + len + 1;
+        }
+        spans
+    }
+
+    /// Random material ranges (empty ones included), sorted by start
+    /// on request — the production order when `sorted`.
+    fn random_table(
+        state: &mut u64,
+        extent: u32,
+        max_ranges: usize,
+        sorted: bool,
+    ) -> Vec<Range<u32>> {
+        let count = (xorshift(state) % (max_ranges as u64 + 1)) as usize;
+        let mut table: Vec<Range<u32>> = (0..count)
+            .map(|_| {
+                let a = (xorshift(state) % u64::from(extent + 1)) as u32;
+                let b = (xorshift(state) % u64::from(extent + 1)) as u32;
+                a.min(b)..a.max(b)
+            })
+            .collect();
+        if sorted {
+            table.sort_by_key(|range| range.start);
+        }
+        table
+    }
+
+    /// THE DIFFERENTIAL (the charter's RED-first oracle): the
+    /// adaptive path, the seek and the sweep all reproduce the old
+    /// nested loop's pairs bit-for-bit — sparse, dense, overlapping,
+    /// disjoint, zero-draw, complete-overlap, boundary-clipped,
+    /// unsorted-table and 500 deterministic fuzz cases.
+    #[test]
+    fn the_sweep_and_seek_match_the_exhaustive_material_intersection() {
+        let cases: Vec<(Ranges, Ranges)> = vec![
+            // No spans / no ranges.
+            (vec![], one_span(0..3)),
+            (one_span(0..10), vec![]),
+            // Complete overlap.
+            (one_span(0..10), one_span(0..10)),
+            // One span, many relations: cover, interior, touching,
+            // empty (draws nothing).
+            (vec![0..10, 20..30], vec![0..30, 5..25, 10..20, 20..20]),
+            // Zero draws: the ranges miss the spans entirely.
+            (one_span(0..10), vec![20..30, 30..40]),
+            // Boundary clips: exact edges, one past, one inside.
+            (
+                vec![10..20, 30..40],
+                vec![10..20, 9..21, 11..19, 20..30, 20..29, 29..31],
+            ),
+            // Overlapping material ranges (multi-material groups).
+            (vec![0..10, 20..30], vec![0..15, 5..25, 10..30]),
+            // Adjacent ranges and spans at every shared edge.
+            (
+                vec![0..3, 6..9, 12..15],
+                vec![0..3, 3..6, 6..9, 9..12, 12..15],
+            ),
+        ];
+        for (merged, table) in &cases {
+            check_against_exhaustive(merged, table, ranges_start_sorted(table));
+        }
+        // An UNSORTED material table: the adaptive path must not
+        // sweep (the seek retains the old generality) and must match.
+        let merged = vec![0..10, 20..30];
+        let unsorted = vec![20..30, 0..10, 5..25];
+        assert!(!ranges_start_sorted(&unsorted));
+        assert!(!use_sweep(&unsorted, &merged));
+        check_against_exhaustive(&merged, &unsorted, false);
+        // The deterministic fuzz.
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..500 {
+            let spans = random_spans(&mut state, 12);
+            let extent = spans.last().map_or(8, |span| span.end + 4);
+            let sorted_table = random_table(&mut state, extent, 12, true);
+            check_against_exhaustive(&spans, &sorted_table, true);
+            let arbitrary_table = random_table(&mut state, extent, 12, false);
+            let ordered = ranges_start_sorted(&arbitrary_table);
+            check_against_exhaustive(&spans, &arbitrary_table, ordered);
+        }
+    }
+
+    /// The audited fixture's shape: one material and one 3-vertex
+    /// group per material, alternating visibility — `n` ranges, `n/2`
+    /// disjoint spans, `n/2` emitted draws.
+    fn alternating_fixture(n: u32) -> (Vec<Range<u32>>, Vec<Range<u32>>) {
+        let table: Vec<_> = (0..n).map(|i| i * 3..i * 3 + 3).collect();
+        let merged: Vec<_> = (0..n).step_by(2).map(|i| i * 3..i * 3 + 3).collect();
+        (merged, table)
+    }
+
+    fn measured(
+        merged: &[Range<u32>],
+        table: &[Range<u32>],
+    ) -> (Vec<(u32, Range<u32>)>, IntersectionCensus) {
+        let mut lit = Vec::new();
+        let census = measured_intersections(&mut lit, merged, table);
+        (lit, census)
+    }
+
+    /// THE AUDITED-COUNT RE-RUN (64/256/1,024 groups): the old
+    /// nested loop made 2,048/32,768/524,288 intersection checks;
+    /// the selected structure's TOTAL span inspections stay within a
+    /// linear bound of the group count. This is the RED test: it
+    /// fails on the seek-only base (the binary probes alone exceed
+    /// the bound) and passes with the sweep.
+    #[test]
+    fn the_ordered_many_material_sweep_stays_within_a_linear_comparison_bound() {
+        for n in [64u32, 256, 1024] {
+            let (merged, table) = alternating_fixture(n);
+            let (lit, census) = measured(&merged, &table);
+            assert_eq!(lit, exhaustive_intersections(&merged, &table));
+            let total = census.probes + census.advances + census.visits;
+            let audited_checks = u64::from(n) * merged.len() as u64;
+            println!(
+                "alternating groups={n} spans={} ranges={n} probes={} advances={} visits={} emits={} TOTAL={total} audited_checks={audited_checks}",
+                merged.len(),
+                census.probes,
+                census.advances,
+                census.visits,
+                census.emits,
+            );
+            assert_eq!(census.emits, u64::from(n / 2));
+            assert!(
+                total <= 4 * u64::from(n),
+                "linear comparison bound at {n} groups: {total} > {}",
+                4 * n
+            );
+            assert!(
+                use_sweep(&table, &merged),
+                "the many-material shape takes the sweep"
+            );
+        }
+    }
+
+    /// THE K-SLOPE BATTERY: doubling the groups doubles the work —
+    /// per-material comparisons stay flat (bounded), never the
+    /// audited O(K) growth per material.
+    #[test]
+    fn comparison_cost_is_flat_per_material_as_groups_double() {
+        for n in [64u32, 128, 256, 512, 1024, 2048, 4096, 8192] {
+            let (merged, table) = alternating_fixture(n);
+            let (lit, census) = measured(&merged, &table);
+            assert_eq!(lit, exhaustive_intersections(&merged, &table));
+            let total = census.probes + census.advances + census.visits;
+            let per_material = total as f64 / f64::from(n);
+            println!(
+                "K-slope groups={n} spans={} probes={} advances={} visits={} emits={} total={total} per_material={per_material:.3}",
+                merged.len(),
+                census.probes,
+                census.advances,
+                census.visits,
+                census.emits,
+            );
+            assert!(
+                per_material <= 4.0,
+                "flat-or-bounded per-material comparisons at {n}: {per_material:.3}"
+            );
+        }
+    }
+
+    /// THE PRODUCTION SHAPE: the compiled three-material table over
+    /// sparse alternating spans. The sweep would be O(spans) per
+    /// material, so the measured selection keeps the seek: probes
+    /// stay logarithmically bounded and visits stay at the emitted
+    /// intersections plus one break per material.
+    #[test]
+    fn the_three_material_sparse_shape_stays_logarithmically_bounded() {
+        for n in [64u32, 256, 1024, 4096] {
+            let table = vec![0..n, n..2 * n, 2 * n..3 * n];
+            let merged: Vec<_> = (0..n).step_by(2).map(|i| i * 3..i * 3 + 3).collect();
+            let (lit, census) = measured(&merged, &table);
+            assert_eq!(lit, exhaustive_intersections(&merged, &table));
+            assert!(
+                !use_sweep(&table, &merged),
+                "the sparse production shape seeks"
+            );
+            let probe_bound = 3 * (u64::from(floor_log2(merged.len())) + 1);
+            println!(
+                "sparse groups={n} spans={} probes={} (bound {probe_bound}) visits={} emits={} advances={}",
+                merged.len(),
+                census.probes,
+                census.visits,
+                census.emits,
+                census.advances,
+            );
+            assert_eq!(census.advances, 0, "the seek advances no sweep cursor");
+            assert!(
+                census.probes <= probe_bound,
+                "logarithmic probe bound at {n}: {} > {probe_bound}",
+                census.probes
+            );
+            assert!(
+                census.visits <= census.emits + 3,
+                "one non-emitting break per material at most: {} > {} + 3",
+                census.visits,
+                census.emits
+            );
+        }
+    }
+
+    /// THE ALL-VISIBLE WORST CASE, reported separately (the
+    /// charter's acceptance): one merged span, every material draws.
+    /// One probe + one visit per material, linear; the retained
+    /// scratch's capacity is the memory the plan costs.
+    #[test]
+    fn the_all_visible_worst_case_is_linear_and_reports_its_memory() {
+        for n in [64u32, 256, 1024] {
+            let table: Vec<_> = (0..n).map(|i| i * 3..i * 3 + 3).collect();
+            let groups: Vec<_> = table
+                .iter()
+                .map(|range| PrimitiveGroup {
+                    range: range.clone(),
+                    bounds: box_at([-10.0; 3], [10.0; 3]),
+                })
+                .collect();
+            let mut buffers = PlanBuffers::default();
+            let frustum = FrustumPlanes::from_view_proj(&ortho_over([-100.0; 3], [100.0; 3]));
+            let plan = plan_visible_ranges(&mut buffers, &groups, &table, &frustum);
+            assert_eq!(plan.lit.len(), n as usize);
+            assert_eq!(plan.merged.len(), 1);
+            assert_eq!(plan.merged[0], 0..n * 3);
+            let merged = plan.merged.to_vec();
+            let (lit, census) = measured(&merged, &table);
+            assert_eq!(lit, plan.lit);
+            let total = census.probes + census.advances + census.visits;
+            let lit_bytes = buffers.lit.capacity() * std::mem::size_of::<(u32, Range<u32>)>();
+            let merged_bytes = buffers.merged.capacity() * std::mem::size_of::<Range<u32>>();
+            println!(
+                "all-visible groups={n} probes={} advances={} visits={} emits={} TOTAL={total} lit_capacity={} merged_capacity={} retained_bytes={}",
+                census.probes,
+                census.advances,
+                census.visits,
+                census.emits,
+                buffers.lit.capacity(),
+                buffers.merged.capacity(),
+                lit_bytes + merged_bytes,
+            );
+            assert_eq!(census.emits, u64::from(n));
+            assert!(
+                total <= 2 * u64::from(n),
+                "one probe + one visit per material at {n}: {total}"
             );
         }
     }
