@@ -74,6 +74,12 @@ pub mod npc_memory_lane;
 pub mod orchestration;
 pub mod perf_sweep;
 pub mod persist_demo;
+// R4-1c: the physics behavior-seam consumer drives the play session
+// (`app` is the sqlite-gated persistence surface), so the module
+// carries the same gate — the headless-without-sqlite composition
+// has no play surface to consume.
+#[cfg(feature = "sqlite")]
+pub mod physics_replay;
 pub mod playable_demo;
 #[cfg(feature = "presentation")]
 mod player_controls;

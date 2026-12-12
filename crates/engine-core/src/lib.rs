@@ -57,6 +57,7 @@ pub mod clock;
 pub mod collision;
 pub mod combat;
 pub mod diag;
+pub mod dynamics;
 pub mod event;
 pub mod fingerprint;
 pub mod interaction;
@@ -90,6 +91,11 @@ pub use combat::{
     combat_payload_parts, health_full, resolve_attack, segment_box_hit,
 };
 pub use diag::{Diagnostics, Level, Record};
+pub use dynamics::{
+    BodyAdmissionError, BodyId, BodySpec, Contact, ContactOther, DYNAMICS_SAVE_DOMAIN,
+    DYNAMICS_SAVE_VERSION, DynamicBody, DynamicsConfig, DynamicsReport, DynamicsWorld,
+    KinematicPusher, StepRefusal,
+};
 pub use event::{
     Event, EventClass, EventId, EventSpec, ExecutionRecord, Field, Schedule, ScheduleKind,
 };

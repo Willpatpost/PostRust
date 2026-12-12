@@ -1600,11 +1600,23 @@ jobs:
 
           # Two memory-lane cases and one arena lifetime case.
           # Windows measured 757/2/25. The same three run on Darwin.
-          expected=757
+          # (r4-1c, 2026-12-12) The deterministic dynamics core lands
+          # its 19 engine-core tests (rigid prisms, impulse solve,
+          # sleeping islands — pure integer/f32 arithmetic, no cfg
+          # gates, no new binaries): MEASURED 776/2/25 at the lane
+          # tree be626b4 with this step's exact command (exit 0, zero
+          # failures, the workflow's own awk); the Darwin leg moves
+          # 686 -> 705 by the platform-uniform inference (the same
+          # class as the trig pin above); the shard sum control moves
+          # 2141 -> 2160 in step. REVIEW REMEDIATION +1: the
+          # bounds-restitution witness (both faces, e=0.5) —
+          # MEASURED 777/2/25 at 3f7b21dc; Darwin composes 706; the
+          # shard sum control moves 2160 -> 2161.
+          expected=777
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=686
+            expected=706
             expected_ignored=1
             expected_results=18
           fi
@@ -2802,13 +2814,23 @@ jobs:
           # composes onto the measured Linux baseline of 849.
           # Six additional SQLite editor tests, all platform-independent.
           # Windows measured 872/53/61. Linux keeps its three Unix cases.
-          expected=875
+          # (r4-1c, 2026-12-12) The play-seam dynamic crate lands its 13
+          # engine-slice library tests (7 play-loop + 5 physics_replay
+          # behavior + 1 hub battery witness — all platform-independent,
+          # zero cfg gates, no new binaries): MEASURED 888/53/61 at the
+          # lane tree be626b4 with this step's exact command pair incl.
+          # the --doc leg (exit 0, zero failures, the workflow's own
+          # awk — independently re-summed by the orchestrator from the
+          # raw log); Windows composes 872 -> 885 by the same
+          # platform-uniform inference; the heavy sum control moves
+          # 1238 -> 1251 in step.
+          expected=888
           # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=872 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=885 ;;
           esac
           expected_ignored=53
           expected_results=61

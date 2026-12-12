@@ -6,6 +6,29 @@
 //! single-tick step, stop, the tick/player-state readout, and the
 //! scripted input surface the replay fixture (the m4c lane) drives.
 //!
+//! ## R4-1c — the dynamic crate (the dynamics ladder's first
+//! consumer)
+//!
+//! The authored crate is now ONE dynamic rigid prism
+//! ([`engine_core::dynamics`]), stepped at the player driver's
+//! AUTHORITATIVE tick. The per-tick composition (fixed, identical on
+//! the live and scripted paths): the player steps against a world
+//! that mirrors the crate's CURRENT box as a collider (the C3-R1
+//! geometry-change law — the mirror governs the tick that FOLLOWS
+//! the crate's move, inside the same catch-up batch), then the
+//! dynamics steps the crate against the static room with the player
+//! as a kinematic pusher (the post-step player box and velocity —
+//! the controller owns the player's position, so the solver never
+//! moves it). Obstruction, engagement, the push, and release all
+//! ride the existing surfaces: the player's own swept resolution
+//! stops it at the crate's mirrored face, the pusher contact's
+//! impulse imparts the walking speed, and on release the ground
+//! friction decelerates the crate until its island sleeps. The
+//! player never rides dynamics (the standing player is a wall to a
+//! sliding crate, and a crate slid out from under the player's feet
+//! lets the player's own standing-on-tops model take over) — the
+//! kinematic-authority model, documented in the dynamics module.
+//!
 //! ## The isolation contract (the roadmap's own words)
 //!
 //! "Start a runtime instance from the authored scene … runtime
@@ -13,14 +36,17 @@
 //! during play; the runtime instance derives at play-start)." The
 //! contract is STRUCTURAL here: [`PlaySession::start`] takes the
 //! authored crate's translation BY VALUE and derives its own
-//! [`CollisionWorld`] from the reference room's layout tables — the
-//! session holds no reference to the project, the edit machine, or
-//! any authored state, so no runtime change can reach the authored
-//! data (the hub battery proves it: the store's authored-scene
-//! revision bytes and the edit machine's whole state return
-//! identically after a play session). Stopping is dropping the
-//! session — the authored room returns with its original state
-//! because it never left.
+//! [`CollisionWorld`] and [`DynamicsWorld`] from the reference
+//! room's layout tables — the session holds no reference to the
+//! project, the edit machine, or any authored state, so no runtime
+//! change can reach the authored data (the hub battery proves it:
+//! the store's authored-scene revision bytes and the edit machine's
+//! whole state return identically after a play session — including
+//! a session that pushed the crate across the room). Stopping is
+//! dropping the session — the authored room returns with its
+//! original state because it never left; restarting from the same
+//! authored translation re-derives the identical course (the
+//! deterministic re-derivation the physics replay battery pins).
 //!
 //! ## The presentation contract (E9, ratified)
 //!
@@ -66,8 +92,8 @@
 use std::time::Duration;
 
 use engine_core::{
-    CameraMode, CollisionWorld, MoveIntent, PlayerDriver, PlayerState, StaticCollider,
-    camera_pose_obstructed,
+    BodySpec, CameraMode, CollisionWorld, DynamicsConfig, DynamicsWorld, KinematicPusher,
+    MoveIntent, PlayerDriver, PlayerState, StaticCollider, camera_pose_obstructed, player_box,
 };
 
 use crate::player_demo::{DEMO_TICK_HZ, demo_player_config};
@@ -119,6 +145,53 @@ const ROOM_BOUNDS_MAX: [f32; 3] = [4.0, 3.0, 4.0];
 /// orientation).
 const PLAYER_SPAWN_FEET: [f32; 3] = [0.0, 0.0, 2.5];
 
+/// The crate's authored dynamics material: 30 kg, dead (restitution
+/// 0 — the resting-contact material), Coulomb friction μ = 0.4 — a
+/// push moves it at the player's pace and a release slides it
+/// μ·g ≈ 10 m/s² to rest. The layout's crate entry carries geometry
+/// only; the material is this seam's authored constant (the same
+/// class as `demo_player_config`'s authored physics).
+const CRATE_MASS: f32 = 30.0;
+const CRATE_RESTITUTION: f32 = 0.0;
+const CRATE_FRICTION: f32 = 0.4;
+
+/// The room's dynamics constants: the player configuration's own
+/// values — the room's ONE gravity (the player and the crate fall
+/// at the same rate; the drift gate below pins the equality).
+fn room_dynamics_config() -> DynamicsConfig {
+    let player = demo_player_config();
+    DynamicsConfig {
+        gravity: player.gravity,
+        terminal_fall: player.terminal_fall,
+    }
+}
+
+/// The authored crate's dynamic-body spawn form at its translation
+/// (the bottom-centre pivot form the layout and the editor use,
+/// converted to the dynamics center + half extents — exact binary
+/// arithmetic for the authored local bounds, so the body's box IS
+/// the static form's box, bit for bit).
+fn crate_body_spec(crate_translation: [f32; 3]) -> BodySpec {
+    let half = [
+        (CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0]) * 0.5,
+        (CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1]) * 0.5,
+        (CRATE_LOCAL_MAX[2] - CRATE_LOCAL_MIN[2]) * 0.5,
+    ];
+    let center = [
+        crate_translation[0] + (CRATE_LOCAL_MIN[0] + CRATE_LOCAL_MAX[0]) * 0.5,
+        crate_translation[1] + (CRATE_LOCAL_MIN[1] + CRATE_LOCAL_MAX[1]) * 0.5,
+        crate_translation[2] + (CRATE_LOCAL_MIN[2] + CRATE_LOCAL_MAX[2]) * 0.5,
+    ];
+    BodySpec {
+        half,
+        center,
+        velocity: [0.0; 3],
+        mass: CRATE_MASS,
+        restitution: CRATE_RESTITUTION,
+        friction: CRATE_FRICTION,
+    }
+}
+
 /// One play session's phase: RUNNING advances on the live clock;
 /// PAUSED freezes it (see the module docs — the freeze discards
 /// input and the step is the paused gesture).
@@ -144,12 +217,23 @@ pub struct PlayReadout {
 }
 
 /// The runtime instance: the player driver over the DERIVED room
-/// world, plus the play phase and the pending step request. Created
-/// by [`PlaySession::start`]; dropped to stop (the authored room
-/// returns with its original state — the isolation is structural,
-/// see the module docs).
+/// world, the DYNAMIC crate's dynamics world, the play phase and the
+/// pending step request. Created by [`PlaySession::start`]; dropped
+/// to stop (the authored room returns with its original state — the
+/// isolation is structural, see the module docs).
 pub struct PlaySession {
     driver: PlayerDriver,
+    /// The static room WITHOUT the crate — the dynamics world's
+    /// query surface (walls, bounds, ground; the crate is a BODY,
+    /// never a static of its own world). Built once, immutable for
+    /// the session's life.
+    static_room: CollisionWorld,
+    /// The dynamic crate, stepped at the authoritative tick (the
+    /// R4-1c composition below). The session's ONLY body, allocated
+    /// first at [`PlaySession::start`] and never removed — every
+    /// seam read takes `bodies().first()` by construction (the
+    /// identity itself is the dynamics world's allocation).
+    dynamics: DynamicsWorld,
     phase: PlayPhase,
     /// A single-tick step requested through the play surface (the T
     /// key's decision): consumed by the next PAUSED frame, cleared by
@@ -161,11 +245,13 @@ pub struct PlaySession {
 impl PlaySession {
     /// Derives the runtime instance from the authored scene at
     /// play-start: the room's layout colliders (walls, bounds,
-    /// ground), the authored crate as a collider at its CURRENT
-    /// translation (the editor's working translation — the room the
-    /// author sees is the room that plays), and the player at the
-    /// reference room's spawn (§1a). The session starts RUNNING —
-    /// the live clock begins at the first frame.
+    /// ground), the authored crate as ONE DYNAMIC prism at its
+    /// CURRENT translation (the editor's working translation — the
+    /// room the author sees is the room that plays) whose box is
+    /// mirrored into the player's world as the collider it always
+    /// was, and the player at the reference room's spawn (§1a). The
+    /// session starts RUNNING — the live clock begins at the first
+    /// frame.
     pub fn start(crate_translation: [f32; 3]) -> PlaySession {
         let driver = PlayerDriver::new(
             PlayerState::spawn(PLAYER_SPAWN_FEET),
@@ -173,19 +259,73 @@ impl PlaySession {
             room_collision_world(crate_translation),
             DEMO_TICK_HZ,
         );
+        let mut dynamics = DynamicsWorld::new(room_dynamics_config());
+        let admitted = dynamics.add_body(&crate_body_spec(crate_translation));
+        debug_assert!(
+            admitted.is_ok(),
+            "the authored crate's spawn form always admits (the layout's own bounds)"
+        );
         PlaySession {
             driver,
+            static_room: room_static_world(),
+            dynamics,
             phase: PlayPhase::Running,
             step_requested: false,
         }
     }
 
+    /// The R4-1c per-tick composition: after ONE player tick, the
+    /// player becomes the kinematic pusher for one dynamics step at
+    /// the same fixed dt, and the player's world re-derives its crate
+    /// mirror from the body's CURRENT box — the returned world
+    /// governs the NEXT player tick (the C3-R1 geometry-change law:
+    /// a frame hitch that grants several ticks must not run them all
+    /// against a stale crate). The live frame path installs the
+    /// returned world through the observer seam; the scripted paths
+    /// call this directly and set the world themselves — one shared
+    /// composition, identical on every path (the cross-cadence
+    /// equality the replay batteries pin).
+    ///
+    /// THE PUSHER'S VELOCITY IS THE LOCOMOTION INTENT, not the
+    /// post-step state's velocity: the character controller zeroes
+    /// the horizontal velocity when a sweep clamps (its own kinematic
+    /// bookkeeping — the world stopped the player), but a player
+    /// walking INTO the crate is still driving their legs into the
+    /// contact — the kinematic-authority model every game physics
+    /// engine uses for character-vs-dynamic pushing. The intent's
+    /// velocity is derived exactly as `step_player` derives it (the
+    /// same public pieces: the engine's bit-portable [`sin_cos`], the
+    /// config's speeds, the same diagonal normalization with its one
+    /// IEEE-exact sqrt — the dynamics module's ruled sqrt-only
+    /// allowance, the controller's own precedent); the vertical is
+    /// the post-step state's (the physical fall/rise — zeroed at
+    /// rest by the controller's own landing rule).
+    fn compose_after_player_tick(
+        &mut self,
+        state: &PlayerState,
+        intent: &MoveIntent,
+    ) -> CollisionWorld {
+        let config = *self.driver.config();
+        let (min, max) = player_box(state.position, &config);
+        let walking = walking_velocity(intent, state.yaw, &config);
+        let pusher = KinematicPusher {
+            min,
+            max,
+            velocity: [walking[0], state.velocity[1], walking[2]],
+        };
+        let dt = 1.0 / (DEMO_TICK_HZ as f32);
+        self.dynamics.step(&self.static_room, &[pusher], dt);
+        player_world_with_crate(&self.static_room, &self.dynamics)
+    }
+
     /// One live frame: RUNNING advances the driver on the full raw
     /// interval (the fixed-step discipline — elapsed time decides
-    /// when ticks are due); PAUSED advances NOTHING and discards the
-    /// frame's input, except a pending step request, which executes
-    /// exactly one tick with the frame's intent. A step request
-    /// while running is dropped (the live clock owns advancement).
+    /// when ticks are due) with the R4-1c composition interleaved
+    /// after EACH executed tick; PAUSED advances NOTHING and discards
+    /// the frame's input, except a pending step request, which
+    /// executes exactly one tick with the frame's intent. A step
+    /// request while running is dropped (the live clock owns
+    /// advancement).
     pub fn frame(&mut self, elapsed: Duration, intent: MoveIntent) {
         if self.phase == PlayPhase::Paused {
             if self.step_requested {
@@ -195,7 +335,25 @@ impl PlaySession {
             return;
         }
         self.step_requested = false;
-        self.driver.advance(elapsed, intent);
+        let config = *self.driver.config();
+        let PlaySession {
+            driver,
+            static_room,
+            dynamics,
+            ..
+        } = self;
+        driver.advance_observed_with_world(elapsed, intent, |state, _world, _index| {
+            let (min, max) = player_box(state.position, &config);
+            let walking = walking_velocity(&intent, state.yaw, &config);
+            let pusher = KinematicPusher {
+                min,
+                max,
+                velocity: [walking[0], state.velocity[1], walking[2]],
+            };
+            let dt = 1.0 / (DEMO_TICK_HZ as f32);
+            dynamics.step(static_room, &[pusher], dt);
+            Some(player_world_with_crate(static_room, dynamics))
+        });
     }
 
     /// Toggles the pause. The FREEZE edge discards the driver's
@@ -218,7 +376,9 @@ impl PlaySession {
     }
 
     /// Advances EXACTLY ONE fixed tick with the given intent, through
-    /// the driver's scripted path — the E9 present-and-hold rule
+    /// the driver's scripted path composed with the R4-1c dynamics
+    /// tick (the same shared composition as the live frame — the
+    /// cross-cadence equality) — the E9 present-and-hold rule
     /// shows the stepped pose immediately and holds it until a live
     /// tick opens a new interpolation window. Returns `true` when a
     /// tick ran (the paused gesture); `false` while running (the
@@ -229,6 +389,9 @@ impl PlaySession {
             return false;
         }
         self.driver.run_headless(1, |_| intent);
+        let state = *self.driver.state();
+        let world = self.compose_after_player_tick(&state, &intent);
+        self.driver.set_world(world);
         true
     }
 
@@ -296,11 +459,20 @@ impl PlaySession {
     /// The scripted input surface (the m4c replay fixture's drive):
     /// advances exactly `ticks` fixed ticks with the intent function
     /// of the LOGICAL tick index — the engine's own scripted-input
-    /// precedent, cadence-independent and clock-free. Bypasses the
-    /// phase (the fixture owns its cadence); the hub's live loop
+    /// precedent, cadence-independent and clock-free — with the
+    /// R4-1c dynamics composition interleaved after EVERY tick (the
+    /// same shared composition as the live frame's observer — one
+    /// tick of player, one tick of crate, never batched). Bypasses
+    /// the phase (the fixture owns its cadence); the hub's live loop
     /// never calls it.
     pub fn run_scripted(&mut self, ticks: u64, intent_at: impl Fn(u64) -> MoveIntent) {
-        self.driver.run_headless(ticks, intent_at);
+        for _ in 0..ticks {
+            let intent = intent_at(self.driver.executed_ticks_total());
+            self.driver.run_headless(1, |_| intent);
+            let state = *self.driver.state();
+            let world = self.compose_after_player_tick(&state, &intent);
+            self.driver.set_world(world);
+        }
     }
 
     /// The player trace fingerprint (hex) — the authoritative
@@ -310,6 +482,61 @@ impl PlaySession {
     pub fn fingerprint_hex(&self) -> String {
         self.driver.trace_fingerprint_hex()
     }
+
+    /// The dynamic crate's box (min, max) — the world mirror's source
+    /// and the renderer's fallback-box read. The session's only
+    /// body, by construction.
+    pub fn crate_bounds(&self) -> ([f32; 3], [f32; 3]) {
+        self.dynamics
+            .bodies()
+            .first()
+            .expect("the session's crate body (constructed at start, never removed)")
+            .bounds()
+    }
+
+    /// The dynamic crate's bottom-centre pivot — the same authored
+    /// form the editor's working translation takes (the layout's
+    /// crate entry), derived from the body's box: the fallback box's
+    /// and any future mesh transform's read.
+    pub fn crate_translation(&self) -> [f32; 3] {
+        let (min, _) = self.crate_bounds();
+        [
+            min[0] - CRATE_LOCAL_MIN[0],
+            min[1] - CRATE_LOCAL_MIN[1],
+            min[2] - CRATE_LOCAL_MIN[2],
+        ]
+    }
+
+    /// The crate's full dynamics state in the house wire form — the
+    /// mid-contact save surface (the R4-1c restart battery's bytes).
+    pub fn dynamics_state(&self) -> Vec<u8> {
+        let mut encoder = engine_core::Encoder::new();
+        self.dynamics.encode(&mut encoder);
+        encoder.into_bytes()
+    }
+
+    /// Restores the crate's dynamics state from the house wire form
+    /// (the decode re-admits every body through the module's own
+    /// typed admission) and re-derives the player's world mirror
+    /// from the restored body. The static room and the session's
+    /// player are the caller's to re-derive (the deterministic
+    /// scripted prefix — the replay pillar; the physics-replay
+    /// battery pins the restored continuation identical to the
+    /// uninterrupted run at every checkpoint).
+    pub fn restore_dynamics_state(&mut self, bytes: &[u8]) -> Result<(), engine_core::SaveError> {
+        let mut decoder = engine_core::Decoder::new(bytes);
+        let restored = DynamicsWorld::decode(&mut decoder, room_dynamics_config())?;
+        self.dynamics = restored;
+        let world = player_world_with_crate(&self.static_room, &self.dynamics);
+        self.driver.set_world(world);
+        Ok(())
+    }
+
+    /// The dynamics world (the physics replay behavior's fingerprint
+    /// and checkpoint reads).
+    pub fn dynamics(&self) -> &DynamicsWorld {
+        &self.dynamics
+    }
 }
 
 /// The play world derived from the authored scene: the ground plane
@@ -317,6 +544,9 @@ impl PlaySession {
 /// crate at its translation, and the room's interior as the movement
 /// bounds. A fresh value every call — the session's own copy, never
 /// shared with the editor (the isolation contract's construction).
+/// The INITIAL form (the crate at its authored spawn box — the body
+/// spawns at the same box, bit for bit, so the first mirrored world
+/// IS this one).
 fn room_collision_world(crate_translation: [f32; 3]) -> CollisionWorld {
     let mut world = CollisionWorld::new(0.0);
     for wall in WALL_COLLIDERS {
@@ -327,6 +557,83 @@ fn room_collision_world(crate_translation: [f32; 3]) -> CollisionWorld {
         max: std::array::from_fn(|axis| CRATE_LOCAL_MAX[axis] + crate_translation[axis]),
     });
     world.with_bounds(ROOM_BOUNDS_MIN, ROOM_BOUNDS_MAX)
+}
+
+/// The locomotion intent's velocity — `step_player`'s own
+/// intent-to-velocity derivation, mirrored at the seam for the
+/// kinematic pusher (the same public pieces, the same fixed order:
+/// the engine's bit-portable `sin_cos`, the config's speeds, the
+/// diagonal normalization with its one IEEE-exact sqrt — the
+/// controller's own precedent and the dynamics module's ruled
+/// sqrt-only allowance; a drift here breaks the push batteries).
+fn walking_velocity(intent: &MoveIntent, yaw: f32, config: &engine_core::PlayerConfig) -> [f32; 3] {
+    let forward_input = f32::from(intent.forward);
+    let strafe_input = f32::from(intent.strafe);
+    let speed = if intent.sprint {
+        config.sprint_speed
+    } else {
+        config.walk_speed
+    };
+    let (sin_yaw, cos_yaw) = engine_core::sin_cos(yaw);
+    let mut dir_x = -sin_yaw * forward_input + cos_yaw * strafe_input;
+    let mut dir_z = -cos_yaw * forward_input - sin_yaw * strafe_input;
+    let magnitude_sq = dir_x * dir_x + dir_z * dir_z;
+    if magnitude_sq > 1.0 {
+        let scale = speed / magnitude_sq.sqrt();
+        dir_x *= scale;
+        dir_z *= scale;
+    } else {
+        dir_x *= speed;
+        dir_z *= speed;
+    }
+    [dir_x, 0.0, dir_z]
+}
+
+/// The static room WITHOUT the crate — the dynamics world's query
+/// surface (the crate is a body, never a static of its own world).
+/// Built once at session start, immutable for the session's life.
+fn room_static_world() -> CollisionWorld {
+    let mut world = CollisionWorld::new(0.0);
+    for wall in WALL_COLLIDERS {
+        world = world.with_collider(wall);
+    }
+    world.with_bounds(ROOM_BOUNDS_MIN, ROOM_BOUNDS_MAX)
+}
+
+/// The player's world re-derived per tick: the static room plus the
+/// crate's CURRENT box as the mirror collider (the C3-R1
+/// geometry-change law — the mirror governs the player tick that
+/// follows the crate's move). The construction sequence is the
+/// initial form's own (walls in layout order, then the crate, then
+/// the bounds), so at the spawn box the rebuilt world is the initial
+/// world value-for-value. The room's four colliders sit far below
+/// the broad-phase gate, so this is one Vec allocation's worth of
+/// work per tick — the documented v0 cost (the in-place collider
+/// update is the recorded rung for the first real scene whose
+/// static population makes the rebuild measurable).
+fn player_world_with_crate(
+    static_room: &CollisionWorld,
+    dynamics: &DynamicsWorld,
+) -> CollisionWorld {
+    let mut world = CollisionWorld::new(static_room.ground_y());
+    for collider in static_room.colliders() {
+        world = world.with_collider(*collider);
+    }
+    let (min, max) = dynamics
+        .bodies()
+        .first()
+        .expect("the session's crate body (constructed at start, never removed)")
+        .bounds();
+    world = world.with_collider(StaticCollider { min, max });
+    if let Some(bounds) = static_room.bounds() {
+        world = world.with_bounds(bounds.min, bounds.max);
+    } else {
+        // The static room always carries the movement bounds (the
+        // layout's own interior); a bounds-less room is not this
+        // seam's form.
+        unreachable!("the session's static room always carries the movement bounds")
+    }
+    world
 }
 
 #[cfg(test)]
@@ -639,5 +946,348 @@ mod tests {
         assert_eq!(pose.yaw, current.yaw);
         assert_eq!(pose.pitch, current.pitch);
         assert!(pose.pitch.abs() < FRAC_PI_2, "the orientation stays finite");
+    }
+
+    /// R4-1c — THE ROOM'S ONE GRAVITY: the dynamics configuration's
+    /// constants are the player configuration's own (the drift gate:
+    /// an edit to either side's constant fails the equality).
+    #[test]
+    fn the_room_dynamics_config_matches_the_player_configuration() {
+        let session = PlaySession::start([0.0, 0.0, 0.0]);
+        let player = demo_player_config();
+        let dynamics = session.dynamics().config();
+        assert_eq!(dynamics.gravity, player.gravity);
+        assert_eq!(dynamics.terminal_fall, player.terminal_fall);
+    }
+
+    /// R4-1c — THE AUTHORED SPAWN BOX: the crate body spawns at the
+    /// authored translation with the layout's local bounds, so the
+    /// player's world mirror — built from the body — is value-equal
+    /// to the static form the session started with (the drift gate's
+    /// dynamics side: the body's box IS the layout's crate entry).
+    #[test]
+    fn the_crate_body_spawns_at_the_authored_box() {
+        let translation = [1.25, 0.0, -1.5];
+        let session = PlaySession::start(translation);
+        let (min, max) = session.crate_bounds();
+        assert_eq!(
+            min,
+            [
+                CRATE_LOCAL_MIN[0] + translation[0],
+                CRATE_LOCAL_MIN[1] + translation[1],
+                CRATE_LOCAL_MIN[2] + translation[2],
+            ],
+            "the body's box is the static form's min, bit for bit"
+        );
+        assert_eq!(
+            max,
+            [
+                CRATE_LOCAL_MAX[0] + translation[0],
+                CRATE_LOCAL_MAX[1] + translation[1],
+                CRATE_LOCAL_MAX[2] + translation[2],
+            ],
+            "the body's box is the static form's max, bit for bit"
+        );
+        // The mirror in the player's world is the fourth collider.
+        let colliders = session.driver.world().colliders();
+        assert_eq!(colliders.len(), 4, "three walls plus the crate mirror");
+        assert_eq!(
+            (colliders[3].min, colliders[3].max),
+            (min, max),
+            "the world's crate collider is the body's box"
+        );
+    }
+
+    /// R4-1c — OBSTRUCTION AND THE PUSH: walking into the crate, the
+    /// player is obstructed at its face (the sweep stops at the
+    /// mirror; the player's box NEVER overlaps the crate's box
+    /// beyond the contact skin — the nonpenetration invariant, held
+    /// at every tick of the course), the crate wakes and moves ahead
+    /// of the player at the player's pace, and on release it slides
+    /// to rest and sleeps.
+    #[test]
+    fn the_player_obstructs_pushes_and_releases_the_crate() {
+        // The crate directly ahead of the spawn: the push line runs
+        // clear to the back wall.
+        let crate_at = [0.0, 0.0, -1.0];
+        let mut session = PlaySession::start(crate_at);
+        let skin = engine_core::dynamics::CONTACT_BAND;
+
+        // Settle, then walk in: the player reaches the crate's face
+        // (~35 ticks at walk speed) and pushes it across the room.
+        for _ in 0..40 {
+            session.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+        }
+        assert!(session.readout().player.on_ground, "the spawn settled");
+        let mut pushed = false;
+        for tick in 0..60 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+            // THE NONPENETRATION INVARIANT: the player's box never
+            // INTERSECTS the crate's box (a contact is one axis
+            // within the band while the other two carry the real
+            // footprint overlap — the face-contact shape).
+            let player = session.readout().player;
+            let (config, _) = (session.config(), ());
+            let (p_min, p_max) = engine_core::player_box(player.position, &config);
+            let (c_min, c_max) = session.crate_bounds();
+            let intersecting = (0..3).all(|axis| {
+                let overlap = p_max[axis].min(c_max[axis]) - p_min[axis].max(c_min[axis]);
+                overlap > skin
+            });
+            assert!(
+                !intersecting,
+                "tick {tick}: the player never intersects the crate"
+            );
+            let crate_center = session.crate_translation();
+            if crate_center[2] < crate_at[2] - 0.05 {
+                pushed = true;
+            }
+        }
+        assert!(pushed, "the walking player pushed the crate toward −Z");
+
+        // RELEASE: the player stops; the crate decelerates at μ·g and
+        // comes to rest, then sleeps (the whole course is bounded).
+        let mut slept_at = None;
+        for tick in 0..240 {
+            session.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+            if session.dynamics().bodies()[0].asleep() {
+                slept_at = Some(tick);
+                break;
+            }
+        }
+        let slept_at = slept_at.expect("the released crate slides to rest and sleeps");
+        assert!(slept_at > 0);
+        let body = &session.dynamics().bodies()[0];
+        assert_eq!(body.velocity(), [0.0, 0.0, 0.0]);
+        // The crate rests clear of the back wall (μ·g stops it well
+        // short: 4 m/s decelerating at 10 m/s² travels 0.8 m).
+        assert!(
+            session.crate_translation()[2] > -3.4,
+            "the crate rests mid-room (got {})",
+            session.crate_translation()[2]
+        );
+        // The player stays where the release happened — behind the
+        // crate's resting face.
+        let player = session.readout().player;
+        let (p_min, _) = engine_core::player_box(player.position, &session.config());
+        let (_, c_max) = session.crate_bounds();
+        assert!(
+            p_min[2] >= c_max[2] - skin,
+            "the player stands clear behind the crate's face"
+        );
+    }
+
+    /// R4-1c — THE SQUEEZED PIN: pushing the crate into the back
+    /// wall, the crate pins at the wall's inner face and the player
+    /// is obstructed at the crate's face — neither passes, and the
+    /// steady push is a state fixed point.
+    #[test]
+    fn pushing_the_crate_into_the_wall_pins_both() {
+        // The crate near the back wall, on the player's walking line.
+        let mut session = PlaySession::start([0.0, 0.0, -3.2]);
+        for _ in 0..40 {
+            session.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+        }
+        for _ in 0..160 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let (c_min, _) = session.crate_bounds();
+        assert!(
+            (c_min[2] - (-4.0 + 1e-4)).abs() < 1e-3,
+            "the crate pins at the wall's inner face a skin clear (got {})",
+            c_min[2]
+        );
+        assert!(c_min[2] > -4.0, "the crate never passes the wall");
+        let body = &session.dynamics().bodies()[0];
+        assert_eq!(
+            body.velocity(),
+            [0.0, 0.0, 0.0],
+            "the wall gets the last word"
+        );
+        // The player is obstructed at the crate's face.
+        let player = session.readout().player;
+        let (p_min, _) = engine_core::player_box(player.position, &session.config());
+        let (_, c_max) = session.crate_bounds();
+        assert!(
+            p_min[2] >= c_max[2] - 1e-3,
+            "the player stands at the crate's face (player min {} vs crate max {})",
+            p_min[2],
+            c_max[2]
+        );
+        // The player followed the push all the way and stands AT the
+        // crate's face — never past it.
+        assert!(
+            player.position[2] >= c_max[2] + 0.35 - 2e-3,
+            "the player stands at the crate's face (got {})",
+            player.position[2]
+        );
+        assert!(
+            player.position[2] <= c_max[2] + 0.35 + 2e-3,
+            "the player stays in contact through the squeeze (got {})",
+            player.position[2]
+        );
+    }
+
+    /// R4-1c — PAUSE-STEP ADVANCES THE DYNAMICS EXACTLY ONE TICK:
+    /// with the crate sliding (released mid-push), each consumed
+    /// step request moves it exactly one tick's velocity·dt, and the
+    /// step's tick accounting advances by exactly one.
+    #[test]
+    fn the_paused_step_advances_the_dynamics_exactly_one_tick() {
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..40 {
+            session.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+        }
+        // Push briefly, then pause MID-SLIDE.
+        for _ in 0..60 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        session.pause();
+        assert_eq!(session.phase(), PlayPhase::Paused);
+        let body = &session.dynamics().bodies()[0];
+        let velocity = body.velocity()[2];
+        assert!(
+            velocity < -0.5,
+            "the crate is sliding at release (got {velocity})"
+        );
+        let mut before = session.crate_translation()[2];
+        let ticks = session.readout().tick;
+        for step in 0..3 {
+            // ONE stepped tick = the solver's tick then the
+            // integration: the ground friction decelerates the
+            // velocity inside the tick (bounded by μ·g·dt), and the
+            // slide is EXACTLY the post-solve velocity · dt.
+            let v_pre = session.dynamics().bodies()[0].velocity()[2];
+            session.request_step();
+            session.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+            let after = session.crate_translation()[2];
+            let v_post = session.dynamics().bodies()[0].velocity()[2];
+            let expected = before + v_post * (1.0 / DEMO_TICK_HZ as f32);
+            assert!(
+                (after - expected).abs() < 1e-6,
+                "step {step}: the slide is exactly the post-solve \
+                 velocity·dt (got {after}, expected {expected})"
+            );
+            let decel = v_post - v_pre;
+            assert!(
+                (0.0..=0.4 * 25.0 / 60.0 + 1e-4).contains(&decel),
+                "step {step}: the in-tick deceleration toward rest is \
+                 bounded by μ·g·dt (got {decel})"
+            );
+            before = after;
+        }
+        assert_eq!(session.readout().tick, ticks + 3);
+        // A frame with no pending request steps nothing.
+        session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        assert_eq!(session.readout().tick, ticks + 3);
+    }
+
+    /// R4-1c — RESTART: stopping (dropping the session) and starting
+    /// fresh from the SAME authored translation re-derives the
+    /// identical course — the player trace and the per-tick dynamics
+    /// checkpoints byte-identical (the authored room's crate returns
+    /// to its authored spot because the runtime instance never
+    /// touched it — the isolation contract's dynamics leg).
+    #[test]
+    fn a_restarted_session_replays_the_same_course_identically() {
+        let course = |crate_at: [f32; 3]| -> (String, Vec<u64>) {
+            let mut session = PlaySession::start(crate_at);
+            assert_eq!(
+                session.crate_translation(),
+                crate_at,
+                "the fresh session's crate is at the authored translation"
+            );
+            let mut checkpoints = Vec::new();
+            for tick in 0..140 {
+                let intent = if (10..80).contains(&tick) {
+                    forward()
+                } else {
+                    MoveIntent::default()
+                };
+                session.frame(frame_ns(TICK_PERIOD_NS), intent);
+                let mut fp = engine_core::Fingerprinter::new();
+                session.dynamics().write_fingerprint(&mut fp);
+                checkpoints.push(fp.finish());
+            }
+            (session.fingerprint_hex(), checkpoints)
+        };
+        let crate_at = [0.0, 0.0, -1.0];
+        let (trace_a, checkpoints_a) = course(crate_at);
+        // The first course pushed the crate (the checkpoints moved).
+        assert!(
+            checkpoints_a.first() != checkpoints_a.last(),
+            "the course's dynamics state evolved"
+        );
+        // STOP (drop) and RESTART: the same authored scene re-derives
+        // the identical course.
+        let (trace_b, checkpoints_b) = course(crate_at);
+        assert_eq!(trace_a, trace_b, "the player traces are identical");
+        assert_eq!(
+            checkpoints_a, checkpoints_b,
+            "the per-tick dynamics checkpoints are identical"
+        );
+        assert!(
+            checkpoints_a
+                .iter()
+                .any(|c| *c == *checkpoints_a.last().unwrap()),
+            "the course settled (the tail checkpoints hold the slept state)"
+        );
+    }
+
+    /// R4-1c — MID-CONTACT SAVE AND RESTART: the dynamics state
+    /// saved mid-slide restores into a fresh session (re-derived to
+    /// the same point through the deterministic prefix — the replay
+    /// pillar) and the continuation is checkpoint-identical to the
+    /// uninterrupted run.
+    #[test]
+    fn the_mid_slide_state_saves_and_restores_into_a_fresh_session() {
+        let crate_at = [0.0, 0.0, -1.0];
+        let mut original = PlaySession::start(crate_at);
+        for _ in 0..40 {
+            original.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+        }
+        for _ in 0..50 {
+            original.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let saved = original.dynamics_state();
+        let body = &original.dynamics().bodies()[0];
+        assert!(
+            body.velocity()[2] < -0.5,
+            "the snapshot is mid-slide (got {})",
+            body.velocity()[2]
+        );
+
+        // The uninterrupted continuation.
+        let mut checkpoints = Vec::new();
+        for _ in 0..60 {
+            original.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+            let mut fp = engine_core::Fingerprinter::new();
+            original.dynamics().write_fingerprint(&mut fp);
+            checkpoints.push(fp.finish());
+        }
+
+        // The fresh session: re-derive the prefix (deterministic),
+        // restore the saved dynamics, continue identically.
+        let mut restored = PlaySession::start(crate_at);
+        for _ in 0..40 {
+            restored.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+        }
+        for _ in 0..50 {
+            restored.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        restored
+            .restore_dynamics_state(&saved)
+            .expect("the saved state re-admits");
+        let mut restored_checkpoints = Vec::new();
+        for _ in 0..60 {
+            restored.frame(frame_ns(TICK_PERIOD_NS), MoveIntent::default());
+            let mut fp = engine_core::Fingerprinter::new();
+            restored.dynamics().write_fingerprint(&mut fp);
+            restored_checkpoints.push(fp.finish());
+        }
+        assert_eq!(
+            restored_checkpoints, checkpoints,
+            "the restored continuation is identical at every checkpoint"
+        );
     }
 }

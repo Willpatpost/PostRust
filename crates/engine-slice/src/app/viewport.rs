@@ -308,10 +308,8 @@ pub(super) fn rebuild_crate_world_vertices(vertices: &mut Vec<SceneVertex>, tran
 
 #[cfg(test)]
 pub(super) fn crate_world_vertices(translation: [f32; 3]) -> Vec<SceneVertex> {
-    let footprint = CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0];
-    let height = CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1];
-    let mut vertices = Vec::with_capacity(6 * QUAD_VERTICES as usize);
-    push_box(&mut vertices, translation, footprint, height, CRATE_COLOR);
+    let mut vertices = Vec::new();
+    rebuild_crate_world_vertices(&mut vertices, translation);
     vertices
 }
 

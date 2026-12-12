@@ -1625,17 +1625,37 @@ enum KeyRoute {
     None,
 }
 
+/// The playing frame's world-layer crate — the run loop's own
+/// composition, factored for the headless battery. While no placed
+/// composition holds (the M5 fallback condition, the same
+/// [`ProjectScreen::crate_gizmo`] law the editing frame uses), the
+/// crate's box renders at the SESSION BODY's current translation,
+/// not the frozen edit translation: the pushed crate is drawn where
+/// the solver put it, exactly the box the player's mirror collides.
+/// The retained buffer's own warm-rebuild form (the editing frame's
+/// [`viewport::rebuild_crate_world_vertices`] emitter, cleared when
+/// the gizmo hides); the caller appends the player proxy after —
+/// one warm-capacity world layer per frame.
+fn push_play_crate(world: &mut Vec<SceneVertex>, state: &ProjectScreen, play: &PlaySession) {
+    if state.crate_gizmo() {
+        viewport::rebuild_crate_world_vertices(world, play.crate_translation());
+    } else {
+        world.clear();
+    }
+}
+
 /// One playing frame's submission — the M4 play mode's presentation
 /// shape: the PRESENTED player camera
 /// ([`PlaySession::camera_pose`] — the E9 interpolated read, never
 /// the raw tick pose), the projection through the shared Stage-2
 /// numeric helpers at the demos' own constants (60° vertical FOV,
-/// the 0.1/200 depth range), the world layer (the constant crate
-/// plus the per-frame third-person proxy), the HUD, and the room's
-/// DRY lit scene half — the SAME day-preset light and pass set the
-/// editor frame declares, so the attached room renders under play
-/// exactly as under editing (the authored room's own bytes; the
-/// battery pins the scene halves equal).
+/// the 0.1/200 depth range), the world layer (the dynamic crate's
+/// fallback box at the session body's current read plus the
+/// per-frame third-person proxy), the HUD, and the room's DRY lit
+/// scene half — the SAME day-preset light and pass set the editor
+/// frame declares, so the attached room renders under play exactly
+/// as under editing (the authored room's own bytes; the battery
+/// pins the scene halves equal).
 fn play_submission<'a>(
     aspect: f32,
     extent: (u32, u32),

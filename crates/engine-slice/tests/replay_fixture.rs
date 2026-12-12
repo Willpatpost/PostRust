@@ -79,8 +79,10 @@ mod common;
 /// room exactly as `assets/reference-room/layout.json` authors it.
 /// The crate sits directly in the spawn's walking path, so the
 /// canonical script below walks into its face, attempts the mount,
-/// and reaches the back wall: the recorded trace exercises the
-/// collision core, not just open-floor movement.
+/// and reaches the back wall. Since R4-1c the crate is DYNAMIC: the
+/// walk becomes a push, so the recorded trace exercises the
+/// collision core AND the rigid-prism interaction, not just
+/// open-floor movement.
 const CANONICAL_CRATE_TRANSLATION: [f32; 3] = [0.0, 0.0, 0.0];
 
 /// The reference room's player spawn (§1a): feet on the walking
@@ -190,23 +192,28 @@ fn scripted_run(
 }
 
 /// THE TICK FINGERPRINTS: the canonical record's pinned digest at
-/// every segment boundary — MEASURED at the m4c lane tree over base
-/// 3bc8858 (the post-#131 main, m4a's play core landed; the campaign
-/// report reports/m4c-<tip>.md carries the tree SHA, the raw logs,
-/// and the double-run evidence). These pins are the bug report's
+/// every segment boundary — originally MEASURED at the m4c lane tree
+/// over base 3bc8858 (the post-#131 main, m4a's play core landed;
+/// the campaign report reports/m4c-<tip>.md carries the tree SHA,
+/// the raw logs, and the double-run evidence), and RE-PINNED at
+/// R4-1c: the authored crate is now one dynamic rigid prism, so the
+/// walking player pushes it and the player's own trace changes from
+/// the tick-50 boundary onward (tick 10's open-floor spawn prefix
+/// is unchanged; the bite controls below prove the comparison still
+/// bites on the dynamic course). These pins are the bug report's
 /// expected result: a second developer on this revision reproduces
 /// exactly these bytes (16 hex characters — the FNV-1a 64-bit
 /// digest, zero-padded).
 const PINNED_CHECKPOINTS: [(u64, &str); 9] = [
     (10, "4e416715870b5b23"),
-    (50, "67d73c4425f3af59"),
-    (70, "490d580071d017fb"),
-    (100, "61b77a313b58742e"),
-    (125, "f06e750f37186f92"),
-    (140, "dfe7602f732e4f01"),
-    (180, "18ad240b3a3bd122"),
-    (200, "41fc248cd6d3883a"),
-    (210, "e63f47ec910e02f0"),
+    (50, "754c8884d6bdf66e"),
+    (70, "602b8de8801b5178"),
+    (100, "17862e9550b2f236"),
+    (125, "ab991c13ee93add9"),
+    (140, "83b71a698c9f7272"),
+    (180, "840dab59d9c04555"),
+    (200, "f1e39450bc96c0e1"),
+    (210, "14204f34a72530c7"),
 ];
 
 /// THE REPLAY FIXTURE — the M4 exit demonstration's replay leg: the
