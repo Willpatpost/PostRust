@@ -474,7 +474,7 @@ pub fn publish_reclamation_plan(
 
 /// (F4-R11/R11-A) The single narrowly controlled bound-journal
 /// creation operation: the CURRENT canonical lifecycle verification
-/// and the creation/repair happen INDIVISIBLY in one call — no
+/// and the creation-or-adoption happen INDIVISIBLY in one call — no
 /// detachable, reusable, or stale authority value exists anywhere in
 /// the API (the authority IS the call's own verified control flow).
 /// The lifecycle is verified against the supplied campaign's OWN
@@ -487,13 +487,22 @@ pub fn publish_reclamation_plan(
 /// never recreated or repaired). The authorized root location and
 /// root ID are derived from THIS call's founding and journal root —
 /// bound to the operation, never caller-supplied. The missing-file
-/// creation applies only at a root showing no prior journal life;
-/// the torn pre-binding creation resolves; the existing complete
-/// residue is adopted only when empty (F4-R12). The binding-
-/// publication race cannot invalidate the creation proof: the
-/// journal's durable initialization precedes the caller's binding
-/// publication, and a concurrent publication converges through the
-/// admission's own CAS/duplicate/conflict discipline.
+/// creation applies only at a root showing no prior journal life,
+/// and (PERSIST-RACE, 2026-12-12) rides UNDER the root's sidecar
+/// lock — the creation, its durable initialization, and any
+/// competing attempt's admission are one serialized sequence, so a
+/// competitor waits out a live creator through the lock's blocking
+/// acquisition and adopts the winner's complete journal (a
+/// mid-creation state is never observable as corruption); a torn
+/// pre-binding creation prefix is PRESERVED and refused under the
+/// owner's conservative ambiguous-recovery policy (automatic repair
+/// prohibited — a separately authorized recovery operation would
+/// apply); the existing complete residue is adopted only when empty
+/// (F4-R12). The binding-publication race cannot invalidate the
+/// creation proof: the journal's durable initialization precedes the
+/// caller's binding publication, and a concurrent publication
+/// converges through the admission's own CAS/duplicate/conflict
+/// discipline.
 pub fn create_campaign_bound_journal(
     medium: &mut dyn CanonicalMedium,
     journal_root: &std::path::Path,
