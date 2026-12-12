@@ -454,14 +454,14 @@ pub(crate) unsafe fn record_corner_scene(
             // is the same-typed value above (both sides ffi) — a direct
             // handoff, no conversion (the truth-up law: the landing that
             // makes a seam stale owns the collapse — the lead's L3b
-            // ruling). The layout and sets below are the REST of the
-            // L3a-4 crossings — still ash-typed (shadow_draw.rs is
-            // un-migrated) — new named conversions at this edge,
-            // collapsing at shadow_draw.rs's own landing (design §8's
-            // LAST band).
+            // ruling). L3n (the L3c-3 record's designated shadowed-arm
+            // collapse — shadow_draw.rs's own migration): the layout
+            // and sets are the ffi transcription's currency on both
+            // sides now — same-typed handoffs (the era's conversions
+            // DELETED, not accumulated).
             cmd,
-            ftypes::PipelineLayout::from_raw(layout.as_raw()),
-            &sets.map(|set| ftypes::DescriptorSet::from_raw(set.as_raw())),
+            layout,
+            &sets,
             frame_offset,
             visible,
         );

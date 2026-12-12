@@ -2392,7 +2392,11 @@ fn upload_frame_data(
 /// change word: "Return the two recorded copy intents from command
 /// recording"). Recording places the commands; it never marks a
 /// destination ready (see [`record_command_buffer`]'s R1 note).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+// L3n: the Debug derive DROPPED — the shadow field is the ffi
+// transcription's now (the transcriptions carry no Debug; the L3i
+// landed-ffied-state precedent — ZERO consumers format this type,
+// grep-verified: the struct's only reads are its two fields).
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RecordedCaptures {
     /// The color capture's whole-image copy recorded this frame
     /// against the prepared destination (publishes post-submit with
@@ -2401,13 +2405,12 @@ pub(crate) struct RecordedCaptures {
     pub color: bool,
     /// The shadow readback's map copy recorded this frame, carrying
     /// the producing shadow state's buffer identity (the generation
-    /// pin the take compares against a later replacement). L3l: the
-    /// vk face HOLDS — the recorded buffer is shadow_draw's
-    /// `readback_buffer()` (the LAST band's ash face; the ffi
-    /// handshake state's field converts at the publication, named
-    /// there). Collapse rides shadow_draw.rs's migration (the L3e-2
-    /// record's held edge).
-    pub shadow: Option<vk::Buffer>,
+    /// pin the take compares against a later replacement). L3n (the
+    /// L3e-2 record's held edge — shadow_draw's own migration): the
+    /// field is the ffi transcription's currency — the recorded
+    /// buffer is shadow_draw's `readback_buffer()` directly (the
+    /// era's vk-face hold DELETED, the L3b truth-up law).
+    pub shadow: Option<ftypes::Buffer>,
 }
 
 /// The foreground layer's near depth window: disjoint window-depth
@@ -2724,14 +2727,14 @@ fn record_command_buffer(
             // contract holds (the shadow state's own SAFETY notes at
             // its calls).
             shadow_state.write_frame(slot, params);
-            // L3l: shadow_draw is un-migrated (design §8's LAST band)
-            // — its recording face is vk-typed; the frame's command
-            // converts at this named edge (value-identical raw handoff;
-            // collapses at shadow_draw.rs's own migration — the L3a-4
-            // row's class).
+            // L3n (the L3l record's designated collapse — shadow_draw's
+            // own migration): the recording face is the ffi
+            // transcription's now — the command is a same-typed
+            // handoff (the era's conversion DELETED, not accumulated —
+            // the L3b truth-up law).
             shadow_state.record_depth_pass(
                 ctx,
-                vk::CommandBuffer::from_raw(command.as_raw()),
+                command,
                 corner,
                 slot,
                 pipes.shadowed_proxy.as_ref(),
@@ -2933,10 +2936,12 @@ fn record_command_buffer(
         // faces COLLAPSED too — the lit/proxy/rain fields below are
         // same-typed handoffs now (the era's conversions DELETED, not
         // accumulated — the L3b truth-up law; pipelines.rs remains
-        // their ONE create/destroy owner, unchanged). The LAST band's
-        // sources (shadow_draw's + skinned_draw's vk faces) keep their
-        // named conversions at their edges (their own migrations own
-        // those flips).
+        // their ONE create/destroy owner, unchanged).
+        // L3n (shadow_draw's own migration): the shadowed field's
+        // source COLLAPSED too (same-typed handoff now). The remaining
+        // LAST band's source (skinned_draw's vk faces) keeps its named
+        // conversions at their edges (its own migration owns those
+        // flips).
         let targets = scene_record::SceneTargetPipelines {
             // The sky field is a same-typed handoff — the L3a
             // ash→ffi conversion stood here while sky_draw was
@@ -2946,12 +2951,12 @@ fn record_command_buffer(
             // truth-up).
             sky: pipes.sky.as_ref().map(|s| s.pipeline()),
             lit: Some(pipes.lit_pipeline),
-            // L3m named edge: shadow_draw's vk face (design §8's LAST
-            // band — its own migration owns the flip).
-            shadowed: pipes
-                .shadows
-                .as_ref()
-                .map(|s| ftypes::Pipeline::from_raw(s.shadowed(slot).0.as_raw())),
+            // L3n (the L3m record's designated collapse — shadow_draw's
+            // own migration): the pipeline face is the ffi
+            // transcription's now — a same-typed handoff (the era's
+            // conversion DELETED, not accumulated — the L3b truth-up
+            // law).
+            shadowed: pipes.shadows.as_ref().map(|s| s.shadowed(slot).0),
             proxy: Some(pipes.proxy_pipeline),
             // The rain kind's main-pass pipeline (the unlit
             // blended particle object — the third populated
@@ -3252,11 +3257,11 @@ fn record_command_buffer(
     if frames.shadow_readback.pending
         && let (Some(_), Some(shadow_state), Some(_)) = (&ctx.corner, &pipes.shadows, shadowed)
     {
-        // L3l: shadow_draw's recording face is vk-typed (the LAST
-        // band) — the command converts at this named edge
-        // (value-identical; collapses at shadow_draw.rs's own
-        // migration); the sub-recorder is an unsafe fn (the unsafe
-        // stays at its call site — the frame's former
+        // L3n (the L3l record's designated collapse — shadow_draw's
+        // own migration): the recording face is the ffi transcription's
+        // now — the command is a same-typed handoff (the era's
+        // conversion DELETED); the sub-recorder is an unsafe fn (the
+        // unsafe stays at its call site — the frame's former
         // whole-cascade block's contract, unchanged).
         unsafe {
             // SAFETY: the command buffer is recording (the main pass
@@ -3266,7 +3271,7 @@ fn record_command_buffer(
             // subpass dependency; the shadow state's handles are live
             // of this device (the manifest's Ownership invariant); the
             // sub-recorder's documented contract holds.
-            shadow_state.record_readback(ctx, vk::CommandBuffer::from_raw(command.as_raw()), slot);
+            shadow_state.record_readback(ctx, command, slot);
         }
         // R1: the intent returns — the readback's pending→ready
         // transition, buffer identity and slot publish only after
@@ -3276,11 +3281,12 @@ fn record_command_buffer(
         // recovered pre-submit failure left `ready` vouching for
         // a copy the reset discarded (the heal submission's empty
         // fence signal made the take read stale or never-written
-        // bytes as success). L3l: the readback buffer's ash face
-        // stays (shadow_draw.rs's own migration owns the
-        // conversion — the L3e-2 record's held edge; the state's
-        // ffi handshake field converts at the publication, named
-        // there).
+        // bytes as success). L3n (the L3e-2 record's held edge —
+        // shadow_draw's own migration): the readback buffer is the
+        // ffi transcription's currency on BOTH sides now — the
+        // publication is a same-typed handoff (the era's vk-face
+        // hold DELETED, the L3b truth-up law); the state's ffi
+        // handshake field converts no more.
         captures.shadow = Some(shadow_state.readback_buffer());
     }
     if frames.timestamps_supported {
@@ -3493,11 +3499,13 @@ fn publish_recorded_captures(frames: &mut FrameState, recorded: RecordedCaptures
         frames.shadow_readback.pending = published.pending;
         frames.shadow_readback.ready = published.ready;
         frames.shadow_readback.slot = published.slot;
-        // Interior seam (design §9): the recorded buffer is shadow_draw's
-        // readback_buffer() (the ash face — the LAST band); the ffi
-        // handshake state's field round-trips value-identically at this
-        // assignment. Collapses at shadow_draw.rs's own migration.
-        frames.shadow_readback.buffer = ftypes::Buffer::from_raw(buffer.as_raw());
+        // Interior seam: COLLAPSED at L3n (the L3e-2 record's held
+        // edge — shadow_draw's own migration) — the recorded buffer
+        // is shadow_draw's readback_buffer(), the ffi transcription's
+        // currency on both sides now: a same-typed handoff (the
+        // era's round-trip DELETED, not accumulated — the L3b
+        // truth-up law).
+        frames.shadow_readback.buffer = buffer;
     }
     if recorded.color {
         let published = capture_publication(

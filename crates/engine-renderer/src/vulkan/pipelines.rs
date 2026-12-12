@@ -969,14 +969,15 @@ impl PipelineState {
             .corner
             .as_ref()
             .ok_or_else(|| RendererError::Vulkan("shadows require an attached scene".into()))?;
-        // L3m named edge: shadow_draw's construction face stays
-        // vk-typed (design §8's LAST band — its own migration owns the
-        // flip); this module's render pass is the ffi transcription's
-        // now — the same-bits conversion happens at THIS edge
-        // (value-identical).
+        // L3n (the L3m record's designated collapse — shadow_draw's
+        // own migration): the shadow state's construction face is the
+        // ffi transcription's now — a same-typed handoff (the era's
+        // same-bits conversion DELETED, not accumulated — the L3b
+        // truth-up law). This state remains the shadow resources' ONE
+        // owner (unchanged).
         self.shadows = Some(shadow_draw::ShadowResources::new(
             ctx,
-            vk::RenderPass::from_raw(self.render_pass.as_raw()),
+            self.render_pass,
             corner,
         )?);
         Ok(())
@@ -1302,8 +1303,16 @@ impl PipelineState {
             if uses.shadow_depth
                 && let (Some(post_state), Some(shadow_state)) = (&mut self.post, &self.shadows)
             {
+                // L3n named edge: the shadow state's layout face is the
+                // ffi transcription's now (its own migration);
+                // post_draw's construction face stays vk-typed (design
+                // §8's LAST band — its own migration owns the flip) —
+                // the same-bits conversion happens at THIS edge
+                // (value-identical; the L3m ensure_post_resources
+                // sibling's exact form).
                 let layout = shadow_state.shadowed(slot).1;
-                post_state.ensure_shadowed_hdr(ctx, layout)?;
+                post_state
+                    .ensure_shadowed_hdr(ctx, vk::PipelineLayout::from_raw(layout.as_raw()))?;
             }
             // The Era-2 companion: a populated POST frame needs the
             // skinned state's HDR pipeline variant (the post chain's
