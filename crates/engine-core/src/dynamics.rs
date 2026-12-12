@@ -233,9 +233,9 @@ impl fmt::Display for BodyId {
     }
 }
 
-/// The authored spawn form of one dynamic prism. Validated once at
-/// admission ([`DynamicBody::admit`]); the same validation gates the
-/// wire decode (the FA-05 one-rule-set law).
+/// The authored spawn form of one dynamic prism. [`DynamicsWorld::add_body`]
+/// validates it once at admission. Wire decoding applies the same validation
+/// (the FA-05 one-rule-set law).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodySpec {
     /// Half extents from the center (m). Strictly positive and

@@ -374,7 +374,8 @@ impl ProjectService {
     /// The schema ladder, step 3: sets one object's parent —
     /// `Some(id)` parents it to the held object, `None` detaches it
     /// to a root. The edit rides the D2 value seam
-    /// ([`SceneDocument::with_object`]): the parent admission is
+    /// ([`SceneDocument::with_object`](crate::app::scene::SceneDocument::with_object)):
+    /// the parent admission is
     /// the decoder's own one rule set (a dangling parent, a
     /// self-parent, or a parent that would close a cycle refuses
     /// typed — the successor would be a document whose decode

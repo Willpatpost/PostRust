@@ -369,16 +369,18 @@ fn the_frame_flow_plans_visibility_for_all_three_consumers() {
         "the frame state retains the culling scratch (reused across frames — never \
          reallocated in the steady state)"
     );
+    assert!(frame.contains("let recorded = record_command_buffer("));
+    let record = source("src/vulkan/frame/record.rs");
     assert!(
-        frame.contains("frames.cull.camera"),
+        record.contains("frames.cull.camera"),
         "the camera's plan is computed for the lit/shadowed passes"
     );
     assert!(
-        frame.contains("frames.cull.light"),
+        record.contains("frames.cull.light"),
         "the light's plan is computed independently for the depth pass"
     );
     assert!(
-        frame.contains("frames.cull.mirror"),
+        record.contains("frames.cull.mirror"),
         "the mirrored camera's plan is computed independently for the reflection pass"
     );
     let recorder = source("src/vulkan/passes/scene_record.rs");
