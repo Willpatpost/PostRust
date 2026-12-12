@@ -35,12 +35,8 @@
 //! per-population body verbatim (this population only), and the two
 //! pieces the matrix does not expose per-tick (the wall distribution)
 //! or at this population (the compacted variant, the calibration) are
-//! driven through their own public entry points. The recovery-horizon
-//! derivation is restated here because the upstream helper is private
-//! to `sustained_load.rs`; it is a line-for-line restatement of the
-//! same rule (probe arc 100 / probe horizon 600 / cap 1200), and the
-//! `[horizon]` lines it prints are compared across runs by the
-//! summarizer.
+//! driven through their own public entry points. Both runners share recovery calibration,
+//! nearest-rank statistics and resident memory measurement.
 //!
 //! Workload parameters are fixed INSIDE this route and printed in its
 //! own output (the baseline runner's house rule): population 10,000,
@@ -54,9 +50,9 @@ use std::time::Instant;
 use engine_core::{Fingerprinter, LodLevel, Spine, World};
 use engine_slice::npc::{NpcConfig, REGION_COUNT};
 use engine_slice::sustained_load::{
-    CellSpec, SustainedWorld, WorkloadClass, calibrate_base_demand, derived_horizon,
-    install_sustained_schedules, lod_scenarios, measure_compacted_representation,
-    measured_drain_tick, run_cell, run_cell_deterministic, steady_state_mean,
+    CellSpec, SustainedWorld, WorkloadClass, calibrate_base_demand, derive_recovery_horizon,
+    install_sustained_schedules, lod_scenarios, measure_compacted_representation, percentiles,
+    resident_bytes, run_cell, run_cell_deterministic, steady_state_mean,
 };
 
 /// The exact cell's population — the workload this wrapper exists to
@@ -71,34 +67,12 @@ const WARM_UP_TICKS: u64 = 60;
 /// mixed-lod cell's worth of ticks.
 const MEASURED_TICKS: u64 = 540;
 
-/// The house percentile estimator (the `sorted_percentile` shape
-/// shared by the sustained-load report and `benchmark::report`):
-/// sort, then the ceil(q·n)-1 index. Restated because the upstream
-/// helper is private to `sustained_load.rs`.
-fn sorted_percentile(values: &mut [f64], quantile: f64) -> f64 {
-    if values.is_empty() {
-        return 0.0;
-    }
-    values.sort_by(|a, b| a.total_cmp(b));
-    let index = ((quantile * values.len() as f64).ceil() as usize)
-        .saturating_sub(1)
-        .min(values.len() - 1);
-    values[index]
-}
-
 /// Resident set in bytes and the peak VmHWM in KiB, Linux only — the
 /// honesty rule: `None` is reported as "unmeasured on this platform",
 /// never omitted silently (the same rule `sustained_load.rs` applies
 /// to its per-cell resident reading).
 fn memory_census() -> (Option<u64>, Option<u64>) {
-    let resident = std::fs::read_to_string("/proc/self/statm")
-        .ok()
-        .and_then(|statm| {
-            let mut fields = statm.split_whitespace();
-            fields.next()?;
-            let pages: u64 = fields.next()?.parse().ok()?;
-            Some(pages * 4096)
-        });
+    let resident = resident_bytes();
     let vmhwm = std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|status| {
@@ -108,57 +82,6 @@ fn memory_census() -> (Option<u64>, Option<u64>) {
                 .and_then(|value| value.trim_end_matches("kB").trim().parse::<u64>().ok())
         });
     (resident, vmhwm)
-}
-
-/// The recovery-horizon derivation, restated line-for-line from the
-/// matrix's own rule (the upstream `derive_recovery_horizon` is
-/// private to `sustained_load.rs`; its public pieces —
-/// `measured_drain_tick` and `derived_horizon` — are used verbatim):
-/// a 100-tick arc probe MEASURES the drain at this exact composition,
-/// then the horizon is 10× the measured drain, capped at 1,200 ticks
-/// for bounded pod resources (the cap is STATED whenever it binds,
-/// never hidden). Compositions that do not drain within the probe get
-/// the explicit bounded observation window — the backlog/age trend is
-/// reported and NO complete recovery is claimed.
-fn derive_recovery_horizon_at(mut spec: CellSpec, population: usize) -> CellSpec {
-    const ARC_TICKS: u64 = 100;
-    const PROBE_HORIZON: u64 = 600;
-    const HORIZON_CAP: u64 = 1_200;
-    let mut probe = spec.clone();
-    probe.recovery_at = Some(ARC_TICKS);
-    probe.horizon = PROBE_HORIZON;
-    let probe_report = run_cell(&probe).expect("fixed benchmark workload fits v1");
-    spec.recovery_at = Some(ARC_TICKS);
-    match measured_drain_tick(&probe_report.windows) {
-        Some(drain_end) => {
-            let drain_ticks = drain_end.saturating_sub(ARC_TICKS);
-            let derived = derived_horizon(drain_ticks);
-            spec.horizon = derived.min(HORIZON_CAP);
-            println!(
-                "   [horizon] recovery @ population {population}: drain measured {drain_ticks} \
-                 ticks after a {ARC_TICKS}-tick arc → derived 10× = {derived} ticks{}",
-                if spec.horizon < derived {
-                    format!(
-                        " — CAPPED at {} for bounded pod resources (stated, not hidden)",
-                        spec.horizon
-                    )
-                } else {
-                    String::new()
-                }
-            );
-        }
-        None => {
-            spec.horizon = if population >= 5_000 { 300 } else { 600 };
-            println!(
-                "   [horizon] recovery @ population {population}: NO complete drain within the \
-                 {PROBE_HORIZON}-tick probe (the post-arc base alone meets/exceeds the budget, \
-                 or drains slower than the probe) — explicit bounded observation window of {} \
-                 ticks; the backlog/age trend is reported and NO complete recovery is claimed",
-                spec.horizon
-            );
-        }
-    }
-    spec
 }
 
 fn main() {
@@ -216,7 +139,7 @@ fn main() {
             let mut spec = CellSpec::base(class, POPULATION, scenario);
             spec.overlay_near = (target - base).round() as u32;
             if class == WorkloadClass::Recovery {
-                spec = derive_recovery_horizon_at(spec, POPULATION);
+                spec = derive_recovery_horizon(spec);
             }
             if POPULATION >= 5_000 && class == WorkloadClass::Overload {
                 // Bounded observation cost at scale (the pending scan
@@ -284,13 +207,14 @@ fn main() {
     let mut fingerprint = Fingerprinter::new();
     spine.world().fingerprint(&mut fingerprint);
     let mean = walls_ns.iter().sum::<f64>() / walls_ns.len() as f64;
+    let [median, p95, p99] = percentiles(&mut walls_ns, [0.5, 0.95, 0.99]);
     println!(
         "tick wall (ns, ticks {}+ post-warmup): min={:.0} p50={:.0} p95={:.0} p99={:.0} max={:.0} mean={:.1}",
         WARM_UP_TICKS + 1,
         walls_ns.iter().cloned().fold(f64::INFINITY, f64::min),
-        sorted_percentile(&mut walls_ns.clone(), 0.50),
-        sorted_percentile(&mut walls_ns.clone(), 0.95),
-        sorted_percentile(&mut walls_ns.clone(), 0.99),
+        median,
+        p95,
+        p99,
         walls_ns.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
         mean
     );

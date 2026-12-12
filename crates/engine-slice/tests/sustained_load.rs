@@ -380,6 +380,12 @@ fn double_run_determinism_all_classes() {
 /// ITS arc and derives its own horizon — never one global drain time.
 #[test]
 fn horizon_derivation_from_measured_drain() {
+    use engine_slice::sustained_load::percentiles;
+    assert_eq!(percentiles(&mut [], [0.50, 0.99]), [0.0; 2]);
+    assert_eq!(
+        percentiles(&mut [3.0, 1.0, 4.0, 2.0], [0.0, 0.50, 0.51, 0.99, 1.0]),
+        [1.0, 2.0, 3.0, 4.0, 4.0]
+    );
     let mut synthetic = CellSpec::base(WorkloadClass::Recovery, 0, lod_scenarios()[0]);
     synthetic.budget = 20;
     synthetic.reserve = 8;

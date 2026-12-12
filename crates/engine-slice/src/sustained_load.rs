@@ -645,15 +645,17 @@ fn slope_per_tick(window_series: &[f64]) -> f64 {
     series_slope(window_series) / WINDOW_TICKS as f64
 }
 
-fn sorted_percentile(values: &mut [f64], quantile: f64) -> f64 {
+/// Nearest ranks for one series, sorted in place once. Empty series
+/// report zero. Quantiles use fractions and clamp to the two endpoints.
+pub fn percentiles<const N: usize>(values: &mut [f64], quantiles: [f64; N]) -> [f64; N] {
     if values.is_empty() {
-        return 0.0;
+        return [0.0; N];
     }
-    values.sort_by(|a, b| a.total_cmp(b));
-    let index = ((quantile * values.len() as f64).ceil() as usize)
-        .saturating_sub(1)
-        .min(values.len() - 1);
-    values[index]
+    values.sort_unstable_by(f64::total_cmp);
+    quantiles.map(|q| {
+        let rank = (q * values.len() as f64).ceil() as usize;
+        values[rank.saturating_sub(1).min(values.len() - 1)]
+    })
 }
 
 /// Classifies one lane's window series against its cadence budget —
@@ -770,7 +772,7 @@ impl TraceDigest {
 /// Resident set in bytes, Linux only — the honesty rule: `None` is
 /// reported as "unmeasured on this platform", never omitted silently.
 #[cfg(target_os = "linux")]
-fn resident_bytes() -> Option<u64> {
+pub fn resident_bytes() -> Option<u64> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
     let mut fields = statm.split_whitespace();
     fields.next()?;
@@ -779,7 +781,7 @@ fn resident_bytes() -> Option<u64> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn resident_bytes() -> Option<u64> {
+pub fn resident_bytes() -> Option<u64> {
     None
 }
 
@@ -920,8 +922,8 @@ pub fn run_cell(spec: &CellSpec) -> Result<CellReport, WorkloadError> {
                     }
                 }
             }
-            window.near_p95_wait = sorted_percentile(&mut near_ages, 0.95);
-            window.far_p95_wait = sorted_percentile(&mut far_ages, 0.95);
+            window.near_p95_wait = percentiles(&mut near_ages, [0.95])[0];
+            window.far_p95_wait = percentiles(&mut far_ages, [0.95])[0];
 
             // Dimension 6's lateness magnitudes — the ledger CURSOR
             // scan (linear in new records, never a quadratic re-scan).
@@ -940,8 +942,7 @@ pub fn run_cell(spec: &CellSpec) -> Result<CellReport, WorkloadError> {
             window.late_count = lateness.len() as u64;
             if !lateness.is_empty() {
                 let max_late = lateness.iter().cloned().fold(0.0_f64, f64::max);
-                window.late_p50 = sorted_percentile(&mut lateness.clone(), 0.50);
-                window.late_p95 = sorted_percentile(&mut lateness, 0.95);
+                [window.late_p50, window.late_p95] = percentiles(&mut lateness, [0.50, 0.95]);
                 window.late_max = max_late as u64;
             }
             window.accounting_us = accounting_start.elapsed().as_micros() as u64;
@@ -1061,12 +1062,13 @@ impl CellReport {
             .iter()
             .map(|w| w.accounting_us as f64 / 1000.0)
             .collect();
+        let [median, p95] = percentiles(&mut exec, [0.50, 0.95]);
         println!(
             "  computational cost (public-boundary split, ms/window): execution p50 {:.3} / p95 {:.3} · admission p50 {:.3} · accounting p50 {:.3}",
-            sorted_percentile(&mut exec.clone(), 0.50),
-            sorted_percentile(&mut exec, 0.95),
-            sorted_percentile(&mut adm, 0.50),
-            sorted_percentile(&mut acc, 0.50)
+            median,
+            p95,
+            percentiles(&mut adm, [0.50])[0],
+            percentiles(&mut acc, [0.50])[0]
         );
         println!(
             "  logical progress: scheduled {} / executed {} (near {} / far {}) / processed_through {:?}",
@@ -1256,7 +1258,8 @@ pub fn measure_compacted_representation(population: usize) -> Result<(), Workloa
 /// budget, or drains slower than the probe window) get an explicit
 /// bounded observation window — the report shows the backlog/age
 /// trend and no complete recovery is claimed.
-fn derive_recovery_horizon(mut spec: CellSpec, population: usize) -> CellSpec {
+pub fn derive_recovery_horizon(mut spec: CellSpec) -> CellSpec {
+    let population = spec.population;
     const ARC_TICKS: u64 = 100;
     const PROBE_HORIZON: u64 = 600;
     const HORIZON_CAP: u64 = 1_200;
@@ -1344,7 +1347,7 @@ pub fn run_reference_matrix() {
                 let mut spec = CellSpec::base(class, population, scenario);
                 spec.overlay_near = (target - base).round() as u32;
                 if class == WorkloadClass::Recovery {
-                    spec = derive_recovery_horizon(spec, population);
+                    spec = derive_recovery_horizon(spec);
                 }
                 if population >= 5_000 && class == WorkloadClass::Overload {
                     // Bounded observation cost at scale (the pending
@@ -1420,7 +1423,7 @@ pub fn run_reference_matrix() {
         spec.reserve = 30;
         spec.overlay_near = (target - base).round() as u32;
         if class == WorkloadClass::Recovery {
-            spec = derive_recovery_horizon(spec, 1_000);
+            spec = derive_recovery_horizon(spec);
         }
         let (report, _second, deterministic) =
             run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
