@@ -17,7 +17,7 @@
 //! const table (the `proc_texture` / `walk_clip` precedent: the
 //! values were computed once from the equal-power law and frozen
 //! as literals; the runtime path never calls libm — see
-//! [`PAN_GAINS`] for provenance and the measured error bound).
+//! `PAN_GAINS` for provenance and the measured error bound).
 //!
 //! # THE i16 BOUNDARY
 //! The mixer's math is f32 end-to-end; the device boundary
@@ -37,7 +37,7 @@
 //! right = sin((pan+1)·π/4) — a centered source plays at
 //! (√2/2, √2/2), so both channels sum to constant power (a
 //! centered source is neither quieter nor louder than a hard-
-//! panned one). The runtime evaluates it through [`PAN_GAINS`].
+//! panned one). The runtime evaluates it through `PAN_GAINS`.
 //!
 //! # THE NON-FINITE POLICY (CD-03, dec2 F-08 — owner-ruled
 //! 2026-12-04)
@@ -143,7 +143,7 @@ const PAN_GAINS: [[f32; 2]; 65] = [
 /// The equal-power stereo pan gains for `pan` ∈ [−1, 1]
 /// (−1 = hard left, 0 = center, +1 = hard right): `(left, right)`.
 ///
-/// The law is evaluated through [`PAN_GAINS`] with LINEAR
+/// The law is evaluated through `PAN_GAINS` with LINEAR
 /// interpolation between adjacent entries — no runtime cos/sin
 /// (the libm-free law). Finite pan values outside [−1, 1] are
 /// clamped (a caller's out-of-range pan is a policy bug; the
@@ -152,7 +152,7 @@ const PAN_GAINS: [[f32; 2]; 65] = [
 /// hard endpoints (1, 0) and (0, 1) and the center (√2/2, √2/2)
 /// are therefore bit-exact known answers. Interpolated values
 /// carry the documented ≤ 7.6e-5 error against the true
-/// equal-power law (see [`PAN_GAINS`]).
+/// equal-power law (see `PAN_GAINS`).
 ///
 /// NON-FINITE INPUTS (CD-03, the module's policy): a NaN or ±inf
 /// pan is REFUSED to the guarded CENTER answer — the table's

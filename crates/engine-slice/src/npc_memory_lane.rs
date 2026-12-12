@@ -28,7 +28,7 @@
 //!   suspend/resume transitions, the commit pipeline — with AUTHORED
 //!   POLICY (which encounter kinds are durable-significant, the
 //!   radii, the relationship deltas, the reputation classes and
-//!   weights — all [OPEN] design §9.2, the owner's decisions).
+//!   weights — all `[OPEN]` design §9.2, the owner's decisions).
 //! - The census is the REAL inverted query, tier-gated: a dormant
 //!   region's NPCs witness nothing (I2).
 //! - The LOD transitions are the REAL spine machinery
@@ -119,7 +119,7 @@ impl EncounterKind {
 /// The encounter policy table (AUTHORED, pure data): the census
 /// radius, the relationship delta (if the kind produces one), the
 /// reputation candidate (class tag, weight — if the kind produces
-/// one). All values policy, [OPEN] design §9.2.
+/// one). All values policy, `[OPEN]` design §9.2.
 pub struct EncounterSpec {
     pub radius: f32,
     pub relationship: Option<i32>,
@@ -149,7 +149,7 @@ pub const ENCOUNTER_TABLE: [EncounterSpec; 3] = [
 /// offsets from each region's place. Region r's NPCs carry ids
 /// r*6..r*6+5 and sit at region-local coordinates
 /// {(0.5,0), (0.75,0.75), (0,1.5), (-1.25,1.25), (-2.5,0), (3,0)}
-/// translated by PLACES[r] — so the distances from PLACES[r] are
+/// translated by `PLACES[r]` — so the distances from `PLACES[r]` are
 /// exactly {0.5, 0.75√2≈1.06, 1.5, 1.25√2≈1.77, 2.5, 3.0} (every
 /// same-region NPC is within the Altercation radius 3.0 inclusive —
 /// the (3,0) one exactly ON it, the inclusive-boundary pin through

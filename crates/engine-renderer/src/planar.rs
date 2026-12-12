@@ -62,7 +62,7 @@ pub fn reflection_blend(n_dot_v: f32) -> f32 {
 /// operands and the sum are exact f32 values.
 pub const RIPPLE_BOUND_ULP_TRAVEL: f32 = 1.0 + 1.0 / 524_288.0;
 
-/// THE A19 FIELD-EXTENT BOUND (the ripple uniform's rows[2] — the
+/// THE A19 FIELD-EXTENT BOUND (the ripple uniform's `rows[2]` — the
 /// shader's early-out gate): the conservative bounding circle over
 /// a field's LIVE rings. The center is the live centers'
 /// bounding-box center, `(min + max) / 2` per axis; the radius is
@@ -121,12 +121,12 @@ pub fn ripple_field_bound(
 /// bit-exactly.
 ///
 /// THE ROW CONTRACT (the shader's layout, term-for-term — the A19
-/// versioned claim included): rows[0] = (live count, expansion
-/// speed m/s, band width m, tangent-displacement gain m); rows[1] =
+/// versioned claim included): `rows[0]` = (live count, expansion
+/// speed m/s, band width m, tangent-displacement gain m); `rows[1]` =
 /// (roughen gain, debug mode, ..) — NEVER READ by this function
 /// (the roughen gain is applied in the shader's blend stage and
 /// the debug bits are test-only term suppressors; this oracle
-/// mirrors the SHIPPED mode-0 path); rows[2] = the field-extent
+/// mirrors the SHIPPED mode-0 path); `rows[2]` = the field-extent
 /// bound (center_x, center_z, radius, ..); rows[3 + i] =
 /// (center_x, center_z, age s, current amplitude). A `rows`
 /// shorter than 3 + count PANICS at the ring read — fail-visible,

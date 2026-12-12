@@ -1389,7 +1389,7 @@ impl SceneDocument {
     /// it (the conservative union an undo window can always
     /// reach — the backup inventory's completeness oracle). The
     /// union's SIZE is bounded at decode
-    /// ([`MAX_DOCUMENT_ASSETS`]); this accessor only derives what
+    /// (`MAX_DOCUMENT_ASSETS`); this accessor only derives what
     /// decode already admitted.
     pub fn asset_table(&self) -> Vec<AssetRef> {
         let mut table: Vec<AssetRef> = self

@@ -53,7 +53,7 @@
 //! capture-phase failure (`AbortedBeforeCommit`) is definitive — no
 //! commit record was attempted, so nothing actionable exists.
 //! (nov29audit PERSIST-07) The ONE exception is the rotation's
-//! batched re-anchor mode ([`T1Journal::begin_batched_reanchor`]):
+//! batched re-anchor mode (`T1Journal::begin_batched_reanchor`):
 //! the successor journal is inert until the pointer flip, so its
 //! re-appended records defer the barrier to the batch's single
 //! pre-flip fsync — the live commit path's per-transaction contract
@@ -92,7 +92,7 @@
 //!   sequence alone never supersedes an earlier durable, unapplied
 //!   consequence. A transaction stops being actionable only through
 //!   the contractually valid, durable, explicitly reason-coded
-//!   [`CancellationRecord`] (validated before suppression: the
+//!   `CancellationRecord` (validated before suppression: the
 //!   target must be committed and not already canceled); the
 //!   causally-valid-later-transition path arrives with B4's
 //!   RegionDirector integration and is carried, not implemented, by
@@ -112,7 +112,7 @@
 //! per-NPC hot paths, never per tick; exactly one fsync per
 //! completed transaction (and one at creation; the rotation's
 //! re-anchor batch carries ONE pre-flip barrier instead — see
-//! [`T1Journal::begin_batched_reanchor`]); bounded parsing
+//! `T1Journal::begin_batched_reanchor`); bounded parsing
 //! throughout (every count and blob is checked against its
 //! documented maximum and the remaining input before allocation);
 //! synchronous-first. The journal's own tier mirrors the medium's:
@@ -224,7 +224,7 @@ const _: () = assert!(LEGACY_HEADER_PROBE_LEN > 8 + JOURNAL_DOMAIN.len());
 /// rather than allocating or scanning unbounded). Since the P3-L5
 /// streaming reader landed, no scan path holds the file: this is a
 /// ceiling, never a working-set budget (the per-frame bound is
-/// [`MAX_JOURNAL_RECORD_BYTES`]).
+/// `MAX_JOURNAL_RECORD_BYTES`).
 pub const MAX_JOURNAL_FILE_BYTES: u64 = 1 << 32;
 
 fn check_journal_length(length: u64) -> Result<u64, JournalError> {
@@ -304,7 +304,7 @@ pub fn read_journal_bytes(path: &Path) -> Result<Vec<u8>, JournalError> {
 /// returned. The truncation behavior is therefore also identical: a
 /// truncated file hashes to its truncated bytes (the MANIFEST
 /// binding catches the mismatch downstream — the coherence check,
-/// unchanged). Working set: one [`HASH_STREAM_CHUNK_BYTES`] buffer
+/// unchanged). Working set: one `HASH_STREAM_CHUNK_BYTES` buffer
 /// regardless of file length, against the whole-file reader's
 /// exact-reserved O(file) allocation.
 pub fn hash_journal_file(path: &Path) -> Result<(Hash, u64), JournalError> {
@@ -617,7 +617,7 @@ const FRONTIER_NODE_BYTES: u64 =
     (2 * std::mem::size_of::<u64>() + std::mem::size_of::<FrontierNode>()) as u64;
 
 /// (PERSIST-03) The immutable journal-generation witness: a shared
-/// append-only committed-identity segment (the [`FrontierNode`]
+/// append-only committed-identity segment (the `FrontierNode`
 /// chain) plus the prefix length a capture names, carrying the
 /// generation's identity — the journal path (a rotation creates a
 /// new generation file and a new segment; a recovered or reopened
@@ -2835,9 +2835,9 @@ impl T1Journal {
     /// prefix, or a corrupt/legacy/foreign header refuses typed —
     /// this path NEVER creates and NEVER repairs: the authoritative
     /// evidence is preserved exactly as found. Creation belongs to
-    /// the trusted bootstrap ([`Self::open_bound_creating`] under
+    /// the trusted bootstrap (`Self::open_bound_creating` under
     /// the verified binding-absence authority) and to the rotation's
-    /// unique successor ([`Self::create_bound_generation`]).
+    /// unique successor (`Self::create_bound_generation`).
     pub fn open_bound(
         path: impl Into<PathBuf>,
         founding: &crate::hash::Hash,
@@ -3740,7 +3740,7 @@ impl T1Journal {
     /// verified end (`append_offset`) equals the file's current
     /// length AND no ambiguous write is outstanding
     /// (`needs_reconciliation` clear). Otherwise the REQUIRED REREAD
-    /// runs: a read-only [`Self::classify_current`] whose classified
+    /// runs: a read-only `Self::classify_current` whose classified
     /// truth backs the frontier (exactly the bytes the old scan
     /// would have read — an ambiguous-commit window's possibly
     /// present frame is included, a foreign truncation's absence is
@@ -3748,7 +3748,7 @@ impl T1Journal {
     /// the live state and never mutating the file. The fast path
     /// costs one `stat` — zero classifications; the reread costs one
     /// classification (measured by
-    /// [`classified_bytes_total`](crate::journal::classified_bytes_total)).
+    /// [`classified_bytes_total`]).
     ///
     /// The pointer resolution, the authority gate, and the
     /// generation agreement (the live journal must BE the

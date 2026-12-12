@@ -69,7 +69,7 @@ impl<S: MediumSource> SessionCrossing<S> {
     /// bound campaign to a NEW authoritative root is a rebind this
     /// codebase does not support (the write-once binding contract),
     /// and the backup tool refuses it typed before creating any
-    /// output (see [`crate::backup`]).
+    /// output (see `crate::backup`).
     pub fn recover_at_isolated(
         source: &S,
         journal_path: &Path,

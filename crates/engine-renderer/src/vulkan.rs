@@ -337,7 +337,7 @@ pub enum RendererError {
     /// swallow into a formatted string.
     ///
     /// Once observed, the renderer LATCHES the loss (see
-    /// [`DeviceLossLatch`]): every later frame/attach/capture entry
+    /// `DeviceLossLatch`): every later frame/attach/capture entry
     /// refuses with this variant WITHOUT touching the dead device —
     /// repeated submissions on a lost device are prevented, not
     /// retried — and constructing a fresh renderer is the supported
@@ -355,7 +355,7 @@ pub enum RendererError {
     /// "stuck-fence timeout that's device-loss masquerading as
     /// timeout" corrected: a loss at the poll surfaces as
     /// [`Self::DeviceLost`] instead). The renderer POISONS on this
-    /// error (see [`RendererLifecycle`]): the frame slot's
+    /// error (see `RendererLifecycle`): the frame slot's
     /// synchronization can no longer be trusted, every later
     /// device-touching entry refuses with the typed reason, and
     /// constructing a fresh renderer is the supported path — never

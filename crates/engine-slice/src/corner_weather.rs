@@ -48,7 +48,7 @@ use engine_renderer::proxy_instances::{InstanceTransform, ProxyInstance};
 /// deaths "landed" 1.7 m above the drawn street.
 ///
 /// THE COMPATIBLE PARAMETER SET (every number below derives):
-/// - The OBSERVED column (see [`quantized_listener_volume`]): 8 m
+/// - The OBSERVED column (see `quantized_listener_volume`): 8 m
 ///   above the eye. At the demo's street eyes (y = 1.7) the band
 ///   floor sits at 9.7 m above the receiver.
 /// - The BAND: 4 m tall — spawns uniform in y ∈ [9.7, 13.7] at the

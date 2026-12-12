@@ -33,7 +33,7 @@
 //!    finite-survivor guarantee below). A kill-plane death is
 //!    observed at the IMPACT CROSSING — the linear interpolation
 //!    between the pre-step and post-step positions where the step
-//!    straddles the plane (see [`kill_plane_impact`]) — never at
+//!    straddles the plane (see `kill_plane_impact`) — never at
 //!    the post-integration position below the plane (finding 12's
 //!    impact-XZ correction: the ring lands where the drop crossed
 //!    the world's receiver, not up to one full step past it).
@@ -164,7 +164,7 @@ pub struct EmitterConfig {
     /// — the demo pins dt = 1/60 (the locomotion batch's
     /// render-then-step clock).
     pub drag_factor: f32,
-    /// The optional kill plane: a particle dies when position[1] <=
+    /// The optional kill plane: a particle dies when `position[1]` <=
     /// kill_y (rain dies at the ground). None = lifetime only.
     pub kill_y: Option<f32>,
     /// The spawn-stream seed (the per-emitter own-stream rule).
@@ -227,7 +227,7 @@ impl EmitterConfig {
     /// Validates the configuration. Every refusal is a
     /// `&'static str` reason (the npc_memory validation-refusal
     /// style); NaN anywhere is a refusal — the ordering gates go
-    /// through [`le_total`]/[`gt_total`], which decide over
+    /// through `le_total`/`gt_total`, which decide over
     /// `partial_cmp` so a NaN side never passes (a NaN has no
     /// ordering), and the scalar gates check `is_finite` directly.
     ///
@@ -464,7 +464,7 @@ impl Emitter {
     /// is not a landing), with the IMPACT position — the linear
     /// interpolation between the step's pre-integration and
     /// post-integration positions at the plane crossing (see
-    /// [`kill_plane_impact`]; finding 12's impact-XZ correction) —
+    /// `kill_plane_impact`; finding 12's impact-XZ correction) —
     /// in the integration sweep's fixed order.
     /// Behavior-identical to [`Emitter::tick`] — `tick` is this
     /// method with a no-op observer (one code path, one arithmetic;

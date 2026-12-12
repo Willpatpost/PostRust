@@ -5,8 +5,8 @@
 //! [`PresentModePreference`]/[`ValidationPreference`] are the
 //! historical option types, but that crate resolves through the
 //! `presentation` feature (E10: SDL, ash, and the naga shader build
-//! ride its edge). A headless consumer — `--demo-persist
-//! <dir> --headless`, the `--sim` battery, the save/replay
+//! ride its edge). A headless consumer —
+//! `--demo-persist <dir> --headless`, the `--sim` battery, the save/replay
 //! selftests — still PARSES the same command lines (the typed CLI's
 //! refusals are byte-identical in every configuration), and the
 //! shared [`crate::persist_demo::DemoOptions`] carries the
@@ -16,7 +16,7 @@
 //! variants (so `Debug` formatting — the resolved-settings prints —
 //! is byte-identical), the same `parse` acceptance map, the same
 //! `as_str` resolution. The presentation adapter (behind the
-//! feature) converts through [`to_renderer`] at the one place a
+//! feature) converts through `to_renderer` at the one place a
 //! renderer is actually constructed.
 //!
 //! The mirror is PINNED both ways under the default configuration:

@@ -286,7 +286,7 @@ impl AssetKind {
 /// bytes, REUSED here, never re-derived) — plus the
 /// [`AssetKind`] naming the admitted pipeline the bytes feed. The
 /// reference names the asset's FILE under the project root's
-/// `assets` store (see [`assets`]); the bytes themselves never
+/// `assets` store (see `assets`); the bytes themselves never
 /// enter the scene content (AGENTS.md priority 3: save costs stay
 /// flat in art volume).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,7 +308,7 @@ pub struct AssetRef {
 /// mint from the document's definition watermark (strictly
 /// ordered, never reused — a removal never lowers the watermark),
 /// the name passes the same bound every name passes
-/// ([`MAX_OBJECT_NAME_BYTES`]), and the reference set is canonical
+/// (`MAX_OBJECT_NAME_BYTES`), and the reference set is canonical
 /// (strictly ascending by identity, at least one reference — a
 /// definition exists to share art).
 #[derive(Debug, Clone, PartialEq)]

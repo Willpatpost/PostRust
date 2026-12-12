@@ -54,7 +54,7 @@
 //! candidates, RE-SORTING them to population order (each record
 //! occupies exactly one cell, so the sort is over distinct indices
 //! — deterministic), and running the UNCHANGED
-//! [`record_in_radius`] narrow phase on each candidate in that
+//! `record_in_radius` narrow phase on each candidate in that
 //! order. Because the candidate set is a conservative SUPERSET of
 //! the disc's members evaluated in the linear walk's own order,
 //! every yield is bit-identical to [`perceive`]'s — the same trick
@@ -561,7 +561,7 @@ fn build_grid(build: &mut CensusBuildBuffers, population: &[NpcRecord]) -> bool 
 /// collect the candidate indices, re-sort them to POPULATION order
 /// (each record occupies exactly one cell and each cell is visited
 /// once, so the candidates are distinct and the sort is
-/// deterministic), and run the UNCHANGED [`record_in_radius`]
+/// deterministic), and run the UNCHANGED `record_in_radius`
 /// narrow phase on each — the design's bit-identity trick: the
 /// candidate sequence is exactly the linear walk's iteration order
 /// restricted to a conservative SUPERSET of the disc's members.
@@ -705,7 +705,7 @@ fn census_query_span(
 /// The indexed census iterator — [`CensusIndex::perceive`]'s lazy
 /// half, mirroring [`PerceivedIndices`]: a cursor over the
 /// re-sorted candidate slice, yielding each index that passes the
-/// UNCHANGED [`record_in_radius`] narrow phase (the fixed
+/// UNCHANGED `record_in_radius` narrow phase (the fixed
 /// dx/dy/dx²+dy²/≤ operation order — the same code the linear walk
 /// runs, so the only possible difference between the paths is WHICH
 /// records run it, in what order, and both are the linear walk's
@@ -752,7 +752,7 @@ impl Iterator for IndexedPerceived<'_> {
 /// Dormant = 0 is pinned by design §5.1 ("a dormant/far NPC is not
 /// in any active region's witness census, so it witnesses nothing")
 /// — a dormant NPC's perception budget is storage, nothing else.
-/// The other three are [ASSUMPTION] workload guesses pending the
+/// The other three are `[ASSUMPTION]` workload guesses pending the
 /// design §8.5 measurement plan (witness enumeration cost per
 /// significant event); revisitable only with rig evidence, never
 /// silently (the `MAX_INSTANCES` discipline). An out-of-range level

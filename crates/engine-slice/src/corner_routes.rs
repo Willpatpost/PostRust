@@ -467,7 +467,7 @@ const WAITER_TURNS: [u16; 8] = [0, 0, 32768, 32768, 16384, 16384, 49152, 49152];
 /// separate, unchanged table).
 ///
 /// - WAITERS 0-7: standing states authored directly at
-///   [`WAITER_POSITIONS`]/[`WAITER_TURNS`]. A waiter is world-placed
+///   `WAITER_POSITIONS`/`WAITER_TURNS`. A waiter is world-placed
 ///   policy, not route-walking: `advance_batch` skips speed ≤ 0 states
 ///   before reading their route fields, so the inert (route 0, leg 0,
 ///   destination 0) shape carries no semantics — the authored position
@@ -653,7 +653,7 @@ pub fn corner_instances(states: &[NpcLocomotion], table_tints: &[[f32; 3]]) -> V
 /// emitted blocks are `[rest] ∪ {walker blocks}` in entry order —
 /// block 0 the shared cached rest (IFF at least one npc stands),
 /// walker j's own block at `1 + j`, matching the pose indices
-/// [`corner_instances_into`] writes (the same
+/// `corner_instances_into` writes (the same
 /// [`crate::corner_population::stander_dedup_block_indices`] rule
 /// over `speed == 0`). Reuses the buffer's capacity: zero
 /// allocation after the first frame. The per-npc skin matrices are
@@ -808,7 +808,7 @@ fn point_box_distance(px: f32, pz: f32, cx: f32, cz: f32, hx: f32, hz: f32) -> f
 }
 
 /// The swept-validity battery: samples every route's swept band (see
-/// [`sample_route_swept`]) and measures every margin. PURE measurement —
+/// `sample_route_swept`) and measures every margin. PURE measurement —
 /// the caller (the lib battery) asserts the gates; a violation shows up
 /// as a margin at or below its bound (a lane creeping into the road
 /// produces a NEGATIVE `road_margin`, not a skipped sample — every

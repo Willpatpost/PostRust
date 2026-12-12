@@ -17,7 +17,7 @@
 //! road cross through the origin (min(|x|, |z|) < 4 is road); the
 //! 2 m sidewalk ring around it (min(|x|, |z|) in [4, 6]); the four
 //! building masses beyond (min(|x|, |z|) >= 6, out to
-//! [`SCENE_EXTENT`]). Two crosswalks sit just outside the
+//! `SCENE_EXTENT`). Two crosswalks sit just outside the
 //! intersection box: the WEST crosswalk crosses the west road arm at
 //! x in [-6, -4] (walked north-south), the NORTH crosswalk crosses
 //! the north road arm at z in [4, 6] (walked east-west).
@@ -316,7 +316,7 @@ pub fn corner_population() -> (Vec<ProxyInstance>, Vec<ProxyInstance>) {
 }
 
 /// The placement table's phase column (the animated-population
-/// stage's companion to [`corner_population`] — same entry order).
+/// stage's companion to `corner_population` — same entry order).
 pub fn corner_population_phases() -> Vec<Phase> {
     NPC_PHASE.to_vec()
 }

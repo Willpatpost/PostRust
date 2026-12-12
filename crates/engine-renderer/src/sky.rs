@@ -23,7 +23,7 @@
 use crate::lit_scene::LightParams;
 
 /// The inverse of a column-major 4×4 (the repo's `Mat4` convention:
-/// `m[column][row]`, clip = Σ columns[i] · p[i]) — pure IEEE f32
+/// ``m[column]`[row]`, clip = Σ `columns[i]` · `p[i]`) — pure IEEE f32
 /// arithmetic in FIXED order (the cofactor expansion, transcribed
 /// through a row-major scratch so the indexing convention cannot
 /// transpose silently; the round-trip tests pin the contract).

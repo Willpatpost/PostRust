@@ -101,7 +101,7 @@ pub struct LaneSummary {
 }
 
 /// Typed refusals of the lane summarization
-/// ([`CaptureLedger::summarize_applied_below`]).
+/// (`CaptureLedger::summarize_applied_below`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneSummaryError {
     /// The new boundary regresses below the established summary's
@@ -1357,7 +1357,7 @@ impl RegionDirector {
     /// (region.rs's Batch 4 section) that the `region-state/3` state
     /// domain omits. Canonical scalar fields through the existing
     /// [`Fingerprinter`]; floats as normalized bit patterns (see
-    /// [`canonical_f64_bits`]). ADDITIVE only: the state digest, its
+    /// `canonical_f64_bits`). ADDITIVE only: the state digest, its
     /// domain, and its historical pins are unchanged; consumed by the
     /// `stage4-config` combined domain.
     pub fn config_fingerprint(&self, fp: &mut Fingerprinter) {

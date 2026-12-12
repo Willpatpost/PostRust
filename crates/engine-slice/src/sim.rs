@@ -207,7 +207,7 @@ pub struct SimStep {
     pub outstanding_ticks: u64,
     pub campaign_tick: Tick,
     /// True when the requested elapsed time exceeded the remaining
-    /// supported time domain ([`FixedStepClock::MAX_TOTAL_ADVANCE_NS`])
+    /// supported time domain ([`FixedStepClock::MAX_TOTAL_ADVANCE_NS`](MAX_TOTAL_ADVANCE_NS))
     /// and was clamped to the boundary — reported, never silent (the
     /// player driver's R4b discipline, `engine-core` `DriveStep`).
     pub domain_clamped: bool,
@@ -803,7 +803,7 @@ fn arm_history(spine: &mut Spine<NpcWorld>, history: HistoryRequirement) {
 /// VERSIONED compacted equivalent (domain
 /// `engine-slice/stage4-state-compacted/1`) — the existing
 /// compacted-state fingerprint composed with the same held, spatial,
-/// and region pieces, through the existing [`Fingerprinter`]. No new
+/// and region pieces, through the existing [`Fingerprinter`](engine_core::Fingerprinter). No new
 /// hash and no change to any existing domain: a compacted spine
 /// simply cannot compare through the full-history lane domains (the
 /// fail-visible contract), so the summary follows the representation

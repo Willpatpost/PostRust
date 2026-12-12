@@ -68,10 +68,10 @@
 //! existing cell→world mapping's inverse, the far-tier fallback.
 //! Far/dormant state never pays continuous precision.
 //!
-//! # STATE INVARIANTS (every legs[leg] read is guarded)
+//! # STATE INVARIANTS (every `legs[leg]` read is guarded)
 //! `leg` is the leg in progress == the last waypoint departed; when
 //! `speed == 0.0` the NPC stands AT waypoint `leg` (the same index
-//! names the next leg to depart — legs[leg] departs waypoint leg).
+//! names the next leg to depart — `legs[leg]` departs waypoint leg).
 //! `leg == leg_count` occurs only standing at a non-looping route's
 //! end waypoint (set there by arrival; every `legs[leg]` access in
 //! the batch is guarded by `speed > 0.0`, which arrival zeroes, and

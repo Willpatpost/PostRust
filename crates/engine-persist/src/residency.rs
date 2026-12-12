@@ -58,7 +58,7 @@
 //! identity), gap-aware below reclaimed ranges (the checkpoint
 //! metadata's skip tables), every batch entry re-derivable exactly
 //! (`walk_chain`'s collection). A cold query for one identity is a
-//! targeted walk — [`probe_confirmed`], this module's primitive:
+//! targeted walk — `probe_confirmed`, this module's primitive:
 //! the same descent, the same verified reads, the same
 //! conflicting-reuse refusal, answered WITHOUT the in-memory map.
 //! It is O(chain) per query — the honest cold cost the measurement
@@ -91,7 +91,7 @@
 //! **THE RECOMMENDATION (staged, design-first):**
 //!
 //! * **Stage 1 (THIS LANE, the bounded first step):** the
-//!   cold-retrieval primitive itself — [`probe_confirmed`] — plus
+//!   cold-retrieval primitive itself — `probe_confirmed` — plus
 //!   the residency measurement surface
 //!   ([`crate::pipeline::RetentionStats::confirmed_residency_bytes`]
 //!   and `shed_residency_bytes`) plus the boundary-query proof: an
@@ -128,7 +128,7 @@
 //! surfaces are never serialized, never fingerprint inputs — the
 //! `RetentionStats` discipline).
 //!
-//! ## [ASSUMPTION] markers (the owner decisions the design defers)
+//! ## `[ASSUMPTION]` markers (the owner decisions the design defers)
 //!
 //! * The stage-2 grace bound for ENTRY eviction (mirroring
 //!   [`crate::pipeline::SETTLED_COVERAGE_RETAINED`]'s 1,024 and its
@@ -836,7 +836,7 @@ impl ConfirmedLedgerDirectory {
         self.bloom.may_contain(id)
     }
 
-    /// The sketch's saturation report (the [ASSUMPTION] budget's
+    /// The sketch's saturation report (the `[ASSUMPTION]` budget's
     /// honest observability: past 4 bits per covered identity the
     /// false-positive rate degrades — reported, never silently
     /// accepted).

@@ -958,7 +958,7 @@ impl SceneDescription {
     /// VERBATIM; the procedural set enters through the D-G5-1
     /// grandfather exactly as [`Self::admit`] distills it; the wet
     /// roles lift into the primitive-referencing [`GroundPlan`]
-    /// through the shared [`lift_ground`] resolution; and the R11
+    /// through the shared `lift_ground` resolution; and the R11
     /// extension is its DEFAULT (`indexed: None` — the legacy shape
     /// cannot express it). The lifted program ADMITS to exactly the
     /// distilled scene [`Self::admit`] produces (the equivalence
@@ -1517,7 +1517,7 @@ impl SceneProgram {
     /// format (RENDER-02: the upload consumes the role's format —
     /// RGBA8, 4 B/texel today); the bounds FINITE and ordered (the R02 domain);
     /// R11's indexed extension (see [`Self::admit`]'s
-    /// [`admit_indexed_geometry`] step: every stream index inside
+    /// `admit_indexed_geometry` step: every stream index inside
     /// the vertex buffer, the index draw table carrying the whole
     /// [`SceneMesh::admit_draws`] contract over the stream, the
     /// primitives' local bounds finite and ordered, and the spatial

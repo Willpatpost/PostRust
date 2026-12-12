@@ -385,7 +385,7 @@ impl Audio {
     }
 
     /// CA-22's per-stream queue budget in app-side PCM bytes (four
-    /// largest-cue payloads; see [`CueBackpressure`]).
+    /// largest-cue payloads; see `CueBackpressure`).
     pub fn cue_queue_budget_bytes(&self) -> usize {
         self.backpressure.budget_bytes
     }
@@ -401,7 +401,7 @@ impl Audio {
     /// (verified in the vendored SDL 3.4.18), so without a budget a
     /// sustained over-rate would grow SDL's buffered PCM without
     /// bound. Each stream therefore carries an explicit byte budget
-    /// ([`CueBackpressure`]: four largest cues in flight): a push
+    /// (`CueBackpressure`: four largest cues in flight): a push
     /// that would exceed it is REFUSED fail-visibly — counted in
     /// [`Audio::cues_refused`], never a silent drop, never unbounded
     /// growth — which is the cue-surface counterpart of the device

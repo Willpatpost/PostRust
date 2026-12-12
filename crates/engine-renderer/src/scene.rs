@@ -249,7 +249,7 @@ fn push_cube(
 /// integration (region areas + NPC render proxies) draws dynamic
 /// per-frame geometry through the scene pipeline without an index
 /// buffer, mirroring the overlay's per-slot dynamic path. Same face
-/// order, winding, and shading convention as [`push_cube`].
+/// order, winding, and shading convention as `push_cube`.
 pub fn push_box(
     vertices: &mut Vec<SceneVertex>,
     base: [f32; 3],

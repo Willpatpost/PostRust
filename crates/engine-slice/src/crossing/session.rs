@@ -1177,7 +1177,7 @@ impl<S: MediumSource> SessionCrossing<S> {
     ///    fsync (the B3 contract); an ambiguous write was reconciled
     ///    by reread+verify inside the capture.
     /// 5. **Install** — the staged prepare/install bundle
-    ///    ([`install_deactivation`]) at the same tick boundary.
+    ///    (`install_deactivation`) at the same tick boundary.
     ///
     /// A pre-durable failure (phases 3–4) is a retryable soft abort —
     /// the pre-transition state stands. A phase-5 defensive failure is

@@ -376,7 +376,7 @@ pub const NPC_WORLD_SAVE_DOMAIN_V2: &str = "engine-slice/npc-world-save/2";
 /// columns):** the ledger charges EVERY transient heap reservation
 /// the decode makes, each at its actual requested capacity rounded
 /// up to a documented allocation granularity
-/// ([`ALLOCATION_GRANULARITY`]):
+/// (`ALLOCATION_GRANULARITY`):
 ///
 /// * the per-block column vectors (`count × size_of::<T>()` — the
 ///   exact capacity `try_reserve` requests, observable as

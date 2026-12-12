@@ -65,9 +65,9 @@
 //! another — the pre-Q02 length-only guard passed exactly that case
 //! and served a wrong answer (the discriminating test reconstructs
 //! it). Q01 — the bounded construction: a hitbox covering more than
-//! [`GRID_OVERSIZED_CELL_LIMIT`] cells goes to the index's
+//! [`GRID_OVERSIZED_CELL_LIMIT`](crate::player::GRID_OVERSIZED_CELL_LIMIT) cells goes to the index's
 //! TWO-LEVEL oversized lane (SIM-08, the StaticGrid twin): the
-//! COARSE grid at [`GRID_OVERSIZED_CELL_SIZE`] localizes the
+//! COARSE grid at [`GRID_OVERSIZED_CELL_SIZE`](crate::player::GRID_OVERSIZED_CELL_SIZE) localizes the
 //! oversized hitbox population (a remote mega-hitbox costs only the
 //! traces whose conservative extent overlaps its coarse cells), and
 //! the capped RESIDUAL list bounds the still-beyond class at one
@@ -385,7 +385,7 @@ pub fn segment_box_hit(from: [f32; 3], to: [f32; 3], box_extent: StaticCollider)
 /// `request.profile.range` meters (a range whose plain endpoint
 /// would overflow saturates each axis toward its sign's `f32::MAX`
 /// — a near-infinite ray, the geometric contract preserved; see
-/// [`saturate_trace_endpoint`]), occluded by the static collision
+/// `saturate_trace_endpoint`), occluded by the static collision
 /// world through [`CollisionWorld::segment_hit`] (the existing
 /// exact-slab query), intersected against the caller-supplied
 /// [`Combatant`] boxes. The selection: nearest hit distance wins,
@@ -530,7 +530,7 @@ fn consider_combatant(
 /// [`CombatIndex::build`] activates the uniform grid and every
 /// [`CombatIndex::resolve_attack`] query gathers its candidates from
 /// it. 128 mirrors the static family's gate
-/// ([`GRID_COLLIDER_GATE`], the design's initial-gate number —
+/// ([`GRID_COLLIDER_GATE`](crate::player::GRID_COLLIDER_GATE), the design's initial-gate number —
 /// docs/engineering-excellence/designs/P2-simulation-spatial.md
 /// §2.2, swept 2026-11-29, recoverable at `8760724`), a
 /// measurement-pinned placeholder, not fashion. The
@@ -684,7 +684,7 @@ enum CombatPhase {
 /// extent in canonical row-major order, and the candidates are
 /// RE-SORTED to slice position — the linear scan's own iteration
 /// order — before the unchanged narrow phase ([`segment_box_hit`])
-/// and the shared accumulator ([`consider_combatant`]) run over
+/// and the shared accumulator (`consider_combatant`) run over
 /// them.
 ///
 /// THE BIT-IDENTITY ARGUMENT (stronger than the static family's):
@@ -710,7 +710,7 @@ enum CombatPhase {
 ///    accumulator evolution.
 /// 3. **Every other input is shared code.** Validation, the wall
 ///    occlusion query, and the final reduction run in
-///    [`resolve_attack_over`] — one function, both paths.
+///    `resolve_attack_over` — one function, both paths.
 ///
 /// THE PLACEMENT DECISIONS (the design's family analysis,
 /// §1.11/§2.2):
@@ -718,7 +718,7 @@ enum CombatPhase {
 /// * **The WALL segment query (occlusion) needs NO new machinery.**
 ///   It already rides [`CollisionWorld::segment_hit`] — the S-ray
 ///   family query whose OWN static broad phase landed in P2 L5
-///   (gated at [`GRID_COLLIDER_GATE`] with the segment-AABB
+///   (gated at [`GRID_COLLIDER_GATE`](crate::player::GRID_COLLIDER_GATE) with the segment-AABB
 ///   conservative extent and the [`GRID_CELL_WASTE_FACTOR`] guard).
 ///   The wall population (the static collider list — built once,
 ///   never mutates) and the target population (the combatant roster
@@ -742,7 +742,7 @@ enum CombatPhase {
 ///   this lane's edit scope.
 ///
 /// **Fail-closed domains:** a VALID hitbox outside the cell domain
-/// poisons the index for its roster ([`CombatPhase::Unusable`]); a
+/// poisons the index for its roster (`CombatPhase::Unusable`); a
 /// non-finite query extent (unreachable from the combat path —
 /// `resolve_attack_over` saturates its endpoint, CORE-01), an
 /// out-of-domain extent (where a huge-range trace's saturated
@@ -801,9 +801,9 @@ impl<'p> CombatIndex<'p> {
     /// for this roster, fail-closed). INVALID hitboxes never poison
     /// — they are skipped, exactly as the linear scan skips them;
     /// oversized VALID hitboxes (coverage over
-    /// [`GRID_OVERSIZED_CELL_LIMIT`]) go to the index's TWO-LEVEL
+    /// [`GRID_OVERSIZED_CELL_LIMIT`](crate::player::GRID_OVERSIZED_CELL_LIMIT)) go to the index's TWO-LEVEL
     /// oversized lane (SIM-08) — the coarse grid at
-    /// [`GRID_OVERSIZED_CELL_SIZE`] first (localized), the capped
+    /// [`GRID_OVERSIZED_CELL_SIZE`](crate::player::GRID_OVERSIZED_CELL_SIZE) first (localized), the capped
     /// residual list for the still-beyond class (one resident
     /// entry, universally consulted — Q01's bounded construction,
     /// kept at every level).

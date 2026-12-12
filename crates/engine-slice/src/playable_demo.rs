@@ -593,7 +593,7 @@ impl PlayableDemo {
     }
 
     /// The interaction resolution against the driver's live state:
-    /// the parts-scoped [`Self::interact_at`] plus the world swap
+    /// the parts-scoped `Self::interact_at` plus the world swap
     /// (the public per-call form the scripted probes and the
     /// world-swap regression use).
     pub fn try_interact(&mut self, tick: u64) {

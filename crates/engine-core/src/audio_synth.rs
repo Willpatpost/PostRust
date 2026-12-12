@@ -92,9 +92,9 @@ const THUMP_MIX: f32 = 0.6;
 
 /// One footstep as mono i16 PCM: a short enveloped noise burst
 /// — seeded white noise through a fast linear attack (sample rate /
-/// [`FOOTSTEP_ATTACK_SECONDS_DIVISOR`], ≈10 ms at 48 kHz) and
-/// an exponential-ish decay (the [`FOOTSTEP_DECAY_PER_SECOND`]
-/// repeated-multiplication law), at [`FOOTSTEP_AMPLITUDE`]
+/// `FOOTSTEP_ATTACK_SECONDS_DIVISOR`, ≈10 ms at 48 kHz) and
+/// an exponential-ish decay (the `FOOTSTEP_DECAY_PER_SECOND`
+/// repeated-multiplication law), at `FOOTSTEP_AMPLITUDE`
 /// peak. Exactly `sample_rate · 0.08` samples — computed in
 /// INTEGER arithmetic as `sample_rate · 8 / 100`, exact for
 /// every rate divisible by 25 (8 000 / 22 050 / 44 100 /
@@ -153,7 +153,7 @@ const BED_PEAK: f32 = 0.25;
 /// A looping city-hum ambience bed as mono i16 PCM: seeded
 /// white noise through a one-pole low-pass
 /// (`y += BED_ALPHA·(x − y)`), amplitude-normalized so the peak
-/// is exactly [`BED_PEAK`], and made LOOP-CLEAN by crossfade
+/// is exactly `BED_PEAK`, and made LOOP-CLEAN by crossfade
 /// (the documented choice — the noise is NOT periodic by
 /// construction). Exactly `seconds · sample_rate` samples.
 /// Deterministic: the same seed → byte-identical samples

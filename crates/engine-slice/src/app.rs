@@ -7,7 +7,7 @@
 //! operation (create/open/close, document load/save, assets,
 //! validated edits, undo/redo, play derivation, recovery, durability
 //! reporting) crosses it. `app.rs` stays the composition point: the
-//! private [`ProjectRuntime`] below is the campaign half the service
+//! private `ProjectRuntime` below is the campaign half the service
 //! holds, never a second public editor surface.
 
 use std::fs;

@@ -160,10 +160,15 @@ jobs:
       # step conditions to the Linux leg (job/check count unchanged;
       # the STEP surface shifts — this gate now executes exactly once
       # per run).
-      - name: Docs gate (E1 entry-document links + README crate inventory)
+      - name: Docs gate (links, crate inventory and strict Rustdoc)
         if: runner.os == 'Linux'
         shell: bash
-        run: bash scripts/ci-docs-gate.sh
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          bash scripts/ci-docs-gate.sh
+          cargo doc --locked --workspace --no-deps
+          cargo doc --locked -p engine-slice --no-default-features --no-deps
       # (depelim E-0, 2026-12-06 — the dependency-elimination campaign's
       # census gate; owner brief OWNER-BRIEF-2026-12-05-DEPELIM.md §4, the
       # campaign's first lane and the DECLARED FIRST PEN HOLDER on this

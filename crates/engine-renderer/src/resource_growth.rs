@@ -68,7 +68,7 @@ pub struct FrameArenaCarves {
     pub pose_blocks: u32,
 }
 
-/// One frame's demand counts (the [`crate::frame_plan::FramePlan`]'s
+/// One frame's demand counts (the `crate::frame_plan::FramePlan`'s
 /// demand half — the plan's own fields, named per arena).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameArenaDemands {
@@ -116,7 +116,7 @@ impl ArenaStep {
 /// targets are EXACTLY what each arena's independent ensure computed
 /// (the reservation-equals-the-sums oracle below) — planning together
 /// changes only the COORDINATION: the growing arenas share one
-/// [`GrowthWindow`]-driven fence drain instead of each stalling the
+/// `GrowthWindow`-driven fence drain instead of each stalling the
 /// device on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArenaGrowthPlan {
@@ -151,7 +151,7 @@ impl ArenaGrowthPlan {
 }
 
 /// Plans the frame's arena growth ONCE: each arena's target is the
-/// shared [`arena_capacity_for`] quantum over (current carve, this
+/// shared `arena_capacity_for` quantum over (current carve, this
 /// frame's demand, the configured cap) — the SAME number the
 /// per-arena independent ensures computed at the base (the oracle
 /// pins the equality), so the plan moves nothing per arena; only the
