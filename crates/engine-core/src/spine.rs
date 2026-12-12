@@ -38,7 +38,7 @@
 //!
 //! | Work class | Per-unit engine cost | Per-tick count bound |
 //! |---|---|---|
-//! | Execution (the drain's execute arm) | ledger push (amortized O(1)), `unfinished` remove O(log n), stats | ≤ B |
+//! | Execution (the drain's execute arm) | ledger push (amortized O(1)), `unfinished` word update (expected O(1)), stats | ≤ B |
 //! | — its atomic waiter release | one O(1) `try_unblock` per registered waiter | ≤ B·F (registered ⊆ declared) |
 //! | — its follow-up admissions | O(D) validation + O(log n) push (cropped at K) | ≤ B·K |
 //! | Park (the drain's park arm) | O(D) unmet scan + ≤ D `waiting_on` inserts (O(log n) each) + O(1) hashed counter insert + O(log n) blocked insert | ≤ Σ allowances ≤ 4.5·B |
@@ -150,10 +150,12 @@
 //!    F=4096); no registered-count cap warranted (the §3.1
 //!    park-time livelock rejection stands).
 
+mod unfinished;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::hash::{BuildHasher, Hasher};
 use std::num::{NonZeroU32, NonZeroU64};
+use unfinished::Unfinished;
 
 use crate::clock::Tick;
 use crate::diag::{Diagnostics, Level};
@@ -174,6 +176,15 @@ use crate::wire::{
 /// future scripting layer) (`docs/TECH-ARCHITECTURE.md` §1 P5, review
 /// correction 4; swept 2026-11-28, recoverable at `ba46501`).
 pub trait World {
+    /// Optional secondary key for suspending part of a class without
+    /// changing event identity. It must depend only on these wire fields.
+    fn transition_group(_class: EventClass, _payload: u64) -> Option<u64>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     /// Executes one event. Follow-ups are scheduled through `ctx`; the
     /// handler never reaches into the spine directly.
     fn execute(&mut self, event: &Event, ctx: &mut ExecCtx);
@@ -257,7 +268,7 @@ pub struct ExecCtx<'a> {
     /// unfinished-id index plus the allocation frontier. Identical
     /// semantics to the replaced per-identity executed set (the E3
     /// selection — see [`Spine::is_executed`]).
-    unfinished: &'a BTreeSet<u64>,
+    unfinished: &'a Unfinished,
     next_seq: u64,
     /// Lane of the currently executing event: handler follow-ups inherit
     /// their cause's lane (Stage 3 decision — chained work stays in its
@@ -2144,7 +2155,7 @@ pub struct Spine<W: World> {
     /// with a bounds check plus this index. Representation-internal
     /// and fingerprint-invisible: no Stage 0–4 domain hashed either
     /// set, so every historical pin is mechanically preserved.
-    unfinished: BTreeSet<u64>,
+    unfinished: Unfinished,
     ledger: Vec<ExecutionRecord>,
     /// The logical head of the execution ledger (T07 §7's Option 4 —
     /// the tail-shifting drain replacement): `[..head]` is the
@@ -2282,6 +2293,9 @@ pub struct Spine<W: World> {
     /// class-keyed transitions that touch only their own members;
     /// entries vanish when a class's last member leaves.
     class_index: Option<ClassIndex>,
+    // Derived from all live obligations. A held event stays in its
+    // group until execution, including when its dependencies change.
+    transition_groups: BTreeMap<u64, BTreeSet<u64>>,
     /// The derived declared-fan-in counts (T08 §4.2): prerequisite
     /// seq → the number of UNFINISHED events whose `depends_on`
     /// declares it. INVARIANT at every stable boundary:
@@ -2367,14 +2381,14 @@ fn register_waiters_for_unmet_into(
 /// while a map or queue iterator holds another field. The method
 /// delegates here — one source of truth for the membership
 /// expression, the `register_waiters_for_unmet_into` precedent.
-fn is_executed_seq_with(unfinished: &BTreeSet<u64>, next_seq: u64, seq: u64) -> bool {
+fn is_executed_seq_with(unfinished: &Unfinished, next_seq: u64, seq: u64) -> bool {
     seq < next_seq && !unfinished.contains(&seq)
 }
 
 /// Whether `event` still has unexecuted dependencies over split
 /// borrows — the free-function form of
 /// [`Spine::has_unmet_dependencies`], for the same in-place passes.
-fn has_unmet_dependencies_with(unfinished: &BTreeSet<u64>, next_seq: u64, event: &Event) -> bool {
+fn has_unmet_dependencies_with(unfinished: &Unfinished, next_seq: u64, event: &Event) -> bool {
     event
         .depends_on
         .iter()
@@ -2412,7 +2426,7 @@ fn for_each_unique_dep(deps: &[EventId], visit: impl FnMut(EventId)) {
 fn rebuild_declared_fan_in<'a>(
     map: &mut HashMap<u64, u32, RemainingDepsHasherBuilder>,
     events: impl Iterator<Item = &'a Event>,
-    unfinished: &BTreeSet<u64>,
+    unfinished: &Unfinished,
     next_seq: u64,
 ) {
     map.clear();
@@ -2738,6 +2752,66 @@ struct DrainOutcome {
 }
 
 impl<W: World> Spine<W> {
+    fn track_transition_group(&mut self, event: &Event) {
+        if let Some(key) = W::transition_group(event.class, event.payload) {
+            // Adopt keyed queues at admission, outside the transition.
+            self.materialize_class_index();
+            self.transition_groups
+                .entry(key)
+                .or_default()
+                .insert(event.id.seq);
+        }
+    }
+
+    fn rebuild_transition_groups(&mut self) {
+        self.transition_groups.clear();
+        for event in self
+            .near_queue
+            .iter()
+            .chain(self.far_queue.iter())
+            .map(|Reverse(pending)| &pending.event)
+            .chain(self.blocked.values())
+            .chain(self.held.values().map(|pending| &pending.event))
+        {
+            if let Some(key) = W::transition_group(event.class, event.payload) {
+                self.transition_groups
+                    .entry(key)
+                    .or_default()
+                    .insert(event.id.seq);
+            }
+        }
+        if !self.transition_groups.is_empty() {
+            self.materialize_class_index();
+        }
+    }
+
+    /// Suspend only pending members of a world-defined group, in seq order.
+    pub fn suspend_group(&mut self, group: u64) -> u32 {
+        let Some(members) = self.transition_groups.get(&group) else {
+            return 0;
+        };
+        let ids: Vec<_> = members
+            .iter()
+            .filter(|seq| !self.held.contains_key(seq))
+            .map(|&seq| EventId { seq })
+            .collect();
+        self.suspend_ids_staged(&ids)
+            .expect("group membership is unique and live")
+    }
+
+    /// Resume only held members of a world-defined group, in seq order.
+    pub fn resume_group(&mut self, group: u64) -> u32 {
+        let Some(members) = self.transition_groups.get(&group) else {
+            return 0;
+        };
+        let ids: Vec<_> = members
+            .iter()
+            .copied()
+            .filter(|seq| self.held.contains_key(seq))
+            .collect();
+        self.resume_members(ids)
+    }
+
     pub fn new(world: W, budget: u32) -> Self {
         Self::with_diagnostics(world, budget, Diagnostics::new(Level::Off))
     }
@@ -2781,7 +2855,7 @@ impl<W: World> Spine<W> {
                 REMAINING_DEPS_RESERVE,
                 RemainingDepsHasherBuilder,
             ),
-            unfinished: BTreeSet::new(),
+            unfinished: Unfinished::default(),
             ledger: Vec::new(),
             head: 0,
             compacted: None,
@@ -2804,6 +2878,7 @@ impl<W: World> Spine<W> {
             backlog_at_break_far: 0,
             scratch_follow_ups: Vec::new(),
             class_index: None,
+            transition_groups: BTreeMap::new(),
             declared_fan_in: HashMap::with_capacity_and_hasher(
                 DECLARED_FAN_IN_RESERVE,
                 RemainingDepsHasherBuilder,
@@ -2825,6 +2900,19 @@ impl<W: World> Spine<W> {
     /// Guaranteed near-lane capacity per tick (Stage 3).
     pub fn near_reserve(&self) -> u32 {
         self.near_reserve
+    }
+
+    /// Preallocate for a known run without changing scheduling or retention.
+    /// Records are additional execution records kept before the next trim.
+    /// IDs are new obligations issued in the window. Both are capacity
+    /// hints, never limits on what the simulation may do.
+    pub fn try_reserve_execution_window(
+        &mut self,
+        records: usize,
+        new_ids: usize,
+    ) -> Result<(), std::collections::TryReserveError> {
+        self.ledger.try_reserve_exact(records)?;
+        self.unfinished.reserve_ids(new_ids)
     }
 
     /// Events waiting in the near lane (due or not yet due).
@@ -3196,6 +3284,7 @@ impl<W: World> Spine<W> {
             );
         }
         self.unfinished.insert(seq);
+        self.track_transition_group(&event);
         let pending = Pending::new(event);
         // The declared-fan-in upkeep (T08 §4.2, site 1): +1 per UNIQUE
         // dependency whose target is unfinished — the entry created at
@@ -3276,6 +3365,7 @@ impl<W: World> Spine<W> {
             }
         }
         self.unfinished.insert(seq);
+        self.track_transition_group(&pending.event);
         self.held_index.insert((pending.due, pending.seq));
         // The class-locality index follows the insert (CA-08) — same
         // shape as the queued insert above.
@@ -3899,6 +3989,7 @@ impl<W: World> Spine<W> {
             unfinished,
             next_seq,
         );
+        self.rebuild_transition_groups();
         // The replacement semantics: the conservation identity holds
         // with the scheduled statistic adjusted by the delta.
         self.stats.scheduled = self
@@ -4490,6 +4581,10 @@ impl<W: World> Spine<W> {
         if let Some(membership) = self.class_index.as_mut().and_then(|i| i.get_mut(&class)) {
             held_members = std::mem::take(&mut membership.held);
         }
+        self.resume_members(held_members)
+    }
+
+    fn resume_members(&mut self, held_members: impl IntoIterator<Item = u64>) -> u32 {
         let unfinished = &self.unfinished;
         let next_seq = self.next_seq;
         let mut resumed = 0u32;
@@ -6054,11 +6149,7 @@ impl<W: World> Spine<W> {
         // The unfinished-id digest — SHA-256 over the ascending ids
         // (the complement representation's authoritative membership
         // index, hashed per the v1.8 §5.6.1 domain definition).
-        let mut hasher = Sha256::new();
-        for seq in &self.unfinished {
-            hasher.update(&seq.to_le_bytes());
-        }
-        fp.write_bytes(&hasher.finish());
+        fp.write_bytes(&self.unfinished.digest());
         fp.finish()
     }
 
@@ -6263,6 +6354,17 @@ impl<W: World> Spine<W> {
         // equivalent of the executed-set insert — same sequencing,
         // same semantics).
         self.unfinished.remove(&event.id.seq);
+        if let Some(group) = W::transition_group(event.class, event.payload) {
+            let ids = self
+                .transition_groups
+                .get_mut(&group)
+                .expect("scheduled group");
+            let removed = ids.remove(&event.id.seq);
+            debug_assert!(removed);
+            if ids.is_empty() {
+                self.transition_groups.remove(&group);
+            }
+        }
         // The declared-fan-in entry dies with the unfinished
         // membership (T08 §4.2, site 2 — the upkeep proof: a
         // declarer of this event can only finish after it, so no
@@ -6773,7 +6875,7 @@ impl<W: SaveWorld> Spine<W> {
         // exactly `[0, next_seq)`, so every identity lives below the
         // frontier, appears at most once anywhere, and every dependency
         // references the same range (the live `known` gate).
-        let mut unfinished = BTreeSet::new();
+        let mut unfinished = Unfinished::default();
         for event in near.iter().chain(far.iter()).chain(&blocked).chain(&held) {
             let seq = event.id.seq;
             if seq >= next_seq {
@@ -6995,6 +7097,7 @@ impl<W: SaveWorld> Spine<W> {
             // reaches the save — a restored spine reconstructs it on
             // its first class-keyed call, from these canonical parts.
             class_index: None,
+            transition_groups: BTreeMap::new(),
             // The derived declared-fan-in counts rebuild below, from
             // the canonical specs of every unfinished obligation (the
             // `remaining_deps` rebuild's precedent) — wire-invisible
@@ -7090,6 +7193,7 @@ impl<W: SaveWorld> Spine<W> {
             next_seq,
         );
 
+        spine.rebuild_transition_groups();
         // The derived max-intended-due index: recomputed from the
         // canonical ledger on the full path (value-identical to the
         // incrementally maintained index by construction); carried
@@ -7466,7 +7570,7 @@ enum HistoryPayload {
 /// so a regressing `executed_tick` is not a live state).
 fn check_record_section(
     records: &[ExecutionRecord],
-    unfinished: &BTreeSet<u64>,
+    unfinished: &Unfinished,
     next_seq: u64,
     clock: Tick,
 ) -> Result<(), SaveError> {
@@ -15227,6 +15331,75 @@ mod tests {
         spine
     }
 
+    // One class, several payload regions. Include a blocked member,
+    // held admission, both lanes and a change of group on replacement.
+    fn grouped_transitions_match_scans() {
+        struct Grouped;
+        impl World for Grouped {
+            fn execute(&mut self, _: &Event, _: &mut ExecCtx) {}
+            fn fingerprint(&self, _: &mut Fingerprinter) {}
+            fn transition_group(class: EventClass, payload: u64) -> Option<u64> {
+                (class.0 == 7).then_some(payload)
+            }
+        }
+        impl SaveWorld for Grouped {
+            const SAVE_DOMAIN: &'static str = "test/grouped/1";
+            fn save(&self, _: &mut Encoder) {}
+            fn restore(_: &mut Decoder) -> Result<Self, SaveError> {
+                Ok(Self)
+            }
+        }
+        for foreign in [0, 64, 16384] {
+            let mut fast = Spine::new(Grouped, 100);
+            let dep = fast.schedule(spec(9, Field::Near, 4, 1)).unwrap();
+            fast.schedule(dep_spec(7, Field::Near, 1, 1, vec![dep]))
+                .unwrap();
+            fast.schedule(spec(7, Field::Near, 6, 1)).unwrap();
+            fast.schedule(spec(7, Field::Far, 3, 1)).unwrap();
+            let held = fast.schedule_held(spec(7, Field::Far, 5, 1)).unwrap();
+            for _ in 0..foreign {
+                fast.schedule(spec(7, Field::Near, 90, 2)).unwrap();
+            }
+            fast.run_tick();
+            assert_eq!(fast.blocked_count(), 1);
+            let mut scan =
+                Spine::<Grouped>::restore(&fast.save_bytes(), Diagnostics::new(Level::Off))
+                    .unwrap();
+            let target = |v: &ObligationView| v.class.0 == 7 && v.payload == 1;
+            T09_INDEXED_ENTRIES_TOUCHED.with(|v| v.set(0));
+            assert_eq!(fast.suspend_group(1), 3);
+            assert_eq!(T09_INDEXED_ENTRIES_TOUCHED.with(|v| v.get()), 3);
+            assert_eq!(scan.suspend_matching(target), 3);
+            assert_eq!(fast.save_bytes(), scan.save_bytes());
+            for sp in [&mut fast, &mut scan] {
+                let replacement = Event {
+                    id: held,
+                    class: EventClass::new(7),
+                    schedule: Schedule::AtLogicalTime { due: Tick(5) },
+                    payload: 3,
+                    field: Field::Far,
+                    depends_on: vec![],
+                };
+                sp.reconstruct_held(|v| v.id == held, vec![replacement]);
+            }
+            fast = Spine::<Grouped>::restore(&fast.save_bytes(), Diagnostics::new(Level::Off))
+                .unwrap();
+            T09_INDEXED_ENTRIES_TOUCHED.with(|v| v.set(0));
+            assert_eq!(fast.resume_group(1), 3);
+            assert_eq!(T09_INDEXED_ENTRIES_TOUCHED.with(|v| v.get()), 3);
+            assert_eq!(scan.resume_matching(target), 3);
+            assert_eq!(fast.resume_group(3), 1);
+            assert_eq!(scan.resume_matching(|v| v.payload == 3), 1);
+            for _ in 0..6 {
+                fast.run_tick();
+                scan.run_tick();
+                assert_eq!(fast.save_bytes(), scan.save_bytes());
+            }
+            assert_eq!(fast.suspend_group(1), 0);
+            assert!(!fast.transition_groups.contains_key(&1));
+        }
+    }
+
     /// THE SIM-04 CENSUS (the durable crossing's operation sequence,
     /// made executable — the audit's three enumerations, the
     /// post-fix form): the crossing's class-keyed phases over the
@@ -15247,6 +15420,7 @@ mod tests {
     /// threshold (the house rule).
     #[test]
     fn sim04_crossing_sequence_census_the_staged_path_touches_exactly_its_ids() {
+        grouped_transitions_match_scans();
         let mut first_moves = 0u64;
         let mut last_moves = 0u64;
         for &total in SIM04_SLOPE_SIZES.iter() {

@@ -269,6 +269,11 @@ fn main() {
     for _ in 0..WARM_UP_TICKS {
         spine.run_tick();
     }
+    // One replacement per execution, full ledger, fixed budget.
+    let executions = 200 * MEASURED_TICKS as usize;
+    spine
+        .try_reserve_execution_window(executions, executions)
+        .expect("W2 observation window");
     let mut walls_ns: Vec<f64> = Vec::with_capacity(MEASURED_TICKS as usize);
     for _ in 0..MEASURED_TICKS {
         let start = Instant::now();

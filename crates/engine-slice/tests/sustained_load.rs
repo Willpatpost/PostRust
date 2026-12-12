@@ -7,6 +7,7 @@
 //! and from the pure-synthetic instrument's arithmetic
 //! (`population: 0` — demand is exactly the overlay).
 
+mod common;
 use engine_core::{Decoder, Diagnostics, Encoder, Level, LodLevel, SaveError, SaveWorld, Spine};
 use engine_slice::npc::NpcConfig;
 
@@ -334,6 +335,8 @@ fn verify_v1_continuation() {
 /// population).
 #[test]
 fn double_run_determinism_all_classes() {
+    verify_steady_state_window(false);
+    verify_steady_state_window(true);
     verify_v1_admission();
     verify_v1_continuation();
     let classes = [
@@ -480,4 +483,47 @@ fn near_starvation_freedom_at_raised_budget() {
         "execution is budget-capped at exactly 800/tick × 200 ticks"
     );
     assert!(report.conservation_holds);
+}
+
+// The audited W2 workload, including the same warm-up and both
+// retention policies. Only the measured pass receives capacity hints.
+fn verify_steady_state_window(bounded: bool) {
+    use engine_core::spine::{ConsequenceFreedom, RetentionPolicy};
+    use std::num::NonZeroU64;
+    let run = |reserve: bool| {
+        let cfg = NpcConfig {
+            seed: 1337,
+            near_regions: [false; REGION_COUNT],
+            region_lods_enabled: true,
+            ..NpcConfig::default()
+        };
+        let world = SustainedWorld::new(10_000, cfg, lod_scenarios()[1].1).unwrap();
+        let mut spine = Spine::with_reservation(world, 200, 60);
+        if bounded {
+            let window = NonZeroU64::new(256).unwrap();
+            spine.set_retention_policy(
+                RetentionPolicy::new(window, window),
+                ConsequenceFreedom::permanently_free(),
+            );
+        }
+        install_sustained_schedules(&mut spine);
+        spine.run_ticks(60);
+        if reserve {
+            spine
+                .try_reserve_execution_window(if bounded { 0 } else { 108_000 }, 108_000)
+                .unwrap();
+            let measured = common::HostAllocScope::new();
+            spine.run_ticks(540);
+            assert_eq!(
+                measured.count(),
+                0,
+                "sustained steady state, bounded={bounded}"
+            );
+        } else {
+            spine.run_ticks(540);
+        }
+        assert_eq!(spine.stats().executed, 120_000);
+        spine.save_bytes()
+    };
+    assert!(run(false) == run(true));
 }

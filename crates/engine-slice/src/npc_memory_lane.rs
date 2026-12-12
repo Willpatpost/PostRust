@@ -51,7 +51,7 @@ use engine_core::npc_memory::{
 use engine_core::npc_perception::CensusIndexScratch;
 use engine_core::npc_perception::NpcRecord;
 use engine_core::npc_perception::perception_budget;
-use engine_core::spine::{ExecCtx, ObligationView, ScheduleError, Spine, World};
+use engine_core::spine::{ExecCtx, ScheduleError, Spine, World};
 use engine_core::wire::{Decoder, Encoder};
 use engine_persist::CanonicalMedium;
 use engine_persist::consequence::{AwardCheckpoint, ConsequenceId, Coverage, OccurrenceSpan};
@@ -375,6 +375,13 @@ fn tier_level(level: LodLevel) -> u8 {
 }
 
 impl World for MemoryLaneWorld {
+    fn transition_group(class: EventClass, payload: u64) -> Option<u64> {
+        if class != ENCOUNTER_CLASS {
+            return None;
+        }
+        encounter_payload_parts(payload).map(|(_, _, _, region)| u64::from(region))
+    }
+
     fn execute(&mut self, event: &Event, ctx: &mut ExecCtx) {
         // The class filter is total: non-encounter classes are not
         // this world's (and count nowhere).
@@ -570,21 +577,11 @@ pub fn set_region_level(spine: &mut Spine<MemoryLaneWorld>, region: usize, level
         return 0;
     }
 
-    // The region predicate: the class check AND the payload's region
-    // field (the decode is the single source of the region's events).
-    let matches_region = |view: &ObligationView| {
-        view.class == ENCOUNTER_CLASS
-            && encounter_payload_parts(view.payload)
-                .is_some_and(|(_, _, _, r)| r as usize == region)
-    };
-
     if !to_is_active {
         // Deactivation: suspend the region's events, then discard the
         // witnesses' representations (the capture half happened at
         // production — the ledger holds every record).
-        let collected = spine.collect_matching(matches_region);
-        let ids: Vec<EventId> = collected.iter().map(|v| v.id).collect();
-        let suspended = spine.suspend_ids(&ids);
+        let suspended = spine.suspend_group(region as u64);
 
         for record in POPULATION
             .iter()
@@ -612,7 +609,7 @@ pub fn set_region_level(spine: &mut Spine<MemoryLaneWorld>, region: usize, level
                 .activate(record.id, budget)
                 .expect("the rebuild's checked accumulation cannot overflow at authored deltas");
         }
-        spine.resume_matching(&matches_region)
+        spine.resume_group(region as u64)
     }
 }
 
