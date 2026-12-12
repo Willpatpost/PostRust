@@ -74,9 +74,12 @@ impl EditorInput {
                 if let Some(axis) = layout.inspector_field_at(geometry.logical, point) {
                     return Some(FocusTarget::Axis(axis));
                 }
+                if layout.inspector_parent_field_at(geometry.logical, point) {
+                    return Some(FocusTarget::ParentField);
+                }
             }
-            if layout.outliner_row_at(geometry.logical, point).is_some() {
-                return Some(FocusTarget::Outliner);
+            if let Some(index) = layout.outliner_row_at(geometry.logical, point) {
+                return Some(FocusTarget::Outliner(index));
             }
         }
         None
@@ -150,12 +153,21 @@ impl EditorInput {
                     Some(FocusTarget::Axis(axis)) => Some(axis),
                     _ => None,
                 };
-                let row = (target == Some(FocusTarget::Outliner)).then_some(0);
+                // The ladder's step 3: the outliner row press names
+                // its row (the press decision resolves the derived
+                // row's stable id); the parent id-entry's press is
+                // its own gesture (routed by the hub's press
+                // decision through the parent entry seam).
+                let row = match target {
+                    Some(FocusTarget::Outliner(index)) => Some(index),
+                    _ => None,
+                };
                 let group = match target {
                     Some(FocusTarget::Group(group)) => Some(group),
                     _ => None,
                 };
-                hub.drive_project_press(field, row, group, input);
+                let parent = target == Some(FocusTarget::ParentField);
+                hub.drive_project_press(field, row, group, parent, input);
             }
             hub.pressed = match target {
                 Some(FocusTarget::Button(action)) => Some(action),
@@ -288,6 +300,7 @@ impl EditorInput {
 mod tests {
     use super::super::viewport;
     use super::*;
+    use crate::app::hub::KeyRoute;
     use crate::app::hub::ProjectChoice;
     use crate::app::hub::battery::tests::{pointer_pixel, scratch_root, test_hub};
     use crate::app::inspector;
@@ -1346,5 +1359,555 @@ mod tests {
         assert!(!service.can_undo());
         service.close().unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the ladder's step 3 — the inspector's parent field
+    /// through the LIVE router): selecting an object, opening the
+    /// parent field, typing a held id, and committing through Enter
+    /// re-parents the SELECTED object durably (the reopen carries
+    /// it); a missing id refuses typed with the rule named in the
+    /// error line (the step-2 refusal precedent); the empty draft
+    /// commits the detach (the section DROPS); an equal-value
+    /// commit appends nothing (the service's own no-op law — the
+    /// field never pre-suppresses); a click-away mid-entry discards
+    /// the draft, never a surprise commit. Every gesture rides the
+    /// router's real event path (the pr246 finding-3 class).
+    #[test]
+    fn the_parent_field_edits_the_selected_object_through_the_live_router() {
+        use crate::app::ProjectService;
+        use crate::app::hub::view::HubView;
+        let root = scratch_root();
+        let project = root.join("Parent Field Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // Two more authored objects through the D3 creation op —
+        // the held ids the field can name.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            state
+                .service
+                .create_object("Box".to_owned(), [3.0, 0.0, 2.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let parent_of = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => state.service.object_with(id).expect("a held object").parent,
+            _ => panic!("the project stays open"),
+        };
+        // Select the crate (row 0) and open the parent field: the
+        // entry seeds from the durable parent — the root's empty
+        // form, fully selected.
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_POINT), button(false, ROW_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(
+            match &hub.screen {
+                Screen::Project(state) => state.outliner.selected(),
+                _ => panic!(),
+            },
+            Some(1),
+            "the row press selected the crate"
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!();
+            };
+            assert!(state.inspector.is_active() && state.inspector.parent_active());
+            assert_eq!(state.inspector.draft(), "", "the root seeds the empty form");
+        }
+        // THE FRAME RENDERS while the parent entry is live (the
+        // review's blocker: the numeric loop's active-field test
+        // once read the parent entry's axis and panicked on every
+        // build — the dispatch-never-builds battery gap class;
+        // this build with the LIVE entry is the witness, at
+        // entry-open and mid-draft).
+        HubView::default().build(geometry.layout(), &hub);
+        // Type a held id and commit: durable on the commit.
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("2"));
+        HubView::default().build(geometry.layout(), &hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            parent_of(&hub, 1),
+            Some(2),
+            "the commit re-parented object 1"
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The reopen carries the authored edge.
+        hub.close_project().unwrap();
+        let reopened = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            reopened.object_with(1).unwrap().parent,
+            Some(2),
+            "the reopen carries the parent"
+        );
+        reopened.close().unwrap();
+        hub.apply(Action::Choose(ProjectChoice::Open));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        batch.begin(&mut hub);
+        // The reopen's forest: 1 now renders UNDER 2 (its authored
+        // parent) — the row press resolves the REORDERED row 1.
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(
+            match &hub.screen {
+                Screen::Project(state) => state.outliner.selected(),
+                _ => panic!(),
+            },
+            Some(1),
+            "the reordered forest's row 1 is the re-parented crate"
+        );
+        // A missing id refuses typed with the rule named (the
+        // step-2 refusal precedent: the error line names it).
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("99"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("editor-scene/dangling-parent"),
+            "the refusal names the rule: {:?}",
+            hub.error
+        );
+        assert_eq!(parent_of(&hub, 1), Some(2), "the refusal appended nothing");
+        // The empty draft commits the detach (the section DROPS).
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Backspace, KeyModifiers::empty()),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            parent_of(&hub, 1),
+            None,
+            "the empty draft detached to the root"
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // A REAL re-parent (the head advances), then the
+        // equal-value repeat appends nothing (the service's no-op
+        // law — the field never pre-suppresses; the journal head
+        // does not move).
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("2"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(parent_of(&hub, 1), Some(2));
+        let head_before = journal_head(&project);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("2"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(parent_of(&hub, 1), Some(2));
+        assert_eq!(
+            journal_head(&project),
+            head_before,
+            "the equal-value set appended nothing"
+        );
+        // A click-away mid-entry discards the draft — never a
+        // surprise commit.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("3"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, TURN_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!();
+            };
+            assert!(
+                !state.inspector.is_active(),
+                "the click-away ended the entry"
+            );
+        }
+        assert_eq!(
+            parent_of(&hub, 1),
+            Some(2),
+            "the discarded draft committed nothing"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the ladder's step 3 — the outliner's forest through
+    /// the LIVE router): the rows follow the depth-first forest
+    /// order (a 3-object chain renders 2 under 1 and 3 under 2); a
+    /// row press selects the ROW's stable id (an object the
+    /// crate-ray cannot pick — the machine stays unselected); a
+    /// detach flattens the row on the next derivation; a
+    /// cross-branch re-parent moves the row; the selection id
+    /// survives the reorder. The view renders the forest without
+    /// incident (the build exercises every row's object lookup).
+    #[test]
+    fn the_outliner_forest_reorders_and_the_selection_survives_through_the_live_router() {
+        use crate::app::hub::view::HubView;
+        use crate::app::outliner::forest_rows;
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Forest Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            state
+                .service
+                .create_object("Box".to_owned(), [3.0, 0.0, 2.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let rows = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => {
+                let (mut stack, mut rows) = (Vec::new(), Vec::new());
+                forest_rows(state.service.objects(), &mut stack, &mut rows, usize::MAX);
+                rows.iter()
+                    .map(|row| (row.id, row.depth))
+                    .collect::<Vec<_>>()
+            }
+            _ => panic!("the project stays open"),
+        };
+        let selected = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.outliner.selected(),
+            _ => panic!("the project stays open"),
+        };
+        // The chain the design names: 2 grows from 1, then 3 from
+        // 2 — each re-parent through the live router (row press,
+        // parent field, typed id, Enter). A row press on a
+        // NON-first row selects that row's stable id and leaves
+        // the machine's pick alone (the crate-ray's own gesture).
+        batch.begin(&mut hub);
+        for (point, id, parent) in [(ROW_1_POINT, 2u64, 1u64), (ROW_2_POINT, 3, 2)] {
+            for event in [button(true, point), button(false, point)] {
+                dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+            }
+            assert_eq!(
+                selected(&hub),
+                Some(id),
+                "the row press selected the row's stable id"
+            );
+            dispatch(
+                &mut batch,
+                &mut input,
+                &mut geometry,
+                &mut hub,
+                button(true, PARENT_POINT),
+            );
+            dispatch(
+                &mut batch,
+                &mut input,
+                &mut geometry,
+                &mut hub,
+                typed(&parent.to_string()),
+            );
+            dispatch(
+                &mut batch,
+                &mut input,
+                &mut geometry,
+                &mut hub,
+                key(Keycode::Return, KeyModifiers::empty()),
+            );
+        }
+        assert_eq!(
+            rows(&hub),
+            vec![(1, 0), (2, 1), (3, 2)],
+            "the chain renders 2 indented under 1, 3 under 2"
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!();
+            };
+            assert!(
+                !state.edit.selected(),
+                "a non-first row press arms no machine pick"
+            );
+        }
+        // The view renders the forest (every row's object lookup).
+        HubView::default().build(geometry.layout(), &hub);
+        // A detach flattens the row on the next derivation: 2 to a
+        // root — its row leaves 1's subtree, 3 stays under 2.
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(selected(&hub), Some(2));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        // The seeded draft ("1", fully selected) cleared to the
+        // empty form — the root's display form, the detach.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Backspace, KeyModifiers::empty()),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            rows(&hub),
+            vec![(1, 0), (2, 0), (3, 1)],
+            "the detach flattened 2's row; 3 follows its parent"
+        );
+        // A cross-branch re-parent moves the row: 3 grows from 1 —
+        // the row moves under 1's subtree, and the SELECTION id
+        // survives the reorder (the stable row identity).
+        for event in [button(true, ROW_2_POINT), button(false, ROW_2_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(
+            selected(&hub),
+            Some(3),
+            "the row press after the reorder selects 3"
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("1"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            rows(&hub),
+            vec![(1, 0), (3, 1), (2, 0)],
+            "the cross-branch re-parent moved 3's row under 1"
+        );
+        assert_eq!(
+            selected(&hub),
+            Some(3),
+            "the selection id survived the reorder"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The outliner row bands at the launch size (the router's own
+    /// geometry): row 0/1/2 and the parent field's press point.
+    const ROW_POINT: [f32; 2] = [100.0, 165.0];
+    const ROW_1_POINT: [f32; 2] = [100.0, 193.0];
+    const ROW_2_POINT: [f32; 2] = [100.0, 221.0];
+    const PARENT_POINT: [f32; 2] = [650.0, 268.0];
+    const TURN_POINT: [f32; 2] = [640.0, 152.0];
+
+    /// WITNESS (the review's LOW — the stale row focus vs the
+    /// visible window): a keyboard focus on a row the layout no
+    /// longer shows (a press on row 1 at the launch size, then a
+    /// resize to the COMPACT panel, whose window holds ONE row)
+    /// activates NOTHING — the activation is bounded by the
+    /// layout's visible row count, never by the focus slot alone;
+    /// the still-visible row 0 keeps its activation (the positive
+    /// control).
+    #[test]
+    fn a_row_focus_beyond_the_visible_window_activates_nothing_after_a_resize() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Compact Focus Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            state
+                .service
+                .create_object("Box".to_owned(), [3.0, 0.0, 2.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let selected = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.outliner.selected(),
+            _ => panic!("the project stays open"),
+        };
+        // A press on row 1 at the launch size: the focus names the
+        // row, the selection its stable id.
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(selected(&hub), Some(2));
+        assert_eq!(hub.keyboard_focus, Some(FocusTarget::Outliner(1)));
+        // The window resizes to the compact panel (its own single
+        // row) — the focus slot survives the resize.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            Event::Window {
+                timestamp: 0,
+                window_id: 1,
+                win_event: WindowEvent::Resized(560, 320),
+            },
+        );
+        assert_eq!(geometry.logical, (560, 320), "the resize took");
+        assert_eq!(
+            geometry.layout().outliner_row_count(),
+            1,
+            "the compact window holds one row"
+        );
+        // Enter on the stale focus: the route is NOT an outliner
+        // activation (the row is invisible), and the dispatched
+        // key leaves the selection untouched.
+        let route = hub.keyboard_route(geometry.layout(), Keycode::Return, false, false, false);
+        assert!(
+            !matches!(route, KeyRoute::ActivateOutliner(_)),
+            "the stale focus past the visible window activates nothing, not {route:?}"
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            selected(&hub),
+            Some(2),
+            "the Enter on the stale focus changed nothing"
+        );
+        // The positive control: the still-visible row 0 keeps its
+        // activation at the compact size.
+        assert_eq!(hub.keyboard_focus, Some(FocusTarget::Outliner(1)));
+        hub.keyboard_focus = Some(FocusTarget::Outliner(0));
+        assert_eq!(
+            hub.keyboard_route(geometry.layout(), Keycode::Return, false, false, false),
+            KeyRoute::ActivateOutliner(0),
+            "the visible row 0 still activates at the compact size"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The journal head's record identity (the equal-value no-op's
+    /// witness: an append advances it, a no-op leaves it).
+    fn journal_head(root: &std::path::Path) -> Option<engine_persist::Hash> {
+        use engine_persist::CanonicalMedium;
+        let mut medium = engine_persist::SqliteMedium::open_read_only(root.join("store.db"))
+            .map_err(|error| error.to_string())
+            .unwrap();
+        medium.head().map_err(|error| error.to_string()).unwrap()
     }
 }

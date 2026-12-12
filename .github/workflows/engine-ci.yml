@@ -2824,13 +2824,24 @@ jobs:
           # raw log); Windows composes 872 -> 885 by the same
           # platform-uniform inference; the heavy sum control moves
           # 1238 -> 1251 in step.
-          expected=888
+          # (wave-1a step 3, 2026-12-12) The per-object parent
+          # reference's full slice: schema-core 9 lib tests + the
+          # inspector parent field / outliner forest rows 8 + the
+          # kind-aware-guard build witness 1 (all platform-
+          # independent, zero cfg gates, no new binaries): MEASURED
+          # 906/53/61 at the lane tree 6ef15657 (rebased onto
+          # b7677fcc) with this step's exact command pair + the
+          # workflow's own awk (independently re-summed by the
+          # orchestrator from the raw log); Windows composes
+          # 885 -> 903 by the platform-uniform inference; the heavy
+          # sum control moves 1251 -> 1269 in step.
+          expected=906
           # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=885 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=903 ;;
           esac
           expected_ignored=53
           expected_results=61

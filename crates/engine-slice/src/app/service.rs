@@ -134,7 +134,12 @@ pub type ServiceResult<T> = Result<T, ServiceError>;
 /// rotation and scale fields compare by bit pattern through the
 /// one seam, so a rotation-only or scale-only change — including a
 /// signed-zero flip or a return to the default that drops the
-/// section — is a REAL revision, never a suppressed edit).
+/// section — is a REAL revision, never a suppressed edit. The
+/// ladder's step 3 carries it to the parent reference: `Option<u64>`
+/// compares BIT-EXACTLY BY TYPE — integer equality admits no
+/// signed-zero class — so a parent-only change (a re-parent, a
+/// detach-to-root that drops the section) is a real revision,
+/// never a suppressed edit).
 /// Translations, rotations, and scales compare by bit pattern (see
 /// [`triples_bit_identical`] — `f32 ==` equates signed zeros);
 /// every other field is bit-exact by type. `PartialEq` on
@@ -157,6 +162,7 @@ fn documents_bit_identical(candidate: &SceneDocument, current: &SceneDocument) -
                     && triples_bit_identical(&candidate.translation, &current.translation)
                     && triples_bit_identical(&candidate.rotation, &current.rotation)
                     && triples_bit_identical(&candidate.scale, &current.scale)
+                    && candidate.parent == current.parent
                     && candidate.assets == current.assets
                     && candidate.definition == current.definition
             })
@@ -806,7 +812,12 @@ impl ProjectService {
     /// value a later [`Self::restore_object`] needs (the structural
     /// undo-of-removal primitive's input). The watermark is never
     /// lowered (a later create cannot collide with an object a
-    /// restore may bring back); an unknown id refuses typed.
+    /// restore may bring back); an unknown id refuses typed, and so
+    /// does an object another object PARENTS TO (the ladder's step
+    /// 3, the `remove_definition` in-use precedent): the successor
+    /// would strand the children's parent edges — a document whose
+    /// decode refuses — so the caller detaches the children first
+    /// (`set_object_parent` to `None`).
     pub fn remove_object(&mut self, id: u64) -> ServiceResult<SceneObject> {
         self.ensure_writable()?;
         let Some(object) = self
@@ -820,6 +831,16 @@ impl ProjectService {
                 "the scene has no object with ID {id}"
             )));
         };
+        if self
+            .document
+            .objects()
+            .iter()
+            .any(|held| held.parent == Some(id))
+        {
+            return Err(ServiceError::Refusal(format!(
+                "the object {id} is parented to by another object (detach the children first)"
+            )));
+        }
         let mut successor = self.document.clone();
         successor.remove(id).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
@@ -1036,11 +1057,52 @@ impl ProjectService {
         self.save_document(&edited)
     }
 
-    /// The step-2 value ops' shared object lookup: the held object
-    /// with this id, cloned for the field write — one lookup shape
-    /// for every single-object value seam (the instance-reference
-    /// door and the two transform doors address the same object
-    /// through it).
+    /// The schema ladder, step 3: sets one object's parent —
+    /// `Some(id)` parents it to the held object, `None` detaches it
+    /// to a root. The edit rides the D2 value seam
+    /// ([`SceneDocument::with_object`]): the parent admission is
+    /// the decoder's own one rule set (a dangling parent, a
+    /// self-parent, or a parent that would close a cycle refuses
+    /// typed — the successor would be a document whose decode
+    /// refuses), and the FA-24 no-op law carries through the
+    /// bit-exact document identity — the parent compares by type
+    /// (`Option<u64>` equality is bit-exact; there is no
+    /// signed-zero class), so setting the parent to the value the
+    /// journal head already stores appends nothing
+    /// (`changed: false`), while the same edit on a v1 head is the
+    /// required first v1→v2 upgrade (a real revision, never
+    /// suppressed; the set_object_definition precedent). A detach
+    /// to `None` DROPS the section from the successor's bytes — a
+    /// real revision, exactly as a re-parent is. A parent change is
+    /// not a translation move and records no undo pair (the
+    /// step-1/2 recorded choice for non-translation value edits;
+    /// the journal's translation pair-diff skips the revision — no
+    /// phantom step, the #211 lesson), and the structural undo of a
+    /// parented subtree's removal stays D3's restore primitive's
+    /// own path.
+    pub fn set_object_parent(
+        &mut self,
+        id: u64,
+        parent: Option<u64>,
+    ) -> ServiceResult<SaveOutcome> {
+        self.ensure_writable()?;
+        let Some(mut object) = self.settable_object(id) else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        object.parent = parent;
+        let edited = self.document.with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        self.save_document(&edited)
+    }
+
+    /// The step-2/step-3 value ops' shared object lookup: the held
+    /// object with this id, cloned for the field write — one lookup
+    /// shape for every single-object value seam (the
+    /// instance-reference door, the two transform doors, and the
+    /// parent door address the same object through it).
     fn settable_object(&self, id: u64) -> Option<SceneObject> {
         self.document
             .objects()
@@ -2446,6 +2508,7 @@ mod tests {
                 translation: [0.0; 3],
                 rotation: [0.0; 3],
                 scale: [1.0, 1.0, 1.0],
+                parent: None,
                 assets: Vec::new(),
                 definition: None,
             })
@@ -2462,6 +2525,7 @@ mod tests {
                 translation: [0.0; 3],
                 rotation: [0.0; 3],
                 scale: [1.0, 1.0, 1.0],
+                parent: None,
                 assets: Vec::new(),
                 definition: None,
             })
@@ -4134,6 +4198,314 @@ mod tests {
             "the head content is exactly the document's bytes"
         );
         drop(audit);
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the ladder's step 3, the parent value op's whole
+    /// law set): a real re-parent is a real revision the reopen
+    /// carries; the same-value set appends nothing (the FA-24 law
+    /// through the parent comparison); a detach to `None` DROPS
+    /// the section — a real revision, exactly as a re-parent is;
+    /// the unknown id and the bad edges (self, dangling,
+    /// cycle-forming) refuse typed appending nothing; a parent
+    /// change is not a translation move — no undo pair in-session
+    /// and no phantom step after the reopen (the step-1/2 recorded
+    /// choice); and the same-value set on a v1 head is the
+    /// REQUIRED first v1→v2 upgrade (never suppressed).
+    #[test]
+    fn parent_value_edits_follow_the_no_op_law_and_leave_history_honest() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let root_id = service.object().id;
+        let child = service
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+
+        // The unknown id and the bad edges refuse typed (the one
+        // admission rule set, mapped), appending nothing.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+        let unknown = service.set_object_parent(9, Some(root_id)).unwrap_err();
+        assert_eq!(
+            unknown,
+            ServiceError::Refusal("the scene has no object with ID 9".to_owned())
+        );
+        let self_parent = service
+            .set_object_parent(child, Some(child))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            self_parent.contains("self-parent"),
+            "the self-parent is the admission's own error: {self_parent}"
+        );
+        let dangling = service
+            .set_object_parent(child, Some(99))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            dangling.contains("dangling-parent"),
+            "the dangling parent is the admission's own error: {dangling}"
+        );
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the refusals appended nothing");
+        drop(audit);
+
+        // The real re-parent: a real revision, durable and carried
+        // by the reopen.
+        let parented = service.set_object_parent(child, Some(root_id)).unwrap();
+        assert!(parented.changed);
+        assert!(matches!(
+            parented.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        assert_eq!(service.object_with(child).unwrap().parent, Some(root_id));
+        let stored = service.document().clone();
+        service.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &stored);
+        assert_eq!(reopened.object_with(child).unwrap().parent, Some(root_id));
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            stored.encode(),
+            "the head content is exactly the document's bytes"
+        );
+        drop(audit);
+
+        // The no-op: setting the SAME parent appends nothing (the
+        // FA-24 law, the same receipt shape).
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+        let no_op = reopened.set_object_parent(child, Some(root_id)).unwrap();
+        assert!(!no_op.changed, "the equal-value parent set is a no-op");
+        assert_eq!(no_op.durability, None);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the no-op appended nothing");
+        drop(audit);
+
+        // The cycle-forming edge: parenting the ROOT to its own
+        // child would close the ring — refused typed, appending
+        // nothing.
+        let cycle = reopened
+            .set_object_parent(root_id, Some(child))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            cycle.contains("parent-cycle"),
+            "the cycle-forming parent is the forest rule's own error: {cycle}"
+        );
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            head,
+            "the cycle refusal appended nothing"
+        );
+        drop(audit);
+
+        // The detach: `None` DROPS the section from the successor's
+        // bytes — a real revision (the absent-when-None law), not a
+        // suppressed edit.
+        let detached = reopened.set_object_parent(child, None).unwrap();
+        assert!(
+            detached.changed,
+            "the detach-to-root is a real revision — the section drops"
+        );
+        assert!(matches!(
+            detached.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        assert_eq!(reopened.object_with(child).unwrap().parent, None);
+        reopened.close().unwrap();
+        let detached_reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(detached_reopened.object_with(child).unwrap().parent, None);
+        detached_reopened.close().unwrap();
+
+        // History honesty (the #211 lesson, the recorded choice): a
+        // parent change is not a translation move — no undo pair
+        // in-session, and the reopened walk offers no phantom step.
+        #[cfg(feature = "presentation")]
+        {
+            let mut service = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                service.undo_depth(),
+                0,
+                "the parent edits minted no translation pair"
+            );
+            service.set_object_parent(child, Some(root_id)).unwrap();
+            assert_eq!(
+                service.undo_depth(),
+                0,
+                "an in-session parent edit mints no pair either"
+            );
+            service.close().unwrap();
+            let reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                reopened.undo_depth(),
+                0,
+                "the reopened walk offers no phantom step for the parent edits"
+            );
+            assert_eq!(reopened.object_with(child).unwrap().parent, Some(root_id));
+            reopened.close().unwrap();
+        }
+
+        // The v1-head leg: the same-value set (None -> absent) on a
+        // migrated head is the REQUIRED first v1→v2 upgrade — a
+        // real revision (the FA-24 law through the new seam).
+        let v1_dir = root.join("v1-route");
+        create_v1_project(&v1_dir, &[[1.25, 0.0, -1.5]]);
+        let mut service = ProjectService::open(&v1_dir).unwrap();
+        let id = service.object().id;
+        let mut audit = SqliteMedium::open_read_only(v1_dir.join("store.db")).unwrap();
+        let v1_head = audit.head().unwrap();
+        drop(audit);
+        let upgrade = service.set_object_parent(id, None).unwrap();
+        assert!(upgrade.changed, "the v1 head's first scene event is real");
+        assert!(matches!(
+            upgrade.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        let mut audit = SqliteMedium::open_read_only(v1_dir.join("store.db")).unwrap();
+        assert_ne!(
+            audit.head().unwrap(),
+            v1_head,
+            "the equal-value set on a v1 head appended the upgrade revision"
+        );
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            service.document().encode(),
+            "the head content is now the v2 form"
+        );
+        drop(audit);
+        // And the stored value now no-ops.
+        let repeated = service.set_object_parent(id, None).unwrap();
+        assert!(!repeated.changed);
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the unified bit-exact no-op law, the #226 hazard's
+    /// step-3 arm — pinned at the raw-save door): a candidate
+    /// differing from the head ONLY in a parent edge is a REAL
+    /// revision, never a suppressed edit — an incomplete
+    /// `documents_bit_identical` (one that omitted the parent
+    /// comparison) would no-op it away and silently drop it from
+    /// the journal. The candidates are built through the value
+    /// seams (identical ids, watermarks, and structure — the
+    /// successor law admits a VALUE change on the existing
+    /// objects).
+    #[test]
+    fn parent_only_changes_are_real_revisions_through_the_raw_save_door() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let root_id = service.object().id;
+        let child = service
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        service.set_object_parent(child, Some(root_id)).unwrap();
+        let stored = service.document().clone();
+        service.close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        assert_eq!(service.document(), &stored);
+
+        // The re-parent-only candidate: the ONLY difference is the
+        // parent edge (a grandchild chain — the second object
+        // re-parented to a THIRD minted object, then that object
+        // removed... the simple form: the same two objects, the
+        // child detached and re-parented — each edit changes only
+        // the parent field).
+        let mut detached = stored.clone();
+        let mut object = detached.objects()[1].clone();
+        object.parent = None;
+        detached = detached.with_object(object).unwrap();
+        let saved = service.save_document(&detached).unwrap();
+        assert!(
+            saved.changed,
+            "a detach-only edit is a real revision, never a no-op"
+        );
+        assert!(matches!(
+            saved.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        // The re-parent-only candidate: the child re-parented back.
+        let mut reparented = service.document().clone();
+        let mut object = reparented.objects()[1].clone();
+        object.parent = Some(root_id);
+        reparented = reparented.with_object(object).unwrap();
+        let saved = service.save_document(&reparented).unwrap();
+        assert!(
+            saved.changed,
+            "a re-parent-only edit is a real revision, never a no-op"
+        );
+        // Every real revision is durable — nothing was swallowed.
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.object_with(child).unwrap().parent,
+            Some(root_id),
+            "the parent-only revisions reopened as their final value"
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the ladder's step 3, the in-use removal — the
+    /// remove_definition precedent): an object another object
+    /// parents to refuses removal (the successor would strand the
+    /// children's parent edges — a document whose decode refuses),
+    /// the refusal appends nothing, and the removal proceeds once
+    /// the child detaches; the reopened project holds the honest
+    /// post-removal state, and the D3 restore primitive re-admits
+    /// the removed object with a legal parent edge.
+    #[test]
+    fn remove_object_refuses_while_parented_to() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let root_id = service.object().id;
+        let child = service
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        service.set_object_parent(child, Some(root_id)).unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+
+        // The in-use refusal: the parented-to object refuses the
+        // removal, appending nothing.
+        let refusal = service.remove_object(root_id).unwrap_err();
+        assert_eq!(
+            refusal,
+            ServiceError::Refusal(
+                "the object 1 is parented to by another object (detach the children first)"
+                    .to_owned()
+            )
+        );
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            head,
+            "the in-use refusal appended nothing"
+        );
+        drop(audit);
+
+        // Detached, the removal proceeds — and the D3 restore
+        // primitive re-admits the removed object with a LEGAL
+        // parent edge (the child re-parented to the restored
+        // root).
+        service.set_object_parent(child, None).unwrap();
+        let removed = service.remove_object(root_id).unwrap();
+        assert_eq!(removed.id, root_id);
+        service.restore_object(removed).unwrap();
+        service.set_object_parent(child, Some(root_id)).unwrap();
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.objects().len(), 2);
+        assert_eq!(reopened.object_with(child).unwrap().parent, Some(root_id));
         reopened.close().unwrap();
         remove_scratch_root(&root);
     }

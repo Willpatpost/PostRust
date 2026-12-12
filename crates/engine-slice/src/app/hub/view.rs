@@ -9,6 +9,7 @@ use engine_renderer::overlay::{AtlasText, OverlayVertex, push_rect_px};
 use engine_shell::Keycode;
 
 use crate::app::inspector::{AXIS_NAMES, TransformGroup};
+use crate::app::outliner::{OutlinerRow, forest_rows};
 use crate::app::play::{PlayPhase, PlaySession};
 
 use super::{
@@ -209,6 +210,14 @@ pub(super) struct HubView {
     readout: String,
     fitted: String,
     project_path: Option<(std::path::PathBuf, f32, f32, String)>,
+    /// The outliner's derived rows and the derivation walk's
+    /// ancestor stack (the ladder's step 3) — WARMED buffers the
+    /// `forest_rows` derivation clears and refills every build
+    /// (the overlay battery's zero-allocation law; capacity grows
+    /// once for the largest forest a build has served, bounded by
+    /// the visible row cap).
+    outliner_rows: Vec<OutlinerRow>,
+    outliner_stack: Vec<u64>,
     pub(super) vertices: Vec<OverlayVertex>,
     pub(super) extent: (u32, u32),
 }
@@ -476,7 +485,13 @@ impl HubView {
             );
         }
 
-        let object = state.service.object();
+        // The outliner (the ladder's step 3): the parent forest as
+        // rows — a deterministic depth-first order (roots in id
+        // order, children under their parent in id order) derived
+        // on access into the view's warmed buffers, indented by
+        // the capped parent-chain depth. The row identity is the
+        // object's stable id; the visible window is the layout's
+        // own bound.
         let selected = state.outliner.selected();
         let panel = layout.outliner();
         self.surface(layout, panel, EDGE, PANEL);
@@ -487,36 +502,60 @@ impl HubView {
             "Outliner",
             PAPER,
         );
-        let row = layout.outliner_row();
-        let row_focus = hub.keyboard_focus == Some(FocusTarget::Outliner);
-        let row_hover = hub.hovered == Some(FocusTarget::Outliner);
-        let fill = if row_hover {
-            HOVERED
-        } else if selected.is_some() {
-            SELECTED
-        } else {
-            FIELD
-        };
-        self.surface(layout, row, if row_focus { ACCENT } else { EDGE }, fill);
-        if selected == Some(object.id) {
-            self.rect(layout, Rect::new(row.x, row.y, 3.0, row.h), ACCENT);
-        }
-        scratch.clear();
-        write!(scratch, "{}", object.id).unwrap();
-        let id_region = Rect::new(row.x + 8.0, row.y, 36.0, row.h);
-        self.line(layout, id_region, 1.0, &scratch, MUTED);
-        self.line(
-            layout,
-            Rect::new(
-                id_region.right() + 6.0,
-                id_region.y,
-                row.right() - id_region.right() - 14.0,
-                id_region.h,
-            ),
-            1.0,
-            &object.name,
-            PAPER,
+        let objects = state.service.objects();
+        let mut rows = std::mem::take(&mut self.outliner_rows);
+        forest_rows(
+            objects,
+            &mut self.outliner_stack,
+            &mut rows,
+            layout.outliner_row_count(),
         );
+        for (index, row) in rows.iter().enumerate() {
+            let row_band = layout.outliner_row(index);
+            let focused =
+                matches!(hub.keyboard_focus, Some(FocusTarget::Outliner(focus)) if focus == index);
+            let hovered =
+                matches!(hub.hovered, Some(FocusTarget::Outliner(hover)) if hover == index);
+            let fill = if hovered {
+                HOVERED
+            } else if selected == Some(row.id) {
+                SELECTED
+            } else {
+                FIELD
+            };
+            self.surface(layout, row_band, if focused { ACCENT } else { EDGE }, fill);
+            if selected == Some(row.id) {
+                self.rect(
+                    layout,
+                    Rect::new(row_band.x, row_band.y, 3.0, row_band.h),
+                    ACCENT,
+                );
+            }
+            let Some(object) = state.service.object_with(row.id) else {
+                continue;
+            };
+            scratch.clear();
+            write!(scratch, "{}", object.id).unwrap();
+            // The content indents by the capped depth; the hit
+            // target stays the whole row band (the layout's own
+            // law — the target never shrinks with the indent).
+            let indent = layout.outliner_indent(row.depth);
+            let id_region = Rect::new(row_band.x + 8.0 + indent, row_band.y, 36.0, row_band.h);
+            self.line(layout, id_region, 1.0, &scratch, MUTED);
+            self.line(
+                layout,
+                Rect::new(
+                    id_region.right() + 6.0,
+                    id_region.y,
+                    row_band.right() - id_region.right() - 14.0,
+                    id_region.h,
+                ),
+                1.0,
+                &object.name,
+                PAPER,
+            );
+        }
+        self.outliner_rows = rows;
 
         let panel = layout.inspector();
         self.surface(layout, panel, EDGE, PANEL);
@@ -560,7 +599,10 @@ impl HubView {
             let values = state.transform_values(state.inspector.group());
             for (axis, name) in AXIS_NAMES.iter().enumerate() {
                 let rect = layout.inspector_field(axis);
-                let active = state.inspector.is_active() && state.inspector.axis() == axis;
+                // Kind-aware (the review's blocker): the parent
+                // entry highlights its own row below and names no
+                // axis — this test never reads it.
+                let active = state.inspector.is_axis_active(axis);
                 let focused = hub.keyboard_focus == Some(FocusTarget::Axis(axis));
                 let hovered = hub.hovered == Some(FocusTarget::Axis(axis));
                 self.line(
@@ -596,6 +638,54 @@ impl HubView {
                     self.line(layout, field_text_area(rect), 1.0, &scratch, PAPER);
                 }
             }
+            // The parent id-entry (the ladder's step 3): the
+            // panel's first non-f32 row — the full-word label in
+            // the label column, the field below the numeric rows.
+            // Inactive it shows the SELECTED object's durable
+            // parent (the empty form is the root's display form);
+            // active it edits the draft exactly as a numeric field
+            // does (the same caret and select-all machinery).
+            let parent_rect = layout.inspector_parent_field();
+            let parent_active = state.inspector.is_active() && state.inspector.parent_active();
+            let parent_focused = hub.keyboard_focus == Some(FocusTarget::ParentField);
+            let parent_hovered = hub.hovered == Some(FocusTarget::ParentField);
+            self.line(
+                layout,
+                layout.inspector_parent_label(),
+                1.0,
+                "Parent",
+                MUTED,
+            );
+            if parent_active {
+                let draft = state.inspector.draft();
+                let caret = draft
+                    .char_indices()
+                    .nth(state.inspector.caret_chars())
+                    .map_or(draft.len(), |(byte, _)| byte);
+                self.edit_field(
+                    layout,
+                    parent_rect,
+                    draft,
+                    caret,
+                    true,
+                    state.inspector.select_all(),
+                );
+            } else {
+                self.surface(
+                    layout,
+                    parent_rect,
+                    if parent_focused { ACCENT } else { EDGE },
+                    if parent_hovered { HOVERED } else { FIELD },
+                );
+                scratch.clear();
+                if let Some(parent) = selected
+                    && let Some(object) = state.service.object_with(parent)
+                    && let Some(parent_id) = object.parent
+                {
+                    write!(scratch, "{parent_id}").unwrap();
+                }
+                self.line(layout, field_text_area(parent_rect), 1.0, &scratch, PAPER);
+            }
         } else {
             self.lines(
                 layout,
@@ -627,7 +717,7 @@ impl HubView {
             write!(
                 scratch,
                 "Object {}  X {x:.2}  Y {y:.2}  Z {z:.2}",
-                object.id
+                state.service.object().id
             )
             .unwrap();
             self.line(layout, content, 1.0, &scratch, MUTED);

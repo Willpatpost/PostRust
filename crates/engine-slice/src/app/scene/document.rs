@@ -67,8 +67,9 @@
 //! and its scale (a per-axis triple) beside the translation, each
 //! riding its OWN optional section INSIDE the object bytes, in the
 //! canonical TRS order after the translation (rotation, then
-//! scale, then the instance-reference section, then the
-//! asset-reference section — see [`SceneObject::parse_fields`]'s
+//! scale, then the parent-reference section, then the
+//! instance-reference section, then the asset-reference section —
+//! see [`SceneObject::parse_fields`]'s
 //! section walk). Each section is ABSENT while its value equals
 //! its default BY BITS (`[0.0; 3]` / `[1.0; 1.0; 1.0]`), so an
 //! object that never carried a transform value encodes
@@ -80,6 +81,34 @@
 //! `invalid-object` refusal) and compare BIT-EXACTLY at the
 //! service's no-op law (a signed-zero rotation is a real revision
 //! — the #226 law carried to the new triples).
+//!
+//! THE PARENT EXTENSION (the wave-1a schema ladder, step 3: scene
+//! hierarchy authoring): an object optionally names the object it
+//! is parented to — `Option<u64>`, `None` a root — riding its OWN
+//! optional section INSIDE the object bytes AFTER the scale
+//! section and BEFORE the instance-reference section (the
+//! canonical order: transform state, then the scene-graph place,
+//! then the instance, then the art). The section is ABSENT while
+//! `None` — the DEFINITION section's own Option-law (never a
+//! default-bearing section; a present section always carries a
+//! real id), NOT the transform sections' absent-when-default bits
+//! law — so every pre-step document's bytes are IDENTICAL and
+//! every pre-step pin stands unchanged. The admission is THREE
+//! rules, one per invariant, both doors (the #221 law): a parent
+//! naming an object this revision does not hold refuses typed
+//! (`dangling-parent` — the instance-reference rule lifted to the
+//! object collection, post-parse where the collection exists); a
+//! self-parent refuses typed (`self-parent` — its own rule, one
+//! comparison); and the parent graph over the whole document must
+//! be a FOREST — a cycle refuses typed (`parent-cycle`) through
+//! ONE bounded marking walk over the id-sorted collection (O
+//! (objects) walk steps, each object proven exactly once; the
+//! parent-id lookups ride the same binary-search bound the
+//! instance rule set — no depth rule: acyclic plus the count
+//! ceiling bounds depth, so a legal chain may be 65,535 members
+//! deep and the ITERATIVE walk still costs one step per member).
+//! An object another object parents to refuses removal while the
+//! edge holds (the `remove_definition` in-use precedent).
 //!
 //! IDENTITY (§3.1): ids are positive, unique within a revision,
 //! and allocated from the persisted `next_id` watermark (mint,
@@ -107,18 +136,18 @@
 //! `u64::MAX` default anywhere — the F-24 lesson applied to this
 //! anchor from day one). The reserve's honest reach: the
 //! COLLECTION charges are per-element (the object ceiling
-//! 2^16 × 112 ≈ 7.0 MiB — the ladder's step-2 transform triples
+//! 2^16 × 128 = 8.0 MiB — the ladder's step-3 parent reference
 //! grew the object value; MEASURED, `size_of` — the definition
 //! ceiling 2^16 × 56 ≈ 3.5 MiB),
 //! but the DEDUP-PASS charge is on the TOTAL reference count —
 //! every reference every collection carries, BEFORE the distinct
 //! union is deduped (the conservative correct form: a heavily
 //! shared document whose totals exceed the reserve refuses, the
-//! blocker-2 corpus's own witness at 70,345,600 B ≈ 67.1 MiB). The at-ceiling
+//! blocker-2 corpus's own witness at 70,353,920 B ≈ 67.1 MiB). The at-ceiling
 //! collections therefore compose within the 64 MiB budget only
 //! under bounded TOTAL references (e.g. one reference per
-//! definition, the ceiling witness's own shape 13,172,736 B =
-//! 12.5625 MiB — the step-2 transform triples' 112-byte object,
+//! definition, the ceiling witness's own shape 14,221,312 B =
+//! 13.5625 MiB — the step-3 parent-bearing 128-byte object,
 //! re-measured); the
 //! distinct-union ceiling (2^20) is a separate law the totals can
 //! exceed many times over before the union itself refuses.
@@ -320,6 +349,122 @@ fn admit_instance(
         }
     }
     Ok(())
+}
+
+/// The self-parent rule (the ladder's step 3, one rule both
+/// doors): an object's parent is never the object itself — a
+/// self-edge is not a dangling reference (an object DOES hold its
+/// own id), so it is its own typed refusal, one comparison. The
+/// cycle rule below would catch it eventually (a self-edge is a
+/// 1-cycle), but the edge rule names it precisely at the edge,
+/// exactly as the wire's own gates name the offending field.
+fn admit_parent_self(parent: Option<u64>, id: u64) -> Result<(), SaveError> {
+    if parent == Some(id) {
+        return Err(SaveError::Integrity("editor-scene/self-parent"));
+    }
+    Ok(())
+}
+
+/// The dangling-parent rule (the ladder's step 3, one rule both
+/// doors): a held parent must name an object THIS document holds —
+/// the instance-reference rule lifted to the object collection
+/// (post-parse, where the collection exists; the `admit_instance`
+/// precedent's own shape). The held check is a BINARY SEARCH over
+/// the id-sorted collection (the sort is the watermark law's at
+/// every door — decode's ascending gate, the seams' kept-sorted
+/// partition-point insertion), so the probe count is
+/// ⌈log2(len)⌉ + 1 per parented object — bounded at the documented
+/// ceilings on the same bound the instance rule set.
+fn admit_parent_held(parent: Option<u64>, objects: &[SceneObject]) -> Result<(), SaveError> {
+    if let Some(parent) = parent {
+        let at = objects.partition_point(|object| object.id < parent);
+        if !objects.get(at).is_some_and(|object| object.id == parent) {
+            return Err(SaveError::Integrity("editor-scene/dangling-parent"));
+        }
+    }
+    Ok(())
+}
+
+/// The forest rule (the ladder's step 3, one rule both doors): the
+/// parent graph over the document must be a FOREST — one bounded
+/// marking walk over the id-sorted collection. Each object carries
+/// at most one parent edge, so the walk follows chains ITERATIVELY
+/// (no recursion, no depth rule: acyclic plus the 2^16 count
+/// ceiling bounds a legal chain's depth at 65,535, and the walk
+/// costs one step per member regardless). The marking is three
+/// states — unvisited, on the CURRENT walk's path, proven acyclic
+/// by an earlier walk — and every object enters a path at most
+/// once across the whole rule (a proven object is never re-walked),
+/// so the total walk work is O(objects) steps; each step's
+/// parent-id lookup is the same binary search the dangling rule
+/// rides, giving the rule the instance admission's own comparison
+/// bound (objects × (bit-length + 1) at the worst). A node already
+/// on the current path closes a cycle and refuses typed; a node an
+/// earlier walk proved terminates the path (the chains merged).
+fn admit_parent_forest(objects: &[SceneObject]) -> Result<(), SaveError> {
+    // marks[i]: 0 unvisited, 1 on the current walk's path, 2 proven
+    // acyclic by an earlier walk. The path buffer holds the current
+    // walk's members so a terminated walk can prove them all at
+    // once — reusing the allocation across walks (one buffer, the
+    // collection-bounded rule's own transient).
+    let mut marks = vec![0u8; objects.len()];
+    let mut path: Vec<usize> = Vec::new();
+    for start in 0..objects.len() {
+        if marks[start] != 0 {
+            continue;
+        }
+        path.clear();
+        let mut cursor = start;
+        loop {
+            match marks[cursor] {
+                // A node already on THIS walk's path is the cycle
+                // the rule refuses.
+                1 => return Err(SaveError::Integrity("editor-scene/parent-cycle")),
+                // A node an earlier walk proved acyclic terminates
+                // this path — its ancestors are proven with it.
+                2 => break,
+                _ => {}
+            }
+            marks[cursor] = 1;
+            path.push(cursor);
+            // A root terminates the path: nothing above it.
+            let Some(parent) = objects[cursor].parent else {
+                break;
+            };
+            let at = objects.partition_point(|object| object.id < parent);
+            if !objects.get(at).is_some_and(|object| object.id == parent) {
+                // Unreachable through `admit_parents` (the edge
+                // rules refused the dangling parent first); kept
+                // fail-closed rather than panicking so the rule is
+                // safe to call alone.
+                return Err(SaveError::Integrity("editor-scene/dangling-parent"));
+            }
+            cursor = at;
+        }
+        for index in path.drain(..) {
+            marks[index] = 2;
+        }
+    }
+    Ok(())
+}
+
+/// The parent admission — the ONE canonical form every door calls
+/// (the decode's cross-collection phase, `with_object`,
+/// `with_restored_object`, `admit`, and the v1 migration
+/// constructor — the #221 law, one rule per invariant, never a
+/// parallel copy): the two per-object edge rules over every
+/// object, then the forest walk over the whole collection. `create`
+/// needs no call of its own: the mint is a parent-less root, and
+/// adding a root to an admitted forest preserves every parent
+/// invariant (no edge changes, no cycle can close through a root)
+/// — the same delta-admission reasoning `create` already rides for
+/// the instance rule's `definition: None` mint.
+fn admit_parents(objects: &[SceneObject]) -> Result<(), SaveError> {
+    for object in objects {
+        admit_parent_self(object.parent, object.id)?;
+        admit_parent_held(object.parent, objects)?;
+    }
+    admit_parent_forest(objects)
 }
 
 /// The definition-reference admission (the ladder's step 1, one
@@ -731,6 +876,13 @@ impl SceneDocument {
         for object in &objects {
             admit_instance(object.definition, &definitions)?;
         }
+        // The parent admission (the ladder's step 3, one rule both
+        // doors): the cross-collection phase — the edge rules and
+        // the forest walk over the WHOLE collection, post-parse
+        // where every member exists (the same phase the instance
+        // rule runs in; a parent names an object, so no
+        // earlier point can check it).
+        admit_parents(&objects)?;
         Ok(Self {
             next_id,
             objects,
@@ -757,7 +909,16 @@ impl SceneDocument {
     /// holds the rotation/scale defaults, so the migration's encode
     /// is byte-identical to the pre-step form: the definitions and
     /// transform sections are absent, and the v1 born/moved pins
-    /// below remain the migration's byte-level witnesses).
+    /// below remain the migration's byte-level witnesses). The
+    /// parent law carries the same shape: a v1 object decoded from
+    /// pre-step bytes holds `parent: None` (the section absent, the
+    /// migration seeds nothing), while a parent-bearing v1 object
+    /// names another object — one the single-object migrated
+    /// document cannot hold — so the parent admission refuses it
+    /// typed (a self-parent by the self rule, any other id by the
+    /// dangling rule): the v1 form's one-object boundary is the
+    /// honest scope of a v1 parent, exactly as it is for a v1
+    /// instance reference.
     pub fn from_v1_object(object: &SceneObject) -> Result<Self, SaveError> {
         admit_name(&object.name)?;
         admit_fields(
@@ -769,6 +930,7 @@ impl SceneDocument {
         )?;
         admit_references(&object.assets)?;
         admit_instance(object.definition, &[])?;
+        admit_parents(std::slice::from_ref(object))?;
         let next_id = object.id.checked_add(1).ok_or(SaveError::Overflow {
             section: SCENE_DOCUMENT_DOMAIN,
         })?;
@@ -897,7 +1059,11 @@ impl SceneDocument {
     /// definition-less (instantiate through the edit seam) and
     /// transform-default (rotation `[0.0; 3]`, scale
     /// `[1.0; 1.0; 1.0]` — the sections' absent forms; edit through
-    /// the value seams).
+    /// the value seams) and a ROOT (`parent: None` — parent through
+    /// the edit seam; the mint needs no parent re-admission, the
+    /// same delta reasoning the definition-less mint rides: adding
+    /// a root to an admitted forest preserves every parent
+    /// invariant).
     pub fn create(&mut self, name: String, translation: [f32; 3]) -> Result<u64, SaveError> {
         // The collection budgets (§7 rows 1 and 5): the mint that
         // would push the count past the ceiling — or the resulting
@@ -948,6 +1114,7 @@ impl SceneDocument {
                 translation,
                 rotation: super::DEFAULT_ROTATION,
                 scale: super::DEFAULT_SCALE,
+                parent: None,
                 assets: Vec::new(),
                 definition: None,
             },
@@ -958,8 +1125,16 @@ impl SceneDocument {
     /// Removes the object with this id. The watermark is NEVER
     /// lowered (§3.1: never-reuse by construction — a later create
     /// cannot collide with an object an undo may restore); an
-    /// unknown id refuses typed.
+    /// unknown id refuses typed. An object another object PARENTS
+    /// TO refuses the removal (the ladder's step 3, the
+    /// `remove_definition` in-use precedent): the successor would
+    /// strand the children's parent edges — a document whose decode
+    /// refuses — so the caller detaches the children first
+    /// (`set_object_parent` to `None`).
     pub fn remove(&mut self, id: u64) -> Result<(), SaveError> {
+        if self.objects.iter().any(|object| object.parent == Some(id)) {
+            return Err(SaveError::Integrity("editor-scene/object-in-use"));
+        }
         let at = self.objects.partition_point(|object| object.id < id);
         if self.objects.get(at).is_some_and(|object| object.id == id) {
             self.objects.remove(at);
@@ -1027,6 +1202,12 @@ impl SceneDocument {
             &DOCUMENT_DECODE_LIMITS,
         )?;
         admit_union_ceiling(&restored.objects, &restored.definitions)?;
+        // The parent admission over the RESTORED collection (the
+        // ladder's step 3): the restored object's own parent edge
+        // is new state — the edge rules admit it against the
+        // collection it re-enters, and the forest walk admits the
+        // graph it rejoins.
+        admit_parents(&restored.objects)?;
         Ok(restored)
     }
 
@@ -1097,6 +1278,13 @@ impl SceneDocument {
             &DOCUMENT_DECODE_LIMITS,
         )?;
         admit_union_ceiling(&edited.objects, &edited.definitions)?;
+        // The parent admission over the EDITED collection (the
+        // ladder's step 3): a replacement may re-parent its object
+        // — the edge rules admit the new edge, and the forest walk
+        // admits the whole graph (a re-parent can close a cycle no
+        // per-object rule sees). The re-parent is exactly the
+        // `set_object_parent` seam's door.
+        admit_parents(&edited.objects)?;
         Ok(edited)
     }
 
@@ -1150,7 +1338,12 @@ impl SceneDocument {
             total_definition_references,
             limits,
         )?;
-        admit_union_ceiling(&self.objects, &self.definitions)
+        admit_union_ceiling(&self.objects, &self.definitions)?;
+        // The parent admission (the ladder's step 3): the same
+        // canonical form the decode's cross-collection phase and
+        // every value seam consume — the whole-document gate holds
+        // every rule the reader enforces.
+        admit_parents(&self.objects)
     }
 
     /// The derived asset table (§2.2, OD-2): the deduplicated union
@@ -1391,6 +1584,7 @@ mod tests {
 
     use super::super::super::service::DOCUMENT_DECODE_LIMITS;
     use super::super::super::{ProjectRuntime, ProjectService};
+    use super::super::PARENT_SECTION_DOMAIN;
     use super::super::ROTATION_SECTION_DOMAIN;
     use super::super::{
         ASSETS_SECTION_DOMAIN, AssetKind, AssetRef, MAX_SCENE_ASSETS, SCENE_DOCUMENT_DOMAIN,
@@ -1580,6 +1774,54 @@ mod tests {
         "00000040",
         "00000040",
         "00000040",
+    );
+
+    /// The v2 PARENT-BEARING object (the ladder's step 3): the
+    /// born form's shape for a second object ("Pallet", id 2) with
+    /// the parent-reference section riding after the translation —
+    /// the section's tag (8-byte length prefix + the 30-char
+    /// domain) then the parent id as a u64. 111 bytes, hand-derived
+    /// from the wire spec (the parse order: translation, then the
+    /// parent section; the instance and asset sections would
+    /// follow, absent here). The section is 46 bytes: 8 + 30 + 8.
+    const PINNED_PARENT_OBJECT: &str = concat!(
+        "1700000000000000",
+        "706f7374727573742f656469746f722d7363656e652f31",
+        "0200000000000000",
+        "0600000000000000",
+        "50616c6c6574",
+        "000000000000000000000000",
+        "1e00000000000000",
+        "706f7374727573742f656469746f722d7363656e652f706172656e742f31",
+        "0100000000000000",
+    );
+
+    /// The v2 PARENT-BEARING document (the ladder's step 3): the
+    /// 51-byte header (watermark 3, count 2) + the pinned 64-byte
+    /// v1 born form (object 1, a root) + the pinned 111-byte
+    /// parent-bearing object (object 2, parented to 1) VERBATIM —
+    /// 226 bytes, pinned against the encoder below.
+    const PINNED_PARENT_DOCUMENT: &str = concat!(
+        "1700000000000000",
+        "706f7374727573742f656469746f722d7363656e652f32",
+        "02000000",
+        "0300000000000000",
+        "0200000000000000",
+        "1700000000000000",
+        "706f7374727573742f656469746f722d7363656e652f31",
+        "0100000000000000",
+        "0500000000000000",
+        "4372617465",
+        "000000000000000000000000",
+        "1700000000000000",
+        "706f7374727573742f656469746f722d7363656e652f31",
+        "0200000000000000",
+        "0600000000000000",
+        "50616c6c6574",
+        "000000000000000000000000",
+        "1e00000000000000",
+        "706f7374727573742f656469746f722d7363656e652f706172656e742f31",
+        "0100000000000000",
     );
 
     /// The monotonic per-process scratch counter — the journal
@@ -1826,6 +2068,33 @@ mod tests {
             }
         }
         encoder.into_bytes()
+    }
+
+    /// Hand-builds the parent-reference section's wire bytes — the
+    /// exact shape the step-3 object form specifies (the 8-byte
+    /// length prefix + the 30-char domain + the parent id as a
+    /// u64), independent of the encoder under witness.
+    fn parent_section_bytes(parent: u64) -> Vec<u8> {
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/parent/1");
+        encoder.write_u64(parent);
+        encoder.into_bytes()
+    }
+
+    /// Hand-builds one object's minimal v1 bytes with its optional
+    /// parent-reference section — the exact wire shape the step-3
+    /// object form specifies (the parent section AFTER the
+    /// translation and BEFORE the instance/asset sections, which
+    /// are absent in this minimal form), independent of the code
+    /// under witness. `None` omits the section (the
+    /// absent-when-None law — the hand-builder never emits a
+    /// default-bearing section, exactly as the encoder never does).
+    fn object_bytes_with_parent(id: u64, name: &str, parent: Option<u64>) -> Vec<u8> {
+        let mut bytes = object_bytes(id, name, [0.0; 3], &[]);
+        if let Some(parent) = parent {
+            bytes.extend_from_slice(&parent_section_bytes(parent));
+        }
+        bytes
     }
 
     /// Hand-builds one definition's record bytes — the exact wire
@@ -2453,6 +2722,7 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0; 3],
             scale: [1.0, 1.0, 1.0],
+            parent: None,
             assets: full.clone(),
             definition: None,
         };
@@ -2475,6 +2745,7 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0; 3],
             scale: [1.0, 1.0, 1.0],
+            parent: None,
             assets: over,
             definition: None,
         };
@@ -2557,6 +2828,7 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0; 3],
             scale: [1.0, 1.0, 1.0],
+            parent: None,
             assets: shared,
             definition: None,
         };
@@ -2582,6 +2854,7 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0; 3],
             scale: [1.0, 1.0, 1.0],
+            parent: None,
             assets: over,
             definition: None,
         };
@@ -2709,10 +2982,10 @@ mod tests {
     /// 2^20 ceiling; total references 520 × 4,096 = 2,129,920)
     /// decode under a GENEROUS caller reserve, but the production
     /// 64 MiB decode refuses the accumulated T21 ledger (the
-    /// object-collection charge 520 × 112 = 58,240 plus the
-    /// dedup-pass charge 2,129,920 × 33 = 70,287,360 — 70,345,600 >
+    /// object-collection charge 520 × 128 = 66,560 plus the
+    /// dedup-pass charge 2,129,920 × 33 = 70,287,360 — 70,353,920 >
     /// 67,108,864; an `AssetKind` is one byte, so an `AssetRef`
-    /// reserves 33 bytes, and a `SceneObject` reserves 112 — the
+    /// reserves 33 bytes, and a `SceneObject` reserves 128 — the
     /// ladder's transform triples moved the object's footprint at
     /// step 2, re-measured) — and the
     /// value-op admission accepted it,
@@ -3314,6 +3587,7 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0; 3],
             scale: [1.0, 1.0, 1.0],
+            parent: None,
             assets: Vec::new(),
             definition: None,
         };
@@ -3655,6 +3929,7 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0; 3],
             scale: [1.0, 1.0, 1.0],
+            parent: None,
             assets: Vec::new(),
             definition: Some(5),
         };
@@ -3683,6 +3958,7 @@ mod tests {
             translation: [0.0; 3],
             rotation: [0.0; 3],
             scale: [1.0, 1.0, 1.0],
+            parent: None,
             assets: Vec::new(),
             definition: Some(1),
         };
@@ -4241,9 +4517,9 @@ mod tests {
         ));
         // The decode (the production reserve admits the at-ceilings
         // composition: the collections' charges plus one reference
-        // per definition = 2^16 × 112 + 2^16 × 56 + the dedup
-        // pass's 2^16 × 33 = 13,172,736 B = 12.5625 MiB, the
-        // step-2 object re-measured).
+        // per definition = 2^16 × 128 + 2^16 × 56 + the dedup
+        // pass's 2^16 × 33 = 14,221,312 B = 13.5625 MiB, the
+        // step-3 object re-measured).
         let started = std::time::Instant::now();
         let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
             .expect("the production reserve admits the at-ceilings composition");
@@ -4706,5 +4982,487 @@ mod tests {
                 );
             }
         }
+    }
+    /// WITNESS (the ladder's step 3, the absent-when-None law): the
+    /// pinned pre-step documents — born, moved, empty, and the
+    /// step-2 transform-bearing form — decode with `parent: None`
+    /// (the parse seeds the root form for the absent section), so
+    /// the objects this build reads from pre-step bytes carry no
+    /// parent, and the section never appears in their re-encode:
+    /// every pre-step pin stands byte-identically.
+    #[test]
+    fn the_pinned_pre_step3_forms_read_natively_as_parentless() {
+        for pinned in [
+            PINNED_BORN_DOCUMENT,
+            PINNED_MOVED_DOCUMENT,
+            PINNED_EMPTY_DOCUMENT,
+            PINNED_TRANSFORM_DOCUMENT,
+        ] {
+            let bytes = bytes_from_hex(pinned);
+            let document = SceneDocument::decode(&bytes, &limits()).unwrap();
+            assert!(
+                document
+                    .objects()
+                    .iter()
+                    .all(|object| object.parent.is_none()),
+                "an object from pre-step bytes is a root"
+            );
+            assert_eq!(
+                document.encode(),
+                bytes,
+                "the root form re-encodes as the ABSENT section — the pre-step form"
+            );
+        }
+    }
+
+    /// WITNESS (the composed form, the ladder's step 3): a document
+    /// whose second object parents to the first encodes as the
+    /// pinned 51-byte header + the pinned 64-byte born form (object
+    /// 1, a root) + the pinned 111-byte parent-bearing object — 226
+    /// bytes — with the pre-step born form riding VERBATIM at
+    /// offset 51 (the embed property holding at the section
+    /// boundary), the 46-byte parent section at its exact offset
+    /// (8 + 30 + 8), and the form round-trips: decode recovers the
+    /// value field-for-field and re-encoding is the identity on
+    /// bytes. The hand-built twin agrees with the encoder.
+    #[test]
+    fn the_parent_section_document_is_the_pinned_form_and_round_trips() {
+        // The value: a root crate and a pallet parented to it,
+        // through the value seams.
+        let mut document = SceneDocument::empty();
+        let root = document.create("Crate".to_owned(), [0.0; 3]).unwrap();
+        let child = document.create("Pallet".to_owned(), [0.0; 3]).unwrap();
+        assert_eq!((root, child), (1, 2));
+        let mut pallet = document.objects()[1].clone();
+        pallet.parent = Some(root);
+        let document = document.with_object(pallet).unwrap();
+        let bytes = document.encode();
+        assert_eq!(bytes, bytes_from_hex(PINNED_PARENT_DOCUMENT));
+        assert_eq!(
+            bytes.len(),
+            226,
+            "51 header bytes + the 64-byte root + the 111-byte parented object"
+        );
+        assert_eq!(
+            &bytes[51..115],
+            bytes_from_hex(PINNED_V1_BORN_FORM),
+            "the pre-step born form rides verbatim at offset 51 (the embed witness)"
+        );
+        assert_eq!(
+            &bytes[115..],
+            bytes_from_hex(PINNED_PARENT_OBJECT),
+            "the parented object rides verbatim after it — the step-3 embed witness"
+        );
+        // The 46-byte parent section at its exact offset inside
+        // object 2 (65 bytes of object fields precede it).
+        assert_eq!(&bytes[180..226], parent_section_bytes(1));
+        assert_eq!(
+            bytes[180..226].len(),
+            46,
+            "8 + 30 + 8 — the section's own byte math"
+        );
+        // Round trip: field-for-field, then the identity on bytes.
+        let decoded = SceneDocument::decode(&bytes, &limits()).unwrap();
+        assert_eq!(decoded, document);
+        assert_eq!(
+            decoded.objects()[0].parent,
+            None,
+            "the first object is a root"
+        );
+        assert_eq!(
+            decoded.objects()[1].parent,
+            Some(1),
+            "the second is parented to it"
+        );
+        assert_eq!(decoded.encode(), bytes);
+        // The hand-built twin agrees with the encoder.
+        assert_eq!(
+            bytes,
+            document_bytes(
+                DOCUMENT_VERSION,
+                3,
+                2,
+                &[
+                    &object_bytes(1, "Crate", [0.0; 3], &[]),
+                    &object_bytes_with_parent(2, "Pallet", Some(1)),
+                ],
+            ),
+            "the hand-built parent-bearing form and the encoder agree"
+        );
+    }
+
+    /// CORPUS (the parent extension, one rule per invariant): the
+    /// dangling parent (a parent naming an object this revision
+    /// does not hold), the self-parent, the 2-cycle and the 3-cycle
+    /// (the forest rule's marking walk), the duplicate parent
+    /// section, the noncanonical order (a parent section followed
+    /// by a scale section — the scale's canonical slot precedes the
+    /// parent's), a future `/2` parent tag, and the truncated
+    /// section — every case under test, plus the v1 reader's own
+    /// Domain gate on the future tag.
+    #[test]
+    fn parent_refusals_are_typed() {
+        let document_with_objects =
+            |objects: &[&[u8]]| -> Vec<u8> { document_bytes(DOCUMENT_VERSION, 4, 2, objects) };
+        // The dangling parent: object 2 parents to 3 — an id this
+        // two-object revision does not hold.
+        let dangling = document_with_objects(&[
+            &object_bytes(1, "Crate", [0.0; 3], &[]),
+            &object_bytes_with_parent(2, "Pallet", Some(3)),
+        ]);
+        assert_eq!(
+            SceneDocument::decode(&dangling, &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/dangling-parent")
+        );
+        // The self-parent: object 1 parents to itself — its own
+        // typed refusal, one comparison.
+        let self_parent = document_with_objects(&[
+            &object_bytes_with_parent(1, "Crate", Some(1)),
+            &object_bytes(2, "Pallet", [0.0; 3], &[]),
+        ]);
+        assert_eq!(
+            SceneDocument::decode(&self_parent, &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/self-parent")
+        );
+        // The 2-cycle: each object parents to the other.
+        let cycle_2 = document_with_objects(&[
+            &object_bytes_with_parent(1, "Crate", Some(2)),
+            &object_bytes_with_parent(2, "Pallet", Some(1)),
+        ]);
+        assert_eq!(
+            SceneDocument::decode(&cycle_2, &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/parent-cycle")
+        );
+        // The 3-cycle: a three-object ring (count 3, watermark 4).
+        let cycle_3 = document_bytes(
+            DOCUMENT_VERSION,
+            4,
+            3,
+            &[
+                &object_bytes_with_parent(1, "Crate", Some(2)),
+                &object_bytes_with_parent(2, "Pallet", Some(3)),
+                &object_bytes_with_parent(3, "Box", Some(1)),
+            ],
+        );
+        assert_eq!(
+            SceneDocument::decode(&cycle_3, &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/parent-cycle")
+        );
+        // The duplicate parent section: the walk's cursor hands the
+        // second tag back, and the document reader refuses it as
+        // trailing bytes wearing a tag (8 + 30).
+        let mut duplicated = object_bytes_with_parent(1, "Crate", Some(1));
+        duplicated.extend_from_slice(&parent_section_bytes(2));
+        assert_eq!(
+            SceneDocument::decode(
+                &document_bytes(DOCUMENT_VERSION, 2, 1, &[&duplicated]),
+                &limits()
+            )
+            .unwrap_err(),
+            SaveError::Trailing { leftover: 38 },
+            "a second parent section is not an object tag the walk admits"
+        );
+        // The noncanonical order: a parent section followed by a
+        // scale section — the scale's slot precedes the parent's,
+        // so the scale tag hands back (8 + 29). The arm is a
+        // ONE-object document so the handback surfaces as the
+        // trailing-bytes refusal at the definitions gate (with a
+        // following object it surfaces as that object's leading-tag
+        // Domain gate instead — the same fail-closed handback
+        // either way; the parent value never reaches admission).
+        let mut reordered = object_bytes_with_parent(1, "Crate", Some(2));
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/scale/1");
+        for factor in [2.0f32; 3] {
+            encoder.write_u32(factor.to_bits());
+        }
+        reordered.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneDocument::decode(
+                &document_bytes(DOCUMENT_VERSION, 2, 1, &[&reordered]),
+                &limits()
+            )
+            .unwrap_err(),
+            SaveError::Trailing { leftover: 37 },
+            "the scale tag after a parent section is trailing bytes wearing a tag"
+        );
+        // A future parent tag this build does not know: the v1
+        // reader's own Domain gate, and the document reader's
+        // trailing refusal (the fail-closed version law).
+        let mut future = object_bytes(1, "Crate", [0.0; 3], &[]);
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/parent/2");
+        encoder.write_u64(2);
+        future.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneObject::decode(&future).unwrap_err(),
+            SaveError::Domain {
+                expected: ASSETS_SECTION_DOMAIN,
+                observed: "postrust/editor-scene/parent/2".to_owned(),
+            }
+        );
+        assert_eq!(
+            SceneDocument::decode(
+                &document_bytes(DOCUMENT_VERSION, 2, 1, &[&future]),
+                &limits()
+            )
+            .unwrap_err(),
+            SaveError::Trailing { leftover: 38 }
+        );
+        // The truncated section: the tag with only half its parent
+        // id refuses at the raw read (fail-closed, never a partial
+        // value).
+        let mut truncated = object_bytes(1, "Crate", [0.0; 3], &[]);
+        let mut encoder = Encoder::new();
+        encoder.write_str(PARENT_SECTION_DOMAIN);
+        encoder.write_u32(2);
+        truncated.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneDocument::decode(
+                &document_bytes(DOCUMENT_VERSION, 2, 1, &[&truncated]),
+                &limits()
+            )
+            .unwrap_err(),
+            SaveError::Truncated
+        );
+    }
+
+    /// CORPUS (the parent value seams, one rule both doors): the
+    /// replacement, the restore, and the migration constructor
+    /// carry the parent through the SAME admission the decoder
+    /// enforces — a legal re-parent admits and round-trips, a
+    /// dangling, self, or cycle-forming parent refuses with the
+    /// decoder's own error having mutated nothing, the in-use
+    /// removal refuses while a child holds the edge (the
+    /// remove_definition precedent) and proceeds once detached,
+    /// and the migration door (the hand-built single object)
+    /// refuses a parent outright — a one-object document can hold
+    /// no other object to parent to.
+    #[test]
+    fn the_value_seams_admit_parents_and_refuse_bad_edges() {
+        let plain = document_bytes(
+            DOCUMENT_VERSION,
+            3,
+            2,
+            &[
+                &object_bytes(1, "Crate", [0.0; 3], &[]),
+                &object_bytes(2, "Pallet", [0.0; 3], &[]),
+            ],
+        );
+        let document = SceneDocument::decode(&plain, &limits()).unwrap();
+        // The admitted replacement: a re-parent, carried
+        // field-for-field and round-tripping to identical bytes.
+        let mut pallet = document.objects()[1].clone();
+        pallet.parent = Some(1);
+        let edited = document.with_object(pallet).unwrap();
+        let bytes = edited.encode();
+        let decoded = SceneDocument::decode(&bytes, &limits()).unwrap();
+        assert_eq!(decoded, edited);
+        assert_eq!(decoded.objects()[1].parent, Some(1));
+        assert_eq!(decoded.encode(), bytes);
+        // The self-parent: the replacement naming itself.
+        let mut self_parent = document.objects()[1].clone();
+        self_parent.parent = Some(2);
+        assert_eq!(
+            document.with_object(self_parent).unwrap_err(),
+            SaveError::Integrity("editor-scene/self-parent")
+        );
+        // The dangling parent: the replacement naming an unminted
+        // id.
+        let mut dangling = document.objects()[1].clone();
+        dangling.parent = Some(3);
+        assert_eq!(
+            document.with_object(dangling).unwrap_err(),
+            SaveError::Integrity("editor-scene/dangling-parent")
+        );
+        // The cycle-forming parent: object 2 already parents to 1
+        // (the admitted edit above), so parenting 1 to 2 closes the
+        // ring — the forest rule's own refusal.
+        let mut ring = edited.objects()[0].clone();
+        ring.parent = Some(2);
+        assert_eq!(
+            edited.with_object(ring).unwrap_err(),
+            SaveError::Integrity("editor-scene/parent-cycle")
+        );
+        assert_eq!(
+            document.encode(),
+            plain,
+            "the refused edits left the document untouched"
+        );
+        // The restore's door: a previously-minted object re-entering
+        // with a legal parent admits; with a parent the restored
+        // collection no longer holds (removed in between — the D3
+        // hazard) it refuses, exactly as the decode does.
+        let mut single = edited.clone();
+        single.remove(2).unwrap();
+        let mut returning = edited.objects()[1].clone();
+        returning.parent = Some(1);
+        let restored = single.with_restored_object(returning).unwrap();
+        assert_eq!(restored.objects()[1].parent, Some(1));
+        let mut emptied = single.clone();
+        emptied.remove(1).unwrap();
+        let mut orphan = edited.objects()[1].clone();
+        orphan.parent = Some(1);
+        assert_eq!(
+            emptied.with_restored_object(orphan).unwrap_err(),
+            SaveError::Integrity("editor-scene/dangling-parent"),
+            "the restored parent must name an object the RESTORED collection holds"
+        );
+        // The in-use removal (the remove_definition precedent): the
+        // parented-to object refuses while the edge holds, and the
+        // removal proceeds once the child detaches.
+        let before = edited.encode();
+        assert_eq!(
+            edited.clone().remove(1).unwrap_err(),
+            SaveError::Integrity("editor-scene/object-in-use"),
+            "an object another object parents to refuses the removal"
+        );
+        assert_eq!(
+            edited.encode(),
+            before,
+            "the refused removal left the document untouched"
+        );
+        let mut detached = edited.objects()[1].clone();
+        detached.parent = None;
+        let detached = edited.with_object(detached).unwrap();
+        let mut gone = detached.clone();
+        gone.remove(1).unwrap();
+        assert_eq!(gone.objects().len(), 1);
+        assert_eq!(
+            gone.objects()[0].id,
+            2,
+            "never-reuse holds; the child remains"
+        );
+        // The migration constructor's door: a hand-built v1 object
+        // carrying a parent refuses — the single-object migrated
+        // document holds no other object (a self-parent by the self
+        // rule, any other id by the dangling rule; the pure
+        // function never touches the journal).
+        assert_eq!(
+            SceneDocument::from_v1_object(&SceneObject {
+                parent: Some(1),
+                ..SceneObject::default()
+            })
+            .unwrap_err(),
+            SaveError::Integrity("editor-scene/self-parent")
+        );
+        assert_eq!(
+            SceneDocument::from_v1_object(&SceneObject {
+                parent: Some(2),
+                ..SceneObject::default()
+            })
+            .unwrap_err(),
+            SaveError::Integrity("editor-scene/dangling-parent")
+        );
+        // The whole-document gate re-admits the legal shape (the
+        // same canonical form the decode and the seams consume; the
+        // bad shapes cannot be constructed through the seams at all
+        // — FA-05's own point).
+        edited.admit(&limits()).unwrap();
+    }
+
+    /// WITNESS (the bounded forest at the ceilings, the ladder's
+    /// step 3): the DEEPEST legal forest — 2^16 objects, each
+    /// parenting to the NEXT id, the last a root, a chain 65,535
+    /// members deep — decodes under the production reserve (no
+    /// depth rule: acyclic plus the count ceiling bounds depth, and
+    /// the ITERATIVE marking walk costs one step per member), and
+    /// the save-side gate re-admits it. The comparison-count law on
+    /// the measured dimensions: the walk enters each object into a
+    /// path exactly once (2^16 path entries), each entry's parent
+    /// lookup a binary search over the 2^16 sorted ids — at most
+    /// bit-length + 1 comparisons per lookup — so the whole rule
+    /// is bounded at 2^16 × (17 + 1), the instance admission's own
+    /// bound on the same shape. The at-ceilings CYCLE — the same
+    /// ring closed by parenting the last object to the first —
+    /// refuses typed through the same one-walk bound (the refusal
+    /// path traverses the ring once, then closes).
+    #[test]
+    fn the_bounded_forest_admits_at_the_ceilings() {
+        let mut objects: Vec<Vec<u8>> = Vec::with_capacity(MAX_DOCUMENT_OBJECTS as usize);
+        for seq in 0..MAX_DOCUMENT_OBJECTS {
+            // Object seq+1 parents to seq+2; the LAST object (id
+            // 2^16) is the chain's root.
+            let parent = if seq + 1 < MAX_DOCUMENT_OBJECTS {
+                Some(seq + 2)
+            } else {
+                None
+            };
+            objects.push(object_bytes_with_parent(1 + seq, "Obj", parent));
+        }
+        let slices: Vec<&[u8]> = objects.iter().map(|value| value.as_slice()).collect();
+        let wire = document_bytes(
+            DOCUMENT_VERSION,
+            MAX_DOCUMENT_OBJECTS + 1,
+            MAX_DOCUMENT_OBJECTS,
+            &slices,
+        );
+        let started = std::time::Instant::now();
+        let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
+            .expect("the production reserve admits the deepest legal forest");
+        let decode_elapsed = started.elapsed();
+        let held = document.objects().len() as u64;
+        assert_eq!(held, MAX_DOCUMENT_OBJECTS);
+        assert_eq!(
+            document.objects()[0].parent,
+            Some(2),
+            "the chain's first member"
+        );
+        assert_eq!(
+            document.objects()[held as usize - 1].parent,
+            None,
+            "the chain's last member is the root — the 65,535-deep chain"
+        );
+        // The count law on the measured dimensions: one path entry
+        // per object, one binary search per entry (bit-length of
+        // the 2^16 sorted ids is 17, plus the terminal compare).
+        let bit_length = u64::BITS - held.leading_zeros();
+        let comparison_bound = held * (bit_length as u64 + 1);
+        assert_eq!(
+            comparison_bound,
+            MAX_DOCUMENT_OBJECTS * (17 + 1),
+            "the marking walk's comparison bound — the instance admission's own \
+             figure on the same 2^16-member shape"
+        );
+        assert!(
+            comparison_bound < 1_200_000,
+            "bounded: one walk, each object proven exactly once"
+        );
+        // The save-side gate re-admits the whole document — the
+        // same bounded rule every pre-append save runs.
+        let started = std::time::Instant::now();
+        document
+            .admit(&DOCUMENT_DECODE_LIMITS)
+            .expect("the whole-document gate re-admits the deepest legal forest");
+        println!(
+            "at-ceilings deepest-forest witness: {held} objects (depth 65,535), comparison \
+             bound {comparison_bound}, decode {:?}, admit {:?}",
+            decode_elapsed,
+            started.elapsed()
+        );
+        // The at-ceilings cycle: the same ring, closed — the last
+        // object parents to the first. The refusal is typed and its
+        // walk cost is the same one-walk bound (the ring traversed
+        // once, then the cycle closes).
+        let mut ring_objects = objects;
+        *ring_objects.last_mut().unwrap() =
+            object_bytes_with_parent(MAX_DOCUMENT_OBJECTS, "Obj", Some(1));
+        let ring_slices: Vec<&[u8]> = ring_objects.iter().map(|value| value.as_slice()).collect();
+        let ring_wire = document_bytes(
+            DOCUMENT_VERSION,
+            MAX_DOCUMENT_OBJECTS + 1,
+            MAX_DOCUMENT_OBJECTS,
+            &ring_slices,
+        );
+        let started = std::time::Instant::now();
+        assert_eq!(
+            SceneDocument::decode(&ring_wire, &DOCUMENT_DECODE_LIMITS).unwrap_err(),
+            SaveError::Integrity("editor-scene/parent-cycle"),
+            "the at-ceilings ring refuses typed"
+        );
+        println!(
+            "at-ceilings ring refusal: {:?} (one walk over the closed ring)",
+            started.elapsed()
+        );
     }
 }

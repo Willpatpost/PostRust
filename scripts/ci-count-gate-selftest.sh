@@ -745,7 +745,12 @@ done
 # library tests (7 play + 5 physics_replay + 1 hub battery) move the
 # g1 pin 875 -> 888, Windows composes 872 -> 885 (zero cfg gates);
 # the heavy sum control moves 1238 -> 1251 in step.
-[ "$heavy_sum_p" -eq 1251 ] && note "the three heavy-group passed pins sum to the current aggregate (1251)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1251"
+# (wave-1a step 3, 2026-12-12) The parent-reference full slice moves
+# the g1 pin 888 -> 906 (+18: schema-core 9 + UI 8 + the build
+# witness 1; Windows composes 885 -> 903, zero cfg gates); the heavy
+# sum control moves 1251 -> 1269 in step (MEASURED at the lane tree
+# 6ef15657, the workflow's own command pair + awk).
+[ "$heavy_sum_p" -eq 1269 ] && note "the three heavy-group passed pins sum to the current aggregate (1269)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1269"
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 

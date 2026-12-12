@@ -7,6 +7,20 @@ const MIN_HEIGHT: f32 = 320.0;
 const MARGIN: f32 = 20.0;
 const GAP: f32 = 8.0;
 
+/// The outliner's visible row cap (the ladder's step 3): the
+/// non-compact panel reserves a row per slot (the compact panel
+/// keeps its single row — its own shape). The derivation emits at
+/// most this many rows — the honest UI bound beside the data
+/// bound (the forest law and the 2^16 count ceiling bound the
+/// document; the PANEL bounds what renders).
+pub(super) const OUTLINER_ROWS: usize = 6;
+
+/// The outliner's indent cap: the visual indent a row's depth buys
+/// (one step per parent-chain link) stops here — an honest UI
+/// bound beside the data bound (a legal chain may be 65,535 deep;
+/// the row identity stays the object's stable id either way).
+const OUTLINER_INDENT_CAP: u32 = 8;
+
 #[derive(Clone, Copy, Debug)]
 pub(in crate::app::hub) struct Rect {
     pub(super) x: f32,
@@ -161,18 +175,46 @@ impl Layout {
             Rect::new(inspector.x, 110.0, inspector.w, 42.0)
         } else {
             let width = (self.canvas.w * 0.225).clamp(128.0, 240.0);
-            Rect::new(MARGIN, 112.0, width, 78.0)
+            // The panel reserves a slot per visible row (the
+            // ladder's step 3): the heading plus the row window.
+            Rect::new(MARGIN, 112.0, width, 40.0 + OUTLINER_ROWS as f32 * 28.0)
         }
     }
 
-    pub(super) fn outliner_row(self) -> Rect {
+    /// One outliner row's band (the ladder's step 3): the full
+    /// panel-width slot at `index` — the hit target stays the whole
+    /// band regardless of the row's indentation (the CONTENT
+    /// indents, never the target). Row 0 keeps the M3 geometry.
+    pub(super) fn outliner_row(self, index: usize) -> Rect {
         let panel = self.outliner();
         let (top, height) = if self.compact_editor() {
             (22.0, 16.0)
         } else {
             (40.0, 28.0)
         };
-        Rect::new(panel.x + 8.0, panel.y + top, panel.w - 16.0, height)
+        Rect::new(
+            panel.x + 8.0,
+            panel.y + top + index as f32 * height,
+            panel.w - 16.0,
+            height,
+        )
+    }
+
+    /// The outliner's visible row count (the panel's own shape):
+    /// the reserved window non-compact, the single row compact.
+    pub(in super::super) fn outliner_row_count(self) -> usize {
+        if self.compact_editor() {
+            1
+        } else {
+            OUTLINER_ROWS
+        }
+    }
+
+    /// The content indent one row's depth buys (the ladder's step
+    /// 3): `depth × step`, the depth CAPPED — an honest UI bound
+    /// (a legal chain may be 65,535 deep; the indent stops at 8).
+    pub(super) fn outliner_indent(self, depth: u32) -> f32 {
+        depth.min(OUTLINER_INDENT_CAP) as f32 * 12.0
     }
 
     pub(super) fn inspector(self) -> Rect {
@@ -198,6 +240,29 @@ impl Layout {
             panel.w - 42.0,
             height,
         )
+    }
+
+    /// The parent id-entry's field (the ladder's step 3): the
+    /// panel's FIRST non-f32 row — its own slot BELOW the three
+    /// numeric fields, with its label space beside it (the full
+    /// "Parent" name in the label column, so the field sits
+    /// narrower and visually distinct from the axis rows: never a
+    /// fourth transform group).
+    pub(super) fn inspector_parent_field(self) -> Rect {
+        let panel = self.inspector();
+        let (top, height) = if self.compact_editor() {
+            (100.0, 16.0)
+        } else {
+            (144.0, 24.0)
+        };
+        Rect::new(panel.x + 62.0, panel.y + top, panel.w - 74.0, height)
+    }
+
+    /// The parent field's LABEL region (the full word, unlike the
+    /// single-character axis labels).
+    pub(super) fn inspector_parent_label(self) -> Rect {
+        let field = self.inspector_parent_field();
+        Rect::new(self.inspector().x + 12.0, field.y, 48.0, field.h)
     }
 
     pub(super) fn inspector_group(self, index: usize) -> Rect {
@@ -349,8 +414,8 @@ impl Layout {
         logical: (u32, u32),
         position: [f32; 2],
     ) -> Option<usize> {
-        self.hit(self.outliner_row(), self.point(logical, position)?)
-            .then_some(0)
+        let point = self.point(logical, position)?;
+        (0..self.outliner_row_count()).find(|&index| self.hit(self.outliner_row(index), point))
     }
 
     pub(in super::super) fn inspector_field_at(
@@ -360,6 +425,18 @@ impl Layout {
     ) -> Option<usize> {
         let point = self.point(logical, position)?;
         (0..3).find(|&axis| self.hit(self.inspector_field(axis), point))
+    }
+
+    /// Whether the press lands in the parent id-entry's field (the
+    /// ladder's step 3 — the press begins the parent entry; the
+    /// label region is not a target, the field alone is).
+    pub(in super::super) fn inspector_parent_field_at(
+        self,
+        logical: (u32, u32),
+        position: [f32; 2],
+    ) -> bool {
+        self.point(logical, position)
+            .is_some_and(|point| self.hit(self.inspector_parent_field(), point))
     }
 
     pub(in super::super) fn has_outliner(self) -> bool {
@@ -460,6 +537,23 @@ mod tests {
             );
             assert!(layout.inspector().bottom() < layout.editor_status().y);
             assert!(layout.inspector_field(2).bottom() <= layout.inspector().bottom());
+            // The ladder's step 3: the parent id-entry sits BELOW the
+            // three numeric fields, inside the panel, with its label
+            // beside it (never a fourth transform group's slot).
+            let parent = layout.inspector_parent_field();
+            assert!(layout.inspector_field(2).bottom() <= parent.y);
+            assert!(parent.bottom() <= layout.inspector().bottom());
+            assert!(layout.inspector_parent_label().right() <= parent.x);
+            // The outliner's row window: every visible row's band sits
+            // inside the panel, and the panel stays above the status
+            // bar (the reserved slots are panel background when the
+            // forest is shorter than the window).
+            let outliner = layout.outliner();
+            for index in 0..layout.outliner_row_count() {
+                let row = layout.outliner_row(index);
+                assert!(outliner.y < row.y && row.bottom() <= outliner.bottom());
+            }
+            assert!(outliner.bottom() < layout.editor_status().y);
             let inspector = layout.inspector();
             let mut previous_right = inspector.x;
             for index in 0..TRANSFORM_GROUPS.len() {
@@ -484,6 +578,17 @@ mod tests {
             Layout::new((0, 320)).outliner_row_at((780, 460), [100.0, 165.0]),
             None
         );
+        // The ladder's step 3: the row bands hit by INDEX (the
+        // second visible row is its own target), and the parent
+        // field's press target is the field alone.
+        assert_eq!(layout.outliner_row_at((780, 460), [100.0, 193.0]), Some(1));
+        assert_eq!(
+            layout.outliner_row_at((780, 460), [100.0, 330.0]),
+            None,
+            "below the reserved window no row hits"
+        );
+        assert!(layout.inspector_parent_field_at((780, 460), [640.0, 266.0]));
+        assert!(!layout.inspector_parent_field_at((780, 460), [550.0, 266.0]));
         // Windows can report physical pixels as points while asking the app
         // to scale content. At 125% this size stacks the project panels.
         let windows = Layout::for_window((780, 460), (780, 460), 1.25);
