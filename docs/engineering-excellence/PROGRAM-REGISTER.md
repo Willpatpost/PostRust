@@ -685,8 +685,11 @@ file exports them (`:63-109`, re-exports from `:132`). Fix: rewrite the header a
 the current boundary with explicit non-goals; preserve the historical provenance link. [V]
 
 **F-05 — `consequence-batch/1` prose describes a `/2` implementation.** (ERGO — found
-twice: main chat 04:09 report, 09 §2; consolidated as AUD-DOC-02. See the §0 erratum:
-the GLM audit did not find this and its §8 repeated the stale name.)
+twice: main chat 04:09 report, 09 §2; consolidated as AUD-DOC-02. See the §0
+erratum of `dec2consolidated.md` — removed at the 2026-12-11
+consolidation, readable at `4d0fd29` (the [document-history](README.md#document-history)
+row maps it): the GLM audit did not find this and its §8 repeated the stale
+name.)
 `pipeline.rs:204` defines `CONSEQUENCE_BATCH_DOMAIN` as
 `sektor7/engine-persist/consequence-batch/2` (schema value 2); stale `/1` prose at
 `:17`, `:30`, `:1613`, `:2614`, `:2885`. `crossing.rs:3321` already names `/2`

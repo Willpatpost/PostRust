@@ -1894,6 +1894,42 @@ print both families separately.
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-P2-macos-runtime-stack.md)
 
+### 2. The gating evidence (the consolidated record's measurements)
+
+- **THE BLOCKER (measured):** macOS 26 does NOT search
+  `/usr/local/lib` — the loader at `/usr/local/lib` is found ONLY
+  via `DYLD_FALLBACK_LIBRARY_PATH=/usr/local/lib`, which every GUI
+  leg of the battery needed. A double-clicked portable alpha cannot
+  rely on an env var. **This is the P2 blocker for double-click
+  distribution.**
+- The loader-absent launch already refuses cleanly typed:
+  `no Vulkan loader available` + the dlopen trace (the existing
+  `RendererError::NoLoader` family) — the refusal arm exists and is
+  graceful; what is missing is discovery of a bundled stack.
+- Default driver proven **MoltenVK** (patch `357`) by differential
+  run against the second Metal-backed ICD (KosmicKrisp/Mesa, loader
+  `1.4.363`); the engine runs on BOTH, `--corner --validation on`
+  601 frames **validation 0/0 on both**.
+- `VK_EXT_metal_surface` present — the engine's only
+  surface-extension need.
+- GUI walkthrough-class parity with Windows ACHIEVED at `5c9d9d9`
+  modulo the loader env var (packaging, not an engine defect): B0
+  hub, B1 the full authoring loop (import/drag/save, undo-redo
+  0-byte identities, numeric edit, play/WASD/pause/step/stop,
+  quit-relaunch-reopen, undo-after-reopen machine-proven), B2 window
+  gymnastics (0-byte resize/minimize identities, focus-loss mid-drag
+  cancel), B3 the fail-closed refusal battery — zero console output,
+  zero crashes across ~46 states.
+- Cosmetic quirk: MoltenVK's version string reads "Vulkan 1.1.357"
+  (the patch field) — no action.
+
+*(Restored 2026-12-12, verbatim from `4d0fd29` —
+`git show 4d0fd29:docs/engineering-excellence/DECISION-P2-macos-runtime-stack.md` §2 —
+dropped by the 2026-12-11 consolidation; heading level adapted. Section 5's
+"the consolidated record" (the P0-mac campaign-log record named below, sha256-pinned)
+resolves here.)*
+
+
 ### 3. The option space (the companion plan's P2 stage, verbatim)
 
 - **(a1) Bundle + self-configure:** ship `libvulkan.dylib` + the
@@ -1914,10 +1950,46 @@ print both families separately.
   post-build binary mutation — fragile, off house style; expected
   REJECTED, recorded as considered.
 
+### 4. The evidence per option
+
+- **(a1):** fits every measured fact — no dylib needs to touch a
+  system path (the blocker is only DISCOVERY, and loading by
+  explicit path answers it); the engine already runs on MoltenVK
+  with validation 0/0 (the exact driver the bundle would ship); the
+  loader-absent refusal already exists typed (the fail-closed arm
+  is an extension, not a new surface); licensing is clear
+  (Apache-2.0, §8 below). Cost: a small renderer code change with
+  witnesses, plus an owner-side assembly step in the recipe.
+- **(a2):** ALSO answers the blocker (the launcher exports
+  `DYLD_FALLBACK_LIBRARY_PATH` before the exe starts, which dyld
+  honors at launch), with zero code change — but the Terminal
+  window on every double-click, the close-kills-app class returning
+  through that Terminal, and a two-file front door (script + exe)
+  that the walkthrough's "double-click the alpha" bar does not
+  meet. Rejected on UX + parity grounds, not feasibility.
+- **(b):** the heaviest ask of testers (an SDK install for a
+  portable alpha contradicts §1e's self-contained-directory law in
+  spirit), and on macOS 26 the SDK's own `/usr/local/lib` install
+  is STILL not on the default search — the env var would be needed
+  anyway, making (b) strictly worse than the launcher form. The
+  honest fallback only if (a1) proves unsound in verification.
+- **(c):** post-build binary mutation of the shipped loader —
+  fragile across loader versions, off house style (we do not patch
+  artifacts we did not build), and unnecessary given (a1)'s
+  explicit-path loading. **Expected REJECTED; recorded as
+  considered.**
+
+*(Restored 2026-12-12, verbatim from `4d0fd29` —
+`git show 4d0fd29:docs/engineering-excellence/DECISION-P2-macos-runtime-stack.md` §4 —
+dropped by the 2026-12-11 consolidation; heading level adapted. Section 6.2's
+"rejected at the option level (§4)" and section 10's "§3/§4/§5" resolve here.)*
+
+
 ### 5. The selected option (a1) + its trades — RATIFIED
 
 **RATIFIED: the a1 selection itself** (vs a2/b/c above). The
-consolidated record's §4-1 finding states the expectation ("P2 must
+consolidated record's §4-1 finding (the P0-mac campaign-log record —
+§2's provenance above; its §4 finding 1) states the expectation ("P2 must
 bundle/self-configure"); this doc drafted the shape; the owner
 directive of 2026-12-03 selected a1.
 

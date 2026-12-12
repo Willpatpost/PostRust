@@ -892,6 +892,66 @@ points here.
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/R3-RIG-LEG-PREP.md)
 
+### 0. What this lane verified at `39a22c2` (the pod-side legs — DONE)
+
+The M5 gate's headless replay/sample checks, run headless
+(`--no-default-features --features sqlite`, the E10 composition) at the
+settled head. Full evidence: the lane report
+(`~/postrust-logs/review-campaign/reports/dec2-r3prep-39a22c2.md`) and the
+raw logs (`/tmp/opencode/r3prep-*.log`, the campaign logs dir per the relay's
+standing rule) — both dead paths from the previous pod; the tables below are
+the surviving in-tree record. Every command exited 0; **no pin moved**.
+
+| Check | Command (CI-verbatim where CI runs it) | Exit | Result |
+|---|---|---:|---|
+| E10 headless check | `cargo check -p engine-slice --no-default-features --features sqlite` | 0 | clean |
+| E10 headless graph | `cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite` + the CI grep | 0 | `HEADLESS_GRAPH=CLEAN` (no sdl3/ash/vulkan/naga/wayland/cmake-rs/engine-renderer/engine-shell) |
+| E10 headless battery | `cargo test -p engine-slice --no-default-features --features sqlite --lib --bins --test presentation_feature --test headless_surface` | 0 | **lib 134/0** (the pin), main 12/0, headless_surface 5/0, presentation_feature 2/0 |
+| E10 fingerprint parity | headless `--fingerprint-selftest` vs default | 0 | byte-identical, `engine=6504123a47cab66f` / `state=937bd3b6f56f07e0` |
+| SHELL-15 headless clippy | `cargo clippy -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings` | 0 | clean |
+| Replay fixture (headless) | `cargo test -p engine-slice --no-default-features --features sqlite --test replay_fixture` | 0 | 4/0 — the live checkpoint table prints and matches `PINNED_CHECKPOINTS` (`replay_fixture.rs:200`) through tick 210 |
+| Sample identity (headless) | `cargo test -p engine-slice --no-default-features --features sqlite --test sample_alpha` | 0 | 1/0 — the headless-clean identity pin (`sample_alpha.rs:293`): file 2056 B, content hash `ddc12a3b…`, admitted-mesh identity `0f1fdfa6…` |
+| Headless sibling demos | `--playable-headless`, `--combat-headless`, `--combat-failure-headless`, `--encounter-headless`, `--encounter-failure-headless`, `--encounter-wave-headless`, `--encounter-wave-failure-headless` | 0 | all exit 0, every double-run byte-IDENTICAL; outputs match the tree's pinned literals (`combat_world.rs:225` `e134e82fe6aea0b1`; `encounter_world.rs:693`/`:697` `5c2fb1529ab9b403` / `ba3d8b535353342c`) |
+| corner in the headless build | `--corner` | 1 | the typed feature refusal (the E10 surface contract, pinned by `headless_surface.rs`'s refusal battery) — corner's authored content IS exercised headless through the lib battery's `corner_behavior`/`corner_routes` tests (inside the 134) |
+| Bounded headless campaign | `--demo-persist <dir> --headless --ticks 3` | 0 | founded, closed clean (the journal-recovery replay path) |
+| Graphical campaign form headless | `--demo-persist <dir>` (no `--headless`) | 1 | the typed `presentation` refusal directing to `--headless` |
+| Fingerprint selftest (CI shape, double run) | `cargo run -q -p engine-slice -- --fingerprint-selftest` ×2 | 0 | both runs `engine=6504123a47cab66f` / `state=937bd3b6f56f07e0` — the standing pins hold EXACTLY |
+| Save selftest (CI shape, double run) | `cargo run -q -p engine-slice -- --save-selftest` ×2 | 0 | both runs `save-len=1209` / `save-fnv=c6c1b46c7d21843b` — the standing pins hold EXACTLY |
+
+FIRST-RUN.txt doc-truth spot checks (read-only, all verified at `39a22c2`):
+the hub's button set New/Open/Recent/Settings/Guides/Quit
+(`app/hub/view.rs:37`–`:79`); the project shortcuts S/C/P/I/Q
+(`app/hub/view.rs:225`–`:262`); the play surface P pause / T "Step One Tick" /
+Esc Stop / Q Quit (`app/hub/view.rs:282`–`:346`); movement WASD + Space jump +
+Shift sprint + C camera toggle (`player_controls.rs:26`–`:33`,
+`app/hub/run.rs:340`–`:341`); Ctrl+Z/Ctrl+Y undo/redo (`app/hub.rs:1154`–`:1155`);
+the project files `store.db` / `journal.t1` (`app.rs:86`–`:87`); the per-user
+preferences roots `%LOCALAPPDATA%\PostRust`, `~/.config/postrust`,
+`~/Library/Application Support/PostRust` (`app/preferences.rs:145`–`:152`);
+the relocated-copy refusal `journal-root/location-mismatch`
+(`crossing.rs:3483`); the strict glTF subset — skins, animations, morph
+targets, cameras, images, scene graphs all refuse typed (`app/gltf.rs:55`–`:60`).
+
+**The replay surface the tree has TODAY** (the R3 gate language vs reality):
+the M4 shareable deterministic bug-report fixture EXISTS and is headless-clean
+(`tests/replay_fixture.rs` — `PlaySession::run_scripted` +
+`PlaySession::fingerprint_hex`, the pinned checkpoint table, the two bite
+controls, the sqlite-gated restart leg); the journal partial-replay machinery
+(`engine-persist/src/envelope.rs`, `recovery.rs`) and the staging replay log
+(`engine-renderer/src/vulkan/staging.rs`) are the persistence/renderer halves;
+the R4 1a scripting-seam replay fixture is FUTURE work this lane did NOT
+touch (its own register row, BLOCKED-ON-OWNER CD-11 adjacency). The gate's
+"headless replay/sample checks" are therefore satisfied TODAY by the replay
+fixture battery + the sample identity pin + the headless campaign replay —
+all green above.
+
+*(Restored 2026-12-12, verbatim from `4d0fd29` —
+`git show 4d0fd29:docs/engineering-excellence/R3-RIG-LEG-PREP.md` §0 — dropped by the
+2026-12-11 consolidation; heading level adapted. Section 1.1 step 4's "§0's
+commands" and section 1.3's "which the tree pins headlessly — §0" resolve here.)*
+
+---
+
 ### 1. Owner leg 1 — the clean-Windows walkthrough (the exit demonstration)
 
 The M5 exit demonstration (`EDITOR-ROADMAP.md:85`), in its ratified current
