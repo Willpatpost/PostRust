@@ -438,7 +438,13 @@ n=$(grep -c 'expected_results=' "$wf")
 # verifier of record.
 
 # Three core/animation cases and one renderer comparison.
-aggregate_passed=2141
+# (r4-1c, 2026-12-12) The dynamics core's 19 engine-core tests move
+# the core shard pin 757 -> 776 (MEASURED at the lane tree be626b4,
+# this step's exact command, the workflow's own awk); the Darwin leg
+# composes 686 -> 705 by the platform-uniform inference (pure
+# integer/f32 tests, no cfg gates, no new binaries); the shard sum
+# control moves 2141 -> 2160 in step.
+aggregate_passed=2160
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -508,10 +514,10 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=686' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=705' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 686/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 705/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
@@ -733,7 +739,11 @@ done
 # binaries).
 # The UI adds 20 unconditional tests in g1, including four from its
 # review. The Windows g1 result was 866/53/61 at tree 4e912cc0.
-[ "$heavy_sum_p" -eq 1238 ] && note "the three heavy-group passed pins sum to the current aggregate (1238)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1238"
+# (r4-1c, 2026-12-12) The play-seam dynamic crate's 13 engine-slice
+# library tests (7 play + 5 physics_replay + 1 hub battery) move the
+# g1 pin 875 -> 888, Windows composes 872 -> 885 (zero cfg gates);
+# the heavy sum control moves 1238 -> 1251 in step.
+[ "$heavy_sum_p" -eq 1251 ] && note "the three heavy-group passed pins sum to the current aggregate (1251)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1251"
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 
