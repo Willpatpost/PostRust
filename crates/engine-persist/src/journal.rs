@@ -3007,7 +3007,16 @@ impl T1Journal {
                 .create_new(true)
                 .open(path)
             {
-                Ok(file) => (file, true),
+                Ok(file) => {
+                    // (PERSIST-RACE) The deterministic interleaving
+                    // seam's creator park point — creation ownership
+                    // just obtained, the bound header not yet
+                    // published. Test-only (feature-gated); a no-op
+                    // in every production build.
+                    #[cfg(feature = "crash-test-seams")]
+                    creation_gap_seam::pause_creator();
+                    (file, true)
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     // A concurrent creation obtained the ownership:
                     // adopt-or-refuse through the existing-file
@@ -3067,8 +3076,21 @@ impl T1Journal {
             platform_tier: platform_tier(),
         };
         let header = bound_header_bytes(founding, root_id);
-        match read_bound_header(&reader.read_probe(header.len())?, founding, root_id)? {
-            BoundHeaderState::Fresh => {
+        let header_state = read_bound_header(&reader.read_probe(header.len())?, founding, root_id);
+        // (PERSIST-RACE) The deterministic interleaving seam's
+        // admission-read report — the header state this attempt's
+        // admission read observed, recorded for a competitor-armed
+        // thread (the scenario's competing attempt). Test-only
+        // (feature-gated); a no-op in every production build.
+        #[cfg(feature = "crash-test-seams")]
+        creation_gap_seam::note_header_read(match &header_state {
+            Ok(BoundHeaderState::Fresh) => creation_gap_seam::ObservedHeader::Fresh,
+            Ok(BoundHeaderState::TornCreation { .. }) => creation_gap_seam::ObservedHeader::Torn,
+            Ok(BoundHeaderState::Matching { .. }) => creation_gap_seam::ObservedHeader::Matching,
+            Err(_) => creation_gap_seam::ObservedHeader::Refused,
+        });
+        match header_state {
+            Ok(BoundHeaderState::Fresh) => {
                 if !created_here {
                     // (Option B) An EXISTING zero-byte file is
                     // preserved evidence of an unintelligible prior
@@ -3094,7 +3116,7 @@ impl T1Journal {
                 journal.state =
                     JournalState::empty_bound(hash_object(&header), header.len() as u64);
             }
-            BoundHeaderState::TornCreation { byte_len } => {
+            Ok(BoundHeaderState::TornCreation { byte_len }) => {
                 // (Option B) THE CONSERVATIVE AMBIGUOUS-RECOVERY
                 // POLICY (the owner's selection): the automatic
                 // repair of a torn bound-header prefix is PROHIBITED
@@ -3112,7 +3134,7 @@ impl T1Journal {
                     ),
                 });
             }
-            BoundHeaderState::Matching { header_hash } => {
+            Ok(BoundHeaderState::Matching { header_hash }) => {
                 // (F4-R12) THE EMPTY-RESIDUE ADMISSION: the trusted
                 // bootstrap's ordering journals nothing before the
                 // binding publication, so a genuine interrupted-
@@ -3140,6 +3162,7 @@ impl T1Journal {
                 journal.state = state;
                 journal.resolve_tail()?;
             }
+            Err(error) => return Err(error),
         }
         Ok(journal)
     }
@@ -3988,6 +4011,15 @@ pub fn open_lock_file(path: &Path) -> Result<File, JournalError> {
             Ok(()) => return Ok(lock),
             Err(TryLockError::Error(source)) => return Err(io_err("lock journal", path, source)),
             Err(TryLockError::WouldBlock) => {
+                // (PERSIST-RACE) The deterministic interleaving
+                // seam's lock-contention report — this attempt's
+                // sidecar-lock attempt found the lock held (a live
+                // creator holds the serialization boundary),
+                // recorded for a competitor-armed thread. Test-only
+                // (feature-gated); a no-op in every production
+                // build.
+                #[cfg(feature = "crash-test-seams")]
+                creation_gap_seam::note_lock_contended();
                 let until = deadline.get_or_insert_with(|| Instant::now() + TIMEOUT);
                 let remaining = until.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
@@ -3998,6 +4030,259 @@ pub fn open_lock_file(path: &Path) -> Result<File, JournalError> {
                 std::thread::sleep(remaining.min(Duration::from_millis(10)));
             }
         }
+    }
+}
+
+/// Test-only (the RMD-03/T2-B compile-time isolation pattern, the
+/// ARM_RECLAIM precedent): the deterministic interleaving control
+/// for the bound-journal bootstrap's create→header-publication gap
+/// (PERSIST-RACE, 2026-12-12) — the window two independent CI runs
+/// hit as a flaky corruption-typed refusal (PR #257 run 49014696810
+/// and PR #260 run 49033827799, both the Windows g1 leg's
+/// `the_concurrent_creation_is_race_safe`). A flaky-only witness is
+/// not acceptable evidence for a window this narrow, so the seam
+/// parks the creating thread deterministically INSIDE the gap
+/// (creation ownership obtained, the bound header not yet
+/// published) and passively reports the competing attempt's first
+/// progress at the serialization boundary — letting the controlling
+/// test hold the creator's release until the competitor has
+/// actually reached the boundary, forcing the exact interleaving
+/// the CI flake hit by luck (the racy ordering: the competitor's
+/// admission read lands while the creator is still mid-gap) and
+/// its fixed counterpart (the serialized ordering: the competitor's
+/// first lock attempt finds the live creator's lock held).
+///
+/// The park and the progress hooks are MODE-SELECTED and
+/// THREAD-LOCAL: a creator-armed thread parks once right after
+/// obtaining creation ownership; a competitor-armed thread's
+/// boundary events — its admission read completing, its first
+/// sidecar-lock attempt finding the lock held — are recorded into
+/// the scenario (first event wins). No armed thread ever blocks the
+/// protocol itself: the competitor runs to completion on its own,
+/// so the orchestration is deadlock-free in both the racy and the
+/// fixed orderings.
+///
+/// (The PERSIST-11 lesson) THE ARMING IS THREAD-LOCAL: a
+/// process-global arm sabotages every parallel test in the same
+/// binary that creates a bound journal (the racing-seal incident's
+/// exact shape). Only the thread that armed the seam parks or
+/// reports; every other thread's creation proceeds untouched (the
+/// thread-locality witness pins this). The handshake channel is
+/// single-scenario: [`begin_scenario`] resets it, and the battery's
+/// seam tests serialize themselves against each other (a test-file
+/// mutex), so only one scenario is ever active.
+///
+/// COMPILE-TIME ISOLATED: exists ONLY under engine-persist's
+/// `crash-test-seams` feature (forwarded from engine-slice's, which
+/// the heavy shard's battery enables) — the production build
+/// carries neither the arm nor the pause nor the progress hooks
+/// (the CI's feature-disabled artifact check nm-verifies the
+/// absence).
+#[cfg(feature = "crash-test-seams")]
+#[doc(hidden)]
+pub mod creation_gap_seam {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// Every park's bound: a wedged or broken test fails on its own
+    /// asserts; no armed thread ever waits forever.
+    const CAP: Duration = Duration::from_secs(30);
+
+    /// The arming modes — what THIS thread's attempt is in the
+    /// controlled interleaving.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        /// The creating attempt: parks once immediately after
+        /// obtaining creation ownership (the data file created, the
+        /// bound header not yet written).
+        Creator,
+        /// The competing attempt: its serialization-boundary events
+        /// are reported into the scenario.
+        Competitor,
+    }
+
+    thread_local! {
+        /// The arming — set on THIS thread before the attempt whose
+        /// interleaving the test controls.
+        static ARMED: Cell<Option<Mode>> = const { Cell::new(None) };
+    }
+
+    /// The single-scenario handshake channel (the creator's park
+    /// plus the competitor's first boundary event; the controlling
+    /// test and the two armed threads are its only touchers — see
+    /// the module doc's serialization contract).
+    static HANDSHAKE: Mutex<Handshake> = Mutex::new(Handshake {
+        creator_parked: false,
+        creator_released: false,
+        competitor_progress: None,
+    });
+    static SIGNAL: Condvar = Condvar::new();
+
+    /// How many threads have actually parked (the thread-locality
+    /// witness's oracle: exactly the armed thread, never a
+    /// bystander).
+    static PARKS: AtomicU32 = AtomicU32::new(0);
+
+    struct Handshake {
+        creator_parked: bool,
+        creator_released: bool,
+        competitor_progress: Option<CompetitorProgress>,
+    }
+
+    /// The competing attempt's first observable progress at the
+    /// serialization boundary (first event wins).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum CompetitorProgress {
+        /// Its admission read completed — the header state the
+        /// competitor observed on the journal file.
+        HeaderRead(ObservedHeader),
+        /// Its sidecar-lock attempt found the lock held — a live
+        /// creator holds the serialization boundary.
+        LockContended,
+    }
+
+    /// The header state a competing attempt's admission read
+    /// observed.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum ObservedHeader {
+        /// An empty (zero-byte) file — the mid-creation state in
+        /// the racy ordering, preserved evidence in any other.
+        Fresh,
+        /// A torn bound-header prefix.
+        Torn,
+        /// The complete expected header.
+        Matching,
+        /// A malformed, foreign, or mismatched header (the typed
+        /// refusal preceded the classification).
+        Refused,
+    }
+
+    /// Opens a fresh handshake scenario: resets the channels. The
+    /// controlling test calls this BEFORE spawning either attempt
+    /// (and holds the battery's seam serializer across the whole
+    /// scenario — only one scenario is ever active).
+    pub fn begin_scenario() {
+        let mut handshake = HANDSHAKE.lock().unwrap();
+        *handshake = Handshake {
+            creator_parked: false,
+            creator_released: false,
+            competitor_progress: None,
+        };
+    }
+
+    /// Arms the calling thread as the scenario's CREATING attempt —
+    /// the creating thread's first action.
+    pub fn arm_creator() {
+        ARMED.with(|armed| armed.set(Some(Mode::Creator)));
+    }
+
+    /// Arms the calling thread as the scenario's COMPETING attempt —
+    /// the competing thread's first action.
+    pub fn arm_competitor() {
+        ARMED.with(|armed| armed.set(Some(Mode::Competitor)));
+    }
+
+    /// Blocks until the creator-armed thread parks inside the gap
+    /// (panics with the honest message if it never does — a moved or
+    /// broken seam, or an attempt that failed before the gap).
+    pub fn wait_creator_parked() {
+        let mut handshake = HANDSHAKE.lock().unwrap();
+        let deadline = Instant::now() + CAP;
+        while !handshake.creator_parked {
+            let now = Instant::now();
+            if now >= deadline {
+                panic!("the creating thread never parked at the creation-gap seam");
+            }
+            let (guard, _) = SIGNAL.wait_timeout(handshake, deadline - now).unwrap();
+            handshake = guard;
+        }
+    }
+
+    /// Blocks until the competitor-armed thread reports its first
+    /// serialization-boundary progress, and returns it (the same
+    /// honest panic if it never does — an attempt that failed
+    /// before the boundary).
+    pub fn wait_competitor_progress() -> CompetitorProgress {
+        let mut handshake = HANDSHAKE.lock().unwrap();
+        let deadline = Instant::now() + CAP;
+        while handshake.competitor_progress.is_none() {
+            let now = Instant::now();
+            if now >= deadline {
+                panic!("the competing thread never reported boundary progress");
+            }
+            let (guard, _) = SIGNAL.wait_timeout(handshake, deadline - now).unwrap();
+            handshake = guard;
+        }
+        handshake.competitor_progress.unwrap()
+    }
+
+    /// Releases the parked creator (the bound header's publication
+    /// proceeds) — only AFTER the competitor's boundary progress:
+    /// that ordering is what forces the interleaving.
+    pub fn release_creator() {
+        let mut handshake = HANDSHAKE.lock().unwrap();
+        handshake.creator_released = true;
+        SIGNAL.notify_all();
+    }
+
+    /// The total park count (the thread-locality witness's oracle).
+    pub fn park_count() -> u32 {
+        PARKS.load(Ordering::SeqCst)
+    }
+
+    /// The creator's park point (engine-internal): parks the calling
+    /// thread inside the create→header-publication gap when THIS
+    /// thread armed the creator mode; the arm is consumed (exactly
+    /// one park).
+    pub(crate) fn pause_creator() {
+        if ARMED.with(|armed| armed.get()) != Some(Mode::Creator) {
+            return;
+        }
+        ARMED.with(|armed| armed.set(None));
+        PARKS.fetch_add(1, Ordering::SeqCst);
+        let mut handshake = HANDSHAKE.lock().unwrap();
+        handshake.creator_parked = true;
+        SIGNAL.notify_all();
+        let deadline = Instant::now() + CAP;
+        while !handshake.creator_released {
+            let now = Instant::now();
+            if now >= deadline {
+                return;
+            }
+            let (guard, _) = SIGNAL.wait_timeout(handshake, deadline - now).unwrap();
+            handshake = guard;
+        }
+    }
+
+    /// The competitor's lock-contention report (engine-internal):
+    /// records the first boundary event when THIS thread armed the
+    /// competitor mode and its sidecar-lock attempt found the lock
+    /// held.
+    pub(crate) fn note_lock_contended() {
+        if ARMED.with(|armed| armed.get()) != Some(Mode::Competitor) {
+            return;
+        }
+        let mut handshake = HANDSHAKE.lock().unwrap();
+        if handshake.competitor_progress.is_none() {
+            handshake.competitor_progress = Some(CompetitorProgress::LockContended);
+        }
+        SIGNAL.notify_all();
+    }
+
+    /// The competitor's admission-read report (engine-internal):
+    /// records the header state THIS competitor-armed thread's
+    /// admission read observed (first event wins).
+    pub(crate) fn note_header_read(observed: ObservedHeader) {
+        if ARMED.with(|armed| armed.get()) != Some(Mode::Competitor) {
+            return;
+        }
+        let mut handshake = HANDSHAKE.lock().unwrap();
+        if handshake.competitor_progress.is_none() {
+            handshake.competitor_progress = Some(CompetitorProgress::HeaderRead(observed));
+        }
+        SIGNAL.notify_all();
     }
 }
 
