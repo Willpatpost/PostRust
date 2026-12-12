@@ -1125,16 +1125,16 @@ impl PipelineState {
                 "the wet reflection requires the post state's HDR render pass".into(),
             )
         })?;
-        // L3m named edge: reflection_draw's construction face stays
-        // vk-typed (design §8's LAST band — its own migration owns the
-        // flip; the HDR pass rides post_draw's vk face already); this
-        // module's render pass is the ffi transcription's now — the
-        // same-bits conversion happens at THIS edge (value-identical).
+        // L3m named edge, FLIPPED at L3p (reflection_draw's own
+        // migration): this module's render pass is the ffi
+        // transcription's — a same-typed handoff (the era's conversion
+        // DELETED, the L3b truth-up law). The HDR pass still rides
+        // post_draw's HELD vk face (the LAST band's closer owns it).
         self.reflection = Some(reflection_draw::ReflectionResources::new(
             ctx,
             corner,
             post.hdr_render_pass(),
-            vk::RenderPass::from_raw(self.render_pass.as_raw()),
+            self.render_pass,
         )?);
         Ok(())
     }
