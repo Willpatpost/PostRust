@@ -141,7 +141,8 @@
 //! [`DYNAMICS_SAVE_DOMAIN`]) — decode re-admits every body through
 //! the same typed admission as construction (the FA-05 one-rule-set
 //! law) and refuses noncanonical id order, duplicate ids, a watermark
-//! regression, non-finite fields, and trailing bytes.
+//! regression, non-finite fields, noncanonical 0/1 flag
+//! discriminants, and trailing bytes.
 //!
 //! ## Cost (the census discipline, honestly)
 //!
@@ -794,12 +795,17 @@ impl DynamicsWorld {
 
             // The movement bounds' faces: the interior box's six
             // faces as containment contacts (the authored room's
-            // extent — nothing beyond is authored content).
+            // extent — nothing beyond is authored content). The
+            // normal convention is the solver's own, shared with
+            // the ground and static forms above: the normal points
+            // from the face toward the owner, so approaching is
+            // negative and the restitution target is −e·v_n.
             if let Some(bounds) = bounds {
                 for axis in 0..3 {
                     let gap_min = min[axis] - bounds.min[axis];
                     if gap_min <= CONTACT_BAND {
-                        let v_n = -self.bodies[owner].velocity()[axis];
+                        let v_n =
+                            contact_vn(&self.bodies[owner].velocity(), &[0.0; 3], axis as u8, 1);
                         self.contacts.push(Contact {
                             owner: owner as u32,
                             other: ContactOther::BoundsMin(axis as u8),
@@ -813,7 +819,8 @@ impl DynamicsWorld {
                     }
                     let gap_max = bounds.max[axis] - max[axis];
                     if gap_max <= CONTACT_BAND {
-                        let v_n = self.bodies[owner].velocity()[axis];
+                        let v_n =
+                            contact_vn(&self.bodies[owner].velocity(), &[0.0; 3], axis as u8, -1);
                         self.contacts.push(Contact {
                             owner: owner as u32,
                             other: ContactOther::BoundsMax(axis as u8),
@@ -1026,7 +1033,8 @@ impl DynamicsWorld {
     /// construction (the FA-05 law), ids must ascend strictly (no
     /// duplicates, no noncanonical order), the watermark must sit
     /// above every body id (ids never reuse), every float field must
-    /// be finite, and trailing bytes refuse.
+    /// be finite, the asleep flag is a 0/1 boolean (every other
+    /// discriminant refuses), and trailing bytes refuse.
     pub fn decode(src: &mut Decoder, config: DynamicsConfig) -> Result<Self, SaveError> {
         const SECTION: &str = "dynamics-save";
         src.read_domain(DYNAMICS_SAVE_DOMAIN)?;
@@ -1060,7 +1068,20 @@ impl DynamicsWorld {
             let mass = read_f32(src)?;
             let restitution = read_f32(src)?;
             let friction = read_f32(src)?;
-            let asleep = src.read_u8()? != 0;
+            let asleep = match src.read_u8()? {
+                0 => false,
+                1 => true,
+                // The flag is a 0/1 boolean on the wire — every
+                // other discriminant is corruption, never a truthy
+                // "sleeping" (the house fail-closed flag rule;
+                // `npc_world_save::read_flag` is the canonical form).
+                discriminant => {
+                    return Err(SaveError::Enum {
+                        section: SECTION,
+                        discriminant: u64::from(discriminant),
+                    });
+                }
+            };
             let slow_ticks = src.read_u32()?;
             if let Some(last) = last_id {
                 if raw_id == last {
@@ -1577,6 +1598,7 @@ mod tests {
         Version,
         Watermark,
         Body0CenterX,
+        Body0Asleep,
         Body1Id,
     }
 
@@ -1589,6 +1611,7 @@ mod tests {
             WireField::Version => domain,
             WireField::Watermark => domain + 4,
             WireField::Body0CenterX => domain + 4 + 4 + 8 + 8 + 8 + 4 + 12,
+            WireField::Body0Asleep => domain + 4 + 4 + 8 + 8 + 8 + 4 + 12 + 12 + 12 + 4 + 4 + 4,
             WireField::Body1Id => domain + 4 + 4 + 8 + 8 + 8 + BODY_RECORD,
         }
     }
@@ -2091,6 +2114,56 @@ mod tests {
         );
     }
 
+    /// THE BOUNDS REBOUND — the matrix's restitution cell against
+    /// the MOVEMENT BOUNDS (the authored interior's faces, not a
+    /// static collider): a lively prism (e = 0.5) arriving at either
+    /// face at 5 m/s reflects at −e·v = ∓2.5 m/s — the contact's
+    /// restitution target rides the SOLVER'S normal convention (the
+    /// normal points from the face toward the owner; approaching is
+    /// negative), exactly the static-collider and ground forms. The
+    /// dead material (e = 0, the play crate) targets zero either
+    /// way, so this cell is invisible to the authored course — it
+    /// needed its own witness.
+    #[test]
+    fn a_rebounding_prism_reflects_off_the_movement_bounds_at_e_times_v() {
+        let mut world = DynamicsWorld::new(config());
+        let mut toward_max = crate_spec([3.5, 1.5, 0.0], [5.0, 0.0, 0.0]);
+        toward_max.restitution = 0.5;
+        let mut toward_min = crate_spec([-3.5, 1.5, 0.0], [-5.0, 0.0, 0.0]);
+        toward_min.restitution = 0.5;
+        let at_max = world.add_body(&toward_max).unwrap();
+        let at_min = world.add_body(&toward_min).unwrap();
+        // Both boxes sit flush at their face (a zero gap is within
+        // the contact band; the bounds backstop shifts nothing), far
+        // from the floor, the walls and each other — the bounds
+        // faces are the ONLY contacts.
+        world.step(&room(), &[], DT);
+        let v_max = world.body(at_max).unwrap().velocity()[0];
+        let v_min = world.body(at_min).unwrap().velocity()[0];
+        assert!(
+            (v_max + 2.5).abs() < 1e-5,
+            "the max-face arrival at +5 reflects at −e·v (got {v_max})"
+        );
+        assert!(
+            (v_min - 2.5).abs() < 1e-5,
+            "the min-face arrival at −5 reflects at −e·v (got {v_min})"
+        );
+        // The rebound separates: the second tick's position moves
+        // AWAY from each face (the dead-stop failure mode pins the
+        // box at the face with the velocity gone).
+        world.step(&room(), &[], DT);
+        let away_from_max = world.body(at_max).unwrap().center()[0];
+        let away_from_min = world.body(at_min).unwrap().center()[0];
+        assert!(
+            away_from_max < 3.5,
+            "the max-face body separates from the face (got {away_from_max})"
+        );
+        assert!(
+            away_from_min > -3.5,
+            "the min-face body separates from the face (got {away_from_min})"
+        );
+    }
+
     /// THE STACK — the matrix's stacked-bodies cell: two crates
     /// stacked settle together and sleep as ONE island on the same
     /// tick; a gentle push wakes BOTH (the island law) and moves the
@@ -2365,6 +2438,23 @@ mod tests {
             DynamicsWorld::decode(&mut decoder, config()),
             Err(SaveError::Duplicate { .. }) | Err(SaveError::Order { .. })
         ));
+        // A noncanonical asleep discriminant: the flag is a 0/1
+        // boolean on the wire — every other byte is corruption,
+        // never a truthy "sleeping" (the house fail-closed flag
+        // rule; `npc_world_save::read_flag` is the canonical form).
+        for discriminant in [2u8, 255u8] {
+            let mut noncanonical = good.clone();
+            let at = wire_offset(WireField::Body0Asleep);
+            noncanonical[at] = discriminant;
+            let mut decoder = Decoder::new(&noncanonical);
+            assert!(
+                matches!(
+                    DynamicsWorld::decode(&mut decoder, config()),
+                    Err(SaveError::Enum { .. })
+                ),
+                "asleep discriminant {discriminant} refuses fail-closed"
+            );
+        }
     }
 
     /// THE CHECKPOINT COMPARISON — identical step sequences produce
