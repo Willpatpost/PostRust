@@ -650,6 +650,39 @@ pub struct SceneDocument {
 /// (consumed by the scene module's save/load seams — the
 /// compiler-checked live path; nothing here is dead-code-suppressed).
 impl SceneDocument {
+    /// Compare every field in the canonical encoding without allocating buffers.
+    /// Float equality would suppress real revisions that change a zero's sign.
+    pub(in crate::app) fn same_encoding(&self, current: &Self) -> bool {
+        use super::triples_bit_identical;
+        self.next_id() == current.next_id()
+            && self.next_definition_id() == current.next_definition_id()
+            && self.objects().len() == current.objects().len()
+            && self.definitions().len() == current.definitions().len()
+            && self
+                .objects()
+                .iter()
+                .zip(current.objects())
+                .all(|(candidate, current)| {
+                    candidate.id == current.id
+                        && candidate.name == current.name
+                        && triples_bit_identical(&candidate.translation, &current.translation)
+                        && triples_bit_identical(&candidate.rotation, &current.rotation)
+                        && triples_bit_identical(&candidate.scale, &current.scale)
+                        && candidate.parent == current.parent
+                        && candidate.assets == current.assets
+                        && candidate.definition == current.definition
+                })
+            && self
+                .definitions()
+                .iter()
+                .zip(current.definitions())
+                .all(|(candidate, current)| {
+                    candidate.id == current.id
+                        && candidate.name == current.name
+                        && candidate.assets == current.assets
+                })
+    }
+
     /// Encodes the canonical `/2` document bytes: the domain tag,
     /// the schema version, the watermark, the count, then every
     /// object's v1 bytes VERBATIM (the embed property — the v1
@@ -3852,6 +3885,28 @@ mod tests {
         object.definition = Some(definition_id);
         let document = document.with_object(object).unwrap();
         assert_eq!(document.encode(), expected, "the pinned composed form");
+        // Use the canonical encoder as the independent oracle for the
+        // service's allocation-free no-op decision, including signed zero.
+        let variations: &[fn(&mut SceneDocument)] = &[
+            |_| {},
+            |d| d.next_id += 1,
+            |d| d.next_definition_id += 1,
+            |d| d.objects[0].name.push('!'),
+            |d| d.objects[0].translation[0] = -0.0,
+            |d| d.objects[0].rotation[1] = -0.0,
+            |d| d.objects[0].scale[2] = 2.0,
+            |d| d.objects[0].definition = None,
+            |d| d.definitions[0].name.push('!'),
+            |d| d.definitions[0].assets[0] = mesh(distinct_hash(1)),
+        ];
+        for vary in variations {
+            let mut candidate = document.clone();
+            vary(&mut candidate);
+            assert_eq!(
+                candidate.same_encoding(&document),
+                candidate.encode() == expected
+            );
+        }
         // The embed property across the section boundary: the
         // object's first 64 bytes are the pinned v1 born form, and
         // the instance section rides directly after them.
