@@ -5,6 +5,7 @@ Consult [owner rulings](RULINGS.md) for authorization and the
 records retain the scope and alternatives at the time of each decision.
 The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 
+- [Workload admission and module boundaries](#workload-admission-and-module-boundaries)
 - [Session writes and verification](#session-writes)
 - [Program decisions D-EE-01 through D-EE-13](#program-decisions)
 - [Ten priorities](#ten-priorities)
@@ -24,6 +25,103 @@ The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 - [T10 oversized objects](#t10-oversized-objects)
 - [CD-11 shape mapping](#cd-11-shape-mapping)
 - [Engineering charter](#engineering-charter)
+
+## Workload admission and module boundaries
+
+### Phase 1 · Sustained load
+
+The v1 routine payload has 16 entity bits. IDs 0 through 65,535 fit.
+A larger ID can change the tag or alias a different chain. A v1 save
+also omits two cadence multipliers. Allowing arbitrary values could
+make a restored world choose a different delay after an LOD change.
+
+Keep the existing bytes and fingerprint domain. Construction and restore
+bound the population at 65,536 and the activity period at
+`u64::MAX / 24` for the two-period initial spread. Construction requires
+`simplify_factor = 4` and `commitment_window = 12`, and restore uses
+those same constants. The step counter supplies the next cursor. A
+wider payload or variable multipliers would require a versioned format
+and migration. Clamping would silently run a different workload.
+
+Callers of `SustainedWorld::new`, calibration, cell execution and
+compaction measurement must handle `Result<_, WorkloadError>`.
+`sustained_routine_payload` returns `None` for an out-of-range ID.
+This limit applies only to the sustained benchmark.
+
+### Phase 2 · Ownership
+
+- `app/gltf.rs` keeps the bounded source read, public refusal types and
+  ordered import path. Container parsing, JSON, subset checks, material
+  conversion, buffer decoding, mesh decoding and renderer mapping have
+  separate modules. Fixtures live under the same presentation gate.
+- `persist_demo.rs` keeps the authoritative session, actions, time debt,
+  publication and close. Both drivers use that lifecycle. Headless replay
+  and soak accounting compile independently of presentation. The graphical
+  loop returns observations and any failure to the owner of the session.
+  That owner always finalizes before checking the evidence package.
+  Display and verdict code consume the results without owning the session.
+
+### Local evidence
+
+Windows, 2026-12-11. Each command below exited 0. Tree IDs identify the
+source tested before the documentation update.
+
+| Revision | Git tree | Check |
+| --- | --- | --- |
+| `250abcc5` | `44f60f1b79edc384405aa6020870c5398e30a7c8` | Baseline |
+| `8364edd2` | `18a0e268fd0c5fbff0e730de10f5fd31231f4dfc` | Phase 1 |
+| `d67b9360` | `5f29622eacdb6a0a1bf4faf38f66ed95dbf62580` | Importer |
+| `54e6250e` | `1a07a6b1602c030206629b04bb852ea33e963f20` | Combined |
+
+Phase 1 passed all nine sustained tests and nine double-run W2 cells.
+The 10,000-entity mixed-LOD pass ended at `a120bb3d2feb62ba` with
+4,260,269 save bytes. These checks establish repeatability only.
+
+```sh
+cargo test --locked -p engine-slice --no-default-features --test sustained_load
+cargo run --locked --offline --release --manifest-path scripts/perf-w2-10k-cell/Cargo.toml --target-dir "$dir/w2"
+```
+
+Baseline and combined ran the same 575 passing tests with three existing
+ignores. The sorted names and outcomes matched, including
+`app::gltf::tests`. No count pins changed.
+
+```sh
+cargo test --locked -p engine-slice --features crash-test-seams,test-support --lib --test sustained_load --test cli_corpus --test sample_alpha --test s6_soak -- --test-threads=4
+```
+
+The additional default-feature integration tests passed 74 with one
+existing ignore. The SQLite-only run passed 27. Self-tests produced
+engine `6504123a47cab66f`, state `937bd3b6f56f07e0`, save length 1,209
+and FNV `c6c1b46c7d21843b`. These checks did not exercise a live GPU.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo check --locked -p engine-slice --all-targets --no-default-features
+cargo check --locked -p engine-slice --all-targets --no-default-features --features sqlite
+cargo check --locked -p engine-slice --all-targets --no-default-features --features presentation
+cargo test --locked -p engine-slice --features crash-test-seams,test-support --test history_retention --test build_provenance --test headless_surface --test integration_demo --test composite_corrective --test s6_evidence --test s6_burst --test sim_time_debt -- --test-threads=4
+cargo test --locked -p engine-slice --no-default-features --features sqlite --test headless_surface --test integration_demo --test sustained_load -- --test-threads=4
+cargo run --locked -q -p engine-slice -- --fingerprint-selftest
+cargo run --locked -q -p engine-slice -- --save-selftest
+```
+
+A temporary Rust caller compared baseline and combined using
+`cargo run --quiet --offline --manifest-path "$dir/Cargo.toml" -- "$out" @models`
+and PowerShell `Get-FileHash` (SHA-256). Here `$dir` was a temporary workspace,
+`$out` a directory per revision and `@models` the tracked GLBs in Git
+order. The caller used presentation without SQLite.
+
+- For each of the seven files in `git ls-files '*.glb'`, import the
+  original, then for each `i` in 0 through 256 import a copy with byte
+  `i * (len - 1) / 256` XORed with 255 and a prefix ending before that
+  byte. All 3,605 debug renderings of programs and typed results matched.
+- For 0, 1, 1,000, 10,000 and 65,536 entities use `lod_scenarios()[1]`,
+  default NPC settings with region LODs enabled and all near flags clear,
+  budget 200 and reserve 60. Install the schedules once and sample ticks
+  0, 10 and 600. All 15 fingerprints and 20,344,601 concatenated save
+  bytes matched. The temporary caller and outputs stayed outside the repo.
 
 ## Session writes
 

@@ -9,7 +9,7 @@ also preserves the historical setup and orchestration instructions.
 | --- | --- |
 | What is active and what has landed? | [Live lanes](PROGRAM-REGISTER.md#live-lanes) and [implementation plan](DEVELOPMENT-PLAN.md) |
 | Where are the findings and workloads? | [Audit inventory](PROGRAM-REGISTER.md#audit-inventory), [December campaign](PROGRAM-REGISTER.md#december-campaign-and-workloads) and [deferred items](PROGRAM-REGISTER.md#deferred-engineering) |
-| What changed after the audit? | [Ten priorities](DECISIONS.md#ten-priorities) and [editor save measurements](DECISIONS.md#session-writes) |
+| What changed after the audit? | [Workload admission and module boundaries](DECISIONS.md#workload-admission-and-module-boundaries), [Ten priorities](DECISIONS.md#ten-priorities) and [editor save measurements](DECISIONS.md#session-writes) |
 | Why does a subsystem work this way? | [Decisions and design contracts](DECISIONS.md) |
 | What did the owner authorize? | [Dated rulings](RULINGS.md) |
 | Which dependencies may change? | [Elimination order, census and Vulkan migration](FUTURE-SCRIPTING-AND-DEPS.md) |

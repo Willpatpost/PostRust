@@ -212,6 +212,8 @@ For **NOV29-RENDER-10, -11, -12, -13, -16 and -18**, use the [six per-finding de
 
 ### C4 — structural work after the safety cluster
 
+**Branch progress.** The [split record](DECISIONS.md#workload-admission-and-module-boundaries) covers D2-C4-glTF and the persistence demo portion of D2-C4-carriage on `codex/docs-and-scalability`. The remaining candidates and spine sequencing below still apply.
+
 For each split, map callers, public exports, private ownership, feature gates, test-only seams and wire literals first. Record actual files/lines and compile/test counts on the base. Move one responsibility at a time. Keep encoders, thresholds and ordering rules single-sourced. Separate moves from behavior changes in reviewable commits. Run featureless and default consumers, byte-differential fixtures, and the full affected count gate. A file's size supplies a reason to inspect it; a responsibility with its own change history earns the split. [Hotspot census](PROGRAM-REGISTER.md#december-campaign-and-workloads) · [Sequencing](PROGRAM-REGISTER.md)
 
 - **D2-C4-glTF.** After importer fixes, separate GLB/container traversal, JSON/base64 parsing, structural validation, mesh conversion, renderer mapping and fixtures. Keep one public import entry and one typed error vocabulary. Compare the entire positive and refusal corpus, including refusal precedence, across every move.
