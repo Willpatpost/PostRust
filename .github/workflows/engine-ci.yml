@@ -1831,13 +1831,20 @@ jobs:
           # census lock reads 72 at the folded tree (e-1's 80 head
           # minus this lane's eight sha2-family departures — the
           # dep-census lane companion, pins 21/13/6/53/72).
-          expected=934
+          # (fa07, 2026-12-12) The locator's 3 sqlite-gated persist
+          # battery tests: MEASURED 937/0/9 Linux at the lane tree
+          # 0620be76 (run 49011975964's persist legs, zero test
+          # failures); Darwin composes 931 -> 934 and Windows 878 ->
+          # 881 by the same platform-uniform inference (pure
+          # substrate tests, no cfg gates); the shard sum control
+          # moves in step at the orchestrator's selftest mirror.
+          expected=937
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=931 ;;
-            *) expected=878 ;;
+            Darwin) expected=934 ;;
+            *) expected=881 ;;
           esac
           expected_ignored=0
           expected_results=14
