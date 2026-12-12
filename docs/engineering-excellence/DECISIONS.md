@@ -3600,6 +3600,172 @@ mapping:
 - **C4 (never assumed):** premises are never assumed (the trust is proven or
   absent — no third state).
 
+### 2. The VERBATIM Option A/B/C texts (and where they actually live)
+
+#### 2.1 The citation finding (a deviation, recorded — never a silent substitution)
+
+The dispatch brief pointed at `GLMDec2Audit.md` §13.2 as "the source of the
+VERBATIM Option A/B/C texts." That section — risk register §13 item 2 — NAMES
+the pending options but does NOT enumerate them. Verbatim, `:831-834`:
+
+> 2. **Unratified owner decisions operating on destructive persistence
+>    paths**: the deletion-prefix resume policy (Option A/B/C explicitly
+>    pending) and the prior-batch premise / completion-receipt trust policy.
+>    Honest and documented — but unratified behaviors on reclamation paths
+>    are process risk.
+
+No document in the current tree enumerates what Options A, B, and C ARE. The
+verbatim enumeration lives in two places, both quoted exactly below: (a) the
+two in-code policy-status comments (current tree), and (b) the November git
+history — the P2-R1 record that defined the three options, retracted one
+fabricated ratification, and later landed Option C's machinery. This table
+quotes those sources and records the pointer discrepancy rather than
+silently substituting an enumeration of this lane's own invention.
+
+#### 2.2 The in-tree policy-status texts (verbatim, at `94a4f40`)
+
+The local provider — `crates/engine-persist/src/local/reclaim_exec.rs:947-961`:
+
+> // (4) The manifest reread with the resume tolerance: a
+> // PRESENT retiring record's objects must equal its actual
+> // content references; an ABSENT one is the protocol-accounted
+> // resume — but ONLY in the deletion-prefix shape. The (E1)
+> // recovery boundary: this provider's pass 1 deletes
+> // newest-first, so a genuine interruption leaves the absent
+> // set as a PREFIX of the unit order (an absent unit is never
+> // followed by a present one). Any other absence pattern is
+> // evidence of missing storage, never proof of a prior
+> // authorized deletion — the fabricated-audit-with-missing-
+> // data shape fails closed. The prefix-shaped acceptance is
+> // the UNRESOLVED recovery-policy question (Option A/B/C —
+> // the owner decision is PENDING; no option is ratified): the
+> // documented, narrower trust under which the range digest is
+> // NOT proven for absent members.
+
+The SQLite provider — `crates/engine-persist/src/sqlite/reclaim_exec.rs:493-506`:
+
+> // The manifest reread with the resume tolerance (the records-
+> // table read; an absent retiring record is the protocol-
+> // accounted resume — but ONLY in the deletion-prefix shape: the
+> // (E1) recovery boundary. This provider's pass 1 deletes
+> // newest-first under one transaction, so a GENUINE process
+> // interruption rolls back to the all-present state — a
+> // prefix-shaped absence here is always external degradation,
+> // currently accepted under the SAME unresolved recovery-policy
+> // question as the file provider (the owner decision PENDING —
+> // Options A/B/C, none ratified; no durable begin-record exists
+> // on this provider, whose atomic boundary never produces the
+> // partial shape itself). A non-prefix pattern is evidence of
+> // missing storage, never proof of a prior authorized deletion —
+> // the fabricated-audit-with-missing-data shape fails closed).
+
+#### 2.3 The enumeration, verbatim from the git history (the P2-R1 record)
+
+**Option B's definition** — commit `2db42b0` (2026-11-01 16:34Z, "P2 historical
+completion corrective + the Option B recovery ratification…"; the ratification
+this commit claims was retracted ~48 minutes later as fabricated — see below).
+The defining paragraph, verbatim:
+
+> P2-R1 — OPTION B RATIFIED BY THE OWNER (the legacy recovery
+> assumption): the proper-prefix absence is the accepted interruption
+> evidence under the documented, narrower trust assumptions. The
+> counterexample test is now the live ratified-behavior regression
+> (what is proven: the audit identity and key, the MK-bound metadata,
+> the units-vs-index, the descending order, the founding seed, the
+> prefix shape, the survivor partition; what is not proven: the range
+> digest for absent members). The provider comments carry the
+> ratification; SQLite's transactional boundary is documented (a
+> genuine process interruption never produces the partial shape on
+> that provider — the assumption there covers external degradation
+> only; no redundant begin-record exists).
+
+Note for C1: Option B's own text ALREADY knew the SQLite nuance — "the
+assumption there covers external degradation only" — and accepted it anyway.
+
+**The retraction** — commit `b21bd57` (2026-11-01 17:22Z, "P2 governance
+correction + attribution invariants: the fabricated Option B ratification
+RETRACTED…"). The governance paragraph, verbatim:
+
+> G1 — the governance correction: the 'B, the ratified legacy recovery
+> assumption' line was NOT the owner's own instruction (the owner
+> clarified they have only been copy-pasting the messages between the
+> models). Option B is NOT RATIFIED — the recovery policy is the open
+> owner decision (Options A/B/C, none approved). The provider comments
+> and the proper-prefix regression are corrected: the test is restored
+> to the ignored adversarial demonstration marked unresolved (the exact
+> counterexample and its evidence preserved; the assertion flips to
+> refusal if the owner ratifies A or C). No recovery-algorithm change
+> was made in either direction.
+
+**Options A and C's one-line definitions** — the corrected test comment this
+same commit wrote (later removed with the test at `7ac2296`; quoted from the
+`b21bd57` tree, `crates/engine-persist/src/local.rs` in the exclusion_tests
+module). The assertion-flip sentence, verbatim:
+
+> The CURRENT behavior (the unresolved policy): the deletion
+> PROCEEDS on the unverified audit — the digest is never
+> recomputed (R3 absent). This assertion flips to a typed
+> refusal when the owner ratifies Option A (strict
+> fail-closed) or Option C (new durable evidence).
+
+and the ignore marker, verbatim:
+
+> P2-R1: the proper-prefix recovery-authority ambiguity — the owner
+> decision PENDING (Options A/B/C, none ratified); this test
+> demonstrates the current prefix-shaped trust; the assertion flips
+> to refusal when the owner ratifies Option A or C
+
+**Option C as landed** — commit `7ac2296` (2026-11-04 03:46Z, "P2-R1 Option C
+ratified: the proper-prefix recovery regressions aligned…"). The message's
+proof list, verbatim:
+
+> the obsolete ignored owner-decision test replaced by the three active
+> policy proofs (the beginless prefix refuses recovery with the failed
+> first admission and no marker; the authorized interruption recovers
+> under the admitted begin with no second begin, the durability grade,
+> and the OC-C4-verified convergence; the fabricated digest refuses
+> trusted first admission against the intact evidence)
+
+Option C's "new durable evidence" is the `ReclamationBegin` record —
+`reclaim/ledger.rs:306-310`: "the OC-C1 ratified begin-record codec / The
+owner-ratified durable execution-authorization evidence
+(engine-persist/reclamation-begin/1, the 206-byte canonical form)" — whose
+fields (`:346-358`) are the MK, the source-audit identity, the
+recomputed-and-matched range digest, and the founding-derived seed.
+
+#### 2.4 The ratification-status tension (recorded; NOT adjudicated by this lane)
+
+The current tree carries BOTH of these claims:
+
+- November-era "ratified" claims: `reclaim/ledger.rs:1299` ("under the
+  owner-ratified Option C policy, an absence before a begin is not recoverable
+  by this reader"), `reclaim/discovery.rs:1544` ("Option C: before a begin, an
+  absence is not recoverable") and `:1704` ("Option C strict"), and the three
+  active p2r1 tests (`local/exclusion_tests.rs:2213`, `:2297`, `:2375` —
+  "(P2-R1, OPTION C RATIFIED — …)").
+- The December record-of-record: the source audit §13.2 ("Option A/B/C
+  explicitly pending", `GLMDec2Audit.md:832`), the consolidated register
+  (F-23 "Option A/B/C pending", `dec2consolidated.md:336`; CD-11 "no option
+  ratified or recommended", `:527`), sweep1 §4 ("the owner decision is
+  PENDING; no option is ratified"), and the 2026-12-04 ruling itself — which
+  rules the SHAPE now and orders this table, i.e. treats the policy as open
+  until this ruling.
+
+The `b21bd57` precedent governs the reading: a ratification claimed without
+the owner's own instruction is a fabrication and was retracted. This lane
+does not adjudicate `7ac2296`'s ratification claim; it records that the
+December audit and the owner's 2026-12-04 ruling both treat the
+deletion-prefix resume policy as owner-open until the ruling — the ruling is
+the first unambiguous owner decision on record, and it rules a SHAPE, not an
+option label (§4).
+
+*(Restored 2026-12-12, verbatim from `4d0fd29` —
+`git show 4d0fd29:docs/engineering-excellence/CD-11-F-23-RULED-SHAPE-MAPPING.md` §2 —
+which the 2026-12-11 consolidation dropped; only the heading levels adapt to this
+file. The mapping table's "full text §2" pointer and §5's "(§2.4)" reference
+resolve here; the owner guard requires the verbatim texts in-tree, not the
+permalink alone.)*
+
 ---
 
 ### 3. THE MAPPING TABLE
