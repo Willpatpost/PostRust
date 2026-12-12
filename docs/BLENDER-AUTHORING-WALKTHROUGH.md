@@ -6,10 +6,8 @@ Import the supplied quarter-turn stairs, shorten the upper flight in Blender, an
 
 1. Copy [`stairs-quarter-turn.glb`](../examples/blender-stair-landings/stairs-quarter-turn.glb) into your scratch folder. From the repository root, run `cargo run --locked -p engine-slice -- --app`.
 2. Choose **New Project**, use **Browse (F3)** to select an existing parent folder, and name the project **Workshop stairs**.
-3. Press **I** for **Import Mesh**. Use **Browse (F3)** to choose the GLB, then choose **Import**. The stairs appear in the scene and the toolbar's **Mesh** identity starts with `0709151ad4a13a17`.
+3. Press **I** for **Import Mesh**. Use **Browse (F3)** to choose the GLB, then choose **Import**. The stairs appear with five treads on the upper flight. The toolbar's **Mesh** identity starts with `0709151ad4a13a17`.
 4. Use **Save (S)** and **Close Project (C)**. You can reopen this reference from **Recent Projects (R)**.
-
-![PostRust showing the original quarter turn with a five-tread upper flight](authoring/quarter-turn-original.jpg)
 
 ## 2. Shorten the upper flight and export the assembly
 
@@ -30,17 +28,11 @@ blender --background "<scratch>/workshop-turn.blend" --python-exit-code 1 --pyth
 
 1. Create a fresh project named **Workshop short flight**. Distinct successful imports accumulate in a project, so use the two projects to compare versions.
 2. To try recovery, save a plain-text file called `incomplete.glb` in the scratch folder and attempt to import it. PostRust keeps the form open with the explanation below the buttons. Replace the path via **Browse (F3)** or select the whole field and paste the corrected path.
-
-   ![PostRust retaining the entered path and showing the invalid GLB refusal inside the import form](authoring/import-refused.jpg)
-
-3. Import `edited/stairs-quarter-turn.glb`. The upper flight now has four treads. Note the **Mesh** identity displayed by your export for the reopen check. The screenshot used the command-line export, which keeps its own pinned mesh identity.
-
-   ![PostRust showing the edited quarter turn with a four-tread upper flight](authoring/quarter-turn-edited.jpg)
-
+3. Import `edited/stairs-quarter-turn.glb`. The upper flight now has four treads. Note the **Mesh** identity displayed by your export for the reopen check.
 4. Save and close. Temporarily move the scratch GLB to another folder, then reopen **Workshop short flight** from **Recent Projects**. The stairs and mesh identity should match the scene you saved.
 
 ## Export a single prop directly from Blender
 
 Use the PostRust add-on for a single ramp or stair flight. Install [`prepare_mesh.py`](../examples/blender-loading-ramp/prepare_mesh.py) using **Edit → Preferences → Add-ons → Install from Disk** and enable **PostRust Static Mesh**. Start with [`loading-ramp.blend`](../examples/blender-loading-ramp/loading-ramp.blend), select **Loading ramp** in Object Mode, and choose **File → Export → Check for PostRust**. Resolve any issues in the dialog. Use **File → Export → PostRust Static Mesh (.glb)** and import the result using step 1. [Exporter options and command-line preparation](../examples/blender-loading-ramp/README.md#edit-and-export-your-own-version)
 
-For another editable assembly, try the [raised loading platform](../examples/blender-loading-platform/README.md). The [editor visual checklist](EDITOR-VISUAL-REVIEW.md) covers the layout, transform fields, and Play controls.
+For another editable assembly, try the [raised loading platform](../examples/blender-loading-platform/README.md). The [editor visual checklist](EDITOR-ROADMAP.md#desktop-verification) covers the layout, transform fields, and Play controls.

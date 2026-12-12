@@ -70,7 +70,7 @@
 //! integration, and the shared campaign reputation fold: one global score
 //! fed by ACCEPTED classified candidates only — the M-08 model (one shared
 //! campaign reputation, no individual/group-average formula). WHICH classes
-//! are reputation-relevant is [OPEN] design §9.2.
+//! are reputation-relevant is `[OPEN]` design §9.2.
 
 use crate::clock::Tick;
 use crate::fingerprint::Fingerprinter;

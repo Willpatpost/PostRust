@@ -31,7 +31,7 @@
 //! former F-27 libm carve-out is closed).
 //!
 //! Coexistence with the axis-aligned world (the byte-identity
-//! guarantee): a [`CollisionWorld`] whose rotated list is EMPTY takes
+//! guarantee): a [`CollisionWorld`](crate::player::CollisionWorld) whose rotated list is EMPTY takes
 //! the exact existing code paths — the rotated query arms are
 //! zero-iteration loops that add no floating-point operations — so
 //! every existing test and frozen trace is unchanged by construction.
@@ -281,7 +281,7 @@ impl RotatedCollider {
     }
 
     /// Rotates a local-frame direction (e.g. a face normal) into world
-    /// coordinates — the direction half of [`to_world`] (no
+    /// coordinates — the direction half of `to_world` (no
     /// translation).
     pub fn normal_to_world(&self, normal: [f32; 3]) -> [f32; 3] {
         [
@@ -307,7 +307,7 @@ impl RotatedCollider {
 
     /// Whether the given axis-aligned box overlaps this rotated
     /// collider (strict overlap — contact at the skin margin is
-    /// clear, mirroring [`CollisionWorld::box_overlaps`]).
+    /// clear, mirroring [`CollisionWorld::box_overlaps`](crate::player::CollisionWorld::box_overlaps)).
     ///
     /// The broad phase (the cached world AABB, six compares) rejects
     /// first; the narrow phase is the exact 2D separating-axis test
@@ -568,7 +568,7 @@ fn keep_smaller(best: &mut Option<([f32; 3], f32)>, push: [f32; 3], magnitude: f
 /// WORLD-FRAME surface normal of the entry face.
 ///
 /// The method: transform both endpoints into the local frame, run the
-/// same slab arithmetic as [`CollisionWorld::segment_hit`] on the
+/// same slab arithmetic as [`CollisionWorld::segment_hit`](crate::player::CollisionWorld::segment_hit) on the
 /// local box, and rotate the winning entry face's normal back. `t` is
 /// invariant under the rigid transform, so the result is exactly the
 /// slab method's — no sampling, no aliasing; a rotated face thinner

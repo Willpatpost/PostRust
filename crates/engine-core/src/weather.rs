@@ -55,7 +55,7 @@ impl WeatherClass {
 pub struct Weather {
     /// The weather class (Clear or Rain).
     pub class: WeatherClass,
-    /// Rain intensity in [0,1].
+    /// Rain intensity in `[0,1]`.
     pub intensity: f32,
 }
 

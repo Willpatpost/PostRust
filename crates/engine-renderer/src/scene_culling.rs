@@ -243,7 +243,7 @@ pub struct SurvivingRanges<'a> {
 /// pass draws whole, byte-identical to the landed shape), and
 /// `table` is the per-material draw table in the LIVE stream's
 /// coordinates (vertex ranges on a nonindexed scene, index ranges
-/// on an indexed one — [`crate::CornerResources::stream_table`]).
+/// on an indexed one — `crate::CornerResources::stream_table`).
 /// An empty `groups` slice is the defended degenerate: the plan
 /// keeps everything (the full table), never the reverse.
 ///

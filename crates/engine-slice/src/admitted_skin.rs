@@ -28,7 +28,7 @@
 //!
 //! # THE CANONICAL SOURCE FORM (what the definition references)
 //!
-//! [`pusher_asset_ref`] names the fixture's canonical source bytes
+//! `pusher_asset_ref` names the fixture's canonical source bytes
 //! (`postrust/skin-source/1`, the house `Encoder` wire discipline:
 //! fixed field order, `f32::to_bits`, documented count ceilings) by
 //! their content identity — the SAME SHA-256 the project's asset
@@ -44,10 +44,10 @@
 //! # THE SCENE WIRING (the #221 definition/instance surfaces,
 //! consumed)
 //!
-//! [`pusher_scene`] builds the authored document through the schema
+//! `pusher_scene` builds the authored document through the schema
 //! ladder's value surface: one object (the instance), one asset
 //! definition (the stable, named, shared reference set holding the
-//! skin's [`AssetRef`]), and the object's instance-reference section
+//! skin's `AssetRef`), and the object's instance-reference section
 //! naming the definition. The service-level instantiate EDIT OP is
 //! the schema ladder's future step — this wiring rides the document
 //! value surface the ladder published, exactly as its own battery
@@ -82,7 +82,7 @@ const SKIN_SOURCE_VERSION: u32 = 1;
 const MAX_SOURCE_JOINTS: u64 = engine_animation::asset::MAX_PALETTE_JOINTS as u64;
 
 /// The source form's vertex-count ceiling — the typed boundary's own
-/// bound, single-sourced there ([`MAX_SKIN_MESH_VERTICES`]) and
+/// bound, single-sourced there ([`MAX_SKIN_MESH_VERTICES`](engine_animation::gltf_skin::MAX_SKIN_MESH_VERTICES)) and
 /// consumed here (the FA-05 one-bound-both-doors law: the boundary
 /// refuses an asset whose mesh exceeds it, so the wire never carries
 /// a count the decode would refuse).
@@ -657,7 +657,7 @@ pub fn pusher_scene() -> Result<PusherScene, SaveError> {
 }
 
 #[cfg(feature = "sqlite")]
-/// The wired scene's parts (see [`pusher_scene`]).
+/// The wired scene's parts (see `pusher_scene`).
 pub struct PusherScene {
     /// The authored document (the instance object + the definition).
     pub document: SceneDocument,

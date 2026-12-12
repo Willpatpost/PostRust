@@ -179,31 +179,12 @@ unsafe impl GlobalAlloc for CountingAllocator {
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-/// The measured allocation events (count) and requested bytes for the
-/// COLD window: scheduling and running one full wave on a fresh spine
-/// (every counted allocation is engine-side — see the module docs'
-/// attribution paragraph). Windows-measured; Linux/macOS confirmed by
-/// the CI run at this SHA. Repinned (18, 6880) -> (19, 7072) at the
-/// CORE-03 landing: the wave's single park now allocates the
-/// `blocked_index` B-tree's root node (+1 event, +192 B — the
-/// `(Tick, u64)` leaf node), the watermark's blocked-side structural
-/// index in the `held_index` node class. The measured actual, the
-/// one-park root node, not a regression — the investigation this
-/// gate demands is the CORE-03 report row.
-const PINNED_COLD: (usize, usize) = (19, 7072);
-
-/// The measured allocation events and bytes for the WARM window: an
-/// identical second wave on the same spine, scheduled clock-relative
-/// (on time, dependencies four ticks apart), every scratch capacity
-/// retained — the steady-state cost. Structural per-event storage
-/// (index nodes, ledger growth) still allocates by design; anything
-/// beyond the pinned value is overhead. UNCHANGED at the CORE-03
-/// landing: the warm wave's own park inserts into the
-/// `blocked_index` root node the cold wave's first park allocated
-/// and the intervening empty transition RETAINED (std's B-tree keeps
-/// the emptied root node), so steady-state parking allocates
-/// nothing — the standing park-path property this gate protects.
-const PINNED_WARM: (usize, usize) = (9, 3024);
+/// Re-measured with sparse unfinished words. Both waves need six
+/// fewer allocations and 912 fewer bytes than the former per-ID
+/// tree (19/7072 cold and 9/3024 warm). Keep exact equality for the
+/// remaining structural ledger, heap and dependency storage.
+const PINNED_COLD: (usize, usize) = (13, 6160);
+const PINNED_WARM: (usize, usize) = (3, 2112);
 
 /// The SAME scenario and harness measured on the PRE-BATCH
 /// implementation (main @ 30f8c13 with only this test file added):

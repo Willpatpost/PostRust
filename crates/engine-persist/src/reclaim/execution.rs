@@ -248,7 +248,7 @@ impl<'m> RecordObjects<'m> {
 /// fails the walk closed).
 ///
 /// (PERSIST-04, nov29audit order 6) The walk reads each record's
-/// content objects ONCE per record through [`RecordObjects`]: the
+/// content objects ONCE per record through `RecordObjects`: the
 /// confirmed-ledger expansion, the survivor loop, and the
 /// skip-table probe share one hash-verified read per object (the
 /// audit found each read a medium round-trip — SQLite: a

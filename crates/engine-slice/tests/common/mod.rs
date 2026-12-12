@@ -103,7 +103,14 @@ impl Drop for HostAllocScope {
 pub struct PeakBytesScope;
 
 impl PeakBytesScope {
+    /// Cumulative allocation calls since this peak window opened.
+    /// Differences measure subintervals without nesting allocator scopes.
+    pub fn calls(&self) -> u64 {
+        ALLOC_COUNT.with(|c| c.get())
+    }
+
     pub fn new() -> Self {
+        ALLOC_COUNT.with(|c| c.set(0));
         LIVE_BYTES.with(|live| live.set(0));
         PEAK_BYTES.with(|peak| peak.set(0));
         MEASURING.with(|m| m.set(true));

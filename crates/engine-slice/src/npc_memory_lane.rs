@@ -28,7 +28,7 @@
 //!   suspend/resume transitions, the commit pipeline — with AUTHORED
 //!   POLICY (which encounter kinds are durable-significant, the
 //!   radii, the relationship deltas, the reputation classes and
-//!   weights — all [OPEN] design §9.2, the owner's decisions).
+//!   weights — all `[OPEN]` design §9.2, the owner's decisions).
 //! - The census is the REAL inverted query, tier-gated: a dormant
 //!   region's NPCs witness nothing (I2).
 //! - The LOD transitions are the REAL spine machinery
@@ -51,7 +51,7 @@ use engine_core::npc_memory::{
 use engine_core::npc_perception::CensusIndexScratch;
 use engine_core::npc_perception::NpcRecord;
 use engine_core::npc_perception::perception_budget;
-use engine_core::spine::{ExecCtx, ObligationView, ScheduleError, Spine, World};
+use engine_core::spine::{ExecCtx, ScheduleError, Spine, World};
 use engine_core::wire::{Decoder, Encoder};
 use engine_persist::CanonicalMedium;
 use engine_persist::consequence::{AwardCheckpoint, ConsequenceId, Coverage, OccurrenceSpan};
@@ -119,7 +119,7 @@ impl EncounterKind {
 /// The encounter policy table (AUTHORED, pure data): the census
 /// radius, the relationship delta (if the kind produces one), the
 /// reputation candidate (class tag, weight — if the kind produces
-/// one). All values policy, [OPEN] design §9.2.
+/// one). All values policy, `[OPEN]` design §9.2.
 pub struct EncounterSpec {
     pub radius: f32,
     pub relationship: Option<i32>,
@@ -149,7 +149,7 @@ pub const ENCOUNTER_TABLE: [EncounterSpec; 3] = [
 /// offsets from each region's place. Region r's NPCs carry ids
 /// r*6..r*6+5 and sit at region-local coordinates
 /// {(0.5,0), (0.75,0.75), (0,1.5), (-1.25,1.25), (-2.5,0), (3,0)}
-/// translated by PLACES[r] — so the distances from PLACES[r] are
+/// translated by `PLACES[r]` — so the distances from `PLACES[r]` are
 /// exactly {0.5, 0.75√2≈1.06, 1.5, 1.25√2≈1.77, 2.5, 3.0} (every
 /// same-region NPC is within the Altercation radius 3.0 inclusive —
 /// the (3,0) one exactly ON it, the inclusive-boundary pin through
@@ -375,6 +375,13 @@ fn tier_level(level: LodLevel) -> u8 {
 }
 
 impl World for MemoryLaneWorld {
+    fn transition_group(class: EventClass, payload: u64) -> Option<u64> {
+        if class != ENCOUNTER_CLASS {
+            return None;
+        }
+        encounter_payload_parts(payload).map(|(_, _, _, region)| u64::from(region))
+    }
+
     fn execute(&mut self, event: &Event, ctx: &mut ExecCtx) {
         // The class filter is total: non-encounter classes are not
         // this world's (and count nowhere).
@@ -570,21 +577,11 @@ pub fn set_region_level(spine: &mut Spine<MemoryLaneWorld>, region: usize, level
         return 0;
     }
 
-    // The region predicate: the class check AND the payload's region
-    // field (the decode is the single source of the region's events).
-    let matches_region = |view: &ObligationView| {
-        view.class == ENCOUNTER_CLASS
-            && encounter_payload_parts(view.payload)
-                .is_some_and(|(_, _, _, r)| r as usize == region)
-    };
-
     if !to_is_active {
         // Deactivation: suspend the region's events, then discard the
         // witnesses' representations (the capture half happened at
         // production — the ledger holds every record).
-        let collected = spine.collect_matching(matches_region);
-        let ids: Vec<EventId> = collected.iter().map(|v| v.id).collect();
-        let suspended = spine.suspend_ids(&ids);
+        let suspended = spine.suspend_group(region as u64);
 
         for record in POPULATION
             .iter()
@@ -612,7 +609,7 @@ pub fn set_region_level(spine: &mut Spine<MemoryLaneWorld>, region: usize, level
                 .activate(record.id, budget)
                 .expect("the rebuild's checked accumulation cannot overflow at authored deltas");
         }
-        spine.resume_matching(&matches_region)
+        spine.resume_group(region as u64)
     }
 }
 

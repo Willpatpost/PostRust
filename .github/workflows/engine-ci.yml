@@ -160,10 +160,15 @@ jobs:
       # step conditions to the Linux leg (job/check count unchanged;
       # the STEP surface shifts — this gate now executes exactly once
       # per run).
-      - name: Docs gate (E1 entry-document links + README crate inventory)
+      - name: Docs gate (links, crate inventory and strict Rustdoc)
         if: runner.os == 'Linux'
         shell: bash
-        run: bash scripts/ci-docs-gate.sh
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          bash scripts/ci-docs-gate.sh
+          cargo doc --locked --workspace --no-deps
+          cargo doc --locked -p engine-slice --no-default-features --no-deps
       # (depelim E-0, 2026-12-06 — the dependency-elimination campaign's
       # census gate; owner brief OWNER-BRIEF-2026-12-05-DEPELIM.md §4, the
       # campaign's first lane and the DECLARED FIRST PEN HOLDER on this
@@ -197,7 +202,10 @@ jobs:
       # owner's rig is Windows) while these pins are the LINUX
       # resolution this leg runs (29/21/15/61); local-only and the lock
       # census are platform-independent and match on both hosts (the
-      # reconciliation record lives in docs/depelim-baseline.md §A). Runs BEFORE Build (cargo tree
+      # reconciliation record lives in docs/engineering-excellence/
+      # FUTURE-SCRIPTING-AND-DEPS.md's census baseline; the full Part A
+      # probing record of the removed docs/depelim-baseline.md is
+      # readable at 4d0fd29). Runs BEFORE Build (cargo tree
       # resolves from the manifests + the committed Cargo.lock, no
       # compilation); Linux-only by the same OS-independence logic as
       # the two gates above PLUS a real platform fact: cargo tree
@@ -1312,29 +1320,9 @@ jobs:
         run: |
           set -o pipefail
           cargo clippy -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings
-      # (dec2 owner-night-relay SHELL-15 seat, 2026-12-04) The
-      # composition matrix's LAST missing clippy leg: the
-      # not(sqlite)+presentation arm (the default-on presentation
-      # feature with the sqlite backend OFF) — the fourth feature
-      # combination of engine-slice's two-gate surface, never
-      # compiled by any CI leg or lane before this seat (E10
-      # covers not(presentation)+sqlite; the matrix legs run
-      # default features; the SHELL-15 leg above covers sqlite
-      # only). Same shape as that leg with ONE scoped-target
-      # deviation it does not need: the sqlite-gated integration
-      # tests (pp_b1_backup and sample_alpha import
-      # engine_slice::backup / ::app — cfg(feature = "sqlite")
-      # modules by design) do not compile under not(sqlite), so
-      # this leg takes --lib --bins — the product surface the
-      # fourth arm actually ships (the E10 test step's own
-      # scoped-target precedent). MEASURED green at the payload
-      # head 52be374 (this step adds no Rust source; exit 0,
-      # 6.25 s, zero warnings; the composition's witness
-      # presentation_without_sqlite_... passes under the same
-      # feature set) and RED-first: a violation cfg-gated to
-      # all(presentation, not(sqlite)) flips this leg RED while
-      # the sqlite legs stay green. No count-gate surface: clippy
-      # emits no test-result lines and this step pins none.
+      # With presentation enabled and SQLite off, lint the library and
+      # binaries. The local all-target check also compiles integration
+      # targets in this configuration. This step emits no test counts.
       - name: Clippy on the presentation-without-sqlite composition (SHELL-15 seat — presentation on, sqlite off)
         shell: bash
         run: |

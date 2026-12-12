@@ -42,7 +42,7 @@
 //! The m5d stop-and-record named the wall: the store seam
 //! (`register_asset`/`attach_asset`/`read_asset`) is
 //! `pub(in crate::app)` and the hub's import-form state machine is
-//! private to `app/hub.rs`. In-crate (Route A) the seam is
+//! private to `app/hub/import.rs`. In-crate (Route A) the seam is
 //! reachable; the hub's SCREEN state (`Hub`, `Action`,
 //! `confirm_import`, `composed_scene`) is not — and this lane's
 //! brief fences `hub.rs` read-only. The generator therefore drives

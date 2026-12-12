@@ -154,7 +154,8 @@ tabling step (implementation follows the mapping, under the guard). No
 ## 2026-12-04 — the CD-11 §4.2/§4.3 deltas (owner-delegated to the lead seat)
 
 The landed #165 mapping table
-(`docs/engineering-excellence/CD-11-F-23-RULED-SHAPE-MAPPING.md`) left two
+([DECISIONS.md's CD-11 shape mapping](DECISIONS.md#cd-11-shape-mapping) — the
+original `CD-11-F-23-RULED-SHAPE-MAPPING.md` at `4d0fd29`) left two
 deltas tabled for ruling (§4.2, §4.3). The owner delegated them to the lead
 seat's recommendation ("I will stand with whatever you recommend", owner relay
 2026-12-04); the resolutions were posted at
@@ -222,7 +223,8 @@ Dispatched with the set (owner GO, collision-free as listed):
 
 1. The CD-11/F-23 implementing lane — the ruled shape (the §4.2/§4.3 resolutions
    in the entry above) mapped against the source audit's verbatim Option A/B/C in
-   `docs/engineering-excellence/CD-11-F-23-RULED-SHAPE-MAPPING.md`; RED-first
+   [DECISIONS.md's CD-11 shape mapping](DECISIONS.md#cd-11-shape-mapping)
+   (the original `CD-11-F-23-RULED-SHAPE-MAPPING.md` readable at `4d0fd29`); RED-first
    batteries with teeth ×2 minimum; fail-closed preserved; no dedicated
    premise-proof record; the lane MEASURES the reclamation-cost delta; any
    divergence from the mapping table is stop-and-record, never silent
@@ -316,8 +318,8 @@ saying no"). Recorded here so the gates below cite one authority.
 | # | Gate | State at seed |
 |---|---|---|
 | DE-1 | E-2 design recommendation (bytemuck replacement shape) | **PRE-RULED by brief §6, handed down unless the owner strikes it at hand-off**: (1) hand-written `unsafe impl Pod/Zeroable` per type, each with its per-type SAFETY comment (all-fields-Pod, no padding, no invalid repr) — NOT an in-workspace proc-macro; (2) the traits + the `cast_slice`/`bytes_of` helpers live in **engine-animation** (the SkinnedVertex byte boundary is the owner-justified site; renderer already depends on animation; engine-core stays pure); (3) engine-animation inherits workspace `unsafe_code = "deny"` — one scoped, documented exception for exactly this module (the SHELL-15 precedent shape: crate-level comment naming the exception, item-level allows, nothing else uncovered). The E-2 lane still tables its design note as a confirm row before implementation; any divergence from this shape is stop-and-record |
-| DE-2 | E-4 rusqlite shape (Shape A delete-the-provider vs Shape B hand-rolled FFI over a vendored amalgamation) | **SHAPE-GATED PENDING — the owner's alone.** Brief §8 records Shape B as RECOMMENDED (preserves every ratified product contract — the front-door presentation+SQLite contract, D-EE-10 §4 sqlite default-on — while ending the registry dependency; the SDL precedent's pinned, statically linked, reviewed-once C snapshot, a second pinned-C asterisk, NOT a registry dependency). A recommendation is not a ruling on this row: both shapes, with measured surface numbers, are tabled in the E-4 design note ([docs/depelim-e4-design.md](depelim-e4-design.md), landed 2026-12-06 at main `44b8367` by the relay lead — the §B.5 surface re-verified unmoved there); the ruling lands HERE before any implementation. If Shape B: the C-subset inventory (open_v2, prepare_v2, bind_*, step, column_*, finalize, exec, errmsg, extended_result_codes, busy_timeout, limit, backup_init/step/finish, close_v2) transcribed against a pinned public-domain SQLite release; the transaction contract (`BEGIN IMMEDIATE`, the typed ROLLBACK path, the WAL snapshot read) is the load-bearing invariant and its existing 5,236 measured test lines are the teeth |
-| DE-3 | E-5.1 ash design doc | **REQUIRES owner ratification before any implementation.** The design doc (the FFI core — bootstrap via `vkGetInstanceProcAddr` with hand-rolled library loading, `LoadLibraryA`/`dlopen` raw externs, NO `libloading`; function-pointer tables; `repr(C)` struct transcription from the Khronos Vulkan registry, Apache-2.0, spec version cited per struct, ash's tables a cross-check only; the extension-loader shape; the Entry/Instance/Device lifetime wrappers; the module-by-module migration order; the coexistence strategy — `ash` leaves `Cargo.toml` only at the final landing; the sdl3 `ash`-feature re-point early) tables for ratification; no E-5.2..n lane dispatches before the ruling lands here. The measured foundation — the E-5.0 read-only inventory — landed 2026-12-06 ([docs/depelim-e5-inventory.md](depelim-e5-inventory.md); the surface re-verified UNMOVED at main `2482eea` through the E-1/E-2/E-3 landings: 2,416 lines/2,474 occurrences/21 files, 159 unique `vk::` symbols, 38 `ash::` code paths, the Entry/Instance/Device wrapper histograms, the bounded sdl3 re-point surface); the design doc consumes it. The design doc LANDED 2026-12-06 ([docs/depelim-e5-design.md](depelim-e5-design.md) — TABLED FOR RATIFICATION: the FFI core and bootstrap chain, the table derivation rule with fail-closed loading, the registry-as-source `repr(C)` transcription at the 1.3.281 pin, the loader/wrapper shapes over the measured 2/8/64+11 surface, the sdl3 re-point as the first landing with its two candidate call forms, the migration order, the raw-handle coexistence, the per-landing teeth + the DE-4 rig gate); the ruling is requested here |
+| DE-2 | E-4 rusqlite shape (Shape A delete-the-provider vs Shape B hand-rolled FFI over a vendored amalgamation) | **SHAPE-GATED PENDING — the owner's alone.** Brief §8 records Shape B as RECOMMENDED (preserves every ratified product contract — the front-door presentation+SQLite contract, D-EE-10 §4 sqlite default-on — while ending the registry dependency; the SDL precedent's pinned, statically linked, reviewed-once C snapshot, a second pinned-C asterisk, NOT a registry dependency). A recommendation is not a ruling on this row: both shapes, with measured surface numbers, are tabled in the E-4 design note ([docs/depelim-e4-design.md](https://github.com/Willpatpost/PostRust/blob/44b8367/docs/depelim-e4-design.md), landed 2026-12-06 at main `44b8367` by the relay lead — the §B.5 surface re-verified unmoved there); the ruling lands HERE before any implementation. If Shape B: the C-subset inventory (open_v2, prepare_v2, bind_*, step, column_*, finalize, exec, errmsg, extended_result_codes, busy_timeout, limit, backup_init/step/finish, close_v2) transcribed against a pinned public-domain SQLite release; the transaction contract (`BEGIN IMMEDIATE`, the typed ROLLBACK path, the WAL snapshot read) is the load-bearing invariant and its existing 5,236 measured test lines are the teeth |
+| DE-3 | E-5.1 ash design doc | **REQUIRES owner ratification before any implementation.** The design doc (the FFI core — bootstrap via `vkGetInstanceProcAddr` with hand-rolled library loading, `LoadLibraryA`/`dlopen` raw externs, NO `libloading`; function-pointer tables; `repr(C)` struct transcription from the Khronos Vulkan registry, Apache-2.0, spec version cited per struct, ash's tables a cross-check only; the extension-loader shape; the Entry/Instance/Device lifetime wrappers; the module-by-module migration order; the coexistence strategy — `ash` leaves `Cargo.toml` only at the final landing; the sdl3 `ash`-feature re-point early) tables for ratification; no E-5.2..n lane dispatches before the ruling lands here. The measured foundation — the E-5.0 read-only inventory — landed 2026-12-06 ([docs/depelim-e5-inventory.md](FUTURE-SCRIPTING-AND-DEPS.md#vulkan-inventory); the surface re-verified UNMOVED at main `2482eea` through the E-1/E-2/E-3 landings: 2,416 lines/2,474 occurrences/21 files, 159 unique `vk::` symbols, 38 `ash::` code paths, the Entry/Instance/Device wrapper histograms, the bounded sdl3 re-point surface); the design doc consumes it. The design doc LANDED 2026-12-06 ([docs/depelim-e5-design.md](FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration) — TABLED FOR RATIFICATION: the FFI core and bootstrap chain, the table derivation rule with fail-closed loading, the registry-as-source `repr(C)` transcription at the 1.3.281 pin, the loader/wrapper shapes over the measured 2/8/64+11 surface, the sdl3 re-point as the first landing with its two candidate call forms, the migration order, the raw-handle coexistence, the per-landing teeth + the DE-4 rig gate); the ruling is requested here |
 | DE-4 | The final ash-removal landing's owner-rig gate | **NAMED, binding:** the capture-publication byte-equality proofs (the S1g machinery, plain + composed captures), GPU timestamps live, the Vulkan allocation census byte-identical, the CD-05 corner route re-run on the physical GPU. CI/lavapipe is correctness-only (the paired protocol); **no merge of the final landing before the rig session.** Explicitly NOT in scope anywhere in E-5: no Vulkan version bumps, no feature additions, no incidental improvements |
 | DE-5 | Determinism + test-law posture for every lane | **Inherited standing law, restated by the brief §1/§3:** every landing byte-identical on every determinism surface; zero test weakening; count pins move only from measured actuals; no performance claims (CD-18 — any allocation-census effect measured and reported, never advertised); every landing RED-first teeth; the divergence law (any byte difference on any pinned surface is stop-and-record) |
 | DE-6 | `naga` (brief §10 — build+dev dependency, outside the five) | **TABLED UNRULED — the owner's call, NO lane without a ruling.** The ladder's end-state sentence ("literally free of registry dependencies") would require it. The feasible mechanism, if ruled: commit the precompiled SPIR-V blobs (already byte-pinned by the existing layout-pin machinery) with a checksum gate, keep naga as a dev-only regeneration tool. Do not act unruled |
@@ -346,7 +348,10 @@ Linux-only by design). Disposition per the brief's own re-measure law
 ("never inherit this brief's numbers unmeasured") and the tie-break law (pins
 only from measured actuals): the census gate pins the MEASURED LINUX values,
 the reconciliation is recorded — never silently repined, never reinterpreted.
-The full probing record lives in `depelim-baseline.md` §A. The per-target
+The full probing record lives in the original `depelim-baseline.md` Part A
+(readable at `4d0fd29`; the [document-history](README.md#document-history) row maps
+it), whose maintained continuation is the [census
+baseline](FUTURE-SCRIPTING-AND-DEPS.md#census-baseline). The per-target
 inventories carry the same class of delta (persist sha2 files: 8 measured vs
 "~10"; bytemuck files: 13 measured vs "~30"; the ash 1,145 reconciles exactly
 as the non-`passes/` 13-file line subset of the full 2,416-line/21-file
@@ -405,7 +410,7 @@ registry dependency.
 
 ### DE-3 — RULED: the E-5.1 design RATIFIED as tabled, with two pinned expectations
 
-The design doc ([docs/depelim-e5-design.md](depelim-e5-design.md)) is
+The design doc ([docs/depelim-e5-design.md](FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration)) is
 ratified as tabled — §1–§10 in full: the FFI core and bootstrap chain
 (§2), the table derivation rule with fail-closed loading (§3), the
 registry-as-source `repr(C)` transcription at the 1.3.281 pin (§4), the
@@ -471,16 +476,18 @@ graph, and the lock entirely.** The precompiled-blob interim is NOT taken
   graph and lock, including the gated petgraph/crunchy resolutions);
   local-only stays ZERO; the pinned-compiler law ("naga unchanged")
   becomes unnecessary — there is no compiler left to pin.
-- **Charter:** `docs/engineering-excellence/FUTURE-DEPS-AT-SCALE.md`
-  section 4 (the full lane brief is written at dispatch time, not now —
+- **Charter:** [FUTURE-SCRIPTING-AND-DEPS.md's shader-compiler
+  section](FUTURE-SCRIPTING-AND-DEPS.md#4-why-hand-roll-the-shader-compiler-the-e-6-charter)
+  (the E-6 charter, from the original `FUTURE-DEPS-AT-SCALE.md` §4 — readable at
+  `4d0fd29`; the full lane brief is written at dispatch time, not now —
   the lightweight-source law; register row E-6).
 
 The same 2026-12-07 session ruled the scripting stack (the hand-rolled
 WASM interpreter; rhai and wasmi never enter — wasmi sanctioned only as the
 interpreter arc's temporary dev-only differential-fuzz oracle, deleted
-before landing). That ruling's record of record is
-`docs/engineering-excellence/FUTURE-DEPS-AT-SCALE.md` (it amends
-`FUTURE-SCRIPTING-AND-DEPS.md`, the D-EE-13 ladder); it is noted here
+before landing). That ruling's record of record is the [dependency
+rulings](FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings) section of
+`FUTURE-SCRIPTING-AND-DEPS.md` (the original `FUTURE-DEPS-AT-SCALE.md`, readable
+at `4d0fd29`, amended the D-EE-13 ladder); it is noted here
 because the two rulings together fix the dependency end state the campaign
 is building toward: the SDL3 carve as the sole remaining registry surface.
-

@@ -411,7 +411,7 @@ fn rotation_matrix_for_axis(turn: u16, axis: usize) -> [f32; 9] {
 /// Multiplies two column-major 3x3 matrices: out = A · B. The entry
 /// out[col·3 + row] = Σᵢ a[i·3 + row] · b[col·3 + i] — column `col`
 /// of the product is A applied to B's column `col` (the same
-/// column-image rule [`matrix_multiply_4x4`] pins at 4x4). Pure f32
+/// column-image rule `matrix_multiply_4x4` pins at 4x4). Pure f32
 /// in the fixed i-then-row order. Public here and re-exported
 /// crate-visibly inside engine-renderer's `animation` module (the
 /// GPU packing layer; E-S1: `shadows.rs`'s populated oracle composes
@@ -494,7 +494,7 @@ fn compose_local_matrix(skeleton: &[Joint], joint: &Joint, pose: &JointPose) -> 
 /// Composes the world transform matrices for all joints given a pose.
 /// The joint hierarchy's matrix composition: parents always have lower
 /// indices (asserted in tests), so we can compose in joint index order.
-/// Returns one 4x4 matrix per joint (COLUMN-MAJOR [[f32;4];4]).
+/// Returns one 4x4 matrix per joint (COLUMN-MAJOR `[[f32;4];4]`).
 ///
 /// R8 (project-review): the parent-before-child order is this
 /// function's DOCUMENTED invariant (the skeleton-structure test pins
@@ -776,7 +776,7 @@ pub fn skin_vertex(
 
 /// Computes the world-space AABB of a mesh box under the skin
 /// matrices. Transforms the box's 8 corners through
-/// M_{BOX_JOINT[box_index]}. `None` when `box_index` is outside the
+/// `M_{BOX_JOINT[box_index]}`. `None` when `box_index` is outside the
 /// box tables (the [`BOX_JOINT`]/[`HUMANOID_BOXES`] arrays carry
 /// exactly [`HUMANOID_JOINTS`] entries, valid emission indices
 /// `0..=10`) — the typed fail-closed refusal for the caller-authored
@@ -994,7 +994,7 @@ fn zero_pose<const N: usize>() -> [JointPose; N] {
 /// FA-17 (foundation audit): the per-joint interpolation is finite
 /// for EVERY finite keyframe pose — extreme opposite-sign
 /// translations whose difference overflows fall back to the exact
-/// two-product lerp ([`lerp_translation`]'s proof), so an authored
+/// two-product lerp (`lerp_translation`'s proof), so an authored
 /// key returns its authored value and every interior sample stays
 /// finite. The fallback engages only where the ordinary expression
 /// was already non-finite, so valid clips' bits are unchanged.

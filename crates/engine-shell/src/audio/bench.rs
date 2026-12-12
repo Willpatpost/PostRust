@@ -70,8 +70,8 @@ impl Default for AudioCallbackBench {
 
 impl AudioCallbackBench {
     /// Constructs the real pair (the same construction
-    /// [`AudioDevice::try_new`] performs after its device checks:
-    /// [`SharedAudio::new`] + [`MixerCore::new`] with the
+    /// [`AudioDevice::try_new`](crate::audio::AudioDevice::try_new) performs after its device checks:
+    /// `SharedAudio::new` + `MixerCore::new` with the
     /// Arc-shared cell).
     pub fn new() -> AudioCallbackBench {
         let shared = Arc::new(SharedAudio::new());
@@ -82,7 +82,7 @@ impl AudioCallbackBench {
     }
 
     /// THE ATOMIC PUBLICATION (the producer side, main-thread shape):
-    /// forwards to the real [`SharedAudio::submit`] — one lock
+    /// forwards to the real `SharedAudio::submit` — one lock
     /// acquisition, the bounded admitted-prefix copy, the refused
     /// tail accounted fail-visibly in `triggers_dropped`.
     pub fn submit(&self, triggers: &[SoundTrigger], listener: Listener) {
@@ -111,7 +111,7 @@ impl AudioCallbackBench {
     }
 
     /// The production diagnostics read (the same seven counters
-    /// [`AudioDevice::stats`] serves).
+    /// [`AudioDevice::stats`](crate::audio::AudioDevice::stats) serves).
     pub fn stats(&self) -> super::AudioStats {
         self.shared.stats()
     }

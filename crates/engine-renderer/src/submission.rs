@@ -108,7 +108,7 @@ pub struct OutputTarget {
 /// whose authored objects (36-vert boxes, 6-vert quads) must
 /// render whole author each layer as an exact multiple of its unit
 /// and stay under the layer's floor — sufficient by the lattice
-/// argument on [`crate::config::DynamicClamp`] (an under-cap
+/// argument on `crate::config::DynamicClamp` (an under-cap
 /// unit-multiple supply is always admitted whole). At overflow the
 /// engine's cut is the triangle floor, generically mid-unit; the
 /// caller-side lever is a unit-aligned `RegionCapacity` (see its
@@ -300,9 +300,9 @@ pub(crate) struct SubmissionPolicy {
 /// each half's would-reuse frames since its record was last written
 /// (or since its last full digest) — the deterministic clock that
 /// schedules the full-population digest every
-/// [`REUSE_DIGEST_FULL_CADENCE`]th reuse frame while the cheap
-/// packing-order prefix cohort ([`REUSE_DIGEST_COHORT_INSTANCES`]
-/// instances / [`REUSE_DIGEST_COHORT_POSE_BLOCKS`] blocks) runs
+/// `REUSE_DIGEST_FULL_CADENCE`th reuse frame while the cheap
+/// packing-order prefix cohort (`REUSE_DIGEST_COHORT_INSTANCES`
+/// instances / `REUSE_DIGEST_COHORT_POSE_BLOCKS` blocks) runs
 /// every frame. Pure admission-tick arithmetic retained in this
 /// record — no wall-clock, no randomness: identical submission
 /// sequences produce identical digest schedules on every platform.
@@ -338,13 +338,13 @@ pub struct PopulationGenerations {
     pub pose_digest: u64,
     /// RENDER-07: the instance half's prefix-cohort digest — the
     /// content digest of the population's fixed packing-order
-    /// prefix (the first [`REUSE_DIGEST_COHORT_INSTANCES`] instances
+    /// prefix (the first `REUSE_DIGEST_COHORT_INSTANCES` instances
     /// of the npc→vehicle→rain chain), recorded beside the full
     /// digest at every repack. The would-reuse frame's cheap check:
     /// a prefix divergence re-admits the same frame.
     pub instance_cohort_digest: u64,
     /// RENDER-07: the pose half's mirror — the digest of the first
-    /// [`REUSE_DIGEST_COHORT_POSE_BLOCKS`] pose blocks.
+    /// `REUSE_DIGEST_COHORT_POSE_BLOCKS` pose blocks.
     pub pose_cohort_digest: u64,
     /// RENDER-07: the instance half's reuse-frame tick — the
     /// would-reuse frames since the half's record was last written
@@ -958,7 +958,7 @@ pub(crate) fn admit_population(
 /// interpreted independently (the acceptance's ask). The policy is
 /// the production defaults (the instanced mode, the shipped debug
 /// lane) over the caller's capacities; the flow is
-/// [`admit_population`] itself — one implementation, no duplicate.
+/// `admit_population` itself — one implementation, no duplicate.
 #[allow(clippy::too_many_arguments)]
 pub fn population_admission(
     instance_capacity: usize,

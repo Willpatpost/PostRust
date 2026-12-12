@@ -188,7 +188,7 @@ impl FixedTimestepAccumulator {
         ticks
     }
 
-    /// R04's coherent extraction: one [`advance`], one shared
+    /// R04's coherent extraction: one [`advance`](Self::advance), one shared
     /// per-frame consumption plan. Both subsystems consume the
     /// returned counts — the weather BEFORE the submission (finding
     /// 18's ordering: the presented frame shows one completed rain

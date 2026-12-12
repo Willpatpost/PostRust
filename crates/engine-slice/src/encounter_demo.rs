@@ -2543,7 +2543,7 @@ impl StaticArchitecture {
 
     /// §3.1 (IDEA-BOARD): the architecture as the scene contract's
     /// UNLIT-MATERIAL KIND — the three retained segments as ONE
-    /// per-vertex-colored [`RegionStatics`] range, in their authored
+    /// per-vertex-colored [`RegionStatics`](engine_renderer::RegionStatics) range, in their authored
     /// batch order (boxes ‖ cover ‖ markings), for the resident
     /// upload-once route (`Renderer::attach_region_statics`). The
     /// same vertices the legacy interleaved world batch carried —

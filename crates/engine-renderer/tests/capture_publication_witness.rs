@@ -108,7 +108,9 @@ fn command_recording_returns_its_copy_intents() {
         frame.contains("RecordedCaptures"),
         "the recorded-copy intent type exists (the recording's return — R1's first change word)"
     );
-    let recording = function_body(&frame, "fn record_command_buffer(");
+    let record = source("src/vulkan/frame/record.rs");
+    assert!(record.contains("struct RecordedCaptures"));
+    let recording = function_body(&record, "fn record_command_buffer(");
     assert!(
         !recording.contains("frames.capture.ready = true;"),
         "the color capture's recording no longer publishes readiness itself \

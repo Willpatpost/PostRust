@@ -4,7 +4,7 @@
 # qualification protocol at docs/ergo-archive/reports/
 # 10-design-baseline-program.md §3, the trial discipline at
 # docs/ergo-archive/reports/07-define-optimization-strategy.md §6.3,
-# and the W-union at docs/dec2consolidated.md §4).
+# and the W-union at docs/engineering-excellence/PROGRAM-REGISTER.md §4).
 #
 # WHAT THIS IS. The pod-side half of the W-portfolio's baseline layer:
 # one runner that orchestrates the EXISTING measurement routes — the

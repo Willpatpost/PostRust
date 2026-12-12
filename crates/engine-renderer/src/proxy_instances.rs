@@ -365,11 +365,11 @@ pub(crate) const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// R1 (D-EE-11) — the INSTANCE population's content digest: FNV-1a
 /// over the SAME byte stream [`repack_populations`] writes (through
-/// [`emit_instance_bytes`]'s one field order — the digest equals the
+/// `emit_instance_bytes`'s one field order — the digest equals the
 /// FNV of the population's packed bytes by construction). This is
 /// the lifetime-scoped half of the population identity: the renderer
 /// records it beside each generation record
-/// ([`crate::submission`]'s adapter) and re-admits on divergence, so
+/// (`crate::submission`'s adapter) and re-admits on divergence, so
 /// a recycled address (or any missed bump) cannot inherit a prior
 /// source's validated generation — see
 /// [`InstanceSourceToken`]'s docs for the full contract. Pure,

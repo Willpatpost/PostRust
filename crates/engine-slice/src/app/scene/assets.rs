@@ -160,13 +160,13 @@ pub enum AssetError {
     /// never deleted).
     Corrupt { hash: Hash },
     /// The OFFERED payload exceeds the store's documented per-asset
-    /// byte bound ([`MAX_ASSET_BYTES`]) — refused at admission,
+    /// byte bound (`MAX_ASSET_BYTES`) — refused at admission,
     /// BEFORE any staging or acknowledgment (the read-side bound's
     /// write-side twin: an over-bound payload has no identity yet,
     /// so this refusal names the length, never a hash).
     PayloadOversize { len: u64, max: u64 },
     /// A file under the identity exceeds the store's documented
-    /// per-asset byte bound ([`MAX_ASSET_BYTES`]) — refused by stat
+    /// per-asset byte bound (`MAX_ASSET_BYTES`) — refused by stat
     /// BEFORE any read allocates (the persistence layout's own
     /// `load_object_at` pattern).
     Oversize { hash: Hash, len: u64, max: u64 },

@@ -376,7 +376,7 @@ pub const NPC_WORLD_SAVE_DOMAIN_V2: &str = "engine-slice/npc-world-save/2";
 /// columns):** the ledger charges EVERY transient heap reservation
 /// the decode makes, each at its actual requested capacity rounded
 /// up to a documented allocation granularity
-/// ([`ALLOCATION_GRANULARITY`]):
+/// (`ALLOCATION_GRANULARITY`):
 ///
 /// * the per-block column vectors (`count × size_of::<T>()` — the
 ///   exact capacity `try_reserve` requests, observable as
@@ -1877,7 +1877,7 @@ mod tests {
     #[test]
     fn a_wide_near_mask_refuses_before_the_column_walks() {
         // (PR #176, the dec2 C3 gate-ordering item —
-        // docs/dec2consolidated.md:405-407) The v1 near-mask bound
+        // docs/engineering-excellence/PROGRAM-REGISTER.md#december-campaign-and-workloads) The v1 near-mask bound
         // fires at the READ, ahead of the seven 1,000-element column
         // walks: a wide mask refuses the section by its own typed
         // vocabulary before the decoder spends the column

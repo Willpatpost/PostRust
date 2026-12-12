@@ -33,7 +33,7 @@
 //!
 //! * the ROSTER half ([`FIRE_INDEX_ROSTER_GATE`], 2,048) is the
 //!   measured-CONFIDENT regime: at the engine's own
-//!   [`COMBAT_INDEX_GATE`] edge (a 128-roster) the indexed arm's
+//!   [`COMBAT_INDEX_GATE`](engine_core::combat::COMBAT_INDEX_GATE) edge (a 128-roster) the indexed arm's
 //!   per-query advantage on the callers' real query mix is a WASH
 //!   (the crossover table's recorded noise-bound row), so the
 //!   composition floor sits at the first size where the measurement
@@ -151,7 +151,7 @@ use engine_core::player::CollisionWorld;
 /// The composition's ROSTER gate half: the roster size at which the
 /// indexed arm's per-query advantage on the callers' REAL query mix
 /// is measured CONFIDENT (the crossover measurement below: at the
-/// engine's own [`COMBAT_INDEX_GATE`] edge — a 128-roster — the
+/// engine's own [`COMBAT_INDEX_GATE`](engine_core::combat::COMBAT_INDEX_GATE) edge — a 128-roster — the
 /// advantage is a WASH on this pod, linear ~0.016 ms vs indexed
 /// ~0.016 ms per query, the crossover noise-bound at ~hundreds to
 /// ~thousands of queries across runs; at 2,048 the crossover is a

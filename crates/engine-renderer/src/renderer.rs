@@ -462,7 +462,7 @@ impl RenderStats {
 /// renderer imposes no frame-rate ceiling, and rendering is deliberately
 /// independent of the future fixed-rate campaign simulation (Stage 3,
 /// gated). Drop performs the ordered teardown documented in
-/// [`crate::vulkan`].
+/// `crate::vulkan`.
 pub struct Renderer {
     ctx: VulkanContext,
     swapchain: SwapchainState,
@@ -617,7 +617,7 @@ pub const RIPPLE_ROUGHEN_GAIN: f32 = 0.5;
 /// ground re-draw applies, so the ink gate can isolate the UV
 /// displacement and the blend dimming into separate fixtures.
 /// `Off` is the shipped path — the production packing writes lane
-/// 0.0 into the uniform's rows[1].y and every demo frame runs it;
+/// 0.0 into the uniform's `rows[1]`.y and every demo frame runs it;
 /// the two suppressors ride the SAME spare lane the shader reads
 /// (`ground_reflect.wgsl`'s params1.y — the packing's layout
 /// contract, documented test-only). The CPU oracle
@@ -1167,7 +1167,7 @@ impl Renderer {
         // families) cannot survive the swap without a rebuild against
         // the new scene (the dynamic-count generalization the
         // CA-14 design record's migration plan flags,
-        // `docs/engineering-excellence/designs/CA-14-scene-contract.md`),
+        // `docs/engineering-excellence/DECISIONS.md#ca-14-scene-contract`),
         // so a
         // renderer with ANY of them live keeps the typed refusal,
         // naming the blockers. The swappable shape — no scene-backed
@@ -1547,7 +1547,7 @@ impl Renderer {
     /// validated WHOLE before any frame state is touched — a refusal
     /// renders nothing and leaves every capture request intact —
     /// then mapped onto the frame flow's inputs through
-    /// [`crate::submission`]'s adapter, which produces the same
+    /// `crate::submission`'s adapter, which produces the same
     /// parameter set the former per-feature entry points constructed
     /// inline (that equivalence was pinned at the type level by the
     /// submission module's unit test and on-device by the S1 gate's
@@ -1761,7 +1761,7 @@ impl Renderer {
     /// Sets the TEST-ONLY ripple debug mode for subsequent wet
     /// frames (finding 15b's separation fixtures — see
     /// [`RippleDebugMode`]). The mode rides the packed ripple
-    /// uniform's rows[1].y spare lane; it NEVER appears in a
+    /// uniform's `rows[1]`.y spare lane; it NEVER appears in a
     /// production frame (the default is [`RippleDebugMode::Off`],
     /// the shipped path). The one retained renderer-level policy
     /// the submission adapter reads per frame (with the proxy
@@ -1772,10 +1772,10 @@ impl Renderer {
 
     /// R3 (review-audit): sets the EXPLICIT capture-surface mode —
     /// the swapchain's `clipped` flag. The default
-    /// [`CaptureSurfacePreference::Clipped`] is today's presentation
+    /// [`CaptureSurfacePreference::Clipped`](crate::CaptureSurfacePreference::Clipped) is today's presentation
     /// byte-for-byte (the presentation engine MAY discard obscured
     /// pixels; a capture of a partly occluded window may read
-    /// undefined texels). [`CaptureSurfacePreference::Unclipped`] is
+    /// undefined texels). [`CaptureSurfacePreference::Unclipped`](crate::CaptureSurfacePreference::Unclipped) is
     /// the deterministic full-frame capture form: the renderer's
     /// passes are full-frame (it writes every pixel every frame —
     /// exactly the unclipped contract's obligation on the

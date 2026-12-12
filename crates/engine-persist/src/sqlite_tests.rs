@@ -386,6 +386,38 @@ fn pp_b1_trusted_cursor_appends_do_zero_walk_work() {
     let reopened = SqliteMedium::open(&path).unwrap();
     assert_eq!(reopened.walk_stats().cold_walk_records, 2);
     assert_eq!(reopened.walk_stats().last_append_walked, 0);
+    drop(reopened);
+
+    // An undamaged projection and unchanged head must never conceal
+    // damage to another family in a previously verified prefix.
+    let scene = RevisionRecord::regular(record.id(), record.epoch, 91)
+        .with_idempotency_key(b"scene/1".to_vec());
+    assert!(matches!(
+        medium.append(&scene, &[], Some(record.id())).unwrap(),
+        AppendOutcome::Accepted { .. }
+    ));
+    drop(medium);
+    let (audit, selected) = SqliteMedium::open_read_only_with_latest(&path, b"scene/").unwrap();
+    assert_eq!(selected, Some(scene));
+    drop(audit);
+    let raw = Connection::open(&path).unwrap();
+    assert_eq!(
+        raw.execute(
+            "UPDATE records SET bytes = ?1 WHERE hash = ?2",
+            params![b"broken".to_vec(), record.id().as_bytes()],
+        )
+        .unwrap(),
+        1
+    );
+    drop(raw);
+    for opened in [
+        SqliteMedium::open_read_only_with_latest(&path, b"scene/"),
+        SqliteMedium::open_existing_with_latest(&path, b"scene/"),
+    ] {
+        assert!(
+            matches!(opened, Err(MediumError::ReferencedObjectCorrupt { hash }) if hash == record.id())
+        );
+    }
     cleanup_db(&path);
 }
 

@@ -1,7 +1,7 @@
 //! The Vulkan runtime loader stack — the acquisition of the Vulkan
 //! loader before any Vulkan state exists (pp2m, the platform-parity
 //! campaign's P2 ruling; the recorded trade lives in
-//! `docs/engineering-excellence/DECISION-P2-macos-runtime-stack.md`).
+//! `docs/engineering-excellence/DECISIONS.md#p2-macos-runtime`).
 //!
 //! **STATE:** RATIFIED (the owner directive
 //! `OWNER-DIRECTIVE-2026-12-03-PP1L-HOLD-PP2M-RATIFY.md`, the

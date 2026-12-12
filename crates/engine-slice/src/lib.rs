@@ -13,6 +13,13 @@
 //! so tests drive the same code paths without spawning a process.
 
 pub mod admitted_skin;
+// Replay and mesh import can operate without a project store.
+#[cfg(not(feature = "sqlite"))]
+pub mod app {
+    #[cfg(feature = "presentation")]
+    pub mod gltf;
+    pub mod play;
+}
 #[cfg(feature = "sqlite")]
 pub mod app;
 

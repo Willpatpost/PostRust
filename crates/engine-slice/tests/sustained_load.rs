@@ -7,12 +7,15 @@
 //! and from the pure-synthetic instrument's arithmetic
 //! (`population: 0` — demand is exactly the overlay).
 
-use engine_core::LodLevel;
+mod common;
+use engine_core::{Decoder, Diagnostics, Encoder, Level, LodLevel, SaveError, SaveWorld, Spine};
+use engine_slice::npc::NpcConfig;
 
 use engine_slice::npc::REGION_COUNT;
 use engine_slice::sustained_load::{
-    CellSpec, LaneVerdict, WorkloadClass, classify, derived_horizon, lod_scenarios,
-    measured_drain_tick, run_cell, run_cell_deterministic,
+    CellSpec, LaneVerdict, MAX_ENTITY_COUNT, SustainedWorld, WorkloadClass, WorkloadError,
+    classify, derived_horizon, install_sustained_schedules, lod_scenarios, measured_drain_tick,
+    run_cell, run_cell_deterministic, sustained_routine_parts, sustained_routine_payload,
 };
 
 /// The runner's stated cadence-budget policy (period 6): near budget
@@ -36,7 +39,7 @@ fn classifier_overload_measures_known_growth_rate() {
     spec.reserve = 8;
     spec.overlay_near = 30;
     spec.horizon = 250;
-    let report = run_cell(&spec);
+    let report = run_cell(&spec).unwrap();
     let slope = report.classification.near_overdue_slope;
     assert!(
         (slope - 10.0).abs() < 0.5,
@@ -71,7 +74,7 @@ fn classifier_gradual_overload_reports_small_positive_rate() {
     spec.reserve = 8;
     spec.overlay_near = 21;
     spec.horizon = 250;
-    let report = run_cell(&spec);
+    let report = run_cell(&spec).unwrap();
     let slope = report.classification.near_overdue_slope;
     assert!(
         (slope - 1.0).abs() < 0.2,
@@ -97,7 +100,7 @@ fn classifier_recovery_drains_with_conservation() {
     spec.overlay_near = 30;
     spec.recovery_at = Some(100);
     spec.horizon = 300;
-    let report = run_cell(&spec);
+    let report = run_cell(&spec).unwrap();
     assert_eq!(report.scheduled, 3_000, "30/tick × 100 ticks");
     assert_eq!(
         report.executed, 3_000,
@@ -155,7 +158,7 @@ fn classifier_low_demand_is_zero_backlog() {
     let mut spec = CellSpec::base(WorkloadClass::LowDemand, 1_000, lod_scenarios()[1]);
     spec.overlay_near = 16;
     spec.horizon = 300;
-    let report = run_cell(&spec);
+    let report = run_cell(&spec).unwrap();
     for (index, window) in report.windows.iter().enumerate() {
         assert_eq!(window.near_overdue, 0, "window {index}: no near overdue");
         assert_eq!(window.far_overdue, 0, "window {index}: no far overdue");
@@ -193,7 +196,7 @@ fn mixed_lod_split_far_cadence_vs_near_backlog() {
     let mut spec = CellSpec::base(WorkloadClass::MixedLod, 1_000, lod_scenarios()[1]);
     spec.overlay_near = 130;
     spec.horizon = 300;
-    let report = run_cell(&spec);
+    let report = run_cell(&spec).unwrap();
     assert_eq!(
         report.classification.near,
         LaneVerdict::Overloaded,
@@ -219,6 +222,112 @@ fn mixed_lod_split_far_cadence_vs_near_backlog() {
     assert!(report.conservation_holds);
 }
 
+// The repeatability proof only applies to worlds the checkpoint can
+// represent. Check the complete ID space, including both known aliases.
+fn verify_v1_admission() {
+    let lods = lod_scenarios()[1].1;
+    for entity in 0..MAX_ENTITY_COUNT {
+        let word = sustained_routine_payload(entity, 123).unwrap();
+        assert_eq!(sustained_routine_parts(word), Some((entity, 123)));
+    }
+    for entity in [65_536, 131_072, usize::MAX] {
+        assert_eq!(sustained_routine_payload(entity, 0), None);
+    }
+    let mut edge = Spine::new(
+        SustainedWorld::new(65_536, NpcConfig::default(), lods).unwrap(),
+        200,
+    );
+    install_sustained_schedules(&mut edge);
+    assert_eq!(edge.pending_count(), 65_536);
+    assert_eq!(edge.stats().scheduled, 65_536);
+    let restored =
+        Spine::<SustainedWorld>::restore(&edge.save_bytes(), Diagnostics::new(Level::Error))
+            .unwrap();
+    assert_eq!(edge.save_bytes(), restored.save_bytes());
+    let bad = CellSpec::base(WorkloadClass::MixedLod, 65_537, lod_scenarios()[1]);
+    assert!(matches!(
+        run_cell(&bad),
+        Err(WorkloadError::Population(65_537))
+    ));
+
+    let mut invalid = Encoder::new();
+    invalid.write_u64(1337);
+    invalid.write_u64(6);
+    invalid.write_u64(65_537);
+    assert!(matches!(
+        SustainedWorld::restore(&mut Decoder::new(invalid.as_bytes())),
+        Err(SaveError::Limit {
+            kind: "entity count",
+            value: 65_537,
+            max: 65_536,
+            ..
+        })
+    ));
+
+    for (cfg, expected) in [
+        (
+            NpcConfig {
+                commitment_window: 3,
+                ..NpcConfig::default()
+            },
+            WorkloadError::CommitmentWindow(3),
+        ),
+        (
+            NpcConfig {
+                simplify_factor: 3,
+                ..NpcConfig::default()
+            },
+            WorkloadError::SimplifyFactor(3),
+        ),
+        (
+            NpcConfig {
+                activity_period: u64::MAX,
+                ..NpcConfig::default()
+            },
+            WorkloadError::ActivityPeriod(u64::MAX),
+        ),
+    ] {
+        // A later transition can activate either multiplier even from Full.
+        assert_eq!(
+            SustainedWorld::new(64, cfg, [LodLevel::Full; REGION_COUNT]).err(),
+            Some(expected)
+        );
+    }
+}
+
+fn verify_v1_continuation() {
+    let config = NpcConfig {
+        seed: 1337,
+        activity_period: 2,
+        ..NpcConfig::default()
+    };
+    let world = SustainedWorld::new(64, config, [LodLevel::EventDriven; REGION_COUNT]).unwrap();
+    let mut original = Spine::with_reservation(world, 200, 60);
+    install_sustained_schedules(&mut original);
+    original.run_ticks(10);
+    let mut resumed =
+        Spine::<SustainedWorld>::restore(&original.save_bytes(), Diagnostics::new(Level::Error))
+            .unwrap();
+    for tick in 11..=70 {
+        let lod = match tick {
+            11..=25 => LodLevel::EventDriven,
+            26..=40 => LodLevel::Simplified,
+            41..=55 => LodLevel::Full,
+            _ => LodLevel::Dormant,
+        };
+        for s in [&mut original, &mut resumed] {
+            s.world_mut().set_region_lods([lod; REGION_COUNT]);
+            s.run_tick();
+        }
+        assert_eq!(
+            original.state_fingerprint_hex(),
+            resumed.state_fingerprint_hex(),
+            "tick {tick}"
+        );
+        assert_eq!(original.save_bytes(), resumed.save_bytes(), "tick {tick}");
+    }
+}
+
 /// §8.4 — the double-run determinism proof at CI scale: every class,
 /// 1k population, two independent constructions of the same
 /// specification — byte-identical trace digests and world
@@ -226,6 +335,10 @@ fn mixed_lod_split_far_cadence_vs_near_backlog() {
 /// population).
 #[test]
 fn double_run_determinism_all_classes() {
+    verify_steady_state_window(false);
+    verify_steady_state_window(true);
+    verify_v1_admission();
+    verify_v1_continuation();
     let classes = [
         WorkloadClass::LowDemand,
         WorkloadClass::NearSaturation,
@@ -251,7 +364,7 @@ fn double_run_determinism_all_classes() {
                 spec.lod_transitions = vec![(75u64, [LodLevel::EventDriven; REGION_COUNT])];
             }
         }
-        let (_first, _second, deterministic) = run_cell_deterministic(&spec);
+        let (_first, _second, deterministic) = run_cell_deterministic(&spec).unwrap();
         assert!(
             deterministic,
             "class {} must be double-run identical",
@@ -267,13 +380,19 @@ fn double_run_determinism_all_classes() {
 /// ITS arc and derives its own horizon — never one global drain time.
 #[test]
 fn horizon_derivation_from_measured_drain() {
+    use engine_slice::sustained_load::percentiles;
+    assert_eq!(percentiles(&mut [], [0.50, 0.99]), [0.0; 2]);
+    assert_eq!(
+        percentiles(&mut [3.0, 1.0, 4.0, 2.0], [0.0, 0.50, 0.51, 0.99, 1.0]),
+        [1.0, 2.0, 3.0, 4.0, 4.0]
+    );
     let mut synthetic = CellSpec::base(WorkloadClass::Recovery, 0, lod_scenarios()[0]);
     synthetic.budget = 20;
     synthetic.reserve = 8;
     synthetic.overlay_near = 30;
     synthetic.recovery_at = Some(100);
     synthetic.horizon = 300;
-    let synthetic_report = run_cell(&synthetic);
+    let synthetic_report = run_cell(&synthetic).unwrap();
     let synthetic_drain =
         measured_drain_tick(&synthetic_report.windows).expect("the synthetic arc drains");
     assert_eq!(synthetic_drain, 150);
@@ -283,7 +402,7 @@ fn horizon_derivation_from_measured_drain() {
     mixed.overlay_near = 216;
     mixed.recovery_at = Some(100);
     mixed.horizon = 400;
-    let mixed_report = run_cell(&mixed);
+    let mixed_report = run_cell(&mixed).unwrap();
     let mixed_drain = measured_drain_tick(&mixed_report.windows).expect("the 1k arc drains");
     assert!(
         mixed_drain > 100,
@@ -309,7 +428,7 @@ fn sustainability_at_measured_budget() {
     spec.budget = 800;
     spec.reserve = 240;
     spec.horizon = 300;
-    let (report, _second, deterministic) = run_cell_deterministic(&spec);
+    let (report, _second, deterministic) = run_cell_deterministic(&spec).unwrap();
     assert!(
         deterministic,
         "the envelope-budget cell is double-run identical"
@@ -345,7 +464,7 @@ fn near_starvation_freedom_at_raised_budget() {
     spec.overlay_near = 60;
     spec.overlay_far = 900;
     spec.horizon = 200;
-    let (report, _second, deterministic) = run_cell_deterministic(&spec);
+    let (report, _second, deterministic) = run_cell_deterministic(&spec).unwrap();
     assert!(
         deterministic,
         "the starvation-freedom cell is double-run identical"
@@ -370,4 +489,47 @@ fn near_starvation_freedom_at_raised_budget() {
         "execution is budget-capped at exactly 800/tick × 200 ticks"
     );
     assert!(report.conservation_holds);
+}
+
+// The audited W2 workload, including the same warm-up and both
+// retention policies. Only the measured pass receives capacity hints.
+fn verify_steady_state_window(bounded: bool) {
+    use engine_core::spine::{ConsequenceFreedom, RetentionPolicy};
+    use std::num::NonZeroU64;
+    let run = |reserve: bool| {
+        let cfg = NpcConfig {
+            seed: 1337,
+            near_regions: [false; REGION_COUNT],
+            region_lods_enabled: true,
+            ..NpcConfig::default()
+        };
+        let world = SustainedWorld::new(10_000, cfg, lod_scenarios()[1].1).unwrap();
+        let mut spine = Spine::with_reservation(world, 200, 60);
+        if bounded {
+            let window = NonZeroU64::new(256).unwrap();
+            spine.set_retention_policy(
+                RetentionPolicy::new(window, window),
+                ConsequenceFreedom::permanently_free(),
+            );
+        }
+        install_sustained_schedules(&mut spine);
+        spine.run_ticks(60);
+        if reserve {
+            spine
+                .try_reserve_execution_window(if bounded { 0 } else { 108_000 }, 108_000)
+                .unwrap();
+            let measured = common::HostAllocScope::new();
+            spine.run_ticks(540);
+            assert_eq!(
+                measured.count(),
+                0,
+                "sustained steady state, bounded={bounded}"
+            );
+        } else {
+            spine.run_ticks(540);
+        }
+        assert_eq!(spine.stats().executed, 120_000);
+        spine.save_bytes()
+    };
+    assert!(run(false) == run(true));
 }

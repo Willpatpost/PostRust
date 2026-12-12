@@ -8,6 +8,8 @@
 //! manifests, tampered journals, truncated databases, mixed-time
 //! pairings, and the never-quiet-overwrite rule.
 
+#![cfg(feature = "sqlite")]
+
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

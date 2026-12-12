@@ -6,7 +6,7 @@
 //!
 //! ══════════════════ THE G5 COLOR & SAMPLING CONTRACT ══════════════════
 //! (review-audit R2, lane G5; the decisions live in
-//! `docs/engineering-excellence/DECISION-G5-color-and-sampling.md`)
+//! `docs/engineering-excellence/DECISIONS.md#g5-color-and-sampling`)
 //!
 //! The contract every authored texture enters through, stated before any
 //! asset work (the audit's requirement):

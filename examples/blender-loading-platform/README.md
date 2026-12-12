@@ -21,4 +21,4 @@ From the repo root, supply a new scratch directory. The script writes the editab
 blender --background --factory-startup --python-exit-code 1 --python examples/blender-loading-platform/build_platform.py -- "<scratch>/platform"
 ```
 
-The supplied GLB is 22,852 bytes with 312 triangles and SHA-256 `5105a881ed6e7bb3e06cb724c1623e6782b1e0b01c14a7a80b844f0822c9870d`. See the [export and desktop verification record](../../docs/EDITOR-VISUAL-REVIEW.md#loading-platform-and-windows-dpi).
+The supplied GLB is 22,852 bytes with 312 triangles and SHA-256 `5105a881ed6e7bb3e06cb724c1623e6782b1e0b01c14a7a80b844f0822c9870d`. See the [export and desktop verification record](../../docs/EDITOR-ROADMAP.md#loading-platform-and-windows-dpi).

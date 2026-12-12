@@ -55,7 +55,7 @@
 # match on both hosts, with the one further platform variance
 # (aarch64-apple-darwin local-only 16, via sha2's cpufeatures
 # pulling libc there) recorded alongside the full reconciliation in
-# docs/depelim-baseline.md §A).
+# docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#census-baseline).
 #
 # (depelim E-1, 2026-12-06 — the campaign's first elimination) The
 # font8x8 registry dependency left engine-renderer (the BASIC_LEGACY
@@ -165,7 +165,7 @@ lock_count=$(count_externals "$tmp/lock-names.txt")
 # (origin/main 5b24da4 with e-1 landed + this lane) by this script's
 # own commands — the E-0 base of record and the platform
 # reconciliation live in the header's divergence note and
-# docs/depelim-baseline.md §A.
+# docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#census-baseline.
 # (depelim E-1, 2026-12-06, the font8x8 elimination lane) the
 # renderer's BASIC_LEGACY table embedded as a generated const:
 # font8x8 was presentation-tree-only, so the four

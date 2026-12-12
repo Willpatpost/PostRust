@@ -1,5 +1,5 @@
 //! The house WebAssembly interpreter (Wave-2a, the scripting ladder's
-//! ruled mechanism: FUTURE-DEPS-AT-SCALE.md ruling 1 — hand-rolled, pure
+//! ruled mechanism: FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings ruling 1 — hand-rolled, pure
 //! safe Rust, `wasmi` never a dependency, the whole crate permanently
 //! ZERO-dependency).
 //!

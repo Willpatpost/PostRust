@@ -104,7 +104,7 @@ pub struct ShadowCascade {
     pub near: f32,
     pub far: f32,
     /// The world→light-clip matrix (column-major, the repo's `Mat4`
-    /// convention: clip = Σ columns[i] · p[i]; NDC z ∈ [0, 1]).
+    /// convention: clip = Σ `columns[i]` · `p[i]`; NDC z ∈ [0, 1]).
     pub matrix: [[f32; 4]; 4],
 }
 
@@ -203,7 +203,7 @@ fn narrow_f32(value: f64, what: &str) -> Result<f32, RendererError> {
 ///    extreme finite coordinates, and a flat span divides to
 ///    inf): the projections are recomputed exactly in f64, flat
 ///    dimensions are padded by a scale-appropriate margin
-///    ([`FLAT_SPAN_MARGIN_SCALE`], [`FLAT_SPAN_ABSOLUTE_MARGIN`]),
+///    (`FLAT_SPAN_MARGIN_SCALE`, `FLAT_SPAN_ABSOLUTE_MARGIN`),
 ///    and every narrowed output is checked representable — an
 ///    unrepresentable cascade refuses BEFORE anything records it.
 pub fn try_cascade_for(

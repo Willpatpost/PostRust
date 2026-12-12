@@ -616,7 +616,7 @@ pub(crate) struct ShadowReadbackState {
 /// the recording slot a published capture must stamp. The pure
 /// transition below operates on this value; the frame state's two
 /// handshakes (`CaptureState`'s inline trio,
-/// [`ShadowReadbackState`]) map through it at the publication
+/// `ShadowReadbackState`) map through it at the publication
 /// boundary.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureHandshake {
@@ -680,7 +680,7 @@ pub enum CaptureFrameEvent {
 ///
 /// The wiring contract: the frame flow's CONTROL FLOW guarantees
 /// only the accepted-submission arm reaches this table with a
-/// recorded intent ([`acquire_to_submit`][super::frame::acquire_to_submit]
+/// recorded intent (`acquire_to_submit`
 /// publishes after `queue_submit` accepted the buffer, before
 /// presenting); the failure rows exist so the table they govern is
 /// differentially testable and the contract explicit.

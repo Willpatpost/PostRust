@@ -23,7 +23,7 @@
 //! (Stage 3, gated).
 //!
 //! **Unsafe policy (Stage 2 authorization, item 1):** all Vulkan-specific
-//! unsafe code lives in the private [`vulkan`] module, which opens with
+//! unsafe code lives in the private `vulkan` module, which opens with
 //! an invariants manifest (ownership, lifetime, synchronization,
 //! destruction order). Everything else in this crate is unsafe-free;
 //! `engine-core`'s `unsafe_code = deny` is untouched.

@@ -139,7 +139,7 @@ pub fn triangle_list_boundary(vertex_index: u32) -> bool {
 
 /// CA-14 (Q06 — the bounded first step of the scene-contract
 /// generalization; see the design record
-/// `docs/engineering-excellence/designs/CA-14-scene-contract.md`
+/// `docs/engineering-excellence/DECISIONS.md#ca-14-scene-contract`
 /// for the full plan):
 /// the TYPED texture extent. Before this type the admission checked
 /// the albedo set's bytes against a magic arithmetic
@@ -877,7 +877,7 @@ impl SceneDescription {
     /// source. The first pass family's single square RGBA8 shape
     /// today ([`TextureExtent::PROC_ALBEDO`]); per-set extents are
     /// the design record's migration plan
-    /// (`docs/engineering-excellence/designs/CA-14-scene-contract.md`).
+    /// (`docs/engineering-excellence/DECISIONS.md#ca-14-scene-contract`).
     pub fn albedo_extent(&self) -> TextureExtent {
         TextureExtent::PROC_ALBEDO
     }
@@ -958,7 +958,7 @@ impl SceneDescription {
     /// VERBATIM; the procedural set enters through the D-G5-1
     /// grandfather exactly as [`Self::admit`] distills it; the wet
     /// roles lift into the primitive-referencing [`GroundPlan`]
-    /// through the shared [`lift_ground`] resolution; and the R11
+    /// through the shared `lift_ground` resolution; and the R11
     /// extension is its DEFAULT (`indexed: None` — the legacy shape
     /// cannot express it). The lifted program ADMITS to exactly the
     /// distilled scene [`Self::admit`] produces (the equivalence
@@ -1517,7 +1517,7 @@ impl SceneProgram {
     /// format (RENDER-02: the upload consumes the role's format —
     /// RGBA8, 4 B/texel today); the bounds FINITE and ordered (the R02 domain);
     /// R11's indexed extension (see [`Self::admit`]'s
-    /// [`admit_indexed_geometry`] step: every stream index inside
+    /// `admit_indexed_geometry` step: every stream index inside
     /// the vertex buffer, the index draw table carrying the whole
     /// [`SceneMesh::admit_draws`] contract over the stream, the
     /// primitives' local bounds finite and ordered, and the spatial

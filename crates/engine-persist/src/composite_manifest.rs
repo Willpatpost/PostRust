@@ -691,7 +691,7 @@ pub fn validate_composite_closure(
 /// itself, so the fallible re-parse (`StoredObject::new`'s bounded
 /// domain read — the `.expect` the audit found) was asserting an
 /// unreachable failure; the in-crate
-/// [`StoredObject::from_written_domain`] constructor makes the
+/// `StoredObject::from_written_domain` constructor makes the
 /// totality structural — no panic shape at the pub boundary for any
 /// tag or payload a caller can pass.
 pub fn encode_chunk_envelope(tag: &'static str, payload: &[u8]) -> StoredObject {

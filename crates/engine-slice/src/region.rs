@@ -101,7 +101,7 @@ pub struct LaneSummary {
 }
 
 /// Typed refusals of the lane summarization
-/// ([`CaptureLedger::summarize_applied_below`]).
+/// (`CaptureLedger::summarize_applied_below`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaneSummaryError {
     /// The new boundary regresses below the established summary's
@@ -474,11 +474,10 @@ fn crossing_id(region: usize, episode: u64, npc: usize) -> ConsequenceId {
 }
 
 /// Gathers one region's deactivation checkpoint entries and captured
-/// consequences from its obligation views (Batch 4: extracted from the
-/// legacy deactivation so the six-phase crossing's read-only
-/// preparation builds the SAME plan data — `Spine::collect_matching`
-/// feeds the durable path, `held_view` the legacy path; identical
-/// gathering, identical order). The views are normalized to ascending
+/// consequences from its obligation views. The durable crossing reads
+/// the class with `Spine::collect_class` before staging a plan. The
+/// director passes `Spine::held_class_view` after suspension.
+/// The views are normalized to ascending
 /// `EventId` order — the legacy held iteration's form — so both paths
 /// produce identical checkpoints. Only routine-typed payloads become
 /// checkpoint entries — foreign events stay spine-held without entries
@@ -1052,21 +1051,9 @@ impl RegionDirector {
         // the orchestrated tick's live↔live reclassifies), timed
         // individually, never a tick aggregate, never fingerprinted.
         //
-        // CA-08 CONSUMER SEAM (the production adoption): every
-        // director transition is a KNOWN region-keyed move — the
-        // class tag the spine treats as opaque is this lane's region
-        // identity — so the transitions below ride the spine's
-        // class-locality index (`suspend_class`/`resume_class`/
-        // `reclassify_class`/`held_class_view`), whose answers are
-        // bit-identical to the predicate forms (the engine-core
-        // equivalence battery) while touching only the region's own
-        // membership instead of sorting and scanning the entire
-        // queue. The six-phase crossing (crossing.rs) deliberately
-        // keeps `collect_matching` + `suspend_ids`: its read phase
-        // is a read-only preparation and its commit is ID-EXACT by
-        // the staged-commit protocol — the class-indexed forms serve
-        // the director's whole-region transitions, not the
-        // per-obligation staged plan.
+        // The director moves a whole region with class-indexed operations.
+        // The durable crossing reads the same class with collect_class,
+        // then commits only the planned IDs with suspend_ids_staged.
         let transition_start = Instant::now();
         match (from, to) {
             (_, LodLevel::Dormant) => self.deactivate(spine, region, from, now),
@@ -1370,7 +1357,7 @@ impl RegionDirector {
     /// (region.rs's Batch 4 section) that the `region-state/3` state
     /// domain omits. Canonical scalar fields through the existing
     /// [`Fingerprinter`]; floats as normalized bit patterns (see
-    /// [`canonical_f64_bits`]). ADDITIVE only: the state digest, its
+    /// `canonical_f64_bits`). ADDITIVE only: the state digest, its
     /// domain, and its historical pins are unchanged; consumed by the
     /// `stage4-config` combined domain.
     pub fn config_fingerprint(&self, fp: &mut Fingerprinter) {

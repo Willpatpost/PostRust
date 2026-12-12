@@ -1,10 +1,10 @@
 # engine-wasm — the MVP dialect: the feature-and-limits table
 
 **Status:** the Wave-2a contract of record (2026-12-08). Authority:
-[FUTURE-DEPS-AT-SCALE.md](../../docs/engineering-excellence/FUTURE-DEPS-AT-SCALE.md)
+[Dependency rulings](../../docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings)
 ruling 1 (the hand-rolled house interpreter, safe Rust, WASM MVP dialect,
 `wasmi` never a dependency) and
-[DEVELOPMENT-PLAN.md §5 Wave-2a](../../docs/engineering-excellence/DEVELOPMENT-PLAN.md)
+[Implementation plan §5 Wave-2a](../../docs/engineering-excellence/DEVELOPMENT-PLAN.md#5-dependencies-and-gameplay)
 (the lane brief: this table precedes the code; the tests cite it).
 
 **What this crate is:** a WebAssembly interpreter for the binary format of

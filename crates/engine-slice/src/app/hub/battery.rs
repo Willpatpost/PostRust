@@ -1,11 +1,16 @@
-//! The hub's test battery — the 19 `#[cfg(test)]` witnesses moved
-//! verbatim from `hub.rs` by the dec2 C4 hub split (the #167
-//! crossing template; test names and counts unchanged). The
-//! interior module's `use super::*;` resolves to THIS file, so the
-//! imports below re-bridge the parent namespace — the landed
-//! `crossing/session/readers.rs` form.
-
+//! Replay project, modal, editor and preview interactions through the hub.
+use super::{
+    composition::composed_scene,
+    import::{MAX_MESH_BYTES, admitted_mesh_envelope},
+};
+use crate::app::scene::AssetKind;
+use engine_persist::hash::hash_object;
+use engine_renderer::SceneProgram;
 use std::time::Duration;
+use std::{
+    f32::consts::FRAC_PI_3,
+    path::{Path, PathBuf},
+};
 
 use super::super::inspector::TransformGroup;
 use super::view::{HubView, Layout, MENU_SIZE};

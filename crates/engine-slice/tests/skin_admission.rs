@@ -18,9 +18,11 @@
 use engine_animation::asset::skin_vertex_on_palette;
 use engine_animation::gltf_skin::{PoseBlock, SkinEvalScratch};
 use engine_animation::{BOX_JOINT, HUMANOID_BOXES, pack_pose_bytes};
+#[cfg(feature = "sqlite")]
+use engine_slice::admitted_skin::pusher_skin_hash;
 use engine_slice::admitted_skin::{
     MAX_SOURCE_VERTICES, decode_skin_source, encode_skin_source, pusher_clip, pusher_mesh,
-    pusher_pose_grid, pusher_skin_asset, pusher_skin_hash, pusher_skin_source_bytes,
+    pusher_pose_grid, pusher_skin_asset, pusher_skin_source_bytes,
 };
 
 /// The FNV-1a 64-bit constants (the repo's standard — the same
@@ -513,6 +515,8 @@ fn mesh_vertex_field_offset(bytes: &[u8]) -> usize {
 #[cfg(feature = "sqlite")]
 #[test]
 fn the_scene_document_holds_a_real_instance_referencing_a_stable_definition() {
+    #[cfg(feature = "sqlite")]
+    use engine_slice::admitted_skin::pusher_skin_hash;
     use engine_slice::admitted_skin::{pusher_asset_ref, pusher_scene};
     use engine_slice::app::{AssetKind, DocumentDecodeLimits};
 

@@ -324,6 +324,21 @@ fn sim_prints_the_resolved_workload_settings() {
     );
 }
 
+// Local-only builds must print the same options and refuse to
+// silently substitute a different provider for campaign.db.
+fn assert_campaign_result(output: &Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if cfg!(feature = "sqlite") {
+        assert!(output.status.success(), "bounded campaign failed: {stderr}");
+    } else {
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr.contains("SQLite provider is required but not built"),
+            "{stderr}"
+        );
+    }
+}
+
 #[test]
 fn demo_persist_prints_the_resolved_workload_settings() {
     let root = fresh_dir("settings-line");
@@ -335,11 +350,7 @@ fn demo_persist_prints_the_resolved_workload_settings() {
         "--ticks",
         "3",
     ]);
-    assert!(
-        output.status.success(),
-        "the bounded campaign must still run:\n{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    assert_campaign_result(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout.contains("demo-persist: dir=") && stdout.contains("ticks=3"),
@@ -366,11 +377,7 @@ fn demo_persist_prints_the_resolved_present_word_for_an_explicit_fifo() {
         "--present",
         "fifo",
     ]);
-    assert!(
-        output.status.success(),
-        "the bounded campaign must still run:\n{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    assert_campaign_result(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         stdout.contains("present=fifo"),
@@ -801,15 +808,12 @@ fn demo_persist_headless_historical_smoke_stays_green() {
         "--ticks",
         "30",
     ]);
-    assert!(
-        output.status.success(),
-        "the bounded headless campaign must stay green:\n{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    assert_campaign_result(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
+    assert_eq!(
         stdout.contains("campaign: founded"),
-        "the founded banner must stay:\n{stdout}"
+        cfg!(feature = "sqlite"),
+        "{stdout}"
     );
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -823,10 +827,13 @@ fn demo_persist_headless_historical_smoke_stays_green() {
 /// generator produced, against which the recovered project's art is
 /// byte-compared (root-independent — the identities are
 /// content-derived).
+#[cfg(feature = "sqlite")]
 const JOINT_SHARED_HEX: &str = "7617e84e25da2dbb76f1ada53b1fbe549209ccd7afbcc46a985a0e5868849f3e";
+#[cfg(feature = "sqlite")]
 const JOINT_DISTINCT_HEX: &str = "71da5783217c8714207c5495729dfb703caccaa7066d4319e48c653134ad0fca";
 
 #[test]
+#[cfg(feature = "sqlite")]
 fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
     // THE JOINT ACCEPTANCE (plan §2): keep a source oracle, capture
     // and verify a CLOSED disposable project with two references to

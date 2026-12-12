@@ -56,9 +56,8 @@
 //! `docs/engineering-excellence/ALPHA-PORTABLE.md`'s assembly
 //! recipe. This battery keeps the mesh-side legs (the import
 //! contract, the double-run identity, the headless-clean identity
-//! pins, the failed-reimport refusals); no `Project` is opened
-//! here, so the close-before-cleanup discipline has no surface in
-//! this binary.
+//! pins, the failed-reimport refusals). Only the FA-16 memory test
+//! opens a project and requires SQLite.
 
 mod common;
 
@@ -396,7 +395,7 @@ fn an_over_ceiling_source_refuses_without_a_whole_file_allocation() {
 /// flat in asset size; a same-content reimport holds only the
 /// caller's one offered copy; the decode caller that must return
 /// bytes retains exactly the file's own buffer.
-#[cfg(feature = "presentation")]
+#[cfg(all(feature = "presentation", feature = "sqlite"))]
 #[test]
 fn fa16_verification_memory_is_bounded_while_decode_retains_the_bytes() {
     use engine_slice::app::{AssetKind, ProjectService};

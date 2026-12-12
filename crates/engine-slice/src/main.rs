@@ -36,7 +36,7 @@
 //! default); unknown options are refused instead of ignored (the
 //! `--corner`/`--scene` precedent, now shared by every mode); and the
 //! automation modes with resolvable options print their resolved
-//! settings before the run (see DECISION-E11-cli-strictness.md for
+//! settings before the run (see DECISIONS.md#e11-command-line for
 //! the compatibility decisions, including the FPS strictness choice
 //! and the kept house clamps). The FPS, present-mode, validation,
 //! and finite-duration parsers are shared across modes. New modes
@@ -66,7 +66,7 @@ use engine_slice::window_demo;
 /// measurement. The strict refusal is corner's pre-E11 message,
 /// now shared by every mode; interactive and automation callers get
 /// the same strictness (the documented compatibility decision — see
-/// DECISION-E11-cli-strictness.md).
+/// DECISIONS.md#e11-command-line).
 fn parse_fps(value: &str) -> Result<u32, &'static str> {
     if value == "uncapped" {
         return Ok(0);

@@ -158,7 +158,7 @@ impl RipplePolicy {
     /// Validates the policy. Every refusal is a `&'static str`
     /// reason (the npc_memory validation-refusal style); NaN
     /// anywhere is a refusal — the ordering gates go through
-    /// [`gt_total`], which decides over `partial_cmp` so a NaN
+    /// `gt_total`, which decides over `partial_cmp` so a NaN
     /// side never passes (a NaN has no ordering), and the
     /// positivity gates check `is_finite` directly (an infinite
     /// speed or lifetime is as unusable as a NaN). Amplitude 0.0

@@ -219,7 +219,7 @@ pub fn camera_route() -> Vec<RouteWaypoint> {
 
 /// The CPU reference lighting equation — the oracle the shader must
 /// reproduce. Blinn-Phong with the specular exponent evaluated by
-/// binary decomposition ([`pow_u32`] — the R5 defined reference,
+/// binary decomposition (`pow_u32` — the R5 defined reference,
 /// bit-identical to the shader's repeated squaring on the admitted
 /// power-of-two domain):
 /// `color = albedo * (ambient + light * NdotL) + specular * (NdotH ^

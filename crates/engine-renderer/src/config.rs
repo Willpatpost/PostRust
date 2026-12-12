@@ -109,7 +109,7 @@ pub enum DepthFormatPreference {
 }
 
 /// Diagnostic fault-injection site: which Era-1 target builder a
-/// [`Renderer::inject_target_fault`] plan targets. Test-only,
+/// `Renderer::inject_target_fault` plan targets. Test-only,
 /// diagnostic-only: never produced by real device calls, never
 /// consumed by real code. (corrective finding 3+8 verification knobs)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +148,7 @@ pub enum TargetFaultStage {
 /// trio's answer to [`TargetFaultSite`]'s target-builder knobs): each
 /// variant names ONE fallible step in the scene-attach path, the
 /// post-acquire frame ladder, or the arena-growth replacement, and
-/// [`Renderer::inject_lifecycle_fault`] arms a one-shot plan that
+/// `Renderer::inject_lifecycle_fault` arms a one-shot plan that
 /// makes the ordinal-th matching step return
 /// [`crate::RendererError::InjectedFault`] INSTEAD of its real device
 /// call. Test-only, diagnostic-only: never produced by real device
@@ -251,7 +251,7 @@ pub enum LifecycleFaultSite {
 /// typed-refusal boundary ([`crate::proxy_instances::InstancePackError::Capacity`]
 /// fires above it). The CAP, never the current carve, is the
 /// boundary: the carve itself is demand-sized under this cap (see
-/// [`arena_capacity_for`]), so "graceful capacity saturation" is
+/// `arena_capacity_for`), so "graceful capacity saturation" is
 /// preserved exactly — a supply above the cap refuses with the same
 /// typed error whether the carve is at 64 instances or at the cap.
 ///
@@ -303,7 +303,7 @@ impl Default for PoseCapacity {
 /// multiple of the authored unit (36 × 1022 = 36,792 for `push_box`
 /// boxes): the admission floor then lands on unit boundaries and
 /// every unit-multiple supply admits whole objects, omitting whole
-/// objects, at any overflow (see [`DynamicClamp`]'s whole-object
+/// objects, at any overflow (see `DynamicClamp`'s whole-object
 /// contract). The DEFAULT 36,800 is NOT box-aligned (≡ 8 mod 36) —
 /// an over-cap box supply cuts mid-box by design (the census found
 /// no production caller there; the over-cap authors are the

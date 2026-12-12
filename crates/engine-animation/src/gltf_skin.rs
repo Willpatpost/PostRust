@@ -59,14 +59,14 @@
 //!
 //! FA-17 (merged as #220) made the SAMPLING path finite for every
 //! finite key set — that guarantee is CITED here, not re-proven:
-//! [`SkinAsset::evaluate_block_into`] samples through the same
+//! [`SkinAsset::evaluate_block_into`](crate::gltf_skin::SkinAsset::evaluate_block_into) samples through the same
 //! shared interpolation and therefore inherits it. What FA-17
 //! explicitly DISCLOSED as open — transform ACCUMULATION: a
 //! multi-joint rig with stacked extreme translations overflows in
 //! `matrix_multiply_4x4` (`MAX + MAX = inf`, measured in #220's PR
 //! body) — is bounded HERE: the evaluated pose block is swept for
 //! finiteness before it is handed out, and the first non-finite
-//! coefficient refuses typed [`NonFiniteSkinOutput`]. A fixture
+//! coefficient refuses typed [`NonFiniteSkinOutput`](crate::gltf_skin::NonFiniteSkinOutput). A fixture
 //! whose authored transforms are bounded (the R4-1b fixture spec:
 //! |Δpos| ≤ 0.5 m, |Δturn| ≤ 0.30 turn per joint) sits ~38 orders
 //! of magnitude below the overflow; the gate exists so a stacked
@@ -78,7 +78,7 @@
 //! (sample → compose → skin → pack), fixed-order libm-free f32
 //! arithmetic, `to_bits` packing — identical inputs produce
 //! identical blocks and digests on every platform. The digest
-//! ([`SkinAsset::pose_block_digest`]) is the FNV-1a discipline over
+//! ([`SkinAsset::pose_block_digest`](crate::gltf_skin::SkinAsset::pose_block_digest)) is the FNV-1a discipline over
 //! the packed block sequence, the same fold
 //! [`crate::pose_sequence_digest`] uses, so an admitted asset over
 //! the humanoid fixture reproduces the compatibility digest bit
