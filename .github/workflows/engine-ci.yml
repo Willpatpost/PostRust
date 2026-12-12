@@ -1608,12 +1608,15 @@ jobs:
           # failures, the workflow's own awk); the Darwin leg moves
           # 686 -> 705 by the platform-uniform inference (the same
           # class as the trig pin above); the shard sum control moves
-          # 2141 -> 2160 in step.
-          expected=776
+          # 2141 -> 2160 in step. REVIEW REMEDIATION +1: the
+          # bounds-restitution witness (both faces, e=0.5) —
+          # MEASURED 777/2/25 at 3f7b21dc; Darwin composes 706; the
+          # shard sum control moves 2160 -> 2161.
+          expected=777
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=705
+            expected=706
             expected_ignored=1
             expected_results=18
           fi

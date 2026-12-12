@@ -443,8 +443,10 @@ n=$(grep -c 'expected_results=' "$wf")
 # this step's exact command, the workflow's own awk); the Darwin leg
 # composes 686 -> 705 by the platform-uniform inference (pure
 # integer/f32 tests, no cfg gates, no new binaries); the shard sum
-# control moves 2141 -> 2160 in step.
-aggregate_passed=2160
+# control moves 2141 -> 2160 in step. REVIEW REMEDIATION: the
+# bounds-restitution witness adds +1 (776 -> 777, Darwin 706; the
+# shard sum control 2160 -> 2161, MEASURED at 3f7b21dc).
+aggregate_passed=2161
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -514,10 +516,10 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=705' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=706' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 705/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 706/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
