@@ -1261,8 +1261,11 @@ jobs:
           # 156 Linux at the folded tree (e-1 landed + this lane;
           # this step's own awk, exit 0, zero failures); the
           # exclusion map is UNMOVED.
-          expected_excluded=156
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=155; fi
+          # (fa07, 2026-12-12) The locator's 3 sqlite-gated persist
+          # battery tests move the exclusion boundary: MEASURED
+          # 159 Linux / 158 non-Linux at the lane tree 0620be76.
+          expected_excluded=159
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=158; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -1828,13 +1831,20 @@ jobs:
           # census lock reads 72 at the folded tree (e-1's 80 head
           # minus this lane's eight sha2-family departures — the
           # dep-census lane companion, pins 21/13/6/53/72).
-          expected=934
+          # (fa07, 2026-12-12) The locator's 3 sqlite-gated persist
+          # battery tests: MEASURED 937/0/9 Linux at the lane tree
+          # 0620be76 (run 49011975964's persist legs, zero test
+          # failures); Darwin composes 931 -> 934 and Windows 878 ->
+          # 881 by the same platform-uniform inference (pure
+          # substrate tests, no cfg gates); the shard sum control
+          # moves in step at the orchestrator's selftest mirror.
+          expected=937
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=931 ;;
-            *) expected=878 ;;
+            Darwin) expected=934 ;;
+            *) expected=881 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -2823,13 +2833,20 @@ jobs:
           # orchestrator from the raw log); Windows composes
           # 885 -> 903 by the platform-uniform inference; the heavy
           # sum control moves 1251 -> 1269 in step.
-          expected=906
+          # (fa07, 2026-12-12) The validated latest-scene locator's
+          # 7 library tests (the trust-theorem battery incl. the
+          # forged-locator false-serve catch; all platform-
+          # independent, zero cfg gates): MEASURED 913/53/61 at the
+          # lane tree 0620be76; Windows composes 903 -> 910 by the
+          # platform-uniform inference; the heavy sum control moves
+          # 1269 -> 1276 in step.
+          expected=913
           # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=903 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=910 ;;
           esac
           expected_ignored=53
           expected_results=61

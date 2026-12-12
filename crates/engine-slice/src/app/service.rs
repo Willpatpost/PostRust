@@ -298,7 +298,30 @@ impl ProjectService {
         .map_err(|error| {
             ServiceError::Refusal(format!("read project {}: {error}", runtime.root.display()))
         })?;
+        // The FA-07 locator's writer-boundary refresh: capture the
+        // selected record's own facts BEFORE the decode consumes it,
+        // then write the locator only after the decode proved the
+        // record decodable (a malformed family record refuses the
+        // open below exactly as before — the locator never
+        // outlives a refusal).
+        let locator_scene =
+            record
+                .as_ref()
+                .and_then(|record| match record.content_refs.as_slice() {
+                    [content] => Some((record.id(), *content)),
+                    _ => None,
+                });
         let (document, head_stores_document) = Self::decode_head(&mut writer, record)?;
+        if let Some(proven_head) = writer.verified_head() {
+            scene::write_scene_locator(&mut writer, proven_head, locator_scene).map_err(
+                |error| {
+                    ServiceError::Refusal(format!(
+                        "record the scene locator for project {}: {error:?}",
+                        runtime.root.display()
+                    ))
+                },
+            )?;
+        }
         #[cfg(feature = "presentation")]
         let history = {
             let head = writer.verified_head();
@@ -404,18 +427,20 @@ impl ProjectService {
     /// Loads the authored document at the journal head — v2 by its
     /// `/2` decoder, a v1 head through the explicit migration. This
     /// read does not replace the service's current value; `open` is
-    /// the boundary operation that loads into a live session.
+    /// the boundary operation that loads into a live session. The
+    /// FA-07 locator serves the lookup when it is valid (a flat
+    /// number of record reads — see `scene::load_latest_document`);
+    /// any missing, stale, invalid or interrupted locator degrades
+    /// to the mandatory verified walk, which remains exactly the
+    /// pre-locator lookup for every chain ever written.
     pub fn load_document(&self) -> ServiceResult<SceneDocument> {
         // An explicit audit must observe disk independently of the writer.
         let root = self.root();
-        let (mut audit, record) = SqliteMedium::open_read_only_with_latest(
-            root.join("store.db"),
-            scene::SCENE_FAMILY.as_bytes(),
-        )
-        .map_err(|error| {
-            ServiceError::Refusal(format!("read project {}: {error}", root.display()))
-        })?;
-        Self::decode_head(&mut audit, record).map(|(document, _)| document)
+        let (document, _report) =
+            scene::load_latest_document(&root.join("store.db"), &DOCUMENT_DECODE_LIMITS).map_err(
+                |error| ServiceError::Refusal(format!("read project {}: {error}", root.display())),
+            )?;
+        Ok(document)
     }
 
     fn decode_head(
@@ -632,11 +657,22 @@ impl ProjectService {
     /// drops until reopen re-derives it from the chain.
     fn absorb_outcome(&mut self, document: &SceneDocument, outcome: &AppendOutcome) {
         match outcome {
-            AppendOutcome::Accepted { .. } => {
+            AppendOutcome::Accepted { id, .. } => {
                 self.document = document.clone();
                 self.recovery_required = false;
                 self.write_refusal = None;
                 self.head_stores_document = true;
+                // The FA-07 locator's save-boundary refresh —
+                // BEST-EFFORT BY CONTRACT (the interrupted-locator
+                // specification): the append's acceptance is already
+                // durable and is reported to the caller as-is, so a
+                // failed advisory refresh must never convert it into
+                // a refusal. The only consequence is a stale locator
+                // (the lookup degrades to the verified walk) until
+                // the next writer boundary repairs it — specified,
+                // and covered by the stale-locator battery.
+                let content = engine_persist::hash::hash_object(&document.encode());
+                let _ = scene::write_scene_locator(&mut self.writer, *id, Some((*id, content)));
             }
             AppendOutcome::Unknown { .. } => {
                 self.recovery_required = true;
