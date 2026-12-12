@@ -446,7 +446,11 @@ n=$(grep -c 'expected_results=' "$wf")
 # control moves 2141 -> 2160 in step. REVIEW REMEDIATION: the
 # bounds-restitution witness adds +1 (776 -> 777, Darwin 706; the
 # shard sum control 2160 -> 2161, MEASURED at 3f7b21dc).
-aggregate_passed=2161
+# (fa26, 2026-12-12) The npc-memory batteries' 5 engine-core tests
+# move the core shard pin 777 -> 782 (Darwin 706 -> 711,
+# platform-uniform); the shard sum control moves 2161 -> 2166 in
+# step on this branch (MEASURED at 7b5c6006).
+aggregate_passed=2166
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -516,10 +520,10 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=706' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=711' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 706/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 711/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
