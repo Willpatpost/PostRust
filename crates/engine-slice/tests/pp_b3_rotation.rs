@@ -27,12 +27,14 @@ use engine_persist::{
     PipelineError, PointerDurability, SignalLane, SourceBaseline, SourcePosition, T1Journal,
     TransactionId, TransactionInput, active_journal_path, read_journal_generations,
 };
+#[cfg(feature = "sqlite")]
 use engine_slice::backup::{backup_campaign, verify_backup};
 use engine_slice::crossing::{
     ROTATION_REBIND_PROBE_FAULT, ROTATION_SWAP_FAULT, SessionCrossing, TransitionError,
 };
 use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT, install_initial_schedules};
 use engine_slice::region::{RegionConfig, RegionDirector};
+#[cfg(feature = "sqlite")]
 use engine_slice::store::StoreLocation;
 
 mod common;
@@ -57,10 +59,12 @@ impl TestDir {
         self.0.join("journal.t1")
     }
 
+    #[cfg(feature = "sqlite")]
     fn db(&self) -> PathBuf {
         self.0.join("campaign.db")
     }
 
+    #[cfg(feature = "sqlite")]
     fn output(&self) -> PathBuf {
         self.0.join("backup")
     }
@@ -437,6 +441,7 @@ fn the_rotation_retires_the_subsumed_and_preserves_the_outstanding() {
 }
 
 #[test]
+#[cfg(feature = "sqlite")]
 fn the_backup_captures_the_active_journal_after_a_rotation() {
     // THE backup accounting (the GO's requirement): after a
     // rotation, the capture locks and copies THE ACTIVE journal —
@@ -520,6 +525,7 @@ fn the_backup_captures_the_active_journal_after_a_rotation() {
 // ---------------------------------------- the review corrective (F1)
 
 #[test]
+#[cfg(feature = "sqlite")]
 fn three_successive_rotations_keep_one_authoritative_active_path() {
     // THE REPEATED ROTATION (the review corrective F1): every
     // rotation publishes its pointer at THE CAMPAIGN ROOT — never
@@ -1917,12 +1923,14 @@ fn an_out_of_layout_region_identity_never_panics_the_rotation_classification() {
 /// The ownership record's wire overhead: the domain tag, the
 /// version, and the count prefix (`encode_generations`'s own field
 /// order).
+#[cfg(feature = "sqlite")]
 const GENERATIONS_WIRE_OVERHEAD: u64 =
     8 + engine_persist::rotation::JOURNAL_GENERATIONS_DOMAIN.len() as u64 + 4 + 8;
 
 /// A crafted ownership record: the versioned wire form the rotation
 /// itself writes, over the caller's name list (the battery's
 /// compact boundary fixtures — no thousands of real rotations).
+#[cfg(feature = "sqlite")]
 fn craft_generations_record(names: &[String]) -> Vec<u8> {
     let mut enc = engine_core::Encoder::new();
     enc.write_str(engine_persist::rotation::JOURNAL_GENERATIONS_DOMAIN);
@@ -1936,6 +1944,7 @@ fn craft_generations_record(names: &[String]) -> Vec<u8> {
 
 /// The byte length the crafted record encodes to (the writer's own
 /// arithmetic, mirrored).
+#[cfg(feature = "sqlite")]
 fn crafted_record_len(names: &[String]) -> u64 {
     GENERATIONS_WIRE_OVERHEAD + names.iter().map(|name| 8 + name.len() as u64).sum::<u64>()
 }
@@ -1944,6 +1953,7 @@ fn crafted_record_len(names: &[String]) -> u64 {
 /// reading (the name is `journal-<nanos>.t1`; the nanos only grow,
 /// so the actual addition is this length or one byte more — never
 /// less, which is the safe direction for an over-bound fixture).
+#[cfg(feature = "sqlite")]
 fn new_generation_name_len() -> usize {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1956,6 +1966,7 @@ fn new_generation_name_len() -> usize {
 /// `target` bytes (the prior active listed first, unique fixed-width
 /// fill names, one length-adjusting tail name — every name within
 /// the reader's own rules: unique, plain, bounded).
+#[cfg(feature = "sqlite")]
 fn craft_names_to_exact_total(target: u64, prior: &str) -> Vec<String> {
     let mut names: Vec<String> = vec![prior.to_owned()];
     let mut filled = GENERATIONS_WIRE_OVERHEAD + 8 + prior.len() as u64;
@@ -1983,6 +1994,7 @@ fn craft_names_to_exact_total(target: u64, prior: &str) -> Vec<String> {
 }
 
 #[test]
+#[cfg(feature = "sqlite")]
 fn the_ownership_list_validates_before_publication_or_flip() {
     // (FA-25) THE WRITE-SIDE BOUNDS: the rotation's ownership-record
     // write encodes and publishes whatever the post-addition list

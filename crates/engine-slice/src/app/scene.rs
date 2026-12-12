@@ -803,7 +803,7 @@ pub(super) fn save(
 // pair's byte identity is the compatibility surface, while every
 // service write is v2.
 pub(super) fn save_document(
-    medium: &mut impl CanonicalMedium,
+    medium: &mut SqliteMedium,
     document: &SceneDocument,
     tick: u64,
 ) -> Result<AppendOutcome, String> {
@@ -815,8 +815,8 @@ pub(super) fn save_document(
 /// canonical content object and the regular revision derived from
 /// it. The split lets the service's persistence witnesses place a
 /// real foreign write between this read and the CAS append — the
-/// only window in which a sequential service can observe a changed
-/// parent. Production callers use [`save_document`] directly.
+/// session can also lose the parent before this read. Production
+/// callers use [`save_document`] directly.
 struct PreparedDocumentAppend {
     parent: Hash,
     record: RevisionRecord,
@@ -824,13 +824,15 @@ struct PreparedDocumentAppend {
 }
 
 fn prepare_document_append(
-    medium: &mut impl CanonicalMedium,
+    medium: &mut SqliteMedium,
     document: &SceneDocument,
     tick: u64,
 ) -> Result<PreparedDocumentAppend, String> {
+    // Use the session's verified snapshot. Refreshing the parent here
+    // would let a foreign revision authorize a stale working document.
+    // The append checks it again under the write transaction.
     let parent = medium
-        .head()
-        .map_err(|error| error.to_string())?
+        .verified_head()
         .ok_or("the project campaign is unfounded")?;
     let parent_epoch = medium
         .read_record(&parent)
@@ -871,7 +873,7 @@ fn append_prepared_document(
 /// hook; only this `cfg(test)` entry does.
 #[cfg(test)]
 pub(super) fn save_document_with_before_append(
-    medium: &mut impl CanonicalMedium,
+    medium: &mut SqliteMedium,
     document: &SceneDocument,
     tick: u64,
     before_append: impl FnOnce() -> Result<(), String>,
@@ -1636,7 +1638,51 @@ mod tests {
                 reference[99]
             );
             drop(medium);
-            std::fs::remove_dir_all(root).unwrap();
+
+            // Two identical closed databases. Reopen the reference on
+            // every edit and compare the complete durable revision IDs.
+            let db = dir.join("store.db");
+            let twin = root.join("reference.db");
+            engine_persist::SqliteMedium::open_existing(&db)
+                .unwrap()
+                .checkpoint_truncate()
+                .unwrap();
+            fs::copy(&db, &twin).unwrap();
+            let mut project = ProjectService::open(&dir).unwrap();
+            let mut retained = [0; 101];
+            let mut reopened = [0; 101];
+            for (i, (a, b)) in retained.iter_mut().zip(&mut reopened).enumerate() {
+                let mut object = project.object().clone();
+                object.translation = [i as f32 + 1.0, 0.0, 0.0];
+                let next = project.document().with_object(object).unwrap();
+                let now = std::time::Instant::now();
+                let receipt = project.save_document(&next).unwrap();
+                *a = now.elapsed().as_nanos();
+                let now = std::time::Instant::now();
+                let mut slow = engine_persist::SqliteMedium::open_existing(&twin).unwrap();
+                let expected =
+                    super::save_document(&mut slow, &next, project.clock_tick()).unwrap();
+                drop(slow);
+                *b = now.elapsed().as_nanos();
+                assert!(matches!(
+                    expected,
+                    engine_persist::AppendOutcome::Accepted { .. }
+                ));
+                assert_eq!(receipt.durability, Some(expected));
+                assert_eq!(project.document().encode(), next.encode());
+            }
+            assert_eq!(
+                project.load_document().unwrap().encode(),
+                project.document().encode()
+            );
+            project.close().unwrap();
+            retained.sort_unstable();
+            reopened.sort_unstable();
+            println!(
+                "unrelated={n} retained median_ns={} p99_ns={} reopen median_ns={} p99_ns={}",
+                retained[50], retained[99], reopened[50], reopened[99]
+            );
+            fs::remove_dir_all(root).unwrap();
         }
     }
 }

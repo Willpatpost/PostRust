@@ -73,8 +73,6 @@
 //! bounded-recovery default [`super::scene::load`] itself set with
 //! the scaffold-era projects.
 
-use std::path::Path;
-
 use engine_persist::SqliteMedium;
 
 use super::ops::{SceneField, SceneOp};
@@ -98,13 +96,11 @@ impl JournalUndo {
         self.tail.retain(|op| op.object != id);
     }
 
-    /// Recovers the undo history for a live service (the battery
-    /// seam): the same walk [`Self::recover_root`] performs. The
-    /// production open path calls `recover_root` directly, so this
-    /// convenience is deliberately test-tier.
+    /// Test a fresh read against the production recovery routine.
     #[cfg(test)]
     pub(super) fn recover(project: &ProjectService) -> Self {
-        Self::recover_root(project.root())
+        let mut medium = SqliteMedium::open_read_only(project.root().join("store.db")).unwrap();
+        Self::recover_on(&mut medium)
     }
 
     /// Recovers the undo history an open project's journal holds:
@@ -118,15 +114,15 @@ impl JournalUndo {
     /// for a chain the walk cannot start (a store `load` did not
     /// just validate) is the honest default — see the module doc's
     /// bound.
-    pub(super) fn recover_root(root: &Path) -> Self {
+    pub(super) fn recover_on(medium: &mut SqliteMedium) -> Self {
         let mut contents = Vec::new();
-        if let Ok(mut medium) = SqliteMedium::open_read_only(root.join("store.db")) {
+        {
             // The walk's stop reason is the honest bound (an
             // unreadable record or an exhausted budget ends the
             // recoverable prefix — the same semantics the inline
             // walk held); the pairing below consumes the readable
             // prefix.
-            let window = walk_scene_window(&mut medium);
+            let window = walk_scene_window(medium);
             // Retain only the continuous lifetime of each current target.
             // An empty revision is a hard boundary even after restoration.
             for (index, document) in window.documents.iter().enumerate() {

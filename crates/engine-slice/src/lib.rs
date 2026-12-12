@@ -13,6 +13,11 @@
 //! so tests drive the same code paths without spawning a process.
 
 pub mod admitted_skin;
+// Scripted play and its replay oracle are independent of project storage.
+#[cfg(not(feature = "sqlite"))]
+pub mod app {
+    pub mod play;
+}
 #[cfg(feature = "sqlite")]
 pub mod app;
 

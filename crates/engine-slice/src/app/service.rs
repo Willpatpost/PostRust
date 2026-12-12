@@ -261,6 +261,9 @@ pub struct SaveOutcome {
 /// composition — the in-session op stack and the journal-recovered
 /// undo tail. The runtime never receives `&mut SceneDocument`.
 pub struct ProjectService {
+    // Keep one validated writer under the runtime journal lock. Drop the
+    // connection before releasing the lock, including on an implicit drop.
+    writer: SqliteMedium,
     runtime: ProjectRuntime,
     document: SceneDocument,
     #[cfg(feature = "presentation")]
@@ -307,7 +310,10 @@ impl ProjectService {
         let born = SceneDocument::from_v1_object(&SceneObject::default()).map_err(|error| {
             ServiceError::Refusal(format!("initialize the authored scene: {error}"))
         })?;
+        let writer = SqliteMedium::open_existing(runtime.root.join("store.db"))
+            .map_err(|error| ServiceError::Refusal(format!("open project database: {error}")))?;
         let mut service = Self {
+            writer,
             runtime,
             document: born.clone(),
             #[cfg(feature = "presentation")]
@@ -341,10 +347,27 @@ impl ProjectService {
     /// scene event.
     pub fn open(root: &Path) -> ServiceResult<Self> {
         let runtime = ProjectRuntime::open(root).map_err(ServiceError::Refusal)?;
-        let (document, head_stores_document) = Self::load_document_state_at(&runtime.root)?;
+        let (mut writer, record) = SqliteMedium::open_existing_with_latest(
+            runtime.root.join("store.db"),
+            scene::SCENE_FAMILY.as_bytes(),
+        )
+        .map_err(|error| {
+            ServiceError::Refusal(format!("read project {}: {error}", runtime.root.display()))
+        })?;
+        let (document, head_stores_document) = Self::decode_head(&mut writer, record)?;
         #[cfg(feature = "presentation")]
-        let history = JournalUndo::recover_root(&runtime.root);
+        let history = {
+            let head = writer.verified_head();
+            let history = JournalUndo::recover_on(&mut writer);
+            if writer.verified_head() != head {
+                return Err(ServiceError::Refusal(
+                    "The project changed during recovery. Reopen it.".to_owned(),
+                ));
+            }
+            history
+        };
         Ok(Self {
+            writer,
             runtime,
             document,
             #[cfg(feature = "presentation")]
@@ -369,6 +392,7 @@ impl ProjectService {
     /// Runs the campaign's graceful close checkpoint before
     /// releasing its lock.
     pub fn close(self) -> ServiceResult<()> {
+        drop(self.writer);
         self.runtime.close().map_err(ServiceError::Refusal)
     }
 
@@ -438,17 +462,8 @@ impl ProjectService {
     /// read does not replace the service's current value; `open` is
     /// the boundary operation that loads into a live session.
     pub fn load_document(&self) -> ServiceResult<SceneDocument> {
-        Self::load_document_at(self.root())
-    }
-
-    fn load_document_at(root: &Path) -> ServiceResult<SceneDocument> {
-        Self::load_document_state_at(root).map(|(document, _)| document)
-    }
-
-    /// The open path's document load: the value plus whether the
-    /// journal head already stores it (the FA-24 no-op condition —
-    /// see [`Self::save_document`]).
-    fn load_document_state_at(root: &Path) -> ServiceResult<(SceneDocument, bool)> {
+        // An explicit audit must observe disk independently of the writer.
+        let root = self.root();
         let (mut audit, record) = SqliteMedium::open_read_only_with_latest(
             root.join("store.db"),
             scene::SCENE_FAMILY.as_bytes(),
@@ -456,7 +471,14 @@ impl ProjectService {
         .map_err(|error| {
             ServiceError::Refusal(format!("read project {}: {error}", root.display()))
         })?;
-        match scene::decode_document_record(&mut audit, record, &DOCUMENT_DECODE_LIMITS)
+        Self::decode_head(&mut audit, record).map(|(document, _)| document)
+    }
+
+    fn decode_head(
+        medium: &mut SqliteMedium,
+        record: Option<engine_persist::RevisionRecord>,
+    ) -> ServiceResult<(SceneDocument, bool)> {
+        match scene::decode_document_record(medium, record, &DOCUMENT_DECODE_LIMITS)
             .map_err(ServiceError::Refusal)?
         {
             DocumentHead::Document(document) => Ok((document, true)),
@@ -619,11 +641,12 @@ impl ProjectService {
         self.runtime
             .assert_authoritative()
             .map_err(ServiceError::Refusal)?;
-        let mut medium = SqliteMedium::open_existing(self.root().join("store.db"))
-            .map_err(|error| ServiceError::Refusal(format!("open project database: {error}")))?;
-        let outcome =
-            scene::save_document(&mut medium, document, self.runtime.spine.clock().as_u64())
-                .map_err(ServiceError::Refusal)?;
+        let outcome = scene::save_document(
+            &mut self.writer,
+            document,
+            self.runtime.spine.clock().as_u64(),
+        )
+        .map_err(ServiceError::Refusal)?;
         self.absorb_outcome(document, &outcome);
         Ok(outcome)
     }
@@ -3791,6 +3814,24 @@ mod tests {
             ServiceError::Durability(stale).to_string(),
             "the project changed during the edit. Reopen it before retrying"
         );
+        service.close().unwrap();
+
+        // A different writer can also win *before* save preparation.
+        // The session must still compare against its original snapshot.
+        let mut service = ProjectService::open(&dir).unwrap();
+        let mut other = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let AppendOutcome::Accepted { id, .. } =
+            scene::save_document(&mut other, &born, 0).unwrap()
+        else {
+            panic!("foreign write must win");
+        };
+        drop(other);
+        assert_eq!(
+            service.save_document(&candidate).unwrap().durability,
+            Some(AppendOutcome::RejectedStaleParent { observed: Some(id) })
+        );
+        assert_eq!(service.document(), &foreign_document);
+        assert_eq!(service.load_document().unwrap(), born);
         service.close().unwrap();
         remove_scratch_root(&root);
     }

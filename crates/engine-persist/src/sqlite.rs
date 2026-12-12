@@ -348,10 +348,32 @@ impl SqliteMedium {
         path: impl Into<PathBuf>,
         prefix: &[u8],
     ) -> Result<(Self, Option<RevisionRecord>), MediumError> {
+        Self::open_with_latest(path.into(), prefix, true)
+    }
+
+    /// Acquire a writer and select its initial value in the same verified snapshot.
+    pub fn open_existing_with_latest(
+        path: impl Into<PathBuf>,
+        prefix: &[u8],
+    ) -> Result<(Self, Option<RevisionRecord>), MediumError> {
+        Self::open_with_latest(path.into(), prefix, false)
+    }
+
+    /// The last validated head of this handle. It can be stale. Only a
+    /// transaction comparing this expected parent can authorize a write.
+    pub fn verified_head(&self) -> Option<Hash> {
+        self.cursor.as_ref().map(|cursor| cursor.head)
+    }
+
+    fn open_with_latest(
+        path: PathBuf,
+        prefix: &[u8],
+        read_only: bool,
+    ) -> Result<(Self, Option<RevisionRecord>), MediumError> {
         let mut latest = None;
         let mut previous: Option<(u64, Option<Hash>)> = None;
         let mut missing = None;
-        let medium = Self::open_existing_with_access(path.into(), true, &mut |record| {
+        let medium = Self::open_existing_with_access(path, read_only, &mut |record| {
             if latest.is_some() || missing.is_some() {
                 return;
             }
