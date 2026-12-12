@@ -127,7 +127,7 @@ fn derive_recovery_horizon_at(mut spec: CellSpec, population: usize) -> CellSpec
     let mut probe = spec.clone();
     probe.recovery_at = Some(ARC_TICKS);
     probe.horizon = PROBE_HORIZON;
-    let probe_report = run_cell(&probe);
+    let probe_report = run_cell(&probe).expect("fixed benchmark workload fits v1");
     spec.recovery_at = Some(ARC_TICKS);
     match measured_drain_tick(&probe_report.windows) {
         Some(drain_end) => {
@@ -191,7 +191,8 @@ fn main() {
     // classes with the mechanical skip rule, the mixed-lod cell on
     // the mixed scenario, and the changing-presence variant.
     for scenario in lod_scenarios() {
-        let samples = calibrate_base_demand(POPULATION, &config, scenario.1, 200, 60, 200);
+        let samples = calibrate_base_demand(POPULATION, &config, scenario.1, 200, 60, 200)
+            .expect("fixed benchmark workload fits v1");
         let base = steady_state_mean(&samples);
         println!(
             "-- population {POPULATION} scenario {} (measured D_base {base:.1}/tick) --",
@@ -245,7 +246,7 @@ fn main() {
     // The compacted-representation variant (F3) at this population —
     // the full-history save vs the compacted `spine-history/2` save.
     println!("-- compacted-representation variant (F3) --");
-    measure_compacted_representation(POPULATION);
+    measure_compacted_representation(POPULATION).expect("fixed benchmark workload fits v1");
 
     // The per-tick wall pass: the audit row's "tick p50/p95/p99/max".
     // The same construction as the mixed-lod cell above (seed, config,
@@ -259,7 +260,8 @@ fn main() {
         "-- per-tick wall distribution (the mixed-lod construction; warm-up {WARM_UP_TICKS} + \
          {MEASURED_TICKS} measured ticks; the cell above samples per window, this pass per tick) --"
     );
-    let world = SustainedWorld::new(POPULATION, config, mixed.1);
+    let world =
+        SustainedWorld::new(POPULATION, config, mixed.1).expect("fixed benchmark workload fits v1");
     let mut spine = Spine::with_reservation(world, 200, 60);
     install_sustained_schedules(&mut spine);
     let executed_before = spine.stats().executed;
@@ -329,7 +331,8 @@ fn main() {
 /// (the matrix's exact per-cell protocol: the assert is the
 /// determinism gate — a divergence fails the route).
 fn run_the_cell(spec: &CellSpec) {
-    let (report, _second, deterministic) = run_cell_deterministic(spec);
+    let (report, _second, deterministic) =
+        run_cell_deterministic(spec).expect("fixed benchmark workload fits v1");
     assert!(
         deterministic,
         "cell {}/{} diverged between runs",

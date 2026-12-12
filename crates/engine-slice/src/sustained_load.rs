@@ -51,16 +51,32 @@ pub const SUSTAINED_DEMAND_MAGIC: u64 = 0x0F12;
 /// surface — never a canonical save format).
 pub const SUSTAINED_WORLD_SAVE_DOMAIN: &str = "engine-slice/sustained-world-save/1";
 
-/// Encodes one sustained routine-chain payload:
-/// `magic(16) | entity(16) | cursor(32)`.
-pub fn sustained_routine_payload(entity: usize, cursor: u64) -> u64 {
-    (SUSTAINED_ROUTINE_MAGIC << 48) | ((entity as u64) << 32) | (cursor & 0xFFFF_FFFF)
+/// The v1 payload reserves 16 bits for a zero-based entity ID.
+pub const MAX_ENTITY_COUNT: usize = u16::MAX as usize + 1;
+
+/// A requested benchmark cannot be represented faithfully by v1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkloadError {
+    Population(usize),
+    SimplifyFactor(u64),
+    CommitmentWindow(u64),
+    ActivityPeriod(u64),
 }
 
-/// Decodes a sustained routine-chain payload: `Some((entity, cursor))`
-/// only when the payload carries this harness's type tag. The
-/// entity-vs-population bound is the WORLD's own check (the scaled
-/// identity space), never a wire-format constant.
+// These values are implicit in every existing v1 checkpoint and fingerprint.
+// Keep them independent of future changes to the demo's defaults.
+const SIMPLIFY_FACTOR: u64 = 4;
+const COMMITMENT_WINDOW: u64 = 12;
+const MAX_PERIOD: u64 = u64::MAX / 2 / COMMITMENT_WINDOW;
+
+/// Encode magic(16), entity(16) and the low 32 cursor bits. Reject IDs
+/// that would overwrite the tag or alias an existing chain.
+pub fn sustained_routine_payload(entity: usize, cursor: u64) -> Option<u64> {
+    let id = u16::try_from(entity).ok()?;
+    Some((SUSTAINED_ROUTINE_MAGIC << 48) | (u64::from(id) << 32) | (cursor & 0xFFFF_FFFF))
+}
+
+/// The codec checks the tag. Execution checks membership in this population.
 pub fn sustained_routine_parts(payload: u64) -> Option<(usize, u64)> {
     if payload >> 48 != SUSTAINED_ROUTINE_MAGIC {
         return None;
@@ -116,24 +132,37 @@ pub struct SustainedWorld {
     config: NpcConfig,
     region_lods: [LodLevel; REGION_COUNT],
     steps: Vec<u64>,
-    routine_cursor: Vec<u64>,
 }
 
 impl SustainedWorld {
     /// A world of `entity_count` chained entities under the given
-    /// per-region LOD view and workload configuration.
+    /// per-region LOD view and workload configuration. The v1 checkpoint
+    /// carries the period and seed. It requires cadence multipliers 4 and
+    /// 12 even when the initial LOD does not use them, since LOD can change.
     pub fn new(
         entity_count: usize,
         config: NpcConfig,
         region_lods: [LodLevel; REGION_COUNT],
-    ) -> Self {
-        SustainedWorld {
+    ) -> Result<Self, WorkloadError> {
+        if entity_count > MAX_ENTITY_COUNT {
+            return Err(WorkloadError::Population(entity_count));
+        }
+        if config.simplify_factor != SIMPLIFY_FACTOR {
+            return Err(WorkloadError::SimplifyFactor(config.simplify_factor));
+        }
+        if config.commitment_window != COMMITMENT_WINDOW {
+            return Err(WorkloadError::CommitmentWindow(config.commitment_window));
+        }
+        // Initial scheduling multiplies the period by twice the largest cadence.
+        if config.activity_period > MAX_PERIOD {
+            return Err(WorkloadError::ActivityPeriod(config.activity_period));
+        }
+        Ok(Self {
             entity_count,
             config,
             region_lods,
             steps: vec![0; entity_count],
-            routine_cursor: vec![0; entity_count],
-        }
+        })
     }
 
     pub fn entity_count(&self) -> usize {
@@ -179,7 +208,6 @@ impl World for SustainedWorld {
             return;
         }
         self.steps[entity] += 1;
-        self.routine_cursor[entity] += 1;
         // The LOD-cadenced execution-relative chaining with the
         // logical-data jitter — the entity-scale arithmetic, over the
         // CURRENT (possibly harness-synced) LOD view.
@@ -193,7 +221,7 @@ impl World for SustainedWorld {
             field,
             delay,
             event.class,
-            sustained_routine_payload(entity, self.routine_cursor[entity]),
+            sustained_routine_payload(entity, self.steps[entity]).expect("decoded 16-bit entity"),
             Vec::new(),
         );
     }
@@ -236,12 +264,20 @@ impl SaveWorld for SustainedWorld {
         let seed = dec.read_u64()?;
         let activity_period = dec.read_u64()?;
         let entity_count = dec.read_u64()?;
-        if entity_count > MAX_ENTITY_COUNT {
+        if activity_period > MAX_PERIOD {
+            return Err(SaveError::Limit {
+                section: "sustained-world",
+                kind: "activity period",
+                value: activity_period,
+                max: MAX_PERIOD,
+            });
+        }
+        if entity_count > MAX_ENTITY_COUNT as u64 {
             return Err(SaveError::Limit {
                 section: "sustained-world",
                 kind: "entity count",
                 value: entity_count,
-                max: MAX_ENTITY_COUNT,
+                max: MAX_ENTITY_COUNT as u64,
             });
         }
         let entity_count = entity_count as usize;
@@ -264,47 +300,27 @@ impl SaveWorld for SustainedWorld {
             near_regions,
             activity_period,
             region_lods_enabled: true,
-            ..NpcConfig::default()
+            simplify_factor: SIMPLIFY_FACTOR,
+            commitment_window: COMMITMENT_WINDOW,
         };
-        let routine_cursor = steps.clone();
         Ok(SustainedWorld {
             entity_count,
             config,
             region_lods,
             steps,
-            routine_cursor,
         })
     }
 }
-
-/// Documented maximum for the sustained world's entity count (a
-/// harness bound, fail-closed at restore — never a silent resize).
-const MAX_ENTITY_COUNT: u64 = 1 << 24;
 
 /// Installs one initial routine-chain event per entity — the
 /// entity-scale installer shape: the seeded spread over the first two
 /// cadenced periods, in each region's LOD-classified lane.
 pub fn install_sustained_schedules(spine: &mut Spine<SustainedWorld>) {
-    let (seed, activity_period, entity_count, region_lods, simplify_factor, commitment_window) = {
-        let world = spine.world();
-        (
-            world.config().seed,
-            world.config().activity_period,
-            world.entity_count(),
-            world.region_lods(),
-            world.config().simplify_factor,
-            world.config().commitment_window,
-        )
-    };
-    let near_regions = [false; REGION_COUNT];
-    let config = NpcConfig {
-        seed,
-        near_regions,
-        activity_period,
-        simplify_factor,
-        commitment_window,
-        region_lods_enabled: true,
-    };
+    let config = spine.world().config().clone();
+    let region_lods = spine.world().region_lods();
+    let entity_count = spine.world().entity_count();
+    let seed = config.seed;
+    let activity_period = config.activity_period;
     for entity in 0..entity_count {
         let region = entity % REGION_COUNT;
         let lod = region_lods[region];
@@ -318,7 +334,7 @@ pub fn install_sustained_schedules(spine: &mut Spine<SustainedWorld>) {
                     Schedule::AtLogicalTime {
                         due: Tick(1 + offset),
                     },
-                    sustained_routine_payload(entity, 0),
+                    sustained_routine_payload(entity, 0).expect("admitted 16-bit entity"),
                 )
                 .in_field(field),
             )
@@ -440,8 +456,8 @@ pub fn calibrate_base_demand(
     budget: u32,
     reserve: u32,
     window: u64,
-) -> Vec<u64> {
-    let world = SustainedWorld::new(entity_count, config.clone(), region_lods);
+) -> Result<Vec<u64>, WorkloadError> {
+    let world = SustainedWorld::new(entity_count, config.clone(), region_lods)?;
     let mut spine = Spine::with_reservation(world, budget, reserve);
     install_sustained_schedules(&mut spine);
     let mut samples = Vec::with_capacity(window as usize);
@@ -452,7 +468,7 @@ pub fn calibrate_base_demand(
         samples.push(scheduled - last_scheduled);
         last_scheduled = scheduled;
     }
-    samples
+    Ok(samples)
 }
 
 /// The steady-state mean of a calibration sample window (its second
@@ -804,7 +820,7 @@ pub struct CellReport {
 /// trace. The harness NEVER compacts a measured run (dimension 6
 /// requires the full ledger; the compacted form is a separate
 /// variant). A conservation violation is a hard failure (asserted).
-pub fn run_cell(spec: &CellSpec) -> CellReport {
+pub fn run_cell(spec: &CellSpec) -> Result<CellReport, WorkloadError> {
     let near_regions = [false; REGION_COUNT];
     let config = NpcConfig {
         seed: spec.seed,
@@ -812,7 +828,7 @@ pub fn run_cell(spec: &CellSpec) -> CellReport {
         region_lods_enabled: true,
         ..NpcConfig::default()
     };
-    let world = SustainedWorld::new(spec.population, config, spec.region_lods);
+    let world = SustainedWorld::new(spec.population, config, spec.region_lods)?;
     let mut spine = Spine::with_reservation(world, spec.budget, spec.reserve);
     install_sustained_schedules(&mut spine);
 
@@ -967,10 +983,10 @@ pub fn run_cell(spec: &CellSpec) -> CellReport {
     // the classifier's inputs are auditable).
     let period = 6;
     let near_cadence_budget = period * 2;
-    let far_cadence_budget = period * 12 * 2;
+    let far_cadence_budget = period * COMMITMENT_WINDOW * 2;
     let classification = classify(&windows, near_cadence_budget, far_cadence_budget);
 
-    CellReport {
+    Ok(CellReport {
         class: spec.class,
         population: spec.population,
         scenario: spec.scenario,
@@ -997,18 +1013,20 @@ pub fn run_cell(spec: &CellSpec) -> CellReport {
         save_us,
         resident: resident_bytes(),
         conservation_holds,
-    }
+    })
 }
 
 /// The double-run determinism proof for one cell (methodology §8.4):
 /// two independent constructions, identical specification — the
 /// trace digest and the world fingerprint must be byte-identical.
-pub fn run_cell_deterministic(spec: &CellSpec) -> (CellReport, CellReport, bool) {
-    let first = run_cell(spec);
-    let second = run_cell(spec);
+pub fn run_cell_deterministic(
+    spec: &CellSpec,
+) -> Result<(CellReport, CellReport, bool), WorkloadError> {
+    let first = run_cell(spec)?;
+    let second = run_cell(spec)?;
     let deterministic =
         first.digest_hex == second.digest_hex && first.fingerprint_hex == second.fingerprint_hex;
-    (first, second, deterministic)
+    Ok((first, second, deterministic))
 }
 
 impl CellReport {
@@ -1131,7 +1149,8 @@ pub fn print_composition_table() {
                 region_lods_enabled: true,
                 ..NpcConfig::default()
             };
-            let samples = calibrate_base_demand(population, &config, lods, 200, 60, 200);
+            let samples = calibrate_base_demand(population, &config, lods, 200, 60, 200)
+                .expect("fixed benchmark workload fits v1");
             let base = steady_state_mean(&samples);
             print!("  population {population} scenario {name}: D_base {base:.1}/tick",);
             for class in [
@@ -1173,7 +1192,8 @@ pub fn run_sustained_load_benchmark() {
     // designed cadence, far lanes at their sparse designed cadence.
     let scenario = lod_scenarios()[1];
     let spec = CellSpec::base(WorkloadClass::MixedLod, 1_000, scenario);
-    let (report, _second, deterministic) = run_cell_deterministic(&spec);
+    let (report, _second, deterministic) =
+        run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
     report.print();
     println!(
         "  determinism proof: {}",
@@ -1195,7 +1215,7 @@ pub fn run_sustained_load_benchmark() {
 /// verified (dimension 6's percentiles are never taken on this form;
 /// the full and compacted representations reject one another by
 /// domain, never silently reinterpreted).
-pub fn measure_compacted_representation(population: usize) {
+pub fn measure_compacted_representation(population: usize) -> Result<(), WorkloadError> {
     let near_regions = [false; REGION_COUNT];
     let config = NpcConfig {
         seed: 1337,
@@ -1204,7 +1224,7 @@ pub fn measure_compacted_representation(population: usize) {
         ..NpcConfig::default()
     };
     let scenario = lod_scenarios()[1];
-    let world = SustainedWorld::new(population, config, scenario.1);
+    let world = SustainedWorld::new(population, config, scenario.1)?;
     let mut spine = Spine::with_reservation(world, 200, 60);
     install_sustained_schedules(&mut spine);
     for _ in 0..300 {
@@ -1224,6 +1244,7 @@ pub fn measure_compacted_representation(population: usize) {
     println!(
         "  compacted representation @ {population}: full save {full_len} B vs compacted {compacted_len} B (executed {executed}, retain {retain} records) — the lifetime ledger dominates the full form; dimension 6 percentiles are never taken on the compacted form",
     );
+    Ok(())
 }
 
 /// R3: the reference-horizon methodology for recovery cells — a
@@ -1242,7 +1263,7 @@ fn derive_recovery_horizon(mut spec: CellSpec, population: usize) -> CellSpec {
     let mut probe = spec.clone();
     probe.recovery_at = Some(ARC_TICKS);
     probe.horizon = PROBE_HORIZON;
-    let probe_report = run_cell(&probe);
+    let probe_report = run_cell(&probe).expect("fixed benchmark workload fits v1");
     spec.recovery_at = Some(ARC_TICKS);
     match measured_drain_tick(&probe_report.windows) {
         Some(drain_end) => {
@@ -1298,7 +1319,8 @@ pub fn run_reference_matrix() {
     // scenario) with the measured base and the mechanical skip rule.
     for population in [1_000usize, 5_000, 20_000] {
         for scenario in lod_scenarios() {
-            let samples = calibrate_base_demand(population, &config, scenario.1, 200, 60, 200);
+            let samples = calibrate_base_demand(population, &config, scenario.1, 200, 60, 200)
+                .expect("fixed benchmark workload fits v1");
             let base = steady_state_mean(&samples);
             println!(
                 "-- population {population} scenario {} (measured D_base {base:.1}/tick) --",
@@ -1330,7 +1352,8 @@ pub fn run_reference_matrix() {
                     // printed per cell — never a hidden cap.
                     spec.horizon = 300;
                 }
-                let (report, _second, deterministic) = run_cell_deterministic(&spec);
+                let (report, _second, deterministic) =
+                    run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
                 assert!(
                     deterministic,
                     "cell {}/{} diverged between runs",
@@ -1344,7 +1367,8 @@ pub fn run_reference_matrix() {
             // scenario at every population.
             if scenario.0 == "mixed" {
                 let spec = CellSpec::base(WorkloadClass::MixedLod, population, scenario);
-                let (report, _second, deterministic) = run_cell_deterministic(&spec);
+                let (report, _second, deterministic) =
+                    run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
                 assert!(deterministic, "the mixed-lod cell diverged");
                 report.print();
                 run_cells += 1;
@@ -1360,7 +1384,8 @@ pub fn run_reference_matrix() {
         let scenario = lod_scenarios()[1];
         let mut spec = CellSpec::base(WorkloadClass::ChangingPresence, population, scenario);
         spec.lod_transitions = vec![(200u64, [LodLevel::EventDriven; REGION_COUNT])];
-        let (report, _second, deterministic) = run_cell_deterministic(&spec);
+        let (report, _second, deterministic) =
+            run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
         assert!(deterministic, "the changing-presence cell diverged");
         report.print();
         run_cells += 1;
@@ -1371,7 +1396,8 @@ pub fn run_reference_matrix() {
     // here is itself the informative outcome — the low-demand comfort
     // is budget-relative.
     println!("-- reduced-budget variants (budget 100 / reserve 30, 1k-mixed) --");
-    let samples = calibrate_base_demand(1_000, &config, lod_scenarios()[1].1, 100, 30, 200);
+    let samples = calibrate_base_demand(1_000, &config, lod_scenarios()[1].1, 100, 30, 200)
+        .expect("fixed benchmark workload fits v1");
     let base = steady_state_mean(&samples);
     for class in [
         WorkloadClass::LowDemand,
@@ -1396,7 +1422,8 @@ pub fn run_reference_matrix() {
         if class == WorkloadClass::Recovery {
             spec = derive_recovery_horizon(spec, 1_000);
         }
-        let (report, _second, deterministic) = run_cell_deterministic(&spec);
+        let (report, _second, deterministic) =
+            run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
         assert!(deterministic, "the reduced-budget cell diverged");
         report.print();
         run_cells += 1;
@@ -1405,7 +1432,7 @@ pub fn run_reference_matrix() {
     // Compacted-representation variants (F3): one per population.
     println!("-- compacted-representation variants (F3) --");
     for population in [1_000usize, 5_000, 20_000] {
-        measure_compacted_representation(population);
+        measure_compacted_representation(population).expect("fixed benchmark workload fits v1");
     }
 
     println!(
@@ -1452,7 +1479,8 @@ pub fn run_capacity_envelope() {
         spec.reserve = rate * 3 / 10;
         spec.overlay_near = rate;
         spec.horizon = 150;
-        let (report, _second, deterministic) = run_cell_deterministic(&spec);
+        let (report, _second, deterministic) =
+            run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
         assert!(deterministic, "the isolation cell diverged");
         let execution_us: u64 = report.windows.iter().map(|w| w.execution_us).sum();
         let per_event_us = execution_us as f64 / (f64::from(rate) * 150.0);
@@ -1466,7 +1494,8 @@ pub fn run_capacity_envelope() {
     // P1.2 — the budget sweep over each composition's real chains.
     for population in [1_000usize, 5_000, 20_000] {
         for scenario in lod_scenarios() {
-            let samples = calibrate_base_demand(population, &config, scenario.1, 200, 60, 200);
+            let samples = calibrate_base_demand(population, &config, scenario.1, 200, 60, 200)
+                .expect("fixed benchmark workload fits v1");
             let base = steady_state_mean(&samples);
             println!(
                 "-- population {population} scenario {} (D_base {base:.1}/tick realized at budget 200) --",
@@ -1486,7 +1515,8 @@ pub fn run_capacity_envelope() {
                 spec.budget = budget;
                 spec.reserve = budget * 3 / 10;
                 spec.horizon = 300;
-                let (report, _second, deterministic) = run_cell_deterministic(&spec);
+                let (report, _second, deterministic) =
+                    run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
                 assert!(deterministic, "the envelope cell diverged");
                 let execution_us: u64 = report.windows.iter().map(|w| w.execution_us).sum();
                 let executed_per_ms =
