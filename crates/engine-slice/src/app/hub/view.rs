@@ -599,7 +599,10 @@ impl HubView {
             let values = state.transform_values(state.inspector.group());
             for (axis, name) in AXIS_NAMES.iter().enumerate() {
                 let rect = layout.inspector_field(axis);
-                let active = state.inspector.is_active() && state.inspector.axis() == axis;
+                // Kind-aware (the review's blocker): the parent
+                // entry highlights its own row below and names no
+                // axis — this test never reads it.
+                let active = state.inspector.is_axis_active(axis);
                 let focused = hub.keyboard_focus == Some(FocusTarget::Axis(axis));
                 let hovered = hub.hovered == Some(FocusTarget::Axis(axis));
                 self.line(

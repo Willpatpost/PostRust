@@ -202,7 +202,7 @@ impl Layout {
 
     /// The outliner's visible row count (the panel's own shape):
     /// the reserved window non-compact, the single row compact.
-    pub(super) fn outliner_row_count(self) -> usize {
+    pub(in super::super) fn outliner_row_count(self) -> usize {
         if self.compact_editor() {
             1
         } else {

@@ -300,6 +300,7 @@ impl EditorInput {
 mod tests {
     use super::super::viewport;
     use super::*;
+    use crate::app::hub::KeyRoute;
     use crate::app::hub::ProjectChoice;
     use crate::app::hub::battery::tests::{pointer_pixel, scratch_root, test_hub};
     use crate::app::inspector;
@@ -1374,6 +1375,7 @@ mod tests {
     #[test]
     fn the_parent_field_edits_the_selected_object_through_the_live_router() {
         use crate::app::ProjectService;
+        use crate::app::hub::view::HubView;
         let root = scratch_root();
         let project = root.join("Parent Field Workshop");
         let mut hub = test_hub(&root);
@@ -1436,8 +1438,16 @@ mod tests {
             assert!(state.inspector.is_active() && state.inspector.parent_active());
             assert_eq!(state.inspector.draft(), "", "the root seeds the empty form");
         }
+        // THE FRAME RENDERS while the parent entry is live (the
+        // review's blocker: the numeric loop's active-field test
+        // once read the parent entry's axis and panicked on every
+        // build — the dispatch-never-builds battery gap class;
+        // this build with the LIVE entry is the witness, at
+        // entry-open and mid-draft).
+        HubView::default().build(geometry.layout(), &hub);
         // Type a held id and commit: durable on the commit.
         dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("2"));
+        HubView::default().build(geometry.layout(), &hub);
         dispatch(
             &mut batch,
             &mut input,
@@ -1795,6 +1805,101 @@ mod tests {
     const ROW_2_POINT: [f32; 2] = [100.0, 221.0];
     const PARENT_POINT: [f32; 2] = [650.0, 268.0];
     const TURN_POINT: [f32; 2] = [640.0, 152.0];
+
+    /// WITNESS (the review's LOW — the stale row focus vs the
+    /// visible window): a keyboard focus on a row the layout no
+    /// longer shows (a press on row 1 at the launch size, then a
+    /// resize to the COMPACT panel, whose window holds ONE row)
+    /// activates NOTHING — the activation is bounded by the
+    /// layout's visible row count, never by the focus slot alone;
+    /// the still-visible row 0 keeps its activation (the positive
+    /// control).
+    #[test]
+    fn a_row_focus_beyond_the_visible_window_activates_nothing_after_a_resize() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Compact Focus Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            state
+                .service
+                .create_object("Box".to_owned(), [3.0, 0.0, 2.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let selected = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.outliner.selected(),
+            _ => panic!("the project stays open"),
+        };
+        // A press on row 1 at the launch size: the focus names the
+        // row, the selection its stable id.
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(selected(&hub), Some(2));
+        assert_eq!(hub.keyboard_focus, Some(FocusTarget::Outliner(1)));
+        // The window resizes to the compact panel (its own single
+        // row) — the focus slot survives the resize.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            Event::Window {
+                timestamp: 0,
+                window_id: 1,
+                win_event: WindowEvent::Resized(560, 320),
+            },
+        );
+        assert_eq!(geometry.logical, (560, 320), "the resize took");
+        assert_eq!(
+            geometry.layout().outliner_row_count(),
+            1,
+            "the compact window holds one row"
+        );
+        // Enter on the stale focus: the route is NOT an outliner
+        // activation (the row is invisible), and the dispatched
+        // key leaves the selection untouched.
+        let route = hub.keyboard_route(geometry.layout(), Keycode::Return, false, false, false);
+        assert!(
+            !matches!(route, KeyRoute::ActivateOutliner(_)),
+            "the stale focus past the visible window activates nothing, not {route:?}"
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            selected(&hub),
+            Some(2),
+            "the Enter on the stale focus changed nothing"
+        );
+        // The positive control: the still-visible row 0 keeps its
+        // activation at the compact size.
+        assert_eq!(hub.keyboard_focus, Some(FocusTarget::Outliner(1)));
+        hub.keyboard_focus = Some(FocusTarget::Outliner(0));
+        assert_eq!(
+            hub.keyboard_route(geometry.layout(), Keycode::Return, false, false, false),
+            KeyRoute::ActivateOutliner(0),
+            "the visible row 0 still activates at the compact size"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     /// The journal head's record identity (the equal-value no-op's
     /// witness: an append advances it, a no-op leaves it).

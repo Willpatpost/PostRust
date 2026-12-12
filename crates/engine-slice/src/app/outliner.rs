@@ -123,9 +123,12 @@ pub(super) fn forest_rows(
 
 /// The stable id of visible row `index` (the press decision's
 /// resolver, the ladder's step 3): derives the first `index + 1`
-/// rows of the same forest order and names the row's object. An
-/// index past the visible window (or an empty collection)
-/// resolves to `None` — the press consumes. Event-rate work: the
+/// rows of the same forest order and names the row's object. The
+/// CALLER bounds `index` to the layout's VISIBLE row window — the
+/// pointer hit test (`outliner_row_at`) and the keyboard
+/// activation route (`keyboard_route`) both do — so an invisible
+/// row is never resolved (an index past the collection's rows
+/// resolves to `None`; the press consumes). Event-rate work: the
 /// small bounded derivation allocates its own two buffers (the
 /// input path, never the render path — the overlay battery's
 /// zero-allocation law is the view's own).

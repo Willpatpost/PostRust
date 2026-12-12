@@ -111,7 +111,16 @@ impl Hub {
                 {
                     return KeyRoute::Action(action);
                 }
-                Some(FocusTarget::Outliner(index)) if layout.has_outliner() => {
+                // (the review's LOW) The activation is bounded by
+                // the layout's VISIBLE row window, never by the
+                // focus slot alone: a focus naming a row the
+                // current layout no longer shows (a press at the
+                // launch size, then a resize to the compact panel)
+                // activates nothing — the row's id is not derived
+                // for an invisible row.
+                Some(FocusTarget::Outliner(index))
+                    if layout.has_outliner() && index < layout.outliner_row_count() =>
+                {
                     return KeyRoute::ActivateOutliner(index);
                 }
                 Some(FocusTarget::Group(group)) if layout.has_inspector() => {

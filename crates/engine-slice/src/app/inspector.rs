@@ -241,6 +241,19 @@ impl Inspector {
         self.group = group;
     }
 
+    /// Whether the active entry is one of the numeric fields' —
+    /// THIS axis's entry (the view's active-field highlight and
+    /// the press decision's keep-test; the parent entry highlights
+    /// its own row and names no axis — neither field kind reads
+    /// the other, so a live parent entry can never reach the axis
+    /// access).
+    pub(super) fn is_axis_active(&self, axis: usize) -> bool {
+        matches!(&self.entry, Some(Entry {
+            kind: EntryKind::Axis(active),
+            ..
+        }) if *active == axis)
+    }
+
     /// The active entry's axis (0 = X, 1 = Y, 2 = Z) — the numeric
     /// fields' entries only (the parent entry names no axis; its
     /// commit routes by id, not by axis).
