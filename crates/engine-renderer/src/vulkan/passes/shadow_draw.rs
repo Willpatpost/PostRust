@@ -41,15 +41,17 @@
 //! `shadow_ray_hit`.
 
 use super::corner::CornerResources;
-use super::ffi::types;
+use super::ffi::types as ftypes;
 use super::shader_layout_pins;
 use super::{RendererError, VulkanContext, create_mapped_buffer, descriptors::create_sets};
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::shadows::SHADOW_MAP_EXTENT;
 use ash::vk;
-// The ash Handle trait — the L3c seam's ffi→ash conversions read the
-// ffi handles' `as_raw` through it (the ffi side's `from_raw` is
-// inherent on the transcriptions; no conflict — the L3a pattern).
+// The ash Handle trait — the HELD seam faces still read through it (the
+// context's target-helper family's vk-typed info faces — the images/
+// views/framebuffers/memory returns round-trip at their edges; the
+// pipeline_cache interior seam's raw read; seam 9's error normalization
+// — the value-identical classes; the L3a pattern).
 use ash::vk::Handle;
 use std::mem::offset_of;
 
@@ -71,36 +73,12 @@ const MATERIAL_COUNT: usize = crate::scene_description::PASS_FAMILY_MATERIAL_COU
 /// `texture_depth_2d` consume (no UNORM quantization between the
 /// rasterized depth and the compared value). Required, not
 /// negotiated, for this package's one-cascade scope.
-const SHADOW_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
-
-/// Named seam (design §9 — the L3j consumer-edge class): this file is
-/// un-migrated, so the ash binding construction converts at each
-/// `create_sets` call edge to the migrated descriptors.rs face — a
-/// value-identical raw round-trip (the enums carry the registry's own
-/// bits; the `p_immutable_samplers` array rides pointer-identically:
-/// dispatchable handles are pointer-sized in both transcriptions, the
-/// L2a size/align battery pins the parity). Collapses at
-/// shadow_draw.rs's own migration (design §8's LAST band).
-fn ffi_binding(b: vk::DescriptorSetLayoutBinding<'_>) -> types::DescriptorSetLayoutBinding {
-    types::DescriptorSetLayoutBinding {
-        binding: b.binding,
-        descriptor_type: types::DescriptorType::from_raw(b.descriptor_type.as_raw()),
-        descriptor_count: b.descriptor_count,
-        stage_flags: types::ShaderStageFlags::from_raw(b.stage_flags.as_raw()),
-        p_immutable_samplers: b.p_immutable_samplers.cast::<types::Sampler>(),
-    }
-}
-
-/// Named seam (design §9) — the pool-size sibling of [`ffi_binding`]:
-/// the same value-identical raw round-trip at the
-/// `create_sets`/`create_sets_sized` call edges. Collapses at
-/// shadow_draw.rs's own migration.
-fn ffi_pool_size(s: vk::DescriptorPoolSize) -> types::DescriptorPoolSize {
-    types::DescriptorPoolSize {
-        ty: types::DescriptorType::from_raw(s.ty.as_raw()),
-        descriptor_count: s.descriptor_count,
-    }
-}
+///
+/// L3n: the module's currency is the ffi transcription's — the two
+/// value-identical conversions at the context target-helper seams
+/// below (`vk::Format::from_raw(SHADOW_FORMAT.as_raw())`) are the
+/// held-face edges (the L3h-7 record's class); they die with the seam.
+const SHADOW_FORMAT: ftypes::Format = ftypes::Format::D32_SFLOAT;
 
 /// The extended FrameParams block the shadowed lit shader reads (the
 /// unshadowed shader reads only the 112-byte prefix; the light
@@ -179,31 +157,31 @@ impl ShadowFrameParams {
 pub(crate) struct ShadowResources {
     extent: u32,
     /// Per-slot shadow maps + their depth-pass framebuffers.
-    images: Vec<vk::Image>,
-    memories: Vec<vk::DeviceMemory>,
-    views: Vec<vk::ImageView>,
-    framebuffers: Vec<vk::Framebuffer>,
+    images: Vec<ftypes::Image>,
+    memories: Vec<ftypes::DeviceMemory>,
+    views: Vec<ftypes::ImageView>,
+    framebuffers: Vec<ftypes::Framebuffer>,
     /// The depth-only pass and pipeline (draws the corner mesh with
     /// the light matrix; no color attachments).
-    depth_pass: vk::RenderPass,
-    depth_pipeline: vk::Pipeline,
-    depth_layout: vk::PipelineLayout,
-    depth_pool: vk::DescriptorPool,
-    depth_set_layout: vk::DescriptorSetLayout,
-    depth_set: vk::DescriptorSet,
+    depth_pass: ftypes::RenderPass,
+    depth_pipeline: ftypes::Pipeline,
+    depth_layout: ftypes::PipelineLayout,
+    depth_pool: ftypes::DescriptorPool,
+    depth_set_layout: ftypes::DescriptorSetLayout,
+    depth_set: ftypes::DescriptorSet,
     /// The shadowed lit pipeline (runs in the MAIN render pass).
-    shadowed_pipeline: vk::Pipeline,
-    shadowed_layout: vk::PipelineLayout,
-    shadowed_pool: vk::DescriptorPool,
-    shadowed_set_layout: vk::DescriptorSetLayout,
+    shadowed_pipeline: ftypes::Pipeline,
+    shadowed_layout: ftypes::PipelineLayout,
+    shadowed_pool: ftypes::DescriptorPool,
+    shadowed_set_layout: ftypes::DescriptorSetLayout,
     /// Per material × slot (binding 4 — the map view — differs per
     /// slot; the FrameParams dynamic offset selects the region).
-    shadowed_sets: [vk::DescriptorSet; MATERIAL_COUNT * 2],
+    shadowed_sets: [ftypes::DescriptorSet; MATERIAL_COUNT * 2],
     /// The mapped extended-FrameParams uniform: per-slot regions
     /// (each holding the block plus the light matrix at the aligned
     /// `light_offset`) and the immutable material tail.
-    frame_buffer: vk::Buffer,
-    frame_memory: vk::DeviceMemory,
+    frame_buffer: ftypes::Buffer,
+    frame_memory: ftypes::DeviceMemory,
     frame_mapped: *mut core::ffi::c_void,
     frame_stride: u32,
     light_offset: u32,
@@ -212,8 +190,8 @@ pub(crate) struct ShadowResources {
     /// request/ready handshake lives in `FrameState` (it must
     /// survive pipeline replacements, like the color capture's);
     /// this buffer is the shadow state's own.
-    readback: vk::Buffer,
-    readback_memory: vk::DeviceMemory,
+    readback: ftypes::Buffer,
+    readback_memory: ftypes::DeviceMemory,
     readback_mapped: *mut core::ffi::c_void,
 }
 
@@ -222,9 +200,14 @@ impl ShadowResources {
     /// (the shadowed lit pipeline renders inside it) and the corner's
     /// textures/sampler/mesh. Partial-construction safe: `release`
     /// frees exactly what exists.
+    ///
+    /// L3n: the caller's face is the ffi transcription's currency now
+    /// (the construction face flipped with the module — pipelines.rs's
+    /// ensure carries the same-typed handoff; the era's same-bits
+    /// conversion DELETED, the L3b truth-up law).
     pub(super) fn new(
         ctx: &VulkanContext,
-        main_render_pass: vk::RenderPass,
+        main_render_pass: ftypes::RenderPass,
         corner: &CornerResources,
     ) -> Result<Self, RendererError> {
         let mut partial = ShadowResources {
@@ -233,24 +216,24 @@ impl ShadowResources {
             memories: Vec::new(),
             views: Vec::new(),
             framebuffers: Vec::new(),
-            depth_pass: vk::RenderPass::null(),
-            depth_pipeline: vk::Pipeline::null(),
-            depth_layout: vk::PipelineLayout::null(),
-            depth_pool: vk::DescriptorPool::null(),
-            depth_set_layout: vk::DescriptorSetLayout::null(),
-            depth_set: vk::DescriptorSet::null(),
-            shadowed_pipeline: vk::Pipeline::null(),
-            shadowed_layout: vk::PipelineLayout::null(),
-            shadowed_pool: vk::DescriptorPool::null(),
-            shadowed_set_layout: vk::DescriptorSetLayout::null(),
-            shadowed_sets: [vk::DescriptorSet::null(); MATERIAL_COUNT * 2],
-            frame_buffer: vk::Buffer::null(),
-            frame_memory: vk::DeviceMemory::null(),
+            depth_pass: ftypes::RenderPass::null(),
+            depth_pipeline: ftypes::Pipeline::null(),
+            depth_layout: ftypes::PipelineLayout::null(),
+            depth_pool: ftypes::DescriptorPool::null(),
+            depth_set_layout: ftypes::DescriptorSetLayout::null(),
+            depth_set: ftypes::DescriptorSet::null(),
+            shadowed_pipeline: ftypes::Pipeline::null(),
+            shadowed_layout: ftypes::PipelineLayout::null(),
+            shadowed_pool: ftypes::DescriptorPool::null(),
+            shadowed_set_layout: ftypes::DescriptorSetLayout::null(),
+            shadowed_sets: [ftypes::DescriptorSet::null(); MATERIAL_COUNT * 2],
+            frame_buffer: ftypes::Buffer::null(),
+            frame_memory: ftypes::DeviceMemory::null(),
             frame_mapped: core::ptr::null_mut(),
             frame_stride: 0,
             light_offset: 0,
-            readback: vk::Buffer::null(),
-            readback_memory: vk::DeviceMemory::null(),
+            readback: ftypes::Buffer::null(),
+            readback_memory: ftypes::DeviceMemory::null(),
             readback_mapped: core::ptr::null_mut(),
         };
         if let Err(error) = partial.build(ctx, main_render_pass, corner) {
@@ -263,7 +246,7 @@ impl ShadowResources {
     fn build(
         &mut self,
         ctx: &VulkanContext,
-        main_render_pass: vk::RenderPass,
+        main_render_pass: ftypes::RenderPass,
         corner: &CornerResources,
     ) -> Result<(), RendererError> {
         let slots = FRAMES_IN_FLIGHT as usize;
@@ -281,54 +264,94 @@ impl ShadowResources {
 
         // --- the per-slot shadow maps (image + memory + view) and
         // the depth-only render pass + framebuffers.
-        let depth_attachment = vk::AttachmentDescription::default()
-            .format(SHADOW_FORMAT)
-            .samples(vk::SampleCountFlags::TYPE_1)
-            .load_op(vk::AttachmentLoadOp::CLEAR)
-            .store_op(vk::AttachmentStoreOp::STORE)
-            .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-            .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-            .initial_layout(vk::ImageLayout::UNDEFINED)
-            .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-        let depth_reference = vk::AttachmentReference {
-            attachment: 0,
-            layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        // The create-infos are MANUAL (the L2b standing law — each
+        // count the same slice's len() its pointer rides; the era's
+        // builder-derived counts are stated instead of implied).
+        let depth_attachment = ftypes::AttachmentDescription {
+            format: SHADOW_FORMAT,
+            samples: ftypes::SampleCountFlags::TYPE_1,
+            load_op: ftypes::AttachmentLoadOp::CLEAR,
+            store_op: ftypes::AttachmentStoreOp::STORE,
+            stencil_load_op: ftypes::AttachmentLoadOp::DONT_CARE,
+            stencil_store_op: ftypes::AttachmentStoreOp::DONT_CARE,
+            initial_layout: ftypes::ImageLayout::UNDEFINED,
+            final_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            ..Default::default()
         };
-        let subpass = vk::SubpassDescription::default()
-            .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-            .depth_stencil_attachment(&depth_reference);
+        let depth_reference = ftypes::AttachmentReference {
+            attachment: 0,
+            layout: ftypes::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        };
+        let subpass = ftypes::SubpassDescription {
+            pipeline_bind_point: ftypes::PipelineBindPoint::GRAPHICS,
+            // The single-pointer form — the registry's own parameter
+            // list (no count for the depth attachment).
+            p_depth_stencil_attachment: &depth_reference,
+            ..Default::default()
+        };
         // The ordering the whole package rests on: the map's depth
         // writes (the pass's LATE_FRAGMENT_TESTS, including its
         // final-layout transition) happen-before the main pass's
         // fragment-shader texel fetches.
-        let dependency = vk::SubpassDependency::default()
-            .src_subpass(0)
-            .dst_subpass(vk::SUBPASS_EXTERNAL)
-            .src_stage_mask(vk::PipelineStageFlags::LATE_FRAGMENT_TESTS)
-            .src_access_mask(vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE)
-            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ);
+        let dependency = ftypes::SubpassDependency {
+            src_subpass: 0,
+            dst_subpass: ftypes::SUBPASS_EXTERNAL,
+            src_stage_mask: ftypes::PipelineStageFlags::LATE_FRAGMENT_TESTS,
+            src_access_mask: ftypes::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            dst_stage_mask: ftypes::PipelineStageFlags::FRAGMENT_SHADER,
+            dst_access_mask: ftypes::AccessFlags::SHADER_READ,
+            ..Default::default()
+        };
         let dependencies = [dependency];
         let attachments = [depth_attachment];
         let subpasses = [subpass];
-        let render_pass_info = vk::RenderPassCreateInfo::default()
-            .attachments(&attachments)
-            .subpasses(&subpasses)
-            .dependencies(&dependencies);
-        // SAFETY: fresh objects; the partial state owns them from
-        // creation and `release` frees them exactly once.
-        self.depth_pass = unsafe { ctx.device.create_render_pass(&render_pass_info, None) }
-            .map_err(|error| RendererError::vk(error, "shadow render pass"))?;
+        // The count/pointer-pair law at all THREE arrays (each count
+        // the same slice's len() its pointer rides).
+        let render_pass_info = ftypes::RenderPassCreateInfo {
+            attachment_count: attachments.len() as u32,
+            p_attachments: attachments.as_ptr(),
+            subpass_count: subpasses.len() as u32,
+            p_subpasses: subpasses.as_ptr(),
+            dependency_count: dependencies.len() as u32,
+            p_dependencies: dependencies.as_ptr(),
+            ..Default::default()
+        };
+        // The creation rides our chain (the wrapper carries the unsafe
+        // inside — the device is this context's own live device; the
+        // create-info's slices live through the call; the single
+        // created pass is `self`'s own from the assignment below —
+        // `release` frees exactly what exists). Seam 9's shape: the
+        // wrapper's ffi Result normalizes through the vk choke (the
+        // registry's own i32 codes — value-identical).
+        self.depth_pass = ctx
+            .ffi_device()
+            .create_render_pass(&render_pass_info)
+            .map_err(|error| {
+                RendererError::vk(vk::Result::from_raw(error.as_raw()), "shadow render pass")
+            })?;
 
+        // Interior seam (design §9 — the L3h-7 held record): the
+        // extent rides the seam's vk info face (the construction below
+        // keeps the era's form; the value-identical twin of the
+        // module's ffi currency).
         let extent = vk::Extent3D {
             width: self.extent,
             height: self.extent,
             depth: 1,
         };
         for _slot in 0..slots {
+            // Interior seam (design §9 — the L3h-7 held record): the
+            // context's `create_target_image` keeps its vk-typed info
+            // face (the counter-carrying target-helper family — pinned
+            // by the remaining pass families' construction currency;
+            // the rig's target-counter rows ride the same calls). The
+            // construction stays the era's form byte-for-byte; the
+            // returned handle converts to this module's ffi currency
+            // at the registration edge below (value-identical raw
+            // seam). The face dies with the seam's own migration.
             let image_info = vk::ImageCreateInfo::default()
                 .image_type(vk::ImageType::TYPE_2D)
-                .format(SHADOW_FORMAT)
+                .format(vk::Format::from_raw(SHADOW_FORMAT.as_raw()))
                 .extent(extent)
                 .mip_levels(1)
                 .array_layers(1)
@@ -352,33 +375,37 @@ impl ShadowResources {
             // Immediate registration (corrective finding 8): the
             // handle is owned from creation, so any later failure in
             // this slot's construction unwinds through `release` —
-            // the post/reflection target builders' pattern.
+            // the post/reflection target builders' pattern. The
+            // registration edge converts the helper's vk handle to
+            // this module's ffi currency (named; value-identical —
+            // the L3h-5 edge class).
+            let image = ftypes::Image::from_raw(image.as_raw());
             self.images.push(image);
-            // SAFETY: ash FFI — the image was just created and
-            // pushed (the immediate-registration discipline); the
-            // requirements query is a plain copy.
-            let requirements = unsafe { ctx.device.get_image_memory_requirements(image) };
+            // The requirements query rides our chain now (the wrapper
+            // carries the unsafe inside — a plain copy).
+            let requirements = ctx.ffi_device().get_image_memory_requirements(image);
             // Fault check before memory type lookup (site: Shadow, stage: MemoryLookup)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::MemoryLookup)?;
-            // L3g seam (design §9): resources.rs is migrated —
-            // this file keeps its ash currency, so the request/handle
-            // conversions sit at this edge (value-identical).
-            // Collapses at shadow_draw.rs's own migration.
+            // Interior seam: COLLAPSED at L3n — resources.rs's
+            // `find_memory_type` is migrated; the DEVICE_LOCAL request
+            // is a same-typed named constant (the era's vk round-trip
+            // DELETED, not accumulated — the L3b truth-up law).
             let memory_index = super::find_memory_type(
                 ctx,
                 requirements.memory_type_bits,
-                types::MemoryPropertyFlags::from_raw(
-                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
-                ),
+                ftypes::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
+            // Interior seam (design §9 — the L3g-6/L3h-7 bastion
+            // records stand): `allocate_target_memory` keeps its
+            // vk-typed info face (the un-migrated callers constrain
+            // the signature; the DeviceTable.allocate_memory field
+            // stays masked with it) — the construction stays the
+            // era's form; the returned handle converts at the
+            // registration edge below (value-identical).
             let memory_info = vk::MemoryAllocateInfo::default()
                 .allocation_size(requirements.size)
                 .memory_type_index(memory_index);
-            // SAFETY: the requirement query is for this live image;
-            // the partial state owns both handles (the image is
-            // registered above; the memory registers on the next
-            // line).
             // Fault check before memory allocation (site: Shadow, stage: Memory)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Memory)?;
             let memory =
@@ -387,15 +414,26 @@ impl ShadowResources {
                 // the requirements above) and this state owns the
                 // returned memory from the push below.
                 unsafe { ctx.allocate_target_memory(&memory_info, "shadow image memory") }?;
+            let memory = ftypes::DeviceMemory::from_raw(memory.as_raw());
             self.memories.push(memory);
             // Fault check before memory binding (site: Shadow, stage: Bind)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Bind)?;
-            // SAFETY: the image and memory are this state's own
-            // fresh pushed pair, each never bound before (Vulkan
-            // allows exactly one binding), sized by the requirements
-            // the same pair produced.
-            unsafe { ctx.device.bind_image_memory(image, memory, 0) }
-                .map_err(|error| RendererError::vk(error, "bind shadow image"))?;
+            // The image and memory are this state's own fresh pushed
+            // pair, each never bound before (Vulkan allows exactly one
+            // binding), sized by the requirements the same pair
+            // produced. The bind rides our chain (the wrapper carries
+            // the unsafe inside); seam 9's shape at the choke.
+            ctx.ffi_device()
+                .bind_image_memory(image, memory, 0)
+                .map_err(|error| {
+                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "bind shadow image")
+                })?;
+            // Interior seam (design §9 — the L3h-7 held record): as
+            // the image arm above — `create_target_image_view` keeps
+            // its vk-typed info face; the era's construction is
+            // byte-unchanged (the subresource range rides the seam's
+            // ash face); the returned handle converts at the
+            // registration edge.
             let subresource = vk::ImageSubresourceRange {
                 aspect_mask: vk::ImageAspectFlags::DEPTH,
                 level_count: 1,
@@ -403,9 +441,9 @@ impl ShadowResources {
                 ..Default::default()
             };
             let view_info = vk::ImageViewCreateInfo::default()
-                .image(image)
+                .image(vk::Image::from_raw(image.as_raw()))
                 .view_type(vk::ImageViewType::TYPE_2D)
-                .format(SHADOW_FORMAT)
+                .format(vk::Format::from_raw(SHADOW_FORMAT.as_raw()))
                 .subresource_range(subresource);
             // Fault check before view creation (site: Shadow, stage: View)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::View)?;
@@ -414,10 +452,18 @@ impl ShadowResources {
             // from the push below (the immediate-registration
             // discipline).
             let view = unsafe { ctx.create_target_image_view(&view_info, "shadow image view") }?;
+            let view = ftypes::ImageView::from_raw(view.as_raw());
             self.views.push(view);
-            let framebuffer_attachments = [view];
+            // The attachment rides the seam's ash face (the view's
+            // value-identical twin — as the image/format edges above).
+            let framebuffer_attachments = [vk::ImageView::from_raw(view.as_raw())];
+            // Interior seam (design §9 — the L3h-7 held record): as the
+            // arms above — `create_target_framebuffer` keeps its
+            // vk-typed info face (the render pass converts into the
+            // seam at the named edge — value-identical); the returned
+            // handle converts at the registration edge.
             let framebuffer_info = vk::FramebufferCreateInfo::default()
-                .render_pass(self.depth_pass)
+                .render_pass(vk::RenderPass::from_raw(self.depth_pass.as_raw()))
                 .attachments(&framebuffer_attachments)
                 .width(self.extent)
                 .height(self.extent)
@@ -431,32 +477,37 @@ impl ShadowResources {
                 // was built against; the framebuffer is this
                 // state's own from the push below.
                 unsafe { ctx.create_target_framebuffer(&framebuffer_info, "shadow framebuffer") }?;
+            let framebuffer = ftypes::Framebuffer::from_raw(framebuffer.as_raw());
             self.framebuffers.push(framebuffer);
         }
 
         // --- the mapped extended-FrameParams uniform: per-slot
         // regions (block + the light matrix at the aligned tail
         // offset) + the immutable material tail.
-        // SAFETY: the same live device that owns the mapped UBO.
-        let limits = unsafe {
-            ctx.instance
-                .get_physical_device_properties(ctx.physical_device)
-        }
-        .limits;
+        // L3h-4's form: the query rides our instance chain (the
+        // wrapper carries the unsafe inside — the manifest's Lifetime
+        // invariant: the context's own live handles); the context
+        // field's ash handle converts at the call edge (value-
+        // identical raw seam; the field's currency belongs to the
+        // context's own residue owners).
+        let limits = ctx
+            .ffi_instance()
+            .get_physical_device_properties(ftypes::PhysicalDevice::from_raw(
+                ctx.physical_device.as_raw(),
+            ))
+            .limits;
         let align = limits.min_uniform_buffer_offset_alignment.max(1);
         let light_offset = (size_of::<ShadowFrameParams>() as u64).next_multiple_of(align) as u32;
         let frame_stride = ((light_offset as u64) + 64).next_multiple_of(align) as u32;
         let tail_stride = (size_of::<[f32; 4]>() as u64).max(align);
         let total =
             u64::from(frame_stride) * slots as u64 + tail_stride * corner.materials().len() as u64;
-        // L3g seam (design §9): resources.rs is migrated —
-        // this file keeps its ash currency, so the request/handle
-        // conversions sit at this edge (value-identical).
-        // Collapses at shadow_draw.rs's own migration.
-        let (ffi_frame_buffer, ffi_frame_memory, frame_mapped) =
-            create_mapped_buffer(ctx, types::BufferUsageFlags::UNIFORM_BUFFER, total)?;
-        let frame_buffer = vk::Buffer::from_raw(ffi_frame_buffer.as_raw());
-        let frame_memory = vk::DeviceMemory::from_raw(ffi_frame_memory.as_raw());
+        // Interior seam: COLLAPSED at L3n — resources.rs's
+        // `create_mapped_buffer` is migrated; the handles are
+        // same-typed handoffs now (the L3g-era round-trips DELETED,
+        // not accumulated — the L3b truth-up law).
+        let (frame_buffer, frame_memory, frame_mapped) =
+            create_mapped_buffer(ctx, ftypes::BufferUsageFlags::UNIFORM_BUFFER, total)?;
         self.frame_buffer = frame_buffer;
         self.frame_memory = frame_memory;
         self.frame_mapped = frame_mapped;
@@ -486,364 +537,513 @@ impl ShadowResources {
 
         // --- the shadowed lit pipeline's descriptor sets: per
         // material × slot (binding 4 differs per slot).
-        let frag = vk::ShaderStageFlags::FRAGMENT;
-        let both = frag | vk::ShaderStageFlags::VERTEX;
-        // L3c seam (design §9 — the raw-handle conversion at the
-        // un-migrated caller's edge): corner.rs is migrated — the
-        // sampler is ffi-typed; this file is still ash-currency
-        // (unchanged). Collapses at shadow_draw.rs's own landing
-        // (design §8's LAST band).
-        let samplers = [vk::Sampler::from_raw(corner.repeat_sampler().as_raw())];
-        let binding = |index: u32, ty: vk::DescriptorType, stages: vk::ShaderStageFlags| {
-            vk::DescriptorSetLayoutBinding::default()
-                .binding(index)
-                .descriptor_type(ty)
-                .descriptor_count(1)
-                .stage_flags(stages)
-        };
-        let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
-        let dynamic = vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
-        let uniform = vk::DescriptorType::UNIFORM_BUFFER;
-        let sampled = vk::DescriptorType::SAMPLED_IMAGE;
+        let frag = ftypes::ShaderStageFlags::FRAGMENT;
+        let both = frag | ftypes::ShaderStageFlags::VERTEX;
+        // L3c-5's designated collapse — corner.rs is migrated and so
+        // is this module now: the sampler is a same-typed handoff
+        // (the era's raw round-trip DELETED, not accumulated — the
+        // L3b truth-up law).
+        let samplers = [corner.repeat_sampler()];
+        let combined = ftypes::DescriptorType::COMBINED_IMAGE_SAMPLER;
+        let dynamic = ftypes::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
+        let uniform = ftypes::DescriptorType::UNIFORM_BUFFER;
+        let sampled = ftypes::DescriptorType::SAMPLED_IMAGE;
+        // The L3j file-private `ffi_binding`/`ffi_pool_size` pair
+        // COLLAPSED here (design §9 — the landing that made a seam
+        // stale owns its truth-up): the construction is the ftypes
+        // face directly (the §4b law at the immutable-sampler
+        // binding — `descriptor_count` STATED from the samplers' own
+        // len(); the era's chain both stated 1 explicitly and derived
+        // the same 1 through `immutable_samplers` — the same bytes).
         let shadowed_bindings = [
-            binding(0, combined, frag).immutable_samplers(&samplers),
-            binding(2, dynamic, both),
-            binding(3, uniform, frag),
-            binding(4, sampled, frag),
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: samplers.len() as u32,
+                stage_flags: frag,
+                p_immutable_samplers: samplers.as_ptr(),
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 2,
+                descriptor_type: dynamic,
+                descriptor_count: 1,
+                stage_flags: both,
+                ..Default::default()
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 3,
+                descriptor_type: uniform,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
+            ftypes::DescriptorSetLayoutBinding {
+                binding: 4,
+                descriptor_type: sampled,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
         ];
         let material_count = MATERIAL_COUNT as u32;
         let set_count = material_count * slots as u32;
         let shadowed_sizes =
-            [combined, dynamic, uniform, sampled].map(|ty| vk::DescriptorPoolSize {
+            [combined, dynamic, uniform, sampled].map(|ty| ftypes::DescriptorPoolSize {
                 ty,
                 descriptor_count: set_count,
             });
-        let ffi_bindings = shadowed_bindings.map(ffi_binding);
-        let ffi_sizes = shadowed_sizes.map(ffi_pool_size);
+        // Interior seam: COLLAPSED at L3n — descriptors.rs's
+        // `create_sets` is migrated; the bindings/sizes are this
+        // module's currency and the returns are same-typed handoffs
+        // (the L3j-era conversions DELETED, not accumulated).
         let (shadowed_pool, shadowed_set_layout, shadowed_sets) =
-            create_sets::<{ MATERIAL_COUNT * 2 }>(ctx, &ffi_bindings, &ffi_sizes, set_count)?;
-        // L3j named seam (design §9): the returns carry the migrated
-        // face — the value-identical handoffs join this file's ash
-        // currency here; collapses at shadow_draw.rs's own migration.
-        let shadowed_pool = vk::DescriptorPool::from_raw(shadowed_pool.as_raw());
-        let shadowed_set_layout = vk::DescriptorSetLayout::from_raw(shadowed_set_layout.as_raw());
-        let shadowed_sets = shadowed_sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
+            create_sets::<{ MATERIAL_COUNT * 2 }>(
+                ctx,
+                &shadowed_bindings,
+                &shadowed_sizes,
+                set_count,
+            )?;
         self.shadowed_pool = shadowed_pool;
         self.shadowed_set_layout = shadowed_set_layout;
         for material in 0..material_count as usize {
-            let albedo = corner
+            // L3c-5's designated collapse — the albedo view is the
+            // same-typed handoff now (the era's round-trip DELETED).
+            let view = corner
                 .albedo_view(material as u32)
                 .ok_or_else(|| RendererError::Vulkan("corner material out of table".into()))?;
-            // L3c seam (design §9 — the caller's edge; the samplers'
-            // seam above): the ffi view round-trips to this file's ash
-            // currency at the construction. Collapses at shadow_draw's
-            // own landing.
-            let view = vk::ImageView::from_raw(albedo.as_raw());
             let tail_offset =
                 slots as u64 * u64::from(frame_stride) + material as u64 * tail_stride;
             for slot in 0..slots {
                 let set = shadowed_sets[material * slots + slot];
-                let image = [vk::DescriptorImageInfo::default()
-                    .image_view(view)
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-                let buffer = vk::DescriptorBufferInfo::default().buffer(frame_buffer);
-                let frame = [buffer.range(size_of::<ShadowFrameParams>() as u64)];
-                let material_params = [buffer.offset(tail_offset).range(16)];
-                let map = [vk::DescriptorImageInfo::default()
-                    .image_view(self.views[slot])
-                    .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                let image = [ftypes::DescriptorImageInfo {
+                    image_view: view,
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
+                }];
+                let frame = [ftypes::DescriptorBufferInfo {
+                    buffer: frame_buffer,
+                    range: size_of::<ShadowFrameParams>() as u64,
+                    ..Default::default()
+                }];
+                let material_params = [ftypes::DescriptorBufferInfo {
+                    buffer: frame_buffer,
+                    offset: tail_offset,
+                    range: 16,
+                }];
+                let map = [ftypes::DescriptorImageInfo {
+                    image_view: self.views[slot],
+                    image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    ..Default::default()
+                }];
+                // The count/pointer-pair law at every write: each
+                // descriptor_count IS the same slice's len() its
+                // pointer rides (the era's builders derived them).
                 let writes = [
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(0)
-                        .descriptor_type(combined)
-                        .image_info(&image),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(2)
-                        .descriptor_type(dynamic)
-                        .buffer_info(&frame),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(3)
-                        .descriptor_type(uniform)
-                        .buffer_info(&material_params),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(set)
-                        .dst_binding(4)
-                        .descriptor_type(sampled)
-                        .image_info(&map),
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 0,
+                        descriptor_type: combined,
+                        descriptor_count: image.len() as u32,
+                        p_image_info: image.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 2,
+                        descriptor_type: dynamic,
+                        descriptor_count: frame.len() as u32,
+                        p_buffer_info: frame.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 3,
+                        descriptor_type: uniform,
+                        descriptor_count: material_params.len() as u32,
+                        p_buffer_info: material_params.as_ptr(),
+                        ..Default::default()
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_set: set,
+                        dst_binding: 4,
+                        descriptor_type: sampled,
+                        descriptor_count: map.len() as u32,
+                        p_image_info: map.as_ptr(),
+                        ..Default::default()
+                    },
                 ];
-                // SAFETY: fresh sets from a live pool; every
-                // referenced object (views, buffer, sampler)
-                // outlives the pool.
-                unsafe { ctx.device.update_descriptor_sets(&writes, &[]) };
+                // Fresh sets from a live pool; every referenced
+                // object (views, buffer, sampler) outlives the pool.
+                // The update rides our chain (the wrapper carries
+                // the unsafe inside — the Vulkan contract is the
+                // caller's, the same the ash-era block ran).
+                ctx.ffi_device().update_descriptor_sets(&writes, &[]);
             }
         }
         self.shadowed_sets = shadowed_sets;
         // --- the depth pass's light-matrix set (binding 0: the
         // light matrix at `light_offset`, selected per slot by the
         // dynamic offset).
-        let depth_bindings = [binding(0, dynamic, vk::ShaderStageFlags::VERTEX)];
-        let depth_sizes = [vk::DescriptorPoolSize {
+        let depth_bindings = [ftypes::DescriptorSetLayoutBinding {
+            binding: 0,
+            descriptor_type: dynamic,
+            descriptor_count: 1,
+            stage_flags: ftypes::ShaderStageFlags::VERTEX,
+            ..Default::default()
+        }];
+        let depth_sizes = [ftypes::DescriptorPoolSize {
             ty: dynamic,
             descriptor_count: 1,
         }];
-        let ffi_depth_bindings = depth_bindings.map(ffi_binding);
-        let ffi_depth_sizes = depth_sizes.map(ffi_pool_size);
+        // Interior seam: COLLAPSED at L3n — as the shadowed family
+        // above (same-typed bindings + same-typed returns).
         let (depth_pool, depth_set_layout, [depth_set]) =
-            create_sets(ctx, &ffi_depth_bindings, &ffi_depth_sizes, 1)?;
-        // L3j named seam (design §9): the same value-identical
-        // handoffs as the shadowed family above; collapses at
-        // shadow_draw.rs's own migration.
-        let depth_pool = vk::DescriptorPool::from_raw(depth_pool.as_raw());
-        let depth_set_layout = vk::DescriptorSetLayout::from_raw(depth_set_layout.as_raw());
-        let depth_set = vk::DescriptorSet::from_raw(depth_set.as_raw());
+            create_sets(ctx, &depth_bindings, &depth_sizes, 1)?;
         self.depth_pool = depth_pool;
         self.depth_set_layout = depth_set_layout;
         self.depth_set = depth_set;
-        let light = [vk::DescriptorBufferInfo::default()
-            .buffer(frame_buffer)
-            .offset(light_offset as u64)
-            .range(64)];
-        let light_write = [vk::WriteDescriptorSet::default()
-            .dst_set(depth_set)
-            .dst_binding(0)
-            .descriptor_type(dynamic)
-            .buffer_info(&light)];
-        // SAFETY: fresh set; the buffer outlives the pool.
-        unsafe { ctx.device.update_descriptor_sets(&light_write, &[]) };
+        let light = [ftypes::DescriptorBufferInfo {
+            buffer: frame_buffer,
+            offset: u64::from(light_offset),
+            range: 64,
+        }];
+        // The count/pointer-pair law: descriptor_count IS the same
+        // slice's len() its pointer rides.
+        let light_write = [ftypes::WriteDescriptorSet {
+            dst_set: depth_set,
+            dst_binding: 0,
+            descriptor_type: dynamic,
+            descriptor_count: light.len() as u32,
+            p_buffer_info: light.as_ptr(),
+            ..Default::default()
+        }];
+        // Fresh set; the buffer outlives the pool. The update rides
+        // our chain (the wrapper carries the unsafe inside — the
+        // Vulkan contract is the caller's, the same the ash-era
+        // block ran).
+        ctx.ffi_device().update_descriptor_sets(&light_write, &[]);
 
         // --- the depth-only pipeline (the corner mesh's vertex
         // format, no color attachments, depth write on).
-        // L3g seam (design §9): resources.rs is migrated — the
-        // returned module is ffi-typed; the round-trip sits at the
-        // creation edge so the stage builder + the exactly-once drain
-        // below ride the ash value. Collapses at shadow_draw.rs's own
-        // migration.
-        let module = vk::ShaderModule::from_raw(
-            super::create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth.spv")),
-            )?
-            .as_raw(),
-        );
-        let depth_result: Result<vk::Pipeline, RendererError> = (|| {
-            // SAFETY: the module is destroyed exactly once below.
-            let stages = [vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::VERTEX)
-                .module(module)
-                .name(c"vs_main")];
-            let bindings = [vk::VertexInputBindingDescription {
+        // Interior seam: COLLAPSED at L3n — resources.rs's
+        // `create_shader_module` is migrated; the module is this
+        // module's currency now (the stage builder + the exactly-once
+        // drain ride the same value; the L3g-era round-trip DELETED).
+        let module = super::create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth.spv")),
+        )?;
+        let depth_result: Result<ftypes::Pipeline, RendererError> = (|| {
+            let stages = [ftypes::PipelineShaderStageCreateInfo {
+                stage: ftypes::ShaderStageFlags::VERTEX,
+                module,
+                p_name: c"vs_main".as_ptr(),
+                ..Default::default()
+            }];
+            let bindings = [ftypes::VertexInputBindingDescription {
                 binding: 0,
                 stride: size_of::<crate::lit_mesh::LitVertex>() as u32,
-                input_rate: vk::VertexInputRate::VERTEX,
+                input_rate: ftypes::VertexInputRate::VERTEX,
             }];
             let attributes = [
-                vk::VertexInputAttributeDescription {
+                ftypes::VertexInputAttributeDescription {
                     binding: 0,
                     location: 0,
-                    format: vk::Format::R32G32B32_SFLOAT,
+                    format: ftypes::Format::R32G32B32_SFLOAT,
                     offset: 0,
                 },
-                vk::VertexInputAttributeDescription {
+                ftypes::VertexInputAttributeDescription {
                     binding: 0,
                     location: 1,
-                    format: vk::Format::R32G32B32_SFLOAT,
+                    format: ftypes::Format::R32G32B32_SFLOAT,
                     offset: 12,
                 },
-                vk::VertexInputAttributeDescription {
+                ftypes::VertexInputAttributeDescription {
                     binding: 0,
                     location: 2,
-                    format: vk::Format::R32G32_SFLOAT,
+                    format: ftypes::Format::R32G32_SFLOAT,
                     offset: 24,
                 },
             ];
-            let inputs = vk::PipelineVertexInputStateCreateInfo::default()
-                .vertex_binding_descriptions(&bindings)
-                .vertex_attribute_descriptions(&attributes);
-            let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-                .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-            let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-                .viewport_count(1)
-                .scissor_count(1);
+            // The count/pointer-pair law: each count IS the same
+            // slice's len() its pointer rides (the era's builders
+            // derived them).
+            let inputs = ftypes::PipelineVertexInputStateCreateInfo {
+                vertex_binding_description_count: bindings.len() as u32,
+                p_vertex_binding_descriptions: bindings.as_ptr(),
+                vertex_attribute_description_count: attributes.len() as u32,
+                p_vertex_attribute_descriptions: attributes.as_ptr(),
+                ..Default::default()
+            };
+            let assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+                topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+                ..Default::default()
+            };
+            // The era's COUNT-ONLY setters left the pointers null —
+            // the scalar form reproduces the setter bytes exactly
+            // (the sky-era precedent's own wording).
+            let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+                viewport_count: 1,
+                scissor_count: 1,
+                ..Default::default()
+            };
             // The corner mesh winds CCW about its outward normals;
             // from the light's viewpoint those are the lit faces.
-            let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-                .polygon_mode(vk::PolygonMode::FILL)
-                .cull_mode(vk::CullModeFlags::BACK)
-                .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
-                .line_width(1.0);
-            let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-                .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-            let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-                .depth_test_enable(true)
-                .depth_write_enable(true)
-                .depth_compare_op(vk::CompareOp::LESS);
-            let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-            let dynamic_state =
-                vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+            let rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+                polygon_mode: ftypes::PolygonMode::FILL,
+                cull_mode: ftypes::CullModeFlags::BACK,
+                front_face: ftypes::FrontFace::COUNTER_CLOCKWISE,
+                line_width: 1.0,
+                ..Default::default()
+            };
+            let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+                rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+                ..Default::default()
+            };
+            let depth = ftypes::PipelineDepthStencilStateCreateInfo {
+                depth_test_enable: ftypes::TRUE,
+                depth_write_enable: ftypes::TRUE,
+                depth_compare_op: ftypes::CompareOp::LESS,
+                ..Default::default()
+            };
+            let dynamic_states = [
+                ftypes::DynamicState::VIEWPORT,
+                ftypes::DynamicState::SCISSOR,
+            ];
+            let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+                dynamic_state_count: dynamic_states.len() as u32,
+                p_dynamic_states: dynamic_states.as_ptr(),
+                ..Default::default()
+            };
             let layouts = [depth_set_layout];
-            // SAFETY: the set layout is owned above; the partial
-            // state owns the pipeline layout immediately.
-            let layout = unsafe {
-                ctx.device.create_pipeline_layout(
-                    &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts),
-                    None,
-                )
-            }
-            .map_err(|e| RendererError::vk(e, "shadow depth layout"))?;
+            // The set layout is owned above; the partial state owns
+            // the pipeline layout immediately. The creation rides
+            // our chain (the wrapper carries the unsafe inside; the
+            // info's slice lives through the call; seam 9's shape at
+            // the choke).
+            let layout = ctx
+                .ffi_device()
+                .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
+                    set_layout_count: layouts.len() as u32,
+                    p_set_layouts: layouts.as_ptr(),
+                    ..Default::default()
+                })
+                .map_err(|e| {
+                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "shadow depth layout")
+                })?;
             self.depth_layout = layout;
-            let info = vk::GraphicsPipelineCreateInfo::default()
-                .stages(&stages)
-                .vertex_input_state(&inputs)
-                .input_assembly_state(&assembly)
-                .viewport_state(&viewport_state)
-                .rasterization_state(&rasterizer)
-                .multisample_state(&multisampling)
-                .depth_stencil_state(&depth)
-                .dynamic_state(&dynamic_state)
-                .layout(layout)
-                .render_pass(self.depth_pass)
-                .subpass(0);
-            // SAFETY: the depth pass above owns the compatibility.
-            unsafe {
-                ctx.device
-                    .create_graphics_pipelines(ctx.pipeline_cache, &[info], None)
-            }
-            .map_err(|(_, e)| RendererError::vk(e, "shadow depth pipeline"))
-            .map(|pipelines| pipelines[0])
+            // The graphics-pipeline create-info is MANUAL (the L2b
+            // standing law — the era's builder-derived counts are
+            // stated instead of implied); the state pointers ride
+            // the stack locals above, alive for the call; the tail
+            // Default reproduces the era's zero-fill (the
+            // base_pipeline_handle/index included — the bytes are the
+            // ash-era's exactly).
+            let info = ftypes::GraphicsPipelineCreateInfo {
+                stage_count: stages.len() as u32,
+                p_stages: stages.as_ptr(),
+                p_vertex_input_state: &inputs,
+                p_input_assembly_state: &assembly,
+                p_viewport_state: &viewport_state,
+                p_rasterization_state: &rasterizer,
+                p_multisample_state: &multisampling,
+                p_depth_stencil_state: &depth,
+                p_dynamic_state: &dynamic_state,
+                layout,
+                render_pass: self.depth_pass,
+                subpass: 0,
+                ..Default::default()
+            };
+            // Interior seam (design §9): the context's
+            // pipeline_cache field is ash-typed — the raw round-trip
+            // collapses at the context-residue landing that owns the
+            // field type (the named edge the L3b sky-era precedent
+            // carries). The creation rides our chain (the wrapper
+            // carries the unsafe inside; the depth pass above owns
+            // the compatibility; the single requested creation
+            // produces no valid handle on failure, so nothing leaks;
+            // the created pipeline is `self`'s own — finding G);
+            // seam 9's shape at the choke.
+            let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+            ctx.ffi_device()
+                .create_graphics_pipelines(cache, &info)
+                .map_err(|error| {
+                    RendererError::vk(
+                        vk::Result::from_raw(error.as_raw()),
+                        "shadow depth pipeline",
+                    )
+                })
         })();
-        // SAFETY: consumed by the pipelines above (or failed with
-        // none alive); destroyed exactly once.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        // Consumed by the pipelines above (or failed with none
+        // alive); destroyed exactly once (the wrapper carries the
+        // unsafe inside).
+        ctx.ffi_device().destroy_shader_module(module);
         self.depth_pipeline = depth_result?;
 
         // --- the shadowed lit pipeline (lit_scene's vertex input,
         // rasterizer, depth, and blend; the shadowed shader's
         // bindings).
-        // L3g seam (design §9): as above (the shadowed lit module's
-        // arm).
-        let module = vk::ShaderModule::from_raw(
-            super::create_shader_module(
-                ctx,
-                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene_shadowed.spv")),
-            )?
-            .as_raw(),
-        );
-        let shadowed_result: Result<vk::Pipeline, RendererError> = (|| {
-            // SAFETY: the module is destroyed exactly once below.
+        // Interior seam: COLLAPSED at L3n — as the shadow_depth arm
+        // above (the module is this module's currency now).
+        let module = super::create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene_shadowed.spv")),
+        )?;
+        let shadowed_result: Result<ftypes::Pipeline, RendererError> = (|| {
             let stages = [
-                vk::PipelineShaderStageCreateInfo::default()
-                    .stage(vk::ShaderStageFlags::VERTEX)
-                    .module(module)
-                    .name(c"vs_main"),
-                vk::PipelineShaderStageCreateInfo::default()
-                    .stage(vk::ShaderStageFlags::FRAGMENT)
-                    .module(module)
-                    .name(c"fs_main"),
+                ftypes::PipelineShaderStageCreateInfo {
+                    stage: ftypes::ShaderStageFlags::VERTEX,
+                    module,
+                    p_name: c"vs_main".as_ptr(),
+                    ..Default::default()
+                },
+                ftypes::PipelineShaderStageCreateInfo {
+                    stage: ftypes::ShaderStageFlags::FRAGMENT,
+                    module,
+                    p_name: c"fs_main".as_ptr(),
+                    ..Default::default()
+                },
             ];
-            let bindings = [vk::VertexInputBindingDescription {
+            let bindings = [ftypes::VertexInputBindingDescription {
                 binding: 0,
                 stride: size_of::<crate::lit_mesh::LitVertex>() as u32,
-                input_rate: vk::VertexInputRate::VERTEX,
+                input_rate: ftypes::VertexInputRate::VERTEX,
             }];
             let attributes = [
-                vk::VertexInputAttributeDescription {
+                ftypes::VertexInputAttributeDescription {
                     binding: 0,
                     location: 0,
-                    format: vk::Format::R32G32B32_SFLOAT,
+                    format: ftypes::Format::R32G32B32_SFLOAT,
                     offset: 0,
                 },
-                vk::VertexInputAttributeDescription {
+                ftypes::VertexInputAttributeDescription {
                     binding: 0,
                     location: 1,
-                    format: vk::Format::R32G32B32_SFLOAT,
+                    format: ftypes::Format::R32G32B32_SFLOAT,
                     offset: 12,
                 },
-                vk::VertexInputAttributeDescription {
+                ftypes::VertexInputAttributeDescription {
                     binding: 0,
                     location: 2,
-                    format: vk::Format::R32G32_SFLOAT,
+                    format: ftypes::Format::R32G32_SFLOAT,
                     offset: 24,
                 },
             ];
-            let inputs = vk::PipelineVertexInputStateCreateInfo::default()
-                .vertex_binding_descriptions(&bindings)
-                .vertex_attribute_descriptions(&attributes);
-            let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-                .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-            let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-                .viewport_count(1)
-                .scissor_count(1);
-            let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-                .polygon_mode(vk::PolygonMode::FILL)
-                .cull_mode(vk::CullModeFlags::BACK)
-                .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
-                .line_width(1.0);
-            let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-                .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-            let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-                .depth_test_enable(true)
-                .depth_write_enable(true)
-                .depth_compare_op(vk::CompareOp::LESS);
-            let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-                .color_write_mask(vk::ColorComponentFlags::RGBA)];
-            let blend =
-                vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-            let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-            let dynamic_state =
-                vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
+            // The count/pointer-pair law at both arrays (as above).
+            let inputs = ftypes::PipelineVertexInputStateCreateInfo {
+                vertex_binding_description_count: bindings.len() as u32,
+                p_vertex_binding_descriptions: bindings.as_ptr(),
+                vertex_attribute_description_count: attributes.len() as u32,
+                p_vertex_attribute_descriptions: attributes.as_ptr(),
+                ..Default::default()
+            };
+            let assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+                topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+                ..Default::default()
+            };
+            // The era's COUNT-ONLY setters left the pointers null —
+            // the scalar form reproduces the setter bytes exactly.
+            let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+                viewport_count: 1,
+                scissor_count: 1,
+                ..Default::default()
+            };
+            let rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+                polygon_mode: ftypes::PolygonMode::FILL,
+                cull_mode: ftypes::CullModeFlags::BACK,
+                front_face: ftypes::FrontFace::COUNTER_CLOCKWISE,
+                line_width: 1.0,
+                ..Default::default()
+            };
+            let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+                rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+                ..Default::default()
+            };
+            let depth = ftypes::PipelineDepthStencilStateCreateInfo {
+                depth_test_enable: ftypes::TRUE,
+                depth_write_enable: ftypes::TRUE,
+                depth_compare_op: ftypes::CompareOp::LESS,
+                ..Default::default()
+            };
+            let blend_attachments = [ftypes::PipelineColorBlendAttachmentState {
+                color_write_mask: ftypes::ColorComponentFlags::RGBA,
+                ..Default::default()
+            }];
+            // The count/pointer-pair law: attachment_count IS the
+            // same slice's len() its pointer rides.
+            let blend = ftypes::PipelineColorBlendStateCreateInfo {
+                attachment_count: blend_attachments.len() as u32,
+                p_attachments: blend_attachments.as_ptr(),
+                ..Default::default()
+            };
+            let dynamic_states = [
+                ftypes::DynamicState::VIEWPORT,
+                ftypes::DynamicState::SCISSOR,
+            ];
+            let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+                dynamic_state_count: dynamic_states.len() as u32,
+                p_dynamic_states: dynamic_states.as_ptr(),
+                ..Default::default()
+            };
             let layouts = [shadowed_set_layout];
-            // SAFETY: the set layout is owned above; the partial
-            // state owns the pipeline layout immediately.
-            let layout = unsafe {
-                ctx.device.create_pipeline_layout(
-                    &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts),
-                    None,
-                )
-            }
-            .map_err(|e| RendererError::vk(e, "shadowed layout"))?;
+            // The set layout is owned above; the partial state owns
+            // the pipeline layout immediately (our chain; seam 9's
+            // shape at the choke).
+            let layout = ctx
+                .ffi_device()
+                .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
+                    set_layout_count: layouts.len() as u32,
+                    p_set_layouts: layouts.as_ptr(),
+                    ..Default::default()
+                })
+                .map_err(|e| {
+                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "shadowed layout")
+                })?;
             self.shadowed_layout = layout;
-            let info = vk::GraphicsPipelineCreateInfo::default()
-                .stages(&stages)
-                .vertex_input_state(&inputs)
-                .input_assembly_state(&assembly)
-                .viewport_state(&viewport_state)
-                .rasterization_state(&rasterizer)
-                .multisample_state(&multisampling)
-                .depth_stencil_state(&depth)
-                .color_blend_state(&blend)
-                .dynamic_state(&dynamic_state)
-                .layout(layout)
-                .render_pass(main_render_pass)
-                .subpass(0);
-            // SAFETY: the caller's main render pass owns the
-            // compatibility; the partial state owns the pipeline.
-            unsafe {
-                ctx.device
-                    .create_graphics_pipelines(ctx.pipeline_cache, &[info], None)
-            }
-            .map_err(|(_, e)| RendererError::vk(e, "shadowed pipeline"))
-            .map(|pipelines| pipelines[0])
+            // MANUAL (the L2b standing law — as the depth arm above;
+            // the tail Default reproduces the era's zero-fill bytes).
+            let info = ftypes::GraphicsPipelineCreateInfo {
+                stage_count: stages.len() as u32,
+                p_stages: stages.as_ptr(),
+                p_vertex_input_state: &inputs,
+                p_input_assembly_state: &assembly,
+                p_viewport_state: &viewport_state,
+                p_rasterization_state: &rasterizer,
+                p_multisample_state: &multisampling,
+                p_depth_stencil_state: &depth,
+                p_color_blend_state: &blend,
+                p_dynamic_state: &dynamic_state,
+                layout,
+                render_pass: main_render_pass,
+                subpass: 0,
+                ..Default::default()
+            };
+            // Interior seam: the pipeline_cache raw round-trip — as
+            // the depth arm above (the context-residue landlord's
+            // named edge). The caller's main render pass owns the
+            // compatibility; the partial state owns the pipeline (our
+            // chain; seam 9's shape at the choke).
+            let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+            ctx.ffi_device()
+                .create_graphics_pipelines(cache, &info)
+                .map_err(|error| {
+                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "shadowed pipeline")
+                })
         })();
-        // SAFETY: consumed by the pipelines above (or failed with
-        // none alive); destroyed exactly once.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        // Consumed by the pipelines above (or failed with none
+        // alive); destroyed exactly once (the wrapper carries the
+        // unsafe inside).
+        ctx.ffi_device().destroy_shader_module(module);
         self.shadowed_pipeline = shadowed_result?;
 
         // --- the known-answer readback buffer (one f32 per texel).
         let readback_bytes =
             u64::from(self.extent) * u64::from(self.extent) * size_of::<f32>() as u64;
-        // L3g seam (design §9): resources.rs is migrated — as above
-        // (the shadow state's mapped-buffer arms): the usage flag
-        // converts at the call and the handles round-trip at the
-        // binding below (value-identical). Collapses at shadow_draw.rs's
-        // own migration.
-        let (ffi_readback, ffi_readback_memory, readback_mapped) =
-            create_mapped_buffer(ctx, types::BufferUsageFlags::TRANSFER_DST, readback_bytes)?;
-        let readback = vk::Buffer::from_raw(ffi_readback.as_raw());
-        let readback_memory = vk::DeviceMemory::from_raw(ffi_readback_memory.as_raw());
+        // Interior seam: COLLAPSED at L3n — as the shadow state's
+        // mapped-buffer arm above (same-typed handoffs; the L3g-era
+        // round-trips DELETED, not accumulated).
+        let (readback, readback_memory, readback_mapped) =
+            create_mapped_buffer(ctx, ftypes::BufferUsageFlags::TRANSFER_DST, readback_bytes)?;
         self.readback = readback;
         self.readback_memory = readback_memory;
         self.readback_mapped = readback_mapped;
@@ -900,7 +1100,7 @@ impl ShadowResources {
     pub(super) unsafe fn record_depth_pass(
         &self,
         ctx: &VulkanContext,
-        cmd: vk::CommandBuffer,
+        cmd: ftypes::CommandBuffer,
         corner: &CornerResources,
         slot: usize,
         shadowed_proxy: Option<&skinned_draw::ShadowedProxyResources>,
@@ -919,121 +1119,127 @@ impl ShadowResources {
         // assemble.
         let (vertices, _) = corner.mesh();
         let total = corner.draw_stream_len();
-        let clear = [vk::ClearValue {
-            depth_stencil: vk::ClearDepthStencilValue {
+        let clear = [ftypes::ClearValue {
+            depth_stencil: ftypes::ClearDepthStencilValue {
                 depth: 1.0,
                 stencil: 0,
             },
         }];
-        let render_area = vk::Rect2D {
-            extent: vk::Extent2D {
+        let render_area = ftypes::Rect2D {
+            extent: ftypes::Extent2D {
                 width: self.extent,
                 height: self.extent,
             },
-            offset: vk::Offset2D { x: 0, y: 0 },
+            offset: ftypes::Offset2D { x: 0, y: 0 },
         };
-        // SAFETY: the framebuffer and set are this slot's; the map
-        // region was written after the slot's fence wait; the mesh
-        // ranges are the uploaded corner mesh's own.
-        unsafe {
-            ctx.device.cmd_begin_render_pass(
-                cmd,
-                &vk::RenderPassBeginInfo::default()
-                    .render_pass(self.depth_pass)
-                    .framebuffer(self.framebuffers[slot])
-                    .render_area(render_area)
-                    .clear_values(&clear),
-                vk::SubpassContents::INLINE,
-            );
-            ctx.device
-                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.depth_pipeline);
-            ctx.device.cmd_bind_descriptor_sets(
-                cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.depth_layout,
-                0,
-                &[self.depth_set],
-                &[slot as u32 * self.frame_stride],
-            );
-            let viewport = vk::Viewport {
-                x: 0.0,
-                y: 0.0,
-                width: self.extent as f32,
-                height: self.extent as f32,
-                min_depth: 0.0,
-                max_depth: 1.0,
-            };
-            ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
-            ctx.device.cmd_set_scissor(cmd, 0, &[render_area]);
-            // L3c seam (design §9 — the caller's edge): the ffi vertex
-            // handle round-trips to this file's ash currency (the same
-            // seam as the sampler site above). Collapses at
-            // shadow_draw.rs's own landing.
-            ctx.device.cmd_bind_vertex_buffers(
-                cmd,
-                0,
-                &[vk::Buffer::from_raw(vertices.as_raw())],
-                &[0],
-            );
-            // R11: an indexed scene fetches through its index buffer
-            // (the whole stream or the surviving spans — the same
-            // TRIANGLE_LIST input assembly, the same primitive set).
-            if let Some((index_buffer, index_type)) = corner.index_binding() {
-                // L3c seam (design §9 — the caller's edge): the ffi pair
-                // round-trips to this file's ash currency (the same seam
-                // as the sites above). Collapses at shadow_draw.rs's own
-                // landing.
-                ctx.device.cmd_bind_index_buffer(
-                    cmd,
-                    vk::Buffer::from_raw(index_buffer.as_raw()),
-                    0,
-                    vk::IndexType::from_raw(index_type.as_raw()),
-                );
-            }
-            match visible {
-                // The flat default: the LANDED single whole-stream
-                // draw, byte-identical (an indexed scene's
-                // whole-stream `cmd_draw_indexed` — the same span,
-                // the same count, through the fetch path).
-                None => match corner.index_binding() {
-                    Some(_) => {
-                        ctx.device.cmd_draw_indexed(cmd, total, 1, 0, 0, 0);
+        // L3n: every device call rides our chain (the wrappers carry
+        // the unsafe inside — the era's whole-block `unsafe` died with
+        // them, its contract preserved here in the doc + this note):
+        // the framebuffer and set are this slot's; the map region was
+        // written after the slot's fence wait; the mesh ranges are the
+        // uploaded corner mesh's own. ZERO-PER-FRAME-ALLOCATION: every
+        // construction below is a stack local (the Copy handle moves
+        // allocate nothing — the era's bytes, the era's allocation
+        // posture).
+        // The begin-info is MANUAL (the L2b law — the clear count is
+        // the same slice's len() its pointer rides).
+        ctx.ffi_device().cmd_begin_render_pass(
+            cmd,
+            &ftypes::RenderPassBeginInfo {
+                render_pass: self.depth_pass,
+                framebuffer: self.framebuffers[slot],
+                render_area,
+                clear_value_count: clear.len() as u32,
+                p_clear_values: clear.as_ptr(),
+                ..Default::default()
+            },
+            ftypes::SubpassContents::INLINE,
+        );
+        ctx.ffi_device().cmd_bind_pipeline(
+            cmd,
+            ftypes::PipelineBindPoint::GRAPHICS,
+            self.depth_pipeline,
+        );
+        ctx.ffi_device().cmd_bind_descriptor_sets(
+            cmd,
+            ftypes::PipelineBindPoint::GRAPHICS,
+            self.depth_layout,
+            0,
+            &[self.depth_set],
+            &[slot as u32 * self.frame_stride],
+        );
+        let viewport = ftypes::Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: self.extent as f32,
+            height: self.extent as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        };
+        ctx.ffi_device().cmd_set_viewport(cmd, 0, &[viewport]);
+        ctx.ffi_device().cmd_set_scissor(cmd, 0, &[render_area]);
+        // L3c-5's designated collapse — corner.rs is migrated and so
+        // is this module now: the vertex handle is a same-typed
+        // handoff (the era's round-trip DELETED, the L3b truth-up law).
+        ctx.ffi_device()
+            .cmd_bind_vertex_buffers(cmd, 0, &[vertices], &[0]);
+        // R11: an indexed scene fetches through its index buffer
+        // (the whole stream or the surviving spans — the same
+        // TRIANGLE_LIST input assembly, the same primitive set).
+        if let Some((index_buffer, index_type)) = corner.index_binding() {
+            // L3c-5's designated collapse — as above (same-typed
+            // handoff; the era's round-trips DELETED).
+            ctx.ffi_device()
+                .cmd_bind_index_buffer(cmd, index_buffer, 0, index_type);
+        }
+        match visible {
+            // The flat default: the LANDED single whole-stream
+            // draw, byte-identical (an indexed scene's
+            // whole-stream `cmd_draw_indexed` — the same span,
+            // the same count, through the fetch path).
+            None => match corner.index_binding() {
+                Some(_) => {
+                    ctx.ffi_device().cmd_draw_indexed(cmd, total, 1, 0, 0, 0);
+                }
+                None => {
+                    ctx.ffi_device().cmd_draw(cmd, total, 1, 0, 0);
+                }
+            },
+            // The light frustum's surviving spans: one draw per
+            // merged span (the conservative plan — off-camera
+            // casters inside the light's view survive it).
+            Some(plan) => {
+                for range in plan.merged {
+                    let count = range.end - range.start;
+                    if count == 0 {
+                        continue;
                     }
-                    None => {
-                        ctx.device.cmd_draw(cmd, total, 1, 0, 0);
-                    }
-                },
-                // The light frustum's surviving spans: one draw per
-                // merged span (the conservative plan — off-camera
-                // casters inside the light's view survive it).
-                Some(plan) => {
-                    for range in plan.merged {
-                        let count = range.end - range.start;
-                        if count == 0 {
-                            continue;
-                        }
-                        if corner.index_binding().is_some() {
-                            ctx.device
-                                .cmd_draw_indexed(cmd, count, 1, range.start, 0, 0);
-                        } else {
-                            ctx.device.cmd_draw(cmd, count, 1, range.start, 0);
-                        }
+                    if corner.index_binding().is_some() {
+                        ctx.ffi_device()
+                            .cmd_draw_indexed(cmd, count, 1, range.start, 0, 0);
+                    } else {
+                        ctx.ffi_device().cmd_draw(cmd, count, 1, range.start, 0);
                     }
                 }
             }
+        }
 
-            // The proxy casts (npc skins, vehicle plain) if the
-            // shadowed-populated path is active.
-            if let (
-                Some(shadowed_proxy),
-                Some(proxy_state),
-                Some(retained_state),
-                Some(upload_state),
-            ) = (shadowed_proxy, proxy, retained, upload)
-            {
+        // The proxy casts (npc skins, vehicle plain) if the
+        // shadowed-populated path is active.
+        if let (Some(shadowed_proxy), Some(proxy_state), Some(retained_state), Some(upload_state)) =
+            (shadowed_proxy, proxy, retained, upload)
+        {
+            // Named edge (design §9 — the LAST band, inverted
+            // direction): skinned_draw's `record_depth_casts` keeps
+            // its vk-typed command face (the un-migrated neighbor —
+            // its own landing owns the flip; the L3d-3 row's class).
+            // The frame's command converts here (value-identical raw
+            // handoff). SAFETY: the sub-recorder's documented
+            // contract — the depth-pass recording, this slot's state.
+            unsafe {
                 shadowed_proxy.record_depth_casts(
                     ctx,
-                    cmd,
+                    vk::CommandBuffer::from_raw(cmd.as_raw()),
                     corner,
                     self,
                     retained_state,
@@ -1042,9 +1248,9 @@ impl ShadowResources {
                     proxy_state,
                 );
             }
-
-            ctx.device.cmd_end_render_pass(cmd);
         }
+
+        ctx.ffi_device().cmd_end_render_pass(cmd);
     }
 
     /// The shadowed lit pipeline + the per-material sets for this
@@ -1055,12 +1261,12 @@ impl ShadowResources {
     /// state's own resources through its sibling state in
     /// skinned_draw.rs).
     /// This slot's shadow map view (binding 4's image).
-    pub(super) fn map_view(&self, slot: usize) -> vk::ImageView {
+    pub(super) fn map_view(&self, slot: usize) -> ftypes::ImageView {
         self.views[slot]
     }
     /// The extended-FrameParams uniform buffer (the shadowed sets'
     /// binding 2) and its per-slot dynamic stride.
-    pub(super) fn frame_buffer(&self) -> vk::Buffer {
+    pub(super) fn frame_buffer(&self) -> ftypes::Buffer {
         self.frame_buffer
     }
     pub(super) fn frame_stride(&self) -> u32 {
@@ -1073,17 +1279,17 @@ impl ShadowResources {
         self.light_offset
     }
     /// The depth-only render pass (the proxy-cast pipelines' pass).
-    pub(super) fn depth_render_pass(&self) -> vk::RenderPass {
+    pub(super) fn depth_render_pass(&self) -> ftypes::RenderPass {
         self.depth_pass
     }
     /// The depth pass's own pipeline layout (the vehicle cast
     /// pipeline binds the shadow state's own depth set).
-    pub(super) fn depth_layout(&self) -> vk::PipelineLayout {
+    pub(super) fn depth_layout(&self) -> ftypes::PipelineLayout {
         self.depth_layout
     }
     /// The depth pass's own descriptor set (the vehicle cast binds
     /// this set with the frame offset dynamic offset).
-    pub(super) fn depth_set(&self) -> vk::DescriptorSet {
+    pub(super) fn depth_set(&self) -> ftypes::DescriptorSet {
         self.depth_set
     }
 
@@ -1091,9 +1297,9 @@ impl ShadowResources {
         &self,
         slot: usize,
     ) -> (
-        vk::Pipeline,
-        vk::PipelineLayout,
-        [vk::DescriptorSet; 3],
+        ftypes::Pipeline,
+        ftypes::PipelineLayout,
+        [ftypes::DescriptorSet; 3],
         u32,
     ) {
         let slots = FRAMES_IN_FLIGHT as usize;
@@ -1127,86 +1333,99 @@ impl ShadowResources {
     pub(super) unsafe fn record_readback(
         &self,
         ctx: &VulkanContext,
-        cmd: vk::CommandBuffer,
+        cmd: ftypes::CommandBuffer,
         slot: usize,
     ) {
-        let subresource = vk::ImageSubresourceRange {
-            aspect_mask: vk::ImageAspectFlags::DEPTH,
+        // L3n: every device call rides our chain (the wrappers carry
+        // the unsafe inside — the era's whole-block `unsafe` died with
+        // them, its contract preserved in the doc + this note).
+        // ZERO-PER-FRAME-ALLOCATION: every construction below is a
+        // stack local (the Copy handle moves allocate nothing — the
+        // era's bytes, the era's allocation posture).
+        let subresource = ftypes::ImageSubresourceRange {
+            aspect_mask: ftypes::ImageAspectFlags::DEPTH,
             level_count: 1,
             layer_count: 1,
             ..Default::default()
         };
-        let to_transfer = vk::ImageMemoryBarrier::default()
-            .old_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-            .image(self.images[slot])
-            .subresource_range(subresource)
-            .src_access_mask(vk::AccessFlags::SHADER_READ)
-            .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
-        // SAFETY: this frame's main-pass fragment reads of the map
-        // are recorded above in the same command buffer; the pipeline
+        let to_transfer = ftypes::ImageMemoryBarrier {
+            old_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            new_layout: ftypes::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            image: self.images[slot],
+            subresource_range: subresource,
+            src_access_mask: ftypes::AccessFlags::SHADER_READ,
+            dst_access_mask: ftypes::AccessFlags::TRANSFER_READ,
+            src_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+            ..Default::default()
+        };
+        // This frame's main-pass fragment reads of the map are
+        // recorded above in the same command buffer; the pipeline
         // barrier orders them before the copy.
-        unsafe {
-            ctx.device.cmd_pipeline_barrier(
-                cmd,
-                vk::PipelineStageFlags::FRAGMENT_SHADER,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::DependencyFlags::empty(),
-                &[],
-                &[],
-                &[to_transfer],
-            );
-            let copy = vk::BufferImageCopy::default()
-                .buffer_offset(0)
-                .buffer_row_length(self.extent)
-                .buffer_image_height(self.extent)
-                .image_subresource(vk::ImageSubresourceLayers {
-                    aspect_mask: vk::ImageAspectFlags::DEPTH,
-                    mip_level: 0,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                })
-                .image_extent(vk::Extent3D {
-                    width: self.extent,
-                    height: self.extent,
-                    depth: 1,
-                });
-            ctx.device.cmd_copy_image_to_buffer(
-                cmd,
-                self.images[slot],
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                self.readback,
-                &[copy],
-            );
-            // The transfer write must be visible to the host reader.
-            // The buffer is HOST_VISIBLE|HOST_COHERENT (create_mapped_buffer),
-            // so no explicit invalidate is needed — the barrier establishes
-            // the availability/visibility dependency.
-            let buffer_barrier = vk::BufferMemoryBarrier::default()
-                .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                .dst_access_mask(vk::AccessFlags::HOST_READ)
-                .buffer(self.readback)
-                .offset(0)
-                .size(self.extent as vk::DeviceSize * self.extent as vk::DeviceSize * 4)
-                .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
-            ctx.device.cmd_pipeline_barrier(
-                cmd,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::PipelineStageFlags::HOST,
-                vk::DependencyFlags::empty(),
-                &[],
-                &[buffer_barrier],
-                &[],
-            );
-        }
+        ctx.ffi_device().cmd_pipeline_barrier(
+            cmd,
+            ftypes::PipelineStageFlags::FRAGMENT_SHADER,
+            ftypes::PipelineStageFlags::TRANSFER,
+            ftypes::DependencyFlags::empty(),
+            &[],
+            &[],
+            &[to_transfer],
+        );
+        // The region is MANUAL (the L2b law — the era's builder
+        // setters stated; the tail Default leaves the image offset
+        // zero, the era's bytes).
+        let copy = ftypes::BufferImageCopy {
+            buffer_offset: 0,
+            buffer_row_length: self.extent,
+            buffer_image_height: self.extent,
+            image_subresource: ftypes::ImageSubresourceLayers {
+                aspect_mask: ftypes::ImageAspectFlags::DEPTH,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            image_extent: ftypes::Extent3D {
+                width: self.extent,
+                height: self.extent,
+                depth: 1,
+            },
+            ..Default::default()
+        };
+        ctx.ffi_device().cmd_copy_image_to_buffer(
+            cmd,
+            self.images[slot],
+            ftypes::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            self.readback,
+            &[copy],
+        );
+        // The transfer write must be visible to the host reader.
+        // The buffer is HOST_VISIBLE|HOST_COHERENT (create_mapped_buffer),
+        // so no explicit invalidate is needed — the barrier establishes
+        // the availability/visibility dependency.
+        let buffer_barrier = ftypes::BufferMemoryBarrier {
+            src_access_mask: ftypes::AccessFlags::TRANSFER_WRITE,
+            dst_access_mask: ftypes::AccessFlags::HOST_READ,
+            buffer: self.readback,
+            offset: 0,
+            size: self.extent as ftypes::DeviceSize * self.extent as ftypes::DeviceSize * 4,
+            src_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+            dst_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
+            ..Default::default()
+        };
+        ctx.ffi_device().cmd_pipeline_barrier(
+            cmd,
+            ftypes::PipelineStageFlags::TRANSFER,
+            ftypes::PipelineStageFlags::HOST,
+            ftypes::DependencyFlags::empty(),
+            &[],
+            &[buffer_barrier],
+            &[],
+        );
     }
 
     /// The readback destination's identity — the frame-state handshake
     /// pins the producing generation.
-    pub(super) fn readback_buffer(&self) -> vk::Buffer {
+    pub(super) fn readback_buffer(&self) -> ftypes::Buffer {
         self.readback
     }
 
@@ -1219,15 +1438,21 @@ impl ShadowResources {
     pub(super) unsafe fn readback_depths(
         &self,
         ctx: &VulkanContext,
-        slot_fence: vk::Fence,
+        slot_fence: ftypes::Fence,
     ) -> Result<Vec<f32>, RendererError> {
-        // SAFETY: the recording frame's submission fence — proven
-        // signaled before the mapped bytes are read.
-        unsafe {
-            ctx.device
-                .wait_for_fences(&[slot_fence], true, super::WAIT_TIMEOUT_NS)
-                .map_err(|error| RendererError::vk(error, "wait_for_fences (shadow readback)"))?;
-        }
+        // The recording frame's submission fence — proven signaled
+        // before the mapped bytes are read. The wait rides our chain
+        // (the wrapper carries the unsafe inside; the Result rides
+        // UNMAPPED — seam 9's shape at the choke keeps the
+        // device-loss typing).
+        ctx.ffi_device()
+            .wait_for_fences(&[slot_fence], true, super::WAIT_TIMEOUT_NS)
+            .map_err(|error| {
+                RendererError::vk(
+                    vk::Result::from_raw(error.as_raw()),
+                    "wait_for_fences (shadow readback)",
+                )
+            })?;
         let texels = self.extent as usize * self.extent as usize;
         let mut depths = vec![0f32; texels];
         // SAFETY: the fence above proves the copy completed into the
@@ -1249,52 +1474,65 @@ impl ShadowResources {
     /// Releases every handle exactly once; valid for both the
     /// fully-built and the partial state.
     fn release(&mut self, ctx: &VulkanContext) {
-        // SAFETY: owned by this state; destroyed only while the
-        // device is idle (replacement waits; teardown waits), after
-        // the pipelines that reference these objects.
+        // L3n: every destroy/free/unmap rides our chain (the
+        // wrappers carry the unsafe inside — the era's whole-block
+        // `unsafe` died with them, its contract preserved here: the
+        // objects are owned by this state; they are destroyed only
+        // while the device is idle (replacement waits; teardown
+        // waits), after the pipelines that reference these objects).
+        // The ORDER is the era's rung-for-rung (the counters, the
+        // strings, and the partial-state's null-handle no-ops all
+        // ride unchanged).
+        if !self.frame_mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.frame_memory);
+            self.frame_mapped = core::ptr::null_mut();
+        }
+        if !self.readback_mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.readback_memory);
+            self.readback_mapped = core::ptr::null_mut();
+        }
+        ctx.ffi_device().destroy_buffer(self.readback);
+        ctx.ffi_device().free_memory(self.readback_memory);
+        ctx.ffi_device().destroy_pipeline(self.shadowed_pipeline);
+        ctx.ffi_device()
+            .destroy_pipeline_layout(self.shadowed_layout);
+        ctx.ffi_device().destroy_descriptor_pool(self.shadowed_pool);
+        ctx.ffi_device()
+            .destroy_descriptor_set_layout(self.shadowed_set_layout);
+        ctx.ffi_device().destroy_pipeline(self.depth_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.depth_layout);
+        ctx.ffi_device().destroy_descriptor_pool(self.depth_pool);
+        ctx.ffi_device()
+            .destroy_descriptor_set_layout(self.depth_set_layout);
+        // SAFETY: the drains ride context.rs's target-helper family
+        // (each unsafe fn's documented contract — the caller owns the
+        // handle; the exactly-once discipline via the owning-vector
+        // releases; the device idle as above); the handles convert to
+        // the helpers' held ash faces at the edges (the L3h-7 class —
+        // value-identical raw seams; the helpers' faces die with
+        // their own migration). Independent drains, not zipped — a
+        // partial slot (the finding-8 fault points between image and
+        // memory registration) leaves the vectors unbalanced, and a
+        // zip would then destroy NEITHER side (the leak the fault
+        // gate caught on the post chain: VUID-vkDestroyDevice-device-
+        // 05137).
         unsafe {
-            if !self.frame_mapped.is_null() {
-                ctx.device.unmap_memory(self.frame_memory);
-                self.frame_mapped = core::ptr::null_mut();
-            }
-            if !self.readback_mapped.is_null() {
-                ctx.device.unmap_memory(self.readback_memory);
-                self.readback_mapped = core::ptr::null_mut();
-            }
-            ctx.device.destroy_buffer(self.readback, None);
-            ctx.device.free_memory(self.readback_memory, None);
-            ctx.device.destroy_pipeline(self.shadowed_pipeline, None);
-            ctx.device
-                .destroy_pipeline_layout(self.shadowed_layout, None);
-            ctx.device.destroy_descriptor_pool(self.shadowed_pool, None);
-            ctx.device
-                .destroy_descriptor_set_layout(self.shadowed_set_layout, None);
-            ctx.device.destroy_pipeline(self.depth_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.depth_layout, None);
-            ctx.device.destroy_descriptor_pool(self.depth_pool, None);
-            ctx.device
-                .destroy_descriptor_set_layout(self.depth_set_layout, None);
             for framebuffer in self.framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(framebuffer);
+                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
             }
             for view in self.views.drain(..) {
-                ctx.destroy_target_image_view(view);
+                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
             }
-            // Independent drains, not zipped — a partial slot (the
-            // finding-8 fault points between image and memory
-            // registration) leaves the vectors unbalanced, and a zip
-            // would then destroy NEITHER side (the leak the fault gate
-            // caught on the post chain: VUID-vkDestroyDevice-device-05137).
             for memory in self.memories.drain(..) {
-                ctx.free_target_memory(memory);
+                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
             }
             for image in self.images.drain(..) {
-                ctx.destroy_target_image(image);
+                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
             }
-            // Framebuffers before the render pass they reference.
-            ctx.device.destroy_render_pass(self.depth_pass, None);
-            ctx.device.destroy_buffer(self.frame_buffer, None);
-            ctx.device.free_memory(self.frame_memory, None);
         }
+        // Framebuffers before the render pass they reference.
+        ctx.ffi_device().destroy_render_pass(self.depth_pass);
+        ctx.ffi_device().destroy_buffer(self.frame_buffer);
+        ctx.ffi_device().free_memory(self.frame_memory);
     }
 }

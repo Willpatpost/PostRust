@@ -12,10 +12,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ash::vk;
-// The ash Handle trait — the interior seams' ash→ffi conversions read the
-// ash handles' `as_raw` through it (the ffi side's `from_raw` is inherent
-// on the transcriptions; no conflict — the L3a pattern).
-use ash::vk::Handle;
+// L3n: the `ash::vk::Handle` import DIED with its last reader — the
+// interior seams' ash→ffi conversions it served (the readback
+// identity + fence edges) collapsed at shadow_draw's own migration
+// (the ffi side's `from_raw`/`as_raw` are inherent on the
+// transcriptions; the remaining `vk::` reads — the refusal message's
+// format render + seam 9's Result normalization — are the
+// transcriptions'/vk's own inherent paths, no trait needed).
 
 use super::RendererError;
 use super::WAIT_TIMEOUT_NS;
@@ -459,14 +462,14 @@ pub(crate) fn take_shadow_readback(
     // the new one's fresh allocation would return undefined data.
     let shadows = match pipes.shadows.as_ref() {
         Some(shadows) => {
-            // Interior seam (design §9): shadow_draw's readback_buffer()
-            // is the ash face (shadow_draw.rs is un-migrated — the LAST
-            // band); the ffi state's recorded-buffer identity round-trips
-            // to the ash currency edge here. Collapses at
-            // shadow_draw.rs's own migration (the L3c-7 class).
-            if shadows.readback_buffer()
-                != vk::Buffer::from_raw(frames.shadow_readback.buffer.as_raw())
-            {
+            // Interior seam: COLLAPSED at L3n (the L3e-1/L3c-7
+            // record's named hold — shadow_draw's own migration) —
+            // `readback_buffer()` is the ffi transcription's currency
+            // on both sides now (the handshake state's recorded-buffer
+            // field is ffi too): a same-typed compare (the era's
+            // round-trip DELETED, not accumulated — the L3b truth-up
+            // law).
+            if shadows.readback_buffer() != frames.shadow_readback.buffer {
                 frames.shadow_readback.ready = false;
                 return Err(RendererError::CaptureDropped(
                     "the shadow state was replaced after the readback recorded — the recording buffer was destroyed with it".into(),
@@ -487,11 +490,11 @@ pub(crate) fn take_shadow_readback(
     };
     let slot = frames.shadow_readback.slot;
     // The fence is the recording frame's own — the same fence the next
-    // frame on that slot waits. L3l (the L3f-1 row's consumer edge —
-    // frame.rs's migration): the frame state's fences are the ffi
-    // transcription's now; shadow_draw's readback face is vk-typed (the
-    // LAST band — its own migration owns the flip); the same handle
-    // converts at this named edge (value-identical raw handoff).
+    // frame on that slot waits. L3n (the L3l-3 record's named hold —
+    // shadow_draw's own migration): the frame state's fences and
+    // shadow_draw's readback face are the ffi transcription's both —
+    // a same-typed handoff (the era's conversion DELETED, not
+    // accumulated — the L3b truth-up law).
     let depths = unsafe {
         // SAFETY: the fence is the recording frame's own (the frame
         // state's table entry — a slot fence the recording's submission
@@ -499,7 +502,7 @@ pub(crate) fn take_shadow_readback(
         // `ctx` is the live context (the manifest's Lifetime
         // invariant); the staging fence is this state's own (the
         // callee's documented contract).
-        shadows.readback_depths(ctx, vk::Fence::from_raw(frames.in_flight[slot].as_raw()))
+        shadows.readback_depths(ctx, frames.in_flight[slot])
     }?;
     // Only clear ready after a successful copy; on error the caller
     // may retry.

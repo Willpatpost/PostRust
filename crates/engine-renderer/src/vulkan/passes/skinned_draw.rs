@@ -1262,7 +1262,12 @@ impl ShadowedProxyResources {
         let layout = vk::DescriptorSetLayout::from_raw(layout.as_raw());
         let set = vk::DescriptorSet::from_raw(set.as_raw());
         let light = [vk::DescriptorBufferInfo::default()
-            .buffer(shadows.frame_buffer())
+            // Named edge (design §9 — the LAST band, inverted
+            // direction): the shadow state's faces are ffi-typed now
+            // (its own migration); this file keeps its vk currency —
+            // the handle converts here (value-identical raw handoff);
+            // collapses at skinned_draw.rs's own landing.
+            .buffer(vk::Buffer::from_raw(shadows.frame_buffer().as_raw()))
             .offset(u64::from(shadows.light_offset()))
             .range(64)];
         let poses = [vk::DescriptorBufferInfo::default()
@@ -1305,7 +1310,10 @@ impl ShadowedProxyResources {
         self.skinned_depth_pipeline = retained.build_skinned_depth_pipeline(
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth_skinned.spv")),
-            shadows.depth_render_pass(),
+            // Named edge: as above (the shadow state's depth pass is
+            // ffi-typed now; this file keeps its vk currency —
+            // collapses at skinned_draw.rs's own landing).
+            vk::RenderPass::from_raw(shadows.depth_render_pass().as_raw()),
             self.skinned_depth_layout,
             "skinned shadow depth pipeline",
         )?;
@@ -1315,8 +1323,11 @@ impl ShadowedProxyResources {
         self.plain_depth_pipeline = retained.build_plain_depth_pipeline(
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth_instanced.spv")),
-            shadows.depth_render_pass(),
-            shadows.depth_layout(),
+            // Named edges: as above (the shadow state's depth
+            // pass/layout are ffi-typed now — collapses at
+            // skinned_draw.rs's own landing).
+            vk::RenderPass::from_raw(shadows.depth_render_pass().as_raw()),
+            vk::PipelineLayout::from_raw(shadows.depth_layout().as_raw()),
             "plain shadow depth pipeline",
         )?;
 
@@ -1380,11 +1391,17 @@ impl ShadowedProxyResources {
                 let image = [vk::DescriptorImageInfo::default()
                     .image_view(view)
                     .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                // Named edges (design §9 — the LAST band, inverted
+                // direction): the shadow state's map view + frame
+                // uniform are ffi-typed now (its own migration); this
+                // file keeps its vk currency — the handles convert
+                // here (value-identical raw handoffs); collapse at
+                // skinned_draw.rs's own landing.
                 let map = [vk::DescriptorImageInfo::default()
-                    .image_view(shadows.map_view(slot))
+                    .image_view(vk::ImageView::from_raw(shadows.map_view(slot).as_raw()))
                     .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
                 let frame = [vk::DescriptorBufferInfo::default()
-                    .buffer(shadows.frame_buffer())
+                    .buffer(vk::Buffer::from_raw(shadows.frame_buffer().as_raw()))
                     .range(super::shadow_draw::SHADOW_FRAME_PARAMS_SIZE)];
                 let poses = [vk::DescriptorBufferInfo::default()
                     .buffer(retained.pose_buffer())
@@ -1490,11 +1507,14 @@ impl ShadowedProxyResources {
                 let image = [vk::DescriptorImageInfo::default()
                     .image_view(view)
                     .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+                // Named edges: as the skinned kind's sites above (the
+                // shadow state's faces are ffi-typed now — collapses
+                // at skinned_draw.rs's own landing).
                 let map = [vk::DescriptorImageInfo::default()
-                    .image_view(shadows.map_view(slot))
+                    .image_view(vk::ImageView::from_raw(shadows.map_view(slot).as_raw()))
                     .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
                 let frame = [vk::DescriptorBufferInfo::default()
-                    .buffer(shadows.frame_buffer())
+                    .buffer(vk::Buffer::from_raw(shadows.frame_buffer().as_raw()))
                     .range(super::shadow_draw::SHADOW_FRAME_PARAMS_SIZE)];
                 let write = vk::WriteDescriptorSet::default().dst_set(set);
                 // SAFETY: fresh sets; every resource outlives the
@@ -1946,12 +1966,18 @@ impl ShadowedProxyResources {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.plain_depth_pipeline,
                 );
+                // Named edges (design §9 — the LAST band, inverted
+                // direction): the shadow state's depth layout/set are
+                // ffi-typed now (its own migration); this file keeps
+                // its vk currency — the handles convert here
+                // (value-identical raw handoffs); collapse at
+                // skinned_draw.rs's own landing.
                 ctx.device.cmd_bind_descriptor_sets(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
-                    shadows.depth_layout(),
+                    vk::PipelineLayout::from_raw(shadows.depth_layout().as_raw()),
                     0,
-                    &[shadows.depth_set()],
+                    &[vk::DescriptorSet::from_raw(shadows.depth_set().as_raw())],
                     &[frame_offset],
                 );
             }
