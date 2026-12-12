@@ -176,31 +176,35 @@ impl<W: World> Spine<W> {
         }
     }
 
-    /// Suspend only pending members of a world-defined group, in seq order.
+    /// Suspend pending members in sequence order. Group membership already
+    /// proves uniqueness. A change of home cannot add or remove group IDs,
+    /// so lend the set to the transition and return its storage intact.
     pub fn suspend_group(&mut self, group: u64) -> u32 {
-        let Some(members) = self.transition_groups.get(&group) else {
+        let Some(slot) = self.transition_groups.get_mut(&group) else {
             return 0;
         };
-        let ids: Vec<_> = members
-            .iter()
-            .filter(|seq| !self.held.contains_key(seq))
-            .map(|&seq| EventId { seq })
-            .collect();
-        self.suspend_ids_staged(&ids)
-            .expect("group membership is unique and live")
+        let members = std::mem::take(slot);
+        let mut moved = 0;
+        for &seq in &members {
+            if !self.held.contains_key(&seq) {
+                self.hold_pending(EventId { seq });
+                moved += 1;
+            }
+        }
+        *self.transition_groups.get_mut(&group).unwrap() = members;
+        self.suspension.suspended_total += u64::from(moved);
+        moved
     }
 
     /// Resume only held members of a world-defined group, in seq order.
     pub fn resume_group(&mut self, group: u64) -> u32 {
-        let Some(members) = self.transition_groups.get(&group) else {
+        let Some(slot) = self.transition_groups.get_mut(&group) else {
             return 0;
         };
-        let ids: Vec<_> = members
-            .iter()
-            .copied()
-            .filter(|seq| self.held.contains_key(seq))
-            .collect();
-        self.resume_members(ids)
+        let members = std::mem::take(slot);
+        let moved = self.resume_members(members.iter().copied());
+        *self.transition_groups.get_mut(&group).unwrap() = members;
+        moved
     }
 
     // --------------------------- CA-08: the class-keyed indexed forms
@@ -316,6 +320,7 @@ impl<W: World> Spine<W> {
         for seq in blocked_members {
             note_indexed_entry_touched();
             if let Some(event) = self.blocked.remove(&seq) {
+                self.remaining_deps.remove(&seq);
                 // Leave the dependency-release path hold-unaware: drop
                 // this event's registrations on its unexecuted deps.
                 for dep in &event.depends_on {
@@ -338,11 +343,6 @@ impl<W: World> Spine<W> {
                 suspended += 1;
             }
         }
-        // The derived remaining-dependency counts follow the blocked
-        // map's lifecycle exactly, as in the predicate form.
-        let blocked = &self.blocked;
-        self.remaining_deps
-            .retain(|&seq, _| blocked.contains_key(&seq));
         self.suspension.suspended_total += u64::from(suspended);
         suspended
     }
@@ -454,17 +454,14 @@ impl<W: World> Spine<W> {
         let next_seq = self.next_seq;
         let mut resumed = 0u32;
         for seq in held_members {
-            note_indexed_entry_touched();
             let Some(pending) = self.held.remove(&seq) else {
                 continue;
             };
+            note_indexed_entry_touched();
             self.held_index.remove(&(pending.due, pending.seq));
             let event_class = pending.event.class;
             let event_field = pending.event.field;
             let event_due = pending.due;
-            if let Some(index) = self.class_index.as_mut() {
-                class_drop_held(index, event_class, seq);
-            }
             if !has_unmet_dependencies_with(unfinished, next_seq, &pending.event) {
                 match event_field {
                     Field::Near => self.near_queue.push(Reverse(pending)),
@@ -489,6 +486,11 @@ impl<W: World> Spine<W> {
                 if let Some(index) = self.class_index.as_mut() {
                     class_track_blocked(index, event_class, seq);
                 }
+            }
+            // Install the destination first so the last member of a
+            // class keeps its existing index storage on a round trip.
+            if let Some(index) = self.class_index.as_mut() {
+                class_drop_held(index, event_class, seq);
             }
             resumed += 1;
         }

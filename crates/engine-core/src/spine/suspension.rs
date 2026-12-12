@@ -229,90 +229,63 @@ impl<W: World> Spine<W> {
                 return Err(*id);
             }
         }
-        // MOVE — nothing can refuse anymore: each id is pending on
-        // this spine and unique within the request.
-        let unfinished = &self.unfinished;
-        let next_seq = self.next_seq;
-        let mut suspended = 0u32;
-        for id in ids {
-            if let Some(Reverse(pending)) = self.near_queue.remove_member_by_seq(id.seq) {
-                note_indexed_entry_touched();
-                self.held_index.insert((pending.due, pending.seq));
-                if let Some(index) = self.class_index.as_mut() {
-                    // The pending's own field names its lane (the
-                    // queued-field==lane invariant) — the membership
-                    // leaves the right set wherever it was queued.
-                    class_drop_queued(
-                        index,
-                        pending.event.class,
-                        pending.event.field,
-                        pending.due,
-                        pending.seq,
-                    );
-                    class_track_held(index, pending.event.class, pending.seq);
-                }
-                self.held.insert(pending.seq, pending);
-                suspended += 1;
-                continue;
+        let mut moved = 0u32;
+        for &id in ids {
+            self.hold_pending(id);
+            moved += 1;
+        }
+        self.suspension.suspended_total += u64::from(moved);
+        Ok(moved)
+    }
+
+    /// Move one unique, known pending ID. Both a validated staged plan
+    /// and the maintained group index supply that precondition.
+    pub(super) fn hold_pending(&mut self, id: EventId) {
+        let pending = if let Some(Reverse(pending)) = self
+            .near_queue
+            .remove_member_by_seq(id.seq)
+            .or_else(|| self.far_queue.remove_member_by_seq(id.seq))
+        {
+            if let Some(index) = self.class_index.as_mut() {
+                class_track_held(index, pending.event.class, pending.seq);
+                class_drop_queued(
+                    index,
+                    pending.event.class,
+                    pending.event.field,
+                    pending.due,
+                    pending.seq,
+                );
             }
-            if let Some(Reverse(pending)) = self.far_queue.remove_member_by_seq(id.seq) {
-                note_indexed_entry_touched();
-                self.held_index.insert((pending.due, pending.seq));
-                if let Some(index) = self.class_index.as_mut() {
-                    class_drop_queued(
-                        index,
-                        pending.event.class,
-                        pending.event.field,
-                        pending.due,
-                        pending.seq,
-                    );
-                    class_track_held(index, pending.event.class, pending.seq);
-                }
-                self.held.insert(pending.seq, pending);
-                suspended += 1;
-                continue;
-            }
-            if let Some(event) = self.blocked.remove(&id.seq) {
-                note_indexed_entry_touched();
-                // Leave the dependency-release path hold-unaware:
-                // drop this event's registrations on its unexecuted
-                // deps — EXACTLY the generic blocked arm's cleanup,
-                // so the resume leg re-parks identically.
-                for dep in &event.depends_on {
-                    if !is_executed_seq_with(unfinished, next_seq, dep.seq)
-                        && let Some(waiters) = self.waiting_on.get_mut(&dep.seq)
-                    {
-                        waiters.retain(|&waiter| waiter != id.seq);
-                        if waiters.is_empty() {
-                            self.waiting_on.remove(&dep.seq);
-                        }
+            pending
+        } else {
+            let event = self
+                .blocked
+                .remove(&id.seq)
+                .expect("a pending ID is queued or blocked");
+            // Remove only this obligation's registrations and counter.
+            // Resume re-registers against its then-unfinished parents.
+            for dep in &event.depends_on {
+                if !is_executed_seq_with(&self.unfinished, self.next_seq, dep.seq)
+                    && let Some(waiters) = self.waiting_on.get_mut(&dep.seq)
+                {
+                    waiters.retain(|&waiter| waiter != id.seq);
+                    if waiters.is_empty() {
+                        self.waiting_on.remove(&dep.seq);
                     }
                 }
-                if let Some(index) = self.class_index.as_mut() {
-                    class_drop_blocked(index, event.class, id.seq);
-                    class_track_held(index, event.class, id.seq);
-                }
-                let pending = Pending::new(event);
-                self.blocked_index.remove(&(pending.due, id.seq));
-                self.held_index.insert((pending.due, pending.seq));
-                self.held.insert(pending.seq, pending);
-                suspended += 1;
-                continue;
             }
-            // Unreachable by construction: validation just proved
-            // this id pending, and nothing has mutated since — the
-            // loud form of the maintained-invariant discipline.
-            unreachable!("the staged validation proved #{id} pending — the keyed lookups resolve");
-        }
-        // The derived remaining-dependency counts follow the blocked
-        // map's lifecycle exactly (the generic form's own closing
-        // retain — the suspended blocked entries' counts leave with
-        // them; every survivor's count is untouched).
-        let blocked = &self.blocked;
-        self.remaining_deps
-            .retain(|&seq, _| blocked.contains_key(&seq));
-        self.suspension.suspended_total += u64::from(suspended);
-        Ok(suspended)
+            self.remaining_deps.remove(&id.seq);
+            if let Some(index) = self.class_index.as_mut() {
+                class_track_held(index, event.class, id.seq);
+                class_drop_blocked(index, event.class, id.seq);
+            }
+            let pending = Pending::new(event);
+            self.blocked_index.remove(&(pending.due, id.seq));
+            pending
+        };
+        note_indexed_entry_touched();
+        self.held_index.insert((pending.due, pending.seq));
+        self.held.insert(pending.seq, pending);
     }
 
     /// The recovery's id-exact held reconstruction (the v1.8 §5.5.1

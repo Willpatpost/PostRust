@@ -292,6 +292,33 @@ fn held_encounters_fire_on_activation() {
 /// pre-deactivation digests, the classification included. Twice.
 #[test]
 fn deactivate_reactivate_rebuild_byte_identical() {
+    // The empty-witness case isolates queue movement. Exercise the
+    // last member of a class as well as a populated foreign region.
+    for unrelated in [0, 64, 1_024, 16_384] {
+        let mut spine = Spine::new(MemoryLaneWorld::new(), 200);
+        for i in 0..=unrelated {
+            schedule_encounter(
+                &mut spine,
+                i + 1,
+                EncounterKind::Greeting,
+                0,
+                u8::from(i != 0),
+                Tick(1000),
+            )
+            .unwrap();
+        }
+        for pass in 0..12 {
+            let scope = common::HostAllocScope::new();
+            let held = set_region_level(&mut spine, 0, LodLevel::Dormant);
+            let calls = scope.count();
+            drop(scope);
+            assert_eq!(held, 1);
+            if pass > 0 {
+                assert_eq!(calls, 0, "warm deactivation with {unrelated} unrelated");
+            }
+            assert_eq!(set_region_level(&mut spine, 0, LodLevel::Full), 1);
+        }
+    }
     let mut spine = make_spine();
 
     // A Theft at region 1 (witnesses: region 1's six + region 0's
