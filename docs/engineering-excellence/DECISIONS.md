@@ -856,6 +856,26 @@ other evidence in its row.
 - **FA-08.** Monotonic handles and ordered live maps preserve stale-handle
   invalidation without tombstones. This trades vector indexing for logarithmic
   lookup in the live set. Reusing plain indices could alias a later admission.
+  - **FA-08 follow-up (2026-12-12, the slot-churn lane).** The monotonic
+    shape above removed the audit's slot growth but kept logarithmic lookup
+    and an unbounded handle high-water at a fixed live set. The current
+    arena restores constant-time vector indexing with a LIFO free list and
+    per-slot generations bumped before a reused slot publishes its new
+    occupant; a process-local arena identity in every handle makes
+    cross-arena use a typed refusal. Measured at a fixed live set of one
+    (N = 0…16,384 churn): 2 retained slots, 0 steady-state bookkeeping
+    allocations, and flat lookup at every N (release 8–9 ns). Lookup
+    across live populations 1/64/1,024/4,096: base 3/13/17/27 ns,
+    candidate 2/3/3/3 ns (the same release command); the one-entry
+    constant is a few ns above the ordered map's best case, and flat
+    where the ordered map grows logarithmically. Generation exhaustion
+    retires the slot;
+    foreign, unknown, stale, and double releases are distinct typed
+    refusals. Handles are transient, non-serialized capabilities. Evidence:
+    `cargo test --locked -p engine-animation --lib
+    fa08_churn_k_slope_bounded_slots_and_lookup -- --nocapture
+    --test-threads=1` (exit 0; base 64766cfb, candidate = this branch's
+    head, raw tables in the lane evidence directory).
 - **FA-19.** Seek into sorted disjoint visible spans separately for every
   material, retaining support for unsorted material tables. The exhaustive
   oracle compares every ordered draw range.
