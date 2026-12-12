@@ -786,7 +786,9 @@ done
 # 906 -> 913, Windows composes 903 -> 910 (zero cfg gates); the heavy
 # sum control moves 1269 -> 1276 in step (MEASURED at the lane tree
 # 0620be76, the workflow's own command pair + awk).
-[ "$heavy_sum_p" -eq 1275 ] && note "the three heavy-group passed pins sum to the current aggregate (1275)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1275"
+# COMPOSED (2026-12-13, delta-derived): main's 1275 + PERSIST-RACE's +2 = 1277.
+[ "$heavy_sum_p" -eq 1277 ] && note "the three heavy-group passed pins sum to the current aggregate (1277)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1277"
+# (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 

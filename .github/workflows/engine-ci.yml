@@ -2875,13 +2875,23 @@ jobs:
           # correction: the advisory-form witness deleted with the
           # form — MEASURED 912/53/61 at 55398585; Windows composes
           # 909.
-          expected=912
+          # (persist-race, 2026-12-13) The creation-gap seam's 2
+          # seam-gated witnesses (the deterministic interleaving
+          # reproduction + the gated-release battery; platform-
+          # uniform): MEASURED 908/53/61 at the lane tree f1d10888
+          # (the workflow's own awk, zero failures); Windows
+          # composes 903 -> 905; the heavy sum control moves
+          # 1269 -> 1271 in step.
+          # COMPOSED (2026-12-13, delta-derived per the lesson): main's
+          # post-#261 g1 912/Win 909/heavy 1275 + PERSIST-RACE's +2 =
+          # 914 / 911 / 1277.
+          expected=914
           # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=909 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=911 ;;
           esac
           expected_ignored=53
           expected_results=61
