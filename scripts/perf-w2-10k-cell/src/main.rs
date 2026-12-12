@@ -1,42 +1,9 @@
 //! perf-w2-10k-cell — the W2 `spine-10k-active` exact-cell wrapper
 //! (dec2audit.md §8.5 W2; §8.6-1 "required active-work wrappers").
 //!
-//! THE NAMED GAP THIS CLOSES (AVAILABILITY.md, the d81f120 session):
-//! the sustained-load reference matrix and the capacity envelope fix
-//! their populations at [1k, 5k, 20k] (`run_reference_matrix` /
-//! `run_capacity_envelope` in `crates/engine-slice/src/sustained_load.rs`)
-//! — no existing CLI entry point emits the EXACT 10,000 cell. This
-//! wrapper drives the SAME public cell machinery
-//! (`calibrate_base_demand`, `CellSpec::base`, `run_cell_deterministic`,
-//! `measure_compacted_representation`) at population 10,000 with the
-//! matrix's own composition rules (measured `D_base`, the mechanical
-//! skip rule, the composition-derived overlay, the recovery-horizon
-//! derivation, the bounded overload horizon at population ≥ 5k), so
-//! the audit row's measurement set is emitted by the routes' own
-//! report printer, not re-declared here:
-//!
-//! - actual active chains/executions — the cells' scheduled/executed
-//!   counters (the sustained codec binds routine identity to the
-//!   world entity count, so at population 10,000 the chains are
-//!   genuinely active; the entity-scale codec's id<1000 limitation
-//!   does NOT apply to this codec);
-//! - tick p50/p95/p99/max — the per-tick wall pass below (the cells
-//!   sample execution per 50-tick window; the row wants per-tick);
-//! - backlog — the per-lane backlog/classification lines;
-//! - budget exhaustion — the failure/saturation line;
-//! - memory — the cells' resident/snapshot line + the harness's own
-//!   /proc resident/VmHWM census (the runner's outer /proc sampler
-//!   corroborates per process);
-//! - final digest — the per-cell double-run trace digest + world
-//!   fingerprint (the determinism proof).
-//!
-//! THIN BY CONSTRUCTION: no engine source is changed and no route is
-//! duplicated — the composition loop mirrors `run_reference_matrix`'s
-//! per-population body verbatim (this population only), and the two
-//! pieces the matrix does not expose per-tick (the wall distribution)
-//! or at this population (the compacted variant, the calibration) are
-//! driven through their own public entry points. Both runners share recovery calibration,
-//! nearest-rank statistics and resident memory measurement.
+//! Runs the same population calibration, skip rules and double-run
+//! digest checks as the 1k, 5k and 20k reference matrix. The wrapper
+//! adds a compacted save comparison, per-tick timing and Linux VmHWM.
 //!
 //! Workload parameters are fixed INSIDE this route and printed in its
 //! own output (the baseline runner's house rule): population 10,000,
@@ -47,12 +14,10 @@
 
 use std::time::Instant;
 
-use engine_core::{Fingerprinter, LodLevel, Spine, World};
-use engine_slice::npc::{NpcConfig, REGION_COUNT};
+use engine_core::{Fingerprinter, Spine, World};
 use engine_slice::sustained_load::{
-    CellSpec, SustainedWorld, WorkloadClass, calibrate_base_demand, derive_recovery_horizon,
-    install_sustained_schedules, lod_scenarios, measure_compacted_representation, percentiles,
-    resident_bytes, run_cell, run_cell_deterministic, steady_state_mean,
+    SustainedWorld, install_sustained_schedules, lod_scenarios, measure_compacted_representation,
+    percentiles, reference_config, resident_bytes, run_reference_population,
 };
 
 /// The exact cell's population — the workload this wrapper exists to
@@ -92,79 +57,11 @@ fn main() {
          budget 200 / near reserve 60, seed 1337, the matrix's composition rules at this \
          population only"
     );
-    println!(
-        "harness: the sustained-load cell machinery via its public entry points \
-         (calibrate_base_demand / CellSpec::base / run_cell_deterministic / \
-         measure_compacted_representation); no engine source changed"
-    );
-
-    let near_regions = [false; REGION_COUNT];
-    let config = NpcConfig {
-        seed: 1337,
-        near_regions,
-        region_lods_enabled: true,
-        ..NpcConfig::default()
-    };
-
-    let mut run_cells = 0usize;
-    let mut skipped = 0usize;
-
-    // The matrix's per-population body (run_reference_matrix), this
-    // population only: composition calibration, then the demand
-    // classes with the mechanical skip rule, the mixed-lod cell on
-    // the mixed scenario, and the changing-presence variant.
-    for scenario in lod_scenarios() {
-        let samples = calibrate_base_demand(POPULATION, &config, scenario.1, 200, 60, 200)
-            .expect("fixed benchmark workload fits v1");
-        let base = steady_state_mean(&samples);
-        println!(
-            "-- population {POPULATION} scenario {} (measured D_base {base:.1}/tick) --",
-            scenario.0
-        );
-        for class in [
-            WorkloadClass::LowDemand,
-            WorkloadClass::NearSaturation,
-            WorkloadClass::Overload,
-            WorkloadClass::Recovery,
-        ] {
-            let target = f64::from(class.target_demand_per_tick(200));
-            if base >= target {
-                skipped += 1;
-                println!(
-                    "   [N/A] {}: base {base:.1} ≥ target {target:.0} — the class is undefined here (reason-coded, never padded)",
-                    class.name()
-                );
-                continue;
-            }
-            let mut spec = CellSpec::base(class, POPULATION, scenario);
-            spec.overlay_near = (target - base).round() as u32;
-            if class == WorkloadClass::Recovery {
-                spec = derive_recovery_horizon(spec);
-            }
-            if POPULATION >= 5_000 && class == WorkloadClass::Overload {
-                // Bounded observation cost at scale (the pending scan
-                // is linear in backlog); the horizon is printed per
-                // cell — never a hidden cap (the matrix's own rule).
-                spec.horizon = 300;
-            }
-            run_the_cell(&spec);
-            run_cells += 1;
-        }
-        // Class 5 (the §5 split's subject) rides the mixed scenario.
-        if scenario.0 == "mixed" {
-            let spec = CellSpec::base(WorkloadClass::MixedLod, POPULATION, scenario);
-            run_the_cell(&spec);
-            run_cells += 1;
-        }
-    }
-    // Class 6 (F4's scaled mechanism, labeled): harness-driven LOD
-    // transitions on the mixed scenario — mixed → all-EventDriven at
-    // tick 200 (the matrix's per-population closing cell).
-    let mixed = lod_scenarios()[1];
-    let mut spec = CellSpec::base(WorkloadClass::ChangingPresence, POPULATION, mixed);
-    spec.lod_transitions = vec![(200u64, [LodLevel::EventDriven; REGION_COUNT])];
-    run_the_cell(&spec);
-    run_cells += 1;
+    let (run_cells, skipped) = run_reference_population(POPULATION, |report| {
+        report.print();
+        println!("  determinism proof: DOUBLE-RUN IDENTICAL");
+    })
+    .expect("fixed benchmark workload fits v1");
 
     // The compacted-representation variant (F3) at this population —
     // the full-history save vs the compacted `spine-history/2` save.
@@ -183,8 +80,8 @@ fn main() {
         "-- per-tick wall distribution (the mixed-lod construction; warm-up {WARM_UP_TICKS} + \
          {MEASURED_TICKS} measured ticks; the cell above samples per window, this pass per tick) --"
     );
-    let world =
-        SustainedWorld::new(POPULATION, config, mixed.1).expect("fixed benchmark workload fits v1");
+    let world = SustainedWorld::new(POPULATION, reference_config(), lod_scenarios()[1].1)
+        .expect("fixed benchmark workload fits v1");
     let mut spine = Spine::with_reservation(world, 200, 60);
     install_sustained_schedules(&mut spine);
     let executed_before = spine.stats().executed;
@@ -253,28 +150,5 @@ fn main() {
         "=== W2 exact-10k cell COMPLETE: {run_cells} cells measured (each double-run) + 1 \
          compacted-representation variant + 1 per-tick wall pass, {skipped} N/A reason-coded \
          — the honest cell, never padded ==="
-    );
-}
-
-/// One cell, double-run, printed by the route's own §7 report printer
-/// (the matrix's exact per-cell protocol: the assert is the
-/// determinism gate — a divergence fails the route).
-fn run_the_cell(spec: &CellSpec) {
-    let (report, _second, deterministic) =
-        run_cell_deterministic(spec).expect("fixed benchmark workload fits v1");
-    assert!(
-        deterministic,
-        "cell {}/{} diverged between runs",
-        spec.class.name(),
-        spec.scenario
-    );
-    report.print();
-    println!(
-        "  determinism proof: {}",
-        if deterministic {
-            "DOUBLE-RUN IDENTICAL"
-        } else {
-            "DIVERGED (hard failure)"
-        }
     );
 }

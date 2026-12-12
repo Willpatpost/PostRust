@@ -1258,7 +1258,7 @@ pub fn measure_compacted_representation(population: usize) -> Result<(), Workloa
 /// budget, or drains slower than the probe window) get an explicit
 /// bounded observation window — the report shows the backlog/age
 /// trend and no complete recovery is claimed.
-pub fn derive_recovery_horizon(mut spec: CellSpec) -> CellSpec {
+fn derive_recovery_horizon(mut spec: CellSpec) -> Result<CellSpec, WorkloadError> {
     let population = spec.population;
     const ARC_TICKS: u64 = 100;
     const PROBE_HORIZON: u64 = 600;
@@ -1266,7 +1266,7 @@ pub fn derive_recovery_horizon(mut spec: CellSpec) -> CellSpec {
     let mut probe = spec.clone();
     probe.recovery_at = Some(ARC_TICKS);
     probe.horizon = PROBE_HORIZON;
-    let probe_report = run_cell(&probe).expect("fixed benchmark workload fits v1");
+    let probe_report = run_cell(&probe)?;
     spec.recovery_at = Some(ARC_TICKS);
     match measured_drain_tick(&probe_report.windows) {
         Some(drain_end) => {
@@ -1293,7 +1293,95 @@ pub fn derive_recovery_horizon(mut spec: CellSpec) -> CellSpec {
             );
         }
     }
-    spec
+    Ok(spec)
+}
+
+/// Fixed composition used for calibration and the W2 wall-clock replay.
+pub fn reference_config() -> NpcConfig {
+    NpcConfig {
+        seed: 1337,
+        near_regions: [false; REGION_COUNT],
+        region_lods_enabled: true,
+        ..NpcConfig::default()
+    }
+}
+
+/// Calibrate and double-run one population of the reference matrix.
+/// Deliver each report only after its deterministic comparison passes.
+/// Returns the number of measured cells and reason-coded omissions.
+pub fn run_reference_population(
+    population: usize,
+    mut emit: impl FnMut(&CellReport),
+) -> Result<(usize, usize), WorkloadError> {
+    let config = reference_config();
+    let mut run_cells = 0usize;
+    let mut skipped = 0usize;
+    let mut run = |spec: &CellSpec| -> Result<(), WorkloadError> {
+        let (report, _, deterministic) = run_cell_deterministic(spec)?;
+        assert!(
+            deterministic,
+            "cell {}/{} diverged between runs",
+            spec.class.name(),
+            spec.scenario
+        );
+        emit(&report);
+        run_cells += 1;
+        Ok(())
+    };
+    for scenario in lod_scenarios() {
+        let samples = calibrate_base_demand(population, &config, scenario.1, 200, 60, 200)?;
+        let base = steady_state_mean(&samples);
+        println!(
+            "-- population {population} scenario {} (measured D_base {base:.1}/tick) --",
+            scenario.0
+        );
+        for class in [
+            WorkloadClass::LowDemand,
+            WorkloadClass::NearSaturation,
+            WorkloadClass::Overload,
+            WorkloadClass::Recovery,
+        ] {
+            let target = f64::from(class.target_demand_per_tick(200));
+            if base >= target {
+                skipped += 1;
+                println!(
+                    "   [N/A] {}: base {base:.1} ≥ target {target:.0} — the class is undefined here (reason-coded, never padded)",
+                    class.name()
+                );
+                continue;
+            }
+            let mut spec = CellSpec::base(class, population, scenario);
+            spec.overlay_near = (target - base).round() as u32;
+            if class == WorkloadClass::Recovery {
+                spec = derive_recovery_horizon(spec)?;
+            }
+            if population >= 5_000 && class == WorkloadClass::Overload {
+                // Bounded observation cost at scale (the pending
+                // scan is linear in backlog); the horizon is
+                // printed per cell — never a hidden cap.
+                spec.horizon = 300;
+            }
+            run(&spec)?;
+        }
+        // Class 5 (the §5 split's subject) rides the mixed
+        // scenario at every population.
+        if scenario.0 == "mixed" {
+            let spec = CellSpec::base(WorkloadClass::MixedLod, population, scenario);
+            run(&spec)?;
+        }
+    }
+    // Class 6 (F4's scaled mechanism, labeled): harness-driven LOD
+    // transitions on the mixed scenario — mixed → all-EventDriven
+    // at tick 200. The RegionDirector-protocol-driven 1k anchor
+    // is a stated limitation of this cycle's matrix (the
+    // director's apply is NpcWorld-typed); the director's own
+    // transition semantics remain covered by the existing
+    // regions/s6 suites.
+    let scenario = lod_scenarios()[1];
+    let mut spec = CellSpec::base(WorkloadClass::ChangingPresence, population, scenario);
+    spec.lod_transitions = vec![(200u64, [LodLevel::EventDriven; REGION_COUNT])];
+    run(&spec)?;
+    Ok((run_cells, skipped))
 }
 
 /// The full reference matrix (§4 as amended): composition-derived
@@ -1308,90 +1396,17 @@ pub fn run_reference_matrix() {
     println!(
         "=== SUSTAINED-LOAD REFERENCE MATRIX (F-08/F-12) — pod evidence, double-run per cell ==="
     );
-    let near_regions = [false; REGION_COUNT];
-    let config = NpcConfig {
-        seed: 1337,
-        near_regions,
-        region_lods_enabled: true,
-        ..NpcConfig::default()
-    };
+    let config = reference_config();
     let mut run_cells = 0usize;
     let mut skipped = 0usize;
 
     // Classes 1–4 (the demand levels) over every (population × LOD
     // scenario) with the measured base and the mechanical skip rule.
     for population in [1_000usize, 5_000, 20_000] {
-        for scenario in lod_scenarios() {
-            let samples = calibrate_base_demand(population, &config, scenario.1, 200, 60, 200)
-                .expect("fixed benchmark workload fits v1");
-            let base = steady_state_mean(&samples);
-            println!(
-                "-- population {population} scenario {} (measured D_base {base:.1}/tick) --",
-                scenario.0
-            );
-            for class in [
-                WorkloadClass::LowDemand,
-                WorkloadClass::NearSaturation,
-                WorkloadClass::Overload,
-                WorkloadClass::Recovery,
-            ] {
-                let target = f64::from(class.target_demand_per_tick(200));
-                if base >= target {
-                    skipped += 1;
-                    println!(
-                        "   [N/A] {}: base {base:.1} ≥ target {target:.0} — the class is undefined here (reason-coded, never padded)",
-                        class.name()
-                    );
-                    continue;
-                }
-                let mut spec = CellSpec::base(class, population, scenario);
-                spec.overlay_near = (target - base).round() as u32;
-                if class == WorkloadClass::Recovery {
-                    spec = derive_recovery_horizon(spec);
-                }
-                if population >= 5_000 && class == WorkloadClass::Overload {
-                    // Bounded observation cost at scale (the pending
-                    // scan is linear in backlog); the horizon is
-                    // printed per cell — never a hidden cap.
-                    spec.horizon = 300;
-                }
-                let (report, _second, deterministic) =
-                    run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
-                assert!(
-                    deterministic,
-                    "cell {}/{} diverged between runs",
-                    class.name(),
-                    scenario.0
-                );
-                report.print();
-                run_cells += 1;
-            }
-            // Class 5 (the §5 split's subject) rides the mixed
-            // scenario at every population.
-            if scenario.0 == "mixed" {
-                let spec = CellSpec::base(WorkloadClass::MixedLod, population, scenario);
-                let (report, _second, deterministic) =
-                    run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
-                assert!(deterministic, "the mixed-lod cell diverged");
-                report.print();
-                run_cells += 1;
-            }
-        }
-        // Class 6 (F4's scaled mechanism, labeled): harness-driven LOD
-        // transitions on the mixed scenario — mixed → all-EventDriven
-        // at tick 200. The RegionDirector-protocol-driven 1k anchor
-        // is a stated limitation of this cycle's matrix (the
-        // director's apply is NpcWorld-typed); the director's own
-        // transition semantics remain covered by the existing
-        // regions/s6 suites.
-        let scenario = lod_scenarios()[1];
-        let mut spec = CellSpec::base(WorkloadClass::ChangingPresence, population, scenario);
-        spec.lod_transitions = vec![(200u64, [LodLevel::EventDriven; REGION_COUNT])];
-        let (report, _second, deterministic) =
-            run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
-        assert!(deterministic, "the changing-presence cell diverged");
-        report.print();
-        run_cells += 1;
+        let (runs, omissions) = run_reference_population(population, CellReport::print)
+            .expect("fixed benchmark workload fits v1");
+        run_cells += runs;
+        skipped += omissions;
     }
 
     // Reduced-budget variants (F5): classes 1–5 at the representative
@@ -1423,7 +1438,7 @@ pub fn run_reference_matrix() {
         spec.reserve = 30;
         spec.overlay_near = (target - base).round() as u32;
         if class == WorkloadClass::Recovery {
-            spec = derive_recovery_horizon(spec);
+            spec = derive_recovery_horizon(spec).expect("fixed benchmark workload fits v1");
         }
         let (report, _second, deterministic) =
             run_cell_deterministic(&spec).expect("fixed benchmark workload fits v1");
