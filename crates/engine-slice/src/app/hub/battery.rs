@@ -1561,14 +1561,14 @@ pub(super) mod tests {
                 engine_core::MoveIntent::default(),
             );
         }
-        let world;
+        let mut world = Vec::new();
         let submission = {
             let Screen::Project(state) = &hub.screen else {
                 panic!("play left the project screen");
             };
             let play = state.play.as_ref().unwrap();
             let aspect = MENU_SIZE.0 as f32 / MENU_SIZE.1 as f32;
-            world = viewport::crate_world_vertices(state.edit.translation());
+            push_play_crate(&mut world, state, play);
             play_submission(aspect, MENU_SIZE, &world, &[], play)
         };
 
@@ -1631,6 +1631,78 @@ pub(super) mod tests {
             "the crate rides the world layer"
         );
         assert!(submission.layers.hud.is_empty(), "the passed HUD rides");
+        hub.apply(Action::Stop);
+        hub.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// R4-1c WITNESS (the hub fallback box): the playing frame's
+    /// world layer renders the DYNAMIC crate — the session body's
+    /// current box, pushed clear of the authored translation by the
+    /// walking player — through the same composition the run loop
+    /// uses, never the frozen edit translation. The authored room
+    /// is untouched (the isolation contract's other leg), so the
+    /// edit translation still names the spawn while the fallback
+    /// box rides the body.
+    #[test]
+    fn the_play_world_layer_tracks_the_dynamic_crate_box() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("dynamic-crate").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // Settle the spawn, then walk into the crate: the player
+        // pushes it across the room (the dynamic course).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("play left the project screen");
+            };
+            let play = state.play.as_mut().unwrap();
+            let period = Duration::from_nanos(16_666_666);
+            for _ in 0..40 {
+                play.frame(period, engine_core::MoveIntent::default());
+            }
+            for _ in 0..90 {
+                play.frame(period, play_forward());
+            }
+        }
+
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the world-layer check left the project screen");
+        };
+        let play = state.play.as_ref().unwrap();
+        let authored = state.edit.translation();
+        let dynamic = play.crate_translation();
+        assert!(
+            dynamic[2] < authored[2] - 0.5,
+            "the player pushed the crate clear of its authored \\
+             translation (authored {authored:?}, dynamic {dynamic:?})"
+        );
+
+        // The run loop's composition: the fallback box at the
+        // BODY's read, not the edit translation.
+        let mut world = Vec::new();
+        push_play_crate(&mut world, state, play);
+        assert_eq!(
+            world,
+            viewport::crate_world_vertices(dynamic),
+            "the fallback box is the body's box"
+        );
+        assert_ne!(
+            world,
+            viewport::crate_world_vertices(authored),
+            "the pushed crate no longer renders at the authored spot"
+        );
+        assert_eq!(
+            state.edit.translation(),
+            authored,
+            "the runtime push never moved the authored translation"
+        );
+
         hub.apply(Action::Stop);
         hub.apply(Action::Close);
         fs::remove_dir_all(root).unwrap();

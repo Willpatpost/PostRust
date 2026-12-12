@@ -16,7 +16,7 @@ use engine_shell::{
 
 use super::view::{HubView, Layout, MENU_SIZE};
 use super::viewport;
-use super::{Hub, PreferencesStore, Screen, play_submission};
+use super::{Hub, PreferencesStore, Screen, play_submission, push_play_crate};
 use editor_input::{EditorInput, Geometry};
 
 const FRAME_RATE: u32 = 60;
@@ -67,12 +67,14 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     // the edit machine's working translation moves — live through a
     // drag, restored by a cancel, kept by a save (the interactive
     // gizmo; the terminal scaffold remains the headless route).
-    // During play the crate is CONSTANT (the session derives from
-    // the working translation at play-start and the machine is
-    // frozen — authored data is immutable during play), so the
-    // playing frame's rebuilds below reuse these bytes untouched.
+    // This is the EDITING frame's crate: the play session derives
+    // its own dynamic body from the working translation at
+    // play-start (the machine is frozen — authored data is
+    // immutable during play), and the playing frame reads THAT
+    // body's live box through `play_world` below, never these bytes.
     let mut crate_vertices = Vec::<SceneVertex>::new();
-    // The M4 playing frame's world layer — the constant crate plus
+    // The M4 playing frame's world layer — the session's DYNAMIC
+    // crate box (the fallback box, at the body's current read) plus
     // the per-frame third-person player proxy, composed into ONE
     // retained buffer (the F-02 capacity-reuse discipline; cleared
     // and refilled every playing frame, never grown warm).
@@ -233,12 +235,29 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         if redraw || translation_moved || playing {
             view.build(layout, hub);
             // M4: the readout is LIVE while playing — the tick
-            // counter and the player state change every frame, so
-            // playing frames always rebuild the HUD (the crate's
-            // own layer is constant during play — see below).
+            // counter, the player state, and the dynamic crate's box
+            // change as ticks execute, so playing frames always
+            // rebuild the HUD and the play world below.
         }
         if redraw || translation_moved {
-            // Keep the buffer warm while imported art hides the crate.
+            // The EDITING frame's crate re-emits at the edit machine's
+            // WORKING translation (m2a's per-frame authoring rule): a
+            // drag moves it live, a cancel restores it, a save keeps
+            // it. Rebuilds ride redraw OR a moved translation — a
+            // drag frame can carry no hub-mapped event at all (motion
+            // is pointer-position state, not a HubInput). The PLAYING
+            // frame never reads these bytes: it composes the
+            // session's dynamic crate box below, so the pushed crate
+            // renders where the solver put it. M5 (the crate-mesh
+            // replacement): while a placed composition holds at the
+            // working translation the layer EMPTIES, keeping the
+            // buffer warm (the imported mesh renders in the attached
+            // scene instead); the box returns as the live edit GIZMO
+            // while the working translation is ahead of the
+            // composition (the drag's visible, pickable target — the
+            // mesh re-attaches at the commit) and as the FALLBACK
+            // while no composition holds (the un-replaced crate-mesh
+            // path, or a refused compose).
             if let Screen::Project(state) = &hub.screen
                 && state.crate_gizmo()
             {
@@ -251,17 +270,25 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             }
         }
         let submission = if playing {
-            // M4 — one playing frame's submission: the world layer
-            // composes the constant crate plus the per-frame
-            // third-person player proxy (from the SAME presented
-            // read as the camera, E9's body-proxy rule) into the
-            // one retained buffer.
+            // M4/R4-1c — one playing frame's submission: the world
+            // layer composes the DYNAMIC crate box — the session
+            // body's CURRENT translation (the fallback box reads
+            // the same seam the player's mirror does, so the
+            // rendered crate is exactly the crate the solver and
+            // the player collide), while no placed composition
+            // holds — plus the per-frame third-person player proxy
+            // (from the SAME presented read as the camera, E9's
+            // body-proxy rule) into the one retained buffer. A
+            // placed M5 mesh renders from the attached authored
+            // scene at its authored transform; composing that mesh
+            // with the play-time body transform is the recorded
+            // renderer-contract follow-up (the fallback box is this
+            // rung's visible dynamic crate).
             let Screen::Project(state) = &hub.screen else {
                 unreachable!("playing implies the project screen")
             };
             let play = state.play.as_ref().expect("playing implies the session");
-            play_world.clear();
-            play_world.extend_from_slice(&crate_vertices);
+            push_play_crate(&mut play_world, state, play);
             if play.third_person() {
                 let presented = play.presented();
                 let config = play.config();
