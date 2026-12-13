@@ -1051,8 +1051,12 @@ pub(super) fn decode_family_head(
 // never yield wrong served bytes (the served record and its content
 // are hash-verified against the walk-proven facts, and an unchanged
 // head means no newer scene record can legally exist), and the next
-// walked boundary (any open, any append's validation, or the
-// fallback) refuses the corrupt store. Correctness outranks speed:
+// walked boundary refuses the corrupt store. (Review LOW truth-up:
+// for an APPEND to the unchanged trusted head that boundary is the
+// append's own O(1) cursor validation + the parent record's hash
+// (chain_walk.rs) — deep-row corruption is refused at the NEXT
+// OPEN/fallback/close, not by that append; the append never
+// validates rows it does not touch.) Correctness outranks speed:
 // the flat path serves only what the session's own mandatory walk
 // proved.
 //
@@ -1136,9 +1140,11 @@ pub(super) fn load_latest_document(
         .map_err(|error| format!("open the store at rest: {error}"))?;
     // The head row is read WITHOUT trust: its only sound use here is
     // the equality check against the head the session's walk proved.
-    // A missing row degrades to the walk (which refuses the store
-    // exactly as the verified opens do); a corrupt row is the
-    // at-rest open's own typed error.
+    // A missing row is the at-rest open's own typed error
+    // (read_meta_head has no no-rows-as-None arm — an
+    // outcome-equivalent refusal to the walk's, by the at-rest
+    // mechanism rather than by degrading to it); a corrupt row is
+    // likewise the at-rest typed error.
     let observed = medium
         .observed_head_unverified()
         .map_err(|error| format!("read the observed head: {error}"))?;
