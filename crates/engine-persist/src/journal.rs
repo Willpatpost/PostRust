@@ -3001,22 +3001,30 @@ impl T1Journal {
         // is created once, never unlinked, and outlives any journal
         // data at the path — its presence with no data file means
         // prior journal life (a journal was removed, or a creator
-        // died between the sidecar creation and the data creation —
-        // either way an unintelligible prior state, never a fresh
-        // target; the conservative Option B recovery policy owns
-        // both). The read precedes the lock acquisition because the
-        // acquisition itself creates the sidecar at a fresh root —
-        // this call's own sidecar must never be mistaken for prior
-        // life. A CONCURRENT creator's sidecar is harmless here: a
-        // live creator holds the sidecar's lock across its whole
-        // creation, so this call blocks at the acquisition below
-        // and reads the data existence only after the creator
-        // completed — the prior-life arm below cannot fire on a
-        // live creator's mid-creation state.
+        // died or errored out between the sidecar creation and the
+        // data creation — a lock failure or contention timeout after
+        // the sidecar file was created, a data-create error, or
+        // process death; either way an unintelligible prior state,
+        // never a fresh target; the conservative Option B recovery
+        // policy owns them all). The read precedes the lock
+        // acquisition because the acquisition itself creates the
+        // sidecar at a fresh root — this call's own sidecar must
+        // never be mistaken for prior life. A CONCURRENT creator's
+        // sidecar is harmless here: a live creator holds the
+        // sidecar's lock across its whole creation, so this call
+        // blocks at the acquisition below and reads the data
+        // existence only after the creator completed — the
+        // prior-life arm below cannot fire on a live creator's
+        // mid-creation state.
         let sidecar_preexists = sidecar_lock_exists(path);
         // (PERSIST-RACE) THE CREATION-SERIALIZATION REORDER: the
         // sidecar lock FIRST (see the method doc — the create→lock
-        // gap is the raced window this closes).
+        // gap is the raced window this closes). (Review LOW truth-up:
+        // the disclosed narrowing's trigger is ANY creation attempt
+        // that exits between the sidecar creation and the data-file
+        // creation — creator death or an error return in that window
+        // (e.g. the data create_new failure arm below) — not creator
+        // death alone.)
         let lock = open_lock_file(path)?;
         // The data-existence read is now UNDER the lock —
         // authoritative: no creator is mid-flight.

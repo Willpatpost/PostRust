@@ -4162,11 +4162,13 @@ truncated, empty, legacy, foreign, or history-carrying file is still NEVER
 treated as a fresh creation (Option B's conservative ambiguous-recovery
 policy, unchanged). The reorder makes the preserved-evidence refusals SOUND:
 they can now fire only on genuinely preserved evidence, never on a live
-creator's mid-creation state. The one disclosed semantic narrowing: a creator
-that dies between the sidecar creation and the data-file creation now leaves
-sidecar-without-data — prior-life-shaped and refused conservative (previously
-that sub-window left nothing on disk and a retry started fresh). Both shapes
-already sit inside Option B's crash-during-creation →
+creator's mid-creation state. The one disclosed semantic narrowing (review
+LOW, wording widened to the true trigger): a creation attempt that EXITS
+between the sidecar creation and the data-file creation — creator death,
+or ANY error return in that window such as the data create_new failure
+arm — now leaves sidecar-without-data — prior-life-shaped and refused
+conservative (previously that sub-window left nothing on disk and a retry
+started fresh). Both shapes already sit inside Option B's crash-during-creation →
 separately-authorized-recovery policy; this is the reorder's honest cost, not
 a new recovery debt.
 
