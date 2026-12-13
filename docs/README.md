@@ -12,17 +12,19 @@
 
 ## Entry-document inventory
 
-The twelve live entry documents below are the complete maintained set:
+The thirteen live entry documents below are the complete maintained set:
 the ten guides produced by the post-#252 consolidation, the restored
-[development plan](engineering-excellence/DEVELOPMENT-PLAN.md), and the
-root [contributor map](../README.md). `scripts/ci-docs-gate.sh` checks
-their local links and enforces that the workflow's `pull_request` doc
-paths match this table's set exactly. A doc-only change to any of them
-needs the required checks; no other docs path should trigger them.
+[development plan](engineering-excellence/DEVELOPMENT-PLAN.md), the root
+[contributor map](../README.md), and the owner-ratified
+[engineering law](../AGENTS.md). `scripts/ci-docs-gate.sh` checks their
+local links and enforces that the workflow's `pull_request` doc paths
+match this table's set exactly. A doc-only change to any of them needs
+the required checks; no other docs path should trigger them.
 
 | File | Docs-gate checks it? | `pull_request` watches it? | Should a doc-only change trigger CI? | Load-bearing role |
 | --- | --- | --- | --- | --- |
 | [README.md](../README.md) | Yes | Yes | Yes | Contributor map, crate inventory, build/test entry points |
+| [AGENTS.md](../AGENTS.md) | Yes | Yes | Yes | Owner-ratified engineering law and mandatory first read |
 | [docs/README.md](README.md) | Yes | Yes | Yes | Guide index and shell-completion instructions |
 | [docs/PLAYER-INPUT.md](PLAYER-INPUT.md) | Yes | Yes | Yes | Controls, rebinding, HUD scale; the CLI names this path |
 | [docs/BLENDER-AUTHORING-WALKTHROUGH.md](BLENDER-AUTHORING-WALKTHROUGH.md) | Yes | Yes | Yes | Authoring/export/reopen workflow |
@@ -35,12 +37,13 @@ needs the required checks; no other docs path should trigger them.
 | [docs/engineering-excellence/PROGRAM-REGISTER.md](engineering-excellence/PROGRAM-REGISTER.md) | Yes | Yes | Yes | Live lanes, audit inventory, campaign state |
 | [docs/engineering-excellence/RULINGS.md](engineering-excellence/RULINGS.md) | Yes | Yes | Yes | Owner authority and append-only rulings |
 
-At base `45d01f24` the docs-gate list already contained all twelve, but
-the `pull_request` filter watched only six and still carried the retired
-`docs/dec2*.md` and `docs/depelim*.md` globs (no live files match them).
-The reconciliation adds the missing six watches and removes those globs.
-The docs gate now rejects both a missing entry-document watch and any
-extra docs watch, so the two lists cannot drift apart again.
+At base `45d01f24` the docs-gate list contained the twelve guide/map
+files, but the `pull_request` filter watched only six of them and still
+carried the retired `docs/dec2*.md` and `docs/depelim*.md` globs (no live
+files match them). `AGENTS.md` was outside both lists. The reconciliation
+adds the missing six watches, adds `AGENTS.md` to both lists, and removes
+the retired globs. The docs gate now rejects both a missing entry-document
+watch and any extra docs watch, so the two lists cannot drift apart again.
 
 The filter stays exact — never `docs/**`. The negative control is a
 disposable docs-only PR touching only non-entry files (including names

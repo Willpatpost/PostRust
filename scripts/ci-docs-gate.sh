@@ -47,7 +47,7 @@ trap 'rm -rf "$tmp"' EXIT
 tab=$(printf '\t')
 
 # Keep the expected paths explicit so losing a guide is a failure too.
-ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/BLENDER-AUTHORING-WALKTHROUGH.md
+ENTRY_DOCS="README.md AGENTS.md docs/README.md docs/PLAYER-INPUT.md docs/BLENDER-AUTHORING-WALKTHROUGH.md
 docs/EDITOR-ROADMAP.md docs/engineering-excellence/README.md
 docs/engineering-excellence/ALPHA-PORTABLE.md docs/engineering-excellence/DECISIONS.md
 docs/engineering-excellence/DEVELOPMENT-PLAN.md docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md
