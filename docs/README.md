@@ -8,6 +8,44 @@
 | Check the editor workflow or test display scaling | [Editor roadmap](EDITOR-ROADMAP.md) and [desktop verification](EDITOR-ROADMAP.md#desktop-verification) |
 | Assemble a portable build | [Packaging and qualification](engineering-excellence/ALPHA-PORTABLE.md) |
 | Find a campaign item, design or earlier document | [Engineering index](engineering-excellence/README.md) and [program register](engineering-excellence/PROGRAM-REGISTER.md) |
+| Check which docs-only changes trigger CI | [Entry-document inventory](#entry-document-inventory) |
+
+## Entry-document inventory
+
+The twelve live entry documents below are the complete maintained set:
+the ten guides produced by the post-#252 consolidation, the restored
+[development plan](engineering-excellence/DEVELOPMENT-PLAN.md), and the
+root [contributor map](../README.md). `scripts/ci-docs-gate.sh` checks
+their local links and enforces that the workflow's `pull_request` doc
+paths match this table's set exactly. A doc-only change to any of them
+needs the required checks; no other docs path should trigger them.
+
+| File | Docs-gate checks it? | `pull_request` watches it? | Should a doc-only change trigger CI? | Load-bearing role |
+| --- | --- | --- | --- | --- |
+| [README.md](../README.md) | Yes | Yes | Yes | Contributor map, crate inventory, build/test entry points |
+| [docs/README.md](README.md) | Yes | Yes | Yes | Guide index and shell-completion instructions |
+| [docs/PLAYER-INPUT.md](PLAYER-INPUT.md) | Yes | Yes | Yes | Controls, rebinding, HUD scale; the CLI names this path |
+| [docs/BLENDER-AUTHORING-WALKTHROUGH.md](BLENDER-AUTHORING-WALKTHROUGH.md) | Yes | Yes | Yes | Authoring/export/reopen workflow |
+| [docs/EDITOR-ROADMAP.md](EDITOR-ROADMAP.md) | Yes | Yes | Yes | Editor workflow and desktop verification |
+| [docs/engineering-excellence/README.md](engineering-excellence/README.md) | Yes | Yes | Yes | Engineering control-plane index |
+| [docs/engineering-excellence/ALPHA-PORTABLE.md](engineering-excellence/ALPHA-PORTABLE.md) | Yes | Yes | Yes | Portable packaging and qualification |
+| [docs/engineering-excellence/DECISIONS.md](engineering-excellence/DECISIONS.md) | Yes | Yes | Yes | Design contracts and measured evidence |
+| [docs/engineering-excellence/DEVELOPMENT-PLAN.md](engineering-excellence/DEVELOPMENT-PLAN.md) | Yes | Yes | Yes | Operative lane sequencing and handoffs |
+| [docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md](engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md) | Yes | Yes | Yes | Dependency rulings and the live Vulkan migration record |
+| [docs/engineering-excellence/PROGRAM-REGISTER.md](engineering-excellence/PROGRAM-REGISTER.md) | Yes | Yes | Yes | Live lanes, audit inventory, campaign state |
+| [docs/engineering-excellence/RULINGS.md](engineering-excellence/RULINGS.md) | Yes | Yes | Yes | Owner authority and append-only rulings |
+
+At base `45d01f24` the docs-gate list already contained all twelve, but
+the `pull_request` filter watched only six and still carried the retired
+`docs/dec2*.md` and `docs/depelim*.md` globs (no live files match them).
+The reconciliation adds the missing six watches and removes those globs.
+The docs gate now rejects both a missing entry-document watch and any
+extra docs watch, so the two lists cannot drift apart again.
+
+The filter stays exact — never `docs/**`. The negative control is a
+disposable docs-only PR touching only non-entry files (including names
+that would have matched the retired globs); it must produce no
+`engine-ci` run.
 
 ## Example assets
 
