@@ -1,6 +1,6 @@
 //! Renderer configuration and pure selection policies (Stage 2).
 
-use ash::vk;
+use crate::vulkan::types;
 
 use crate::vulkan::RendererError;
 
@@ -381,9 +381,9 @@ pub(crate) fn resolve_depth_format(
     preference: DepthFormatPreference,
     supports_d24_s8: bool,
     supports_d16: bool,
-    negotiated: vk::Format,
-) -> vk::Format {
-    use vk::Format as F;
+    negotiated: types::Format,
+) -> types::Format {
+    use types::Format as F;
     match preference {
         DepthFormatPreference::Auto => negotiated,
         DepthFormatPreference::ForceD24S8 if supports_d24_s8 => F::D24_UNORM_S8_UINT,
@@ -411,8 +411,8 @@ pub(crate) fn negotiate_depth_format(
     supports_d32: bool,
     supports_d24_s8: bool,
     supports_d16: bool,
-) -> Option<vk::Format> {
-    use vk::Format as F;
+) -> Option<types::Format> {
+    use types::Format as F;
     if supports_d32 {
         Some(F::D32_SFLOAT)
     } else if supports_d24_s8 {
@@ -429,9 +429,9 @@ pub(crate) fn negotiate_depth_format(
 /// mode. Pure function — unit-testable without a GPU.
 pub(crate) fn resolve_present_mode(
     preference: PresentModePreference,
-    supported: &[vk::PresentModeKHR],
-) -> vk::PresentModeKHR {
-    use vk::PresentModeKHR as Mode;
+    supported: &[types::PresentModeKHR],
+) -> types::PresentModeKHR {
+    use types::PresentModeKHR as Mode;
     let has = |mode: Mode| supported.contains(&mode);
     match preference {
         PresentModePreference::Auto | PresentModePreference::Fifo => Mode::FIFO,
@@ -452,8 +452,8 @@ pub(crate) fn resolve_present_mode(
     }
 }
 
-pub(crate) fn present_mode_str(mode: vk::PresentModeKHR) -> &'static str {
-    use vk::PresentModeKHR as Mode;
+pub(crate) fn present_mode_str(mode: types::PresentModeKHR) -> &'static str {
+    use types::PresentModeKHR as Mode;
     match mode {
         Mode::FIFO => "fifo",
         Mode::FIFO_RELAXED => "fifo-relaxed",
@@ -466,8 +466,8 @@ pub(crate) fn present_mode_str(mode: vk::PresentModeKHR) -> &'static str {
 /// The composite-alpha mode's name for the run summary (the
 /// `present_mode_str` discipline — the negotiated surface facts are
 /// observable as strings).
-pub(crate) fn composite_alpha_str(mode: vk::CompositeAlphaFlagsKHR) -> &'static str {
-    use vk::CompositeAlphaFlagsKHR as Alpha;
+pub(crate) fn composite_alpha_str(mode: types::CompositeAlphaFlagsKHR) -> &'static str {
+    use types::CompositeAlphaFlagsKHR as Alpha;
     if mode == Alpha::OPAQUE {
         "opaque"
     } else if mode == Alpha::PRE_MULTIPLIED {
@@ -512,7 +512,7 @@ pub struct CompositeAlphaChoice {
     /// The single-bit mode to request (the Vulkan spec requires a
     /// SUPPORTED mode — an unsupported request is a validation error
     /// strict drivers refuse).
-    pub mode: vk::CompositeAlphaFlagsKHR,
+    pub mode: types::CompositeAlphaFlagsKHR,
     /// The presented-alpha obligation under this mode.
     pub output_alpha: OutputAlphaObligation,
 }
@@ -541,9 +541,9 @@ pub struct CompositeAlphaChoice {
 /// wiring consults this selection at every swapchain creation
 /// (`SwapchainState::build`).
 pub fn resolve_composite_alpha(
-    supported: vk::CompositeAlphaFlagsKHR,
+    supported: types::CompositeAlphaFlagsKHR,
 ) -> Option<CompositeAlphaChoice> {
-    use vk::CompositeAlphaFlagsKHR as Alpha;
+    use types::CompositeAlphaFlagsKHR as Alpha;
     if supported.contains(Alpha::OPAQUE) {
         Some(CompositeAlphaChoice {
             mode: Alpha::OPAQUE,
@@ -954,16 +954,16 @@ impl ArenaBudgets {
 mod tests {
     use super::*;
 
-    fn supported() -> [vk::PresentModeKHR; 1] {
-        [vk::PresentModeKHR::FIFO]
+    fn supported() -> [types::PresentModeKHR; 1] {
+        [types::PresentModeKHR::FIFO]
     }
 
-    fn full() -> [vk::PresentModeKHR; 4] {
+    fn full() -> [types::PresentModeKHR; 4] {
         [
-            vk::PresentModeKHR::FIFO,
-            vk::PresentModeKHR::FIFO_RELAXED,
-            vk::PresentModeKHR::MAILBOX,
-            vk::PresentModeKHR::IMMEDIATE,
+            types::PresentModeKHR::FIFO,
+            types::PresentModeKHR::FIFO_RELAXED,
+            types::PresentModeKHR::MAILBOX,
+            types::PresentModeKHR::IMMEDIATE,
         ]
     }
 
@@ -971,7 +971,7 @@ mod tests {
     fn fifo_is_always_selected_for_auto() {
         assert_eq!(
             resolve_present_mode(PresentModePreference::Auto, &full()),
-            vk::PresentModeKHR::FIFO
+            types::PresentModeKHR::FIFO
         );
     }
 
@@ -979,7 +979,7 @@ mod tests {
     fn mailbox_prefers_mailbox_when_supported() {
         assert_eq!(
             resolve_present_mode(PresentModePreference::Mailbox, &full()),
-            vk::PresentModeKHR::MAILBOX
+            types::PresentModeKHR::MAILBOX
         );
     }
 
@@ -987,7 +987,7 @@ mod tests {
     fn mailbox_falls_back_to_fifo_when_unsupported() {
         assert_eq!(
             resolve_present_mode(PresentModePreference::Mailbox, &supported()),
-            vk::PresentModeKHR::FIFO
+            types::PresentModeKHR::FIFO
         );
     }
 
@@ -995,7 +995,7 @@ mod tests {
     fn immediate_prefers_immediate_when_supported() {
         assert_eq!(
             resolve_present_mode(PresentModePreference::Immediate, &full()),
-            vk::PresentModeKHR::IMMEDIATE
+            types::PresentModeKHR::IMMEDIATE
         );
     }
 
@@ -1003,7 +1003,7 @@ mod tests {
     fn immediate_falls_back_to_fifo_when_unsupported() {
         assert_eq!(
             resolve_present_mode(PresentModePreference::Immediate, &supported()),
-            vk::PresentModeKHR::FIFO
+            types::PresentModeKHR::FIFO
         );
     }
 
@@ -1625,7 +1625,6 @@ mod tests {
 
     #[test]
     fn auto_depth_format_is_always_the_negotiated_pick() {
-        use ash::vk;
         // The finding-4 contract's sharpest edge: Auto must never
         // drift off the negotiated pick, even when the device also
         // supports the forced formats (a resolver that returned
@@ -1636,32 +1635,31 @@ mod tests {
                 DepthFormatPreference::Auto,
                 true,
                 true,
-                vk::Format::D32_SFLOAT
+                types::Format::D32_SFLOAT
             ),
-            vk::Format::D32_SFLOAT
+            types::Format::D32_SFLOAT
         );
         assert_eq!(
             resolve_depth_format(
                 DepthFormatPreference::Auto,
                 false,
                 false,
-                vk::Format::D16_UNORM
+                types::Format::D16_UNORM
             ),
-            vk::Format::D16_UNORM
+            types::Format::D16_UNORM
         );
     }
 
     #[test]
     fn forced_depth_format_honors_support_and_falls_back_cleanly() {
-        use ash::vk;
-        let negotiated = vk::Format::D32_SFLOAT;
+        let negotiated = types::Format::D32_SFLOAT;
         assert_eq!(
             resolve_depth_format(DepthFormatPreference::ForceD24S8, true, true, negotiated),
-            vk::Format::D24_UNORM_S8_UINT
+            types::Format::D24_UNORM_S8_UINT
         );
         assert_eq!(
             resolve_depth_format(DepthFormatPreference::ForceD16, true, true, negotiated),
-            vk::Format::D16_UNORM
+            types::Format::D16_UNORM
         );
         // Unsupported on the device: the negotiated pick, never an
         // invalid device state.
@@ -1687,7 +1685,7 @@ mod tests {
     /// is the only honest witness surface for the edge.
     #[test]
     fn negotiated_depth_pick_matrix_refuses_when_nothing_is_supported() {
-        use vk::Format as F;
+        use types::Format as F;
         // D32 wins whenever it is supported (four combinations).
         assert_eq!(
             negotiate_depth_format(true, true, true),

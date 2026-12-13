@@ -144,10 +144,11 @@
 //!   `destroy_device`'s callers now), with the module's remaining
 //!   interior rides taking their verdicts: the interior instance query
 //!   COLLAPSED (the sky_draw/corner/resources trio — the L3h instance
-//!   clause above), while `VulkanContext::allocate_memory`'s vk-typed
-//!   info face stays a named seam (its un-migrated callers —
-//!   textures.rs ×3 + swapchain.rs — constrain the signature; the
-//!   DeviceTable.allocate_memory field stays masked until then) + the
+//!   clause above), while `VulkanContext::allocate_memory`'s info face
+//!   stayed a named seam until the residue sweep (its callers then all
+//!   constructed the ffi transcription; the wrapper method below
+//!   consumed the DeviceTable.allocate_memory field and retired its
+//!   mask) + the
 //!   L3i record surface the staging migration grew (design §8's MID
 //!   BAND — the largest remaining mid-band module; the module's
 //!   measured receiver-typed set: TWENTY methods across 45 device-call
@@ -195,11 +196,12 @@
 //!   properties` — the two format-probe sites). Every table field +
 //!   signature probe + roundtrip witness pre-existed as L2 material —
 //!   the 99-command surface; the wrapper methods were the only missing
-//!   piece. The module's ONE held device face: the
-//!   `VulkanContext::allocate_memory` vk-info seam — the three texture
-//!   allocation sites keep riding it (the L3g-6/L3h-7 records' clause:
-//!   swapchain.rs's own edge still constrains the signature; the
-//!   DeviceTable.allocate_memory field stays masked with it).
+//!   piece. The module's ONE held device face — the
+//!   `VulkanContext::allocate_memory` vk-info seam — COLLAPSED at the
+//!   residue sweep: the three texture allocation sites construct the
+//!   ffi transcription now and ride the grown `allocate_memory` wrapper
+//!   below (swapchain.rs's edge flipped with them; the
+//!   DeviceTable.allocate_memory mask retired by consumption).
 //! - Plus the L3l record surface the frame migration grew (design §8's
 //!   MID BAND — the BIGGEST SEAM HOLDER of the arc, the pub-face collapse
 //!   point of the L3f-1 row): the module's measured set
@@ -232,11 +234,9 @@
 //!   field + signature probe + roundtrip witness pre-existed (the
 //!   99-command surface — all fifteen verified pre-edit); the wrapper
 //!   methods were the only missing piece. The frame's own vk surface
-//!   collapses to the remaining named holds (the error surface's
-//!   vk::Result normalization — seam 9's shape; the pipelines/
-//!   swapchain-adjacent vk faces their own migrations own;
-//!   `VulkanContext::allocate_memory`'s vk-info seam — the L3g-6/L3h-7/
-//!   L3k-3 records stand).
+//!   collapsed to the remaining named holds; the residue sweep retired
+//!   the last of them (the error surface's `types::Result` normalization
+//!   and `VulkanContext::allocate_memory`'s ffi-info seam).
 //! - Plus the L3m record surface the pipelines migration grew (design
 //!   §8's MID BAND — the MID BAND'S CLOSER: the pass-resource
 //!   aggregate's module measured set, receiver-typed + multiline-aware:
@@ -254,6 +254,17 @@
 //!   roundtrip witnesses pre-existed as L2 material (the 99-command
 //!   surface — verified pre-edit); the wrapper methods were the only
 //!   missing piece).
+//! - Plus the RESIDUE-SWEEP record: `allocate_memory` (the context's
+//!   last ash-Device reader, the L3g-6/L3h-7/L3k-3 bastion's final
+//!   edge). The table field, signature probe, and roundtrip witness were
+//!   L2 material; the wrapper method was the only missing piece. It
+//!   takes the `MemoryAllocateInfo` transcription, passes the same PFN
+//!   args (allocator null), and returns the UNMAPPED `types::Result` to
+//!   the caller's `RendererError::vk` choke; the context's allocation
+//!   counter keeps its exact +1-on-success point. The ash `Device` field
+//!   died with this last reader (the L3p instance-veneer collapse's
+//!   device twin), and the table field's dead-code mask retired by
+//!   consumption (the L3m render-pass-pair precedent).
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -1558,6 +1569,34 @@ impl Device {
     /// contract (the caller's documented safety): nothing references the
     /// allocation (the buffer is destroyed first); allocator null (ash
     /// parity).
+    /// `vkAllocateMemory` — allocates one device-memory region (E-5
+    /// residue: the context's last ash-Device reader moves onto this
+    /// wrapper; the `DeviceTable.allocate_memory` field was L2 material
+    /// and now leaves the module's dead-code mask by consumption). The
+    /// info is the caller's `MemoryAllocateInfo`; allocation callbacks
+    /// are null (the renderer's standing choice); the returned memory is
+    /// the caller's own from success and is freed exactly once by its
+    /// one owner (the `free_memory` sibling). The result rides UNMAPPED
+    /// (the caller's `RendererError::vk` choke keeps the device-loss
+    /// typing — the `create_image` shape).
+    pub fn allocate_memory(
+        &self,
+        allocate_info: &types::MemoryAllocateInfo,
+    ) -> Result<types::DeviceMemory, types::Result> {
+        let mut memory = types::DeviceMemory::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `allocate_info` references a caller-owned local
+        // alive across the call; allocation callbacks null; on success
+        // the memory is the caller's own exactly-once allocation.
+        let result = unsafe {
+            (self.table.allocate_memory)(self.handle, allocate_info, null(), &mut memory)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(memory)
+    }
+
     pub fn free_memory(&self, memory: types::DeviceMemory) {
         // SAFETY: the live device's table command (loaded through this
         // device's GDPA); `memory` is this device's allocation and the

@@ -116,7 +116,7 @@ pub const PASS_FAMILY_MATERIAL_COUNT: usize = 3;
 /// (`shadow_draw.rs`'s `record_depth_pass`), and the reflection's
 /// receiver/redraw and reflected ranges (`reflection_draw.rs`) —
 /// assembles it as a NON-INDEXED TRIANGLE LIST (the pipelines'
-/// `vk::PrimitiveTopology::TRIANGLE_LIST` input-assembly state), so
+/// `types::PrimitiveTopology::TRIANGLE_LIST` input-assembly state), so
 /// a primitive boundary sits at every vertex index that is a
 /// multiple of this constant. A draw/role range boundary that is
 /// NOT such a multiple splits a primitive: the whole-buffer draw
@@ -164,7 +164,7 @@ pub struct TextureExtent {
     /// The extent's height in texels.
     pub height: u32,
     /// The bytes one texel carries (RGBA8 = 4 — the paired upload
-    /// format is `vk::Format::R8G8B8A8_UNORM`).
+    /// format is `types::Format::R8G8B8A8_UNORM`).
     pub bytes_per_texel: u32,
 }
 
@@ -1124,7 +1124,7 @@ impl AdmittedPrimitive {
 /// The width is the STREAM's own property (one buffer, one type):
 /// `U16` when every reference fits a `u16` (the indexer's choice
 /// below 65 536 unique vertices), `U32` otherwise. Vulkan's
-/// `vk::IndexType` maps 1:1.
+/// `types::IndexType` maps 1:1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexStream {
     /// 16-bit indices (2 bytes each).

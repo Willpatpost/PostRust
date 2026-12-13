@@ -132,6 +132,14 @@ pub(crate) mod staging;
 mod swapchain;
 mod uploads;
 
+/// The narrow crate-visible transcription surface for config's pure
+/// policy types (E-5 residue): only the types those policies name. The
+/// ffi module and its full transcription closure stay private to this
+/// tree, so the module-level dead-code allow keeps its original reach.
+pub(crate) mod types {
+    pub(crate) use super::ffi::types::{CompositeAlphaFlagsKHR, Format, PresentModeKHR};
+}
+
 // The T03/T16 transaction surface (renderer.rs consumes these
 // through the `vulkan::` path the S4 split froze).
 pub(crate) use staging::UploadTicketAggregate;
@@ -203,7 +211,6 @@ pub(crate) use swapchain::{
 // Names only this module tree reaches (private bindings: a child sees
 // its ancestors' private names, so the pass families' `super::<name>`
 // import lines are unchanged).
-use ash::vk;
 use context::depth_aspect;
 use resources::{
     ScopedMappedBuffer, create_device_local_buffer_pair, create_device_local_buffer_staged,
@@ -213,6 +220,161 @@ use resources::{
 use swapchain::{drawable_extent, recreate_swapchain};
 use textures::{SamplerPool, Texture};
 
+// The private transcription alias (E-5 residue sweep): the type-literal
+// consumers inside this tree name the ffi types through it; the ffi
+// module itself stays private.
+use ffi::types as ftypes;
+
+// Ash-compatible Debug renderings the public error/refusal text and the
+// pure-policy tests require. The transcriptions carry the values; the
+// enum newtypes deliberately stay narrow, so the registry-name rendering
+// lives here at the vulkan root (the ffi files stay untouched by the
+// residue sweep's boundary). Unknown values fall back to the raw integer
+// exactly as ash's Debug does.
+impl core::fmt::Debug for ftypes::Format {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let name = match *self {
+            Self::UNDEFINED => "UNDEFINED",
+            Self::R5G6B5_UNORM_PACK16 => "R5G6B5_UNORM_PACK16",
+            Self::R8_UNORM => "R8_UNORM",
+            Self::R8G8B8A8_UNORM => "R8G8B8A8_UNORM",
+            Self::R8G8B8A8_SRGB => "R8G8B8A8_SRGB",
+            Self::B8G8R8A8_UNORM => "B8G8R8A8_UNORM",
+            Self::B8G8R8A8_SRGB => "B8G8R8A8_SRGB",
+            Self::B8G8R8A8_SNORM => "B8G8R8A8_SNORM",
+            Self::A8B8G8R8_UNORM_PACK32 => "A8B8G8R8_UNORM_PACK32",
+            Self::A8B8G8R8_SRGB_PACK32 => "A8B8G8R8_SRGB_PACK32",
+            Self::R16G16B16A16_UNORM => "R16G16B16A16_UNORM",
+            Self::R16G16B16A16_SFLOAT => "R16G16B16A16_SFLOAT",
+            Self::R32G32_SFLOAT => "R32G32_SFLOAT",
+            Self::R32G32B32_SFLOAT => "R32G32B32_SFLOAT",
+            Self::R32G32B32A32_UINT => "R32G32B32A32_UINT",
+            Self::R32G32B32A32_SFLOAT => "R32G32B32A32_SFLOAT",
+            Self::D16_UNORM => "D16_UNORM",
+            Self::D32_SFLOAT => "D32_SFLOAT",
+            Self::D24_UNORM_S8_UINT => "D24_UNORM_S8_UINT",
+            _ => return write!(f, "{}", self.as_raw()),
+        };
+        f.write_str(name)
+    }
+}
+
+impl core::fmt::Debug for ftypes::PresentModeKHR {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let name = match *self {
+            Self::IMMEDIATE => "IMMEDIATE",
+            Self::MAILBOX => "MAILBOX",
+            Self::FIFO => "FIFO",
+            Self::FIFO_RELAXED => "FIFO_RELAXED",
+            _ => return write!(f, "{}", self.as_raw()),
+        };
+        f.write_str(name)
+    }
+}
+
+/// Ash's `VkResult` Debug spelling as a Display adapter — the error text
+/// stays byte-identical for EVERY registry result value, not just the
+/// named constants (unknown values print their raw integer, ash's exact
+/// fallback). The transcription's own Debug covers its named constants;
+/// this adapter closes the extension-value tail at the error surface
+/// without touching the ffi boundary.
+pub(crate) struct VkResultText(pub(crate) ftypes::Result);
+
+impl VkResultText {
+    fn write_to(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let raw = self.0.as_raw();
+        match raw {
+            0 => f.write_str("SUCCESS"),
+            1 => f.write_str("NOT_READY"),
+            2 => f.write_str("TIMEOUT"),
+            3 => f.write_str("EVENT_SET"),
+            4 => f.write_str("EVENT_RESET"),
+            5 => f.write_str("INCOMPLETE"),
+            -1 => f.write_str("ERROR_OUT_OF_HOST_MEMORY"),
+            -2 => f.write_str("ERROR_OUT_OF_DEVICE_MEMORY"),
+            -3 => f.write_str("ERROR_INITIALIZATION_FAILED"),
+            -4 => f.write_str("ERROR_DEVICE_LOST"),
+            -5 => f.write_str("ERROR_MEMORY_MAP_FAILED"),
+            -6 => f.write_str("ERROR_LAYER_NOT_PRESENT"),
+            -7 => f.write_str("ERROR_EXTENSION_NOT_PRESENT"),
+            -8 => f.write_str("ERROR_FEATURE_NOT_PRESENT"),
+            -9 => f.write_str("ERROR_INCOMPATIBLE_DRIVER"),
+            -10 => f.write_str("ERROR_TOO_MANY_OBJECTS"),
+            -11 => f.write_str("ERROR_FORMAT_NOT_SUPPORTED"),
+            -12 => f.write_str("ERROR_FRAGMENTED_POOL"),
+            -13 => f.write_str("ERROR_UNKNOWN"),
+            -1000000000 => f.write_str("ERROR_SURFACE_LOST_KHR"),
+            -1000000001 => f.write_str("ERROR_NATIVE_WINDOW_IN_USE_KHR"),
+            1000001003 => f.write_str("SUBOPTIMAL_KHR"),
+            -1000001004 => f.write_str("ERROR_OUT_OF_DATE_KHR"),
+            -1000003001 => f.write_str("ERROR_INCOMPATIBLE_DISPLAY_KHR"),
+            -1000011001 => f.write_str("ERROR_VALIDATION_FAILED_EXT"),
+            -1000012000 => f.write_str("ERROR_INVALID_SHADER_NV"),
+            -1000174001 => f.write_str("ERROR_NOT_PERMITTED_KHR"),
+            1000268000 => f.write_str("THREAD_IDLE_KHR"),
+            1000268001 => f.write_str("THREAD_DONE_KHR"),
+            1000268002 => f.write_str("OPERATION_DEFERRED_KHR"),
+            1000268003 => f.write_str("OPERATION_NOT_DEFERRED_KHR"),
+            -1000338000 => f.write_str("ERROR_COMPRESSION_EXHAUSTED_EXT"),
+            1000482000 => f.write_str("INCOMPATIBLE_SHADER_BINARY_EXT"),
+            -1000069000 => f.write_str("ERROR_OUT_OF_POOL_MEMORY"),
+            -1000072003 => f.write_str("ERROR_INVALID_EXTERNAL_HANDLE"),
+            -1000161000 => f.write_str("ERROR_FRAGMENTATION"),
+            1000297000 => f.write_str("PIPELINE_COMPILE_REQUIRED"),
+            x => write!(f, "{x}"),
+        }
+    }
+}
+
+impl core::fmt::Display for VkResultText {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.write_to(f)
+    }
+}
+
+impl core::fmt::Debug for VkResultText {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.write_to(f)
+    }
+}
+
+impl core::fmt::Debug for ftypes::ImageAspectFlags {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // Ash's `debug_flags` shape (same algorithm as the composite-alpha
+        // flags above): known names joined, unknown remainder in binary.
+        let mut accum = u64::from(self.as_raw());
+        let mut first = true;
+        for (bit, name) in [
+            (0x1, "COLOR"),
+            (0x2, "DEPTH"),
+            (0x4, "STENCIL"),
+            (0x8, "METADATA"),
+            (0x80, "MEMORY_PLANE_0_EXT"),
+            (0x100, "MEMORY_PLANE_1_EXT"),
+            (0x200, "MEMORY_PLANE_2_EXT"),
+            (0x400, "MEMORY_PLANE_3_EXT"),
+            (0x10, "PLANE_0"),
+            (0x20, "PLANE_1"),
+            (0x40, "PLANE_2"),
+        ] {
+            if accum & bit == bit {
+                if !first {
+                    f.write_str(" | ")?;
+                }
+                f.write_str(name)?;
+                first = false;
+                accum &= !bit;
+            }
+        }
+        if accum != 0 {
+            if !first {
+                f.write_str(" | ")?;
+            }
+            write!(f, "{accum:b}")?;
+        }
+        Ok(())
+    }
+}
 /// Upper bound for any host-side fence wait (nanoseconds). A stuck
 /// submission must surface as an error the application can report,
 /// never as an unresponsive window (rig finding 2026-10-20: pacing
@@ -222,7 +384,7 @@ const WAIT_TIMEOUT_NS: u64 = 2_000_000_000;
 
 /// Why the renderer could not initialize — environment limitations are
 /// distinct from application/runtime errors (Stage 2 authorization, item 1).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum RendererError {
     /// The Vulkan loader library is absent (no Vulkan runtime installed).
     NoLoader(String),
@@ -256,7 +418,7 @@ pub enum RendererError {
         /// The Vulkan query that failed (verbatim call name).
         step: &'static str,
         /// The Vulkan result the query returned.
-        error: vk::Result,
+        error: ftypes::Result,
     },
     /// A Vulkan call failed at runtime.
     Vulkan(String),
@@ -366,8 +528,55 @@ pub enum RendererError {
     },
 }
 
+impl core::fmt::Debug for RendererError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::NoLoader(message) => f.debug_tuple("NoLoader").field(message).finish(),
+            Self::NoDevice(message) => f.debug_tuple("NoDevice").field(message).finish(),
+            Self::NoDepthFormat => f.write_str("NoDepthFormat"),
+            Self::DeviceSelection { step, error } => f
+                .debug_struct("DeviceSelection")
+                .field("step", step)
+                .field("error", &VkResultText(*error))
+                .finish(),
+            Self::Vulkan(message) => f.debug_tuple("Vulkan").field(message).finish(),
+            Self::Surface(message) => f.debug_tuple("Surface").field(message).finish(),
+            Self::CaptureOutstanding => f.write_str("CaptureOutstanding"),
+            Self::CaptureUnsupportedFormat(message) => f
+                .debug_tuple("CaptureUnsupportedFormat")
+                .field(message)
+                .finish(),
+            Self::CaptureSizingOverflow => f.write_str("CaptureSizingOverflow"),
+            Self::CaptureDropped(message) => {
+                f.debug_tuple("CaptureDropped").field(message).finish()
+            }
+            Self::ProxyPack(error) => f.debug_tuple("ProxyPack").field(error).finish(),
+            Self::PosePack(error) => f.debug_tuple("PosePack").field(error).finish(),
+            Self::StagingCapacity {
+                requested,
+                capacity,
+            } => f
+                .debug_struct("StagingCapacity")
+                .field("requested", requested)
+                .field("capacity", capacity)
+                .finish(),
+            Self::InjectedFault(message) => f.debug_tuple("InjectedFault").field(message).finish(),
+            Self::FrameSlotUnrecoverable { source, release } => f
+                .debug_struct("FrameSlotUnrecoverable")
+                .field("source", source)
+                .field("release", release)
+                .finish(),
+            Self::DeviceLost { operation } => f
+                .debug_struct("DeviceLost")
+                .field("operation", operation)
+                .finish(),
+            Self::StuckFence { site } => f.debug_struct("StuckFence").field("site", site).finish(),
+        }
+    }
+}
+
 impl RendererError {
-    pub(crate) fn vk(result: vk::Result, what: &str) -> Self {
+    pub(crate) fn vk(result: ftypes::Result, what: &str) -> Self {
         // CA-13 (F13/A14): device loss is TYPED at the single choke
         // point every flattened conversion funnels through — the
         // operation context rides the variant and the renderer's
@@ -375,11 +584,12 @@ impl RendererError {
         // formatted-string conversion (out-of-date is handled typed
         // BEFORE this point at its two sites; the acquire timeout
         // has its own arm).
-        if result == vk::Result::ERROR_DEVICE_LOST {
+        if result == ftypes::Result::ERROR_DEVICE_LOST {
             RendererError::DeviceLost {
                 operation: what.to_string(),
             }
         } else {
+            let result = VkResultText(result);
             RendererError::Vulkan(format!("{what}: {result:?}"))
         }
     }
@@ -661,14 +871,14 @@ pub(crate) enum FenceTimeoutClass {
     Signaled,
     Stuck,
     DeviceLost,
-    PollError(vk::Result),
+    PollError(ftypes::Result),
 }
 
-pub(crate) fn classify_fence_timeout(poll: Result<bool, vk::Result>) -> FenceTimeoutClass {
+pub(crate) fn classify_fence_timeout(poll: Result<bool, ftypes::Result>) -> FenceTimeoutClass {
     match poll {
         Ok(signaled) if signaled => FenceTimeoutClass::Signaled,
         Ok(_) => FenceTimeoutClass::Stuck,
-        Err(vk::Result::ERROR_DEVICE_LOST) => FenceTimeoutClass::DeviceLost,
+        Err(ftypes::Result::ERROR_DEVICE_LOST) => FenceTimeoutClass::DeviceLost,
         Err(error) => FenceTimeoutClass::PollError(error),
     }
 }
@@ -683,14 +893,14 @@ pub(crate) enum FencePoll {
     Signaled,
     Pending,
     DeviceLost,
-    Failed(vk::Result),
+    Failed(ftypes::Result),
 }
 
-pub(crate) fn classify_fence_status(poll: Result<bool, vk::Result>) -> FencePoll {
+pub(crate) fn classify_fence_status(poll: Result<bool, ftypes::Result>) -> FencePoll {
     match poll {
         Ok(signaled) if signaled => FencePoll::Signaled,
         Ok(_) => FencePoll::Pending,
-        Err(vk::Result::ERROR_DEVICE_LOST) => FencePoll::DeviceLost,
+        Err(ftypes::Result::ERROR_DEVICE_LOST) => FencePoll::DeviceLost,
         Err(error) => FencePoll::Failed(error),
     }
 }
@@ -710,11 +920,14 @@ impl std::fmt::Display for RendererError {
                 "no supported depth format: the device's optimal tiling supports none of the \
                  probed formats (D32_SFLOAT / D24_UNORM_S8_UINT / D16_UNORM)"
             ),
-            RendererError::DeviceSelection { step, error } => write!(
-                f,
-                "physical-device selection failed at {step}: {error:?} (a Vulkan query error, \
+            RendererError::DeviceSelection { step, error } => {
+                let error = VkResultText(*error);
+                write!(
+                    f,
+                    "physical-device selection failed at {step}: {error:?} (a Vulkan query error, \
                  not the no-qualifying-device case)"
-            ),
+                )
+            }
             RendererError::Vulkan(message) => write!(f, "Vulkan error: {message}"),
             RendererError::Surface(message) => {
                 write!(f, "SDL could not create the Vulkan surface: {message}")
@@ -880,11 +1093,11 @@ mod policy_tests {
     #[test]
     fn device_lost_is_typed_at_the_conversion_choke_point() {
         for (result, what) in [
-            (vk::Result::ERROR_DEVICE_LOST, "acquire_next_image"),
-            (vk::Result::ERROR_DEVICE_LOST, "queue_submit"),
-            (vk::Result::ERROR_DEVICE_LOST, "queue_present"),
-            (vk::Result::ERROR_DEVICE_LOST, "device_wait_idle"),
-            (vk::Result::ERROR_DEVICE_LOST, "wait image fence"),
+            (ftypes::Result::ERROR_DEVICE_LOST, "acquire_next_image"),
+            (ftypes::Result::ERROR_DEVICE_LOST, "queue_submit"),
+            (ftypes::Result::ERROR_DEVICE_LOST, "queue_present"),
+            (ftypes::Result::ERROR_DEVICE_LOST, "device_wait_idle"),
+            (ftypes::Result::ERROR_DEVICE_LOST, "wait image fence"),
         ] {
             match RendererError::vk(result, what) {
                 RendererError::DeviceLost { operation } => {
@@ -896,15 +1109,15 @@ mod policy_tests {
         // The neighbors stay strings — the audit's own correction:
         // ONLY the device-loss class is lifted out of the flattening.
         assert!(matches!(
-            RendererError::vk(vk::Result::ERROR_OUT_OF_DATE_KHR, "queue_present"),
+            RendererError::vk(ftypes::Result::ERROR_OUT_OF_DATE_KHR, "queue_present"),
             RendererError::Vulkan(_)
         ));
         assert!(matches!(
-            RendererError::vk(vk::Result::ERROR_INITIALIZATION_FAILED, "create_buffer"),
+            RendererError::vk(ftypes::Result::ERROR_INITIALIZATION_FAILED, "create_buffer"),
             RendererError::Vulkan(_)
         ));
         let RendererError::Vulkan(text) =
-            RendererError::vk(vk::Result::ERROR_OUT_OF_DATE_KHR, "queue_present")
+            RendererError::vk(ftypes::Result::ERROR_OUT_OF_DATE_KHR, "queue_present")
         else {
             unreachable!("checked above")
         };
@@ -950,7 +1163,7 @@ mod policy_tests {
     fn device_selection_failure_names_step_and_vk_error() {
         let text = RendererError::DeviceSelection {
             step: "enumerate_physical_devices",
-            error: vk::Result::ERROR_INITIALIZATION_FAILED,
+            error: ftypes::Result::ERROR_INITIALIZATION_FAILED,
         }
         .to_string();
         assert!(
@@ -1271,13 +1484,13 @@ mod policy_tests {
             FenceTimeoutClass::Stuck
         ));
         assert!(matches!(
-            classify_fence_timeout(Err(vk::Result::ERROR_DEVICE_LOST)),
+            classify_fence_timeout(Err(ftypes::Result::ERROR_DEVICE_LOST)),
             FenceTimeoutClass::DeviceLost
         ));
         for other in [
-            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
-            vk::Result::ERROR_INITIALIZATION_FAILED,
-            vk::Result::ERROR_SURFACE_LOST_KHR,
+            ftypes::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+            ftypes::Result::ERROR_INITIALIZATION_FAILED,
+            ftypes::Result::ERROR_SURFACE_LOST_KHR,
         ] {
             assert!(matches!(
                 classify_fence_timeout(Err(other)),
@@ -1301,12 +1514,12 @@ mod policy_tests {
             FencePoll::Pending
         ));
         assert!(matches!(
-            classify_fence_status(Err(vk::Result::ERROR_DEVICE_LOST)),
+            classify_fence_status(Err(ftypes::Result::ERROR_DEVICE_LOST)),
             FencePoll::DeviceLost
         ));
         assert!(matches!(
-            classify_fence_status(Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)),
-            FencePoll::Failed(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)
+            classify_fence_status(Err(ftypes::Result::ERROR_OUT_OF_DEVICE_MEMORY)),
+            FencePoll::Failed(ftypes::Result::ERROR_OUT_OF_DEVICE_MEMORY)
         ));
     }
 }

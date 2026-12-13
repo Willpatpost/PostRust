@@ -48,7 +48,6 @@
 
 mod record;
 mod upload;
-use ash::vk;
 pub(crate) use record::RecordedCaptures;
 use record::record_command_buffer;
 use upload::upload_frame_data;
@@ -426,9 +425,7 @@ impl FrameState {
         self.command_pool = ctx
             .ffi_device()
             .create_command_pool(&pool_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_command_pool")
-            })?;
+            .map_err(|error| RendererError::vk(error, "create_command_pool"))?;
         // Allocated from the pool just created (installed above,
         // alive); the count is FRAMES_IN_FLIGHT, so every slot's buffer
         // is a distinct fresh handle owned by this state (the pool's
@@ -442,12 +439,7 @@ impl FrameState {
         self.command_buffers = ctx
             .ffi_device()
             .allocate_command_buffers(&allocate_info)
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "allocate_command_buffers",
-                )
-            })?;
+            .map_err(|error| RendererError::vk(error, "allocate_command_buffers"))?;
 
         for _ in 0..FRAMES_IN_FLIGHT {
             // A fresh device object (this slot's acquire semaphore)
@@ -456,9 +448,7 @@ impl FrameState {
             let semaphore = ctx
                 .ffi_device()
                 .create_semaphore(&ftypes::SemaphoreCreateInfo::default())
-                .map_err(|error| {
-                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_semaphore")
-                })?;
+                .map_err(|error| RendererError::vk(error, "create_semaphore"))?;
             self.image_available.push(semaphore);
             // A fresh device object (this slot's submission fence)
             // created SIGNALED, so the slot's first fence wait passes
@@ -471,9 +461,7 @@ impl FrameState {
                     flags: ftypes::FenceCreateFlags::SIGNALED,
                     ..Default::default()
                 })
-                .map_err(|error| {
-                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_fence")
-                })?;
+                .map_err(|error| RendererError::vk(error, "create_fence"))?;
             self.in_flight.push(fence);
         }
         self.sync_present_semaphores(ctx, swapchain_image_count)?;
@@ -488,12 +476,10 @@ impl FrameState {
                 query_count: FRAMES_IN_FLIGHT * 2,
                 ..Default::default()
             };
-            self.timestamp_pool =
-                ctx.ffi_device()
-                    .create_query_pool(&query_info)
-                    .map_err(|error| {
-                        RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_query_pool")
-                    })?;
+            self.timestamp_pool = ctx
+                .ffi_device()
+                .create_query_pool(&query_info)
+                .map_err(|error| RendererError::vk(error, "create_query_pool"))?;
         }
         Ok(())
     }
@@ -515,12 +501,7 @@ impl FrameState {
             let semaphore = ctx
                 .ffi_device()
                 .create_semaphore(&ftypes::SemaphoreCreateInfo::default())
-                .map_err(|error| {
-                    RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
-                        "create present semaphore",
-                    )
-                })?;
+                .map_err(|error| RendererError::vk(error, "create present semaphore"))?;
             self.present_semaphores.push(semaphore);
         }
         // T06 §4.4: the first-use table grows with the per-image
@@ -1125,13 +1106,12 @@ fn validate_proxy_materials(
             // own migration): corner.rs is migrated and THIS array is
             // this file's plumbing currency — the material sets are the
             // ffi transcription's now, the array is ffi-typed, and the
-            // L3d-era `vk::DescriptorSet::from_raw` round-trips are
+            // L3d-era `ftypes::DescriptorSet::from_raw` round-trips are
             // DELETED, not accumulated (the L3b truth-up law). The
-            // array feeds the scene recorder's ffi call edge as a
-            // same-typed handoff (the L3a-2 pair's scene-record half)
-            // and the post chain's recorder through post_draw.rs's
-            // `PostFrameInputs` field (un-migrated — design §8's LAST
-            // band; that edge converts at the literal, named).
+            // array feeds the scene recorder's ffi call edge and the
+            // post chain's recorder through post_draw.rs's
+            // `PostFrameInputs` field as same-typed handoffs (both
+            // faces are the ffi transcription now).
             let npc_set = corner.material_set(upload.npc_material);
             let vehicle_set = corner.material_set(upload.vehicle_material);
             let rain_set = corner.material_set(upload.rain_material);
@@ -1198,31 +1178,30 @@ fn wait_slot_fence(
         Ok(()) => {}
         // L3l: the timeout classification's exact shape (the L3i
         // staging migration's — the poll is the classification's one
-        // read; the ffi result converts at the classifier's edge —
-        // seam 9's name, the registry's own codes).
-        Err(ftypes::Result::TIMEOUT) => match classify_fence_timeout(
-            ctx.ffi_device()
-                .get_fence_status(frames.in_flight[slot])
-                .map_err(|error| vk::Result::from_raw(error.as_raw())),
-        ) {
-            FenceTimeoutClass::Signaled => {}
-            FenceTimeoutClass::Stuck => {
-                return Err(RendererError::StuckFence {
-                    site: "wait_slot_fence (the slot's previous submission)",
-                });
+        // read; the ffi result rides the types::Result choke at the
+        // classifier's edge).
+        Err(ftypes::Result::TIMEOUT) => {
+            match classify_fence_timeout(ctx.ffi_device().get_fence_status(frames.in_flight[slot]))
+            {
+                FenceTimeoutClass::Signaled => {}
+                FenceTimeoutClass::Stuck => {
+                    return Err(RendererError::StuckFence {
+                        site: "wait_slot_fence (the slot's previous submission)",
+                    });
+                }
+                FenceTimeoutClass::DeviceLost => {
+                    return Err(RendererError::DeviceLost {
+                        operation: "get_fence_status (slot fence, after wait timeout)".into(),
+                    });
+                }
+                FenceTimeoutClass::PollError(error) => {
+                    return Err(RendererError::vk(error, "get_fence_status (slot fence)"));
+                }
             }
-            FenceTimeoutClass::DeviceLost => {
-                return Err(RendererError::DeviceLost {
-                    operation: "get_fence_status (slot fence, after wait timeout)".into(),
-                });
-            }
-            FenceTimeoutClass::PollError(error) => {
-                return Err(RendererError::vk(error, "get_fence_status (slot fence)"));
-            }
-        },
+        }
         Err(error) => {
             return Err(RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
+                error,
                 "wait_for_fences (slot fence timed out — a submission never completed; \
                  presenting faster than the present mode drains?)",
             ));
@@ -1279,9 +1258,9 @@ fn acquire_with_retry(
     //   the first site only, so the retry acquire inside the
     //   out-of-date arm remains structurally real.
     let mut acquire_result = if ctx.take_acquire_device_lost() {
-        Err(vk::Result::ERROR_DEVICE_LOST)
+        Err(ftypes::Result::ERROR_DEVICE_LOST)
     } else if ctx.take_acquire_out_of_date() {
-        Err(vk::Result::ERROR_OUT_OF_DATE_KHR)
+        Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR)
     } else {
         // L3l (the L3f-3 quintet's COLLAPSE — frame.rs's own migration):
         // the acquire command rides OUR SwapchainLoader (the ash
@@ -1289,9 +1268,9 @@ fn acquire_with_retry(
         // collapsed consumers) and BOTH state handles are the ffi
         // transcription's currency now — the former vk→ffi round-trips
         // are same-typed handoffs, DELETED not accumulated (the L3b
-        // truth-up law); the result still normalizes at the choke (the
-        // error surface's own migration is the final landing's — seam
-        // 9's name). Vulkan contract (the replaced call's safety,
+        // truth-up law); the result rides the types::Result choke (the
+        // error surface's residue-sweep flip). Vulkan contract (the
+        // replaced call's safety,
         // unchanged): the swapchain and acquire-semaphore handles are
         // the live states' own; the semaphore is unsignaled at this call
         // (the slot's previous acquire's signal was consumed by that
@@ -1299,17 +1278,15 @@ fn acquire_with_retry(
         // drain/replacement proof; a fresh slot's semaphore starts
         // unsignaled), and the null fence means no fence signal to
         // reconcile on error.
-        ctx.swapchain_loader
-            .acquire_next_image(
-                swapchain.swapchain,
-                100_000_000,
-                frames.image_available[slot],
-                ftypes::Fence::null(),
-            )
-            .map_err(|error| vk::Result::from_raw(error.as_raw()))
+        ctx.swapchain_loader.acquire_next_image(
+            swapchain.swapchain,
+            100_000_000,
+            frames.image_available[slot],
+            ftypes::Fence::null(),
+        )
     };
     let mut recreated = false;
-    if let Err(vk::Result::ERROR_OUT_OF_DATE_KHR) = acquire_result {
+    if let Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR) = acquire_result {
         // The out-of-date inline recreation uses prepare_after_recreation
         // to handle probe, recreate, state-ensure, target-ensure, capture-ensure,
         // and retry acquire (finding 20, Phase A; findings 3-8).
@@ -1335,15 +1312,12 @@ fn acquire_with_retry(
                 // images); the semaphore is still unsignaled — the
                 // out-of-date acquire signaled nothing (the driver
                 // contract the injected knob models verbatim).
-                acquire_result = ctx
-                    .swapchain_loader
-                    .acquire_next_image(
-                        swapchain.swapchain,
-                        100_000_000,
-                        frames.image_available[slot],
-                        ftypes::Fence::null(),
-                    )
-                    .map_err(|error| vk::Result::from_raw(error.as_raw()));
+                acquire_result = ctx.swapchain_loader.acquire_next_image(
+                    swapchain.swapchain,
+                    100_000_000,
+                    frames.image_available[slot],
+                    ftypes::Fence::null(),
+                );
             }
         }
     }
@@ -1353,11 +1327,11 @@ fn acquire_with_retry(
             suboptimal,
             recreated,
         }),
-        Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+        Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR) => {
             frames.needs_recreate = true;
             Ok(Acquisition::Deferred)
         }
-        Err(vk::Result::TIMEOUT) => Err(RendererError::Vulkan(
+        Err(ftypes::Result::TIMEOUT) => Err(RendererError::Vulkan(
             "acquire_next_image timed out: no swapchain image became available in 100 ms \
              (present mode not draining — vsync-locked FIFO paced beyond the display rate?)"
                 .into(),
@@ -1394,7 +1368,7 @@ fn guard_image_and_read_timestamps(
             // reads — bounded by WAIT_TIMEOUT_NS. L3l: the wait/poll
             // ride our chain (the wrappers carry the unsafe inside); the
             // classification's exact shape as the slot wait (the L3i
-            // migration's — seam 9's edge conversion).
+            // migration's — the types::Result choke).
             let waited = ctx
                 .ffi_device()
                 .wait_for_fences(&[*image_fence], true, WAIT_TIMEOUT_NS);
@@ -1406,10 +1380,7 @@ fn guard_image_and_read_timestamps(
                 Err(ftypes::Result::TIMEOUT) => {
                     // The guarded image's own fence; the poll is the
                     // classification's one read (the pure classifier).
-                    let polled = ctx
-                        .ffi_device()
-                        .get_fence_status(*image_fence)
-                        .map_err(|error| vk::Result::from_raw(error.as_raw()));
+                    let polled = ctx.ffi_device().get_fence_status(*image_fence);
                     match classify_fence_timeout(polled) {
                         FenceTimeoutClass::Signaled => {}
                         FenceTimeoutClass::Stuck => {
@@ -1430,7 +1401,7 @@ fn guard_image_and_read_timestamps(
                 }
                 Err(error) => {
                     return Err(RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
+                        error,
                         "wait image fence (timed out — a submission never completed)",
                     ));
                 }
@@ -1486,7 +1457,7 @@ fn commit_slot_fence(
     // deferred-reset contract this fn's doc carries).
     ctx.ffi_device()
         .reset_fences(&[frames.in_flight[slot]])
-        .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), "reset_fences"))?;
+        .map_err(|error| RendererError::vk(error, "reset_fences"))?;
     Ok(())
 }
 
@@ -1656,9 +1627,9 @@ fn dispose_failed_acquisition(
         // from the SAME slice its pointer rides (the L2b
         // count/pointer-pair law — the state's handles are the ffi
         // transcription's now, the former vk→ffi round-trips DELETED,
-        // not accumulated); the result still normalizes at the choke
-        // (the error surface's own migration is the final landing's —
-        // seam 9's name). Vulkan contract (the replaced call's safety,
+        // not accumulated); the result rides the types::Result choke
+        // (the error surface's residue-sweep flip). Vulkan contract
+        // (the replaced call's safety,
         // unchanged): the WSI-canonical release present — the swapchain
         // and image index are the acquired live ones, and the wait
         // consumes the acquire semaphore's signal at the presentation
@@ -1679,7 +1650,6 @@ fn dispose_failed_acquisition(
         match ctx
             .swapchain_loader
             .queue_present(ctx.graphics_queue, &present_info)
-            .map_err(|error| vk::Result::from_raw(error.as_raw()))
         {
             Ok(suboptimal) => {
                 if suboptimal {
@@ -1695,7 +1665,7 @@ fn dispose_failed_acquisition(
                 }
                 true
             }
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+            Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR) => {
                 // The normal present path's own deferred arm: the
                 // presentation is gone, the recreation intent and the
                 // deferral hint latch. A rejected present may not have
@@ -1759,12 +1729,7 @@ fn dispose_failed_acquisition(
                         ..Default::default()
                     },
                 )
-                .map_err(|error| {
-                    RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
-                        "release transition begin",
-                    )
-                })?;
+                .map_err(|error| RendererError::vk(error, "release transition begin"))?;
             // The command buffer is recording; the image is the acquired
             // swapchain image (the reset at the top of this disposal
             // discarded any partial recording — the frame's commands
@@ -1798,12 +1763,7 @@ fn dispose_failed_acquisition(
             );
             ctx.ffi_device()
                 .end_command_buffer(command)
-                .map_err(|error| {
-                    RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
-                        "release transition end",
-                    )
-                })?;
+                .map_err(|error| RendererError::vk(error, "release transition end"))?;
             let wait_semaphores = [frames.image_available[slot]];
             let wait_stages = [acquire_stage];
             let signal_semaphores = [present_semaphore];
@@ -1828,12 +1788,7 @@ fn dispose_failed_acquisition(
             // this disposal returns).
             ctx.ffi_device()
                 .queue_submit(ctx.graphics_queue, &submits, ftypes::Fence::null())
-                .map_err(|error| {
-                    RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
-                        "release transition submit",
-                    )
-                })
+                .map_err(|error| RendererError::vk(error, "release transition submit"))
         })();
         if let Err(release_error) = transition {
             return RendererError::FrameSlotUnrecoverable {
@@ -1869,7 +1824,6 @@ fn dispose_failed_acquisition(
         match ctx
             .swapchain_loader
             .queue_present(ctx.graphics_queue, &present_info)
-            .map_err(|error| vk::Result::from_raw(error.as_raw()))
         {
             Ok(suboptimal) => {
                 if suboptimal {
@@ -1880,7 +1834,7 @@ fn dispose_failed_acquisition(
                 }
                 true
             }
-            Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+            Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR) => {
                 mark_suboptimal(&mut frames.needs_recreate);
                 frames.surface_probe_pending = true;
                 // The acquire semaphore was consumed by the
@@ -1916,12 +1870,7 @@ fn dispose_failed_acquisition(
             // An empty-batch submission with the fence — the
             // signal-a-fence idiom; no command buffers, no waits.
             .queue_submit(ctx.graphics_queue, &[], fence)
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "release submit (fence heal)",
-                )
-            })
+            .map_err(|error| RendererError::vk(error, "release submit (fence heal)"))
         {
             return RendererError::FrameSlotUnrecoverable {
                 source: Box::new(error),
@@ -1973,14 +1922,10 @@ fn dispose_failed_acquisition(
         }) {
             return RendererError::FrameSlotUnrecoverable {
                 source: Box::new(error),
-                // L3l: the helper's refusal converts at the choke (the
-                // error surface's own migration is the final landing's
-                // — seam 9's name; the ffi result's registry code rides
-                // value-identically).
-                release: Box::new(RendererError::vk(
-                    vk::Result::from_raw(release_error.as_raw()),
-                    operation,
-                )),
+                // L3l: the helper's refusal rides the types::Result
+                // choke (the error surface's residue-sweep flip; the
+                // ffi result's registry code is value-identical).
+                release: Box::new(RendererError::vk(release_error, operation)),
             };
         }
     }
@@ -2108,7 +2053,7 @@ fn submit_command_buffer(
     // device-loss typing stays — no drift).
     ctx.ffi_device()
         .queue_submit(ctx.graphics_queue, &[submit_info], frames.in_flight[slot])
-        .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), "queue_submit"))?;
+        .map_err(|error| RendererError::vk(error, "queue_submit"))?;
     // T06 §4.4: a COMPLETED render submission leaves the acquired
     // image in `PRESENT_SRC` (the render pass's final layout) — the
     // first-use tracking marks it, so a later failed frame's
@@ -2145,8 +2090,8 @@ fn present_image(
     // the present rides OUR SwapchainLoader; the info counts state each
     // slice's own length (the L2b count/pointer-pair law — the handles
     // are the ffi transcription's now, the former round-trips DELETED);
-    // the result still normalizes at the choke (the error surface's own
-    // migration is the final landing's — seam 9's name). Vulkan
+    // the result rides the types::Result choke (the error surface's
+    // residue-sweep flip). Vulkan
     // contract (the replaced call's safety, unchanged): it waits the
     // image's present semaphore (signaled by the submission above) on
     // the acquired live swapchain and index; the result arms below
@@ -2165,8 +2110,7 @@ fn present_image(
     };
     let result = ctx
         .swapchain_loader
-        .queue_present(ctx.graphics_queue, &present_info)
-        .map_err(|error| vk::Result::from_raw(error.as_raw()));
+        .queue_present(ctx.graphics_queue, &present_info);
     record_present_result(
         result,
         outcome,
@@ -2177,7 +2121,7 @@ fn present_image(
 }
 
 fn record_present_result(
-    result: Result<bool, vk::Result>,
+    result: Result<bool, ftypes::Result>,
     outcome: &mut FrameOutcome,
     needs_recreate: &mut bool,
     surface_probe_pending: &mut bool,
@@ -2190,7 +2134,7 @@ fn record_present_result(
                 mark_suboptimal(needs_recreate);
             }
         }
-        Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+        Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR) => {
             // DEFERRED, not inline (the batch-3 review's lifecycle
             // finding: every recreation entry point honors surface
             // availability): the presentation is gone; latch the
@@ -2249,6 +2193,7 @@ fn read_timestamps(ctx: &VulkanContext, frames: &FrameState, slot: usize) -> Opt
         // queue record per failed read through the existing
         // environment-diagnostics channel (class 1), never a silent
         // `None` indistinguishable from "no timing this frame".
+        let error = super::VkResultText(error);
         queue_environment_message(format!(
             "vkGetQueryPoolResults failed ({error:?}) — GPU timing for the \
              frame unavailable"

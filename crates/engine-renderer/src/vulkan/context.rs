@@ -10,12 +10,6 @@
 use std::cell::Cell;
 use std::ffi::{CStr, CString};
 
-use ash::Device;
-use ash::ext;
-use ash::khr;
-use ash::vk;
-use ash::vk::Handle;
-
 use sdl3::video::Window as SdlWindow;
 
 use super::RendererError;
@@ -39,6 +33,15 @@ use std::cell::RefCell;
 /// structurally NUL-safe — the pre-fix `&str` + `.unwrap()` relied
 /// on the literal's content staying NUL-free by inspection alone.
 const VALIDATION_LAYER_NAME: &CStr = c"VK_LAYER_KHRONOS_validation";
+
+/// The extension names the plan reads — the registry's own NUL-terminated
+/// names, held here as C-string literals (the ash `khr::*::NAME` /
+/// `ext::*::NAME` constants' transcription; c"…" makes an interior NUL a
+/// compile error).
+const SWAPCHAIN_EXTENSION_NAME: &CStr = c"VK_KHR_swapchain";
+const PORTABILITY_ENUMERATION_EXTENSION_NAME: &CStr = c"VK_KHR_portability_enumeration";
+const PORTABILITY_SUBSET_EXTENSION_NAME: &CStr = c"VK_KHR_portability_subset";
+const DEBUG_UTILS_EXTENSION_NAME: &CStr = c"VK_EXT_debug_utils";
 
 /// RENDER-11's acceptance signal: the extension whose advertisement
 /// by the validation layer is the strongest CPU-side proof that the
@@ -83,7 +86,7 @@ pub(crate) struct VulkanContext {
     /// law; the final landing removes the ash types themselves). This
     /// wrapper is the surviving instance face.
     pub(crate) ffi_instance: FfiInstance,
-    pub messenger: vk::DebugUtilsMessengerEXT,
+    pub messenger: types::DebugUtilsMessengerEXT,
     /// OUR debug-utils loader (design §5-§6) — ALL of its call sites are
     /// context-internal (the validation attempt + the ladders + the
     /// teardown manifest).
@@ -103,21 +106,15 @@ pub(crate) struct VulkanContext {
     /// frame.rs's acquire/present quintet; the ash `swapchain_ext` seam
     /// field died with it (seam 4's collapse).
     pub swapchain_loader: SwapchainLoader,
-    pub physical_device: vk::PhysicalDevice,
-    /// The ash Device veneer REBUILT FROM OUR PROC CHAIN (design §9's
-    /// raw-handle seam — the device-level twin of `instance`: the
-    /// closure rides our GDPA, ash's exact device-level fetch path).
-    pub device: Device,
-    /// OUR device wrapper (design §9 — L3a's accessor surface): built
-    /// WITH the ash veneer from the SAME `create_device` call — the same
-    /// raw handle, the SAME [`super::ffi::tables::DeviceTable`] loaded
-    /// through the same GDPA (ONE load; the table is never loaded twice).
-    /// The veneer above serves the un-migrated callers; this field (via
-    /// [`Self::ffi_device`]) serves the migrated passes with our types —
-    /// zero per-call conversions. The two coexist until the last
-    /// consumer's landing, when BOTH the veneer and this accessor die
-    /// (the seam inventory: `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams` §3, folded
-    /// with L3a's record in the E-5 evidence).
+    /// The selected physical device (the ffi transcription).
+    pub physical_device: types::PhysicalDevice,
+    /// OUR device wrapper — the context's sole device face (E-5
+    /// residue): the ash `Device` veneer that stood beside it died with
+    /// its last reader (`VulkanContext::allocate_memory`, the L3g-6/
+    /// L3h-7/L3k-3 bastion), and the wrapper's `allocate_memory` method
+    /// retired the `DeviceTable.allocate_memory` mask by consumption.
+    /// Every migrated pass calls through [`Self::ffi_device`] with the
+    /// transcriptions — zero per-call conversions.
     pub(crate) ffi_device: FfiDevice,
     /// The context's graphics queue — L3l (the frame band — the L3i-3
     /// record named this landing: "the frame band owns the field's
@@ -130,7 +127,7 @@ pub(crate) struct VulkanContext {
     /// the L3b truth-up law).
     pub graphics_queue: types::Queue,
     pub graphics_family: u32,
-    pub surface: vk::SurfaceKHR,
+    pub surface: types::SurfaceKHR,
     pub timestamp_period_ns: f64,
     /// Timestamp valid bits for the graphics queue family; 0 means the
     /// family supports no timestamp queries (corrective finding E).
@@ -138,14 +135,14 @@ pub(crate) struct VulkanContext {
     pub gpu_name: String,
     pub device_type: String,
     pub api_version: String,
-    pub supported_present_modes: Vec<vk::PresentModeKHR>,
+    pub supported_present_modes: Vec<types::PresentModeKHR>,
     /// The renderer's pipeline cache, owned at DEVICE lifetime (the
     /// batch-3 review's lifecycle finding 2): created once with the
     /// context and destroyed at its teardown — AFTER every pipeline
     /// state that used it — so swapchain recreations and pipeline
     /// replacements REUSE the warmed cache instead of each building a
     /// fresh empty one that dies with its state.
-    pub pipeline_cache: vk::PipelineCache,
+    pub pipeline_cache: types::PipelineCache,
     pub(crate) corner: Option<corner::CornerResources>,
     /// §3.1 (IDEA-BOARD): the RESIDENT unlit static range — the
     /// device-local vertex buffer an `attach_region_statics` call
@@ -446,6 +443,7 @@ impl VulkanContext {
                     })
                     .collect(),
                 Err(error) => {
+                    let error = super::VkResultText(error);
                     queue_environment_message(format!(
                         "vkEnumerateInstanceExtensionProperties failed ({error:?}) — \
                          VK_KHR_portability_enumeration not enabled: environment \
@@ -643,8 +641,8 @@ impl VulkanContext {
         // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`).
 
         // L3p: the ash Instance veneer that stood here (rebuilt from
-        // our proc chain for the un-migrated cross-file callers) is
-        // RETIRED — reflection_draw's property query was its last
+        // our proc chain for the then-un-migrated cross-file callers)
+        // is RETIRED — reflection_draw's property query was its last
         // reader (design §9's collapse law; the final landing removes
         // the ash types themselves). The `ffi_instance` field below is
         // the ONE surviving instance face.
@@ -654,14 +652,13 @@ impl VulkanContext {
         // surface is an instance child destroyed before
         // `destroy_instance` on every path (the manifest's Lifetime
         // invariant). sdl3's `ash` feature is off (ruling DE-3), so
-        // the raw instance handle crosses the seam explicitly and
-        // the returned raw surface handle re-enters the context's
-        // ash-typed handle field (the loader sites convert at the
-        // call — the raw-handle seam, named).
+        // the raw instance handle crosses the seam explicitly; the
+        // returned raw surface handle re-enters the context's ffi
+        // transcription (the loader sites use it directly).
         let surface = match unsafe {
             window.vulkan_create_surface(instance_handle.as_raw() as sdl3::video::VkInstance)
         } {
-            Ok(surface) => vk::SurfaceKHR::from_raw(surface as u64),
+            Ok(surface) => types::SurfaceKHR::from_raw(surface as u64),
             Err(error) => {
                 // The partial-init ladder (finding G) — the
                 // instance is this scope's own, nothing was created
@@ -673,8 +670,8 @@ impl VulkanContext {
         };
         // The raw surface handle in the loaders' currency (the
         // creation path's surface queries + every destroy route
-        // through it; the context field keeps the ash-typed handle).
-        let surface_ffi = types::SurfaceKHR::from_raw(surface.as_raw());
+        // through it; the context field holds the same transcription).
+        let surface_ffi = surface;
 
         // Our surface loader — constructed AFTER the window surface
         // exists: every surface extension depends on VK_KHR_surface,
@@ -755,6 +752,7 @@ impl VulkanContext {
                     // returns immediately.
                     surface_loader.destroy_surface(surface_ffi);
                     instance.destroy_instance();
+                    let error = super::VkResultText(error);
                     return Err(RendererError::Vulkan(format!("messenger: {error:?}")));
                 }
             }
@@ -900,30 +898,6 @@ impl VulkanContext {
         // is valid; queues cannot be destroyed, so there is no
         // ownership to track.
         let graphics_queue = device.get_device_queue(graphics_family, 0);
-        // THE DEVICE VENEER SEAM (design §9 — the device-level twin of
-        // the instance seam above, named + dated in
-        // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`): the context's `device`
-        // field is an ash veneer REBUILT FROM OUR PROC CHAIN — the
-        // PUBLIC ash 0.38 constructor (`Device::load_with`, verified at
-        // source); the closure rides our GDPA (ash's exact device-level
-        // fetch path); the pointers are identical to what ash would load.
-        // It serves the un-migrated device-currency callers (staging,
-        // textures, the passes' remaining seams); the swapchain path does
-        // NOT ride it — L3f collapsed `swapchain_ext` into
-        // [`SwapchainLoader`] below.
-        let device_handle = device.handle();
-        // SAFETY: `load_with`'s contract — the loader closure resolves
-        // every device-level name through our live GDPA (loaded through
-        // the instance's GIPA — the spec-legal fetch, `ffi::tables`);
-        // `device_handle` is the valid device just created.
-        let device_veneer = unsafe {
-            ash::Device::load_with(
-                |name| {
-                    instance.get_device_proc_addr(device_handle, name) as *const core::ffi::c_void
-                },
-                vk::Device::from_raw(device_handle.as_raw()),
-            )
-        };
         // The swapchain presentation rides OUR SwapchainLoader (L3f — the
         // ash `swapchain_ext` seam field is dead; the loader's table
         // resolves through this instance's `vkGetDeviceProcAddr` — ash's
@@ -979,10 +953,7 @@ impl VulkanContext {
                     device.destroy_device();
                     surface_loader.destroy_surface(surface_ffi);
                     instance.destroy_instance();
-                    return Err(RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
-                        "pipeline cache creation",
-                    ));
+                    return Err(RendererError::vk(error, "pipeline cache creation"));
                 }
             };
 
@@ -995,12 +966,11 @@ impl VulkanContext {
             // bootstrap loaded — one construction, no re-resolution; the
             // field doc states the coexistence — L3h).
             ffi_instance: instance,
-            messenger: vk::DebugUtilsMessengerEXT::from_raw(messenger.as_raw()),
+            messenger,
             debug_utils,
             surface_loader,
             swapchain_loader,
-            physical_device: vk::PhysicalDevice::from_raw(physical_device.as_raw()),
-            device: device_veneer,
+            physical_device,
             // The SAME creation's our-wrapper (the handle + the table
             // `create_device` loaded — one load, no second GDPA walk;
             // the field doc states the coexistence).
@@ -1017,11 +987,8 @@ impl VulkanContext {
             gpu_name,
             device_type,
             api_version,
-            supported_present_modes: supported_present_modes
-                .iter()
-                .map(|mode| vk::PresentModeKHR::from_raw(mode.as_raw()))
-                .collect(),
-            pipeline_cache: vk::PipelineCache::from_raw(pipeline_cache.as_raw()),
+            supported_present_modes,
+            pipeline_cache,
             corner: None,
             region_statics: None,
             live_scene_generation: None,
@@ -1077,12 +1044,10 @@ impl VulkanContext {
 
     /// The hand-rolled device chain (design §9 — L3a's accessor): OUR
     /// [`FfiDevice`] — the SAME raw handle + the SAME device table the
-    /// context's creation cluster loaded (constructed once, beside the
-    /// ash `device` veneer — one load, no second GDPA walk; the field's
-    /// doc states the coexistence). Migrated passes call
+    /// context's creation cluster loaded (constructed once; one load,
+    /// no second GDPA walk). Migrated passes call
     /// `ctx.ffi_device().method(...)` with our types — zero per-call
-    /// conversions; the veneer + this accessor BOTH die at the last
-    /// consumer's landing.
+    /// conversions.
     pub(crate) fn ffi_device(&self) -> &FfiDevice {
         &self.ffi_device
     }
@@ -1395,7 +1360,7 @@ impl VulkanContext {
                             Ok(()) => {}
                             Err(idle_result) => {
                                 self.last_release_idle_failure = Some(RendererError::vk(
-                                    vk::Result::from_raw(idle_result.as_raw()),
+                                    idle_result,
                                     "device_wait_idle (release staged scene resources)",
                                 ));
                             }
@@ -1450,23 +1415,22 @@ impl VulkanContext {
 
     /// SAFETY: callers pass allocation info for this device and own the returned memory.
     ///
-    /// Named seam (design §9 — HELD through L3h, the census's record):
-    /// the vk-typed info face is pinned by this method's un-migrated
-    /// callers (textures.rs ×3 + swapchain.rs + resources.rs ×4 — :300/
-    /// :348/:543/:623, the live allocate_target_memory family — each
-    /// constructs vk alloc infos at its own edges; the review's
-    /// correction: the original census omitted resources.rs's four live
-    /// callers). The face (and with it the DeviceTable.allocate_memory
-    /// table field's mask) flips when those consumers migrate — the
-    /// L3g-6 audit record's clause.
+    /// The context's device-memory allocation seam (E-5 residue): the
+    /// info face is the ffi transcription and the call rides the
+    /// grown `FfiDevice::allocate_memory` wrapper — the old ash Device
+    /// veneer's last reader retired here, and the
+    /// `DeviceTable.allocate_memory` mask retired by consumption (the
+    /// L3m render-pass-pair precedent). The allocation counter keeps
+    /// its exact +1-on-success point; the failure arm propagates the
+    /// wrapper's unmapped result.
     pub(super) unsafe fn allocate_memory(
         &self,
-        info: &vk::MemoryAllocateInfo<'_>,
-    ) -> Result<vk::DeviceMemory, vk::Result> {
+        info: &types::MemoryAllocateInfo,
+    ) -> Result<types::DeviceMemory, types::Result> {
         // SAFETY: the enclosing unsafe fn's documented contract —
         // the info is valid for this device and the caller owns the
-        // returned memory; the device handle is this context's own.
-        let memory = unsafe { self.device.allocate_memory(info, None) }?;
+        // returned memory; the wrapper carries the call's own contract.
+        let memory = self.ffi_device().allocate_memory(info)?;
         self.memory_allocations
             .set(self.memory_allocations.get() + 1);
         Ok(memory)
@@ -1715,13 +1679,11 @@ impl VulkanContext {
         // the unsafe inside — the fn doc's contract: querying the live
         // physical device this context was built on; the handles are
         // the context's own, alive for the call — the manifest's
-        // Lifetime invariant). The context field's ash handle
-        // converts at the call edge (value-identical raw seam).
+        // Lifetime invariant). The context's physical-device field is
+        // the ffi transcription, so the query reads it directly.
         let limits = self
             .ffi_instance()
-            .get_physical_device_properties(types::PhysicalDevice::from_raw(
-                self.physical_device.as_raw(),
-            ))
+            .get_physical_device_properties(self.physical_device)
             .limits;
         (
             u64::from(limits.max_storage_buffer_range),
@@ -1735,11 +1697,14 @@ impl VulkanContext {
     /// this device and own the returned image.
     pub(super) unsafe fn create_target_image(
         &self,
-        info: &vk::ImageCreateInfo,
+        info: &types::ImageCreateInfo,
         what: &str,
-    ) -> Result<vk::Image, RendererError> {
-        // SAFETY: fresh object; the caller owns it from creation.
-        let image = unsafe { self.device.create_image(info, None) }
+    ) -> Result<types::Image, RendererError> {
+        // The wrapper carries the call's unsafe contract; the caller
+        // owns the fresh image from creation.
+        let image = self
+            .ffi_device()
+            .create_image(info)
             .map_err(|error| RendererError::vk(error, what))?;
         self.target_images.set(self.target_images.get() + 1);
         Ok(image)
@@ -1750,11 +1715,14 @@ impl VulkanContext {
     /// this device and own the returned view.
     pub(super) unsafe fn create_target_image_view(
         &self,
-        info: &vk::ImageViewCreateInfo,
+        info: &types::ImageViewCreateInfo,
         what: &str,
-    ) -> Result<vk::ImageView, RendererError> {
-        // SAFETY: fresh object; the caller owns it from creation.
-        let view = unsafe { self.device.create_image_view(info, None) }
+    ) -> Result<types::ImageView, RendererError> {
+        // The wrapper carries the call's unsafe contract; the caller
+        // owns the fresh view from creation.
+        let view = self
+            .ffi_device()
+            .create_image_view(info)
             .map_err(|error| RendererError::vk(error, what))?;
         self.target_image_views
             .set(self.target_image_views.get() + 1);
@@ -1766,11 +1734,14 @@ impl VulkanContext {
     /// for this device and own the returned framebuffer.
     pub(super) unsafe fn create_target_framebuffer(
         &self,
-        info: &vk::FramebufferCreateInfo,
+        info: &types::FramebufferCreateInfo,
         what: &str,
-    ) -> Result<vk::Framebuffer, RendererError> {
-        // SAFETY: fresh object; the caller owns it from creation.
-        let framebuffer = unsafe { self.device.create_framebuffer(info, None) }
+    ) -> Result<types::Framebuffer, RendererError> {
+        // The wrapper carries the call's unsafe contract; the caller
+        // owns the fresh framebuffer from creation.
+        let framebuffer = self
+            .ffi_device()
+            .create_framebuffer(info)
             .map_err(|error| RendererError::vk(error, what))?;
         self.target_framebuffers
             .set(self.target_framebuffers.get() + 1);
@@ -1783,9 +1754,9 @@ impl VulkanContext {
     /// allocate info for this device and own the returned memory.
     pub(super) unsafe fn allocate_target_memory(
         &self,
-        info: &vk::MemoryAllocateInfo,
+        info: &types::MemoryAllocateInfo,
         what: &str,
-    ) -> Result<vk::DeviceMemory, RendererError> {
+    ) -> Result<types::DeviceMemory, RendererError> {
         // SAFETY: callers pass allocation info for this device and
         // own the returned memory.
         match unsafe { self.allocate_memory(info) } {
@@ -1800,53 +1771,48 @@ impl VulkanContext {
     /// Destroy a target image, incrementing the destruction counter.
     /// The caller must own the image. This is called on every
     /// destruction path since release always drains owned vectors.
-    pub(super) unsafe fn destroy_target_image(&self, image: vk::Image) {
+    pub(super) unsafe fn destroy_target_image(&self, image: types::Image) {
         // SAFETY: the fn doc's contract — the caller owns the image,
         // and the owning-vector discipline releases every drained
         // handle exactly once; the counter below records this one.
-        // L3h: the handle converts at the edge (value-identical raw
-        // seam; the callers' ash currency is their own migration's)
-        // and the destroy rides our chain (the wrapper carries the
-        // unsafe inside).
-        self.ffi_device()
-            .destroy_image(types::Image::from_raw(image.as_raw()));
+        // The caller's handle is the ffi transcription; the destroy
+        // rides our chain directly (the wrapper carries the unsafe
+        // inside).
+        self.ffi_device().destroy_image(image);
         self.target_image_frees
             .set(self.target_image_frees.get() + 1);
     }
 
     /// Destroy a target image view, incrementing the destruction
     /// counter.
-    pub(super) unsafe fn destroy_target_image_view(&self, view: vk::ImageView) {
+    pub(super) unsafe fn destroy_target_image_view(&self, view: types::ImageView) {
         // SAFETY: the fn doc's contract — the caller owns the view;
         // exactly-once by the owning-vector discipline (the image
         // helper's own argument). As destroy_target_image's note: the
         // L3h edge conversion + our chain.
-        self.ffi_device()
-            .destroy_image_view(types::ImageView::from_raw(view.as_raw()));
+        self.ffi_device().destroy_image_view(view);
         self.target_view_frees.set(self.target_view_frees.get() + 1);
     }
 
     /// Destroy a target framebuffer, incrementing the destruction
     /// counter.
-    pub(super) unsafe fn destroy_target_framebuffer(&self, framebuffer: vk::Framebuffer) {
+    pub(super) unsafe fn destroy_target_framebuffer(&self, framebuffer: types::Framebuffer) {
         // SAFETY: the fn doc's contract — the caller owns the
         // framebuffer; exactly-once by the owning-vector discipline.
         // As destroy_target_image's note: the L3h edge conversion + our
         // chain.
-        self.ffi_device()
-            .destroy_framebuffer(types::Framebuffer::from_raw(framebuffer.as_raw()));
+        self.ffi_device().destroy_framebuffer(framebuffer);
         self.target_framebuffer_frees
             .set(self.target_framebuffer_frees.get() + 1);
     }
 
     /// Free target memory, incrementing the destruction counter.
-    pub(super) unsafe fn free_target_memory(&self, memory: vk::DeviceMemory) {
+    pub(super) unsafe fn free_target_memory(&self, memory: types::DeviceMemory) {
         // SAFETY: the fn doc's contract — the caller owns the
         // memory; exactly-once by the owning-vector discipline.
         // As destroy_target_image's note: the L3h edge conversion + our
         // chain.
-        self.ffi_device()
-            .free_memory(types::DeviceMemory::from_raw(memory.as_raw()));
+        self.ffi_device().free_memory(memory);
         self.target_memory_frees
             .set(self.target_memory_frees.get() + 1);
     }
@@ -1977,24 +1943,22 @@ impl VulkanContext {
             self.release_quarantined_scene();
         }
         // The teardown manifest keeps its order; the messenger + the
-        // surface route through OUR loaders (the ash-typed handles
-        // convert at the site — the raw-handle seam, named in
-        // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`), and the pipeline cache,
-        // the device, and the instance ride OUR chain TOO (L3h — the
-        // last three ash-veneer rungs flipped; the same raw handles,
-        // the same loader pointers our tables loaded). Each object is
-        // still destroyed EXACTLY ONCE by its manifest rung — the
+        // surface route through OUR loaders with their transcription
+        // handles directly, and the pipeline cache, the device, and the
+        // instance ride OUR chain TOO (L3h — the last three
+        // ash-veneer rungs flipped; the same raw handles, the same
+        // loader pointers our tables loaded). Each object is still
+        // destroyed EXACTLY ONCE by its manifest rung — the
         // Drop/destroy ownership artifact is
         // `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#vulkan-ownership-and-seams`.
-        if self.messenger != vk::DebugUtilsMessengerEXT::null() {
+        if self.messenger != types::DebugUtilsMessengerEXT::null() {
             // SAFETY: the live instance + the messenger this context
             // created (the field's non-null guard — the optional-
             // capability law's witness); the raw-handle conversion is
             // value-identical (the registry's u64 handle).
-            self.debug_utils.destroy_debug_utils_messenger(
-                types::DebugUtilsMessengerEXT::from_raw(self.messenger.as_raw()),
-            );
-            self.messenger = vk::DebugUtilsMessengerEXT::null();
+            self.debug_utils
+                .destroy_debug_utils_messenger(self.messenger);
+            self.messenger = types::DebugUtilsMessengerEXT::null();
         }
         // The destruction-order manifest (vulkan.rs) — the owning
         // Renderer idled the device and destroyed the frame,
@@ -2010,20 +1974,15 @@ impl VulkanContext {
             // The pipeline cache is a device object: released before
             // the device, after every pipeline state that used it
             // (destroyed by the owning Renderer before this teardown).
-            // L3h: the field converts at the rung's edge (value-
-            // identical raw seam).
+            // The field is the ffi transcription; the rung is direct.
             self.ffi_device()
-                .destroy_pipeline_cache(types::PipelineCache::from_raw(
-                    self.pipeline_cache.as_raw(),
-                ));
+                .destroy_pipeline_cache(self.pipeline_cache);
             self.ffi_device().destroy_device();
-            // The surface destroy through OUR loader — the ash-typed
-            // handle converts at the site (the raw-handle seam, named
-            // in the gate artifact); the surface is an instance child
-            // released before `destroy_instance` (the manifest's
+            // The surface destroy through OUR loader with the
+            // transcription handle directly; the surface is an instance
+            // child released before `destroy_instance` (the manifest's
             // Lifetime invariant).
-            self.surface_loader
-                .destroy_surface(types::SurfaceKHR::from_raw(self.surface.as_raw()));
+            self.surface_loader.destroy_surface(self.surface);
             self.ffi_instance().destroy_instance();
         }
     }
@@ -2066,7 +2025,7 @@ impl InstanceExtensionPlan {
         loader_advertised: &[String],
         want_validation: bool,
     ) -> InstanceExtensionPlan {
-        let portability = khr::portability_enumeration::NAME
+        let portability = PORTABILITY_ENUMERATION_EXTENSION_NAME
             .to_string_lossy()
             .into_owned();
         let advertised = loader_advertised.contains(&portability);
@@ -2156,14 +2115,14 @@ impl InstanceExtensionPlan {
     /// construction.
     fn extensions(&self) -> Vec<String> {
         let mut extensions = self.sdl_required.clone();
-        let portability = khr::portability_enumeration::NAME
+        let portability = PORTABILITY_ENUMERATION_EXTENSION_NAME
             .to_string_lossy()
             .into_owned();
         if self.portability_enumeration && !extensions.contains(&portability) {
             extensions.push(portability);
         }
         if self.validation {
-            let debug_utils = ext::debug_utils::NAME.to_string_lossy().into_owned();
+            let debug_utils = DEBUG_UTILS_EXTENSION_NAME.to_string_lossy().into_owned();
             if !extensions.contains(&debug_utils) {
                 extensions.push(debug_utils);
             }
@@ -2236,8 +2195,8 @@ struct DeviceExtensionCapabilities {
 fn device_extension_capabilities(advertised: &[String]) -> DeviceExtensionCapabilities {
     let has = |name: &CStr| advertised.contains(&name.to_string_lossy().into_owned());
     DeviceExtensionCapabilities {
-        swapchain: has(khr::swapchain::NAME),
-        portability_subset: has(khr::portability_subset::NAME),
+        swapchain: has(SWAPCHAIN_EXTENSION_NAME),
+        portability_subset: has(PORTABILITY_SUBSET_EXTENSION_NAME),
     }
 }
 
@@ -2245,9 +2204,9 @@ fn device_extension_capabilities(advertised: &[String]) -> DeviceExtensionCapabi
 /// swapchain always; portability subset only when advertised. The
 /// single source for device creation — no second selection path.
 fn select_device_extensions(portability_subset: bool) -> Vec<&'static CStr> {
-    let mut extensions = vec![khr::swapchain::NAME];
+    let mut extensions = vec![SWAPCHAIN_EXTENSION_NAME];
     if portability_subset {
-        extensions.push(khr::portability_subset::NAME);
+        extensions.push(PORTABILITY_SUBSET_EXTENSION_NAME);
     }
     extensions
 }
@@ -2360,13 +2319,10 @@ fn pick_physical_device(
 /// typed [`RendererError::DeviceSelection`] arm alongside the result.
 /// The result conversion is the typed seam (design §9): both Result
 /// shapes are the registry's i32 codes (the L2a parity battery pins the
-/// variant values); the arm carries ash's typed Result for its
+/// variant values); the arm carries the ffi transcription for its
 /// Display/Debug consumers.
 fn device_query_failed(step: &'static str, error: types::Result) -> RendererError {
-    RendererError::DeviceSelection {
-        step,
-        error: vk::Result::from_raw(error.as_raw()),
-    }
+    RendererError::DeviceSelection { step, error }
 }
 
 /// Picks the surface format (BGRA8_UNORM + sRGB non-linear preferred — the
@@ -2386,34 +2342,23 @@ fn device_query_failed(step: &'static str, error: types::Result) -> RendererErro
 /// the list.
 pub(crate) fn pick_surface_format(
     ctx: &VulkanContext,
-) -> Result<(vk::Format, vk::ColorSpaceKHR), RendererError> {
+) -> Result<(types::Format, types::ColorSpaceKHR), RendererError> {
     // The formats query rides OUR SurfaceLoader (L3f — the ash
     // `surface_ext` loader that served this site died with seam 3's
     // collapse; the wrapper carries the FFI contract). The offered
-    // pairs are the decision function's ffi currency now (L3k — the
-    // textures migration flipped `textures::surface_format_decision`
-    // with its producer); the chosen pair converts BACK to this
-    // interface's ash face at ONE named edge (value-identical raw
-    // round-trip — renderer.rs/swapchain.rs's callers hold the vk
-    // faces until their own migrations, the L3f-1 face-hold class).
+    // pairs and the chosen pair are the decision function's ffi
+    // currency; the context's physical_device/surface fields are the
+    // same transcription, so every handoff here is direct.
     let formats = ctx
         .surface_loader
-        .get_physical_device_surface_formats(
-            types::PhysicalDevice::from_raw(ctx.physical_device.as_raw()),
-            types::SurfaceKHR::from_raw(ctx.surface.as_raw()),
-        )
-        .map_err(|error| {
-            RendererError::vk(vk::Result::from_raw(error.as_raw()), "surface formats")
-        })?;
+        .get_physical_device_surface_formats(ctx.physical_device, ctx.surface)
+        .map_err(|error| RendererError::vk(error, "surface formats"))?;
     let offered: Vec<(types::Format, types::ColorSpaceKHR)> = formats
         .iter()
         .map(|format| (format.format, format.color_space))
         .collect();
     let (format, color_space, _transfer) = super::textures::surface_format_decision(&offered)?;
-    Ok((
-        vk::Format::from_raw(format.as_raw()),
-        vk::ColorSpaceKHR::from_raw(color_space.as_raw()),
-    ))
+    Ok((format, color_space))
 }
 
 /// Depth format aspect flags for a given Vulkan format.
@@ -2424,53 +2369,53 @@ pub(crate) fn pick_surface_format(
 /// is a depth format and the caller is responsible for ensuring this).
 ///
 /// Pure function — unit-testable without a GPU.
-pub(crate) fn depth_aspect(format: vk::Format) -> vk::ImageAspectFlags {
+pub(crate) fn depth_aspect(format: types::Format) -> types::ImageAspectFlags {
     match format {
-        vk::Format::D32_SFLOAT | vk::Format::D16_UNORM => vk::ImageAspectFlags::DEPTH,
-        vk::Format::D24_UNORM_S8_UINT => {
-            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
+        types::Format::D32_SFLOAT | types::Format::D16_UNORM => types::ImageAspectFlags::DEPTH,
+        types::Format::D24_UNORM_S8_UINT => {
+            types::ImageAspectFlags::DEPTH | types::ImageAspectFlags::STENCIL
         }
         // For color images and depth formats we don't explicitly handle,
         // COLOR is the safe default (the caller must not pass a depth
         // format this doesn't cover).
-        _ => vk::ImageAspectFlags::COLOR,
+        _ => types::ImageAspectFlags::COLOR,
     }
 }
 
 #[cfg(test)]
 mod depth_format_tests {
     use super::depth_aspect;
-    use ash::vk;
+    use super::types;
 
     #[test]
     fn d32_sfloat_uses_depth_aspect() {
         assert_eq!(
-            depth_aspect(vk::Format::D32_SFLOAT),
-            vk::ImageAspectFlags::DEPTH
+            depth_aspect(types::Format::D32_SFLOAT),
+            types::ImageAspectFlags::DEPTH
         );
     }
 
     #[test]
     fn d24_unorm_s8_uint_uses_depth_stencil_aspect() {
         assert_eq!(
-            depth_aspect(vk::Format::D24_UNORM_S8_UINT),
-            vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL
+            depth_aspect(types::Format::D24_UNORM_S8_UINT),
+            types::ImageAspectFlags::DEPTH | types::ImageAspectFlags::STENCIL
         );
     }
 
     #[test]
     fn d16_unorm_uses_depth_aspect() {
         assert_eq!(
-            depth_aspect(vk::Format::D16_UNORM),
-            vk::ImageAspectFlags::DEPTH
+            depth_aspect(types::Format::D16_UNORM),
+            types::ImageAspectFlags::DEPTH
         );
     }
 
     #[test]
     fn color_formats_use_color_aspect() {
         assert_eq!(
-            depth_aspect(vk::Format::B8G8R8A8_UNORM),
-            vk::ImageAspectFlags::COLOR
+            depth_aspect(types::Format::B8G8R8A8_UNORM),
+            types::ImageAspectFlags::COLOR
         );
     }
 }
@@ -2489,30 +2434,27 @@ mod depth_format_tests {
 /// `config::negotiate_depth_format` (pure, unit-witnessed without a GPU).
 pub(crate) fn pick_depth_format(
     instance: &FfiInstance,
-    physical_device: vk::PhysicalDevice,
+    physical_device: types::PhysicalDevice,
     preference: DepthFormatPreference,
-) -> Result<vk::Format, RendererError> {
+) -> Result<types::Format, RendererError> {
     // Query support for each format once for the fallback logic. L3h:
     // the probes ride OUR instance wrapper (the wrapper carries the
     // unsafe inside — the caller's live instance + physical device, the
     // manifest's Lifetime invariant; the three reads are plain copies
-    // feeding the pure negotiation below). The caller's ash physical-
-    // device handle converts once at the edge (value-identical raw
-    // seam); the bools cross into config's ash-typed negotiation
-    // unchanged (the type-literal residue — config.rs's own landing;
-    // the return face stays vk for the same reason: renderer.rs's
-    // consumers hold the vk format currency).
-    let device = types::PhysicalDevice::from_raw(physical_device.as_raw());
+    // feeding the pure negotiation below). The physical-device handle
+    // and the negotiated/returned format are all the ffi transcription;
+    // config's pure negotiation shares that currency (the type-literal
+    // residue flipped with this sweep).
     let supports_d32 = instance
-        .get_physical_device_format_properties(device, types::Format::D32_SFLOAT)
+        .get_physical_device_format_properties(physical_device, types::Format::D32_SFLOAT)
         .optimal_tiling_features
         .contains(types::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT);
     let supports_d24_s8 = instance
-        .get_physical_device_format_properties(device, types::Format::D24_UNORM_S8_UINT)
+        .get_physical_device_format_properties(physical_device, types::Format::D24_UNORM_S8_UINT)
         .optimal_tiling_features
         .contains(types::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT);
     let supports_d16 = instance
-        .get_physical_device_format_properties(device, types::Format::D16_UNORM)
+        .get_physical_device_format_properties(physical_device, types::Format::D16_UNORM)
         .optimal_tiling_features
         .contains(types::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT);
 
@@ -2540,9 +2482,9 @@ pub(crate) fn device_idle(ctx: &VulkanContext) -> Result<(), RendererError> {
     // running it before every destroy/recreate). The error converts at
     // the choke point (value-identical raw seam) and is classified
     // through `RendererError::vk` (a device loss surfaces typed).
-    ctx.ffi_device().device_wait_idle().map_err(|error| {
-        RendererError::vk(vk::Result::from_raw(error.as_raw()), "device_wait_idle")
-    })
+    ctx.ffi_device()
+        .device_wait_idle()
+        .map_err(|error| RendererError::vk(error, "device_wait_idle"))
 }
 
 #[cfg(test)]
@@ -2768,9 +2710,12 @@ mod policy_tests {
     fn device_portability_subset_enabled_only_when_advertised() {
         assert_eq!(
             select_device_extensions(true),
-            vec![khr::swapchain::NAME, khr::portability_subset::NAME]
+            vec![SWAPCHAIN_EXTENSION_NAME, PORTABILITY_SUBSET_EXTENSION_NAME]
         );
-        assert_eq!(select_device_extensions(false), vec![khr::swapchain::NAME]);
+        assert_eq!(
+            select_device_extensions(false),
+            vec![SWAPCHAIN_EXTENSION_NAME]
+        );
     }
 
     #[test]

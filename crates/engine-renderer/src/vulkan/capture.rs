@@ -11,14 +11,12 @@ use std::ffi::CStr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ash::vk;
-// L3n: the `ash::vk::Handle` import DIED with its last reader — the
-// interior seams' ash→ffi conversions it served (the readback
-// identity + fence edges) collapsed at shadow_draw's own migration
-// (the ffi side's `from_raw`/`as_raw` are inherent on the
-// transcriptions; the remaining `vk::` reads — the refusal message's
-// format render + seam 9's Result normalization — are the
-// transcriptions'/vk's own inherent paths, no trait needed).
+// L3n: the ash handle-trait import DIED with its last reader — the
+// interior seams' ash→ffi conversions it served (the readback identity
+// + fence edges) collapsed at shadow_draw's own migration. The residue
+// sweep finished the remaining `types::` reads — the refusal message's
+// format render and the Result normalization — so no ash trait or raw
+// round-trip remains.
 
 use super::RendererError;
 use super::WAIT_TIMEOUT_NS;
@@ -325,15 +323,11 @@ impl CaptureState {
         swapchain: &SwapchainState,
     ) -> Result<(), RendererError> {
         let footprint = capture_format_footprint(swapchain.format).ok_or_else(|| {
-            // L3l: the state's format field is the ffi transcription now;
-            // the refusal message renders the SAME registry bits through
-            // the vk face (the Debug form the message has always used —
-            // the error surface's own migration is the final landing's,
-            // seam 9's name).
-            RendererError::CaptureUnsupportedFormat(format!(
-                "{:?}",
-                vk::Format::from_raw(swapchain.format.as_raw())
-            ))
+            // L3l + the residue sweep: the state's format field is the
+            // ffi transcription; the refusal message renders the SAME
+            // registry bits through its ash-compatible Debug rendering
+            // (the text stays byte-identical).
+            RendererError::CaptureUnsupportedFormat(format!("{:?}", swapchain.format))
         })?;
         let width = swapchain.extent.width;
         let height = swapchain.extent.height;
@@ -554,16 +548,10 @@ pub(crate) fn take_capture(
     ctx.ffi_device()
         .wait_for_fences(&fences, true, WAIT_TIMEOUT_NS)
         .map_err(|error| {
-            // Interior seam (L2b artifact's seam #9 shape): the wrapper
-            // returns the ffi Result; `RendererError::vk` still types
-            // the ash Result (the error surface's own migration is the
-            // final landing's). The conversion is the registry's own
-            // i32 code — value-identical both chains (the L2a parity
-            // battery pins the variant values).
-            RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
-                "wait_for_fences (capture)",
-            )
+            // The wrapper returns the ffi transcription Result;
+            // `RendererError::vk` takes it directly (the residue
+            // sweep's error-surface flip — no raw conversion).
+            RendererError::vk(error, "wait_for_fences (capture)")
         })?;
     let mut bytes = vec![0u8; byte_len];
     // SAFETY: the fence wait above proved this capture's copy

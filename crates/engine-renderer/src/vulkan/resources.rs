@@ -24,20 +24,11 @@
 //! L3g wrapper growth carried: the one-shot staging
 //! pool/command-buffer/fence/submit/recording chain, the buffer
 //! create/size/bind/map/copy/destroy ladder, the shader-module
-//! creation). Two named interior seams remain by ruling: the
-//! instance-level memory-properties query rides the ash Instance
-//! veneer (the lead's L3c ruling's form — the context exposes no
-//! hand-rolled Instance face; collapses at the context-residue
-//! landing), and `VulkanContext::allocate_memory` keeps its vk-typed
-//! info face (the un-migrated callers constrain the signature).
-//! Behaviour is byte-identical: every conversion is a value-identical
-//! raw round-trip, named at its edge.
-
-use ash::vk;
-// The ash Handle trait — the interior seam's ash→ffi conversions read
-// the ash handles' `as_raw` through it (the ffi side's `from_raw` is
-// inherent on the transcriptions; no conflict — the L3a pattern).
-use ash::vk::Handle;
+//! creation). The former interior seams are collapsed: the
+//! instance-level memory-properties query rides `ctx.ffi_instance()`,
+//! and `VulkanContext::allocate_memory` takes the ffi transcription.
+//! Behavior is byte-identical: every former raw conversion is a
+//! same-typed handoff now.
 
 use super::RendererError;
 use super::context::VulkanContext;
@@ -56,16 +47,12 @@ pub(super) fn find_memory_type(
     // our instance chain — the wrapper carries the unsafe inside; the
     // manifest's Lifetime invariant (the context's own live handles) is
     // unchanged, and the memory properties are a plain copy this scan
-    // reads. The field's ash handle converts at the edge (value-
-    // identical raw seam); the queried flags are this module's own
-    // currency now — the L3g edge round-trip is deleted, not
-    // accumulated (`contains` is the registry's own subset check — the
-    // identical formula).
-    let memory_properties =
-        ctx.ffi_instance()
-            .get_physical_device_memory_properties(types::PhysicalDevice::from_raw(
-                ctx.physical_device.as_raw(),
-            ));
+    // reads. The physical-device field is the ffi transcription, so
+    // the query reads it directly (`contains` is the registry's own
+    // subset check — the identical formula).
+    let memory_properties = ctx
+        .ffi_instance()
+        .get_physical_device_memory_properties(ctx.physical_device);
     for (index, memory_type) in memory_properties.memory_types.iter().enumerate() {
         if type_bits & (1 << index) != 0 && memory_type.property_flags.contains(properties) {
             return Some(index as u32);
@@ -101,9 +88,7 @@ pub(super) fn create_shader_module(
     // depth-pipeline builders' local).
     ctx.ffi_device()
         .create_shader_module(&info)
-        .map_err(|error| {
-            RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_shader_module")
-        })
+        .map_err(|error| RendererError::vk(error, "create_shader_module"))
 }
 
 /// Records an init-time transfer on the graphics queue. The staging resources
@@ -140,9 +125,7 @@ pub(super) fn with_upload_commands(
         pool = ctx
             .ffi_device()
             .create_command_pool(&pool_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging command pool")
-            })?;
+            .map_err(|error| RendererError::vk(error, "staging command pool"))?;
         let command_info = types::CommandBufferAllocateInfo {
             command_pool: pool,
             level: types::CommandBufferLevel::PRIMARY,
@@ -156,12 +139,7 @@ pub(super) fn with_upload_commands(
         let command = ctx
             .ffi_device()
             .allocate_command_buffers(&command_info)
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "staging command buffer",
-                )
-            })?[0];
+            .map_err(|error| RendererError::vk(error, "staging command buffer"))?[0];
         // The one-shot upload sequence — the command buffer is freshly
         // allocated (initial state, legal to begin), the submit carries
         // no waits and signals the fresh fence tracked in the local, and
@@ -177,21 +155,15 @@ pub(super) fn with_upload_commands(
                     ..Default::default()
                 },
             )
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "begin staging")
-            })?;
+            .map_err(|error| RendererError::vk(error, "begin staging"))?;
         record(command);
         ctx.ffi_device()
             .end_command_buffer(command)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "end staging")
-            })?;
+            .map_err(|error| RendererError::vk(error, "end staging"))?;
         fence = ctx
             .ffi_device()
             .create_fence(&types::FenceCreateInfo::default())
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging fence")
-            })?;
+            .map_err(|error| RendererError::vk(error, "staging fence"))?;
         let staging_commands = [command];
         // The create-info construction is MANUAL (the L2b standing law):
         // the command-buffer count/pointer pair rides the one-element
@@ -214,15 +186,11 @@ pub(super) fn with_upload_commands(
         // DELETED, not accumulated; the L3b truth-up law).
         ctx.ffi_device()
             .queue_submit(ctx.graphics_queue, &[submit_info], fence)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging submit")
-            })?;
+            .map_err(|error| RendererError::vk(error, "staging submit"))?;
         let wait_started = std::time::Instant::now();
         ctx.ffi_device()
             .wait_for_fences(&[fence], true, u64::MAX)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging wait")
-            })?;
+            .map_err(|error| RendererError::vk(error, "staging wait"))?;
         blocking_wait = wait_started.elapsed();
         Ok(())
     })();
@@ -273,9 +241,7 @@ pub(super) fn create_device_local_buffer_with_data(
         buffer = ctx
             .ffi_device()
             .create_buffer(&buffer_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_buffer")
-            })?;
+            .map_err(|error| RendererError::vk(error, "create_buffer"))?;
         // The buffer was just created and tracked; the requirements query
         // is a plain copy (the wrapper carries the unsafe inside).
         let requirements = ctx.ffi_device().get_buffer_memory_requirements(buffer);
@@ -285,29 +251,28 @@ pub(super) fn create_device_local_buffer_with_data(
             types::MemoryPropertyFlags::DEVICE_LOCAL,
         )
         .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
-        // Interior seam (design §9): VulkanContext::allocate_memory keeps
-        // its ash-typed info face (the un-migrated callers constrain the
-        // signature) — the construction + conversion pair value-identical.
-        let memory_info = vk::MemoryAllocateInfo::default()
-            .allocation_size(requirements.size)
-            .memory_type_index(memory_index);
+        // The allocation info is the ffi transcription; the context's
+        // allocate_memory wrapper takes it directly (the residue
+        // sweep's same-typed handoff).
+        let memory_info = types::MemoryAllocateInfo {
+            allocation_size: requirements.size,
+            memory_type_index: memory_index,
+            ..Default::default()
+        };
         // SAFETY: the unsafe fn's documented contract — the info is
         // valid for this device (the type index from the requirements
         // above) and the caller owns the returned memory (tracked in the
         // `memory` local; the ffi transcription is the raw value's
         // round-trip).
-        let allocated = unsafe { ctx.allocate_memory(&memory_info) }.map_err(|error| {
-            RendererError::vk(vk::Result::from_raw(error.as_raw()), "allocate_memory")
-        })?;
-        memory = types::DeviceMemory::from_raw(allocated.as_raw());
+        let allocated = unsafe { ctx.allocate_memory(&memory_info) }
+            .map_err(|error| RendererError::vk(error, "allocate_memory"))?;
+        memory = allocated;
         // The buffer and memory are this helper's own fresh tracked pair,
         // each never bound before (Vulkan allows exactly one binding),
         // sized by the requirements the same pair produced.
         ctx.ffi_device()
             .bind_buffer_memory(buffer, memory, 0)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "bind_buffer_memory")
-            })?;
+            .map_err(|error| RendererError::vk(error, "bind_buffer_memory"))?;
 
         // Staging upload: HOST_VISIBLE staging buffer → copy command → fence wait.
         let staging_info = types::BufferCreateInfo {
@@ -323,9 +288,7 @@ pub(super) fn create_device_local_buffer_with_data(
         staging = ctx
             .ffi_device()
             .create_buffer(&staging_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "create staging")
-            })?;
+            .map_err(|error| RendererError::vk(error, "create staging"))?;
         // The staging buffer was just created and tracked; the
         // requirements query is a plain copy.
         let staging_requirements = ctx.ffi_device().get_buffer_memory_requirements(staging);
@@ -335,29 +298,24 @@ pub(super) fn create_device_local_buffer_with_data(
             types::MemoryPropertyFlags::HOST_VISIBLE | types::MemoryPropertyFlags::HOST_COHERENT,
         )
         .ok_or_else(|| RendererError::NoDevice("no HOST_VISIBLE memory".into()))?;
-        // Interior seam: allocate_memory's ash-typed info face (as above).
-        let staging_memory_info = vk::MemoryAllocateInfo::default()
-            .allocation_size(staging_requirements.size)
-            .memory_type_index(staging_index);
+        // The allocation info is the ffi transcription (as above).
+        let staging_memory_info = types::MemoryAllocateInfo {
+            allocation_size: staging_requirements.size,
+            memory_type_index: staging_index,
+            ..Default::default()
+        };
         // SAFETY: the unsafe fn's documented contract — the info is
         // valid for this device and the caller owns the returned memory
         // (tracked in the `staging_memory` local; the ffi transcription
         // is the raw value's round-trip).
-        let allocated_staging =
-            unsafe { ctx.allocate_memory(&staging_memory_info) }.map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "allocate staging memory",
-                )
-            })?;
-        staging_memory = types::DeviceMemory::from_raw(allocated_staging.as_raw());
+        let allocated_staging = unsafe { ctx.allocate_memory(&staging_memory_info) }
+            .map_err(|error| RendererError::vk(error, "allocate staging memory"))?;
+        staging_memory = allocated_staging;
         // The staging pair is this helper's own fresh tracked pair, each
         // never bound before (Vulkan allows exactly one binding).
         ctx.ffi_device()
             .bind_buffer_memory(staging, staging_memory, 0)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "bind staging memory")
-            })?;
+            .map_err(|error| RendererError::vk(error, "bind staging memory"))?;
         // The staging memory is this helper's own HOST_VISIBLE|HOST_COHERENT
         // pair (the type selection above); the map covers `size` bytes
         // within the requirements-sized allocation, the copy writes exactly
@@ -366,9 +324,7 @@ pub(super) fn create_device_local_buffer_with_data(
         let mapped = ctx
             .ffi_device()
             .map_memory(staging_memory, 0, size, types::MemoryMapFlags::empty())
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "map staging")
-            })?;
+            .map_err(|error| RendererError::vk(error, "map staging"))?;
         // SAFETY: the staging memory is this helper's own
         // HOST_VISIBLE|HOST_COHERENT pair (the type selection above);
         // the map covers `size` bytes within the
@@ -517,9 +473,7 @@ pub(super) fn create_device_local_buffer_pair(
         buffer = ctx
             .ffi_device()
             .create_buffer(&buffer_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_buffer")
-            })?;
+            .map_err(|error| RendererError::vk(error, "create_buffer"))?;
         // The buffer was just created and tracked; the requirements query
         // is a plain copy.
         let requirements = ctx.ffi_device().get_buffer_memory_requirements(buffer);
@@ -529,28 +483,27 @@ pub(super) fn create_device_local_buffer_pair(
             types::MemoryPropertyFlags::DEVICE_LOCAL,
         )
         .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
-        // Interior seam (design §9): VulkanContext::allocate_memory keeps
-        // its ash-typed info face (the un-migrated callers constrain the
-        // signature) — the construction + conversion pair value-identical.
-        let memory_info = vk::MemoryAllocateInfo::default()
-            .allocation_size(requirements.size)
-            .memory_type_index(memory_index);
+        // The allocation info is the ffi transcription; the context's
+        // allocate_memory wrapper takes it directly (the residue
+        // sweep's same-typed handoff).
+        let memory_info = types::MemoryAllocateInfo {
+            allocation_size: requirements.size,
+            memory_type_index: memory_index,
+            ..Default::default()
+        };
         // SAFETY: the unsafe fn's documented contract — the info is
         // valid for this device and the caller owns the returned memory
         // (tracked in the `memory` local; the ffi transcription is the
         // raw value's round-trip).
-        let allocated = unsafe { ctx.allocate_memory(&memory_info) }.map_err(|error| {
-            RendererError::vk(vk::Result::from_raw(error.as_raw()), "allocate_memory")
-        })?;
-        memory = types::DeviceMemory::from_raw(allocated.as_raw());
+        let allocated = unsafe { ctx.allocate_memory(&memory_info) }
+            .map_err(|error| RendererError::vk(error, "allocate_memory"))?;
+        memory = allocated;
         // The pair is this helper's own fresh tracked pair, each never
         // bound before (Vulkan allows exactly one binding), sized by the
         // requirements the same pair produced.
         ctx.ffi_device()
             .bind_buffer_memory(buffer, memory, 0)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "bind_buffer_memory")
-            })?;
+            .map_err(|error| RendererError::vk(error, "bind_buffer_memory"))?;
         Ok(())
     })();
     match result {
@@ -594,12 +547,7 @@ pub(super) fn create_mapped_buffer(
         buffer = ctx
             .ffi_device()
             .create_buffer(&buffer_info)
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "create overlay buffer",
-                )
-            })?;
+            .map_err(|error| RendererError::vk(error, "create overlay buffer"))?;
         // The buffer was just created and tracked; the requirements query
         // is a plain copy.
         let requirements = ctx.ffi_device().get_buffer_memory_requirements(buffer);
@@ -609,30 +557,26 @@ pub(super) fn create_mapped_buffer(
             types::MemoryPropertyFlags::HOST_VISIBLE | types::MemoryPropertyFlags::HOST_COHERENT,
         )
         .ok_or_else(|| RendererError::NoDevice("no HOST_VISIBLE memory".into()))?;
-        // Interior seam (design §9): VulkanContext::allocate_memory keeps
-        // its ash-typed info face (the un-migrated callers constrain the
-        // signature) — the construction + conversion pair value-identical.
-        let memory_info = vk::MemoryAllocateInfo::default()
-            .allocation_size(requirements.size)
-            .memory_type_index(memory_index);
+        // The allocation info is the ffi transcription; the context's
+        // allocate_memory wrapper takes it directly (the residue
+        // sweep's same-typed handoff).
+        let memory_info = types::MemoryAllocateInfo {
+            allocation_size: requirements.size,
+            memory_type_index: memory_index,
+            ..Default::default()
+        };
         // SAFETY: the unsafe fn's documented contract — the info is
         // valid for this device and the caller owns the returned memory
         // (tracked in the `memory` local; the ffi transcription is the
         // raw value's round-trip).
-        let allocated = unsafe { ctx.allocate_memory(&memory_info) }.map_err(|error| {
-            RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
-                "allocate overlay memory",
-            )
-        })?;
-        memory = types::DeviceMemory::from_raw(allocated.as_raw());
+        let allocated = unsafe { ctx.allocate_memory(&memory_info) }
+            .map_err(|error| RendererError::vk(error, "allocate overlay memory"))?;
+        memory = allocated;
         // The pair is this helper's own fresh tracked pair, each never
         // bound before (Vulkan allows exactly one binding).
         ctx.ffi_device()
             .bind_buffer_memory(buffer, memory, 0)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "bind overlay memory")
-            })?;
+            .map_err(|error| RendererError::vk(error, "bind overlay memory"))?;
         // The memory is this helper's own HOST_VISIBLE pair (the type
         // selection above); the map covers `size` bytes within the
         // requirements-sized allocation (offset 0) and the returned
@@ -642,9 +586,7 @@ pub(super) fn create_mapped_buffer(
         let mapped = ctx
             .ffi_device()
             .map_memory(memory, 0, size, types::MemoryMapFlags::empty())
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "map overlay")
-            })?;
+            .map_err(|error| RendererError::vk(error, "map overlay"))?;
         Ok(mapped)
     })();
     match result {

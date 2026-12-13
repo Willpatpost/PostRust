@@ -40,21 +40,58 @@
 use super::ffi::types;
 use super::staging::{FlushDisposition, FlushMode, StagingBatch};
 use super::{RendererError, VulkanContext, find_memory_type, with_upload_commands};
-// The re-export face — HELD (L3k's one ash leftover): the module's own
-// currency is the ffi transcription now, but capture_publication_witness's
-// vk::CompositeAlphaFlagsKHR reads ride config.rs's ash face
-// (`resolve_composite_alpha`/`CompositeAlphaChoice` — the type-literal
-// residue, design §8; config.rs is outside this landing's ownership), and
-// this re-export is their only crate-reachable path. It dies with that
-// residue (the final landing's); nothing in THIS module consumes it.
-pub use ash::vk;
-// The ash Handle trait — the two instance-query edges' vk-handle
-// conversions (`ctx.physical_device.as_raw()` at the format probes — the
-// context field's ash currency is the last band's face; the identical
-// edge in resources.rs's find_memory_type names the same hold). The ffi
-// side's `from_raw` is inherent on the transcriptions; no conflict (the
-// L3a pattern).
-use ash::vk::Handle;
+// The capture witness's crate-reachable ffi face — the residue sweep's
+// re-export surface: the transcription's composite-alpha flags, exposed
+// under the historical `vk` module name so the witness's source text
+// and its named constants stay byte-identical while the ash re-export
+// dies. The three constants below complete the measured flag set (the
+// transcription names only OPAQUE, which was the src-side surface's
+// whole use; the witness's policy battery names the other three — the
+// registry's own bits). Named items only; the ffi tree stays private.
+pub mod vk {
+    pub use super::super::ffi::types::CompositeAlphaFlagsKHR;
+}
+
+impl types::CompositeAlphaFlagsKHR {
+    pub const PRE_MULTIPLIED: Self = Self::from_raw(0x2);
+    pub const POST_MULTIPLIED: Self = Self::from_raw(0x4);
+    pub const INHERIT: Self = Self::from_raw(0x8);
+}
+
+// The transcription carries the bits, not ash's Debug sugar. The
+// composite-alpha policy struct derives Debug for its witnesses, so the
+// flags get ash's exact `debug_flags` rendering here: known names joined
+// with " | ", then any unknown remainder in binary (ash's fallback).
+impl core::fmt::Debug for types::CompositeAlphaFlagsKHR {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut accum = u64::from(self.as_raw());
+        let mut first = true;
+        for (bit, name) in [
+            (Self::OPAQUE.as_raw(), "OPAQUE"),
+            (Self::PRE_MULTIPLIED.as_raw(), "PRE_MULTIPLIED"),
+            (Self::POST_MULTIPLIED.as_raw(), "POST_MULTIPLIED"),
+            (Self::INHERIT.as_raw(), "INHERIT"),
+        ] {
+            let bit = u64::from(bit);
+            if bit != 0 && accum & bit == bit {
+                if !first {
+                    f.write_str(" | ")?;
+                }
+                f.write_str(name)?;
+                first = false;
+                accum &= !bit;
+            }
+        }
+        if accum != 0 {
+            if !first {
+                f.write_str(" | ")?;
+            }
+            write!(f, "{accum:b}")?;
+        }
+        Ok(())
+    }
+}
+
 // The disclosure class's ffi access (L3k — through this module's
 // re-export chain, lib.rs:56): the three transcription types the
 // CONTRACT's pure-function faces speak (the format/color-space/extent
@@ -674,26 +711,19 @@ impl Texture {
         // instance chain — the wrapper carries the unsafe inside (the
         // manifest's Lifetime invariant: the context's own live handles);
         // the result rides UNMAPPED (the choke below keeps the
-        // device-loss typing). The physical-device field's ash handle
-        // converts at the edge (value-identical raw seam — the identical
-        // form resources.rs's find_memory_type names; the field's own
-        // currency is the last band's face).
+        // device-loss typing). The physical-device field is the ffi
+        // transcription, so the query reads it directly.
         let limits = ctx
             .ffi_instance()
             .get_physical_device_image_format_properties(
-                types::PhysicalDevice::from_raw(ctx.physical_device.as_raw()),
+                ctx.physical_device,
                 format,
                 types::ImageType::TYPE_2D,
                 types::ImageTiling::OPTIMAL,
                 usage,
                 types::ImageCreateFlags::empty(),
             )
-            .map_err(|e| {
-                RendererError::vk(
-                    vk::Result::from_raw(e.as_raw()),
-                    "texture image format/usage",
-                )
-            })?;
+            .map_err(|e| RendererError::vk(e, "texture image format/usage"))?;
         if extent.width > limits.max_extent.width || extent.height > limits.max_extent.height {
             return Err(RendererError::Vulkan(
                 "texture exceeds device format extent".into(),
@@ -781,9 +811,10 @@ impl Texture {
                 p_queue_family_indices: core::ptr::null(),
                 ..Default::default()
             };
-            texture.image = ctx.ffi_device().create_image(&info).map_err(|e| {
-                RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture image")
-            })?;
+            texture.image = ctx
+                .ffi_device()
+                .create_image(&info)
+                .map_err(|e| RendererError::vk(e, "create texture image"))?;
             let image_req = ctx
                 .ffi_device()
                 .get_image_memory_requirements(texture.image);
@@ -804,30 +835,27 @@ impl Texture {
                 types::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL texture memory".into()))?;
-            // The allocation's info face is the NAMED HELD seam (the
-            // L3g-6/L3h-7 records): VulkanContext::allocate_memory's
-            // vk-typed face is pinned by swapchain.rs's own edge too —
-            // the retained paths ride it (the face + the
-            // DeviceTable.allocate_memory field's mask flip when those
-            // consumers all migrate; — NOT this landing).
-            let alloc = vk::MemoryAllocateInfo::default()
-                .memory_type_index(memory_type)
-                .allocation_size(image_req.size);
-            // The seam's returned handle converts to this module's
-            // currency at the edge (value-identical raw — the held
-            // face's ash return; the named hold above).
+            // The allocation info is the ffi transcription; the
+            // context's allocate_memory wrapper takes it directly
+            // (the residue sweep's same-typed handoff).
+            let alloc = types::MemoryAllocateInfo {
+                memory_type_index: memory_type,
+                allocation_size: image_req.size,
+                ..Default::default()
+            };
+            // The allocation result is the ffi transcription already
+            // (the wrapper returns the transcribed handle), so the
+            // assignment is a direct handoff.
             let memory = ctx
                 .allocate_memory(&alloc)
                 .map_err(|e| RendererError::vk(e, "allocate texture image memory"))?;
-            texture.memory = types::DeviceMemory::from_raw(memory.as_raw());
+            texture.memory = memory;
             ctx.texture_allocations
                 .set(ctx.texture_allocations.get() + 1);
             texture.allocation_bytes = image_req.size;
             ctx.ffi_device()
                 .bind_image_memory(texture.image, texture.memory, 0)
-                .map_err(|e| {
-                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "bind texture image")
-                })?;
+                .map_err(|e| RendererError::vk(e, "bind texture image"))?;
             // The view's construction is MANUAL (same law — the
             // subresource range states its counts; the base pair rides
             // the zeros the ash builder defaulted).
@@ -847,9 +875,7 @@ impl Texture {
             texture.view = ctx
                 .ffi_device()
                 .create_image_view(&view_info)
-                .map_err(|e| {
-                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture view")
-                })?;
+                .map_err(|e| RendererError::vk(e, "create texture view"))?;
             Ok(())
         })();
         if let Err(e) = result {
@@ -970,9 +996,10 @@ impl Texture {
                 p_queue_family_indices: core::ptr::null(),
                 ..Default::default()
             };
-            texture.image = ctx.ffi_device().create_image(&info).map_err(|e| {
-                RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture image")
-            })?;
+            texture.image = ctx
+                .ffi_device()
+                .create_image(&info)
+                .map_err(|e| RendererError::vk(e, "create texture image"))?;
             let buffer_info = types::BufferCreateInfo {
                 size: size.next_multiple_of(4),
                 usage: types::BufferUsageFlags::TRANSFER_SRC
@@ -982,12 +1009,10 @@ impl Texture {
                 p_queue_family_indices: core::ptr::null(),
                 ..Default::default()
             };
-            staging = ctx.ffi_device().create_buffer(&buffer_info).map_err(|e| {
-                RendererError::vk(
-                    vk::Result::from_raw(e.as_raw()),
-                    "create texture staging buffer",
-                )
-            })?;
+            staging = ctx
+                .ffi_device()
+                .create_buffer(&buffer_info)
+                .map_err(|e| RendererError::vk(e, "create texture staging buffer"))?;
             let image_req = ctx
                 .ffi_device()
                 .get_image_memory_requirements(texture.image);
@@ -997,9 +1022,7 @@ impl Texture {
             // inside; the manifest's Lifetime invariant unchanged).
             let granularity = ctx
                 .ffi_instance()
-                .get_physical_device_properties(types::PhysicalDevice::from_raw(
-                    ctx.physical_device.as_raw(),
-                ))
+                .get_physical_device_properties(ctx.physical_device)
                 .limits
                 .buffer_image_granularity;
             let overflow = || RendererError::Vulkan("texture allocation size overflow".into());
@@ -1028,22 +1051,21 @@ impl Texture {
                 .ok_or_else(|| {
                     RendererError::NoDevice("no compatible DEVICE_LOCAL texture memory".into())
                 })?;
-            // The allocation's info face is the NAMED HELD seam (the
-            // L3g-6/L3h-7 records): VulkanContext::allocate_memory's
-            // vk-typed face is pinned by swapchain.rs's own edge too —
-            // the retained paths ride it (the face + the
-            // DeviceTable.allocate_memory field's mask flip when those
-            // consumers all migrate; — NOT this landing).
-            let alloc = vk::MemoryAllocateInfo::default()
-                .memory_type_index(memory_type)
-                .allocation_size(texture.allocation_bytes);
-            // The seam's returned handle converts to this module's
-            // currency at the edge (value-identical raw — the held
-            // face's ash return; the named hold above).
+            // The allocation info is the ffi transcription; the
+            // context's allocate_memory wrapper takes it directly
+            // (the residue sweep's same-typed handoff).
+            let alloc = types::MemoryAllocateInfo {
+                memory_type_index: memory_type,
+                allocation_size: texture.allocation_bytes,
+                ..Default::default()
+            };
+            // The allocation result is the ffi transcription already
+            // (the wrapper returns the transcribed handle), so the
+            // assignment is a direct handoff.
             let memory = ctx
                 .allocate_memory(&alloc)
                 .map_err(|e| RendererError::vk(e, "allocate texture image and staging memory"))?;
-            texture.memory = types::DeviceMemory::from_raw(memory.as_raw());
+            texture.memory = memory;
             ctx.texture_allocations
                 .set(ctx.texture_allocations.get() + 1);
             // P5 R0 (§9.4, the attach/upload census): the PERMANENT
@@ -1060,17 +1082,10 @@ impl Texture {
             );
             ctx.ffi_device()
                 .bind_image_memory(texture.image, texture.memory, 0)
-                .map_err(|e| {
-                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "bind texture image")
-                })?;
+                .map_err(|e| RendererError::vk(e, "bind texture image"))?;
             ctx.ffi_device()
                 .bind_buffer_memory(staging, texture.memory, stage_offset)
-                .map_err(|e| {
-                    RendererError::vk(
-                        vk::Result::from_raw(e.as_raw()),
-                        "bind texture staging buffer",
-                    )
-                })?;
+                .map_err(|e| RendererError::vk(e, "bind texture staging buffer"))?;
             if mapped_type.is_some() {
                 let dst = ctx
                     .ffi_device()
@@ -1080,12 +1095,7 @@ impl Texture {
                         size,
                         types::MemoryMapFlags::empty(),
                     )
-                    .map_err(|e| {
-                        RendererError::vk(
-                            vk::Result::from_raw(e.as_raw()),
-                            "map texture staging buffer",
-                        )
-                    })?;
+                    .map_err(|e| RendererError::vk(e, "map texture staging buffer"))?;
                 std::ptr::copy_nonoverlapping(texels.as_ptr(), dst.cast(), texels.len());
                 ctx.ffi_device().unmap_memory(texture.memory);
             }
@@ -1187,9 +1197,7 @@ impl Texture {
             texture.view = ctx
                 .ffi_device()
                 .create_image_view(&view_info)
-                .map_err(|e| {
-                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture view")
-                })?;
+                .map_err(|e| RendererError::vk(e, "create texture view"))?;
             Ok(())
         })();
         // upload is complete, failed before submission, or device lost.
@@ -1267,25 +1275,19 @@ impl Texture {
         // instance chain — the wrapper carries the unsafe inside (the
         // manifest's Lifetime invariant: the context's own live handles);
         // the result rides UNMAPPED (the choke below keeps the
-        // device-loss typing). The physical-device field's ash handle
-        // converts at the edge (value-identical raw seam — the identical
-        // form validate_extent names).
+        // device-loss typing). The physical-device field is the ffi
+        // transcription, so the query reads it directly.
         let limits = ctx
             .ffi_instance()
             .get_physical_device_image_format_properties(
-                types::PhysicalDevice::from_raw(ctx.physical_device.as_raw()),
+                ctx.physical_device,
                 format,
                 types::ImageType::TYPE_2D,
                 types::ImageTiling::OPTIMAL,
                 usage,
                 types::ImageCreateFlags::empty(),
             )
-            .map_err(|e| {
-                RendererError::vk(
-                    vk::Result::from_raw(e.as_raw()),
-                    "texture image format/usage",
-                )
-            })?;
+            .map_err(|e| RendererError::vk(e, "texture image format/usage"))?;
         if base.extent.width > limits.max_extent.width
             || base.extent.height > limits.max_extent.height
         {
@@ -1335,9 +1337,10 @@ impl Texture {
                 p_queue_family_indices: core::ptr::null(),
                 ..Default::default()
             };
-            texture.image = ctx.ffi_device().create_image(&info).map_err(|e| {
-                RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture image")
-            })?;
+            texture.image = ctx
+                .ffi_device()
+                .create_image(&info)
+                .map_err(|e| RendererError::vk(e, "create texture image"))?;
             let buffer_info = types::BufferCreateInfo {
                 size,
                 usage: types::BufferUsageFlags::TRANSFER_SRC
@@ -1347,12 +1350,10 @@ impl Texture {
                 p_queue_family_indices: core::ptr::null(),
                 ..Default::default()
             };
-            staging = ctx.ffi_device().create_buffer(&buffer_info).map_err(|e| {
-                RendererError::vk(
-                    vk::Result::from_raw(e.as_raw()),
-                    "create texture staging buffer",
-                )
-            })?;
+            staging = ctx
+                .ffi_device()
+                .create_buffer(&buffer_info)
+                .map_err(|e| RendererError::vk(e, "create texture staging buffer"))?;
             let image_req = ctx
                 .ffi_device()
                 .get_image_memory_requirements(texture.image);
@@ -1362,9 +1363,7 @@ impl Texture {
             // inside; the manifest's Lifetime invariant unchanged).
             let granularity = ctx
                 .ffi_instance()
-                .get_physical_device_properties(types::PhysicalDevice::from_raw(
-                    ctx.physical_device.as_raw(),
-                ))
+                .get_physical_device_properties(ctx.physical_device)
                 .limits
                 .buffer_image_granularity;
             let overflow = || RendererError::Vulkan("texture allocation size overflow".into());
@@ -1393,22 +1392,21 @@ impl Texture {
                 .ok_or_else(|| {
                     RendererError::NoDevice("no compatible DEVICE_LOCAL texture memory".into())
                 })?;
-            // The allocation's info face is the NAMED HELD seam (the
-            // L3g-6/L3h-7 records): VulkanContext::allocate_memory's
-            // vk-typed face is pinned by swapchain.rs's own edge too —
-            // the retained paths ride it (the face + the
-            // DeviceTable.allocate_memory field's mask flip when those
-            // consumers all migrate; — NOT this landing).
-            let alloc = vk::MemoryAllocateInfo::default()
-                .memory_type_index(memory_type)
-                .allocation_size(texture.allocation_bytes);
-            // The seam's returned handle converts to this module's
-            // currency at the edge (value-identical raw — the held
-            // face's ash return; the named hold above).
+            // The allocation info is the ffi transcription; the
+            // context's allocate_memory wrapper takes it directly
+            // (the residue sweep's same-typed handoff).
+            let alloc = types::MemoryAllocateInfo {
+                memory_type_index: memory_type,
+                allocation_size: texture.allocation_bytes,
+                ..Default::default()
+            };
+            // The allocation result is the ffi transcription already
+            // (the wrapper returns the transcribed handle), so the
+            // assignment is a direct handoff.
             let memory = ctx
                 .allocate_memory(&alloc)
                 .map_err(|e| RendererError::vk(e, "allocate texture image and staging memory"))?;
-            texture.memory = types::DeviceMemory::from_raw(memory.as_raw());
+            texture.memory = memory;
             ctx.texture_allocations
                 .set(ctx.texture_allocations.get() + 1);
             // P5 R0 (§9.4): the retained combined allocation's permanent
@@ -1419,17 +1417,10 @@ impl Texture {
             );
             ctx.ffi_device()
                 .bind_image_memory(texture.image, texture.memory, 0)
-                .map_err(|e| {
-                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "bind texture image")
-                })?;
+                .map_err(|e| RendererError::vk(e, "bind texture image"))?;
             ctx.ffi_device()
                 .bind_buffer_memory(staging, texture.memory, stage_offset)
-                .map_err(|e| {
-                    RendererError::vk(
-                        vk::Result::from_raw(e.as_raw()),
-                        "bind texture staging buffer",
-                    )
-                })?;
+                .map_err(|e| RendererError::vk(e, "bind texture staging buffer"))?;
             if mapped_type.is_some() {
                 let dst = ctx
                     .ffi_device()
@@ -1439,12 +1430,7 @@ impl Texture {
                         size,
                         types::MemoryMapFlags::empty(),
                     )
-                    .map_err(|e| {
-                        RendererError::vk(
-                            vk::Result::from_raw(e.as_raw()),
-                            "map texture staging buffer",
-                        )
-                    })?;
+                    .map_err(|e| RendererError::vk(e, "map texture staging buffer"))?;
                 // The whole chain, level by level at the planned offsets
                 // (the 4-alignment padding between R8 levels is left as
                 // the buffer's zero-initialized bytes — never read).
@@ -1585,9 +1571,7 @@ impl Texture {
             texture.view = ctx
                 .ffi_device()
                 .create_image_view(&view_info)
-                .map_err(|e| {
-                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture view")
-                })?;
+                .map_err(|e| RendererError::vk(e, "create texture view"))?;
             Ok(())
         })();
         // upload is complete, failed before submission, or device lost.
@@ -1765,9 +1749,10 @@ impl SamplerPool {
             ..Default::default()
         };
         // one live device owns this sampler until descriptor teardown.
-        let nearest = ctx.ffi_device().create_sampler(&info).map_err(|e| {
-            RendererError::vk(vk::Result::from_raw(e.as_raw()), "create texture sampler")
-        })?;
+        let nearest = ctx
+            .ffi_device()
+            .create_sampler(&info)
+            .map_err(|e| RendererError::vk(e, "create texture sampler"))?;
         ctx.sampler_creations.set(ctx.sampler_creations.get() + 1);
         Ok(Self {
             nearest,
@@ -1802,12 +1787,10 @@ impl SamplerPool {
                     };
                     // one live device owns this sampler until
                     // descriptor teardown (destroyed with the pool).
-                    self.trilinear = ctx.ffi_device().create_sampler(&info).map_err(|e| {
-                        RendererError::vk(
-                            vk::Result::from_raw(e.as_raw()),
-                            "create texture sampler",
-                        )
-                    })?;
+                    self.trilinear = ctx
+                        .ffi_device()
+                        .create_sampler(&info)
+                        .map_err(|e| RendererError::vk(e, "create texture sampler"))?;
                     ctx.sampler_creations.set(ctx.sampler_creations.get() + 1);
                 }
                 Ok(self.trilinear)

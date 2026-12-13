@@ -91,14 +91,10 @@ use crate::animation::POSE_STRIDE;
 use crate::config::FRAMES_IN_FLIGHT;
 use crate::proxy_instances::INSTANCE_STRIDE;
 use crate::proxy_mesh::ProxyVertex;
-// The ash modules survive only at the three designated edges this
-// migration does not own: seam 9's `vk::Result` normalization, the
-// context's ash-typed `pipeline_cache` field, and the context's
-// ash-typed `physical_device` field (seam 8). The Handle trait carries
-// those two raw field reads; every object, command, and create-info in
-// this module is ffi-typed.
-use ash::vk;
-use ash::vk::Handle;
+// The residue sweep retired this module's last designated edges:
+// the error surface rides `ftypes::Result`, and the context's
+// `pipeline_cache`/`physical_device` fields are the ffi transcriptions.
+// Every object, command, and create-info in this module is ffi-typed.
 
 // The FULL-CAP pose stride (the default cap's —
 // `crate::animation::MAX_POSE_BLOCKS * POSE_STRIDE`) is the
@@ -184,16 +180,12 @@ pub(crate) struct SkinnedRetained {
 /// device gets the final word).
 ///
 /// The query rides the context's ffi instance face; the wrapper
-/// carries the unsafe inside. The physical_device FIELD keeps its ash
-/// currency by seam 8's named hold, so its handle converts at this
-/// one edge (value-identical raw handoff; the field's type belongs to
-/// the final landing's context-residue owners).
+/// carries the unsafe inside. The physical_device field is the ffi
+/// transcription, so the query reads it directly.
 fn check_slot_alignment(ctx: &VulkanContext, slot_stride: u64) -> Result<(), RendererError> {
     let limits = ctx
         .ffi_instance()
-        .get_physical_device_properties(ftypes::PhysicalDevice::from_raw(
-            ctx.physical_device.as_raw(),
-        ))
+        .get_physical_device_properties(ctx.physical_device)
         .limits;
     let min_alignment = limits.min_storage_buffer_offset_alignment.max(1);
     if !slot_stride.is_multiple_of(min_alignment) {
@@ -559,9 +551,7 @@ impl SkinnedRetained {
                 p_set_layouts: layouts.as_ptr(),
                 ..Default::default()
             })
-            .map_err(|e| {
-                RendererError::vk(vk::Result::from_raw(e.as_raw()), "skinned proxy layout")
-            })?;
+            .map_err(|e| RendererError::vk(e, "skinned proxy layout"))?;
         Ok(())
     }
 
@@ -816,15 +806,14 @@ impl SkinnedRetained {
             subpass: 0,
             ..Default::default()
         };
-        // Interior seam (design §9): pipeline_cache remains ash-typed
-        // (the context-residue landlord owns the field); its handle
-        // converts at this named edge. The wrapper carries the FFI
-        // unsafe inside; seam 9's result normalization is held for the
-        // final landing.
-        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        // The context's pipeline_cache is the ffi transcription; the
+        // wrapper takes it directly (the residue sweep's same-typed
+        // handoff). The wrapper carries the FFI unsafe inside; the
+        // result rides the types::Result choke.
+        let cache = ctx.pipeline_cache;
         ctx.ffi_device()
             .create_graphics_pipelines(cache, &info)
-            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
+            .map_err(|error| RendererError::vk(error, what))
     }
 
     /// Copies this frame's pose bytes into `slot`'s mapped region.
@@ -1324,7 +1313,8 @@ impl ShadowedProxyResources {
         self.skinned_depth_set = set;
         // The layout is owned by this state from creation; release
         // unwinds exactly what exists (finding G). The wrapper carries
-        // the FFI unsafe inside; seam 9's normalization is held.
+        // the FFI unsafe inside; the result rides the types::Result
+        // choke.
         let layouts = [layout];
         self.skinned_depth_layout = ctx
             .ffi_device()
@@ -1333,12 +1323,7 @@ impl ShadowedProxyResources {
                 p_set_layouts: layouts.as_ptr(),
                 ..Default::default()
             })
-            .map_err(|e| {
-                RendererError::vk(
-                    vk::Result::from_raw(e.as_raw()),
-                    "skinned shadow depth layout",
-                )
-            })?;
+            .map_err(|e| RendererError::vk(e, "skinned shadow depth layout"))?;
         self.skinned_depth_pipeline = retained.build_skinned_depth_pipeline(
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth_skinned.spv")),
@@ -1482,7 +1467,8 @@ impl ShadowedProxyResources {
         self.skinned_shadowed_set_layout = skinned_layout;
         self.skinned_shadowed_sets = skinned_sets;
         // The layout is owned by this state from installation; the
-        // wrapper carries the FFI unsafe inside; seam 9 is held.
+        // wrapper carries the FFI unsafe inside; the result rides the
+        // types::Result choke.
         let layouts = [skinned_layout];
         self.skinned_shadowed_layout = ctx
             .ffi_device()
@@ -1491,9 +1477,7 @@ impl ShadowedProxyResources {
                 p_set_layouts: layouts.as_ptr(),
                 ..Default::default()
             })
-            .map_err(|e| {
-                RendererError::vk(vk::Result::from_raw(e.as_raw()), "skinned shadowed layout")
-            })?;
+            .map_err(|e| RendererError::vk(e, "skinned shadowed layout"))?;
         self.skinned_shadowed_pipeline = retained.build_skinned_lit_pipeline(
             ctx,
             include_bytes!(concat!(
@@ -1600,7 +1584,8 @@ impl ShadowedProxyResources {
         self.plain_shadowed_set_layout = plain_layout;
         self.plain_shadowed_sets = plain_sets;
         // The layout is owned by this state from installation; the
-        // wrapper carries the FFI unsafe inside; seam 9 is held.
+        // wrapper carries the FFI unsafe inside; the result rides the
+        // types::Result choke.
         let layouts = [plain_layout];
         self.plain_shadowed_layout = ctx
             .ffi_device()
@@ -1609,12 +1594,7 @@ impl ShadowedProxyResources {
                 p_set_layouts: layouts.as_ptr(),
                 ..Default::default()
             })
-            .map_err(|e| {
-                RendererError::vk(
-                    vk::Result::from_raw(e.as_raw()),
-                    "plain shadowed proxy layout",
-                )
-            })?;
+            .map_err(|e| RendererError::vk(e, "plain shadowed proxy layout"))?;
         // The VEHICLE kind's shader — instanced_proxy_shadowed.spv
         // (the PLAIN vertex input), never the skinned variant: the
         // skinned module's locations 8-10 do not exist in the
