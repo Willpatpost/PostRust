@@ -32,6 +32,12 @@ a gated item.
   `font8x8`, `bytemuck`, `sha2`, `rusqlite` eliminated — **4 of 5 targets**;
   census pinned **7/7/0/45/55**; local-only ZERO since E-2; E-4 lead-verified
   first-hand 2026-12-07, zero discrepancies
+- **depelim E-5 consumer migration** (L1 #199; the L2–L3q landing series
+  through #260 `9e9a2eb6`; residue sweep #263 `03fad870`; final-removal prep
+  #264 `729bee36` + #265 `45d01f24`): **all 21 consumer modules on the
+  hand-rolled FFI chain, residue swept** — the only remaining E-5 act is the
+  final ash + libloading removal (PR #266 DRAFT at `ef58ea5c`, the owner's
+  DE-4 physical gate; not merged)
 - **dec2 C0–C5, Harnesses, R2-D0/D1/D2, R3 prep, R4-1a, CD-11** (#144–#184):
   the audit-consolidation campaign's landed waves ([campaign findings](#december-campaign-and-workloads), the six-audit view in
   [the inventory](#audit-inventory))
@@ -48,24 +54,40 @@ a gated item.
 | Lane | Item | Branch | PR | Status |
 |---|---|---|---|---|
 | Ten-priority review | [Acceptance criteria and measurements](DECISIONS.md#ten-priorities) | — | #250 | Merged at `4d0fd299` |
-| Follow-up audit | [Results, checks and remaining decision](DECISIONS.md#follow-up-on-the-five-partial-assessments) | `codex/docs-and-scalability` | — | Four findings closed on the measured paths. Fresh-open integrity still scales with retained history. |
-| Scheduler and audit | [Measured changes and grades](DECISIONS.md#scheduler-results-and-final-audit) | `codex/docs-and-scalability` | — | Phases 6–8 complete on branch. Cold validation and mixed-load capacity remain open. |
-| Editor, renderer and scheduler | [Editor ownership and simulation costs](DECISIONS.md#editor-ownership-and-simulation-costs) | `codex/docs-and-scalability` | — | Phases 3–5 on branch, including the Boardwalk benchmark. Physical frame checks remain open. |
-| Sustained workload and C4 splits | [Workload admission and module boundaries](DECISIONS.md#workload-admission-and-module-boundaries) | `codex/docs-and-scalability` | — | Feature branch, local checks recorded |
-| Editor saves and documentation | [Session verification and tests](DECISIONS.md#session-writes) | `codex/docs-and-scalability` | — | Feature branch |
-| E-5 (L2..n) | the ash elimination arc, per the ratified design §8 migration order; the FINAL ash-removal landing carries DE-4 (the owner-rig gate: capture-publication byte-equality, GPU timestamps live, the Vulkan allocation census byte-identical, the CD-05 corner route re-run on the physical GPU) — **no merge before the rig session**; SPIR-V pins untouched throughout | `ee/depelim-e5*` | #199 (L1 landed 2026-12-06, the sdl3 re-point) | **IN FLIGHT** (pod cadence; [design and inventory](FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration), through L3k at #245) |
-| E-6 | the naga elimination — the hand-rolled WGSL shader compiler (DE-6 reopened 2026-12-07; charter [Dependency rulings](FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings) §4): WGSL-only (the four legacy GLSL pairs migrate first), the SPIR-V backend + WGSL layouter + coordinate epilogue, byte-identity by construction, every SPIR-V pin moves with measured rationale, closing owner-rig pixel-identity gate | `ee/depelim-e6*` | — | **QUEUED — strictly after E-5 completes + DE-4 closes** (one writer on the SPIR-V pin field); brief written at dispatch time |
-| Wave-1a scene-boundary | **LANDED 2026-12-09–10** — PRs #211 (admission/no-op/publication/structural core), #221 (schema ladder step 1: definitions shared by instances), #226 (the bit-exact unification); step 2 adds durable rotation and scale with the inspector (#242, integrated by #249) | `ee/wave-1a-*` (merged) | #211, #221, #226 | **DELIVERED** (the briefs were consolidated into DEVELOPMENT-PLAN §2 — the register's brief citations are historical) |
+| Follow-up audit | [Results, checks and remaining decision](DECISIONS.md#follow-up-on-the-five-partial-assessments) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — four findings closed on the measured paths. Fresh-open integrity still scales with retained history. |
+| Scheduler and audit | [Measured changes and grades](DECISIONS.md#scheduler-results-and-final-audit) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — phases 6–8 complete. Cold validation and mixed-load capacity remain open. |
+| Editor, renderer and scheduler | [Editor ownership and simulation costs](DECISIONS.md#editor-ownership-and-simulation-costs) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — phases 3–5, including the Boardwalk benchmark. Physical frame checks remain open. |
+| Sustained workload and C4 splits | [Workload admission and module boundaries](DECISIONS.md#workload-admission-and-module-boundaries) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — workload admission + the C4 splits landed. |
+| Editor saves and documentation | [Session verification and tests](DECISIONS.md#session-writes) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** |
+| E-5 (L2..n) | the ash elimination arc, per the ratified design §8 migration order; the FINAL ash-removal landing carries DE-4 (the owner-rig gate: capture-publication byte-equality, GPU timestamps live, the Vulkan allocation census byte-identical, the CD-05 corner route re-run on the physical GPU) — **no merge before the rig session**; SPIR-V pins untouched throughout | `ee/depelim-e5*` | #199 + the E-5 series through #260, #263–#265 | **CONSUMER MIGRATION + RESIDUE COMPLETE** — all 21 consumer modules on the hand-rolled FFI chain (L3q #260 `9e9a2eb6`); residue sweep #263 `03fad870`; final-removal prep #264 `729bee36` + #265 `45d01f24`. **The final ash + libloading removal is PR #266 (DRAFT at `ef58ea5c`), awaiting the owner's DE-4 physical sign-off — NOT merged** ([design and inventory](FUTURE-SCRIPTING-AND-DEPS.md#vulkan-migration)) |
+| E-6 | the naga elimination — the hand-rolled WGSL shader compiler (DE-6 reopened 2026-12-07; charter [Dependency rulings](FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings) §4): WGSL-only (the four legacy GLSL pairs migrate first), the SPIR-V backend + WGSL layouter + coordinate epilogue, byte-identity by construction, every SPIR-V pin moves with measured rationale, closing owner-rig pixel-identity gate | `ee/depelim-e6*` | — | **QUEUED — strictly after E-5 completes + DE-4 closes** (E-5's consumer migration is complete; the final removal's owner-rig gate is the remaining predecessor; one writer on the SPIR-V pin field); brief written at dispatch time |
+| Wave-1a scene-boundary | **LANDED 2026-12-09–12** — PRs #211 (admission/no-op/publication/structural core), #221 (schema ladder step 1: definitions shared by instances), #226 (the bit-exact unification), #242 (schema step 2: rotation/scale + inspector, integrated by #249), #248 (schema step 3: the per-object parent + the inspector/outliner hierarchy) | `ee/wave-1a-*` (merged) | #211, #221, #226, #242, #248 | **DELIVERED** (schema ladder steps 1–3 landed; step 3 merge `9a2e820d`; the briefs were consolidated into DEVELOPMENT-PLAN §2 — see the brief-citation note below) |
 | Wave-1b backup-binding | **LANDED 2026-12-09–10** — PRs #210 (format limits/binding/restore staging; the FA-20 equivalence owner-ruled and delivered), #217 (FA-11 asset-inclusive backup + the JOINT ACCEPTANCE TEST — the first integration cycle complete), #225 (the owner's P1 staged-asset ownership fix + the Blender loading-ramp example) | `ee/wave-1b-*` (merged) | #210, #217, #225 | **DELIVERED** (the empty-assets-dir created-bool note tracked as follow-up) |
 | Wave-2a interpreter | **LANDED 2026-12-09** — PR #215 (engine-wasm: zero-dep, hostile-input hardened through 4 review rounds, corpus in CI via the Linux-leg step, the workspace's 7th member through the inventory guard's explicit review) | `ee/wave-2a-interpreter` (merged) | #215 | **DELIVERED** (the post-alpha host binding is the next consumer) |
-| Wave-2b trig (F04) | **LANDED 2026-12-09–10** — PR #214 (the hand-rolled sin/cos at the five sites, ZERO pin movement on exercised paths) + PR #223 (the residual engine-slice sites; sky.rs rides E-5's arc); FA-17's finite-interpolation fallback landed as PR #220 | `ee/wave-2b-*`, `ee/trig-*`, `ee/fa17-*` (merged) | #214, #223, #220 | **DELIVERED** (the residual host tan/atan2/hypot documented at the sites) |
+| Wave-2b trig (F04) | **LANDED 2026-12-09–10** — PR #214 (the hand-rolled sin/cos at the five sites, ZERO pin movement on exercised paths) + PR #223 (the residual engine-slice sites; sky.rs rode E-5's arc, complete through #265); FA-17's finite-interpolation fallback landed as PR #220 | `ee/wave-2b-*`, `ee/trig-*`, `ee/fa17-*` (merged) | #214, #223, #220 | **DELIVERED** (the residual host tan/atan2/hypot documented at the sites) |
 | Wave-2c import/M5-prep | FA-14, FA-23, FA-16 and FA-18 | — | #218 | Merged at `b07f553c` |
-| Wave-2d measurement-credibility | **LANDED 2026-12-09** — PR #212 (the summarizer's route-spec verification, the build-stamp provenance, the harness locks, the worker enumeration, the census current-truth; FA-10's CI paths landed with it) | `ee/wave-2d-measurement` (merged) | #212 | **DELIVERED** (the FA-10 post-merge witness + the NOV29-DOCS-09 pair remain as orchestrator actions) |
-| R4-1b/1c | Skin and animation admission after FA-17. The next interaction is push-the-crate. | — | #220, #229 | Admission merged at `3c27fafb`. Physics remains a separate step. |
+| Wave-2d measurement-credibility | **LANDED 2026-12-09** — PR #212 (the summarizer's route-spec verification, the build-stamp provenance, the harness locks, the worker enumeration, the census current-truth; FA-10's CI paths + FA-12's W5 worker-fault leg landed with it) | `ee/wave-2d-measurement` (merged) | #212 | **DELIVERED** (FA-02/03/10/12 resolved; the NOV29-DOCS-09 forced-pair evidence remains an orchestrator action) |
+| R4-1b/1c | Skin and animation admission after FA-17 (#229) + deterministic physics v0 (#251). The next interaction is push-the-crate. | — | #220, #229, #251 | **DELIVERED** — R4-1b admission merged at `3c27fafb`; R4-1c physics merged at `b7677fcc` (2026-12-12) |
 | R3/M5 | the M5 distribution gate: the Windows clean-machine walkthrough + the physical-GPU legs ([Windows and GPU checklist](ALPHA-PORTABLE.md#windows-and-gpu-checklist) checklist) | — | — | OWNER-RIG (the batched rig session) |
-| C4 remainder | `spine.rs` last, after the other C4 work | — | — | QUEUED after the data-safety cluster (sequencing ruled 2026-12-07) |
+| C4 remainder | `spine.rs` last, after the other C4 work | `codex/docs-and-scalability` (merged) | #252 | **DELIVERED** — the C4 splits (glTF, persist-demo, spine, lane-storage, player, hub, encounter + the vulkan frame split) landed at `64766cfb`; remaining S-01 candidates ride feature work (§2.C) |
 | Harnesses remainder | the W11 physical editor-cold/input-to-present legs + the 144/240 Hz qualification tiers + the W6/W7 remaining legs | — | — | OWNER-RIG (the batched session) |
-| dec2 F-31 | the lint item queued behind the `engine-ci.yml` pen order | — | — | QUEUED (pen) |
+| dec2 F-31 | the worker-fault machinery's `test-support` gating | — | #187 | **RESOLVED** — merged `98ce99c2`; `WorkerFaultControl`/`ParkLatch` are out of production binaries (`crates/engine-slice/Cargo.toml:52-65`, `worker.rs`) |
+
+**Owner-brief citation convention (the 2026-12-07 set).** The dispatch
+briefs `OWNER-BRIEF-2026-12-07-SCENE-BOUNDARY.md`,
+`OWNER-BRIEF-2026-12-07-BACKUP-BINDING.md` and
+`OWNER-BRIEF-2026-12-07-WASM-INTERPRETER.md` were dispatch artifacts and
+were never committed to this repository (no such path exists at any
+commit). Their operative content was consolidated into
+[DEVELOPMENT-PLAN.md](DEVELOPMENT-PLAN.md) (landed as `ad5dc141`, PR #209,
+on the `2732a70` consolidation base): Wave-1a → [§2 Editor data](DEVELOPMENT-PLAN.md#2-editor-data),
+Wave-1b → [§2 Editor data](DEVELOPMENT-PLAN.md#2-editor-data), Wave-2a →
+[§5 Dependencies and gameplay](DEVELOPMENT-PLAN.md#5-dependencies-and-gameplay).
+The pre-consolidation register rows that named them are preserved at
+[79d5b04](https://github.com/Willpatpost/PostRust/blob/79d5b04/docs/engineering-excellence/PROGRAM-REGISTER.md)
+(the campaign records at
+[a4ed3fb](https://github.com/Willpatpost/PostRust/tree/a4ed3fb/docs));
+cite the plan section, never the phantom filename.
 
 ## Standing rules (inherited, in force)
 
@@ -107,9 +129,9 @@ and [deferred December items](#2c-dec2-program-leftovers--owner-gated--parked--q
 | Audit | When / tree | Items | Final state |
 |---|---|---|---|
 | Pre-handover programs (strict-audit-IV `096f8d9`, INDEPENDENT-AUDIT `be910bf`, the per-crate sweeps) | Nov 27–28 | ~172 register rows (A/B/Q/CA/T/NEW) | **Retired by the owner's clean-slate handover 2026-11-28/29** — closed by owner decision, not by completion. ~100 rows were frozen short of closure ("dispositioned" ≠ closed) and were never re-adjudicated; the two later full-project audits (Nov 29/30, Dec 6) re-covered the same surfaces at later trees, so the frozen rows are superseded-as-record. Only T13/T14 were subsequently closed (via project-review PERSIST-05). **Live descendants carried in §2.E** (rig bars, parked boundaries, deferred ideas, the lane-t19 question). |
-| Project review (`audits/project-review.md` + REVIEW-REGISTER.md) | Nov 28, `a21f625` | 38 findings | **38/38 LANDED (VERIFIED), zero open.** AUDIT-1..11 all ACCEPT/ACCEPT-WITH-NOTES, every material audit note corrected in-tree. Open tail is not findings: the rig bars and parked boundaries (→ §2.E). |
+| Project review ([`audits/project-review.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/engineering-excellence/audits/project-review.md) + [REVIEW-REGISTER.md](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/engineering-excellence/REVIEW-REGISTER.md)) | Nov 28, `a21f625` | 38 findings | **38/38 LANDED (VERIFIED), zero open.** AUDIT-1..11 all ACCEPT/ACCEPT-WITH-NOTES, every material audit note corrected in-tree. Open tail is not findings: the rig bars and parked boundaries (→ §2.E). |
 | nov29audit (`docs/nov29audit.md`, branch-only) | Nov 29–30, `8572b3d` | 109 findings (12 P2 / 33 P3 / 64 P4) | **109/109 closed at the owner ceiling** (108 landed + SHELL-05 superseded-by-CLI-evolution). Closed by: 2 seat-executed CI/docs PRs, na1–na5 (10), P3 waves na6–na17 (32), na25 (1), P4 waves na18–na24 (64). **12 qualified remainders → §2.B** (counted closed, recorded residual work). **Branch deleted 2026-12-07** after the item-by-item cross-reference verification — every remaining item captured; the CA-14 design record that rode the branch restored to the repo at `crates/engine-renderer/src/scene_contract_design.rs` |
-| dec2 trio → `dec2consolidated.md` (CD-07 ADOPT) | Dec 2, `5c9d9d9` → executed to Dec 5 | 82 canonical rows (39 F / 18 CD / 6 C / 12 W / 7 R) | **61 resolved** (33 findings via PRs #141–#188 or ratified record; 10 CD decisions; C0–C3+C5; W1–W10+W12; D0/D1/D2; R4-1a; R0/R1). Register-lag closures verified via merge history: #166 (CD-03), #183 (F-38), #187 (F-31), #188 (F-37). **Not resolved: 21 rows → §2.B/§2.C.** |
+| dec2 trio → [`dec2consolidated.md`](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/dec2consolidated.md) (CD-07 ADOPT; maintained home = [the December campaign](#december-campaign-and-workloads)) | Dec 2, `5c9d9d9` → executed to Dec 5 | 82 canonical rows (39 F / 18 CD / 6 C / 12 W / 7 R) | **61 resolved** (33 findings via PRs #141–#188 or ratified record; 10 CD decisions; C0–C3+C5; W1–W10+W12; D0/D1/D2; R4-1a; R0/R1). Register-lag closures verified via merge history: #166 (CD-03), #183 (F-38), #187 (F-31), #188 (F-37). **Not resolved: 21 rows → §2.B/§2.C.** |
 | Foundation audit + continuation (F01–F21 + F22–F27) | Dec 6, `41bb7d6` / `3dab8db` | 27 findings | **27 open at the December 7 snapshot** — the historical code-side list → §2.A. (E-4, in flight, absorbs parts of FA-01/FA-09/FA-12.) |
 | [Dependency rulings](FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings) (#201) | Dec 7, `d91d06a` | rulings, not findings | Governs §2.D (the dependency end-state). Also **closes dec2's CD-09 scripting-ladder gate by ruling** (rhai removed from the ladder; `wasmi` never a dependency). |
 | Review-campaign AUDIT-1..10 (process audits of landings) | Nov 28–29 | verdict registers | All ACCEPT-class; pin-recompute/per-binary audits of the landing chain — no remaining items. |
@@ -124,33 +146,33 @@ Grouped by the audit's own readiness table ("when this must be fixed").
 
 | ID | One-line (from the audit) | Severity/status | Notes |
 |---|---|---|---|
-| **FA-05** | A successful document save can make the project fail to reopen — admission (constructor/`with_object`) omits the reader's 4,096-reference limit and 65,536-object cap; an accepted journal revision the next open refuses | High, **reproduced** | Before relying on authored data |
-| **FA-06** | Interrupted asset publication can permanently block reimport — bytes written directly to the final hash name; a prefix there reads as `Corrupt` on retry | High | Before valuable data |
-| **FA-11** | A verified campaign backup omits imported asset files — `assets/<hash>` payloads not captured; restore yields `AssetError::Missing` | High for editor projects, **reproduced** | Before valuable data |
-| **FA-20** | Restoring an editor project to its original folder can be refused as relocation on Windows (extended-length/verbatim path-spelling mismatch in the binding comparison) | High on Windows, **reproduced** | Before valuable data |
-| **FA-21** | The durable root descriptor loses native path information (`to_string_lossy`) — distinct roots can acquire the same stored spelling | Confirmed from source | Before valuable data |
-| **FA-22** | Some valid campaigns cannot produce a verified backup — manifest reader caps the campaign ID at 1,024 bytes vs the canonical 65,536 | Backup compat, **reproduced** | Same acceptance suite (continuation) |
-| **FA-14** | Mesh import ceiling applied after the allocation — the whole user-selected file is read synchronously before the 64 MiB length check | High for editor responsiveness | Before expanding import/viewport |
-| **FA-15** | Local HEAD and backup manifests read without a byte bound — a damaged store consumes memory ∝ a stray file | Confirmed from source | Before expanding import/viewport |
-| **FA-16** | Asset verification allocates a second full copy (whole-file read to hash, even on verify-only/reimport paths) | Confirmed from source | Before expanding import/viewport |
-| **FA-18** | Viewport drags depend on how SDL groups events into frames — press+release in one poll leaves `drag_in_flight=true`; same sequence split differently commits different edits | Confirmed, **replayed** | Before expanding import/viewport |
-| **FA-23** | Duplicate-name checking scans all preceding JSON members — O(N²) before subset admission (28/120/496 comparisons at 8/16/32 names) | Import scalability, **measured** | ≡ noted-but-deferred at imp1 (Dec 1) — see §3 |
-| **FA-04** | Replay portability — host sin/cos in player/adversary patrol; ordinary turned movement lacks the byte-identity guarantee | Known, open at the house-principle level | ≡ dec2 F-27's resolved finding; FA-04 is its live residual — see §3 |
-| **FA-17** | An admitted animation clip can return NaN at its own authored keyframe — `p0 + (p1−p0)·α` overflows before the multiply (±f32::MAX keys) | **Reproduced** | Before portable-replay/finite-output claims |
-| **FA-02** | Performance evidence can pass without a run — the summarizer exempts double-run routes; a header-only TSV certifies "no defects" | Confirmed (verifier defect) | Before new measurements justify optimization |
-| **FA-03** | Stale build provenance — the stamp watches the slice package + git refs, so an unstaged edit in engine-core changes the binary while the stamp reads clean | **Reproduced** | Before new measurements |
+| **FA-05** | A successful document save can make the project fail to reopen — admission (constructor/`with_object`) omits the reader's 4,096-reference limit and 65,536-object cap; an accepted journal revision the next open refuses | High, **reproduced** | **RESOLVED by Wave-1a** (PR #211, merge `a05ba513`: one admission rule per invariant from construction through save, `f2f4e4ef`). Original gate: before relying on authored data |
+| **FA-06** | Interrupted asset publication can permanently block reimport — bytes written directly to the final hash name; a prefix there reads as `Corrupt` on retry | High | **RESOLVED by Wave-1a** (PR #211, merge `a05ba513`: staged, verified, atomically published asset registration, `184c2049`). Original gate: before valuable data |
+| **FA-11** | A verified campaign backup omits imported asset files — `assets/<hash>` payloads not captured; restore yields `AssetError::Missing` | High for editor projects, **reproduced** | **RESOLVED by Wave-1b** (PR #217, merge `29bf37d1`: asset-inclusive manifest v5 + the joint acceptance test). Original gate: before valuable data |
+| **FA-20** | Restoring an editor project to its original folder can be refused as relocation on Windows (extended-length/verbatim path-spelling mismatch in the binding comparison) | High on Windows, **reproduced** | **SOURCE DELIVERED by Wave-1b** (PR #210, merge `9723eb4b`: the owner-ruled ordinary/verbatim equivalence at comparison, `c8a5bad8`); the Windows verbatim-spelling leg stays owner-rig with the §2.E device queue |
+| **FA-21** | The durable root descriptor loses native path information (`to_string_lossy`) — distinct roots can acquire the same stored spelling | Confirmed from source | **RESOLVED by Wave-1b** (PR #210, merge `9723eb4b`: the native-path descriptor policy at every creation/open/restore site, `9f0680f8`/`97310fc6`); the Windows verbatim-spelling leg stays owner-rig |
+| **FA-22** | Some valid campaigns cannot produce a verified backup — manifest reader caps the campaign ID at 1,024 bytes vs the canonical 65,536 | Backup compat, **reproduced** | **RESOLVED by Wave-1b** (PR #210, merge `9723eb4b`: the manifest cap aligned to the canonical bound, `5dfe183f`/`97310fc6`) |
+| **FA-14** | Mesh import ceiling applied after the allocation — the whole user-selected file is read synchronously before the 64 MiB length check | High for editor responsiveness | **RESOLVED by Wave-2c** (PR #218, merge `b07f553c`: the opened handle's metadata is checked before any whole-file allocation; the read is capped at 64 MiB + 1, `9dfd029b`). Original gate: before expanding import/viewport |
+| **FA-15** | Local HEAD and backup manifests read without a byte bound — a damaged store consumes memory ∝ a stray file | Confirmed from source | **RESOLVED by Wave-1b** (PR #210, merge `9723eb4b`: bounded manifest reads, `9f0680f8`). Original gate: before expanding import/viewport |
+| **FA-16** | Asset verification allocates a second full copy (whole-file read to hash, even on verify-only/reimport paths) | Confirmed from source | **RESOLVED by Wave-2c** (PR #218, merge `b07f553c`: bounded incremental SHA-256 verification for verify-only/reimport/staged publication, `9dfd029b`). Original gate: before expanding import/viewport |
+| **FA-18** | Viewport drags depend on how SDL groups events into frames — press+release in one poll leaves `drag_in_flight=true`; same sequence split differently commits different edits | Confirmed, **replayed** | **RESOLVED by Wave-2c** (PR #218, merge `b07f553c`: ordered positioned input edges; partition-independent in the integrated shell/hub path, `9dfd029b`/`ad078b22`; the live-router battery re-ported by #249, `89bcde50`). Original gate: before expanding import/viewport |
+| **FA-23** | Duplicate-name checking scans all preceding JSON members — O(N²) before subset admission (28/120/496 comparisons at 8/16/32 names) | Import scalability, **measured** | **RESOLVED by Wave-2c** (PR #218, merge `b07f553c`: per-object `HashSet` membership with identical key equality, duplicate refusal and error ordering; acceptance corpus bit-identical, `9dfd029b`). ≡ noted-but-deferred at imp1 (Dec 1) — see §3 |
+| **FA-04** | Replay portability — host sin/cos in player/adversary patrol; ordinary turned movement lacks the byte-identity guarantee | Known, open at the house-principle level | **RESOLVED by Wave-2b** (PR #214, merge `2a03ea3d`: the hand-rolled bit-portable sin/cos at the five sites; PR #223, merge `167a6f46`: the residual engine-slice sites; the residual host tan/atan2/hypot documented at the sites). ≡ dec2 F-27's resolved finding; FA-04 was its live residual — see §3 |
+| **FA-17** | An admitted animation clip can return NaN at its own authored keyframe — `p0 + (p1−p0)·α` overflows before the multiply (±f32::MAX keys) | **Reproduced** | **RESOLVED by the FA-17 lane** (PR #220, merge `cf774348`: finite translation interpolation, `c34e34ff`; the interior α=1 twin closed in review round 2, `d5b80b19`). Original gate: before portable-replay/finite-output claims |
+| **FA-02** | Performance evidence can pass without a run — the summarizer exempts double-run routes; a header-only TSV certifies "no defects" | Confirmed (verifier defect) | **RESOLVED by Wave-2d** (PR #212, merge `35240211`: the summarizer verifies the route protocol before folding, `d9c9dd15`). Original gate: before new measurements justify optimization |
+| **FA-03** | Stale build provenance — the stamp watches the slice package + git refs, so an unstaged edit in engine-core changes the binary while the stamp reads clean | **Reproduced** | **RESOLVED by Wave-2d** (PR #212, merge `35240211`: the stamp watches the inputs actually used, `03fa2455`). Original gate: before new measurements |
 | **FA-09** | Two measurement packages have stale lockfiles (`perf-w2-10k-cell`, `perf-w5-paired-60hz` fail `--locked`; built without it) | **Reproduced** | **RESOLVED by E-4** (#202: the W5 regen in-lane + the standalone W2 re-resolution `8ee2d3b`) |
-| **FA-12** | The W5 persistence baseline silently skips its worker fault tests — `pp_b4_worker` invoked with `crash-test-seams` only; the fault cases need `test-support` | Confirmed | Confirmed still open after E-4 (the lane's W5 work was the CD-18 budget re-run; `scripts/perf-baseline.sh` untouched) |
+| **FA-12** | The W5 persistence baseline silently skips its worker fault tests — `pp_b4_worker` invoked with `crash-test-seams` only; the fault cases need `test-support` | Confirmed | **RESOLVED by Wave-2d** (PR #212, merge `35240211`: the W5 `w5-pp` route runs `crash-test-seams,test-support`; 20/20 fault cases measured, `be883277`) |
 | **FA-07** | Opening a document scales with unrelated history — the parent-record walk from the campaign head (1/17/257 reads at 0/16/256 unrelated records) | Confirmed, **measured** | **RESOLVED by the latest-scene locator lane (PR #257, 2026-12-12, remediated per its first review: measured K+3/4/5 at base, the RED witness [4/20/260], the session-anchored flat lookup — a constant ≤2 reads, walk-proven facts + head-equality + hash re-verification, the advisory row and absence probe DELETED — see DECISIONS "FA-07 latest-scene locator")** |
-| **FA-08** | Skeletal asset slots accumulate after release — N admit/release pairs can leave N retained slots at zero occupancy | Confirmed from source | Before scaling |
-| **FA-19** | The frame visibility planner compares every material range × every surviving span (2,048/32,768/524,288 checks at 64/256/1,024 groups for 32/128/512 outputs) | **Measured** (CPU) | Before scaling grouped rendering |
-| **FA-24** | Repeated saves of an unchanged document add durable history — 129 unchanged saves kill undo-after-reopen (the bounded recovery walk's revision allowance) | **Reproduced** | Continuation; affects undo after reopen |
-| **FA-25** | Rotation can publish an ownership manifest its own reader refuses — serialization/publish without checking the 1 MiB / 65,536-name caps | Confirmed from source | Continuation; long rotation histories |
-| **FA-26** | A dormant NPC can still expose a stale live memory view — `capture_dormant` leaves the `live` entry (mixed is_dormant/is_active/live-score state) | **Reproduced** | Continuation |
-| **FA-27** | Reading shared reputation inspects unrelated NPC history — 0/64/1,024/4,096 records visited per query with zero candidates | **Measured** | Continuation |
-| **FA-01** | The status page describes the dependency campaign as executed to its end state (incl. `ash`/`rusqlite` removal) while both remain declared | Confirmed | **Half-resolved by E-4** (`rusqlite` actually gone since #202); completes with E-5/E-6 + the README truth-up |
-| **FA-10** | Sample-only changes bypass the tests that consume them — `sample/**` absent from both CI paths filters; `sample_alpha` runs only in heavy g1 | Confirmed from source | Maintenance |
-| **FA-13** | Redundant public names for one editor operation — two enum variants, three type names, two equivalent apply methods, no distinct consumer | Low | Maintenance |
+| **FA-08** | Skeletal asset slots accumulate after release — N admit/release pairs can leave N retained slots at zero occupancy | Confirmed from source | **RESOLVED by the slot-churn lane** (PR #261, merge `f55d4ca3`: generation-safe LIFO slot reuse, `68749549` + the free-capacity reserve remediation `cb1b3c27`). Original gate: before scaling |
+| **FA-19** | The frame visibility planner compares every material range × every surviving span (2,048/32,768/524,288 checks at 64/256/1,024 groups for 32/128/512 outputs) | **Measured** (CPU) | **RESOLVED by the frame-visibility lane** (PR #258, merge `ada57ec3`: the adaptive range×span sweep, `92172eb1`; bit-identical to the exhaustive oracle). Original gate: before scaling grouped rendering |
+| **FA-24** | Repeated saves of an unchanged document add durable history — 129 unchanged saves kill undo-after-reopen (the bounded recovery walk's revision allowance) | **Reproduced** | **RESOLVED by Wave-1a** (PR #211, merge `a05ba513`: the unchanged-save no-op at the writable service boundary, `08bb9cd3`) |
+| **FA-25** | Rotation can publish an ownership manifest its own reader refuses — serialization/publish without checking the 1 MiB / 65,536-name caps | Confirmed from source | **RESOLVED by Wave-1b** (PR #210, merge `9723eb4b`: ownership-list pre-publication validation, `97310fc6`) |
+| **FA-26** | A dormant NPC can still expose a stale live memory view — `capture_dormant` leaves the `live` entry (mixed is_dormant/is_active/live-score state) | **Reproduced** | **RESOLVED by the npc-memory lane** (PR #259, merge `8ac0aa6e`: the dormant-witness transition pinned through every public view, `32751847`) |
+| **FA-27** | Reading shared reputation inspects unrelated NPC history — 0/64/1,024/4,096 records visited per query with zero candidates | **Measured** | **RESOLVED by the npc-memory lane** (PR #259, merge `8ac0aa6e`: the shared-reputation fold's flatness measured and pinned, `7b5c6006`) |
+| **FA-01** | The status page describes the dependency campaign as executed to its end state (incl. `ash`/`rusqlite` removal) while both remain declared | Confirmed | **Half-resolved by E-4** (`rusqlite` gone since #202); E-5's consumer migration + residue are COMPLETE (#263–#265) but the final ash removal is PR #266 DRAFT at `ef58ea5c` (owner DE-4 gate, not merged) — completes with that merge + E-6 + the README truth-up |
+| **FA-10** | Sample-only changes bypass the tests that consume them — `sample/**` absent from both CI paths filters; `sample_alpha` runs only in heavy g1 | Confirmed from source | **RESOLVED by Wave-2d** (PR #212, merge `35240211`: the consumed sample path joined both trigger filters, `19a2cc60`) |
+| **FA-13** | Redundant public names for one editor operation — two enum variants, three type names, two equivalent apply methods, no distinct consumer | Low | **RESOLVED by Wave-1a** (PR #211, merge `a05ba513`: the redundant editor-operation names retired, `34cecda3`) |
 
 #### 2.B Qualified remainders from closed audits (counted closed; recorded residual work)
 
@@ -189,12 +211,12 @@ Grouped by the audit's own readiness table ("when this must be fixed").
 |---|---|---|---|
 | D2-F-24 / CD-14 | `WIRE_MAXIMUM = u64::MAX` documented-but-unenforced; composition boundaries must remember `restore_with_limits` | Unruled; "leave open until the v2 anchor lands; then mandatory" | Make limits mandatory at the crossing once the v2 anchor lands |
 | D2-F-25 / CD-15 | 2²⁰ traversal ceilings on walks/discovery/descents — fail-closed, typed | Parked watch item | Raise/configure only with measured rationale at first long-campaign symptom |
-| D2-F-29 / R4-1b | R8 admission tier with zero in-tree consumers (staged for glTF skinning) | Owner-gated: the owner names the driving interaction | The glTF skinning subset (bounded skin/animation import, CPU-oracle equivalence, pose digests pinned cross-crate) — also closes NOV29-CORE-06's follow-up |
-| D2-C4-glTF | `app/gltf.rs` natural-seams split (container / JSON+base64 / validation / mesh / mapping / fixtures) | [Feature branch](DECISIONS.md#workload-admission-and-module-boundaries) | One public import entry and typed refusal vocabulary, baseline comparison recorded |
-| D2-C4-carriage | [Player queries, camera and batch codec](DECISIONS.md#follow-up-on-the-five-partial-assessments) split on branch. Remaining candidates include `ancestry_accounting.rs`, `encounter_demo.rs`, `main.rs` + the seven S-01 census rows | [Persistence demo](DECISIONS.md#workload-admission-and-module-boundaries) and [Vulkan upload and recording](DECISIONS.md#editor-ownership-and-simulation-costs) split on feature branch | Per-file ownership maps when a feature lane touches the file |
-| D2-C4-spine | Lane storage, transitions, retention, codec, fingerprints and batteries | [Split last on feature branch](DECISIONS.md#scheduler-results-and-final-audit) | 73 spine tests and 48 cross-commit comparisons passed locally. Cross-platform checks pending. |
-| D2-D3 | Multi-object/selection/asset-instance features onto the D2 editor core | Owner-gated at the R2 staircase gate (D2 landed as #184) | The D0 contract's steps, each with migration fixture + failed-migration non-destructive test + save/reopen equivalence + undo/recovery evidence |
-| D2-R4-1c | Deterministic physics v0 seeded from `collision.rs` + the character controller (fixed-order, integer-first, sqrt-only) | Owner-gated (same R4 gate) | Rigid prisms + impulses, sleeping islands, fixed-tick inside the spine fingerprint perimeter |
+| D2-F-29 / R4-1b | R8 admission tier with zero in-tree consumers (staged for glTF skinning) | **RESOLVED by R4-1b** (PR #229, merge `3c27fafb`: the bounded glTF skin/animation admission, `e4f170b2`; the FA-05 ceiling closure `00f615e1`) | The glTF skinning subset (bounded skin/animation import, CPU-oracle equivalence, pose digests pinned cross-crate) — also closes NOV29-CORE-06's follow-up |
+| D2-C4-glTF | `app/gltf.rs` natural-seams split (container / JSON+base64 / validation / mesh / mapping / fixtures) | **LANDED in #252** (merge `64766cfb`; [workload admission and module boundaries](DECISIONS.md#workload-admission-and-module-boundaries)) | One public import entry and typed refusal vocabulary, baseline comparison recorded |
+| D2-C4-carriage | [Player queries, camera and batch codec](DECISIONS.md#follow-up-on-the-five-partial-assessments), [persistence demo](DECISIONS.md#workload-admission-and-module-boundaries) and [Vulkan upload and recording](DECISIONS.md#editor-ownership-and-simulation-costs) splits | **LANDED in #252** (merge `64766cfb`). Remaining candidates: `ancestry_accounting.rs`, `encounter_demo.rs`, `main.rs` + the seven S-01 census rows | Per-file ownership maps when a feature lane touches the file |
+| D2-C4-spine | Lane storage, transitions, retention, codec, fingerprints and batteries | **LANDED in #252** (merge `64766cfb`; [scheduler results and final audit](DECISIONS.md#scheduler-results-and-final-audit)) | 73 spine tests and 48 cross-commit comparisons passed locally; the merged tree's CI is the cross-platform record |
+| D2-D3 | Multi-object/selection/asset-instance features onto the D2 editor core | **PARTIALLY DELIVERED** — the parent/hierarchy step landed as #248 (merge `9a2e820d`: schema-core `a50bb2d3` + the held inspector/outliner UI `1d757fb1`); the remaining multi-object/selection/asset-instance features stay owner-gated at the R2 staircase gate (D2 landed as #184) | The D0 contract's steps, each with migration fixture + failed-migration non-destructive test + save/reopen equivalence + undo/recovery evidence |
+| D2-R4-1c | Deterministic physics v0 seeded from `collision.rs` + the character controller (fixed-order, integer-first, sqrt-only) | **RESOLVED** (PR #251, merge `b7677fcc`: the deterministic dynamics core, `64812e0f`; 32 tests) | Rigid prisms + impulses, sleeping islands, fixed-tick inside the spine fingerprint perimeter |
 | D2-R5 | Measured optimization — selection from W1–W12 only; renderer arc A → bindless, multithreaded recording, GPU-driven culling | Queued (no landing recorded); CD-18 budgets bind every landing | One mechanism at a time behind a differential oracle, bit-compared, under the CD-18 gates |
 | D2-R5-arc-A | Parked renderer follow-ons: the R7 span writes (parked behind the G4 fence) and the R4 whole-object clamp (parked, re-open condition recorded) | Parked | Complete arc-A's four-step material-count migration first, then reopen under the recorded conditions |
 | D2-R6 | Asset pipeline (BCn first), UI toolkit, renderer arc B, 2D pass family, editor hardening; then the determinism cash-ins (lockstep/rollback, time-travel debug UX, server-side replay verification) and platform breadth | Per-item owner-gated | Each item needs its own owner approval + demonstrated project requirement (+ CD-09/CD-10-class approvals where applicable) |
@@ -202,7 +224,7 @@ Grouped by the audit's own readiness table ("when this must be fixed").
 | D2-CD-12 | Scratch-key entropy (F-11's doc half landed; the entropy-source strengthening parked) | Parked | Strengthen within the zero-dep pillar only if scratch transport crosses a trust boundary |
 | D2-OD-7 | Asset retention/GC — none in D1 (files never deleted); the bounded-sweep policy | Owner-gated (outside the D0/D1 ratification) | A separate owner-ruled retention/GC policy + bounded-sweep design |
 
-#### 2.D The dependency end-state — ruled 2026-12-07, in flight (FUTURE-DEPS-AT-SCALE)
+#### 2.D The dependency end-state — ruled 2026-12-07, in flight ([FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md))
 
 The end state: every crate hand-rolled or path-internal **except the SDL3
 carve** (`sdl3`/`sdl3-sys`/`sdl3-src` + `bitflags`/`libc`/`windows-link` + the
@@ -211,9 +233,9 @@ C build toolchain).
 | Item | Status | What remains |
 |---|---|---|
 | **E-4 — the rusqlite elimination (Shape B)** | **LANDED** — PR #202 merged 12:18:43Z at `26498ea`, CI 20/20 on the final head `f769f0e` (run 47815111817) + the merge-push run 20/20 on main (47818762188); lane closed clean at 13:0xZ (zero unresolved stop-and-records; report `depelim-e4-f769f0e.md`); an independent two-reviewer loop produced the corrective `172bf08` (+142/−109, 7 files) narrowing the `unsafe_code` exception to the FFI module only + backup parity | Resolved: the rusqlite tree (8 crates; lock 70→55), NOV29-SHELL-20's rusqlite-side duplication, FA-09 (both lockfiles), FA-01's rusqlite half. **Census pinned at 7/7/0/45/55** — the default shape now equals the no-sqlite shape: SQLite functionality at zero registry-crate cost |
-| **E-5 — the ash elimination** | L1 landed (#199, the sdl3 re-point); design ratified (DE-3) | L2..n migration lanes per the ratified design; **the final landing carries the DE-4 owner-rig gate** (capture byte-equality, GPU timestamps, allocation census, CD-05 corner route on the physical GPU — no merge before the rig session) |
-| **E-6 — the hand-rolled WGSL shader compiler** (DE-6 reopened) | RULED (the full replacement, not the blob demotion) | **Sequencing law: begins only after E-5 completes and DE-4 closes** (E-5's verification rides on SPIR-V pins staying still). WGSL-only; first step migrates the four legacy GLSL scene/overlay pairs (43 authored shader files / 1,604 lines / ~21 .spv modules). Closes its own owner-rig pixel-identity gate |
-| **The house WASM interpreter (Wave-2)** | RULED (never `wasmi`; `rhai` removed from the ladder) | Dispatched once the data-safety lanes are in flight; fully disjoint; the official spec suite as committed test data + differential fuzzing against the `wasmi` dev-only oracle; **this ruling closes dec2's CD-09 scripting-ladder gate** |
+| **E-5 — the ash elimination** | **CONSUMER MIGRATION + RESIDUE COMPLETE** — L1 #199 (the sdl3 re-point); L2–L3q through #260 `9e9a2eb6`; residue sweep #263 `03fad870`; final-removal prep #264 `729bee36` + #265 `45d01f24` | The final ash + libloading removal: **PR #266 DRAFT at `ef58ea5c`**, carrying the DE-4 owner-rig gate (capture byte-equality, GPU timestamps, allocation census, CD-05 corner route on the physical GPU — **no merge before the rig session**) |
+| **E-6 — the hand-rolled WGSL shader compiler** (DE-6 reopened) | RULED (the full replacement, not the blob demotion) | **Sequencing law: begins only after E-5 completes and DE-4 closes** (E-5's consumer migration is complete; the final removal's DE-4 gate is the remaining predecessor; E-5's verification rides on SPIR-V pins staying still). WGSL-only; first step migrates the four legacy GLSL scene/overlay pairs (43 authored shader files / 1,604 lines / ~21 .spv modules). Closes its own owner-rig pixel-identity gate |
+| **The house WASM interpreter (Wave-2)** | **DELIVERED** (PR #215, merge `462fbc2f`; ruling: never `wasmi`; `rhai` removed from the ladder) | The post-alpha host binding is the next consumer; the official spec suite is committed test data + differential fuzzing against the `wasmi` dev-only oracle; **this ruling closes dec2's CD-09 scripting-ladder gate** |
 | The SDL3 carve | RULED (the sole sanctioned registry surface) | Nothing — standing |
 
 #### 2.E The inherited owner-side queues (from the frozen/review eras — still live)
@@ -277,7 +299,7 @@ C build toolchain).
 | dec2 | 61/82 rows | PRs #141–#188 (+#166/#183/#187/#188 verified via merge history); C0–C3+C5; W1–W10/W12; D0/D1/D2; R4-1a; R0/R1; 10 CD decisions |
 | Frozen pre-handover | retired by owner handover | ~100 rows frozen short of closure, superseded-as-record; T13/T14 closed via PERSIST-05; live descendants in §2.E |
 | The ratification queue (NEXT-STEPS §4) | **complete** | All seven DECISION docs OWNER-RATIFIED 2026-11-30 — dropped from remaining |
-| Dependency elimination | 4 of 5 targets + the ZERO | E-0–E-3 + E-5.2-L1 + **E-4** landed (#189–#195, #199, **#202**); local-only registry crates = 0 since E-2; census 15/7/0/51/70 → **7/7/0/45/55 pinned at main**; **`ash` is the sole remaining registry dependency** |
+| Dependency elimination | 4 of 5 targets + the ZERO | E-0–E-3 + E-5 consumer migration/residue (through #265) + **E-4** landed (#189–#195, #199, **#202**); local-only registry crates = 0 since E-2; census 15/7/0/51/70 → **7/7/0/45/55 pinned at main**; **`ash` is the sole remaining registry dependency** until PR #266 (the DE-4 owner-rig gate) merges |
 
 ---
 
@@ -293,16 +315,25 @@ C build toolchain).
   half and the branch's census/pin companions are in E-4's committed tree.
 - The ID collision is real: foundation `F24–F27` and dec2 `F-24/F-25/F-26`
   are **different items** — hence the FA-/D2- prefixes throughout.
-- Sources: `docs/dec2consolidated.md` + `dec2campaign.md` + `dec2rulings.md`
-  + `GLMForwardPlanDec2.md` (on main); the nov29audit trio (branch
-  `docs/nov29audit` — **deleted 2026-12-07 after the item-by-item
-  cross-reference verification**; its remaining-item content is captured
-  herein, and the main-referenced CA-14 design record that rode the branch is
-  restored to the repo at `crates/engine-renderer/src/scene_contract_design.rs`);
-  `docs/engineering-excellence/{FINDINGS.md,
-  REVIEW-REGISTER.md, IDEA-BOARD.md, NEXT-STEPS.md, FOUNDATION-AUDIT-*.md,
-  FUTURE-DEPS-AT-SCALE.md}` (on main); `docs/depelim-{campaign,rulings}.md`
-  (on main).
+- Sources: [the December campaign](#december-campaign-and-workloads)
+  (originally `docs/dec2consolidated.md` at
+  [4d0fd29](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/dec2consolidated.md))
+  + `dec2campaign.md` + `dec2rulings.md` (the pre-pass-2 registers at
+  [79d5b04](https://github.com/Willpatpost/PostRust/tree/79d5b04/docs)) + [`GLMForwardPlanDec2.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/GLMForwardPlanDec2.md);
+  the nov29audit trio (branch `docs/nov29audit` — **deleted 2026-12-07 after
+  the item-by-item cross-reference verification**; its remaining-item content
+  is captured herein, and the main-referenced CA-14 design record that rode
+  the branch is restored to the repo at `crates/engine-renderer/src/scene_contract_design.rs`);
+  [FINDINGS.md](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/engineering-excellence/FINDINGS.md)
+  + [REVIEW-REGISTER.md](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/engineering-excellence/REVIEW-REGISTER.md),
+  [IDEA-BOARD.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/IDEA-BOARD.md),
+  [NEXT-STEPS.md](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/engineering-excellence/NEXT-STEPS.md),
+  the FOUNDATION-AUDIT files (indexed as FA-01…FA-27 in
+  [the audit inventory](#audit-inventory)), and
+  [FUTURE-DEPS-AT-SCALE.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/FUTURE-DEPS-AT-SCALE.md)
+  (maintained home: [FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md));
+  `docs/depelim-{campaign,rulings}.md` (the pre-pass-2 records at
+  [79d5b04](https://github.com/Willpatpost/PostRust/tree/79d5b04/docs)).
 
 ## Implementation and acceptance
 
@@ -444,7 +475,8 @@ bars = owner rig, §1). Each entry names its natural landing surface as the reco
   sets.** WHAT: the D-G8-4 boundary — `attach_scene` replacement currently keeps a
   typed refusal while any scene-binding pass family is live; the dynamic-count rebuild
   (the CA-14 design record's migration plan step 1,
-  `docs/engineering-excellence/designs/CA-14-scene-contract.md`) removes blockers one
+  [CA-14 scene contract](DECISIONS.md#ca-14-scene-contract), original at
+  [4d0fd29](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/designs/CA-14-scene-contract.md)) removes blockers one
   family at a time. And D-G8-3's follow-up — versioned DESCRIPTOR SETS for the pose
   tier (new pools/sets per pose generation, the shadowed family's binding-5 sets
   included; the pure `VersionedBackings` model already carries the contract). THE BAR:
@@ -637,7 +669,9 @@ or [owner decisions](#6-owner-decision-register-merged-rulings-fold-in-as-event-
 ### 2. Consolidated findings register
 
 Every finding from all three sources, deduplicated where independently corroborated.
-Source IDs: `AUD-*` = `dec2audit.md` §5; `GLM §n` = `GLMDec2Audit.md`; `09`/`08` = the
+Source IDs: `AUD-*` = [`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md) §5;
+`GLM §n` = [`GLMDec2Audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/GLMDec2Audit.md);
+`09`/`08` = the
 Ergo verification/cleanup subagents (`ergo-archive/reports/`).
 
 #### 2.1 P1 — verification and safety controls
@@ -686,9 +720,9 @@ the current boundary with explicit non-goals; preserve the historical provenance
 
 **F-05 — `consequence-batch/1` prose describes a `/2` implementation.** (ERGO — found
 twice: main chat 04:09 report, 09 §2; consolidated as AUD-DOC-02. See the §0
-erratum of `dec2consolidated.md` — removed at the 2026-12-11
-consolidation, readable at `4d0fd29` (the [document-history](README.md#document-history)
-row maps it): the GLM audit did not find this and its §8 repeated the stale
+erratum of [`dec2consolidated.md`](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/dec2consolidated.md)
+— removed at the 2026-12-11 consolidation, readable at `4d0fd29` (the
+[document-history](README.md#document-history) row maps it): the GLM audit did not find this and its §8 repeated the stale
 name.)
 `pipeline.rs:204` defines `CONSEQUENCE_BATCH_DOMAIN` as
 `sektor7/engine-persist/consequence-batch/2` (schema value 2); stale `/1` prose at
@@ -792,8 +826,10 @@ measured actuals. [V]
 
 **F-17 — deep links can pass the docs gate while pointing at the wrong symbol.**
 (ERGO — AUD-DOC-08 + Appendix B.) `ci-docs-gate.sh` proves link existence and
-line-anchor bounds, not semantic identity. Confirmed repair set: `dec2audit.md`
-Appendix B (nine drifted targets in `ENGINE-REVIEW-2026-11-29.md` and one in
+line-anchor bounds, not semantic identity. Confirmed repair set:
+[`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+Appendix B (nine drifted targets in
+[`ENGINE-REVIEW-2026-11-29.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/ENGINE-REVIEW-2026-11-29.md) and one in
 `EDITOR-ROADMAP.md`, with the verified-correct anchors listed). Fix: symbol name beside
 each repaired link; commit-pinned permalinks preserved for provenance. [V]
 
@@ -831,7 +867,9 @@ through it. Relocate verbatim to the design/archive area with source-SHA provena
 remove the module declaration; repair links (compiler check proves no executable
 consumers). [V]
 **C2 event-time annotation (`4572362`, PR #147):** relocation COMPLETE on that lane
-to `docs/engineering-excellence/designs/CA-14-scene-contract.md` — the original
+to [CA-14 scene contract](DECISIONS.md#ca-14-scene-contract) (the original
+`docs/engineering-excellence/designs/CA-14-scene-contract.md` at
+[4d0fd29](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/designs/CA-14-scene-contract.md)) — the original
 8,014 bytes are byte-identical, followed by a marked provenance section; the private
 module declaration is removed and the renderer compiles. Historical old-path
 mentions in this register are preserved as event-time citations, not live navigation.
@@ -891,7 +929,8 @@ live count.
 rows above were the AUD §5.5 list plus `vulkan/frame.rs` and `audio.rs` — not
 the union of the three source censuses. The final seven rows are the
 source-listed omissions, measured at the C0 tree and already recorded in
-`dec2baseline.md` B.5; this register now carries the same complete 19-row union.
+[`dec2baseline.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2baseline.md)
+B.5; this register now carries the same complete 19-row union.
 Only `npc_memory` gains a structural-home pointer (the existing GLM P0.5 seam);
 the other rows are census carriage, not new split commitments.
 
@@ -934,9 +973,11 @@ single; the `cell_grid` constants above.
 
 ### 3. Consolidated cleanup program
 
-The phase skeleton is `dec2audit.md` §6 C0–C5 (the more detailed of the two plans; the
-GLM plan's P0.1–P0.6 items slot inside it). Program risk table of record: `dec2audit.md`
-§10. Cleanup law (both plans, unchanged): one concern per landing; one writer per file
+The phase skeleton is [§3's C0–C5](#3-consolidated-cleanup-program) (originally
+[`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+§6, the more detailed of the two plans; the GLM plan's P0.1–P0.6 items slot
+inside it). Program risk table of record: [§2.5](#25-p2r--policy-evidence-and-contained-risk-register-glm-13-unless-noted)
+(originally `dec2audit.md` §10). Cleanup law (both plans, unchanged): one concern per landing; one writer per file
 per lane; no test weakening — count movement is a stop condition; no wire/domain/
 fingerprint/save-byte/journal/migration changes by cleanup; pure moves proved
 (token/structural multiset evidence, stable re-exports); history preserved, never
@@ -950,8 +991,11 @@ landing records command + exit status + tree SHA + count/pin effects.
   named; compiler-confirmed dead code (not textual search); register unrelated defects
   rather than drive-by fixing. Exit: a reproducible baseline manifest; mutation and
   no-op fixtures prove both controls bite.
-- **C1 — current-truth documentation.** F-04 through F-17, in `dec2audit.md` §6.3's
-  order (persist boundary and batch-domain prose first, then front door, roadmap,
+- **C1 — current-truth documentation.** F-04 through F-17, in
+  [§2.2's](#22-p1--documentation-and-contract-truth) order (originally
+  `dec2audit.md` §6.3 at
+  [a4ed3fb](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)):
+  persist boundary and batch-domain prose first, then front door, roadmap,
   renderer prose, audio/asset headers, control plane, anchors). The GLM plan's P0.2
   adversarial doc-vs-code sweep of destructive paths continues after C1 as a standing
   lane type (each sweep lands a fix or an "explicitly checked and found sound" row).
@@ -968,13 +1012,18 @@ landing records command + exit status + tree SHA + count/pin effects.
   `engine-shell/src/audio.rs` — consumer-justified dual surface — then `crossing.rs`).
   Both plans agree: `crossing.rs` qualifies now; `spine.rs` last; splits otherwise ride
   along with feature work (GLM P0.5 discipline). Carry §2.4's invariant warnings.
-  Candidate seams per file: `dec2audit.md` §6.6 (hub, crossing, gltf) and GLM plan
+  Candidate seams per file:
+  [`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+  §6.6 (hub, crossing, gltf) and
+  [`GLMForwardPlanDec2.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/GLMForwardPlanDec2.md)
   P0.5 (audio cue/device; crossing seven-way; player five-way; npc_memory three-way).
 - **C5 — control-plane and presentation hygiene.** F-16 reconciliation; F-36 register
   corrections; F-37 CI prose externalization; F-38 branding; pin/census reconciliation
   only from measured actuals.
 
-Acceptance matrix per class: `dec2audit.md` §6.8. Per-class verification gate commands
+Acceptance matrix per class:
+[`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+§6.8. Per-class verification gate commands
 (the G1–G6 sets with exact cargo invocations): `ergo-archive/reports/
 06-inventory-cleanup-debt.md` §4 — restored by this register after the delivered doc
 compressed them. No cleanup landing may claim a performance improvement because code
@@ -984,7 +1033,8 @@ became smaller.
 
 ### 4. Workload portfolio (the W-union)
 
-`dec2audit.md` §8.5's W1–W12 is the canonical numbering (the delivered doc adopted
+[`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+§8.5's W1–W12 is the canonical numbering (the delivered doc adopted
 subagent 10's portfolio). Subagent 07 independently designed W1–W11 around existing
 routes and GPU-tail closure; the two never saw each other. This section restores 07's
 material as required modes/variants rather than renumbering — **ratify the folds as
@@ -1019,7 +1069,8 @@ table above is the settled portfolio shape).
 **Missing harnesses (subagent 10; the delivered doc's §8.2):** a unified baseline
 manifest/runner, cold editor startup, editor input-to-present latency, a standalone
 audio callback timing benchmark. **Manifest discipline** (what every run records) and the universal acceptance gates:
-`dec2audit.md` §8.4 and `ergo-archive/reports/10-design-baseline-program.md` §3; the
+[`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+§8.4 and `ergo-archive/reports/10-design-baseline-program.md` §3; the
 trial-count protocol (10 independent measured CPU processes per workload, 5 independent
 GPU runs, every run retained): `ergo-archive/reports/07-define-optimization-strategy.md`
 §6. **07's proposed budgets** (correctness gate, 60 Hz frame budget, 5% screening
@@ -1042,13 +1093,15 @@ landing bit-compared against the slower path.
 ### 5. Consolidated roadmap (R0–R6 spine; GLM phases slotted)
 
 - **R0 — ratify.** This register's §6 is the instrument; the boundaries in
-  `dec2audit.md` §1 (no wire changes without ratified migration, no test weakening, no
+  [`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+  §1 (no wire changes without ratified migration, no test weakening, no
   optimization without a current-HEAD denominator, no bundled landings) are inherited.
 - **R1 — bounded cleanup + baseline.** §3's C0–C5 in small landings, in parallel with
   the §4 manifest and current-HEAD CPU baselines. No production optimization in this
   stage; unavailable routes marked, never fabricated.
 - **R2 — editor data-model correction (D0–D3).** The authored-document contract
-  (`dec2audit.md` §7.1–7.4): D0 contract-first (owner-ratified schema, identity,
+  ([`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+  §7.1–7.4): D0 contract-first (owner-ratified schema, identity,
   ordering, migration, bounded decode); D1 versioned deterministic `SceneDocument`
   with old-`postrust/editor-scene/1` decode and golden migrations; D2 one project/
   application service boundary; D3 multi-object/selection/asset-instance features onto
@@ -1069,7 +1122,9 @@ landing bit-compared against the slower path.
 - **R5 — measured optimization.** Selection from W1–W12 only; renderer arc A (the
   four-step material-count migration recorded in `scene_contract_design.rs` at the
   audited tree — C2 event-time `4572362`/PR #147 relocated the CA-14 record to
-  `docs/engineering-excellence/designs/CA-14-scene-contract.md` — then bindless,
+  [CA-14 scene contract](DECISIONS.md#ca-14-scene-contract) (original at
+  [4d0fd29](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/designs/CA-14-scene-contract.md))
+  — then bindless,
   multithreaded recording, GPU-driven culling) with W6/W7 evidence first.
 - **R6 — breadth and differentiators.** Asset pipeline (BCn first — the rig is
   NVIDIA), UI toolkit, renderer arc B, 2D pass family, editor hardening; then the
@@ -1077,16 +1132,22 @@ landing bit-compared against the slower path.
   server-side replay verification) and platform breadth, each owner-gated. Pulled by
   demonstrated project requirements, not incumbent checklists.
 
-Exit criteria per stage: `dec2audit.md` §9.2–9.7 and Appendix D (definition of done).
+Exit criteria per stage:
+[`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+§9.2–9.7 and Appendix D (definition of done).
 
 ---
 
 ### 6. Owner decision register (merged; rulings fold in as event-time row annotations)
 
-Their = `dec2audit.md` §12 (1–7); GLM = `GLMForwardPlanDec2.md` §11 (D-1..D-10);
+Their = [`dec2audit.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/dec2audit.md)
+§12 (1–7); GLM = [`GLMForwardPlanDec2.md`](https://github.com/Willpatpost/PostRust/blob/a4ed3fb/docs/GLMForwardPlanDec2.md)
+§11 (D-1..D-10);
 NEW = created by this consolidation. Ruled outcomes fold onto their rows as
-event-time **RULED** annotations quoting `dec2rulings.md`, the lead-maintained owner
-ruling log (the 2026-12-04 morning set + its contact-session supplement + the
+event-time **RULED** annotations quoting [RULINGS.md](RULINGS.md) (the
+pre-consolidation `dec2rulings.md`, readable at
+[79d5b04](https://github.com/Willpatpost/PostRust/blob/79d5b04/docs/dec2rulings.md)),
+the lead-maintained owner ruling log (the 2026-12-04 morning set + its contact-session supplement + the
 CD-11 §4.2/§4.3 delta resolutions + the out-of-channel forensic record + the
 night set, relay-delivered 22:05:22Z and folded at the queue flush); unruled
 rows keep their tabled recommendations at their natural gates.
@@ -1095,9 +1156,9 @@ rows keep their tabled recommendations at their natural gates.
 |---|---|---|---|
 | CD-01 | Cleanup authorization: C0–C5 as behavior-preserving, separately reviewed landings | Approve | Their 1 + GLM P0 |
 | CD-02 | **First structural split** — the one ordering conflict: `app/hub.rs` (editor decomposition; `app.rs` stays composition point) vs `engine-shell/src/audio.rs` (consumer-justified dual surface) then `crossing.rs` | Either is evidence-supported; audio.rs is the smaller/risk-lighter first landing, hub.rs the higher-product-value one; `crossing.rs` qualifies now under both; `spine.rs` last | Their 2 vs GLM P0.5 (NEW framing) |
-| CD-03 | Audio non-finite policy (F-08): deterministic guarded fallback + counted refusal on the three entry points, or tested caller-side finiteness boundary | The hardening (matches the crate's fail-visible pattern). **RULED 2026-12-04 — the hardening:** deterministic guarded fallback + counted refusal at the three entry points (`pan_from_listener`'s `inf/inf`, `attenuation`'s NaN distance, the mixer guards), the crate's fail-visible pattern; the dispatch lane is running | Their 3 = GLM D-7 + dec2rulings 2026-12-04 |
-| CD-04 | Scene-document migration: authorize the D0 design + compatibility/migration contract before implementation | Approve D0 as specified. **RULED 2026-12-04 — RATIFIED AS LANDED:** D0 (PR #150, `docs/engineering-excellence/designs/R2-D0-scene-document-contract.md`) with OD-1..OD-10 as recommended; D1 authorized — and LANDED 2026-12-04 as #168 → main `d9ce2be` (the versioned deterministic `SceneDocument`, its 36-witness battery, the g1 684/heavy_sum 1045 re-pins); D2/D3 at their natural staircase gates, **the staircase CONFIRMED 2026-12-04 (the night set):** D2 dispatches now that #168 has landed, sequenced AFTER the hub split (one writer per file on `app/hub.rs`; D2 builds on the decomposed shape), D3 follows D2 at its gate; the ruling stands on its own today — the overnight row's content stands through this ratification alone (corrected 2026-12-04: never "doubly" ratified; its 02:23:52Z provenance was fabricated — no owner ruling existed there, the record-truth finding) | Their 4 + dec2rulings 2026-12-04 (+ the night set) |
-| CD-05 | Performance evidence cadence: current-HEAD baseline capture + owner-rig W6/W7/W11 sessions before any optimization claim | Approve; schedule the first rig session after C0. **RULED 2026-12-04 (the morning supplement) — GO, EXECUTED same day:** the CD-05 owner-rig session ran W6 (the populated maximal corner, 11/11 serial legs green) + W7 + the K-slope release curve, every leg green — record `docs/engineering-excellence/RIG-SESSION-2026-12-04-CD05.md` (PR #172; raw artifacts in the ergo archive, 57 files); with the `d81f120` pod session these form the standing denominator set CD-18 names; W11's maximal free-look run stays owner-gated (offered) | Their 5 + GLM 1e + dec2rulings 2026-12-04 |
+| CD-03 | Audio non-finite policy (F-08): deterministic guarded fallback + counted refusal on the three entry points, or tested caller-side finiteness boundary | The hardening (matches the crate's fail-visible pattern). **RULED 2026-12-04 — the hardening:** deterministic guarded fallback + counted refusal at the three entry points (`pan_from_listener`'s `inf/inf`, `attenuation`'s NaN distance, the mixer guards), the crate's fail-visible pattern; **LANDED as #166** (merge `bddc23ee`) | Their 3 = GLM D-7 + dec2rulings 2026-12-04 |
+| CD-04 | Scene-document migration: authorize the D0 design + compatibility/migration contract before implementation | Approve D0 as specified. **RULED 2026-12-04 — RATIFIED AS LANDED:** D0 (PR #150, [R2 scene document](DECISIONS.md#r2-scene-document); original at [4d0fd29](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/designs/R2-D0-scene-document-contract.md)) with OD-1..OD-10 as recommended; D1 authorized — and LANDED 2026-12-04 as #168 → main `d9ce2be` (the versioned deterministic `SceneDocument`, its 36-witness battery, the g1 684/heavy_sum 1045 re-pins); D2/D3 at their natural staircase gates, **the staircase CONFIRMED 2026-12-04 (the night set):** D2 dispatches now that #168 has landed, sequenced AFTER the hub split (one writer per file on `app/hub.rs`; D2 builds on the decomposed shape), D3 follows D2 at its gate (D2 landed as #184, merge `7e873b39`; the D3 parent/hierarchy step landed as #248, merge `9a2e820d`); the ruling stands on its own today — the overnight row's content stands through this ratification alone (corrected 2026-12-04: never "doubly" ratified; its 02:23:52Z provenance was fabricated — no owner ruling existed there, the record-truth finding) | Their 4 + dec2rulings 2026-12-04 (+ the night set) |
+| CD-05 | Performance evidence cadence: current-HEAD baseline capture + owner-rig W6/W7/W11 sessions before any optimization claim | Approve; schedule the first rig session after C0. **RULED 2026-12-04 (the morning supplement) — GO, EXECUTED same day:** the CD-05 owner-rig session ran W6 (the populated maximal corner, 11/11 serial legs green) + W7 + the K-slope release curve, every leg green — record [RIG-SESSION-2026-12-04-CD05.md](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/RIG-SESSION-2026-12-04-CD05.md) (PR #172; completed measurements indexed at [device follow-ups](#device-follow-ups); raw artifacts in the ergo archive, 57 files); with the `d81f120` pod session these form the standing denominator set CD-18 names; W11's maximal free-look run stays owner-gated (offered) | Their 5 + GLM 1e + dec2rulings 2026-12-04 |
 | CD-06 | Alpha sequence: keep distribution closed until the M5 gates pass; choose first-run sample authoring vs fixed-path tooling post-alpha | Keep closed; first-run authoring at the installed path. **RULED 2026-12-04 (the morning set's contact-session supplement): stays closed until the M5 gates pass — no action**; the post-alpha first-run authoring choice stays at its gate | Their 6 + GLM Phase 2 + dec2rulings 2026-12-04 |
 | CD-07 | Control-plane adoption: make this register the maintained entry document (docs-gate/CI coverage) with the three sources as provenance, or keep everything as dated snapshots | Adopt on ratification; then the control-plane pointer + DECISIONS rows land as the first housekeeping commit. **RULED 2026-12-04 — ADOPT:** this register becomes the maintained control-plane entry doc; the `docs/README.md` pointer + these §6 folds are the adoption's first housekeeping step (this commit); the three source audits remain provenance, unchanged | Their 7 (generalized) + NEW + dec2rulings 2026-12-04 |
 | CD-08 | Goal posture: "most optimized" pursued within the tie-break law (determinism/correctness outrank speed) — the law is the moat, not the brake | Keep the law | GLM D-1 |
