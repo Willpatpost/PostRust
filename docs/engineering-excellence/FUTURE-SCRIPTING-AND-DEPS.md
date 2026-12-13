@@ -1584,13 +1584,23 @@ digest:
   ash → libloading, nothing else); `vulkan/ffi/abi.rs` WHOLLY (the parity
   battery retires with ash — its job was transcription-vs-ash validation); two
   doc-comment truth-ups (wrappers.rs:709, platform.rs:174); the tests'
-  `textures::vk` re-export re-points (19 + 1 mentions, byte-identical
-  assertions). sdl3's `ash` feature is ALREADY OFF — no feature change.
+  `textures::vk` re-export surface — 19 re-export lines/21 occurrences
+  (byte-identical assertions) + two comment-only lines across three files
+  (capture_publication_witness, color_contract :41, scene_replacement :43).
+  The two allows DISPOSITIONED (vulkan.rs:117's unsafe_code RETAINS;
+  ffi/mod.rs:42's dead_code is a REQUIRED REMOVAL per its own collapse law).
+  sdl3's `ash` feature is ALREADY OFF — no feature change.
 - **The census (both sides)**: dep-census green at 7/7/0/45/55; post-removal
-  predicted 5/5/0/43/53 (both crates sit in exactly the presentation-carrying
-  shapes; the duplicate families are naga-side, unchanged); the script's
-  EXPECTED values move in the same commit as the removal; the renderer suite
-  pin moves 456→437-predicted (abi.rs's 19 in-file parity tests die with it).
+  **EMPIRICALLY MEASURED at 4/4/0/43/52** (the #264 post-merge audit's
+  scratch-archive run — the original 5/5/0/43/53 prediction was WRONG:
+  **cfg-if** leaves default/presentation [its only normal path was
+  libloading→ash] while SURVIVING builddeps via half→naga [43 holds];
+  **windows-link** leaves the lock [its only dependent was libloading, the
+  Windows-target edge]; the duplicate families are naga-side, unchanged);
+  the script's EXPECTED values move in the same commit as the removal; the
+  renderer suite pin moves 456→437-predicted (abi.rs's 19 in-file parity
+  tests die with it + its `#[cfg(test)] mod abi` declaration at
+  ffi/mod.rs:50-51).
 - **The DE-4 paired protocol**: reference tree = pre-removal main; candidate =
   the removal PR head; the ONLY inter-tree delta is the removal. Legs L-A..L-E
   per `depelim-e5-de4-rig-plan-draft.md` (the #213 `--capture-frames` harness

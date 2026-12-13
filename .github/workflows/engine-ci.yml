@@ -43,7 +43,7 @@ on:
       # (the #230 paths-filter class, caught when this docs-only PR arrived
       # with no checks). The docs-gate script already treats it as an entry
       # document — the watch list now matches.
-      - "docs/FUTURE-SCRIPTING-AND-DEPS.md"
+      - "docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
