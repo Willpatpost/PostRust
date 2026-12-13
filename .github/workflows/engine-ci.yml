@@ -1617,13 +1617,16 @@ jobs:
           # 75/0/0 debug+release, base 69); Darwin composes
           # 706 -> 712; the shard sum control moves 2161 -> 2167
           # in step on this branch.
-          expected=784
+          expected=789
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=713
-          # COMPOSED (2026-12-13, the #257/#258/#260 merges + this rebase):
-          # core 784 + persist 935 + renderer 455 = shard sum 2174.
+            expected=718
+          # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
+          # main's post-#260 core 782 ALREADY includes fa26's +5 — the
+          # branch's 783/784 figures were computed on the pre-fa26 base;
+          # the true compose = 782 + FA-08's 7 = 789; core 789 + persist
+          # 935 + renderer 455 = shard sum 2179.
             expected_ignored=1
             expected_results=18
           fi
