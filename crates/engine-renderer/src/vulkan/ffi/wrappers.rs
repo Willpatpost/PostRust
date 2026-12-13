@@ -448,6 +448,10 @@ fn enumerate<T: Copy>(
 pub(crate) struct Entry {
     /// The owning `dlopen`/`LoadLibraryA` reference — its Drop closes the
     /// library (ash's `Arc<Library>` parity). Load-bearing, never read.
+    /// (The final removal's collapse law: the MODULE-level dead_code allow
+    /// retired; this field keeps its own ITEM-level exception — the L2b
+    /// lifetime-guard contract, the one legitimate never-read in the tree.)
+    #[allow(dead_code)]
     library: LibraryHandle,
     table: EntryTable,
 }
@@ -703,7 +707,8 @@ impl Instance {
     /// `vkGetPhysicalDeviceFormatProperties` — the depth-format pick's
     /// three probes (the plain copy feeds the pure negotiation). L3h:
     /// REGROWN and consumed — the depth pick flipped onto the
-    /// `&FfiInstance` face (the L3g audit fold's named regrow
+    /// instance wrapper's face (the ash-era `&ash::Instance` veneer is
+    /// retired — the final removal's truth-up) (the L3g audit fold's named regrow
     /// condition: it returns THE MOMENT the context-residue landing
     /// consumes the wrapper; the probes formerly rode the ash veneer
     /// via `pick_depth_format`'s `&ash::Instance`).

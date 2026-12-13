@@ -37,15 +37,11 @@
 // landing, not just collapsed at the end). The remaining masked set is
 // the legitimate not-yet-consumed surface (verified by the masking
 // test: the instance-table fields awaiting the resources/textures
-// landings + the battery-only constants) — the collapse law below
-// stands. This module lands
-#![allow(dead_code)]
+// landings + the battery-only constants) — CLOSED at the final removal
+// (every consumer landed; the allow retired with the battery). This module lands
 
 pub(crate) mod platform;
 pub(crate) mod signatures;
 pub(crate) mod tables;
 pub(crate) mod types;
 pub(crate) mod wrappers;
-
-#[cfg(test)]
-mod abi;

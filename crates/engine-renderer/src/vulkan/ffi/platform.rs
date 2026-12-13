@@ -171,7 +171,8 @@ const OPEN_FLAGS: c_int = RTLD_LAZY | RTLD_LOCAL;
 // ---------------------------------------------------------------------------
 
 /// The default Vulkan loader library name for the system arm — Linux and
-/// the BSDs (`ash::Entry::load()`'s `LIB_PATH`).
+/// the BSDs (the ash-era `Entry::load()`'s `LIB_PATH` values, retained as
+/// provenance — ash is retired; these are the loader's documented names).
 #[cfg(all(
     unix,
     not(any(

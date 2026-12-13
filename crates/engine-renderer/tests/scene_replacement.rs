@@ -40,7 +40,7 @@ use engine_renderer::proc_texture::{ProcTextureSet, TEXTURE_COUNT, procedural_te
 // transcription now (through textures' re-export) — the same-bit
 // comparison rides as_raw (the established ffi-type pattern; the
 // transcription carries no Debug). Every assertion's VALUE is the
-// registry bit the vk:: spelling named.
+// registry bit the ash-era vk:: spelling named (retired at the final removal).
 use engine_renderer::textures::{AssetSamplerPolicy, ColorSemantics, Format, TextureRole};
 use engine_renderer::{
     GroundRoles, PASS_FAMILY_MATERIAL_COUNT, SceneBounds, SceneDescription, SceneMesh,

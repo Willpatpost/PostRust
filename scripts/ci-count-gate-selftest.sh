@@ -470,7 +470,10 @@ n=$(grep -c 'expected_results=' "$wf")
 # COMPOSED (2026-12-13, post-#257): core 782 + persist 935 + renderer 455 = 2172.
 # RESIDUE-SWEEP COMPOSE (2026-12-13, delta-derived): main's 2179 + the parity battery +1 = 2180
 # (renderer 456).
-aggregate_passed=2180
+# (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
+# ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
+# 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
+aggregate_passed=2161
 # (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
 # tests move the core shard pin 777 -> 783 (Darwin 706 -> 712,
 # platform-uniform); the shard sum control moves 2161 -> 2167 in
@@ -1101,9 +1104,15 @@ if [ -n "$census_default" ] && [ -n "$census_presentation" ] && [ -n "$census_lo
   census_delta_pres=$((census_presentation - census_local))
   census_delta_sqlite=$((census_default - census_presentation))
   census_delta_build=$((census_builddeps - census_default))
-  [ "$census_delta_pres" -eq 7 ] && note "presentation − local = $census_delta_pres (the presentation tree: ash, libc, libloading, sdl3, sdl3-sys, bitflags, cfg-if — the e-1 + e-3 composed membership, see the reconciliation note above)" || failed "presentation − local = $census_delta_pres (want 7 — the presentation-tree decomposition moved without reconciliation)"
+  # (E-5 final removal, 2026-12-13) ash + libloading + cfg-if left the
+  # presentation normal tree (measured 4/4): the presentation delta is
+  # libc, sdl3, sdl3-sys, bitflags.
+  [ "$census_delta_pres" -eq 4 ] && note "presentation − local = $census_delta_pres (the presentation tree: libc, sdl3, sdl3-sys, bitflags — the e-1 + e-3 composed membership post-ash-removal, see the reconciliation note above)" || failed "presentation − local = $census_delta_pres (want 4 — the presentation-tree decomposition moved without reconciliation)"
   [ "$census_delta_sqlite" -eq 0 ] && note "default − presentation = $census_delta_sqlite (the vendored SQLite provider adds no registry crates — the depelim E-4 named zero)" || failed "default − presentation = $census_delta_sqlite (want 0 — the sqlite-tree decomposition moved without reconciliation)"
-  [ "$census_delta_build" -eq 38 ] && note "builddeps − default = $census_delta_build (the build tree incl. the four naga-reached proc-macro crates — the depelim E-4 composed delta, see the reconciliation note above)" || failed "builddeps − default = $census_delta_build (want 38 — the build-tree decomposition moved without reconciliation)"
+  # (E-5 final removal, 2026-12-13) cfg-if SURVIVES the build tree via
+  # half->naga while leaving the default tree (measured 43/4): the
+  # build-deps delta gains cfg-if — 39.
+  [ "$census_delta_build" -eq 39 ] && note "builddeps − default = $census_delta_build (the build tree incl. the four naga-reached proc-macro crates + cfg-if via half->naga — the depelim E-4 composed delta post-ash-removal, see the reconciliation note above)" || failed "builddeps − default = $census_delta_build (want 39 — the build-tree decomposition moved without reconciliation)"
   [ "$census_lock" -ge "$census_builddeps" ] && note "lock ($census_lock) carries every target's resolution (≥ builddeps $census_builddeps)" || failed "lock ($census_lock) < builddeps ($census_builddeps) — the lock is a superset of any host graph by construction"
 else
   failed "census pin literals incomplete (default='$census_default' presentation='$census_presentation' local='$census_local' builddeps='$census_builddeps' lock='$census_lock')"

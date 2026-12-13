@@ -55,7 +55,7 @@ use engine_renderer::config::{
     OutputAlphaObligation::{IgnoredByCompositor, MustBeOne},
     resolve_composite_alpha,
 };
-use engine_renderer::textures::vk;
+use engine_renderer::textures::CompositeAlphaFlagsKHR;
 
 fn source(relative: &str) -> String {
     let path = format!("{}/{}", env!("CARGO_MANIFEST_DIR"), relative);
@@ -175,7 +175,7 @@ fn the_swapchain_negotiates_composite_alpha_against_the_capabilities() {
          (the capabilities table is consulted)"
     );
     assert!(
-        !swapchain.contains(".composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)"),
+        !swapchain.contains(".composite_alpha(CompositeAlphaFlagsKHR::OPAQUE)"),
         "the unconditional OPAQUE request is gone (the base's `:173` — a \
          capabilities table without OPAQUE made this an unsupported, \
          spec-violating request)"
@@ -231,18 +231,18 @@ fn the_swapchains_clipping_is_an_explicit_capture_surface_mode() {
 /// offer it (the spec violation the audit names).
 #[test]
 fn a_capabilities_table_without_opaque_selects_a_supported_mode() {
-    let choice = resolve_composite_alpha(vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED)
+    let choice = resolve_composite_alpha(CompositeAlphaFlagsKHR::PRE_MULTIPLIED)
         .expect("a table with a supported mode selects");
     assert_ne!(
         choice.mode,
-        vk::CompositeAlphaFlagsKHR::OPAQUE,
+        CompositeAlphaFlagsKHR::OPAQUE,
         "a table without OPAQUE must never request OPAQUE (the Vulkan spec \
          requires a SUPPORTED composite-alpha mode)"
     );
     assert_eq!(
         choice,
         CompositeAlphaChoice {
-            mode: vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
+            mode: CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
             output_alpha: MustBeOne,
         },
         "the PRE_MULTIPLIED fallback carries the alpha-1.0 obligation (the \
@@ -257,7 +257,7 @@ fn a_capabilities_table_without_opaque_selects_a_supported_mode() {
 #[test]
 fn an_empty_composite_alpha_table_refuses() {
     assert!(
-        resolve_composite_alpha(vk::CompositeAlphaFlagsKHR::empty()).is_none(),
+        resolve_composite_alpha(CompositeAlphaFlagsKHR::empty()).is_none(),
         "no supported mode at all is a typed refusal, never a silent guess"
     );
 }
@@ -341,18 +341,18 @@ fn a_preserved_request_publishes_on_the_retrying_frame() {
 #[test]
 fn the_preference_order_selects_the_first_supported_entry() {
     assert_eq!(
-        resolve_composite_alpha(vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED),
+        resolve_composite_alpha(CompositeAlphaFlagsKHR::POST_MULTIPLIED),
         Some(CompositeAlphaChoice {
-            mode: vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED,
+            mode: CompositeAlphaFlagsKHR::POST_MULTIPLIED,
             output_alpha: MustBeOne,
         }),
         "a POST_MULTIPLIED-only table selects post-multiplied — never an \
          unsupported OPAQUE request"
     );
     assert_eq!(
-        resolve_composite_alpha(vk::CompositeAlphaFlagsKHR::INHERIT),
+        resolve_composite_alpha(CompositeAlphaFlagsKHR::INHERIT),
         Some(CompositeAlphaChoice {
-            mode: vk::CompositeAlphaFlagsKHR::INHERIT,
+            mode: CompositeAlphaFlagsKHR::INHERIT,
             output_alpha: MustBeOne,
         }),
         "an INHERIT-only table selects inherit, read conservatively as \
@@ -360,12 +360,12 @@ fn the_preference_order_selects_the_first_supported_entry() {
     );
     assert_eq!(
         resolve_composite_alpha(
-            vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED
-                | vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED
-                | vk::CompositeAlphaFlagsKHR::INHERIT
+            CompositeAlphaFlagsKHR::PRE_MULTIPLIED
+                | CompositeAlphaFlagsKHR::POST_MULTIPLIED
+                | CompositeAlphaFlagsKHR::INHERIT
         ),
         Some(CompositeAlphaChoice {
-            mode: vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
+            mode: CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
             output_alpha: MustBeOne,
         }),
         "the preference order is OPAQUE, then PRE_MULTIPLIED, then \
@@ -373,10 +373,10 @@ fn the_preference_order_selects_the_first_supported_entry() {
     );
     assert_eq!(
         resolve_composite_alpha(
-            vk::CompositeAlphaFlagsKHR::OPAQUE | vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED
+            CompositeAlphaFlagsKHR::OPAQUE | CompositeAlphaFlagsKHR::POST_MULTIPLIED
         ),
         Some(CompositeAlphaChoice {
-            mode: vk::CompositeAlphaFlagsKHR::OPAQUE,
+            mode: CompositeAlphaFlagsKHR::OPAQUE,
             output_alpha: IgnoredByCompositor,
         }),
         "OPAQUE wins wherever the table offers it (the policy's first choice)"
@@ -462,19 +462,19 @@ fn unrecorded_frames_and_presentation_failures_preserve_the_handshake() {
 fn an_opaque_surface_selects_opaque() {
     assert_eq!(
         resolve_composite_alpha(
-            vk::CompositeAlphaFlagsKHR::OPAQUE | vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED
+            CompositeAlphaFlagsKHR::OPAQUE | CompositeAlphaFlagsKHR::PRE_MULTIPLIED
         ),
         Some(CompositeAlphaChoice {
-            mode: vk::CompositeAlphaFlagsKHR::OPAQUE,
+            mode: CompositeAlphaFlagsKHR::OPAQUE,
             output_alpha: IgnoredByCompositor,
         }),
         "OPAQUE is the policy's first choice wherever the table offers it \
          (alpha ignored by the compositor — no output obligation)"
     );
     assert_eq!(
-        resolve_composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE),
+        resolve_composite_alpha(CompositeAlphaFlagsKHR::OPAQUE),
         Some(CompositeAlphaChoice {
-            mode: vk::CompositeAlphaFlagsKHR::OPAQUE,
+            mode: CompositeAlphaFlagsKHR::OPAQUE,
             output_alpha: IgnoredByCompositor,
         }),
         "OPAQUE alone selects OPAQUE"
