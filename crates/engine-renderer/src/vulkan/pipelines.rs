@@ -1068,14 +1068,12 @@ impl PipelineState {
     /// live swapchain's extent and views — the frame flow ensures
     /// them after the acquire); a no-op once allocated.
     ///
-    /// L3m (the L3l-3 record's designated point — this module's own
-    /// migration): the format/depth faces flipped to the ffi
-    /// transcription's currency — the swapchain state's format edges
-    /// (frame.rs's migration flipped those fields) are same-typed
-    /// handoffs now; post_draw's construction face stays vk-typed
-    /// (design §8's LAST band — its own migration owns that flip)
-    /// and the same-bits conversion happens at the PostResources::new
-    /// edge below (named, value-identical).
+    /// L3m/L3q (the L3l-3 record's designated point + post_draw's
+    /// own migration): the format/depth/layout faces are all the ffi
+    /// transcription's currency — the swapchain state's edges and
+    /// post_draw's construction face are same-typed handoffs now
+    /// (the era's same-bits conversions DELETED, the L3b truth-up
+    /// law).
     pub(crate) fn ensure_post_resources(
         &mut self,
         ctx: &VulkanContext,
@@ -1090,16 +1088,16 @@ impl PipelineState {
                 "the post chain requires an attached scene".into(),
             ));
         }
-        // L3m named edges (the final band's construction face): post_draw
-        // takes vk-typed formats + layouts; this module's faces are the
-        // ffi transcription's now — the same-bits conversions happen at
-        // THESE edges (value-identical).
+        // L3q: post_draw's construction face is the ffi
+        // transcription's now — every argument is a same-typed
+        // handoff (the era's named conversions DELETED, the L3b
+        // truth-up law).
         self.post = Some(post_draw::PostResources::new(
             ctx,
-            vk::Format::from_raw(swapchain_format.as_raw()),
-            vk::Format::from_raw(depth_format.as_raw()),
-            vk::PipelineLayout::from_raw(self.lit_layout.as_raw()),
-            vk::PipelineLayout::from_raw(self.proxy_layout.as_raw()),
+            swapchain_format,
+            depth_format,
+            self.lit_layout,
+            self.proxy_layout,
         )?);
         Ok(())
     }
@@ -1125,11 +1123,10 @@ impl PipelineState {
                 "the wet reflection requires the post state's HDR render pass".into(),
             )
         })?;
-        // L3m named edge, FLIPPED at L3p (reflection_draw's own
-        // migration): this module's render pass is the ffi
-        // transcription's — a same-typed handoff (the era's conversion
-        // DELETED, the L3b truth-up law). The HDR pass still rides
-        // post_draw's HELD vk face (the LAST band's closer owns it).
+        // L3m/L3p/L3q named edges, all FLIPPED: this module's render
+        // pass, post_draw's HDR pass, and reflection's consumption
+        // faces are the ffi transcription's — same-typed handoffs
+        // (the era's conversions DELETED, the L3b truth-up law).
         self.reflection = Some(reflection_draw::ReflectionResources::new(
             ctx,
             corner,
@@ -1289,29 +1286,22 @@ impl PipelineState {
         // post — so the layouts exist by the time the variant
         // pipelines bind them).
         if uses.post {
-            // L3l (the L3f-1 row's consumer edge — frame.rs's migration):
-            // the swapchain state's format/depth_format fields are the
-            // ffi transcription's now. L3m (this module's own migration
-            // — the L3l-3 record's designated point):
-            // `ensure_post_resources`'s format faces flipped with them —
-            // the arguments are same-typed handoffs now (the era's
-            // same-bits conversions DELETED, not accumulated; the
-            // method's conversion to post_draw's vk construction face
-            // is named at that edge).
+            // L3l/L3m/L3q (the L3f-1/L3l-3 rows' consumer edges +
+            // post_draw's own migration): the swapchain state's
+            // format/depth_format fields and `ensure_post_resources`'s
+            // faces are the ffi transcription's now — the arguments
+            // are same-typed handoffs (the era's same-bits
+            // conversions DELETED, not accumulated).
             self.ensure_post_resources(ctx, swapchain.format, swapchain.depth_format)?;
             if uses.shadow_depth
                 && let (Some(post_state), Some(shadow_state)) = (&mut self.post, &self.shadows)
             {
-                // L3n named edge: the shadow state's layout face is the
-                // ffi transcription's now (its own migration);
-                // post_draw's construction face stays vk-typed (design
-                // §8's LAST band — its own migration owns the flip) —
-                // the same-bits conversion happens at THIS edge
-                // (value-identical; the L3m ensure_post_resources
-                // sibling's exact form).
+                // L3n/L3q: the shadow state's layout face and post_draw's
+                // construction face are both the ffi transcription's
+                // now — a same-typed handoff (the era's named
+                // conversion DELETED, the L3b truth-up law).
                 let layout = shadow_state.shadowed(slot).1;
-                post_state
-                    .ensure_shadowed_hdr(ctx, vk::PipelineLayout::from_raw(layout.as_raw()))?;
+                post_state.ensure_shadowed_hdr(ctx, layout)?;
             }
             // The Era-2 companion: a populated POST frame needs the
             // skinned state's HDR pipeline variant (the post chain's
@@ -1326,13 +1316,11 @@ impl PipelineState {
                     "the skinned ensure discipline makes a populated frame's \
                      missing retained state unreachable",
                 );
-                // L3o: this module's skinned HDR face is ffi-typed now.
-                // post_draw's HDR render-pass handle remains vk-typed by
-                // design §8's LAST-band hold, so the named consumer edge
-                // converts into ftypes at this call.
-                let hdr_render_pass =
-                    ftypes::RenderPass::from_raw(post_state.hdr_render_pass().as_raw());
-                skinned_state.ensure_hdr(ctx, retained, hdr_render_pass)?;
+                // L3o/L3q: this module's skinned HDR face and post_draw's
+                // HDR render-pass handle are both the ffi
+                // transcription's now — a same-typed handoff (the
+                // era's named conversion DELETED).
+                skinned_state.ensure_hdr(ctx, retained, post_state.hdr_render_pass())?;
             }
             // The Era-2 package C companion: a populated POST frame
             // needs the rain kind's HDR pipeline variant (the HDR
@@ -1349,13 +1337,10 @@ impl PipelineState {
             if uses.populated
                 && let Some(post_state) = &mut self.post
             {
-                // L3m named edge: post_draw's ensure_rain_hdr construction
-                // face stays vk-typed (design §8's LAST band); this
-                // module's layout is the ffi transcription's now — the
-                // same-bits conversion happens at THIS edge
-                // (value-identical).
-                let proxy_layout = vk::PipelineLayout::from_raw(self.proxy_layout.as_raw());
-                post_state.ensure_rain_hdr(ctx, proxy_layout)?;
+                // L3m/L3q: post_draw's ensure_rain_hdr face is the ffi
+                // transcription's now — a same-typed handoff (the
+                // era's named conversion DELETED).
+                post_state.ensure_rain_hdr(ctx, self.proxy_layout)?;
             }
             // The Era-2 companion's shadowed half: a populated SHADOWED
             // POST frame needs the shadowed-populated state's HDR pipeline
@@ -1376,27 +1361,23 @@ impl PipelineState {
                     "the skinned ensure discipline makes a populated frame's \
                      missing retained state unreachable",
                 );
-                // L3o: this module's shadowed HDR face is ffi-typed now.
-                // post_draw's HDR render-pass handle remains vk-typed by
-                // design §8's LAST-band hold, so the named consumer edge
-                // converts into ftypes at this call.
-                let hdr_render_pass =
-                    ftypes::RenderPass::from_raw(post_state.hdr_render_pass().as_raw());
-                shadowed_proxy_state.ensure_hdr(ctx, retained, hdr_render_pass)?;
+                // L3o/L3q: this module's shadowed HDR face and post_draw's
+                // HDR render-pass handle are both the ffi
+                // transcription's now — a same-typed handoff (the
+                // era's named conversion DELETED).
+                shadowed_proxy_state.ensure_hdr(ctx, retained, post_state.hdr_render_pass())?;
             }
             if uses.sky
                 && let (Some(post_state), Some(sky_state)) = (&mut self.post, &self.sky)
             {
-                // L3b seam (design §9 — HELD, named: the L3b-4 record's
+                // L3b seam COLLAPSED here (the L3b-4 record's
                 // ensure_sky_hdr PARAMETER half): sky_draw's
-                // set_and_layout hands back its ffi-typed layout (that
-                // module migrated at L3b — this side collapsed at L3m
-                // above); post_draw.rs is UN-migrated — its ensure_sky_hdr
-                // takes the ash-typed layout face (design §8's LAST band
-                // owns that flip). The raw-value conversion stays at THIS
-                // edge until post_draw's own landing.
+                // set_and_layout hands back its ffi-typed layout and
+                // post_draw's parameter is the ffi transcription's now
+                // — a same-typed handoff (the era's raw-value
+                // conversion DELETED, the L3b truth-up law).
                 let layout = sky_state.set_and_layout().1;
-                post_state.ensure_sky_hdr(ctx, vk::PipelineLayout::from_raw(layout.as_raw()))?;
+                post_state.ensure_sky_hdr(ctx, layout)?;
             }
         }
 

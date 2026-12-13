@@ -266,10 +266,10 @@ impl ReflectionResources {
     pub(super) fn new(
         ctx: &VulkanContext,
         corner: &CornerResources,
-        // HELD (post_draw's face — the LAST band's closer): the HDR
-        // pass is the post state's ash-typed object; it converts at
-        // this module's pipeline/begin edges.
-        hdr_pass: vk::RenderPass,
+        // L3q (post_draw's own migration): the HDR pass is the ffi
+        // transcription's now — a same-typed handoff (the era's
+        // raw seam COLLAPSED at post_draw's landing).
+        hdr_pass: types::RenderPass,
         // L3m's named hold, FLIPPED here: pipelines' own render pass
         // is the ffi transcription's — a same-typed handoff.
         main_render_pass: types::RenderPass,
@@ -304,7 +304,7 @@ impl ReflectionResources {
         &mut self,
         ctx: &VulkanContext,
         corner: &CornerResources,
-        hdr_pass: vk::RenderPass,
+        hdr_pass: types::RenderPass,
         main_render_pass: types::RenderPass,
     ) -> Result<(), RendererError> {
         let slots = FRAMES_IN_FLIGHT as usize;
@@ -584,14 +584,11 @@ impl ReflectionResources {
             })?;
 
         // --- the pipelines.
-        // L3g seam COLLAPSED here: resources.rs's `create_shader_module`
-        // is migrated — the module is this module's currency now (the
-        // stage builder + the exactly-once drains ride the same value;
-        // the L3g-era round-trips DELETED). The HDR render pass is
-        // post_draw's HELD vk face — it converts at this named edge
-        // (value-identical raw seam; post_draw's landing owns the
-        // flip).
-        let hdr_pass_ffi = types::RenderPass::from_raw(hdr_pass.as_raw());
+        // L3g/L3q seams COLLAPSED here: resources.rs's
+        // `create_shader_module` is migrated, and post_draw's HDR
+        // render pass is the ffi transcription's now — the module
+        // and the pass are this module's currency (the era's raw
+        // round-trips DELETED, the L3b truth-up law).
         let lit_module = super::create_shader_module(
             ctx,
             include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
@@ -600,7 +597,7 @@ impl ReflectionResources {
             ctx,
             lit_module,
             self.reflected_pipeline_layout,
-            hdr_pass_ffi,
+            hdr_pass,
             "reflection lit pipeline",
             types::FrontFace::CLOCKWISE,
         );
@@ -619,7 +616,7 @@ impl ReflectionResources {
             ctx,
             ground_module,
             self.ground_pipeline_layout,
-            hdr_pass_ffi,
+            hdr_pass,
             "reflection ground pipeline (HDR)",
         );
         // As above.
@@ -955,14 +952,12 @@ impl ReflectionResources {
         ctx: &VulkanContext,
         extent: types::Extent2D,
         corner: &CornerResources,
-        // HELD (post_draw's face — the LAST band's closer): the HDR
-        // pass converts at this module's framebuffer/pipeline edges.
-        hdr_pass: vk::RenderPass,
+        // L3q: post_draw's HDR pass and shared-depth bundle are the
+        // ffi transcription's now — same-typed handoffs (the era's
+        // raw seams COLLAPSED at post_draw's landing).
+        hdr_pass: types::RenderPass,
         swapchain_generation: u64,
         depth_format: types::Format,
-        // HELD (post_draw's face): the shared-depth bundle is the
-        // post state's ash-typed ownership record; the commit converts
-        // at this named edge.
         shared_depth: &mut Option<super::post_draw::SharedDepthTargets>,
     ) -> Result<(), RendererError> {
         if let Some(targets) = &self.targets
@@ -1101,9 +1096,9 @@ impl ReflectionResources {
         ctx: &VulkanContext,
         corner: &CornerResources,
         cmd: types::CommandBuffer,
-        // HELD (post_draw's face — the LAST band's closer): the HDR
-        // pass converts at this named begin-info edge.
-        hdr_pass: vk::RenderPass,
+        // L3q: post_draw's HDR pass is the ffi transcription's — a
+        // same-typed handoff (the era's raw seam COLLAPSED).
+        hdr_pass: types::RenderPass,
         slot: usize,
         extent: types::Extent2D,
         clear_color: [f32; 4],
@@ -1141,9 +1136,8 @@ impl ReflectionResources {
         };
         let slots = FRAMES_IN_FLIGHT as usize;
         let (vertices, draws) = corner.mesh();
-        // HELD (post_draw's face): the HDR pass converts at this named
-        // begin-info edge (value-identical raw seam).
-        let hdr_pass = types::RenderPass::from_raw(hdr_pass.as_raw());
+        // L3q: the HDR pass is the same-typed ffi handoff (the era's
+        // named conversion DELETED).
         // The begin-info is MANUAL (the L2b law — the clear count is
         // the same slice's len() its pointer rides). ZERO-PER-FRAME-
         // ALLOCATION: every construction below is a stack local (the
@@ -1281,9 +1275,10 @@ impl ReflectionResources {
         ctx: &VulkanContext,
         cmd: types::CommandBuffer,
         slot: usize,
-        // HELD (post_draw's face): the shared-depth image is the post
-        // state's ash handle — it converts at this named barrier edge.
-        shared_depth_image: Option<vk::Image>,
+        // L3q: post_draw's shared-depth bundle is the ffi
+        // transcription's — the image is a same-typed handoff (the
+        // era's raw seam COLLAPSED).
+        shared_depth_image: Option<types::Image>,
     ) {
         let targets = self
             .targets
@@ -1324,9 +1319,8 @@ impl ReflectionResources {
             &[to_read],
         );
         if let Some(image) = shared_depth_image {
-            // HELD (post_draw's face): the shared-depth image converts
-            // at this named barrier edge (value-identical raw seam).
-            let image = types::Image::from_raw(image.as_raw());
+            // L3q: the shared-depth image is the same-typed ffi
+            // handoff (the era's named conversion DELETED).
             let depth_waw = types::ImageMemoryBarrier {
                 old_layout: types::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                 new_layout: types::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
@@ -1512,9 +1506,10 @@ impl ReflectionTargets {
         ctx: &VulkanContext,
         extent: types::Extent2D,
         corner: &CornerResources,
-        // HELD (post_draw's face): the HDR pass converts at the
-        // framebuffer helper edge.
-        hdr_pass: vk::RenderPass,
+        // L3q: post_draw's HDR pass is the ffi transcription's — a
+        // same-typed handoff (the era's raw seam COLLAPSED at the
+        // framebuffer helper edge).
+        hdr_pass: types::RenderPass,
         swapchain_generation: u64,
         reflected_layout: types::DescriptorSetLayout,
         ground_layout: types::DescriptorSetLayout,
@@ -1578,25 +1573,16 @@ impl ReflectionTargets {
         // bundle's release a no-op for them; the fault path above
         // already released whatever existed.
         if !partial.depth_images.is_empty() {
-            // HELD (post_draw's face): the shared-depth bundle's
-            // constructor takes ash vectors — the owning state's
-            // currency converts at this named ownership edge (the
-            // build-time allocation the era's Vec move did not need;
-            // the record path is untouched — the zero-allocation law
-            // is per-frame, the L3l law).
-            let images = std::mem::take(&mut partial.depth_images)
-                .into_iter()
-                .map(|image| vk::Image::from_raw(image.as_raw()))
-                .collect();
-            let memories = std::mem::take(&mut partial.depth_memories)
-                .into_iter()
-                .map(|memory| vk::DeviceMemory::from_raw(memory.as_raw()))
-                .collect();
+            // L3q: post_draw's shared-depth bundle is the ffi
+            // transcription's now — the commit moves this family's
+            // ffi vectors directly (the L3p-era build-time conversion
+            // Vecs DELETED, the L3b truth-up law; the per-frame law
+            // untouched — this is the build path).
             let shared = super::post_draw::SharedDepthTargets::new(
                 (extent.width, extent.height),
                 swapchain_generation,
-                images,
-                memories,
+                std::mem::take(&mut partial.depth_images),
+                std::mem::take(&mut partial.depth_memories),
             );
             // The coordinated stale release in `frame_prepare` owns
             // a prior bundle's death; this belt covers an impossible
@@ -1614,9 +1600,10 @@ impl ReflectionTargets {
         ctx: &VulkanContext,
         extent: types::Extent2D,
         corner: &CornerResources,
-        // HELD (post_draw's face): the HDR pass converts at the
-        // framebuffer helper edge.
-        hdr_pass: vk::RenderPass,
+        // L3q: post_draw's HDR pass is the ffi transcription's — a
+        // same-typed handoff (the era's raw seam COLLAPSED at the
+        // framebuffer helper edge).
+        hdr_pass: types::RenderPass,
         reflected_layout: types::DescriptorSetLayout,
         ground_layout: types::DescriptorSetLayout,
         linear_sampler: types::Sampler,
@@ -1630,17 +1617,15 @@ impl ReflectionTargets {
         shared_depth: &Option<super::post_draw::SharedDepthTargets>,
     ) -> Result<(), RendererError> {
         let slots = FRAMES_IN_FLIGHT as usize;
-        // The depth-format/aspect cross the held context/post faces
-        // once here (value-identical raw seams); everything the module
-        // owns is the ffi transcription.
-        let depth_format_vk = vk::Format::from_raw(depth_format.as_raw());
-        let depth_aspect_vk = super::depth_aspect(depth_format_vk);
-        let depth_aspect = types::ImageAspectFlags::from_raw(depth_aspect_vk.as_raw());
-        // The shared-depth view helper (post_draw's held face) writes
-        // an ash vector — one reusable scratch slot, converted into
-        // this bundle's ffi vector immediately (the build-time seam;
-        // no per-frame path).
-        let mut shared_view_scratch: Vec<vk::ImageView> = Vec::with_capacity(1);
+        // The depth-format/aspect cross the context's held L3h-7
+        // face once here (value-identical raw seam); everything the
+        // module owns is the ffi transcription. L3q: post_draw's
+        // shared-depth view helper is ffi-typed now — it writes
+        // straight into this bundle's own view vector (the L3p-era
+        // ash scratch DELETED, the L3b truth-up law).
+        let depth_aspect = types::ImageAspectFlags::from_raw(
+            super::depth_aspect(vk::Format::from_raw(depth_format.as_raw())).as_raw(),
+        );
 
         // --- the per-slot reflection targets (RGBA16F color + the
         // renderer's depth format — the HDR pass's attachments).
@@ -1774,24 +1759,18 @@ impl ReflectionTargets {
             if let Some(shared) = shared_depth.as_ref()
                 && shared_matches
             {
-                // HELD (post_draw's face): the shared-depth view
-                // helper takes ash handles — the values convert at
-                // this named edge, the view converts back immediately
-                // (the shared bundle outlives this bundle — the
-                // release order; the view is registered to this
-                // partial immediately).
-                shared_view_scratch.clear();
+                // L3q: post_draw's shared-depth view helper takes the
+                // ffi handles now — it writes straight into this
+                // bundle's own view vector (the L3p-era ash scratch
+                // + conversion DELETED, the L3b truth-up law).
                 super::post_draw::create_shared_depth_view(
                     ctx,
                     TargetFaultSite::Wet,
                     shared.images()[slot],
-                    depth_format_vk,
-                    &mut shared_view_scratch,
+                    depth_format,
+                    &mut self.depth_views,
                     "reflection depth view (shared image)",
                 )?;
-                debug_assert_eq!(shared_view_scratch.len(), 1);
-                self.depth_views
-                    .push(types::ImageView::from_raw(shared_view_scratch[0].as_raw()));
             } else {
                 create_image(
                     depth_format,
@@ -1813,7 +1792,7 @@ impl ReflectionTargets {
                 vk::ImageView::from_raw(self.depth_views[slot].as_raw()),
             ];
             let info = vk::FramebufferCreateInfo::default()
-                .render_pass(hdr_pass)
+                .render_pass(vk::RenderPass::from_raw(hdr_pass.as_raw()))
                 .attachments(&attachments)
                 .width(extent.width)
                 .height(extent.height)

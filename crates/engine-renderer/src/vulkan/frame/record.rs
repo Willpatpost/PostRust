@@ -5,8 +5,9 @@ use super::{
 };
 use crate::renderer::SceneLayer;
 use crate::vulkan::{corner, ffi::types as ftypes, post_draw, scene_record};
-// The remaining ash boundary conversions use Handle for raw values.
-use ash::vk::{self, Handle};
+// The remaining ash boundary is the error surface (seam 9's
+// vk::Result normalization) + the swapchain-format read below.
+use ash::vk;
 /// R1 (review-audit, lane `ee/review-g1`): the copy intents command
 /// recording returns — WHICH capture families this frame's command
 /// buffer carries copy commands for, so the frame flow can publish
@@ -386,14 +387,14 @@ pub(super) fn record_command_buffer(
         // region is disjoint per slot); the command buffer is
         // recording, before the scene pass; the targets were
         // ensured against the live extent and this same HDR pass
-        // object after the acquire. L3p (the L3l-4 row's designated
-        // collapse): reflection's command/extent faces flipped with
-        // its own migration — the frame's values are same-typed
-        // handoffs now (the era's conversions DELETED, the L3b
-        // truth-up law). The HDR pass holds post_draw's vk face (the
-        // LAST band's closer). The sub-recorder is an unsafe fn
-        // contract — the unsafe stays at its call site (the frame's
-        // former whole-cascade block's contract, unchanged).
+        // object after the acquire. L3p/L3q (the L3l-4 row's
+        // designated collapse): reflection's command/extent faces and
+        // post_draw's HDR pass are the ffi transcription's now — the
+        // frame's values are same-typed handoffs (the era's
+        // conversions DELETED, the L3b truth-up law). The sub-recorder
+        // is an unsafe fn contract — the unsafe stays at its call site
+        // (the frame's former whole-cascade block's contract,
+        // unchanged).
         unsafe {
             // SAFETY: the mirrored params region is disjoint per slot
             // and this slot's fence wait passed (Phase 3 — the frame
@@ -443,8 +444,9 @@ pub(super) fn record_command_buffer(
                 ctx,
                 command,
                 slot,
-                // HELD (post_draw's face): the shared-depth image is
-                // the post state's ash handle.
+                // L3q: post_draw's shared-depth bundle is the ffi
+                // transcription's now — the image is a same-typed
+                // handoff (the era's raw seam COLLAPSED).
                 plan.depth_pair_waw().then(|| {
                     pipes
                         .shared_depth
@@ -473,21 +475,15 @@ pub(super) fn record_command_buffer(
         let inputs = post_draw::PostFrameInputs {
             slot,
             image_index,
-            // L3l: post_draw is un-migrated (design §8's LAST
-            // band) — the inputs struct's vk faces hold (the
-            // extent + the proxy sets' array); the frame's ffi
-            // values convert at THIS literal's named edges
-            // (value-identical raw handoffs; collapse at
-            // post_draw.rs's own migration — the L3d-4/L3a-3 rows).
-            extent: vk::Extent2D {
-                width: extent.width,
-                height: extent.height,
-            },
+            // L3q: post_draw's input faces are the ffi
+            // transcription's now — the extent and proxy sets are
+            // same-typed handoffs (the era's raw conversions
+            // DELETED, the L3b truth-up law; the L3d-4/L3a-3 rows).
+            extent,
             clear_color,
             corner_params,
             proxy,
-            proxy_sets: proxy_sets
-                .map(|sets| sets.map(|set| vk::DescriptorSet::from_raw(set.as_raw()))),
+            proxy_sets,
             shadowed,
             sky,
             // The wet receiver's placement, derived once in the
@@ -502,12 +498,11 @@ pub(super) fn record_command_buffer(
         // pass; this slot's fence wait passed (the uniform writes
         // inside are disjoint per slot); the targets were ensured
         // against the live swapchain after the acquire;
-        // `image_index` is the acquired image. L3l: post_draw's
-        // recording face is vk-typed (the LAST band) — the frame's
-        // command converts at this named edge (value-identical);
-        // the recorder is an unsafe fn (the unsafe stays at its
-        // call site — the frame's former whole-cascade block's
-        // contract, unchanged).
+        // `image_index` is the acquired image. L3q: post_draw's
+        // recording face is the ffi transcription's — the frame's
+        // command is a same-typed handoff; the recorder is an
+        // unsafe fn (the unsafe stays at its call site — the
+        // frame's former whole-cascade block's contract, unchanged).
         outcome.proxy_draw_calls = unsafe {
             // SAFETY: the command buffer is recording past the shadow
             // depth pass; this slot's fence wait passed (the uniform
@@ -516,12 +511,7 @@ pub(super) fn record_command_buffer(
             // `image_index` is the acquired image (the ensure
             // discipline's contract; the sub-recorder's documented
             // contract holds).
-            post_state.record(
-                ctx,
-                pipes,
-                vk::CommandBuffer::from_raw(command.as_raw()),
-                &inputs,
-            )
+            post_state.record(ctx, pipes, command, &inputs)
         };
     } else {
         // The main pass begins — L3l: the begin-info is MANUAL (the

@@ -42,10 +42,8 @@
 //! entry here (the same value the caller passed per call before the
 //! collapse — nothing runs between the call and the entry).
 
-use crate::vulkan::ffi::types as ftypes;
 use crate::vulkan::frame::{FramePolicy, InternalFrame};
 use crate::vulkan::frame_plan::FramePlan;
-use ash::vk;
 
 /// Result of the preparation phase, indicating what action the frame
 /// coordinator should take next.
@@ -362,23 +360,13 @@ fn ensure_extent_targets(
     swapchain: &crate::vulkan::SwapchainState,
     plan: &FramePlan,
 ) -> Result<(), crate::vulkan::RendererError> {
-    // L3l (the L3f-1 row's consumer edges — frame.rs's migration): the
-    // swapchain state's extent/views/depth_format fields are the ffi
-    // transcription's now. L3p (the L3l-3 row's designated reflection
-    // edge): reflection's faces flipped with its own migration — its
-    // extent/depth_format are same-typed handoffs now (the era's
-    // conversions DELETED, the L3b truth-up law). post_draw's faces
-    // HOLD (the LAST band's closer): its extent converts at THIS
-    // function's named edge (value-identical raw handoff; the extent's
-    // u32 fields carry the same bits either way).
-    let extent = vk::Extent2D {
-        width: swapchain.extent.width,
-        height: swapchain.extent.height,
-    };
-    let reflection_extent = ftypes::Extent2D {
-        width: swapchain.extent.width,
-        height: swapchain.extent.height,
-    };
+    // L3l/L3p/L3q (the L3f-1/L3l-3 rows' consumer edges): the
+    // swapchain state's extent/views/depth_format fields and both
+    // families' faces are the ffi transcription's now — every handoff
+    // is same-typed (the era's conversions DELETED, the L3b truth-up
+    // law; post_draw's extent/views holds COLLAPSED at its own
+    // migration).
+    let extent = swapchain.extent;
     // THE B14/R5 COORDINATED STALE RELEASE: post bundle, reflection
     // bundle, then the shared depth images (every family framebuffer
     // and depth view dies before the images it views — the
@@ -390,7 +378,7 @@ fn ensure_extent_targets(
         post_state.release_stale_targets(ctx, extent, swapchain.generation);
     }
     if let Some(reflection_state) = &mut pipes.reflection {
-        reflection_state.release_stale_targets(ctx, reflection_extent, swapchain.generation);
+        reflection_state.release_stale_targets(ctx, extent, swapchain.generation);
     }
     if let Some(shared_depth) = &mut pipes.shared_depth {
         shared_depth.release_if_stale(
@@ -402,19 +390,18 @@ fn ensure_extent_targets(
     if plan.uses.post
         && let Some(post_state) = &mut pipes.post
     {
-        // The views ride the SWAPCHAIN STATE'S cached ash mirror
-        // (the review HIGH's fix — the f70445e form still allocated
-        // on every POST frame before the ensure-key early return):
-        // the mirror is rebuilt ONLY at recreation (alongside the
-        // ffi views it mirrors), so NO frame path allocates — neither
-        // the steady ordinary frame NOR the post frame's warmed gate.
-        // The ash era passed &swapchain.views by reference (zero
-        // allocations); the ZERO-ALLOCATION DISCIPLINE (AGENTS.md
-        // priority 6) holds on every path.
+        // L3q: post_draw's faces are the ffi transcription's —
+        // the swapchain's own views slice passes by reference (the
+        // L3l-era ash mirror and its consumer edge are DELETED, the
+        // L3b truth-up law). The ash era passed &swapchain.views by
+        // reference (zero allocations); the ZERO-ALLOCATION
+        // DISCIPLINE (AGENTS.md priority 6) holds on every path —
+        // the ensure's cache-key early return still sees a bare
+        // slice, no collection.
         post_state.ensure_targets(
             ctx,
             extent,
-            &swapchain.views_ash,
+            &swapchain.views,
             swapchain.generation,
             &mut pipes.shared_depth,
         )?;
@@ -425,14 +412,14 @@ fn ensure_extent_targets(
     {
         reflection_state.ensure_targets(
             ctx,
-            reflection_extent,
+            extent,
             corner,
-            // HELD (post_draw's face): the HDR pass rides the post
-            // state's ash-typed object (the LAST band's closer owns
-            // the flip).
+            // L3q: post_draw's HDR pass is the ffi transcription's
+            // now — a same-typed handoff (the era's raw seam
+            // COLLAPSED at post_draw's landing).
             post_state.hdr_render_pass(),
             swapchain.generation,
-            // L3p: the depth format is a same-typed handoff now (the
+            // L3p: the depth format is a same-typed handoff (the
             // era's conversion DELETED).
             swapchain.depth_format,
             &mut pipes.shared_depth,
