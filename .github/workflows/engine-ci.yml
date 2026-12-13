@@ -35,6 +35,7 @@ on:
       # deliberately not a CI trigger. The push filter stays docs-free
       # because the PR run already validated the tree.
       - "README.md"
+      - "AGENTS.md"
       - "docs/README.md"
       - "docs/PLAYER-INPUT.md"
       - "docs/BLENDER-AUTHORING-WALKTHROUGH.md"
@@ -156,8 +157,8 @@ jobs:
       # Markdown link in the maintained entry documents resolves, and
       # the README's crate list covers exactly the cargo-metadata
       # workspace members. Runs before Build (cargo metadata parses
-      # manifests without compiling); deliberately scoped to the four
-      # entry documents so the program's archival evidence records
+      # manifests without compiling); deliberately scoped to the
+      # ENTRY_DOCS inventory so the program's archival evidence records
       # (audits, registers, decision ledgers referencing the swept
       # pre-2026-11-28 paths) keep their historical meaning. The
       # macOS job mirrors CPU gates only — this gate is
