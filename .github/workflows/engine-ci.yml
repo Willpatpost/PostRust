@@ -625,7 +625,13 @@ jobs:
           # in step.
           # Ten-priority audit: +1 exhaustive culling comparison.
           # Windows measured 450/0/9 in debug and release.
-          expected=450
+          # (fa19, 2026-12-12) The adaptive range×span sweep's 5
+          # library tests (the deterministic fuzz + the boundary
+          # battery, platform-independent, zero cfg gates):
+          # MEASURED 455/0/9 at the lane tree 1606f9b9 in debug and
+          # release (the shard sum control moves 2161 -> 2166 in
+          # step on this branch).
+          expected=455
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -1997,7 +2003,13 @@ jobs:
           # step.
           # Ten-priority audit: +1 exhaustive culling comparison.
           # Windows measured 450/0/9 in debug and release.
-          expected=450
+          # (fa19, 2026-12-12) The adaptive range×span sweep's 5
+          # library tests (the deterministic fuzz + the boundary
+          # battery, platform-independent, zero cfg gates):
+          # MEASURED 455/0/9 at the lane tree 1606f9b9 in debug and
+          # release (the shard sum control moves 2161 -> 2166 in
+          # step on this branch).
+          expected=455
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
