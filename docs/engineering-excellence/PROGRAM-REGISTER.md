@@ -87,7 +87,9 @@ The pre-consolidation register rows that named them are preserved at
 [79d5b04](https://github.com/Willpatpost/PostRust/blob/79d5b04/docs/engineering-excellence/PROGRAM-REGISTER.md)
 (the campaign records at
 [a4ed3fb](https://github.com/Willpatpost/PostRust/tree/a4ed3fb/docs));
-cite the plan section, never the phantom filename.
+the bare citations were retired by `93fdceb4` (the 2026-12-10 register
+truth-up, which marked them historical). Cite the plan section, never the
+phantom filename.
 
 ## Standing rules (inherited, in force)
 
