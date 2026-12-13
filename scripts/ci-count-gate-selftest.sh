@@ -468,7 +468,13 @@ n=$(grep -c 'expected_results=' "$wf")
 # renderer 455 = 2171 — the merge-time composition of #258's rebase
 # onto post-#259 main.
 # COMPOSED (2026-12-13, post-#257): core 782 + persist 935 + renderer 455 = 2172.
-aggregate_passed=2172
+aggregate_passed=2179
+# (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
+# tests move the core shard pin 777 -> 783 (Darwin 706 -> 712,
+# platform-uniform); the shard sum control moves 2161 -> 2167 in
+# step on this branch (MEASURED at f665d6f1).
+aggregate_passed=2179
+# COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -538,10 +544,11 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=711' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=718' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 711/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 718/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+# COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta

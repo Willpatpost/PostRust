@@ -32,7 +32,9 @@
 //!   length).
 //! - **[`crate::asset::SkeletalArena`]** — the transient asset arena — assets live in
 //!   normally owned runtime storage for a caller-scoped lifetime and
-//!   release wholesale at drop or individually by handle.
+//!   release wholesale at drop or individually by handle. Released
+//!   slots are reclaimed through a LIFO free list with per-slot
+//!   generations, so reuse is bounded and every stale handle refuses.
 //! - **[`crate::asset::humanoid_admitted_rig`]** — the process-retained admitted
 //!   fixture rig (the deterministic 11-joint compatibility shape,
 //!   validated through the same admission gate at first use) that
@@ -954,41 +956,300 @@ pub fn humanoid_admitted_rig() -> &'static HumanoidRig {
     })
 }
 
+/// The process-local arena identity carried by every handle. It is
+/// NOT a deterministic product value: handles are transient,
+/// non-serializable capabilities, and the identity never enters
+/// asset bytes, poses, saves or fingerprints. Its only job is to make
+/// a handle from another arena a typed refusal instead of a silent
+/// alias (two arenas' first slots share index and generation).
+static NEXT_ARENA_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+fn next_arena_id() -> usize {
+    // A compare-exchange loop rather than `fetch_update`: the latter
+    // is deprecated in the pinned toolchain, and the workspace MSRV
+    // (1.91) predates its `try_update` rename.
+    let mut id = NEXT_ARENA_ID.load(std::sync::atomic::Ordering::Relaxed);
+    loop {
+        let next = id.checked_add(1).expect("arena identity space exhausted");
+        match NEXT_ARENA_ID.compare_exchange_weak(
+            id,
+            next,
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+        ) {
+            Ok(_) => return id,
+            Err(actual) => id = actual,
+        }
+    }
+}
+
+/// The generation-safe handle payload shared by the two public
+/// handle types: the issuing arena, the slot index, and the
+/// generation the handle names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ArenaHandle {
+    arena: usize,
+    index: u32,
+    generation: u32,
+}
+
+/// An opaque, generation-safe handle to a skeleton owned by a
+/// [`SkeletalArena`]. Handles are transient capabilities, not
+/// serializable data: the issuing arena's identity is part of the
+/// handle, so a handle from another arena refuses, and a slot reused
+/// after release refuses every older generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SkeletonHandle(ArenaHandle);
+
+impl SkeletonHandle {
+    /// The slot index within the issuing arena. Stable across reuse;
+    /// the generation is what distinguishes successive occupants.
+    pub const fn slot(self) -> u32 {
+        self.0.index
+    }
+
+    /// The generation this handle names.
+    pub const fn generation(self) -> u32 {
+        self.0.generation
+    }
+}
+
+/// An opaque, generation-safe handle to a clip owned by a
+/// [`SkeletalArena`] (the clip twin of [`SkeletonHandle`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClipHandle(ArenaHandle);
+
+impl ClipHandle {
+    /// The slot index within the issuing arena.
+    pub const fn slot(self) -> u32 {
+        self.0.index
+    }
+
+    /// The generation this handle names.
+    pub const fn generation(self) -> u32 {
+        self.0.generation
+    }
+}
+
+/// A slot-reuse admission failure: the arena refused to mint a
+/// handle rather than risk aliasing a stale one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArenaExhausted {
+    /// The slot's generation counter is exhausted. Reusing it would
+    /// wrap onto an older generation, so the slot is retired.
+    GenerationExhausted,
+    /// The slot index space (or its backing allocation) is
+    /// exhausted; no new slot can be represented.
+    SlotSpaceExhausted,
+}
+
+/// The combined admission refusal for [`SkeletalArena::admit_skeleton`]
+/// / [`SkeletalArena::admit_clip`]: the payload's own admission gate,
+/// or the arena's slot store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArenaAdmitError<E> {
+    /// The asset itself was refused by its admission gate.
+    Admission(E),
+    /// The asset admitted, but no generation-safe slot could be
+    /// assigned.
+    Exhausted(ArenaExhausted),
+}
+
+/// A typed runtime-release refusal. Every variant is fail-closed:
+/// the arena and its other handles are unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArenaReleaseError {
+    /// The handle was issued by a different arena.
+    ForeignArena,
+    /// The handle names a slot this arena never allocated.
+    UnknownSlot,
+    /// The slot has been reused since this handle was issued; the
+    /// handle's generation is stale.
+    StaleHandle,
+    /// The slot is empty and its generation still matches: the same
+    /// handle was already released (double release).
+    AlreadyReleased,
+}
+
+#[derive(Debug)]
+struct Slot<T> {
+    generation: u32,
+    value: Option<T>,
+}
+
+/// The bounded slot store behind both arena halves: a slot vector
+/// whose released indices ride a LIFO free list, so a fixed live set
+/// retains a fixed slot high-water and lookup is one indexed access.
+/// Generations make reuse safe; the free list never holds a slot
+/// twice because every release validates the handle first.
+#[derive(Debug)]
+struct SlotMap<T> {
+    slots: Vec<Slot<T>>,
+    free: Vec<u32>,
+    live: usize,
+}
+
+impl<T> SlotMap<T> {
+    const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            free: Vec::new(),
+            live: 0,
+        }
+    }
+
+    /// Places `value` in a reused or fresh slot and returns its
+    /// (index, generation). A reused slot's generation is bumped
+    /// BEFORE the value becomes visible, so every older handle is
+    /// stale before any caller can observe the new occupant.
+    fn insert(&mut self, value: T) -> Result<(u32, u32), ArenaExhausted> {
+        if let Some(index) = self.free.pop() {
+            let slot = &mut self.slots[index as usize];
+            debug_assert!(
+                slot.value.is_none(),
+                "a free-list slot must be empty before reuse"
+            );
+            let Some(generation) = slot.generation.checked_add(1) else {
+                // Retire the slot: leave it empty and off the free
+                // list forever. Wrapping would alias a stale handle.
+                return Err(ArenaExhausted::GenerationExhausted);
+            };
+            slot.generation = generation;
+            slot.value = Some(value);
+            self.live += 1;
+            return Ok((index, generation));
+        }
+        let index =
+            u32::try_from(self.slots.len()).map_err(|_| ArenaExhausted::SlotSpaceExhausted)?;
+        self.slots
+            .try_reserve(1)
+            .map_err(|_| ArenaExhausted::SlotSpaceExhausted)?;
+        // The slot's eventual release must be infallible: reserve
+        // capacity for EVERY live slot's release entry now, while
+        // admission can still refuse. Reserving one entry per
+        // admission call is not enough — fresh admissions can outrun
+        // the allocator's minimum capacity (the review's HIGH: five
+        // fresh admissions, then the fifth release, broke the old
+        // one-entry reserve).
+        let release_entries = self.free.len() + self.live + 1;
+        self.free
+            .try_reserve(release_entries)
+            .map_err(|_| ArenaExhausted::SlotSpaceExhausted)?;
+        self.slots.push(Slot {
+            generation: 1,
+            value: Some(value),
+        });
+        self.live += 1;
+        debug_assert!(
+            self.free.capacity() >= self.free.len() + self.live,
+            "free-list capacity must cover every live slot's release"
+        );
+        Ok((index, 1))
+    }
+
+    fn get(&self, index: u32, generation: u32) -> Option<&T> {
+        let slot = self.slots.get(index as usize)?;
+        if slot.generation != generation {
+            return None;
+        }
+        slot.value.as_ref()
+    }
+
+    fn release(&mut self, index: u32, generation: u32) -> Result<(), ArenaReleaseError> {
+        let slot = self
+            .slots
+            .get_mut(index as usize)
+            .ok_or(ArenaReleaseError::UnknownSlot)?;
+        if slot.generation != generation {
+            return Err(ArenaReleaseError::StaleHandle);
+        }
+        if slot.value.is_none() {
+            return Err(ArenaReleaseError::AlreadyReleased);
+        }
+        // `insert` reserved this slot's free-list entry before the
+        // slot could become live, so the push cannot allocate. The
+        // assertion precedes the mutations: a capacity-invariant
+        // violation must never leave a release half-applied.
+        debug_assert!(
+            self.free.capacity() >= self.free.len() + self.live,
+            "free-list capacity must cover every live slot's release"
+        );
+        slot.value = None;
+        self.live -= 1;
+        self.free.push(index);
+        Ok(())
+    }
+
+    fn len(&self) -> usize {
+        self.live
+    }
+}
+
 /// A transient arena for admitted skeletal assets (R8's
 /// asset-lifetime acceptance shape): owns skeletons and clips in
 /// NORMALLY OWNED runtime storage for a caller-scoped lifetime — no
 /// `'static` borrow anywhere, the compatibility clip's constraint —
 /// and releases wholesale at drop, or individually by handle
 /// ([`SkeletalArena::release_skeleton`] /
-/// **[`SkeletalArena::release_clip`]** — the handle dies, the asset's
+/// [`SkeletalArena::release_clip`] — the handle dies, the asset's
 /// memory frees, every other handle stays valid).
-#[derive(Debug, Default)]
+///
+/// SLOTS AND GENERATIONS (FA-08). Released slots are reclaimed
+/// through a LIFO free list, so a fixed live set retains a bounded
+/// slot high-water instead of one slot per admission. Every handle
+/// carries its slot's generation: reuse bumps the generation before
+/// publishing the new occupant, so every stale handle refuses even
+/// after reuse. Handles also carry the arena's process-local
+/// identity, so a handle from another arena refuses instead of
+/// aliasing the same slot/generation. Release is a typed,
+/// fail-closed operation ([`ArenaReleaseError`]): foreign arena,
+/// unknown slot, stale generation, and double release are distinct
+/// refusals, and a failed release never mutates the arena.
+#[derive(Debug)]
 pub struct SkeletalArena {
-    skeletons: std::collections::BTreeMap<usize, SkeletonAsset>,
-    next_skeleton: usize,
-    clips: std::collections::BTreeMap<usize, ClipAsset>,
-    next_clip: usize,
+    id: usize,
+    skeletons: SlotMap<SkeletonAsset>,
+    clips: SlotMap<ClipAsset>,
+}
+
+impl Default for SkeletalArena {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl SkeletalArena {
-    /// An empty arena.
+    /// An empty arena with a fresh process-local identity.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            id: next_arena_id(),
+            skeletons: SlotMap::new(),
+            clips: SlotMap::new(),
+        }
     }
 
     /// Admits a skeleton from raw joints (the same admission as
     /// [`SkeletonAsset::new`]) and returns its handle.
-    pub fn admit_skeleton(&mut self, joints: &[Joint]) -> Result<usize, SkeletonAdmissionError> {
-        let asset = SkeletonAsset::new(joints)?;
-        Ok(self.adopt_skeleton(asset))
+    pub fn admit_skeleton(
+        &mut self,
+        joints: &[Joint],
+    ) -> Result<SkeletonHandle, ArenaAdmitError<SkeletonAdmissionError>> {
+        let asset = SkeletonAsset::new(joints).map_err(ArenaAdmitError::Admission)?;
+        self.adopt_skeleton(asset)
+            .map_err(ArenaAdmitError::Exhausted)
     }
 
     /// Takes an already-admitted skeleton into ownership.
-    pub fn adopt_skeleton(&mut self, asset: SkeletonAsset) -> usize {
-        let handle = self.next_skeleton;
-        self.next_skeleton = handle.checked_add(1).expect("asset handle space exhausted");
-        self.skeletons.insert(handle, asset);
-        handle
+    pub fn adopt_skeleton(
+        &mut self,
+        asset: SkeletonAsset,
+    ) -> Result<SkeletonHandle, ArenaExhausted> {
+        let (index, generation) = self.skeletons.insert(asset)?;
+        Ok(SkeletonHandle(ArenaHandle {
+            arena: self.id,
+            index,
+            generation,
+        }))
     }
 
     /// Admits a clip from raw track data (the same admission as
@@ -997,43 +1258,58 @@ impl SkeletalArena {
         &mut self,
         duration: f32,
         keyframes: Vec<AssetKeyframe>,
-    ) -> Result<usize, ClipAdmissionError> {
-        let asset = ClipAsset::new(duration, keyframes)?;
-        Ok(self.adopt_clip(asset))
+    ) -> Result<ClipHandle, ArenaAdmitError<ClipAdmissionError>> {
+        let asset = ClipAsset::new(duration, keyframes).map_err(ArenaAdmitError::Admission)?;
+        self.adopt_clip(asset).map_err(ArenaAdmitError::Exhausted)
     }
 
     /// Takes an already-admitted clip into ownership.
-    pub fn adopt_clip(&mut self, asset: ClipAsset) -> usize {
-        let handle = self.next_clip;
-        self.next_clip = handle.checked_add(1).expect("asset handle space exhausted");
-        self.clips.insert(handle, asset);
-        handle
+    pub fn adopt_clip(&mut self, asset: ClipAsset) -> Result<ClipHandle, ArenaExhausted> {
+        let (index, generation) = self.clips.insert(asset)?;
+        Ok(ClipHandle(ArenaHandle {
+            arena: self.id,
+            index,
+            generation,
+        }))
     }
 
-    /// The skeleton at `handle`, or `None` if the handle is unknown
-    /// or its asset was released.
-    pub fn skeleton(&self, handle: usize) -> Option<&SkeletonAsset> {
-        self.skeletons.get(&handle)
+    /// The skeleton at `handle`, or `None` if the handle is foreign,
+    /// unknown, stale, or its asset was released. A reused slot
+    /// refuses every handle from an older generation.
+    pub fn skeleton(&self, handle: SkeletonHandle) -> Option<&SkeletonAsset> {
+        if handle.0.arena != self.id {
+            return None;
+        }
+        self.skeletons.get(handle.0.index, handle.0.generation)
     }
 
-    /// The clip at `handle`, or `None` if the handle is unknown or
-    /// its asset was released.
-    pub fn clip(&self, handle: usize) -> Option<&ClipAsset> {
-        self.clips.get(&handle)
+    /// The clip at `handle`, or `None` if the handle is foreign,
+    /// unknown, stale, or its asset was released.
+    pub fn clip(&self, handle: ClipHandle) -> Option<&ClipAsset> {
+        if handle.0.arena != self.id {
+            return None;
+        }
+        self.clips.get(handle.0.index, handle.0.generation)
     }
 
-    /// Runtime asset release: drops the handle's skeleton. Returns
-    /// whether a live asset was released (a second release, or an
-    /// unknown handle, returns false).
-    pub fn release_skeleton(&mut self, handle: usize) -> bool {
-        self.skeletons.remove(&handle).is_some()
+    /// Runtime asset release: drops the handle's skeleton. A foreign
+    /// handle, an unknown slot, a stale generation, and a double
+    /// release are distinct typed refusals; a failed release leaves
+    /// the arena unchanged.
+    pub fn release_skeleton(&mut self, handle: SkeletonHandle) -> Result<(), ArenaReleaseError> {
+        if handle.0.arena != self.id {
+            return Err(ArenaReleaseError::ForeignArena);
+        }
+        self.skeletons.release(handle.0.index, handle.0.generation)
     }
 
-    /// Runtime asset release: drops the handle's clip. Returns
-    /// whether a live asset was released (a second release, or an
-    /// unknown handle, returns false).
-    pub fn release_clip(&mut self, handle: usize) -> bool {
-        self.clips.remove(&handle).is_some()
+    /// Runtime asset release: drops the handle's clip (the clip twin
+    /// of [`SkeletalArena::release_skeleton`]).
+    pub fn release_clip(&mut self, handle: ClipHandle) -> Result<(), ArenaReleaseError> {
+        if handle.0.arena != self.id {
+            return Err(ArenaReleaseError::ForeignArena);
+        }
+        self.clips.release(handle.0.index, handle.0.generation)
     }
 
     /// The number of LIVE skeleton assets (released slots excluded).
@@ -2250,8 +2526,9 @@ mod tests {
         let skeleton_handle = arena
             .admit_skeleton(&crate::humanoid_skeleton())
             .expect("the fixture admits");
-        let clip_handle =
-            arena.adopt_clip(ClipAsset::from_compat(&compat).expect("the walk clip admits"));
+        let clip_handle = arena
+            .adopt_clip(ClipAsset::from_compat(&compat).expect("the walk clip admits"))
+            .expect("the clip slot admits");
         assert_eq!(arena.live_skeletons(), 1);
         assert_eq!(arena.live_clips(), 1);
 
@@ -2280,20 +2557,43 @@ mod tests {
         }
 
         // Runtime asset release: the handle dies, the live count
-        // drops, a second release refuses, other handles stay valid.
-        assert!(arena.release_clip(clip_handle));
+        // drops, a second release refuses typed, other handles stay
+        // valid.
+        assert_eq!(arena.release_clip(clip_handle), Ok(()));
         assert!(arena.clip(clip_handle).is_none(), "the handle is dead");
-        assert!(!arena.release_clip(clip_handle), "double release refuses");
-        assert!(!arena.release_clip(999), "unknown handle refuses");
+        assert_eq!(
+            arena.release_clip(clip_handle),
+            Err(ArenaReleaseError::AlreadyReleased),
+            "double release refuses"
+        );
+        let unknown = ClipHandle(ArenaHandle {
+            arena: arena.id,
+            index: 999,
+            generation: 1,
+        });
+        assert_eq!(
+            arena.release_clip(unknown),
+            Err(ArenaReleaseError::UnknownSlot),
+            "unknown handle refuses"
+        );
         assert_eq!(arena.live_clips(), 0);
         assert!(
             arena.skeleton(skeleton_handle).is_some(),
             "the skeleton's handle survives the clip's release"
         );
 
-        // Re-admission after release mints a fresh live asset.
-        let again = arena.adopt_clip(ClipAsset::from_compat(&compat).unwrap());
-        assert_ne!(again, clip_handle, "a fresh slot");
+        // Re-admission after release reuses the slot with a bumped
+        // generation: a fresh live asset, never the old handle.
+        let again = arena
+            .adopt_clip(ClipAsset::from_compat(&compat).unwrap())
+            .expect("the clip slot admits");
+        assert_eq!(again.slot(), clip_handle.slot(), "the slot is reused");
+        assert_eq!(
+            again.generation(),
+            clip_handle.generation() + 1,
+            "the generation advances"
+        );
+        assert_ne!(again, clip_handle, "the old handle stays dead");
         assert_eq!(arena.live_clips(), 1);
         assert!(arena.clip(again).is_some());
 
@@ -2317,10 +2617,33 @@ mod tests {
             drop(transient);
             handle // the handle outlives the arena; the asset does not.
         };
-        let fresh = SkeletalArena::new();
+        let mut fresh = SkeletalArena::new();
+        let own = fresh
+            .admit_clip(
+                1.0,
+                vec![AssetKeyframe {
+                    time: 0.0,
+                    pose: vec![rest_joint(); 3],
+                }],
+            )
+            .expect("the fresh arena admits its own clip");
+        assert_eq!(
+            (own.slot(), own.generation()),
+            (scoped.slot(), scoped.generation()),
+            "the two arenas' first slots share index and generation"
+        );
         assert!(
             fresh.clip(scoped).is_none(),
-            "the released arena's handles resolve to nothing elsewhere"
+            "a foreign arena's handle resolves to nothing here"
+        );
+        assert_eq!(
+            fresh.release_clip(scoped),
+            Err(ArenaReleaseError::ForeignArena),
+            "a foreign handle refuses typed"
+        );
+        assert!(
+            fresh.clip(own).is_some(),
+            "the refused foreign handle left the arena's own asset intact"
         );
     }
 
@@ -2618,27 +2941,61 @@ mod tests {
     }
 
     #[test]
-    fn released_skeletons_and_clips_leave_no_history_or_reusable_handles() {
+    fn released_skeletons_and_clips_retain_bounded_slots_and_refuse_stale_handles() {
         let mut arena = SkeletalArena::new();
         let joints = crate::humanoid_skeleton();
         let clip = crate::walk_clip();
-        for i in 0..4096 {
+        let mut previous_skeleton = None;
+        let mut previous_clip = None;
+        for i in 0..4096u32 {
             let handle = arena.admit_skeleton(&joints).unwrap();
-            let clip_handle = arena.adopt_clip(ClipAsset::from_compat(&clip).unwrap());
-            assert_eq!(clip_handle, i);
-            if i > 0 {
-                assert!(arena.clip(i - 1).is_none());
+            let clip_handle = arena
+                .adopt_clip(ClipAsset::from_compat(&clip).unwrap())
+                .unwrap();
+            // One slot serves every cycle; only the generation moves.
+            assert_eq!(clip_handle.slot(), 0);
+            assert_eq!(clip_handle.generation(), i + 1);
+            if let Some(stale) = previous_clip {
+                assert!(arena.clip(stale).is_none());
+                assert_eq!(
+                    arena.release_clip(stale),
+                    Err(ArenaReleaseError::StaleHandle),
+                    "a reused slot refuses the previous generation"
+                );
             }
-            assert!(arena.release_clip(clip_handle));
-            assert!(arena.clips.is_empty());
-            assert_eq!(handle, i);
-            if i > 0 {
-                assert!(arena.skeleton(i - 1).is_none());
+            assert_eq!(arena.release_clip(clip_handle), Ok(()));
+            assert_eq!(
+                arena.release_clip(clip_handle),
+                Err(ArenaReleaseError::AlreadyReleased),
+                "double release refuses"
+            );
+            assert_eq!(arena.clips.live, 0);
+            assert_eq!(arena.clips.slots.len(), 1, "one retained clip slot");
+            assert_eq!(handle.slot(), 0);
+            assert_eq!(handle.generation(), i + 1);
+            if let Some(stale) = previous_skeleton {
+                assert!(arena.skeleton(stale).is_none());
+                assert_eq!(
+                    arena.release_skeleton(stale),
+                    Err(ArenaReleaseError::StaleHandle),
+                    "a reused slot refuses the previous generation"
+                );
             }
-            assert!(arena.release_skeleton(handle));
-            assert!(arena.skeletons.is_empty());
+            assert_eq!(arena.release_skeleton(handle), Ok(()));
+            assert_eq!(
+                arena.release_skeleton(handle),
+                Err(ArenaReleaseError::AlreadyReleased),
+                "double release refuses"
+            );
+            assert_eq!(arena.skeletons.live, 0);
+            assert_eq!(arena.skeletons.slots.len(), 1, "one retained skeleton slot");
             if [1, 64, 1024, 4096].contains(&(i + 1)) {
-                println!("cycles={} slots={}", i + 1, arena.skeletons.len());
+                println!(
+                    "cycles={} skeleton_slots={} clip_slots={}",
+                    i + 1,
+                    arena.skeletons.slots.len(),
+                    arena.clips.slots.len()
+                );
                 #[cfg(target_os = "linux")]
                 println!(
                     "{}",
@@ -2649,6 +3006,369 @@ mod tests {
                         .unwrap()
                 );
             }
+            previous_skeleton = Some(handle);
+            previous_clip = Some(clip_handle);
         }
+    }
+
+    /// FA-08 K-slope battery: a fixed live set churned through
+    /// increasing N. The slot high-water, retained capacity, and
+    /// steady-state bookkeeping allocations must be INDEPENDENT of N,
+    /// and lookup work must stay flat in both churn age and the live
+    /// population (the generation-safe slot design's measured
+    /// acceptance).
+    #[test]
+    fn fa08_churn_k_slope_bounded_slots_and_lookup() {
+        use std::time::Instant;
+
+        #[cfg(target_os = "linux")]
+        fn status_kb(key: &str) -> u64 {
+            std::fs::read_to_string("/proc/self/status")
+                .unwrap()
+                .lines()
+                .find(|line| line.starts_with(key))
+                .and_then(|line| line.split_whitespace().nth(1))
+                .and_then(|field| field.parse().ok())
+                .unwrap_or(0)
+        }
+        #[cfg(not(target_os = "linux"))]
+        fn status_kb(_key: &str) -> u64 {
+            0
+        }
+
+        fn forged_stale(arena: &SkeletalArena, handle: SkeletonHandle) -> SkeletonHandle {
+            SkeletonHandle(ArenaHandle {
+                arena: arena.id,
+                index: handle.slot(),
+                generation: handle.generation().wrapping_add(1),
+            })
+        }
+
+        fn lookup_ns(arena: &SkeletalArena, live: SkeletonHandle, stale: SkeletonHandle) -> u64 {
+            const ITERS: u64 = 200_000;
+            let started = Instant::now();
+            let mut found = 0usize;
+            for i in 0..ITERS {
+                let handle = std::hint::black_box(if i % 2 == 0 { live } else { stale });
+                if arena.skeleton(handle).is_some() {
+                    found += 1;
+                }
+            }
+            std::hint::black_box(found);
+            (started.elapsed().as_nanos() as u64) / ITERS
+        }
+
+        let joints = crate::humanoid_skeleton();
+        let mut out = String::new();
+        out.push_str("FA08-CANDIDATE fixed_live_set=1\n");
+        for &n in &[0usize, 1, 64, 1024, 4096, 16384] {
+            let mut arena = SkeletalArena::new();
+            let live = arena.admit_skeleton(&joints).unwrap();
+            // Warm the reused slot once so the measured window is the
+            // steady state, not first-allocation growth.
+            let warm = arena
+                .adopt_skeleton(SkeletonAsset::new(&joints).unwrap())
+                .unwrap();
+            assert_eq!(arena.release_skeleton(warm), Ok(()));
+            let (mut events, mut bytes) = (0u64, 0u64);
+            for _ in 0..n {
+                // The asset's own payload allocations stay OUTSIDE the
+                // scope; only the arena's bookkeeping is counted.
+                let asset = SkeletonAsset::new(&joints).unwrap();
+                let scope = crowd_alloc_seam::CrowdAllocScope::new();
+                let handle = arena.adopt_skeleton(asset).unwrap();
+                assert_eq!(arena.release_skeleton(handle), Ok(()));
+                let counted = scope.counted();
+                events += counted.0;
+                bytes += counted.1;
+                drop(scope);
+            }
+            let stale = forged_stale(&arena, live);
+            let lookup = lookup_ns(&arena, live, stale);
+            out.push_str(&format!(
+                "N={n} live={} slots={} slot_capacity={} free={} reused_generation={} \
+                 churn_alloc_events={events} churn_alloc_bytes={bytes} \
+                 rss_kb={} hwm_kb={} lookup_ns={lookup}\n",
+                arena.live_skeletons(),
+                arena.skeletons.slots.len(),
+                arena.skeletons.slots.capacity(),
+                arena.skeletons.free.len(),
+                arena.skeletons.slots[1].generation,
+                status_kb("VmRSS:"),
+                status_kb("VmHWM:"),
+            ));
+            // The K-slope invariant: churn age does not grow the slot
+            // high-water, retained capacity, or steady-state work.
+            assert_eq!(arena.live_skeletons(), 1);
+            assert_eq!(
+                arena.skeletons.slots.len(),
+                2,
+                "one live slot plus one reused slot"
+            );
+            assert_eq!(arena.skeletons.free.len(), 1);
+            assert_eq!(events, 0, "steady-state reuse allocates nothing");
+            assert_eq!(bytes, 0);
+            assert_eq!(arena.skeletons.slots[1].generation, n as u32 + 1);
+            assert_eq!(arena.release_skeleton(live), Ok(()));
+            out.push_str(&format!(
+                "N={n} after_release_all live={} slots={} free={} rss_kb={}\n",
+                arena.live_skeletons(),
+                arena.skeletons.slots.len(),
+                arena.skeletons.free.len(),
+                status_kb("VmRSS:"),
+            ));
+        }
+        // Lookup work against a growing LIVE population at zero churn:
+        // the old BTreeMap's logarithmic term, now one indexed access.
+        for &live_count in &[1usize, 64, 1024, 4096] {
+            let mut arena = SkeletalArena::new();
+            let mut handles = Vec::new();
+            for _ in 0..live_count {
+                handles.push(arena.admit_skeleton(&joints).unwrap());
+            }
+            let mid = handles[live_count / 2];
+            let stale = forged_stale(&arena, mid);
+            let lookup = lookup_ns(&arena, mid, stale);
+            out.push_str(&format!(
+                "LIVE={live_count} lookup_ns={lookup} live={} slots={}\n",
+                arena.live_skeletons(),
+                arena.skeletons.slots.len()
+            ));
+        }
+        print!("{out}");
+    }
+
+    /// FA-08 regression (the review's HIGH): N FRESH admissions
+    /// followed by N valid releases must stay debug-clean and
+    /// allocate nothing on the release path. The free list must hold
+    /// capacity for every live slot's eventual release, not one entry
+    /// per admission call. At f665d6f1 the capacity stayed at the
+    /// allocator's minimum 4 while five slots went live, so the fifth
+    /// release tripped the debug assertion (and allocated in release).
+    #[test]
+    fn fa08_growing_live_release_all_is_debug_clean_and_allocation_free() {
+        let joints = crate::humanoid_skeleton();
+        let mut arena = SkeletalArena::new();
+        let mut handles = Vec::new();
+        for _ in 0..64 {
+            handles.push(arena.admit_skeleton(&joints).unwrap());
+        }
+        assert_eq!(arena.live_skeletons(), 64);
+        let scope = crowd_alloc_seam::CrowdAllocScope::new();
+        for handle in handles {
+            assert_eq!(arena.release_skeleton(handle), Ok(()));
+        }
+        let (events, bytes) = scope.counted();
+        drop(scope);
+        assert_eq!(arena.live_skeletons(), 0);
+        assert_eq!(arena.skeletons.free.len(), 64);
+        assert_eq!(events, 0, "the release path allocates nothing");
+        assert_eq!(bytes, 0);
+    }
+
+    /// FA-08: after a released slot is reused, every handle from the
+    /// previous generation refuses — for both asset kinds — while the
+    /// new occupant stays fully usable. The failed stale releases
+    /// leave the arena unchanged.
+    #[test]
+    fn fa08_stale_handle_after_reuse_refuses_for_skeleton_and_clip() {
+        let joints = crate::humanoid_skeleton();
+        let compat = crate::walk_clip();
+        let mut arena = SkeletalArena::new();
+        let old_skeleton = arena.admit_skeleton(&joints).unwrap();
+        let old_clip = arena
+            .adopt_clip(ClipAsset::from_compat(&compat).unwrap())
+            .unwrap();
+        assert_eq!(arena.release_skeleton(old_skeleton), Ok(()));
+        assert_eq!(arena.release_clip(old_clip), Ok(()));
+
+        let new_skeleton = arena.admit_skeleton(&joints).unwrap();
+        let new_clip = arena
+            .adopt_clip(ClipAsset::from_compat(&compat).unwrap())
+            .unwrap();
+        assert_eq!(new_skeleton.slot(), old_skeleton.slot());
+        assert_eq!(new_clip.slot(), old_clip.slot());
+        assert_eq!(
+            new_skeleton.generation(),
+            old_skeleton.generation() + 1,
+            "the skeleton slot's generation advances"
+        );
+        assert_eq!(
+            new_clip.generation(),
+            old_clip.generation() + 1,
+            "the clip slot's generation advances"
+        );
+
+        assert!(arena.skeleton(old_skeleton).is_none());
+        assert!(arena.clip(old_clip).is_none());
+        assert_eq!(
+            arena.release_skeleton(old_skeleton),
+            Err(ArenaReleaseError::StaleHandle)
+        );
+        assert_eq!(
+            arena.release_clip(old_clip),
+            Err(ArenaReleaseError::StaleHandle)
+        );
+        assert_eq!(arena.live_skeletons(), 1);
+        assert_eq!(arena.live_clips(), 1);
+        assert!(arena.skeleton(new_skeleton).is_some());
+        assert!(arena.clip(new_clip).is_some());
+    }
+
+    /// FA-08: a double release is a distinct typed refusal and never
+    /// duplicates the slot on the free list — two live admissions
+    /// after two releases still occupy two distinct slots.
+    #[test]
+    fn fa08_double_release_does_not_duplicate_the_free_slot() {
+        let joints = crate::humanoid_skeleton();
+        let mut arena = SkeletalArena::new();
+        let first = arena.admit_skeleton(&joints).unwrap();
+        let second = arena.admit_skeleton(&joints).unwrap();
+        assert_ne!(first.slot(), second.slot());
+        assert_eq!(arena.release_skeleton(first), Ok(()));
+        assert_eq!(
+            arena.release_skeleton(first),
+            Err(ArenaReleaseError::AlreadyReleased)
+        );
+        assert_eq!(arena.release_skeleton(second), Ok(()));
+        assert_eq!(
+            arena.skeletons.free.len(),
+            2,
+            "two releases, two free entries"
+        );
+        let third = arena.admit_skeleton(&joints).unwrap();
+        let fourth = arena.admit_skeleton(&joints).unwrap();
+        assert_ne!(
+            third.slot(),
+            fourth.slot(),
+            "the free list has no duplicate"
+        );
+        assert_eq!(arena.live_skeletons(), 2);
+        assert!(arena.skeletons.free.is_empty());
+        assert!(arena.skeleton(third).is_some());
+        assert!(arena.skeleton(fourth).is_some());
+    }
+
+    /// FA-08: generation exhaustion is a typed refusal. The exhausted
+    /// slot is retired (never wrapped), the next admission uses a
+    /// fresh slot, and no old handle can alias it.
+    #[test]
+    fn fa08_generation_exhaustion_refuses_typed_and_retires_slot() {
+        let joints = crate::humanoid_skeleton();
+        let mut arena = SkeletalArena::new();
+        let first = arena.admit_skeleton(&joints).unwrap();
+        assert_eq!(first.generation(), 1);
+        assert_eq!(arena.release_skeleton(first), Ok(()));
+        // Force the slot to the last representable generation: the
+        // next reuse would have to wrap to stay in this slot.
+        arena.skeletons.slots[first.slot() as usize].generation = u32::MAX;
+        assert_eq!(
+            arena.adopt_skeleton(SkeletonAsset::new(&joints).unwrap()),
+            Err(ArenaExhausted::GenerationExhausted)
+        );
+        assert_eq!(arena.skeletons.slots.len(), 1);
+        assert!(
+            arena.skeletons.free.is_empty(),
+            "the exhausted slot is retired off the free list"
+        );
+        assert_eq!(arena.live_skeletons(), 0);
+        let second = arena.admit_skeleton(&joints).unwrap();
+        assert_eq!(second.slot(), 1, "a fresh slot serves the retry");
+        assert_eq!(second.generation(), 1);
+        assert!(arena.skeleton(first).is_none());
+        assert_eq!(
+            arena.release_skeleton(first),
+            Err(ArenaReleaseError::StaleHandle),
+            "the retired slot's old handle never aliases"
+        );
+        assert!(arena.skeleton(second).is_some());
+    }
+
+    /// FA-08: two arenas' first slots share index and generation, so
+    /// only the arena identity can keep a foreign handle from
+    /// aliasing. Lookup and release both refuse it, and the refusal
+    /// leaves the owning arena untouched.
+    #[test]
+    fn fa08_cross_arena_handles_refuse_typed() {
+        let joints = crate::humanoid_skeleton();
+        let mut first_arena = SkeletalArena::new();
+        let mut second_arena = SkeletalArena::new();
+        let first = first_arena.admit_skeleton(&joints).unwrap();
+        let second = second_arena.admit_skeleton(&joints).unwrap();
+        assert_eq!(
+            (first.slot(), first.generation()),
+            (second.slot(), second.generation()),
+            "the slots collide without arena identity"
+        );
+        assert_ne!(first, second, "arena identity distinguishes the handles");
+        assert!(second_arena.skeleton(first).is_none());
+        assert_eq!(
+            second_arena.release_skeleton(first),
+            Err(ArenaReleaseError::ForeignArena)
+        );
+        assert_eq!(second_arena.live_skeletons(), 1);
+        assert!(second_arena.skeleton(second).is_some());
+        assert_eq!(first_arena.release_skeleton(first), Ok(()));
+    }
+
+    /// FA-08 acceptance: assets re-admitted through reused slots
+    /// produce poses bit-identical to their first admission and to
+    /// the direct (slow-path) construction over the same inputs.
+    #[test]
+    fn fa08_readmitted_assets_produce_bit_identical_poses() {
+        let joints = crate::humanoid_skeleton();
+        let compat = crate::walk_clip();
+        let times = [0.0f32, 0.25, 0.5, 0.77, 1.05];
+        let mut arena = SkeletalArena::new();
+        let mut baseline: Option<Vec<Vec<u8>>> = None;
+        for cycle in 0..8u32 {
+            let skeleton_handle = arena.admit_skeleton(&joints).unwrap();
+            let clip_handle = arena
+                .adopt_clip(ClipAsset::from_compat(&compat).unwrap())
+                .unwrap();
+            let skeleton = arena.skeleton(skeleton_handle).unwrap();
+            let clip = arena.clip(clip_handle).unwrap();
+            let mut pose = Vec::new();
+            let mut worlds = Vec::new();
+            let mut skins = Vec::new();
+            let mut bytes = Vec::new();
+            let mut digests = Vec::new();
+            for &t in &times {
+                clip.sample_into(t, &mut pose);
+                compose_joint_worlds_into(skeleton, &pose, &mut worlds).unwrap();
+                skin_matrices_admitted_into(&worlds, skeleton, &mut skins).unwrap();
+                pack_pose_block_into(&skins, &mut bytes);
+                digests.push(bytes.clone());
+            }
+            // The direct construction path is the slow oracle.
+            let direct_skeleton = SkeletonAsset::new(&joints).unwrap();
+            let direct_clip = ClipAsset::from_compat(&compat).unwrap();
+            for (&t, via_arena) in times.iter().zip(&digests) {
+                let mut direct_pose = Vec::new();
+                direct_clip.sample_into(t, &mut direct_pose);
+                let direct_worlds = compose_joint_worlds(&direct_skeleton, &direct_pose).unwrap();
+                let direct_skins =
+                    skin_matrices_admitted(&direct_worlds, &direct_skeleton).unwrap();
+                let direct_bytes = pack_pose_block(&direct_skins);
+                assert_eq!(
+                    &direct_bytes, via_arena,
+                    "cycle {cycle} t={t}: arena path is bit-identical to the direct path"
+                );
+            }
+            if let Some(first) = &baseline {
+                assert_eq!(
+                    &digests, first,
+                    "cycle {cycle}: the re-admitted assets reproduce the first cycle's bytes"
+                );
+            } else {
+                baseline = Some(digests);
+            }
+            assert_eq!(arena.release_skeleton(skeleton_handle), Ok(()));
+            assert_eq!(arena.release_clip(clip_handle), Ok(()));
+        }
+        assert_eq!(arena.skeletons.slots.len(), 1);
+        assert_eq!(arena.clips.slots.len(), 1);
+        assert_eq!(arena.live_skeletons(), 0);
+        assert_eq!(arena.live_clips(), 0);
     }
 }
