@@ -232,6 +232,8 @@ fn mode_keyword(token: &str) -> Option<&str> {
     match token {
         "--fingerprint-selftest"
         | "--save-selftest"
+        | "--replay-record"
+        | "--replay-verify"
         | "--stdin"
         | "--sim"
         | "--demo-persist"
@@ -375,6 +377,18 @@ enum Command {
     Stdin,
     FingerprintSelftest,
     SaveSelftest,
+    /// D2-R4-debug: record the canonical transferable bug-report
+    /// package into the named directory (the report plus the copied
+    /// authorized asset).
+    ReplayRecord {
+        root: PathBuf,
+    },
+    /// D2-R4-debug: verify a package offline in this fresh process —
+    /// the verdict (match, or the first divergent tick/domain) goes
+    /// to stdout with its exit code.
+    ReplayVerify {
+        root: PathBuf,
+    },
     Benchmark(Benchmark),
     PerfSweep {
         cell: String,
@@ -575,6 +589,8 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--stdin" => no_option_mode(mode, args, Command::Stdin),
         "--fingerprint-selftest" => no_option_mode(mode, args, Command::FingerprintSelftest),
         "--save-selftest" => no_option_mode(mode, args, Command::SaveSelftest),
+        "--replay-record" => parse_package_mode(mode, args, true),
+        "--replay-verify" => parse_package_mode(mode, args, false),
         "--benchmark-persistence" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::Persistence))
         }
@@ -678,9 +694,41 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
     }
 }
 
+/// The D2-R4-debug package modes: `--replay-record <package-dir>`
+/// and `--replay-verify <package-dir>` — the transferable
+/// bug-report surface. One value (the package directory) through
+/// the ONE shared value-take (a flag-shaped token can never become
+/// a directory), and NOTHING else: a typo'd extra option refuses
+/// loudly, never a silent ignore (the no_option_mode discipline,
+/// one value edition).
+fn parse_package_mode(mode: &str, args: &[String], record: bool) -> Result<Command, String> {
+    let position = args
+        .iter()
+        .position(|arg| arg == mode)
+        .expect("the package mode was selected");
+    let dir = engine_slice::soak_scenario::value_after(mode, args, position)?;
+    let leftovers: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != position && *index != position + 1)
+        .map(|(_, token)| token.as_str())
+        .collect();
+    if !leftovers.is_empty() {
+        return Err(format!(
+            "{mode} takes exactly one package directory (got {})",
+            leftovers.join(" ")
+        ));
+    }
+    let root = PathBuf::from(dir);
+    Ok(if record {
+        Command::ReplayRecord { root }
+    } else {
+        Command::ReplayVerify { root }
+    })
+}
+
 /// `--app` — the SQLite editor-project commands. Every arm's root
-/// directory goes through the ONE shared value-take
-/// ([`soak_scenario::value_after`], the same refusal the five soak
+/// directory goes through the ONE shared value-take/// ([`soak_scenario::value_after`], the same refusal the five soak
 /// flags and the demo-persist skip use), so a flag-shaped token can
 /// never become a project name: at the pre-fix tree `--app new
 /// --no-overlay` created a project literally named `--no-overlay`
@@ -1599,6 +1647,11 @@ Headless modes
   --demo-persist <campaign-dir> --headless [--ticks <count>]
   --player-headless | --playable-headless | --combat-headless | --encounter-headless
   --fingerprint-selftest | --save-selftest
+  --replay-record <package-dir>   Record the canonical transferable bug-report package
+                                  (the bound report plus the copied authorized asset)
+  --replay-verify <package-dir>   Verify a package offline in this fresh process: match,
+                                  or the first divergent tick and its domain
+                                  (exit 0 match; 3 schema; 4 build; 5 asset; 6 execution)
 
 Benchmarks
   --benchmark-render | --benchmark-encounter | --benchmark-persistence
@@ -1671,6 +1724,33 @@ fn main() {
             if let Err(error) = result {
                 eprintln!("error: {error}");
                 std::process::exit(1);
+            }
+        }
+        Command::ReplayRecord { root } => {
+            match engine_slice::replay_report::record_canonical_package(&root) {
+                Ok(summary) => {
+                    for line in summary.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
+                }
+                Err(error) => {
+                    eprintln!("error: recording the package failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::ReplayVerify { root } => {
+            match engine_slice::replay_report::verify_package(&root) {
+                Ok(verdict) => {
+                    for line in verdict.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
+                    std::process::exit(verdict.exit_code());
+                }
+                Err(error) => {
+                    eprintln!("error: reading the package failed: {error}");
+                    std::process::exit(1);
+                }
             }
         }
         Command::Help => {
@@ -2766,6 +2846,44 @@ mod tests {
             parse(&["--fingerprint-selftest"]),
             Ok(Command::FingerprintSelftest)
         ));
+    }
+
+    /// The D2-R4-debug package modes' parse contract: one package
+    /// directory per mode, through the shared value-take (a
+    /// flag-shaped token can never become a directory), and NOTHING
+    /// else — a stray option refuses loudly, never a silent ignore.
+    #[test]
+    fn replay_modes_take_exactly_one_package_directory() {
+        match parse(&["--replay-record", "some-package"]) {
+            Ok(Command::ReplayRecord { root }) => {
+                assert_eq!(root, std::path::PathBuf::from("some-package"));
+            }
+            Ok(_) => panic!("the record mode must resolve to its command"),
+            Err(message) => panic!("the record mode must parse: {message}"),
+        }
+        match parse(&["--replay-verify", "other/pkg"]) {
+            Ok(Command::ReplayVerify { root }) => {
+                assert_eq!(root, std::path::PathBuf::from("other/pkg"));
+            }
+            Ok(_) => panic!("the verify mode must resolve to its command"),
+            Err(message) => panic!("the verify mode must parse: {message}"),
+        }
+        // Missing value, flag-shaped value, and stray tokens: each
+        // refuses, naming the mode.
+        assert!(refusal(&["--replay-record"]).contains("--replay-record requires a value"));
+        assert!(
+            refusal(&["--replay-verify", "--ticks"]).contains("--replay-verify requires a value")
+        );
+        assert!(
+            refusal(&["--replay-record", "pkg", "--extra"])
+                .contains("--replay-record takes exactly one package directory")
+        );
+        // Two different mode keywords remain the ambiguous
+        // selection E11 refuses.
+        assert!(
+            refusal(&["--replay-record", "pkg", "--replay-verify", "pkg"])
+                .contains("ambiguous mode selection")
+        );
     }
 
     /// SHELL-27 (nov29audit): `--window` accepts `--frames <n>` so a

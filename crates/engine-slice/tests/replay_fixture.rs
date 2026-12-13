@@ -68,108 +68,29 @@
 //! project's crate reproduces the pinned fingerprints exactly (the
 //! fourth witness; the hub's interactive routing to these project
 //! calls is the m2c/m3e hub batteries' own pin).
+//!
+//! D2-R4-debug (2026-12-13): the canonical record now lives in the
+//! library (`engine_slice::replay_report`) and is TRANSFERABLE —
+//! `engine-slice --replay-record <dir>` writes it as a package
+//! (the bound report plus the copied authorized asset) a second
+//! operator replays offline in a fresh process
+//! (`--replay-verify <dir>`, the `replay_transfer` battery's
+//! contract); the boundary-tie witness below pins the package's own
+//! rows to this file's pinned digests.
 
 use engine_core::{CameraMode, MoveIntent};
 use engine_slice::app::play::{PlayPhase, PlayReadout, PlaySession};
+// D2-R4-debug: the canonical record now lives in the library — the
+// transferable bug report (`replay_report`) records THE SAME script
+// this fixture pins, from one source (the boundary-tie witness
+// below pins the package's own rows to this file's pinned digests,
+// so neither can drift).
+use engine_slice::replay_report::{
+    CANONICAL_CRATE_TRANSLATION, CANONICAL_SCRIPT, CANONICAL_SPAWN_FEET, TOTAL_TICKS,
+    canonical_intent_at, intent,
+};
 
 mod common;
-
-/// The authored scene the fixture plays: the reference room with
-/// the crate at its LAYOUT default translation `[0, 0, 0]` — the
-/// room exactly as `assets/reference-room/layout.json` authors it.
-/// The crate sits directly in the spawn's walking path, so the
-/// canonical script below walks into its face, attempts the mount,
-/// and reaches the back wall. Since R4-1c the crate is DYNAMIC: the
-/// walk becomes a push, so the recorded trace exercises the
-/// collision core AND the rigid-prism interaction, not just
-/// open-floor movement.
-const CANONICAL_CRATE_TRANSLATION: [f32; 3] = [0.0, 0.0, 0.0];
-
-/// The reference room's player spawn (§1a): feet on the walking
-/// surface at the room's front half, facing −Z into the room.
-const CANONICAL_SPAWN_FEET: [f32; 3] = [0.0, 0.0, 2.5];
-
-/// One segment of the canonical script: a number of ticks, the
-/// intent held through them, and the gesture's name (the bug
-/// report's INPUTS table — a report reader can read the run).
-type Segment = (u64, MoveIntent, &'static str);
-
-/// The intent constructor for the canonical script: every field
-/// explicit, the look delta exactly zero — the engine's libm-free
-/// scripted-workload discipline (engine-core's own doc: bit-stable
-/// traces are claimed only for runs whose yaw and pitch stay
-/// exactly zero), so the pinned digests are platform-uniform.
-const fn intent(forward: i8, strafe: i8, jump_pressed: bool, sprint: bool) -> MoveIntent {
-    MoveIntent {
-        forward,
-        strafe,
-        jump_pressed,
-        sprint,
-        look: (0.0, 0.0),
-    }
-}
-
-/// THE INPUTS: the canonical script — 210 ticks in nine named
-/// gestures over the reference room, from the §1a spawn. The crate
-/// at the origin sits in the walking path: the second gesture
-/// presses into its face, the third attempts the mount, the fifth
-/// reaches the back wall's clamp.
-const CANONICAL_SCRIPT: [Segment; 9] = [
-    (10, intent(0, 0, false, false), "settle at the spawn"),
-    (
-        40,
-        intent(1, 0, false, false),
-        "walk forward into the crate's face",
-    ),
-    (
-        20,
-        intent(1, 0, true, false),
-        "the mount attempt — jump forward onto the crate",
-    ),
-    (
-        30,
-        intent(0, 1, false, false),
-        "strafe right along the room",
-    ),
-    (
-        25,
-        intent(1, 0, false, true),
-        "sprint forward to the back wall",
-    ),
-    (15, intent(0, 0, true, false), "a free jump at the wall"),
-    (
-        40,
-        intent(-1, 0, false, false),
-        "walk back toward the open side",
-    ),
-    (
-        20,
-        intent(0, -1, false, false),
-        "strafe left past the crate",
-    ),
-    (10, intent(0, 0, false, false), "settle at the walk's end"),
-];
-
-/// The script's total tick count (the first witness pins the table
-/// and the stated total together — they cannot drift).
-const TOTAL_TICKS: u64 = 210;
-
-/// The script as the drive surface takes it: the intent for an
-/// ABSOLUTE logical tick index (the segment table IS the function —
-/// a tick belongs to the first segment whose accumulated extent
-/// covers it; `run_scripted` hands the closure the driver's global
-/// headless tick index, so segments compose without boundary
-/// arithmetic at the call sites).
-fn canonical_intent_at(tick: u64) -> MoveIntent {
-    let mut covered = 0u64;
-    for &(ticks, held, _) in CANONICAL_SCRIPT.iter() {
-        covered += ticks;
-        if tick < covered {
-            return held;
-        }
-    }
-    panic!("the canonical script covers exactly {TOTAL_TICKS} ticks (asked for {tick})");
-}
 
 /// One full replay: a FRESH session derived from the authored scene
 /// (the same derivation every play start takes — the isolation
@@ -452,6 +373,83 @@ fn replay_after_save_quit_and_reopen_reproduces_the_pinned_fingerprints() {
             (*tick, digest.as_str()),
             (*want_tick, *want_digest),
             "the reopened replay reproduces the pinned record at tick {tick}"
+        );
+    }
+}
+
+/// THE BOUNDARY-TIE WITNESS (D2-R4-debug): the TRANSFERABLE bug
+/// report — the package the `--replay-record` mode writes — carries
+/// this fixture's own canonical record (the same script, the same
+/// snapshot, single-sourced in `replay_report`), and its per-tick
+/// rows at the segment boundaries carry EXACTLY this file's pinned
+/// digests (the package's tick table is the same replay the
+/// checkpoint comparison above drives, one tick at a time — the
+/// scripted drive is cadence-independent). Neither half can drift:
+/// a changed script moves the package's segment table, a changed
+/// engine moves the tick rows, and this witness fails on both.
+#[test]
+fn the_transferable_report_rows_carry_the_pinned_checkpoint_digests() {
+    use std::process::Command;
+
+    let package = common::temp_root("r4-debug-boundary-tie");
+    let output = Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+        .args(["--replay-record", package.to_str().unwrap()])
+        .output()
+        .expect("spawn the engine-slice binary");
+    assert!(
+        output.status.success(),
+        "the canonical package records (stderr: {})",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = std::fs::read_to_string(package.join("report.txt"))
+        .expect("the package carries its report");
+
+    // The package's input script IS the canonical script (the
+    // report's segment rows, re-derived from the single source).
+    for (index, &(ticks, held, _)) in CANONICAL_SCRIPT.iter().enumerate() {
+        let expected = format!(
+            "segment: ticks={ticks} forward={} strafe={} jump={} sprint={} \
+             look-yaw={:08x} look-pitch={:08x}",
+            held.forward,
+            held.strafe,
+            u8::from(held.jump_pressed),
+            u8::from(held.sprint),
+            held.look.0.to_bits(),
+            held.look.1.to_bits(),
+        );
+        let row = report
+            .lines()
+            .filter(|line| line.starts_with("segment: "))
+            .nth(index)
+            .unwrap_or_else(|| panic!("the report's segment row {index}"));
+        assert_eq!(
+            row, expected,
+            "the package's segment row {index} is the canonical script's"
+        );
+    }
+
+    // The package's tick rows at the segment boundaries carry the
+    // pinned digests (the fixture's own record, in the package).
+    for &(want_tick, want_digest) in PINNED_CHECKPOINTS.iter() {
+        let prefix = format!("tick: {want_tick} trace=");
+        let row = report
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("the report's tick {want_tick} row"));
+        let rest = row
+            .strip_prefix(&prefix)
+            .expect("the prefix was found above");
+        let (trace, dynamics) = rest
+            .split_once(" dynamics=")
+            .expect("the tick row carries both digests");
+        assert_eq!(
+            trace, want_digest,
+            "the package's tick {want_tick} trace digest is the pinned record's"
+        );
+        assert_eq!(
+            dynamics.len(),
+            16,
+            "the dynamics digest is the FNV-1a 64-bit hex form"
         );
     }
 }
