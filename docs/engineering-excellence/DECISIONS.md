@@ -4119,6 +4119,77 @@ Per the guard ("never silently reinterpret the ruling to fit an option"):
 
 ---
 
+## PERSIST-RACE — the bound-journal creation serialization (2026-12-12)
+
+**The incident (the escalation criterion met).** Two independent CI runs the
+same day failed the same test with the same corruption-typed refusal — PR #257
+run 49014696810 and PR #260 run 49033827799, both the Windows g1 heavy leg's
+`v2w_f4_bound_lifecycle::the_concurrent_creation_is_race_safe`, both
+`CorruptHeader { detail: "an existing empty bound-journal file is preserved —
+never treated as a fresh creation" }` from the competing creation attempt.
+
+**The diagnosis.** `T1Journal::open_bound_creating_at` (engine-persist
+`journal.rs`) created the data file (`create_new`) BEFORE acquiring the sidecar
+lock (`open_lock_file` inside `initialize_bound_at`). The sidecar lock
+serializes every admission read — but only against a creator that already
+HOLDS it: creation ownership (the atomic `create_new`) carried no lock
+priority. A competing attempt that acquired the sidecar lock inside the
+creator's create→lock gap read the not-yet-initialized empty file through the
+fail-closed preserved-evidence arm and refused corruption-typed — a live
+creator's mid-creation state surfaced as corruption. The window is real but
+narrow (the CI test's 2 ms stagger hit it twice in one day on Windows
+scheduling; 5/5 green locally on the dev pod, and green in four earlier CI
+runs on identical engine code).
+
+**The disposition (the E-5 lead's framing, owner-validated routing).** EITHER
+the production lock protocol gains creation-completion semantics (a
+mid-creation file adopted-after-wait or refused-typed, never `CorruptHeader`
+for a live creator), OR the test's every-interleaving claim is corrected to
+the protocol's real contract. **Chosen: the production fix** — realized as
+creation UNDER the serialization boundary rather than a literal completion
+marker: the sidecar lock is acquired BEFORE the data file is created or opened
+(the reorder), so the creation, its durable initialization, and every
+competing admission form one serialized sequence. A live creator is waited out
+by the lock's existing blocking acquisition (the two-second `Busy` timeout —
+the protocol's standing typed contention signal). The rejected marker
+alternative: a durable completion marker adds persisted state that itself
+needs crash cleanup — the ambiguity it purports to resolve — plus a wire-format
+change the determinism pillar has no brief for; the lock already IS the
+serialization boundary, the defect was ordering.
+
+**The fail-closed law preserved and sharpened.** A genuinely corrupt,
+truncated, empty, legacy, foreign, or history-carrying file is still NEVER
+treated as a fresh creation (Option B's conservative ambiguous-recovery
+policy, unchanged). The reorder makes the preserved-evidence refusals SOUND:
+they can now fire only on genuinely preserved evidence, never on a live
+creator's mid-creation state. The one disclosed semantic narrowing (review
+LOW, wording widened to the true trigger): a creation attempt that EXITS
+between the sidecar creation and the data-file creation — creator death,
+or ANY error return in that window such as the data create_new failure
+arm — now leaves sidecar-without-data — prior-life-shaped and refused
+conservative (previously that sub-window left nothing on disk and a retry
+started fresh). Both shapes already sit inside Option B's crash-during-creation →
+separately-authorized-recovery policy; this is the reorder's honest cost, not
+a new recovery debt.
+
+**The evidence discipline (RED-first, deterministic — the flaky-only witness
+was not acceptable).** The reproduction
+(`the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor`, in the
+same battery, crash-test-seams-gated) parks the creator deterministically
+inside the gap through a thread-local seam (the PERSIST-11 lesson) and gates
+the creator's release on the competitor's first serialization-boundary event
+(its admission read, or its first lock attempt finding the lock held) — the
+exact CI interleaving forced every run. RED at base 64766cfb 8/8 consecutive
+runs, message-verbatim (`~/.local/state/opencode/persist-race-evidence/
+red-at-base-deterministic-8x.txt`, outside the repo); GREEN at the fix 8/8
+plus the full battery 20/20 ×3 (`green-at-fix-8x-plus-battery-3x.txt`); the
+seam's thread-locality pinned by
+`the_creation_gap_seam_stays_on_the_arming_thread` (the racing-seal
+isolation witness pattern). Commands, exit statuses, and tree SHAs: the PR
+body.
+
+---
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

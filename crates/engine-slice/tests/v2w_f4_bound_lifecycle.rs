@@ -1960,6 +1960,202 @@ fn the_concurrent_creation_is_race_safe() {
     assert_eq!(root, root_id);
 }
 
+/// (PERSIST-RACE, 2026-12-12) THE DETERMINISTIC INTERLEAVING
+/// REPRODUCTION of the CI race the flaky witness above caught twice
+/// (PR #257 run 49014696810 + PR #260 run 49033827799, both the
+/// Windows g1 leg): the bound-journal bootstrap's
+/// create→header-write gap. The creator is parked deterministically
+/// INSIDE the gap (creation ownership obtained, the bound header not
+/// yet published) through the feature-gated creation-gap seam, and
+/// the competing attempt runs against the exact mid-creation state —
+/// the interleaving the 2 ms stagger hit by luck in CI, now forced
+/// every run by GATING the creator's release on the competitor's
+/// first serialization-boundary event. The contract under test: a
+/// live creator's mid-creation state is NEVER surfaced as corruption
+/// — the competing attempt waits out the creator through the sidecar
+/// lock's blocking acquisition and adopts the winner's complete
+/// journal (adopted-after-wait), so exactly one initialization lands
+/// and both attempts succeed.
+#[test]
+#[cfg(feature = "crash-test-seams")]
+fn the_mid_creation_gap_never_surfaces_as_corruption_to_a_competitor() {
+    use engine_persist::journal::creation_gap_seam::CompetitorProgress;
+    let _seam = SEAM_SERIALIZER.lock().unwrap();
+    let dir = TestDir::new("race-creation-gap");
+    let store = dir.store();
+    let journal_root = dir.journal();
+    let campaign = "race-creation-gap";
+    let founding = RevisionRecord::founding(AuthorityMode::Standalone, campaign, 0);
+    let founding_id = founding.id();
+    let location = JournalRootBinding::normalize_location(&journal_root);
+    let root_id = journal_root_id(&founding_id, &location);
+    // The founding-only chain (the same fresh shape the race test
+    // uses: no binding is published until both attempts complete).
+    {
+        let mut medium = LocalFileMedium::open(&store).unwrap();
+        match medium.append(&founding, &[], None).unwrap() {
+            AppendOutcome::Accepted { .. } => {}
+            _ => panic!("the founding append accepts"),
+        }
+    }
+    let root_for_a = journal_root.clone();
+    let store_for_a = store.clone();
+    let root_for_b = journal_root.clone();
+    let store_for_b = store.clone();
+    // Open the scenario (the handshake reset), then spawn the
+    // creator: it arms the seam on ITS OWN thread (the PERSIST-11
+    // thread-local lesson) and parks deterministically at the
+    // mid-creation point.
+    engine_persist::journal::creation_gap_seam::begin_scenario();
+    let handle_a = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_creator();
+        let mut medium = LocalFileMedium::open(&store_for_a).unwrap();
+        let journal = engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &root_for_a,
+            &founding_id,
+        )
+        .expect("the parked creator completes once the seam releases");
+        drop(journal);
+    });
+    // The competitor is armed and runs to the serialization boundary
+    // ON ITS OWN — no park, no forced blocking: its first boundary
+    // event is reported through the seam.
+    engine_persist::journal::creation_gap_seam::wait_creator_parked();
+    let handle_b = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_competitor();
+        let mut medium = LocalFileMedium::open(&store_for_b).unwrap();
+        let journal = engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &root_for_b,
+            &founding_id,
+        )
+        .expect("the competing attempt adopts the winner's complete journal");
+        drop(journal);
+    });
+    // THE GATED RELEASE: the creator stays parked until the
+    // competitor has actually reached the serialization boundary —
+    // the admission read completing (the racy ordering: the header
+    // observed mid-gap, the empty file the CI failure read) or the
+    // first lock attempt finding the live creator's lock held (the
+    // serialized ordering: adopted-after-wait). This gate is what
+    // makes the interleaving deterministic: the competitor's read
+    // can never race the creator's post-release completion.
+    let progress = engine_persist::journal::creation_gap_seam::wait_competitor_progress();
+    assert!(
+        matches!(
+            progress,
+            CompetitorProgress::HeaderRead(
+                engine_persist::journal::creation_gap_seam::ObservedHeader::Fresh
+            ) | CompetitorProgress::LockContended
+        ),
+        "the competitor's boundary event: {progress:?}"
+    );
+    engine_persist::journal::creation_gap_seam::release_creator();
+    handle_a.join().unwrap();
+    handle_b.join().unwrap();
+    // EXACTLY ONE INITIALIZATION (the race test's closing asserts,
+    // verbatim): the file carries precisely one bound header and
+    // nothing else — never truncated, never doubled.
+    let scan = engine_persist::journal::scan_bound_file(&journal_root, &founding_id, &root_id)
+        .expect("the raced root carries exactly one valid bound journal");
+    assert!(scan.committed.is_empty(), "the journal is empty");
+    assert_eq!(scan.tail, engine_persist::TailState::Clean, "a clean tail");
+    assert_eq!(
+        std::fs::read(&journal_root).unwrap().len(),
+        engine_persist::journal::bound_header_bytes(&founding_id, &root_id).len(),
+        "exactly one header — never doubled, never truncated"
+    );
+}
+
+/// (PERSIST-RACE) The seam-isolation witness (the PERSIST-11
+/// racing-seal lesson, pinned for this seam): the creation-gap pause
+/// fires ONLY on the thread that armed it. A bystander creation on
+/// an unarmed thread — running while the armed creator is parked
+/// mid-gap — proceeds untouched: the park count stays exactly one.
+#[test]
+#[cfg(feature = "crash-test-seams")]
+fn the_creation_gap_seam_stays_on_the_arming_thread() {
+    let _seam = SEAM_SERIALIZER.lock().unwrap();
+    let dir = TestDir::new("race-creation-gap-bystander");
+    let store = dir.store();
+    let journal_root = dir.journal();
+    let campaign = "race-creation-gap-bystander";
+    let founding = RevisionRecord::founding(AuthorityMode::Standalone, campaign, 0);
+    let founding_id = founding.id();
+    let location = JournalRootBinding::normalize_location(&journal_root);
+    let root_id = journal_root_id(&founding_id, &location);
+    // A second, unrelated root for the bystander creation (a
+    // different journal entirely — the parallel-test shape: other
+    // batteries' creations must never feel this seam).
+    let bystander_root = dir.bound_journal();
+    let bystander_location = JournalRootBinding::normalize_location(&bystander_root);
+    let bystander_root_id = journal_root_id(&founding_id, &bystander_location);
+    let parks_before = engine_persist::journal::creation_gap_seam::park_count();
+    engine_persist::journal::creation_gap_seam::begin_scenario();
+    let root_for_a = journal_root.clone();
+    let store_for_a = store.clone();
+    // The founding-only chain (the same fresh shape the race test
+    // uses: no binding is published until both attempts complete).
+    {
+        let mut medium = LocalFileMedium::open(&store).unwrap();
+        match medium.append(&founding, &[], None).unwrap() {
+            AppendOutcome::Accepted { .. } => {}
+            _ => panic!("the founding append accepts"),
+        }
+    }
+    let handle_a = std::thread::spawn(move || {
+        engine_persist::journal::creation_gap_seam::arm_creator();
+        let mut medium = LocalFileMedium::open(&store_for_a).unwrap();
+        let journal = engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &root_for_a,
+            &founding_id,
+        )
+        .expect("the armed creator completes once the seam releases");
+        drop(journal);
+    });
+    engine_persist::journal::creation_gap_seam::wait_creator_parked();
+    // THE BYSTANDER: an ordinary creation on THIS (unarmed) thread,
+    // concurrent with the parked creator — if the seam's arm were
+    // process-global this creation would park too (the racing-seal
+    // incident's exact sabotage shape) and the park count would
+    // move a second time.
+    {
+        let mut medium = LocalFileMedium::open(&store).unwrap();
+        let journal = engine_persist::reclaim::create_campaign_bound_journal(
+            &mut medium,
+            &bystander_root,
+            &founding_id,
+        )
+        .expect("the bystander creation on an unarmed thread never parks");
+        drop(journal);
+    }
+    engine_persist::journal::creation_gap_seam::release_creator();
+    handle_a.join().unwrap();
+    assert_eq!(
+        engine_persist::journal::creation_gap_seam::park_count(),
+        parks_before + 1,
+        "exactly the armed thread parked — the seam stays on its arming thread"
+    );
+    // Both roots carry exactly one complete header.
+    let scan_a = engine_persist::journal::scan_bound_file(&journal_root, &founding_id, &root_id)
+        .expect("the armed creator's root carries one valid bound journal");
+    assert!(scan_a.committed.is_empty());
+    let scan_b =
+        engine_persist::journal::scan_bound_file(&bystander_root, &founding_id, &bystander_root_id)
+            .expect("the bystander root carries one valid bound journal");
+    assert!(scan_b.committed.is_empty());
+}
+
+/// The battery's two creation-gap seam tests serialize against each
+/// other: the seam's handshake is single-scenario by contract (the
+/// module doc), so only one seam scenario may be active at a time.
+/// Everything else in this binary runs untouched — the arming is
+/// thread-local.
+#[cfg(feature = "crash-test-seams")]
+static SEAM_SERIALIZER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn the_rotation_entry_verifies_the_root_agreement() {
     // (R11-B) The journal/root agreement: the pipeline's journal
