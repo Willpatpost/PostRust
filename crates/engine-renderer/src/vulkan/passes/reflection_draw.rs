@@ -86,13 +86,10 @@ use super::{RendererError, VulkanContext, create_mapped_buffer, find_memory_type
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::lit_scene::LightParams;
 use crate::planar::{mirrored_eye, mirrored_view_projection};
-use ash::vk;
-// The ash Handle trait — the held raw-handle seams (the context's
-// physical_device/pipeline_cache fields, seam 9's error normalization,
-// the context target-helper family, post_draw's shared-depth faces)
-// read ash handles' `as_raw` through it (the ffi side's `from_raw` is
-// inherent on the transcriptions; no conflict — the L3a pattern).
-use ash::vk::Handle;
+// The context's physical_device/pipeline_cache fields, the error
+// surface, the target-helper family and the shared-depth faces are all
+// the ffi transcriptions now (the residue sweep's collapse); no ash
+// handle trait or raw round-trip remains in this module.
 
 use std::ops::Range;
 
@@ -318,15 +315,11 @@ impl ReflectionResources {
         // the material tail — the shadow state's buffer shape).
         // The query rides our instance chain (the wrapper carries the
         // unsafe inside — the manifest's Lifetime invariant: the
-        // context's own live handles); the context field's ash handle
-        // converts at the call edge (value-identical raw seam — the
-        // field's currency belongs to the context's own residue
-        // owners; seam 8, the final landing).
+        // context's own live handles); the physical-device field is the
+        // ffi transcription, so the query reads it directly.
         let limits = ctx
             .ffi_instance()
-            .get_physical_device_properties(types::PhysicalDevice::from_raw(
-                ctx.physical_device.as_raw(),
-            ))
+            .get_physical_device_properties(ctx.physical_device)
             .limits;
         let align = limits.min_uniform_buffer_offset_alignment.max(1);
         let params_stride = ((size_of::<FrameParams>() as u64)
@@ -423,13 +416,11 @@ impl ReflectionResources {
             ..Default::default()
         };
         // The creation rides our chain (the wrapper carries the unsafe
-        // inside); seam 9's shape at the choke.
+        // inside); the types::Result choke.
         self.linear_sampler = ctx
             .ffi_device()
             .create_sampler(&sampler_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "reflection sampler")
-            })?;
+            .map_err(|error| RendererError::vk(error, "reflection sampler"))?;
         // SAFETY: the allocation counter is the context's own (the
         // textures module's discipline).
         ctx.sampler_creations.set(ctx.sampler_creations.get() + 1);
@@ -476,8 +467,7 @@ impl ReflectionResources {
             },
         ];
         // The creation rides our chain (the wrapper carries the unsafe
-        // inside — the binding slice lives through the call); seam 9's
-        // shape at the choke.
+        // inside — the binding slice lives through the call); the types::Result choke.
         self.reflected_layout = ctx
             .ffi_device()
             .create_descriptor_set_layout(&types::DescriptorSetLayoutCreateInfo {
@@ -485,16 +475,11 @@ impl ReflectionResources {
                 p_bindings: reflected_bindings.as_ptr(),
                 ..Default::default()
             })
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "reflection set layout",
-                )
-            })?;
+            .map_err(|error| RendererError::vk(error, "reflection set layout"))?;
         let layouts = [self.reflected_layout];
         // The descriptor layout is owned above; the partial state owns
         // the pipeline layout immediately (the wrapper carries the
-        // unsafe inside); seam 9's shape at the choke.
+        // unsafe inside); the types::Result choke.
         self.reflected_pipeline_layout = ctx
             .ffi_device()
             .create_pipeline_layout(&types::PipelineLayoutCreateInfo {
@@ -502,12 +487,7 @@ impl ReflectionResources {
                 p_set_layouts: layouts.as_ptr(),
                 ..Default::default()
             })
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "reflection pipeline layout",
-                )
-            })?;
+            .map_err(|error| RendererError::vk(error, "reflection pipeline layout"))?;
 
         // --- the ground re-draw's layout: 0 = the reflection view,
         // 2 = the sampler, 3 = the corner's own frame buffer
@@ -554,7 +534,7 @@ impl ReflectionResources {
             },
         ];
         // The creation rides our chain (the wrapper carries the unsafe
-        // inside); seam 9's shape at the choke.
+        // inside); the types::Result choke.
         self.ground_layout = ctx
             .ffi_device()
             .create_descriptor_set_layout(&types::DescriptorSetLayoutCreateInfo {
@@ -562,13 +542,11 @@ impl ReflectionResources {
                 p_bindings: ground_bindings.as_ptr(),
                 ..Default::default()
             })
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "ground set layout")
-            })?;
+            .map_err(|error| RendererError::vk(error, "ground set layout"))?;
         let layouts = [self.ground_layout];
         // The descriptor layout is owned above; the partial state owns
         // the pipeline layout immediately (the wrapper carries the
-        // unsafe inside); seam 9's shape at the choke.
+        // unsafe inside); the types::Result choke.
         self.ground_pipeline_layout = ctx
             .ffi_device()
             .create_pipeline_layout(&types::PipelineLayoutCreateInfo {
@@ -576,12 +554,7 @@ impl ReflectionResources {
                 p_set_layouts: layouts.as_ptr(),
                 ..Default::default()
             })
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "ground pipeline layout",
-                )
-            })?;
+            .map_err(|error| RendererError::vk(error, "ground pipeline layout"))?;
 
         // --- the pipelines.
         // L3g/L3q seams COLLAPSED here: resources.rs's
@@ -767,18 +740,16 @@ impl ReflectionResources {
             subpass: 0,
             ..Default::default()
         };
-        // Interior seam (design §9): the context's pipeline_cache field
-        // is ash-typed — the raw round-trip collapses at the context-
-        // residue landing that owns the field type (the named edge the
-        // L3b sky-era precedent carries). The creation rides our chain
-        // (the wrapper carries the unsafe inside; the single requested
-        // creation produces no valid handle on failure, so nothing
-        // leaks; the created pipeline is the caller state's own);
-        // seam 9's shape at the choke.
-        let cache = types::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        // The context's pipeline_cache field is the ffi transcription
+        // (the residue sweep's same-typed handoff). The creation rides
+        // our chain (the wrapper carries the unsafe inside; the single
+        // requested creation produces no valid handle on failure, so
+        // nothing leaks; the created pipeline is the caller state's
+        // own); the result rides the types::Result choke.
+        let cache = ctx.pipeline_cache;
         ctx.ffi_device()
             .create_graphics_pipelines(cache, &info)
-            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
+            .map_err(|error| RendererError::vk(error, what))
     }
 
     /// The ground re-draw pipeline: the lit vertex input, the
@@ -919,14 +890,14 @@ impl ReflectionResources {
             subpass: 0,
             ..Default::default()
         };
-        // The pipeline cache's raw round-trip is the L3b sky-era named
-        // edge (the context-residue landlord owns the field type); the
-        // creation rides our chain (the wrapper carries the unsafe
-        // inside); seam 9's shape at the choke.
-        let cache = types::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        // The pipeline cache is the ffi transcription (the residue
+        // sweep's same-typed handoff); the creation rides our chain
+        // (the wrapper carries the unsafe inside); the result rides
+        // the types::Result choke.
+        let cache = ctx.pipeline_cache;
         ctx.ffi_device()
             .create_graphics_pipelines(cache, &info)
-            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
+            .map_err(|error| RendererError::vk(error, what))
     }
 
     /// Builds (or rebuilds) the extent-bound target bundle — a
@@ -1522,12 +1493,9 @@ impl ReflectionTargets {
         depth_format: types::Format,
         shared_depth: &mut Option<super::post_draw::SharedDepthTargets>,
     ) -> Result<ReflectionTargets, RendererError> {
-        // The depth-format/aspect cross the held context/post faces
-        // once here (value-identical raw seams); the state holds the
-        // ffi transcription.
-        let depth_aspect = types::ImageAspectFlags::from_raw(
-            super::depth_aspect(vk::Format::from_raw(depth_format.as_raw())).as_raw(),
-        );
+        // The depth format and aspect are the ffi transcription (the
+        // held context/post faces collapsed with this sweep).
+        let depth_aspect = super::depth_aspect(depth_format);
         let mut partial = ReflectionTargets {
             extent: (extent.width, extent.height),
             swapchain_generation,
@@ -1617,15 +1585,11 @@ impl ReflectionTargets {
         shared_depth: &Option<super::post_draw::SharedDepthTargets>,
     ) -> Result<(), RendererError> {
         let slots = FRAMES_IN_FLIGHT as usize;
-        // The depth-format/aspect cross the context's held L3h-7
-        // face once here (value-identical raw seam); everything the
-        // module owns is the ffi transcription. L3q: post_draw's
-        // shared-depth view helper is ffi-typed now — it writes
-        // straight into this bundle's own view vector (the L3p-era
-        // ash scratch DELETED, the L3b truth-up law).
-        let depth_aspect = types::ImageAspectFlags::from_raw(
-            super::depth_aspect(vk::Format::from_raw(depth_format.as_raw())).as_raw(),
-        );
+        // The depth format and aspect are the ffi transcription. L3q:
+        // post_draw's shared-depth view helper is ffi-typed now — it
+        // writes straight into this bundle's own view vector (the
+        // L3p-era ash scratch DELETED, the L3b truth-up law).
+        let depth_aspect = super::depth_aspect(depth_format);
 
         // --- the per-slot reflection targets (RGBA16F color + the
         // renderer's depth format — the HDR pass's attachments).
@@ -1639,12 +1603,11 @@ impl ReflectionTargets {
         // The diagnostic fault-injection seam (corrective findings 3+8)
         // checks before each fallible step. On the first matching fault,
         // returns RendererError::InjectedFault instead of proceeding.
-        // The create-infos here stay the era's ash builders because the
-        // context's target-helper family HOLDS its vk info faces (the
-        // L3h-7 bastion record — the counters ride those helpers; the
-        // era's constructions ride byte-for-byte at the seam, the
-        // handles convert at the registration/drain edges). The device
-        // calls themselves ride our chain.
+        // The create-infos here are MANUAL ffi transcriptions (the
+        // context's target-helper family takes them directly — the
+        // L3h-7 bastion's residue-sweep collapse). The counters ride
+        // those same helpers at the same +1 points/failure arms; the
+        // handles are the ffi types at the registration/drain edges.
         let create_image = |format: types::Format,
                             usage: types::ImageUsageFlags,
                             aspect: types::ImageAspectFlags,
@@ -1653,26 +1616,31 @@ impl ReflectionTargets {
                             views: &mut Vec<types::ImageView>,
                             what: &str|
          -> Result<(), RendererError> {
-            let image_info = vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .format(vk::Format::from_raw(format.as_raw()))
-                .extent(vk::Extent3D {
+            let image_info = types::ImageCreateInfo {
+                image_type: types::ImageType::TYPE_2D,
+                format,
+                extent: types::Extent3D {
                     width: extent.width,
                     height: extent.height,
                     depth: 1,
-                })
-                .mip_levels(1)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .tiling(vk::ImageTiling::OPTIMAL)
-                .usage(vk::ImageUsageFlags::from_raw(usage.as_raw()))
-                .sharing_mode(vk::SharingMode::EXCLUSIVE);
+                },
+                mip_levels: 1,
+                array_layers: 1,
+                samples: types::SampleCountFlags::TYPE_1,
+                tiling: types::ImageTiling::OPTIMAL,
+                usage,
+                sharing_mode: types::SharingMode::EXCLUSIVE,
+                // EXCLUSIVE: no per-queue family list — count zero and
+                // pointer null, stated together (§4a).
+                queue_family_index_count: 0,
+                p_queue_family_indices: core::ptr::null(),
+                ..Default::default()
+            };
             // Fault check before image creation (site: Wet, stage: Image)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::Image)?;
             // SAFETY: fresh object; push it to the partial bundle's
             // image vector immediately so release() can free it on error.
             let image = unsafe { ctx.create_target_image(&image_info, what) }?;
-            let image = types::Image::from_raw(image.as_raw());
             images.push(image);
             // The image was just created and pushed (the immediate-
             // registration discipline); the requirements query is a
@@ -1688,15 +1656,16 @@ impl ReflectionTargets {
                 types::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
-            let memory_info = vk::MemoryAllocateInfo::default()
-                .allocation_size(requirements.size)
-                .memory_type_index(memory_index);
+            let memory_info = types::MemoryAllocateInfo {
+                allocation_size: requirements.size,
+                memory_type_index: memory_index,
+                ..Default::default()
+            };
             // Fault check before memory allocation (site: Wet, stage: Memory)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::Memory)?;
             // SAFETY: push the memory immediately after allocation
             // (it's bound to the image we just pushed).
             let memory = unsafe { ctx.allocate_target_memory(&memory_info, what) }?;
-            let memory = types::DeviceMemory::from_raw(memory.as_raw());
             memories.push(memory);
             // Fault check before memory binding (site: Wet, stage: Bind)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::Bind)?;
@@ -1704,26 +1673,28 @@ impl ReflectionTargets {
             // pair (both pushed above, index-aligned), each never bound
             // before (Vulkan allows exactly one binding), sized by the
             // requirements the same pair produced. The bind rides our
-            // chain; seam 9's shape at the choke.
+            // chain; the types::Result choke.
             ctx.ffi_device()
                 .bind_image_memory(image, memory, 0)
-                .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))?;
-            let subresource = vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::from_raw(aspect.as_raw()),
+                .map_err(|error| RendererError::vk(error, what))?;
+            let subresource = types::ImageSubresourceRange {
+                aspect_mask: aspect,
                 level_count: 1,
                 layer_count: 1,
                 ..Default::default()
             };
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(vk::Image::from_raw(image.as_raw()))
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(vk::Format::from_raw(format.as_raw()))
-                .subresource_range(subresource);
+            let view_info = types::ImageViewCreateInfo {
+                image,
+                view_type: types::ImageViewType::TYPE_2D,
+                format,
+                subresource_range: subresource,
+                ..Default::default()
+            };
             // Fault check before view creation (site: Wet, stage: View)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::View)?;
             // SAFETY: push the view immediately after creation.
             let view = unsafe { ctx.create_target_image_view(&view_info, what) }?;
-            views.push(types::ImageView::from_raw(view.as_raw()));
+            views.push(view);
             Ok(())
         };
         let color_usage =
@@ -1787,23 +1758,22 @@ impl ReflectionTargets {
             // The target-helper family's vk info face (the L3h-7
             // bastion — the era's builder rides byte-for-byte); the
             // returned framebuffer converts at the registration edge.
-            let attachments = [
-                vk::ImageView::from_raw(self.color_views[slot].as_raw()),
-                vk::ImageView::from_raw(self.depth_views[slot].as_raw()),
-            ];
-            let info = vk::FramebufferCreateInfo::default()
-                .render_pass(vk::RenderPass::from_raw(hdr_pass.as_raw()))
-                .attachments(&attachments)
-                .width(extent.width)
-                .height(extent.height)
-                .layers(1);
+            let attachments = [self.color_views[slot], self.depth_views[slot]];
+            let info = types::FramebufferCreateInfo {
+                render_pass: hdr_pass,
+                attachment_count: attachments.len() as u32,
+                p_attachments: attachments.as_ptr(),
+                width: extent.width,
+                height: extent.height,
+                layers: 1,
+                ..Default::default()
+            };
             // Fault check before framebuffer creation (site: Wet, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::Framebuffer)?;
             // SAFETY: fresh object; the partial state owns it.
             let framebuffer =
                 unsafe { ctx.create_target_framebuffer(&info, "reflection framebuffer") }?;
-            self.framebuffers
-                .push(types::Framebuffer::from_raw(framebuffer.as_raw()));
+            self.framebuffers.push(framebuffer);
         }
 
         // --- the reflected lit pipeline's sets: material × slot
@@ -2008,7 +1978,7 @@ impl ReflectionTargets {
         // SAFETY: as above — the device is idle.
         unsafe {
             for framebuffer in self.framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
+                ctx.destroy_target_framebuffer(framebuffer);
             }
         }
         ctx.ffi_device().destroy_descriptor_pool(self.ground_pool);
@@ -2020,22 +1990,22 @@ impl ReflectionTargets {
         // SAFETY: as above — the device is idle.
         unsafe {
             for memory in self.depth_memories.drain(..) {
-                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
+                ctx.free_target_memory(memory);
             }
             for image in self.depth_images.drain(..) {
-                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
+                ctx.destroy_target_image(image);
             }
             for view in self.depth_views.drain(..) {
-                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
+                ctx.destroy_target_image_view(view);
             }
             for memory in self.color_memories.drain(..) {
-                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
+                ctx.free_target_memory(memory);
             }
             for image in self.color_images.drain(..) {
-                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
+                ctx.destroy_target_image(image);
             }
             for view in self.color_views.drain(..) {
-                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
+                ctx.destroy_target_image_view(view);
             }
         }
     }
@@ -2079,16 +2049,11 @@ fn alloc_sets<const N: usize>(
     // Fresh pool; the sets reference the caller's live layout; on
     // allocation failure the pool is released before the error
     // escapes. The creation rides our chain (the wrapper carries the
-    // unsafe inside); seam 9's shape at the choke.
+    // unsafe inside); the types::Result choke.
     let pool = ctx
         .ffi_device()
         .create_descriptor_pool(&pool_info)
-        .map_err(|error| {
-            RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
-                "reflection descriptor pool",
-            )
-        })?;
+        .map_err(|error| RendererError::vk(error, "reflection descriptor pool"))?;
     ctx.descriptor_pools.set(ctx.descriptor_pools.get() + 1);
     let layouts = [layout; N];
     let allocate_info = types::DescriptorSetAllocateInfo {
@@ -2105,10 +2070,7 @@ fn alloc_sets<const N: usize>(
         }
         Err(error) => {
             ctx.ffi_device().destroy_descriptor_pool(pool);
-            Err(RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
-                "reflection descriptor sets",
-            ))
+            Err(RendererError::vk(error, "reflection descriptor sets"))
         }
     }
 }
@@ -2135,16 +2097,11 @@ fn alloc_sets_sized(
     // Fresh pool; the sets reference the caller's live layout; on
     // allocation failure the pool is released before the error
     // escapes. The creation rides our chain (the wrapper carries the
-    // unsafe inside); seam 9's shape at the choke.
+    // unsafe inside); the types::Result choke.
     let pool = ctx
         .ffi_device()
         .create_descriptor_pool(&pool_info)
-        .map_err(|error| {
-            RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
-                "reflection descriptor pool",
-            )
-        })?;
+        .map_err(|error| RendererError::vk(error, "reflection descriptor pool"))?;
     ctx.descriptor_pools.set(ctx.descriptor_pools.get() + 1);
     let layouts = vec![layout; count];
     let allocate_info = types::DescriptorSetAllocateInfo {
@@ -2161,10 +2118,7 @@ fn alloc_sets_sized(
         }
         Err(error) => {
             ctx.ffi_device().destroy_descriptor_pool(pool);
-            Err(RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
-                "reflection descriptor sets",
-            ))
+            Err(RendererError::vk(error, "reflection descriptor sets"))
         }
     }
 }

@@ -98,10 +98,10 @@
 //! 1. **The material table's dynamic count** — the shadowed and
 //!    skinned per-material set families move from fixed arrays to
 //!    `Vec`-backed tables built at attach against the admitted
-//!    count (the corner's `sets: Vec<vk::DescriptorSet>` — already
+//!    count (the corner's `sets: Vec<types::DescriptorSet>` — already
 //!    dynamic — is the pattern; shadow_draw's `MATERIAL_COUNT`
 //!    arrays and skinned_draw's `sets:
-//!    [vk::DescriptorSet; MATERIAL_COUNT]` follow). The
+//!    [types::DescriptorSet; MATERIAL_COUNT]` follow). The
 //!    uniform-tail's material slots size from the count. The
 //!    admission's equality check becomes an upper bound against
 //!    the NEGOTIATED count. Evidence: the attach battery plus the

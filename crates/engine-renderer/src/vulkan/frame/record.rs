@@ -5,9 +5,8 @@ use super::{
 };
 use crate::renderer::SceneLayer;
 use crate::vulkan::{corner, ffi::types as ftypes, post_draw, scene_record};
-// The remaining ash boundary is the error surface (seam 9's
-// vk::Result normalization) + the swapchain-format read below.
-use ash::vk;
+// The error surface's normalization and the swapchain-format read are
+// same-typed ffi handoffs now (the residue sweep's collapse).
 /// R1 (review-audit, lane `ee/review-g1`): the copy intents command
 /// recording returns — WHICH capture families this frame's command
 /// buffer carries copy commands for, so the frame flow can publish
@@ -303,7 +302,7 @@ pub(super) fn record_command_buffer(
     // sub-recorders carry their own SAFETY notes at their calls. L3l:
     // the frame's own commands ride our chain (the wrappers carry the
     // unsafe inside — the block dies with them); the sub-recorders'
-    // vk faces (shadow_draw/reflection_draw/post_draw — design §8's
+    // ffi faces (shadow_draw/reflection_draw/post_draw — design §8's
     // LAST band) convert at THEIR call edges, named.
     ctx.ffi_device()
         .begin_command_buffer(
@@ -313,9 +312,7 @@ pub(super) fn record_command_buffer(
                 ..Default::default()
             },
         )
-        .map_err(|error| {
-            RendererError::vk(vk::Result::from_raw(error.as_raw()), "begin_command_buffer")
-        })?;
+        .map_err(|error| RendererError::vk(error, "begin_command_buffer"))?;
 
     if frames.timestamps_supported {
         ctx.ffi_device()
@@ -557,7 +554,7 @@ pub(super) fn record_command_buffer(
         let targets = scene_record::SceneTargetPipelines {
             // The sky field is a same-typed handoff — the L3a
             // ash→ffi conversion stood here while sky_draw was
-            // un-migrated; sky_draw's L3b landing made the producer
+            // formerly un-migrated; sky_draw's L3b landing made the producer
             // ffi and the round-trip collapsed (the lead's ruling:
             // the landing that made a conversion stale owns the
             // truth-up).
@@ -1055,21 +1052,18 @@ pub(super) fn record_command_buffer(
                      recording (extent {}×{}, format {:?}, transfer-src {})",
                 extent.width,
                 extent.height,
-                // L3l: the state's format field is the ffi
-                // transcription now; the refusal message renders
-                // the SAME registry bits through the vk face (the
-                // error surface's own migration is the final
-                // landing's — seam 9's name; the text stays
+                // L3l + the residue sweep: the state's format field
+                // is the ffi transcription; the refusal message
+                // renders the SAME registry bits through its
+                // ash-compatible Debug rendering (the text stays
                 // byte-identical).
-                vk::Format::from_raw(swapchain.format.as_raw()),
+                swapchain.format,
                 swapchain.transfer_src_supported
             )));
         }
     }
     ctx.ffi_device()
         .end_command_buffer(command)
-        .map_err(|error| {
-            RendererError::vk(vk::Result::from_raw(error.as_raw()), "end_command_buffer")
-        })?;
+        .map_err(|error| RendererError::vk(error, "end_command_buffer"))?;
     Ok(captures)
 }

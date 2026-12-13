@@ -28,11 +28,8 @@ use super::ffi::types as ftypes;
 use super::{RendererError, VulkanContext, create_mapped_buffer, descriptors::create_sets};
 use crate::config::FRAMES_IN_FLIGHT;
 use crate::sky::SkyPalette;
-use ash::vk;
-// The ash Handle trait — the interior seams' ash→ffi conversions read the
-// ash handles' `as_raw` through it (the ffi side's `from_raw` is inherent
-// on the transcriptions; no conflict — the L3a pattern).
-use ash::vk::Handle;
+// The former interior seams are same-typed handoffs now (the residue
+// sweep's collapse); no ash handle trait or raw round-trip remains.
 
 /// The sky pass's per-frame parameters — `shaders/sky.wgsl`'s
 /// SkyParams block, byte-identical (mat4 + four vec4s; the alpha
@@ -150,13 +147,11 @@ impl SkyResources {
         // our instance chain — the wrapper carries the unsafe inside;
         // the manifest's Lifetime invariant (the context's own live
         // handles) is unchanged, and the limits are a plain copy this
-        // build reads. The field's ash handle converts at the edge
-        // (value-identical raw seam).
+        // build reads. The physical-device field is the ffi
+        // transcription, so the query reads it directly.
         let limits = ctx
             .ffi_instance()
-            .get_physical_device_properties(ftypes::PhysicalDevice::from_raw(
-                ctx.physical_device.as_raw(),
-            ))
+            .get_physical_device_properties(ctx.physical_device)
             .limits;
         let align = limits.min_uniform_buffer_offset_alignment.max(1);
         let block = size_of::<SkyFrameParams>() as u64;
@@ -309,7 +304,7 @@ impl SkyResources {
                     p_set_layouts: layouts.as_ptr(),
                     ..Default::default()
                 })
-                .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "sky layout"))?;
+                .map_err(|e| RendererError::vk(e, "sky layout"))?;
             self.sky_layout = layout;
             // The count/pointer-pair law: stage_count IS the same slice's
             // len() its p_stages pointer rides; the remaining pointers
@@ -332,14 +327,12 @@ impl SkyResources {
             };
             // The caller's main render pass owns the compatibility; the
             // partial state owns the pipeline (the wrapper carries the
-            // unsafe inside). Interior seam (design §9): the context's
-            // pipeline_cache field is ash-typed — the raw round-trip
-            // collapses at the context-residue landing that owns the
-            // field type.
-            let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+            // unsafe inside). The context's pipeline_cache is the ffi
+            // transcription (the residue sweep's same-typed handoff).
+            let cache = ctx.pipeline_cache;
             ctx.ffi_device()
                 .create_graphics_pipelines(cache, &info)
-                .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "sky pipeline"))
+                .map_err(|e| RendererError::vk(e, "sky pipeline"))
         })();
         // Consumed by the pipelines above (or failed with none alive);
         // destroyed exactly once.

@@ -2219,3 +2219,81 @@ fn debug_utils_callback_pfn_signature_shape() {
     accepts(Some(trampoline));
     accepts_ash(Some(ash_trampoline));
 }
+
+/// RES-2 (the #263 review BLOCKER's battery — the full ash-parity walk): the
+/// renderer's Result Debug adapter (`vulkan::VkResultText`) must reproduce
+/// ash 0.38.0+1.3.281's OWN `Debug` for EVERY named result constant — the
+/// complete 47-name set, not a sampled subset (the residue sweep's first
+/// 37-value pass missed the extension tail and raw-fell 10 codes; this walk
+/// makes the class impossible to recur). Retires WITH ash at the final
+/// landing (this module's standing fate).
+#[test]
+fn result_debug_adapter_matches_ash_for_every_named_constant() {
+    use crate::vulkan::VkResultText;
+    let ash_results: [vk::Result; 47] = [
+        vk::Result::SUCCESS,
+        vk::Result::NOT_READY,
+        vk::Result::TIMEOUT,
+        vk::Result::EVENT_SET,
+        vk::Result::EVENT_RESET,
+        vk::Result::INCOMPLETE,
+        vk::Result::ERROR_OUT_OF_HOST_MEMORY,
+        vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+        vk::Result::ERROR_INITIALIZATION_FAILED,
+        vk::Result::ERROR_DEVICE_LOST,
+        vk::Result::ERROR_MEMORY_MAP_FAILED,
+        vk::Result::ERROR_LAYER_NOT_PRESENT,
+        vk::Result::ERROR_EXTENSION_NOT_PRESENT,
+        vk::Result::ERROR_FEATURE_NOT_PRESENT,
+        vk::Result::ERROR_INCOMPATIBLE_DRIVER,
+        vk::Result::ERROR_TOO_MANY_OBJECTS,
+        vk::Result::ERROR_FORMAT_NOT_SUPPORTED,
+        vk::Result::ERROR_FRAGMENTED_POOL,
+        vk::Result::ERROR_UNKNOWN,
+        vk::Result::ERROR_SURFACE_LOST_KHR,
+        vk::Result::ERROR_NATIVE_WINDOW_IN_USE_KHR,
+        vk::Result::SUBOPTIMAL_KHR,
+        vk::Result::ERROR_OUT_OF_DATE_KHR,
+        vk::Result::ERROR_INCOMPATIBLE_DISPLAY_KHR,
+        vk::Result::ERROR_VALIDATION_FAILED_EXT,
+        vk::Result::ERROR_INVALID_SHADER_NV,
+        vk::Result::ERROR_IMAGE_USAGE_NOT_SUPPORTED_KHR,
+        vk::Result::ERROR_VIDEO_PICTURE_LAYOUT_NOT_SUPPORTED_KHR,
+        vk::Result::ERROR_VIDEO_PROFILE_OPERATION_NOT_SUPPORTED_KHR,
+        vk::Result::ERROR_VIDEO_PROFILE_FORMAT_NOT_SUPPORTED_KHR,
+        vk::Result::ERROR_VIDEO_PROFILE_CODEC_NOT_SUPPORTED_KHR,
+        vk::Result::ERROR_VIDEO_STD_VERSION_NOT_SUPPORTED_KHR,
+        vk::Result::ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT,
+        vk::Result::ERROR_NOT_PERMITTED_KHR,
+        vk::Result::ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT,
+        vk::Result::THREAD_IDLE_KHR,
+        vk::Result::THREAD_DONE_KHR,
+        vk::Result::OPERATION_DEFERRED_KHR,
+        vk::Result::OPERATION_NOT_DEFERRED_KHR,
+        vk::Result::ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR,
+        vk::Result::ERROR_COMPRESSION_EXHAUSTED_EXT,
+        vk::Result::INCOMPATIBLE_SHADER_BINARY_EXT,
+        vk::Result::ERROR_OUT_OF_POOL_MEMORY,
+        vk::Result::ERROR_INVALID_EXTERNAL_HANDLE,
+        vk::Result::ERROR_FRAGMENTATION,
+        vk::Result::ERROR_INVALID_OPAQUE_CAPTURE_ADDRESS,
+        vk::Result::PIPELINE_COMPILE_REQUIRED,
+    ];
+    for code in ash_results {
+        let ash_text = format!("{code:?}");
+        let ours = format!("{:?}", VkResultText(types::Result::from_raw(code.as_raw())));
+        assert_eq!(
+            ours,
+            ash_text,
+            "raw {} must render ash's own Debug name",
+            code.as_raw()
+        );
+    }
+    // The raw-unknown fallback keeps ash's numeric form too.
+    let unknown = 123456789i32;
+    assert_eq!(
+        format!("{:?}", VkResultText(types::Result::from_raw(unknown))),
+        format!("{:?}", vk::Result::from_raw(unknown)),
+        "unknown codes keep ash's raw-numeric fallback"
+    );
+}

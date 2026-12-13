@@ -46,13 +46,9 @@ use super::shader_layout_pins;
 use super::{RendererError, VulkanContext, create_mapped_buffer, descriptors::create_sets};
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::shadows::SHADOW_MAP_EXTENT;
-use ash::vk;
-// The ash Handle trait — the HELD seam faces still read through it (the
-// context's target-helper family's vk-typed info faces — the images/
-// views/framebuffers/memory returns round-trip at their edges; the
-// pipeline_cache interior seam's raw read; seam 9's error normalization
-// — the value-identical classes; the L3a pattern).
-use ash::vk::Handle;
+// The context's target-helper family takes the ffi info transcriptions
+// directly, the pipeline cache is the ffi transcription, and the error
+// surface rides the types::Result choke (the residue sweep's collapse).
 use std::mem::offset_of;
 
 // Sibling modules (same `vulkan` parent)
@@ -74,10 +70,9 @@ const MATERIAL_COUNT: usize = crate::scene_description::PASS_FAMILY_MATERIAL_COU
 /// rasterized depth and the compared value). Required, not
 /// negotiated, for this package's one-cascade scope.
 ///
-/// L3n: the module's currency is the ffi transcription's — the two
-/// value-identical conversions at the context target-helper seams
-/// below (`vk::Format::from_raw(SHADOW_FORMAT.as_raw())`) are the
-/// held-face edges (the L3h-7 record's class); they die with the seam.
+/// L3n's module currency is the ffi transcription's; the residue
+/// sweep retired the context target-helper seam's last conversion
+/// (`SHADOW_FORMAT` passes directly now).
 const SHADOW_FORMAT: ftypes::Format = ftypes::Format::D32_SFLOAT;
 
 /// The extended FrameParams block the shadowed lit shader reads (the
@@ -326,51 +321,47 @@ impl ShadowResources {
         self.depth_pass = ctx
             .ffi_device()
             .create_render_pass(&render_pass_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "shadow render pass")
-            })?;
+            .map_err(|error| RendererError::vk(error, "shadow render pass"))?;
 
-        // Interior seam (design §9 — the L3h-7 held record): the
-        // extent rides the seam's vk info face (the construction below
-        // keeps the era's form; the value-identical twin of the
-        // module's ffi currency).
-        let extent = vk::Extent3D {
+        // The extent is the ffi transcription (the same value the
+        // era's ash builder set).
+        let extent = ftypes::Extent3D {
             width: self.extent,
             height: self.extent,
             depth: 1,
         };
         for _slot in 0..slots {
-            // Interior seam (design §9 — the L3h-7 held record): the
-            // context's `create_target_image` keeps its vk-typed info
-            // face (the counter-carrying target-helper family — pinned
-            // by the remaining pass families' construction currency;
-            // the rig's target-counter rows ride the same calls). The
-            // construction stays the era's form byte-for-byte; the
-            // returned handle converts to this module's ffi currency
-            // at the registration edge below (value-identical raw
-            // seam). The face dies with the seam's own migration.
-            let image_info = vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .format(vk::Format::from_raw(SHADOW_FORMAT.as_raw()))
-                .extent(extent)
-                .mip_levels(1)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .tiling(vk::ImageTiling::OPTIMAL)
+            // The context's `create_target_image` takes the ffi info
+            // transcription (the counter-carrying target-helper family
+            // — the rig's target-counter rows ride the same calls). The
+            // construction is MANUAL (the era's ash builder form stated
+            // field-for-field); the returned handle is the ffi type.
+            let image_info = ftypes::ImageCreateInfo {
+                image_type: ftypes::ImageType::TYPE_2D,
+                format: SHADOW_FORMAT,
+                extent,
+                mip_levels: 1,
+                array_layers: 1,
+                samples: ftypes::SampleCountFlags::TYPE_1,
+                tiling: ftypes::ImageTiling::OPTIMAL,
                 // The depth pass writes it; the main pass samples it;
                 // the known-answer readback copies it out.
-                .usage(
-                    vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
-                        | vk::ImageUsageFlags::SAMPLED
-                        | vk::ImageUsageFlags::TRANSFER_SRC,
-                )
-                .sharing_mode(vk::SharingMode::EXCLUSIVE);
+                usage: ftypes::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+                    | ftypes::ImageUsageFlags::SAMPLED
+                    | ftypes::ImageUsageFlags::TRANSFER_SRC,
+                sharing_mode: ftypes::SharingMode::EXCLUSIVE,
+                // EXCLUSIVE: no per-queue family list — count zero and
+                // pointer null, stated together (§4a).
+                queue_family_index_count: 0,
+                p_queue_family_indices: core::ptr::null(),
+                ..Default::default()
+            };
             // Fault check before image creation (site: Shadow, stage: Image)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Image)?;
-            // SAFETY: ash FFI — a fresh device object; the
-            // immediate-registration discipline below pushes it to
-            // this state's vectors so any later failure unwinds
-            // through `release` (finding 8's shape).
+            // SAFETY: a fresh device object; the immediate-
+            // registration discipline below pushes it to this state's
+            // vectors so any later failure unwinds through `release`
+            // (finding 8's shape).
             let image = unsafe { ctx.create_target_image(&image_info, "shadow image") }?;
             // Immediate registration (corrective finding 8): the
             // handle is owned from creation, so any later failure in
@@ -379,7 +370,6 @@ impl ShadowResources {
             // registration edge converts the helper's vk handle to
             // this module's ffi currency (named; value-identical —
             // the L3h-5 edge class).
-            let image = ftypes::Image::from_raw(image.as_raw());
             self.images.push(image);
             // The requirements query rides our chain now (the wrapper
             // carries the unsafe inside — a plain copy).
@@ -396,16 +386,15 @@ impl ShadowResources {
                 ftypes::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
-            // Interior seam (design §9 — the L3g-6/L3h-7 bastion
-            // records stand): `allocate_target_memory` keeps its
-            // vk-typed info face (the un-migrated callers constrain
-            // the signature; the DeviceTable.allocate_memory field
-            // stays masked with it) — the construction stays the
-            // era's form; the returned handle converts at the
-            // registration edge below (value-identical).
-            let memory_info = vk::MemoryAllocateInfo::default()
-                .allocation_size(requirements.size)
-                .memory_type_index(memory_index);
+            // `allocate_target_memory` takes the ffi allocation-info
+            // transcription (the residue sweep's same-typed handoff;
+            // the DeviceTable.allocate_memory mask retired by the
+            // wrapper method's consumption).
+            let memory_info = ftypes::MemoryAllocateInfo {
+                allocation_size: requirements.size,
+                memory_type_index: memory_index,
+                ..Default::default()
+            };
             // Fault check before memory allocation (site: Shadow, stage: Memory)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Memory)?;
             let memory =
@@ -414,7 +403,6 @@ impl ShadowResources {
                 // the requirements above) and this state owns the
                 // returned memory from the push below.
                 unsafe { ctx.allocate_target_memory(&memory_info, "shadow image memory") }?;
-            let memory = ftypes::DeviceMemory::from_raw(memory.as_raw());
             self.memories.push(memory);
             // Fault check before memory binding (site: Shadow, stage: Bind)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Bind)?;
@@ -422,62 +410,58 @@ impl ShadowResources {
             // pair, each never bound before (Vulkan allows exactly one
             // binding), sized by the requirements the same pair
             // produced. The bind rides our chain (the wrapper carries
-            // the unsafe inside); seam 9's shape at the choke.
+            // the unsafe inside); the result rides the types::Result
+            // choke.
             ctx.ffi_device()
                 .bind_image_memory(image, memory, 0)
-                .map_err(|error| {
-                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "bind shadow image")
-                })?;
-            // Interior seam (design §9 — the L3h-7 held record): as
-            // the image arm above — `create_target_image_view` keeps
-            // its vk-typed info face; the era's construction is
-            // byte-unchanged (the subresource range rides the seam's
-            // ash face); the returned handle converts at the
-            // registration edge.
-            let subresource = vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::DEPTH,
+                .map_err(|error| RendererError::vk(error, "bind shadow image"))?;
+            // `create_target_image_view` takes the ffi info
+            // transcription (the subresource range rides the same
+            // face); the returned handle is the ffi type.
+            let subresource = ftypes::ImageSubresourceRange {
+                aspect_mask: ftypes::ImageAspectFlags::DEPTH,
                 level_count: 1,
                 layer_count: 1,
                 ..Default::default()
             };
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(vk::Image::from_raw(image.as_raw()))
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(vk::Format::from_raw(SHADOW_FORMAT.as_raw()))
-                .subresource_range(subresource);
+            let view_info = ftypes::ImageViewCreateInfo {
+                image,
+                view_type: ftypes::ImageViewType::TYPE_2D,
+                format: SHADOW_FORMAT,
+                subresource_range: subresource,
+                ..Default::default()
+            };
             // Fault check before view creation (site: Shadow, stage: View)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::View)?;
-            // SAFETY: ash FFI — the image is this state's own
-            // pushed handle; the view is likewise this state's own
-            // from the push below (the immediate-registration
-            // discipline).
+            // SAFETY: the image is this state's own pushed handle;
+            // the view is likewise this state's own from the push below
+            // (the immediate-registration discipline).
             let view = unsafe { ctx.create_target_image_view(&view_info, "shadow image view") }?;
-            let view = ftypes::ImageView::from_raw(view.as_raw());
             self.views.push(view);
-            // The attachment rides the seam's ash face (the view's
-            // value-identical twin — as the image/format edges above).
-            let framebuffer_attachments = [vk::ImageView::from_raw(view.as_raw())];
-            // Interior seam (design §9 — the L3h-7 held record): as the
-            // arms above — `create_target_framebuffer` keeps its
-            // vk-typed info face (the render pass converts into the
-            // seam at the named edge — value-identical); the returned
-            // handle converts at the registration edge.
-            let framebuffer_info = vk::FramebufferCreateInfo::default()
-                .render_pass(vk::RenderPass::from_raw(self.depth_pass.as_raw()))
-                .attachments(&framebuffer_attachments)
-                .width(self.extent)
-                .height(self.extent)
-                .layers(1);
+            // The attachment is the ffi transcription (as the
+            // image/format edges above).
+            let framebuffer_attachments = [view];
+            // `create_target_framebuffer` takes the ffi info
+            // transcription; the attachment count/pointer pair rides
+            // the same slice (the §4a law).
+            let framebuffer_info = ftypes::FramebufferCreateInfo {
+                render_pass: self.depth_pass,
+                attachment_count: framebuffer_attachments.len() as u32,
+                p_attachments: framebuffer_attachments.as_ptr(),
+                width: self.extent,
+                height: self.extent,
+                layers: 1,
+                ..Default::default()
+            };
             // Fault check before framebuffer creation (site: Shadow, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Framebuffer)?;
             let framebuffer =
-                // SAFETY: ash FFI — the attachment is this state's
-                // own live view (pushed above), and the render pass
-                // is the shadow family's own depth pass the state
-                // was built against; the framebuffer is this
-                // state's own from the push below.
+                // SAFETY: the attachment is this state's own live
+                // view (pushed above), and the render pass is the
+                // shadow family's own depth pass the state was built
+                // against; the framebuffer is this state's own from
+                // the push below.
                 unsafe { ctx.create_target_framebuffer(&framebuffer_info, "shadow framebuffer") }?;
-            let framebuffer = ftypes::Framebuffer::from_raw(framebuffer.as_raw());
             self.framebuffers.push(framebuffer);
         }
 
@@ -486,15 +470,12 @@ impl ShadowResources {
         // offset) + the immutable material tail.
         // L3h-4's form: the query rides our instance chain (the
         // wrapper carries the unsafe inside — the manifest's Lifetime
-        // invariant: the context's own live handles); the context
-        // field's ash handle converts at the call edge (value-
-        // identical raw seam; the field's currency belongs to the
-        // context's own residue owners).
+        // invariant: the context's own live handles); the
+        // physical-device field is the ffi transcription, so the query
+        // reads it directly.
         let limits = ctx
             .ffi_instance()
-            .get_physical_device_properties(ftypes::PhysicalDevice::from_raw(
-                ctx.physical_device.as_raw(),
-            ))
+            .get_physical_device_properties(ctx.physical_device)
             .limits;
         let align = limits.min_uniform_buffer_offset_alignment.max(1);
         let light_offset = (size_of::<ShadowFrameParams>() as u64).next_multiple_of(align) as u32;
@@ -819,8 +800,8 @@ impl ShadowResources {
             // The set layout is owned above; the partial state owns
             // the pipeline layout immediately. The creation rides
             // our chain (the wrapper carries the unsafe inside; the
-            // info's slice lives through the call; seam 9's shape at
-            // the choke).
+            // info's slice lives through the call; the result rides
+            // the types::Result choke).
             let layout = ctx
                 .ffi_device()
                 .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
@@ -828,9 +809,7 @@ impl ShadowResources {
                     p_set_layouts: layouts.as_ptr(),
                     ..Default::default()
                 })
-                .map_err(|e| {
-                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "shadow depth layout")
-                })?;
+                .map_err(|e| RendererError::vk(e, "shadow depth layout"))?;
             self.depth_layout = layout;
             // The graphics-pipeline create-info is MANUAL (the L2b
             // standing law — the era's builder-derived counts are
@@ -854,25 +833,18 @@ impl ShadowResources {
                 subpass: 0,
                 ..Default::default()
             };
-            // Interior seam (design §9): the context's
-            // pipeline_cache field is ash-typed — the raw round-trip
-            // collapses at the context-residue landing that owns the
-            // field type (the named edge the L3b sky-era precedent
-            // carries). The creation rides our chain (the wrapper
-            // carries the unsafe inside; the depth pass above owns
-            // the compatibility; the single requested creation
-            // produces no valid handle on failure, so nothing leaks;
-            // the created pipeline is `self`'s own — finding G);
-            // seam 9's shape at the choke.
-            let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+            // The context's pipeline_cache field is the ffi
+            // transcription (the residue sweep's same-typed handoff).
+            // The creation rides our chain (the wrapper carries the
+            // unsafe inside; the depth pass above owns the
+            // compatibility; the single requested creation produces
+            // no valid handle on failure, so nothing leaks; the
+            // created pipeline is `self`'s own — finding G); the
+            // result rides the types::Result choke.
+            let cache = ctx.pipeline_cache;
             ctx.ffi_device()
                 .create_graphics_pipelines(cache, &info)
-                .map_err(|error| {
-                    RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
-                        "shadow depth pipeline",
-                    )
-                })
+                .map_err(|error| RendererError::vk(error, "shadow depth pipeline"))
         })();
         // Consumed by the pipelines above (or failed with none
         // alive); destroyed exactly once (the wrapper carries the
@@ -987,8 +959,8 @@ impl ShadowResources {
             };
             let layouts = [shadowed_set_layout];
             // The set layout is owned above; the partial state owns
-            // the pipeline layout immediately (our chain; seam 9's
-            // shape at the choke).
+            // the pipeline layout immediately (our chain; the result
+            // rides the types::Result choke).
             let layout = ctx
                 .ffi_device()
                 .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
@@ -996,9 +968,7 @@ impl ShadowResources {
                     p_set_layouts: layouts.as_ptr(),
                     ..Default::default()
                 })
-                .map_err(|e| {
-                    RendererError::vk(vk::Result::from_raw(e.as_raw()), "shadowed layout")
-                })?;
+                .map_err(|e| RendererError::vk(e, "shadowed layout"))?;
             self.shadowed_layout = layout;
             // MANUAL (the L2b standing law — as the depth arm above;
             // the tail Default reproduces the era's zero-fill bytes).
@@ -1018,17 +988,14 @@ impl ShadowResources {
                 subpass: 0,
                 ..Default::default()
             };
-            // Interior seam: the pipeline_cache raw round-trip — as
-            // the depth arm above (the context-residue landlord's
-            // named edge). The caller's main render pass owns the
+            // The pipeline cache is the ffi transcription (as the
+            // depth arm above). The caller's main render pass owns the
             // compatibility; the partial state owns the pipeline (our
-            // chain; seam 9's shape at the choke).
-            let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+            // chain; the result rides the types::Result choke).
+            let cache = ctx.pipeline_cache;
             ctx.ffi_device()
                 .create_graphics_pipelines(cache, &info)
-                .map_err(|error| {
-                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "shadowed pipeline")
-                })
+                .map_err(|error| RendererError::vk(error, "shadowed pipeline"))
         })();
         // Consumed by the pipelines above (or failed with none
         // alive); destroyed exactly once (the wrapper carries the
@@ -1441,16 +1408,11 @@ impl ShadowResources {
         // The recording frame's submission fence — proven signaled
         // before the mapped bytes are read. The wait rides our chain
         // (the wrapper carries the unsafe inside; the Result rides
-        // UNMAPPED — seam 9's shape at the choke keeps the
+        // UNMAPPED — the types::Result choke keeps the
         // device-loss typing).
         ctx.ffi_device()
             .wait_for_fences(&[slot_fence], true, super::WAIT_TIMEOUT_NS)
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "wait_for_fences (shadow readback)",
-                )
-            })?;
+            .map_err(|error| RendererError::vk(error, "wait_for_fences (shadow readback)"))?;
         let texels = self.extent as usize * self.extent as usize;
         let mut depths = vec![0f32; texels];
         // SAFETY: the fence above proves the copy completed into the
@@ -1505,10 +1467,9 @@ impl ShadowResources {
         // SAFETY: the drains ride context.rs's target-helper family
         // (each unsafe fn's documented contract — the caller owns the
         // handle; the exactly-once discipline via the owning-vector
-        // releases; the device idle as above); the handles convert to
-        // the helpers' held ash faces at the edges (the L3h-7 class —
-        // value-identical raw seams; the helpers' faces die with
-        // their own migration). Independent drains, not zipped — a
+        // releases; the device idle as above); the handles are the ffi
+        // transcriptions the helpers take directly. Independent
+        // drains, not zipped — a
         // partial slot (the finding-8 fault points between image and
         // memory registration) leaves the vectors unbalanced, and a
         // zip would then destroy NEITHER side (the leak the fault
@@ -1516,16 +1477,16 @@ impl ShadowResources {
         // 05137).
         unsafe {
             for framebuffer in self.framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
+                ctx.destroy_target_framebuffer(framebuffer);
             }
             for view in self.views.drain(..) {
-                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
+                ctx.destroy_target_image_view(view);
             }
             for memory in self.memories.drain(..) {
-                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
+                ctx.free_target_memory(memory);
             }
             for image in self.images.drain(..) {
-                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
+                ctx.destroy_target_image(image);
             }
         }
         // Framebuffers before the render pass they reference.

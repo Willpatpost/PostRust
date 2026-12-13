@@ -12,7 +12,7 @@ fn out_of_date_present_requests_recreation_after_submission() {
     let mut needs_recreate = false;
     let mut surface_probe_pending = false;
     record_present_result(
-        Err(vk::Result::ERROR_OUT_OF_DATE_KHR),
+        Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR),
         &mut outcome,
         &mut needs_recreate,
         &mut surface_probe_pending,
@@ -36,7 +36,7 @@ fn a_hard_present_failure_latches_the_recovery_hints() {
     let mut needs_recreate = false;
     let mut surface_probe_pending = false;
     let refused = record_present_result(
-        Err(vk::Result::ERROR_SURFACE_LOST_KHR),
+        Err(ftypes::Result::ERROR_SURFACE_LOST_KHR),
         &mut outcome,
         &mut needs_recreate,
         &mut surface_probe_pending,

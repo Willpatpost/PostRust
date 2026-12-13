@@ -87,15 +87,11 @@ use super::{
 };
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::post::BLOOM_STRENGTH;
-// L3q: the remaining ash surface is exactly the named holds —
-// seam 9's `vk::Result` normalization, the context target-helper
-// family's vk info faces (the L3h-7 bastion/counter ride), the
-// context's `depth_aspect` + `pipeline_cache` faces, and the
-// presentation-contract error's Debug read. The ash Handle trait
-// serves those ash handles' `as_raw` reads (the ffi side's
-// `from_raw` is inherent on the transcriptions).
-use ash::vk;
-use ash::vk::Handle;
+// L3q's named holds, retired by the residue sweep: the error surface
+// rides `ftypes::Result`, the context target-helper family takes the
+// ffi info transcriptions, `depth_aspect`/`pipeline_cache` are the ffi
+// types, and the presentation-contract error's Debug read is the
+// transcription's ash-compatible rendering. No ash handle remains.
 
 /// The HDR scene target's color format: 16-bit float per channel —
 /// the headroom above 1.0 the tonemap exists to resolve (the sun
@@ -310,10 +306,10 @@ impl SharedDepthTargets {
                 // The context target-helper family's vk handle face
                 // (the L3h-7 bastion) — the raw seam converts at this
                 // drain edge, value-identical.
-                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
+                ctx.free_target_memory(memory);
             }
             for image in self.images.drain(..) {
-                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
+                ctx.destroy_target_image(image);
             }
         }
     }
@@ -353,29 +349,30 @@ pub(super) fn create_shared_depth_view(
     views: &mut Vec<ftypes::ImageView>,
     what: &str,
 ) -> Result<(), RendererError> {
-    // The context target-helper family keeps its vk info face (the
-    // L3h-7 bastion — the era's builder rides byte-for-byte at the
-    // seam); the format converts at this named edge, and the created
-    // view converts back to the ffi transcription immediately (the
-    // helper's counter ride holds).
-    let subresource = vk::ImageSubresourceRange {
-        aspect_mask: super::depth_aspect(vk::Format::from_raw(format.as_raw())),
+    // The target-helper family's info faces are the ffi
+    // transcriptions' own since the residue sweep (the L3h-7 bastion
+    // closed at RES-1 — no conversions remain at this edge); the
+    // helper's counter ride holds unchanged (census_vram's pins).
+    let subresource = ftypes::ImageSubresourceRange {
+        aspect_mask: super::depth_aspect(format),
         level_count: 1,
         layer_count: 1,
         ..Default::default()
     };
-    let view_info = vk::ImageViewCreateInfo::default()
-        .image(vk::Image::from_raw(image.as_raw()))
-        .view_type(vk::ImageViewType::TYPE_2D)
-        .format(vk::Format::from_raw(format.as_raw()))
-        .subresource_range(subresource);
+    let view_info = ftypes::ImageViewCreateInfo {
+        image,
+        view_type: ftypes::ImageViewType::TYPE_2D,
+        format,
+        subresource_range: subresource,
+        ..Default::default()
+    };
     // Fault check before view creation (the caller family's site).
     ctx.check_target_fault(site, TargetFaultStage::View)?;
     // SAFETY: pushed immediately after creation; the caller's
     // partial-bundle release unwinds it on a later fault (the
     // finding-8 immediate-registration discipline).
     let view = unsafe { ctx.create_target_image_view(&view_info, what) }?;
-    views.push(ftypes::ImageView::from_raw(view.as_raw()));
+    views.push(view);
     Ok(())
 }
 
@@ -454,12 +451,7 @@ fn create_layout(
     };
     ctx.ffi_device()
         .create_descriptor_set_layout(&info)
-        .map_err(|error| {
-            RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
-                "post descriptor set layout",
-            )
-        })
+        .map_err(|error| RendererError::vk(error, "post descriptor set layout"))
 }
 
 /// Allocates a pool and `N` sets FROM a given layout (the post
@@ -486,9 +478,7 @@ fn create_pool_sets<const N: usize>(
     let pool = ctx
         .ffi_device()
         .create_descriptor_pool(&pool_info)
-        .map_err(|error| {
-            RendererError::vk(vk::Result::from_raw(error.as_raw()), "post descriptor pool")
-        })?;
+        .map_err(|error| RendererError::vk(error, "post descriptor pool"))?;
     ctx.descriptor_pools.set(ctx.descriptor_pools.get() + 1);
     let layouts = [layout; N];
     let allocate_info = ftypes::DescriptorSetAllocateInfo {
@@ -505,10 +495,7 @@ fn create_pool_sets<const N: usize>(
         }
         Err(error) => {
             ctx.ffi_device().destroy_descriptor_pool(pool);
-            Err(RendererError::vk(
-                vk::Result::from_raw(error.as_raw()),
-                "post descriptor sets",
-            ))
+            Err(RendererError::vk(error, "post descriptor sets"))
         }
     }
 }
@@ -667,9 +654,7 @@ impl PostResources {
         self.hdr_pass = ctx
             .ffi_device()
             .create_render_pass(&render_pass_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "post HDR render pass")
-            })?;
+            .map_err(|error| RendererError::vk(error, "post HDR render pass"))?;
 
         // --- the bloom render pass: one RGBA16F attachment (load
         // DONT_CARE — the fullscreen triangle overwrites every
@@ -746,12 +731,7 @@ impl PostResources {
         self.bloom_pass = ctx
             .ffi_device()
             .create_render_pass(&bloom_pass_info)
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "post bloom render pass",
-                )
-            })?;
+            .map_err(|error| RendererError::vk(error, "post bloom render pass"))?;
 
         // --- the post render pass: the swapchain's color format,
         // no depth, load DONT_CARE (the fullscreen triangle
@@ -816,9 +796,7 @@ impl PostResources {
         self.post_pass = ctx
             .ffi_device()
             .create_render_pass(&post_pass_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "post render pass")
-            })?;
+            .map_err(|error| RendererError::vk(error, "post render pass"))?;
 
         // --- the PostParams uniform (written once per extent at
         // target build; NO per-frame writes — the chain's only
@@ -854,9 +832,7 @@ impl PostResources {
         self.sampler = ctx
             .ffi_device()
             .create_sampler(&sampler_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "post sampler")
-            })?;
+            .map_err(|error| RendererError::vk(error, "post sampler"))?;
         // SAFETY: the allocation counter is the context's own
         // (every sampler creation increments it — the textures
         // module's discipline).
@@ -926,12 +902,7 @@ impl PostResources {
         self.bloom_pipeline_layout = ctx
             .ffi_device()
             .create_pipeline_layout(&bloom_layout_info)
-            .map_err(|error| {
-                RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
-                    "post bloom pipeline layout",
-                )
-            })?;
+            .map_err(|error| RendererError::vk(error, "post bloom pipeline layout"))?;
         let layouts = [self.post_layout];
         let post_layout_info = ftypes::PipelineLayoutCreateInfo {
             set_layout_count: layouts.len() as u32,
@@ -941,9 +912,7 @@ impl PostResources {
         self.post_pipeline_layout = ctx
             .ffi_device()
             .create_pipeline_layout(&post_layout_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "post pipeline layout")
-            })?;
+            .map_err(|error| RendererError::vk(error, "post pipeline layout"))?;
 
         // --- the pipelines. The scene variants mirror the main
         // pass's exactly (the same shader modules, vertex inputs,
@@ -1029,11 +998,10 @@ impl PostResources {
         // format outside the presentation contract refuses typed
         // here (the belt behind the surface ladder's own refusal —
         // never a silent double-encode).
-        // The presentation-contract refusal's Debug read needs the
-        // ash-typed format (the ffi transcription carries no Debug —
-        // L3k's recorded edge); the conversion is value-identical and
-        // the error text is byte-identical (ash's variant-name form).
-        let swapchain_format_vk = vk::Format::from_raw(swapchain_format.as_raw());
+        // The presentation-contract refusal's Debug read uses the
+        // transcription's ash-compatible rendering (vulkan.rs's Debug
+        // impl) — the error text stays byte-identical without an ash
+        // conversion.
         let transfer = crate::textures::display_transfer_for(
             swapchain_format,
             ftypes::ColorSpaceKHR::SRGB_NONLINEAR,
@@ -1042,8 +1010,7 @@ impl PostResources {
             RendererError::Vulkan(format!(
                 "the post generation serves the presentation contract's pairs (plain UNORM \
                  or _SRGB under SRGB_NONLINEAR); the swapchain's {swapchain_format:?} is \
-                 outside it",
-                swapchain_format = swapchain_format_vk
+                 outside it"
             ))
         })?;
         let post_spv: &[u8] = match transfer {
@@ -1247,15 +1214,15 @@ impl PostResources {
             subpass: 0,
             ..Default::default()
         };
-        // The context's pipeline_cache field is ash-typed (the named
-        // hold — the context-residue landlord); the raw round-trip at
-        // this edge is value-identical. The wrapper carries the unsafe
-        // inside; the single requested creation produces no valid
-        // handle on failure, so nothing leaks.
-        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        // The context's pipeline_cache field is the ffi transcription;
+        // the wrapper takes it directly (the residue sweep's same-typed
+        // handoff). The wrapper carries the unsafe inside; the single
+        // requested creation produces no valid handle on failure, so
+        // nothing leaks.
+        let cache = ctx.pipeline_cache;
         ctx.ffi_device()
             .create_graphics_pipelines(cache, &info)
-            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
+            .map_err(|error| RendererError::vk(error, what))
     }
 
     /// The shadowed lit pipeline against the HDR pass (created at
@@ -1520,12 +1487,13 @@ impl PostResources {
             subpass: 0,
             ..Default::default()
         };
-        // The pipeline_cache interior seam as scene_pipeline's; the
-        // wrapper carries the unsafe inside.
-        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        // The pipeline cache is the ffi transcription (the residue
+        // sweep's same-typed handoff); the wrapper carries the unsafe
+        // inside.
+        let cache = ctx.pipeline_cache;
         ctx.ffi_device()
             .create_graphics_pipelines(cache, &info)
-            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
+            .map_err(|error| RendererError::vk(error, what))
     }
 
     /// A fullscreen-triangle pipeline (the bloom and post passes'
@@ -1612,12 +1580,13 @@ impl PostResources {
             subpass: 0,
             ..Default::default()
         };
-        // The pipeline_cache interior seam as scene_pipeline's; the
-        // wrapper carries the unsafe inside.
-        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        // The pipeline cache is the ffi transcription (the residue
+        // sweep's same-typed handoff); the wrapper carries the unsafe
+        // inside.
+        let cache = ctx.pipeline_cache;
         ctx.ffi_device()
             .create_graphics_pipelines(cache, &info)
-            .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))
+            .map_err(|error| RendererError::vk(error, what))
     }
 
     /// The HDR scene render pass object (the wet reflection's pass
@@ -2189,12 +2158,11 @@ impl PostTargets {
         // The diagnostic fault-injection seam (corrective findings 3+8)
         // checks before each fallible step. On the first matching fault,
         // returns RendererError::InjectedFault instead of proceeding.
-        // The create-infos here stay the era's ash builders because the
-        // context's target-helper family HOLDS its vk info faces (the
-        // L3h-7 bastion record — the counters ride those helpers; the
-        // era's constructions ride byte-for-byte at the seam, the
-        // handles convert at the registration/drain edges). The device
-        // calls themselves ride our chain.
+        // The create-infos here are MANUAL ffi transcriptions (the
+        // context's target-helper family takes them directly — the
+        // L3h-7 bastion's residue-sweep collapse). The counters ride
+        // those same helpers at the same +1 points/failure arms; the
+        // handles are the ffi types at the registration/drain edges.
         let create_image = |format: ftypes::Format,
                             image_extent: (u32, u32),
                             usage: ftypes::ImageUsageFlags,
@@ -2204,26 +2172,31 @@ impl PostTargets {
                             views: &mut Vec<ftypes::ImageView>,
                             what: &str|
          -> Result<(), RendererError> {
-            let image_info = vk::ImageCreateInfo::default()
-                .image_type(vk::ImageType::TYPE_2D)
-                .format(vk::Format::from_raw(format.as_raw()))
-                .extent(vk::Extent3D {
+            let image_info = ftypes::ImageCreateInfo {
+                image_type: ftypes::ImageType::TYPE_2D,
+                format,
+                extent: ftypes::Extent3D {
                     width: image_extent.0,
                     height: image_extent.1,
                     depth: 1,
-                })
-                .mip_levels(1)
-                .array_layers(1)
-                .samples(vk::SampleCountFlags::TYPE_1)
-                .tiling(vk::ImageTiling::OPTIMAL)
-                .usage(vk::ImageUsageFlags::from_raw(usage.as_raw()))
-                .sharing_mode(vk::SharingMode::EXCLUSIVE);
+                },
+                mip_levels: 1,
+                array_layers: 1,
+                samples: ftypes::SampleCountFlags::TYPE_1,
+                tiling: ftypes::ImageTiling::OPTIMAL,
+                usage,
+                sharing_mode: ftypes::SharingMode::EXCLUSIVE,
+                // EXCLUSIVE: no per-queue family list — count zero and
+                // pointer null, stated together (§4a).
+                queue_family_index_count: 0,
+                p_queue_family_indices: core::ptr::null(),
+                ..Default::default()
+            };
             // Fault check before image creation (site: Post, stage: Image)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Image)?;
             // SAFETY: fresh object; push it to the partial bundle's
             // image vector immediately so release() can free it on error.
             let image = unsafe { ctx.create_target_image(&image_info, what) }?;
-            let image = ftypes::Image::from_raw(image.as_raw());
             images.push(image);
             // The image was just created and pushed (the immediate-
             // registration discipline); the requirements query is a
@@ -2239,15 +2212,16 @@ impl PostTargets {
                 ftypes::MemoryPropertyFlags::DEVICE_LOCAL,
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
-            let memory_info = vk::MemoryAllocateInfo::default()
-                .allocation_size(requirements.size)
-                .memory_type_index(memory_index);
+            let memory_info = ftypes::MemoryAllocateInfo {
+                allocation_size: requirements.size,
+                memory_type_index: memory_index,
+                ..Default::default()
+            };
             // Fault check before memory allocation (site: Post, stage: Memory)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Memory)?;
             // SAFETY: push the memory immediately after allocation
             // (it's bound to the image we just pushed).
             let memory = unsafe { ctx.allocate_target_memory(&memory_info, what) }?;
-            let memory = ftypes::DeviceMemory::from_raw(memory.as_raw());
             memories.push(memory);
             // Fault check before memory binding (site: Post, stage: Bind)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Bind)?;
@@ -2255,26 +2229,28 @@ impl PostTargets {
             // pair (both pushed above, index-aligned), each never bound
             // before (Vulkan allows exactly one binding), sized by the
             // requirements the same pair produced. The bind rides our
-            // chain; seam 9's shape at the choke.
+            // chain; the types::Result choke.
             ctx.ffi_device()
                 .bind_image_memory(image, memory, 0)
-                .map_err(|error| RendererError::vk(vk::Result::from_raw(error.as_raw()), what))?;
-            let subresource = vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::from_raw(aspect.as_raw()),
+                .map_err(|error| RendererError::vk(error, what))?;
+            let subresource = ftypes::ImageSubresourceRange {
+                aspect_mask: aspect,
                 level_count: 1,
                 layer_count: 1,
                 ..Default::default()
             };
-            let view_info = vk::ImageViewCreateInfo::default()
-                .image(vk::Image::from_raw(image.as_raw()))
-                .view_type(vk::ImageViewType::TYPE_2D)
-                .format(vk::Format::from_raw(format.as_raw()))
-                .subresource_range(subresource);
+            let view_info = ftypes::ImageViewCreateInfo {
+                image,
+                view_type: ftypes::ImageViewType::TYPE_2D,
+                format,
+                subresource_range: subresource,
+                ..Default::default()
+            };
             // Fault check before view creation (site: Post, stage: View)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::View)?;
             // SAFETY: push the view immediately after creation.
             let view = unsafe { ctx.create_target_image_view(&view_info, what) }?;
-            views.push(ftypes::ImageView::from_raw(view.as_raw()));
+            views.push(view);
             Ok(())
         };
         let color_usage =
@@ -2351,11 +2327,8 @@ impl PostTargets {
                     depth_format,
                     scene_extent,
                     ftypes::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT,
-                    // L3h-7's context face: depth_aspect stays
-                    // ash-typed; the conversion is value-identical.
-                    ftypes::ImageAspectFlags::from_raw(
-                        super::depth_aspect(vk::Format::from_raw(depth_format.as_raw())).as_raw(),
-                    ),
+                    // depth_aspect is the ffi transcription now.
+                    super::depth_aspect(depth_format),
                     &mut self.hdr_depth_images,
                     &mut self.hdr_depth_memories,
                     &mut self.hdr_depth_views,
@@ -2364,28 +2337,26 @@ impl PostTargets {
             }
         }
         // The HDR scene framebuffers: color + depth per slot. The
-        // create-info stays the era's ash builder (the context
-        // target-helper family's held vk info face — the L3h-7
-        // bastion); the ffi handles convert at this named edge and
-        // the created framebuffer converts back immediately.
+        // create-info is a manual ffi transcription (the context's
+        // target-helper family takes it directly); the attachment
+        // count/pointer pair is stated from the same slice.
         for slot in 0..slots {
-            let attachments = [
-                vk::ImageView::from_raw(self.hdr_views[slot].as_raw()),
-                vk::ImageView::from_raw(self.hdr_depth_views[slot].as_raw()),
-            ];
-            let info = vk::FramebufferCreateInfo::default()
-                .render_pass(vk::RenderPass::from_raw(hdr_pass.as_raw()))
-                .attachments(&attachments)
-                .width(extent.width)
-                .height(extent.height)
-                .layers(1);
+            let attachments = [self.hdr_views[slot], self.hdr_depth_views[slot]];
+            let info = ftypes::FramebufferCreateInfo {
+                render_pass: hdr_pass,
+                attachment_count: attachments.len() as u32,
+                p_attachments: attachments.as_ptr(),
+                width: extent.width,
+                height: extent.height,
+                layers: 1,
+                ..Default::default()
+            };
             // Fault check before framebuffer creation (site: Post, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Framebuffer)?;
             // SAFETY: fresh object; the partial state owns it.
             let framebuffer =
                 unsafe { ctx.create_target_framebuffer(&info, "post HDR framebuffer") }?;
-            self.hdr_framebuffers
-                .push(ftypes::Framebuffer::from_raw(framebuffer.as_raw()));
+            self.hdr_framebuffers.push(framebuffer);
         }
         // The bloom framebuffers: one per mip target per slot
         // (both mip targets share the bloom render pass —
@@ -2395,18 +2366,21 @@ impl PostTargets {
                                   fb_extent: (u32, u32),
                                   what: &str|
          -> Result<ftypes::Framebuffer, RendererError> {
-            let attachments = [vk::ImageView::from_raw(view.as_raw())];
-            let info = vk::FramebufferCreateInfo::default()
-                .render_pass(vk::RenderPass::from_raw(pass.as_raw()))
-                .attachments(&attachments)
-                .width(fb_extent.0)
-                .height(fb_extent.1)
-                .layers(1);
+            let attachments = [view];
+            let info = ftypes::FramebufferCreateInfo {
+                render_pass: pass,
+                attachment_count: attachments.len() as u32,
+                p_attachments: attachments.as_ptr(),
+                width: fb_extent.0,
+                height: fb_extent.1,
+                layers: 1,
+                ..Default::default()
+            };
             // Fault check before framebuffer creation (site: Post, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Framebuffer)?;
             // SAFETY: fresh object; the partial state owns it.
             let framebuffer = unsafe { ctx.create_target_framebuffer(&info, what) }?;
-            Ok(ftypes::Framebuffer::from_raw(framebuffer.as_raw()))
+            Ok(framebuffer)
         };
         for slot in 0..slots {
             let framebuffer = create_framebuffer(
@@ -2585,16 +2559,16 @@ impl PostTargets {
             // Framebuffers before the render passes they reference
             // (the passes themselves are the parent's).
             for framebuffer in self.post_framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
+                ctx.destroy_target_framebuffer(framebuffer);
             }
             for framebuffer in self.bloom_b_framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
+                ctx.destroy_target_framebuffer(framebuffer);
             }
             for framebuffer in self.bloom_a_framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
+                ctx.destroy_target_framebuffer(framebuffer);
             }
             for framebuffer in self.hdr_framebuffers.drain(..) {
-                ctx.destroy_target_framebuffer(vk::Framebuffer::from_raw(framebuffer.as_raw()));
+                ctx.destroy_target_framebuffer(framebuffer);
             }
             ctx.ffi_device().destroy_descriptor_pool(self.post_pool);
             ctx.ffi_device().destroy_descriptor_pool(self.bloom_pool);
@@ -2607,40 +2581,40 @@ impl PostTargets {
             // For a fully-built bundle the vectors are balanced and
             // this destroys exactly what the zip did.
             for memory in self.bloom_b_memories.drain(..) {
-                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
+                ctx.free_target_memory(memory);
             }
             for image in self.bloom_b_images.drain(..) {
-                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
+                ctx.destroy_target_image(image);
             }
             for view in self.bloom_b_views.drain(..) {
-                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
+                ctx.destroy_target_image_view(view);
             }
             for memory in self.bloom_a_memories.drain(..) {
-                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
+                ctx.free_target_memory(memory);
             }
             for image in self.bloom_a_images.drain(..) {
-                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
+                ctx.destroy_target_image(image);
             }
             for view in self.bloom_a_views.drain(..) {
-                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
+                ctx.destroy_target_image_view(view);
             }
             for memory in self.hdr_depth_memories.drain(..) {
-                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
+                ctx.free_target_memory(memory);
             }
             for image in self.hdr_depth_images.drain(..) {
-                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
+                ctx.destroy_target_image(image);
             }
             for view in self.hdr_depth_views.drain(..) {
-                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
+                ctx.destroy_target_image_view(view);
             }
             for memory in self.hdr_memories.drain(..) {
-                ctx.free_target_memory(vk::DeviceMemory::from_raw(memory.as_raw()));
+                ctx.free_target_memory(memory);
             }
             for image in self.hdr_images.drain(..) {
-                ctx.destroy_target_image(vk::Image::from_raw(image.as_raw()));
+                ctx.destroy_target_image(image);
             }
             for view in self.hdr_views.drain(..) {
-                ctx.destroy_target_image_view(vk::ImageView::from_raw(view.as_raw()));
+                ctx.destroy_target_image_view(view);
             }
         }
     }

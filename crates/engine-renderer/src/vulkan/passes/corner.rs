@@ -32,10 +32,8 @@ use crate::resource_growth::{
     UploadItem, attach_needs_chunks, attach_staging_total, plan_upload_chunks,
 };
 use crate::scene_description::{GroundPlan, GroundRole, PrimitiveGroup, SceneProgram};
-// The ash Handle trait — the context's physical_device field's ash
-// handle reads its `as_raw` through it at the instance-query edge (the
-// field's own currency is the last band's face — L3k's named hold).
-use ash::vk::Handle;
+// The context's physical_device field is the ffi transcription (the
+// residue sweep's same-typed handoff); no ash handle trait remains.
 use engine_animation::pod::{Pod, Zeroable};
 use std::mem::offset_of;
 use std::ops::Range;
@@ -803,15 +801,12 @@ impl CornerResources {
         // instance-level property query rides our instance chain — the
         // wrapper carries the unsafe inside; the manifest's Lifetime
         // invariant (the context's own live handles) is unchanged, and
-        // the limits are a plain copy this build reads. The field's ash
-        // handle converts at the edge (value-identical raw seam).
-        // Identical to sky_draw's query — both collapsed in the same
-        // stroke.
+        // the limits are a plain copy this build reads. The
+        // physical-device field is the ffi transcription, so the query
+        // reads it directly. Identical to sky_draw's query.
         let limits = ctx
             .ffi_instance()
-            .get_physical_device_properties(ftypes::PhysicalDevice::from_raw(
-                ctx.physical_device.as_raw(),
-            ))
+            .get_physical_device_properties(ctx.physical_device)
             .limits;
         let stride = (size_of::<FrameParams>() as u64)
             .next_multiple_of(limits.min_uniform_buffer_offset_alignment.max(1));

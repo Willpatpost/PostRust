@@ -2,12 +2,9 @@
 //! survives swapchain changes and pipeline replacement.
 use super::ffi::types as ftypes;
 use super::{RendererError, VulkanContext};
-// The error surface's currency holds (design §9 seam 9 — the final
-// landing owns the error surface): [`RendererError::vk`]'s vk::Result
-// face. The three create results ride UNMAPPED from the wrapper's
-// typed Result and convert at each map_err edge, value-identical (the
-// L3e/L3g/L3h/L3i choke-point shape).
-use ash::vk;
+// The error surface's currency is the ffi transcription: each create
+// result rides UNMAPPED from its wrapper into [`RendererError::vk`]'s
+// `ftypes::Result` choke (no raw normalization round-trip).
 
 /// One live atlas set and one spare set's worth of pool capacity.
 const POOL_SETS: u32 = 2;
@@ -115,12 +112,7 @@ pub(super) fn create_sets<const N: usize>(
             p_bindings: bindings.as_ptr(),
             ..Default::default()
         })
-        .map_err(|e| {
-            RendererError::vk(
-                vk::Result::from_raw(e.as_raw()),
-                "create descriptor set layout",
-            )
-        })?;
+        .map_err(|e| RendererError::vk(e, "create descriptor set layout"))?;
     let pool = match ctx
         .ffi_device()
         .create_descriptor_pool(&ftypes::DescriptorPoolCreateInfo {
@@ -132,10 +124,7 @@ pub(super) fn create_sets<const N: usize>(
         Ok(pool) => pool,
         Err(e) => {
             ctx.ffi_device().destroy_descriptor_set_layout(layout);
-            return Err(RendererError::vk(
-                vk::Result::from_raw(e.as_raw()),
-                "create descriptor pool",
-            ));
+            return Err(RendererError::vk(e, "create descriptor pool"));
         }
     };
     ctx.descriptor_pools.set(ctx.descriptor_pools.get() + 1);
@@ -156,10 +145,7 @@ pub(super) fn create_sets<const N: usize>(
         Err(e) => {
             ctx.ffi_device().destroy_descriptor_pool(pool);
             ctx.ffi_device().destroy_descriptor_set_layout(layout);
-            Err(RendererError::vk(
-                vk::Result::from_raw(e.as_raw()),
-                "allocate descriptor sets",
-            ))
+            Err(RendererError::vk(e, "allocate descriptor sets"))
         }
     }
 }
@@ -196,12 +182,7 @@ pub(super) fn create_sets_sized(
             p_bindings: bindings.as_ptr(),
             ..Default::default()
         })
-        .map_err(|e| {
-            RendererError::vk(
-                vk::Result::from_raw(e.as_raw()),
-                "create descriptor set layout",
-            )
-        })?;
+        .map_err(|e| RendererError::vk(e, "create descriptor set layout"))?;
     let pool = match ctx
         .ffi_device()
         .create_descriptor_pool(&ftypes::DescriptorPoolCreateInfo {
@@ -213,10 +194,7 @@ pub(super) fn create_sets_sized(
         Ok(pool) => pool,
         Err(e) => {
             ctx.ffi_device().destroy_descriptor_set_layout(layout);
-            return Err(RendererError::vk(
-                vk::Result::from_raw(e.as_raw()),
-                "create descriptor pool",
-            ));
+            return Err(RendererError::vk(e, "create descriptor pool"));
         }
     };
     ctx.descriptor_pools.set(ctx.descriptor_pools.get() + 1);
@@ -237,10 +215,7 @@ pub(super) fn create_sets_sized(
         Err(e) => {
             ctx.ffi_device().destroy_descriptor_pool(pool);
             ctx.ffi_device().destroy_descriptor_set_layout(layout);
-            Err(RendererError::vk(
-                vk::Result::from_raw(e.as_raw()),
-                "allocate descriptor sets",
-            ))
+            Err(RendererError::vk(e, "allocate descriptor sets"))
         }
     }
 }

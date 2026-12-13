@@ -2,10 +2,11 @@
 //! TECH-ARCHITECTURE §6 Stage 2 — swept 2026-11-28, recoverable at
 //! `ba46501`).
 //!
-//! Scope: direct Vulkan as the single rendering backend (T-02) via **ash
-//! 0.38** (T-03 investigation concluded — see DECISIONS); SDL3-window
-//! integration (surface + instance extensions through the sdl3 wrapper's
-//! `ash` feature); instance, physical-device selection, logical device,
+//! Scope: direct Vulkan as the single rendering backend (T-02) through
+//! the hand-rolled FFI transcription (ash 0.38 remains only as the
+//! parity battery's cross-check until the final removal); SDL3-window
+//! integration (surface + instance extensions through the raw-handle
+//! SDL seam, ruling DE-3); instance, physical-device selection, logical device,
 //! graphics/presentation queues, swapchain with out-of-date/suboptimal/
 //! minimization handling; a depth-correct 3D scene with a 6-DoF camera
 //! (camera policy lives in the application, not here); a minimal

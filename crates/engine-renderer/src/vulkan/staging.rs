@@ -83,21 +83,19 @@
 //! polls + the timeout arms), the availability typing, and the
 //! UploadTicket identity scheme — the gates are the CI/lavapipe legs
 //! (the census routes + the smoke routes). The named interior seams
-//! that remain: the fence classifiers' + RendererError::vk's vk::Result
-//! currency (the classifiers' signatures are shared with the
-//! un-migrated bands — the error surface's own migration is the final
-//! landing's). L3l retired the module's other hold: the context's
+//! that remain: none — the fence classifiers' + RendererError::vk's
+//! currency is the ffi transcription now (the error surface's
+//! residue-sweep flip). L3l retired the module's other hold: the context's
 //! `graphics_queue` field FLIPPED to the ffi transcription (the L3i-3
 //! record named the frame band for the flip; the frame migration
 //! executed it) — the flush's queue edge is a same-typed handoff now
 //! (the former convert-at-edge round-trip DELETED, not accumulated;
 //! resources.rs's `with_upload_commands` edge collapsed the same way).
 
-// The ash error code — the RendererError::vk choke point + the fence
-// classifiers' vk::Result currency (the error surface's own migration is
-// the final landing's — L3h's seam-9 name; every staging error site
-// converts the ffi result at its edge, value-identical raw codes).
-use ash::vk;
+// The ffi transcription error code — the RendererError::vk choke point
+// + the fence classifiers' types::Result currency (the residue sweep's
+// same-typed result surface; every staging error site hands the ffi
+// result over directly).
 use std::collections::VecDeque;
 
 use super::RendererError;
@@ -656,15 +654,9 @@ impl StagingPool {
         let mut signaled: Vec<bool> = Vec::new();
         for entry in &self.in_flight {
             // The poll rides our chain (the wrapper carries the unsafe
-            // inside); the error converts at the classifier's edge —
-            // seam 9's shape (both shapes are the registry's own
-            // codes; the classifier's vk::Result currency is shared
-            // with the un-migrated frame/pipelines bands — the error
-            // surface's own migration is the final landing's).
-            let status = ctx
-                .ffi_device()
-                .get_fence_status(entry.fence)
-                .map_err(|error| vk::Result::from_raw(error.as_raw()));
+            // inside); the error rides the types::Result choke at the
+            // classifier's edge (the registry's own codes).
+            let status = ctx.ffi_device().get_fence_status(entry.fence);
             match classify_fence_status(status) {
                 FencePoll::Signaled => signaled.push(true),
                 FencePoll::Pending => {
@@ -759,12 +751,10 @@ impl StagingPool {
                     // state — the regions stay bound), unchanged.
                     // The poll rides our chain (the wrapper carries
                     // the unsafe inside; the fence is owned by the
-                    // entry); the error converts at the classifier's
-                    // edge (seam 9's shape — the registry's own codes).
-                    let polled = ctx
-                        .ffi_device()
-                        .get_fence_status(entry.fence)
-                        .map_err(|error| vk::Result::from_raw(error.as_raw()));
+                    // entry); the error rides the types::Result choke
+                    // at the classifier's edge (the registry's own
+                    // codes).
+                    let polled = ctx.ffi_device().get_fence_status(entry.fence);
                     match classify_fence_timeout(polled) {
                         FenceTimeoutClass::Signaled => {
                             ctx.record_upload_wait(wait_started.elapsed());
@@ -807,10 +797,7 @@ impl StagingPool {
                     };
                 }
                 Err(error) => {
-                    return Err(RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
-                        "staging drain",
-                    ));
+                    return Err(RendererError::vk(error, "staging drain"));
                 }
             }
         }
@@ -927,7 +914,7 @@ impl StagingPool {
                 Ok(()) => {}
                 Err(idle_result) => {
                     self.last_destroy_idle.set(Some(RendererError::vk(
-                        vk::Result::from_raw(idle_result.as_raw()),
+                        idle_result,
                         "device_wait_idle (staging teardown)",
                     )));
                 }
@@ -1263,14 +1250,13 @@ impl<'a> StagingBatch<'a> {
             // PRE-SUBMIT allocations are the queue-entry publications —
             // on their failure nothing is pending, so the disposition is
             // `NotSubmitted` (today's caller cleanup is correct; the
-            // batch's Drop aborts the staged regions). The error
-            // converts at the choke point (seam 9's shape — the
-            // registry's own codes).
+            // batch's Drop aborts the staged regions). The error rides
+            // the types::Result choke (the registry's own codes).
             pool.command_pool = match self.ctx.ffi_device().create_command_pool(&info) {
                 Ok(created) => created,
                 Err(error) => {
                     return FlushDisposition::NotSubmitted(RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
+                        error,
                         "staging command pool",
                     ));
                 }
@@ -1294,7 +1280,7 @@ impl<'a> StagingBatch<'a> {
             Ok(buffers) => buffers[0],
             Err(error) => {
                 return FlushDisposition::NotSubmitted(RendererError::vk(
-                    vk::Result::from_raw(error.as_raw()),
+                    error,
                     "staging command buffer",
                 ));
             }
@@ -1328,23 +1314,17 @@ impl<'a> StagingBatch<'a> {
                         ..Default::default()
                     },
                 )
-                .map_err(|error| {
-                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "begin staging batch")
-                })?;
+                .map_err(|error| RendererError::vk(error, "begin staging batch"))?;
             execute_records(self.ctx.ffi_device(), command, src, &self.records);
             self.ctx
                 .ffi_device()
                 .end_command_buffer(command)
-                .map_err(|error| {
-                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "end staging batch")
-                })?;
+                .map_err(|error| RendererError::vk(error, "end staging batch"))?;
             fence = self
                 .ctx
                 .ffi_device()
                 .create_fence(&types::FenceCreateInfo::default())
-                .map_err(|error| {
-                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging fence")
-                })?;
+                .map_err(|error| RendererError::vk(error, "staging fence"))?;
             // The §4.5 in-flight safety fault seam: when the plan
             // fires, the submission carries NO fence — a structurally
             // real never-signaling fence (not a status lie) — so the
@@ -1390,9 +1370,7 @@ impl<'a> StagingBatch<'a> {
             self.ctx
                 .ffi_device()
                 .queue_submit(self.ctx.graphics_queue, &submits, submit_fence)
-                .map_err(|error| {
-                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging batch submit")
-                })?;
+                .map_err(|error| RendererError::vk(error, "staging batch submit"))?;
             Ok(())
         })();
         if let Err(error) = submitted {
@@ -1473,14 +1451,10 @@ impl<'a> StagingBatch<'a> {
                         // shape is unchanged (§5.4).
                         // The poll rides our chain (the wrapper carries
                         // the unsafe inside; the fence is owned by the
-                        // entry); the error converts at the classifier's
-                        // edge (seam 9's shape — the registry's own
+                        // entry); the error rides the types::Result choke
+                        // at the classifier's edge (the registry's own
                         // codes).
-                        let polled = self
-                            .ctx
-                            .ffi_device()
-                            .get_fence_status(fence)
-                            .map_err(|error| vk::Result::from_raw(error.as_raw()));
+                        let polled = self.ctx.ffi_device().get_fence_status(fence);
                         match classify_fence_timeout(polled) {
                             FenceTimeoutClass::Signaled => {
                                 self.ctx.record_upload_submit(wait_started.elapsed());
@@ -1536,7 +1510,7 @@ impl<'a> StagingBatch<'a> {
                         }
                     }
                     Err(error) => FlushDisposition::NotSubmitted(RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
+                        error,
                         "staging upload wait",
                     )),
                 }
@@ -2003,12 +1977,9 @@ impl VulkanContext {
         };
         // The poll rides our chain (the wrapper carries the unsafe
         // inside; the fence is owned by the in-flight entry); the error
-        // converts at the classifier's edge (seam 9's shape — the
+        // rides the types::Result choke at the classifier's edge (the
         // registry's own codes).
-        let status = self
-            .ffi_device()
-            .get_fence_status(entry.fence)
-            .map_err(|error| vk::Result::from_raw(error.as_raw()));
+        let status = self.ffi_device().get_fence_status(entry.fence);
         match classify_fence_status(status) {
             FencePoll::Signaled => Ok(true),
             FencePoll::Pending => Ok(false),
@@ -2292,8 +2263,7 @@ mod mip_chain_pool_oracle {
     // textures.rs's faces are the ffi transcription now (L3k) — the
     // generator's extent face flipped with the producer (the named
     // interior seam COLLAPSED here — same-typed literals; the earlier
-    // `use ash::vk` is DELETED, not accumulated — the L3b truth-up
-    // law).
+    // ash vk import is DELETED, not accumulated — the L3b truth-up law).
 
     /// The generator's REAL 256² procedural chain (the realistic
     /// world-material shape) plus the rectangular 300×256 hand-table.

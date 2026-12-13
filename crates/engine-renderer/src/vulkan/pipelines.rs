@@ -12,11 +12,8 @@
 
 use std::ffi::CStr;
 
-use ash::vk;
-// The ash Handle trait — the L3b seam sites' ash-side conversions read
-// the handles' `as_raw` through it (the ffi side's `from_raw` is inherent
-// on the transcriptions; no conflict — the L3a pattern).
-use ash::vk::Handle;
+// The former L3b seam sites are same-typed handoffs now (the residue
+// sweep's collapse); no ash handle trait or raw round-trip remains.
 
 use super::RendererError;
 use super::context::VulkanContext;
@@ -101,8 +98,8 @@ impl GrowthWindow<'_> {
     /// protocol is disturbed (only `commit_slot_fence` resets). L3l:
     /// the wait/poll ride our chain (the wrappers carry the unsafe
     /// inside); the classification's exact shape as the frame path's
-    /// (the L3i staging migration's — the ffi result converts at the
-    /// classifier's edge, seam 9's name).
+    /// (the L3i staging migration's — the ffi result rides the
+    /// types::Result choke at the classifier's edge).
     pub(crate) fn drain(
         &mut self,
         ctx: &VulkanContext,
@@ -128,10 +125,7 @@ impl GrowthWindow<'_> {
                     // T06 §4.3: classify the timeout through ONE
                     // status poll before calling the fence stuck.
                     // The fence is owned by the frame state.
-                    let polled = ctx
-                        .ffi_device()
-                        .get_fence_status(fence)
-                        .map_err(|error| vk::Result::from_raw(error.as_raw()));
+                    let polled = ctx.ffi_device().get_fence_status(fence);
                     match super::classify_fence_timeout(polled) {
                         super::FenceTimeoutClass::Signaled => self.drained[slot] = true,
                         super::FenceTimeoutClass::Stuck => {
@@ -154,10 +148,7 @@ impl GrowthWindow<'_> {
                     }
                 }
                 Err(error) => {
-                    return Err(RendererError::vk(
-                        vk::Result::from_raw(error.as_raw()),
-                        "wait_for_fences (growth window)",
-                    ));
+                    return Err(RendererError::vk(error, "wait_for_fences (growth window)"));
                 }
             }
         }
@@ -465,8 +456,8 @@ impl PipelineState {
     /// the record step's guarded draw skips the static scene.
     pub(crate) fn new(
         ctx: &VulkanContext,
-        color_format: vk::Format,
-        depth_format: vk::Format,
+        color_format: ftypes::Format,
+        depth_format: ftypes::Format,
         demo_scene: DemoScenePreference,
     ) -> Result<PipelineState, RendererError> {
         // Partial-initialization cleanup (corrective finding G): handles
@@ -513,8 +504,8 @@ impl PipelineState {
     fn build(
         &mut self,
         ctx: &VulkanContext,
-        color_format: vk::Format,
-        depth_format: vk::Format,
+        color_format: ftypes::Format,
+        depth_format: ftypes::Format,
         demo_scene: DemoScenePreference,
     ) -> Result<(), RendererError> {
         Self::create_pipelines(ctx, color_format, depth_format, self)?;
@@ -1405,8 +1396,8 @@ impl PipelineState {
     /// the caller's partial state, whose `destroy` releases them.
     fn create_pipelines(
         ctx: &VulkanContext,
-        color_format: vk::Format,
-        depth_format: vk::Format,
+        color_format: ftypes::Format,
+        depth_format: ftypes::Format,
         out: &mut PipelineState,
     ) -> Result<(), RendererError> {
         // Shader modules are consumed by the pipelines; tracked so they
@@ -1428,21 +1419,16 @@ impl PipelineState {
 
     fn assemble_pipelines(
         ctx: &VulkanContext,
-        color_format: vk::Format,
-        depth_format: vk::Format,
+        color_format: ftypes::Format,
+        depth_format: ftypes::Format,
         out: &mut PipelineState,
         modules: &mut Vec<ftypes::ShaderModule>,
     ) -> Result<(), RendererError> {
-        // L3m — the module head (the L3l-3 creation-input precedent):
-        // PipelineState::new's format faces HOLD their vk currency — the
-        // config's construction-time pick (renderer.rs) and the
-        // swapchain's recreate path each hold their own upstream faces
-        // (the type-literal residue's owners — final landing). This
-        // module's bodies are the ffi transcription's currency now; the
-        // conversion happens ONCE here, named (value-identical — the
-        // same registry bits).
-        let color_format = ftypes::Format::from_raw(color_format.as_raw());
-        let depth_format = ftypes::Format::from_raw(depth_format.as_raw());
+        // L3m — the module head (the L3l-3 creation-input precedent)
+        // + the residue sweep: PipelineState::new's format faces, the
+        // config's construction-time pick (renderer.rs), and the
+        // swapchain's recreate path are all the ffi transcription's
+        // currency now; the module body uses them directly.
         // The attachment descriptions are MANUAL (the L2b standing
         // law — the fields the ash-era builder chained are stated
         // explicitly; the un-statted stencil ops keep the Default the
@@ -1531,14 +1517,11 @@ impl PipelineState {
         // alive for the call); the fresh pass is `out`'s own from
         // creation (the partial state's finding-G discipline:
         // `destroy` releases exactly what exists). The error rides the
-        // seam-9 choke (the vk::Result normalization — the error
-        // surface's own migration is the final landing's).
+        // ftypes::Result choke (the error surface's residue-sweep flip).
         out.render_pass = ctx
             .ffi_device()
             .create_render_pass(&render_pass_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "create_render_pass")
-            })?;
+            .map_err(|error| RendererError::vk(error, "create_render_pass"))?;
 
         let scene_vert = include_bytes!(concat!(env!("OUT_DIR"), "/scene.vert.spv"));
         let scene_frag = include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv"));
@@ -1575,9 +1558,7 @@ impl PipelineState {
         out.scene_layout = ctx
             .ffi_device()
             .create_pipeline_layout(&scene_layout_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "scene layout")
-            })?;
+            .map_err(|error| RendererError::vk(error, "scene layout"))?;
         // L3j seam (design §9 — COLLAPSED at this landing — the L3b
         // truth-up law): the foundation's layout face is the ffi
         // transcription's currency (descriptors.rs migrated at L3j)
@@ -1597,9 +1578,7 @@ impl PipelineState {
         out.overlay_layout = ctx
             .ffi_device()
             .create_pipeline_layout(&overlay_layout_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "overlay layout")
-            })?;
+            .map_err(|error| RendererError::vk(error, "overlay layout"))?;
 
         let scene_binding = ftypes::VertexInputBindingDescription {
             binding: 0,
@@ -1775,20 +1754,15 @@ impl PipelineState {
         // `modules` (destroyed only after this function returns), the
         // layout and render pass were created into `out` above, and
         // the pipeline cache is the context's own device-lifetime
-        // object; the single requested creation produces no valid
-        // handle on failure, so nothing leaks; the created pipeline is
-        // `out`'s own (finding G)). Interior seam (design §9): the
-        // context's pipeline_cache field is ash-typed — the raw
-        // round-trip collapses at the context-residue landing that
-        // owns the field type (the named edge the L3b sky-era
-        // precedent carries).
-        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        // object (the ffi transcription — the residue sweep's
+        // same-typed handoff); the single requested creation produces
+        // no valid handle on failure, so nothing leaks; the created
+        // pipeline is `out`'s own (finding G)).
+        let cache = ctx.pipeline_cache;
         out.scene_pipeline = ctx
             .ffi_device()
             .create_graphics_pipelines(cache, &scene_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "scene pipeline")
-            })?;
+            .map_err(|error| RendererError::vk(error, "scene pipeline"))?;
 
         if let Some(corner) = &ctx.corner {
             // CA-01: the corner group STAGES here too — the
@@ -1880,9 +1854,7 @@ impl PipelineState {
         out.overlay_pipeline = ctx
             .ffi_device()
             .create_graphics_pipelines(cache, &overlay_info)
-            .map_err(|error| {
-                RendererError::vk(vk::Result::from_raw(error.as_raw()), "overlay pipeline")
-            })?;
+            .map_err(|error| RendererError::vk(error, "overlay pipeline"))?;
 
         Ok(())
     }
@@ -2103,7 +2075,7 @@ impl PipelineState {
         group.lit_layout = ctx
             .ffi_device()
             .create_pipeline_layout(&lit_layout_info)
-            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "lit layout"))?;
+            .map_err(|e| RendererError::vk(e, "lit layout"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::LitLayout)?;
         let stages = [
@@ -2164,15 +2136,14 @@ impl PipelineState {
         // single requested creation produces no valid handle on
         // failure, so nothing leaks; created handle goes to the group's
         // scoped owner (CA-01); the same render pass, depth and
-        // viewport contract as the world pipeline). `pipeline_cache`'s
-        // interior seam (the ash-typed field) is the named edge the
-        // L3b sky-era precedent carries — it collapses at the
-        // context-residue landing that owns the field type.
-        let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+        // viewport contract as the world pipeline). `pipeline_cache`
+        // is the ffi transcription (the residue sweep's same-typed
+        // handoff).
+        let cache = ctx.pipeline_cache;
         group.lit_pipeline = ctx
             .ffi_device()
             .create_graphics_pipelines(cache, &info)
-            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "lit pipeline"))?;
+            .map_err(|e| RendererError::vk(e, "lit pipeline"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::LitPipeline)?;
 
@@ -2213,7 +2184,7 @@ impl PipelineState {
         group.proxy_layout = ctx
             .ffi_device()
             .create_pipeline_layout(&proxy_layout_info)
-            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "proxy layout"))?;
+            .map_err(|e| RendererError::vk(e, "proxy layout"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::ProxyLayout)?;
         let proxy_stages = [
@@ -2306,7 +2277,7 @@ impl PipelineState {
         group.proxy_pipeline = ctx
             .ffi_device()
             .create_graphics_pipelines(cache, &proxy_info)
-            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "proxy pipeline"))?;
+            .map_err(|e| RendererError::vk(e, "proxy pipeline"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::ProxyPipeline)?;
 
@@ -2386,7 +2357,7 @@ impl PipelineState {
         group.rain_pipeline = ctx
             .ffi_device()
             .create_graphics_pipelines(cache, &rain_info)
-            .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "rain pipeline"))?;
+            .map_err(|e| RendererError::vk(e, "rain pipeline"))?;
         ctx.record_corner_pipeline_object();
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::RainPipeline)?;
         Ok(())

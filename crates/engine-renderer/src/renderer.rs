@@ -2,12 +2,8 @@
 //! [`crate::vulkan`]; this module owns the four Vulkan states, exposes the
 //! safe surface, and collects instrumentation.
 
-use ash::vk;
-// The ash Handle trait — L3m's one `.as_raw`-consuming edge
-// (vk::RenderPass::from_raw for SwapchainState::new's kept
-// creation-input face; the ffi side's `from_raw`/`as_raw` are inherent
-// on the transcriptions — no conflict, the L3a pattern).
-use ash::vk::Handle;
+// The L3m render-pass conversion edge is a same-typed handoff now —
+// no ash handle trait or raw round-trip remains at this boundary.
 use engine_core::timing::TimingSamples;
 use std::time::Duration;
 
@@ -820,13 +816,11 @@ impl Renderer {
             crate::CaptureSurfacePreference::default(),
             format,
             color_space,
-            // L3m (pipelines.rs's own migration): PipelineState's
-            // render_pass face is the ffi transcription's now;
-            // SwapchainState::new keeps its vk creation-input param
-            // (the L3f-1 clause — new()'s four head conversions) — the
-            // same-bits conversion happens at THIS named edge
-            // (value-identical).
-            vk::RenderPass::from_raw(pipes.render_pass.as_raw()),
+            // Same-typed end to end since the residue sweep: the
+            // render_pass face and SwapchainState::new's params are the
+            // ffi transcription's own (the L3f-1 creation-input clause
+            // closed at RES-1 — no conversion remains at this edge).
+            pipes.render_pass,
             depth_format,
             // L3l (the lead's pre-ruled site — the L3f-1 collapse):
             // the swapchain state's own handle currency is the ffi
@@ -856,16 +850,12 @@ impl Renderer {
             device_type: ctx.device_type.clone(),
             api_version: ctx.api_version.clone(),
             // L3l (the L3f-1 collapse — the frame band's consumer
-            // reads): the state's present_mode/format fields are the
-            // ffi transcription's now; config's helper faces + the
-            // error surface's Debug form hold vk (the type-literal /
-            // error-surface migrations are the final landing's — seam
-            // 9's name). The same registry bits convert at these
-            // named edges (value-identical — the Debug text identical).
-            present_mode: present_mode_str(vk::PresentModeKHR::from_raw(
-                swapchain.present_mode.as_raw(),
-            ))
-            .to_string(),
+            // reads) + the residue sweep: the state's present_mode,
+            // format, composite-alpha and depth-format faces are all
+            // the ffi transcriptions now; the stats reads are direct.
+            // The Debug rendering is the transcription's ash-compatible
+            // form, so the published strings stay byte-identical.
+            present_mode: present_mode_str(swapchain.present_mode).to_string(),
             supported_present_modes: ctx
                 .supported_present_modes
                 .iter()
@@ -873,11 +863,9 @@ impl Renderer {
                 .collect(),
             composite_alpha: crate::config::composite_alpha_str(swapchain.composite_alpha.mode)
                 .to_string(),
-            // L3l: same named-edge conversion as the present_mode read
-            // above (the state's format field is ffi now; the Debug
-            // form renders the vk face — the same registry bits, the
-            // same text).
-            surface_format: format!("{:?}", vk::Format::from_raw(swapchain.format.as_raw())),
+            // The format face is the ffi transcription (the Debug
+            // rendering matches ash's variant-name form).
+            surface_format: format!("{:?}", swapchain.format),
             extent: (swapchain.extent.width, swapchain.extent.height),
             swapchain_images: swapchain.image_count,
             frames_presented: 0,
