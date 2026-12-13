@@ -1571,3 +1571,32 @@ explicitly; shadow's converter copies the builder-derived value).
 | RES-6 | The pub-face law + zero-allocation posture: the only public-surface type change is the intentional `RendererError` payload/DeviceSelection currency + the `textures::vk` re-export's backing; every consumer named by the census compiles, and the extractor verdict is recorded. No per-frame path gains a collection: raw conversion `.as_raw()`/`from_raw` round-trips are DELETED (not replaced); the context's supported-present-mode map/collect collapses to a direct Vec; the target-helper constructions are stack locals of Copy transcription values; the error-formatting helpers write into the caller's existing `format!` buffer | the pub-face law + priority 6 | DONE (`residue-pub-shape-diff.txt` + `residue-allocation-constructs.txt`; the call-sequence and counter identities in RES-4/RES-7) |
 | RES-7 | The behavior-identity proof: the Vulkan/helper call-sequence multiset+order is IDENTICAL base→landing for every changed consumer file (config 7, descriptors 21, renderer 18, textures 84, capture 7, context 98, frame 61, frame/record 33, post 120, reflection 91, shadow 69, skinned 53, sky 17, pipelines 85, resources 75, staging 66, swapchain 48, vulkan.rs 15); the counter/fault identifier sequence is IDENTICAL (context 122 incl. every target counter + `check_target_fault`); every pre-existing runtime string literal is retained (the only ADDITIONS are the Debug spelling tables' registry-name/format literals in `vulkan.rs` + `textures.rs`, whose rendered output is parity-tested against ash); the Error surface's CA-13/device-loss/refusal fragments stay green | byte-identical behavior + error text | DONE (`residue-call-sequence-identity.txt`, `residue-counter-sequence-identity.txt`, `residue-string-literal-identity.txt`, `residue-debug-parity-tmp.txt`) |
 | RES-8 | The gates (the standing battery; base tree `9e9a2eb6`): the BASE measures **455/0/0** (373 lib + 82 integration — the #258 FA-19 +5 is in this base; the charter's 450 is the pre-#258 figure; the workflow pins are 455) and the landing HELD 455/0/0 debug+release (tests/ ZERO edits); `cargo fmt --all --check` 0; `cargo clippy --locked --workspace --all-targets -- -D warnings` 0; `scripts/ci-count-gate-selftest.sh` + `scripts/ci-docs-gate.sh` 0+0; RED doctors ×2 captured + reverted (the loader-name asked-set drift class + the structural wiring/compile class, including the grown `allocate_memory` seam); the allow audit's DeviceTable.allocate_memory retirement attributed to this landing's consumption (the L3o lesson); Cargo.toml/Cargo.lock byte-identical (ash STAYS for the final landing); the HEAD attestation | the landing's teeth | DONE (`residue-tests-*`, `residue-fmt.txt`, `residue-clippy.txt`, `residue-count-gate.txt`, `residue-docs-gate.txt`, `residue-red-doctor-*.txt`, `residue-allow-audit.txt`, `residue-head-attestation.txt`) |
+
+## The final-removal prep (E-5's DE-4 dossier — frozen tree `03fad870`, 2026-12-13)
+
+The complete dossier (the surface search, the census both sides, the rig-session
+brief, the retirement manifest) lives at
+`~/.local/state/opencode/wave-e5-evidence/final-removal-prep.md`; the repo-side
+digest:
+
+- **The surface**: the manifest's `ash = "0.38.0"` line + description + T-03
+  comment; the lock's ash + libloading (pull-chain verified: engine-renderer →
+  ash → libloading, nothing else); `vulkan/ffi/abi.rs` WHOLLY (the parity
+  battery retires with ash — its job was transcription-vs-ash validation); two
+  doc-comment truth-ups (wrappers.rs:709, platform.rs:174); the tests'
+  `textures::vk` re-export re-points (19 + 1 mentions, byte-identical
+  assertions). sdl3's `ash` feature is ALREADY OFF — no feature change.
+- **The census (both sides)**: dep-census green at 7/7/0/45/55; post-removal
+  predicted 5/5/0/43/53 (both crates sit in exactly the presentation-carrying
+  shapes; the duplicate families are naga-side, unchanged); the script's
+  EXPECTED values move in the same commit as the removal; the renderer suite
+  pin moves 456→437-predicted (abi.rs's 19 in-file parity tests die with it).
+- **The DE-4 paired protocol**: reference tree = pre-removal main; candidate =
+  the removal PR head; the ONLY inter-tree delta is the removal. Legs L-A..L-E
+  per `depelim-e5-de4-rig-plan-draft.md` (the #213 `--capture-frames` harness
+  closed the gap long before the reference commit): the maximal corner route
+  (digests + the allocation census byte-identical + GPU timestamp
+  completeness), the capture-publication SHA-256 equality (plain + composed),
+  the W7 battery set, the corner argv matrix. Gates are EQUALITY, never
+  timing. **§5 item 3: the owner's physical sign-off precedes the final
+  removal's merge — CI/lavapipe is correctness-only.**

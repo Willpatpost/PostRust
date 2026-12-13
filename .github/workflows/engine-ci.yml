@@ -37,6 +37,13 @@ on:
       - "docs/PLAYER-INPUT.md"
       - "docs/dec2*.md"
       - "docs/depelim*.md"
+      # (orchestrator, 2026-12-13 — the #264 no-checks class) The codex
+      # consolidation moved the dependency-elimination seam/design records
+      # into FUTURE-SCRIPTING-AND-DEPS.md; the watch list was never updated
+      # (the #230 paths-filter class, caught when this docs-only PR arrived
+      # with no checks). The docs-gate script already treats it as an entry
+      # document — the watch list now matches.
+      - "docs/FUTURE-SCRIPTING-AND-DEPS.md"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
