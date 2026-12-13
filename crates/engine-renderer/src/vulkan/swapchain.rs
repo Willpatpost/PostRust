@@ -14,16 +14,14 @@
 //! `ctx.ffi_device()` — every count/pointer pair stated explicitly (the
 //! L2b standing law). **L3l (the frame migration — the L3f-1 row's
 //! designated collapse point):** the pub face COLLAPSED — `SwapchainState`'s
-//! ffi-transcription fields (frame.rs's own migration was the inventory's named landing for the field currency) (frame.rs's own
-//! migration was the inventory's named landing for the field currency);
+//! ffi-transcription fields (frame.rs's migration was the inventory's named landing for the field currency);
 //! the boundary conversions at the frame/pipelines/renderer/capture edges
 //! are value-identical same-typed handoffs now (the L3b truth-up law —
-//! deleted, not accumulated). The ONE creation-input face that stays vk:
-//! `new`'s format/color_space/render_pass/depth_format params — their
-//! upstreams (`pick_surface_format`'s return, `PipelineState.render_pass`,
-//! the config depth pick) hold ffi faces until their own migrations (the
-//! L3f-1 record's clause), each converting ONCE at this module's head
-//! (named, value-identical). Behavior is byte-identical: every flip is a
+//! deleted, not accumulated). The creation-input params
+//! (`new`'s format/color_space/render_pass/depth_format) are the ffi
+//! transcription's own faces now — the residue sweep flipped the last
+//! config/pipeline currencies, and the era's head conversions are DELETED
+//! (same-typed handoffs throughout; the L3f-1 clause closed at RES-1). Behavior is byte-identical: every flip is a
 //! value-identical raw transcription of the same bits.
 
 use super::RendererError;
@@ -688,13 +686,10 @@ pub(super) fn recreate_swapchain(
         // transcription — the comparison is same-typed.
         || new_format != swapchain.format
     {
-        // L3m (pipelines.rs's own migration): `PipelineState::new`'s
-        // format faces hold their vk currency as a DESIGNED
-        // creation-input face (the config-currency holds — the
-        // upstreams' faces, the L3l-3 creation-input precedent; the
-        // module converts them ONCE at its head, named); the state's
-        // ffi depth format converts at the call edge (named;
-        // value-identical).
+        // The residue sweep: `PipelineState::new`'s format params and
+        // the state's depth format are the ffi transcription's faces —
+        // same-typed handoffs end to end (the era's creation-input
+        // conversions are DELETED; the L3l-3 precedent closed at RES-1).
         let mut replacement = PipelineState::new(ctx, new_format, depth_format, policy.demo_scene)?;
         // Stage 4 final-review finding A: a replacement pipeline must
         // be fully prepared for dynamic region drawing BEFORE it

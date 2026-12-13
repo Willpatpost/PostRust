@@ -349,11 +349,10 @@ pub(super) fn create_shared_depth_view(
     views: &mut Vec<ftypes::ImageView>,
     what: &str,
 ) -> Result<(), RendererError> {
-    // The context target-helper family keeps its vk info face (the
-    // L3h-7 bastion — the era's builder rides byte-for-byte at the
-    // seam); the format converts at this named edge, and the created
-    // view converts back to the ffi transcription immediately (the
-    // helper's counter ride holds).
+    // The target-helper family's info faces are the ffi
+    // transcriptions' own since the residue sweep (the L3h-7 bastion
+    // closed at RES-1 — no conversions remain at this edge); the
+    // helper's counter ride holds unchanged (census_vram's pins).
     let subresource = ftypes::ImageSubresourceRange {
         aspect_mask: super::depth_aspect(format),
         level_count: 1,

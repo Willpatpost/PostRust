@@ -816,12 +816,10 @@ impl Renderer {
             crate::CaptureSurfacePreference::default(),
             format,
             color_space,
-            // L3m (pipelines.rs's own migration): PipelineState's
-            // render_pass face is the ffi transcription's now;
-            // SwapchainState::new keeps its vk creation-input param
-            // (the L3f-1 clause — new()'s four head conversions) — the
-            // same-bits conversion happens at THIS named edge
-            // (value-identical).
+            // Same-typed end to end since the residue sweep: the
+            // render_pass face and SwapchainState::new's params are the
+            // ffi transcription's own (the L3f-1 creation-input clause
+            // closed at RES-1 — no conversion remains at this edge).
             pipes.render_pass,
             depth_format,
             // L3l (the lead's pre-ruled site — the L3f-1 collapse):
