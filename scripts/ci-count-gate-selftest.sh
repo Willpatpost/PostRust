@@ -468,13 +468,17 @@ n=$(grep -c 'expected_results=' "$wf")
 # renderer 455 = 2171 — the merge-time composition of #258's rebase
 # onto post-#259 main.
 # COMPOSED (2026-12-13, post-#257): core 782 + persist 935 + renderer 455 = 2172.
-aggregate_passed=2179
+# RESIDUE-SWEEP COMPOSE (2026-12-13, delta-derived): main's 2179 + the parity battery +1 = 2180
+# (renderer 456).
+aggregate_passed=2180
 # (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
 # tests move the core shard pin 777 -> 783 (Darwin 706 -> 712,
 # platform-uniform); the shard sum control moves 2161 -> 2167 in
 # step on this branch (MEASURED at f665d6f1).
-aggregate_passed=2179
 # COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
+# (residue remediation, 2026-12-13) The parity battery +1:
+# renderer 455 -> 456; the shard sum control 2172 -> 2173 on this
+# branch (MEASURED at 7accdd5e).
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
