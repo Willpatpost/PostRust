@@ -544,14 +544,10 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=711' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=713' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 711/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
-for lit in 'expected=712' 'expected_ignored=1' 'expected_results=18'; do
-  if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
-done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 712/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 713/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 # COMPOSED (2026-12-13, post-#257/#258/#260): core 784 + persist 935 + renderer 455 = 2174.
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
