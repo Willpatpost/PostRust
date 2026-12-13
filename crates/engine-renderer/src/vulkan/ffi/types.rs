@@ -67,7 +67,7 @@ use core::ffi::{c_char, c_void};
 use core::ptr::{null, null_mut};
 
 // ---------------------------------------------------------------------------
-// API constants (vk.xml <enums name="API Constants">, VK 1.0)
+// API constants (vk.xml enums name="API Constants">, VK 1.0)
 // ---------------------------------------------------------------------------
 
 /// `VK_FALSE` — vk.xml API Constants (VK 1.0 · registry 1.3.281).
@@ -724,7 +724,7 @@ impl DebugUtilsMessengerEXT {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkFramebufferCreateFlags" — bits from vk.xml <enums name="VkFramebufferCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkFramebufferCreateFlags" — bits from vk.xml enums name="VkFramebufferCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -770,7 +770,7 @@ impl core::ops::Not for FramebufferCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueryPoolCreateFlags" — bits from vk.xml <enums name="VkQueryPoolCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueryPoolCreateFlags" — bits from vk.xml enums name="VkQueryPoolCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -816,7 +816,7 @@ impl core::ops::Not for QueryPoolCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkRenderPassCreateFlags" — bits from vk.xml <enums name="VkRenderPassCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkRenderPassCreateFlags" — bits from vk.xml enums name="VkRenderPassCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -862,7 +862,7 @@ impl core::ops::Not for RenderPassCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSamplerCreateFlags" — bits from vk.xml <enums name="VkSamplerCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSamplerCreateFlags" — bits from vk.xml enums name="VkSamplerCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -908,7 +908,7 @@ impl core::ops::Not for SamplerCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineLayoutCreateFlags" — bits from vk.xml <enums name="VkPipelineLayoutCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineLayoutCreateFlags" — bits from vk.xml enums name="VkPipelineLayoutCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -954,7 +954,7 @@ impl core::ops::Not for PipelineLayoutCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineCacheCreateFlags" — bits from vk.xml <enums name="VkPipelineCacheCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineCacheCreateFlags" — bits from vk.xml enums name="VkPipelineCacheCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1000,7 +1000,7 @@ impl core::ops::Not for PipelineCacheCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineDepthStencilStateCreateFlags" — bits from vk.xml <enums name="VkPipelineDepthStencilStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineDepthStencilStateCreateFlags" — bits from vk.xml enums name="VkPipelineDepthStencilStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1046,7 +1046,7 @@ impl core::ops::Not for PipelineDepthStencilStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineDynamicStateCreateFlags" — bits from vk.xml <enums name="VkPipelineDynamicStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineDynamicStateCreateFlags" — bits from vk.xml enums name="VkPipelineDynamicStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1092,7 +1092,7 @@ impl core::ops::Not for PipelineDynamicStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineColorBlendStateCreateFlags" — bits from vk.xml <enums name="VkPipelineColorBlendStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineColorBlendStateCreateFlags" — bits from vk.xml enums name="VkPipelineColorBlendStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1138,7 +1138,7 @@ impl core::ops::Not for PipelineColorBlendStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineMultisampleStateCreateFlags" — bits from vk.xml <enums name="VkPipelineMultisampleStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineMultisampleStateCreateFlags" — bits from vk.xml enums name="VkPipelineMultisampleStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1184,7 +1184,7 @@ impl core::ops::Not for PipelineMultisampleStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineRasterizationStateCreateFlags" — bits from vk.xml <enums name="VkPipelineRasterizationStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineRasterizationStateCreateFlags" — bits from vk.xml enums name="VkPipelineRasterizationStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1230,7 +1230,7 @@ impl core::ops::Not for PipelineRasterizationStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineViewportStateCreateFlags" — bits from vk.xml <enums name="VkPipelineViewportStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineViewportStateCreateFlags" — bits from vk.xml enums name="VkPipelineViewportStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1276,7 +1276,7 @@ impl core::ops::Not for PipelineViewportStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineTessellationStateCreateFlags" — bits from vk.xml <enums name="VkPipelineTessellationStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineTessellationStateCreateFlags" — bits from vk.xml enums name="VkPipelineTessellationStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1322,7 +1322,7 @@ impl core::ops::Not for PipelineTessellationStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineInputAssemblyStateCreateFlags" — bits from vk.xml <enums name="VkPipelineInputAssemblyStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineInputAssemblyStateCreateFlags" — bits from vk.xml enums name="VkPipelineInputAssemblyStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1368,7 +1368,7 @@ impl core::ops::Not for PipelineInputAssemblyStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineVertexInputStateCreateFlags" — bits from vk.xml <enums name="VkPipelineVertexInputStateCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineVertexInputStateCreateFlags" — bits from vk.xml enums name="VkPipelineVertexInputStateCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1414,7 +1414,7 @@ impl core::ops::Not for PipelineVertexInputStateCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineShaderStageCreateFlags" — bits from vk.xml <enums name="VkPipelineShaderStageCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineShaderStageCreateFlags" — bits from vk.xml enums name="VkPipelineShaderStageCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1460,7 +1460,7 @@ impl core::ops::Not for PipelineShaderStageCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDescriptorSetLayoutCreateFlags" — bits from vk.xml <enums name="VkDescriptorSetLayoutCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDescriptorSetLayoutCreateFlags" — bits from vk.xml enums name="VkDescriptorSetLayoutCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1506,7 +1506,7 @@ impl core::ops::Not for DescriptorSetLayoutCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkInstanceCreateFlags" — bits from vk.xml <enums name="VkInstanceCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkInstanceCreateFlags" — bits from vk.xml enums name="VkInstanceCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1547,7 +1547,7 @@ impl core::ops::Not for InstanceCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDeviceCreateFlags" — bits from vk.xml <enums name="VkDeviceCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDeviceCreateFlags" — bits from vk.xml enums name="VkDeviceCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1593,7 +1593,7 @@ impl core::ops::Not for DeviceCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDeviceQueueCreateFlags" — bits from vk.xml <enums name="VkDeviceQueueCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDeviceQueueCreateFlags" — bits from vk.xml enums name="VkDeviceQueueCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1639,7 +1639,7 @@ impl core::ops::Not for DeviceQueueCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueueFlags" — bits from vk.xml <enums name="VkQueueFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueueFlags" — bits from vk.xml enums name="VkQueueFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1688,7 +1688,7 @@ impl core::ops::Not for QueueFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkMemoryPropertyFlags" — bits from vk.xml <enums name="VkMemoryPropertyFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkMemoryPropertyFlags" — bits from vk.xml enums name="VkMemoryPropertyFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1739,7 +1739,7 @@ impl core::ops::Not for MemoryPropertyFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkMemoryHeapFlags" — bits from vk.xml <enums name="VkMemoryHeapFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkMemoryHeapFlags" — bits from vk.xml enums name="VkMemoryHeapFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1785,7 +1785,7 @@ impl core::ops::Not for MemoryHeapFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkAccessFlags" — bits from vk.xml <enums name="VkAccessFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkAccessFlags" — bits from vk.xml enums name="VkAccessFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1839,7 +1839,7 @@ impl core::ops::Not for AccessFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkBufferUsageFlags" — bits from vk.xml <enums name="VkBufferUsageFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkBufferUsageFlags" — bits from vk.xml enums name="VkBufferUsageFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1894,7 +1894,7 @@ impl core::ops::Not for BufferUsageFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkBufferCreateFlags" — bits from vk.xml <enums name="VkBufferCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkBufferCreateFlags" — bits from vk.xml enums name="VkBufferCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1940,7 +1940,7 @@ impl core::ops::Not for BufferCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkShaderStageFlags" — bits from vk.xml <enums name="VkShaderStageFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkShaderStageFlags" — bits from vk.xml enums name="VkShaderStageFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -1990,7 +1990,7 @@ impl core::ops::Not for ShaderStageFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkImageUsageFlags" — bits from vk.xml <enums name="VkImageUsageFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkImageUsageFlags" — bits from vk.xml enums name="VkImageUsageFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2043,7 +2043,7 @@ impl core::ops::Not for ImageUsageFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkImageCreateFlags" — bits from vk.xml <enums name="VkImageCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkImageCreateFlags" — bits from vk.xml enums name="VkImageCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2089,7 +2089,7 @@ impl core::ops::Not for ImageCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkImageViewCreateFlags" — bits from vk.xml <enums name="VkImageViewCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkImageViewCreateFlags" — bits from vk.xml enums name="VkImageViewCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2135,7 +2135,7 @@ impl core::ops::Not for ImageViewCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineCreateFlags" — bits from vk.xml <enums name="VkPipelineCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineCreateFlags" — bits from vk.xml enums name="VkPipelineCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2181,7 +2181,7 @@ impl core::ops::Not for PipelineCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkColorComponentFlags" — bits from vk.xml <enums name="VkColorComponentFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkColorComponentFlags" — bits from vk.xml enums name="VkColorComponentFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2230,7 +2230,7 @@ impl core::ops::Not for ColorComponentFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkFenceCreateFlags" — bits from vk.xml <enums name="VkFenceCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkFenceCreateFlags" — bits from vk.xml enums name="VkFenceCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2279,7 +2279,7 @@ impl core::ops::Not for FenceCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSemaphoreCreateFlags" — bits from vk.xml <enums name="VkSemaphoreCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSemaphoreCreateFlags" — bits from vk.xml enums name="VkSemaphoreCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2325,7 +2325,7 @@ impl core::ops::Not for SemaphoreCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkFormatFeatureFlags" — bits from vk.xml <enums name="VkFormatFeatureFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkFormatFeatureFlags" — bits from vk.xml enums name="VkFormatFeatureFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2374,7 +2374,7 @@ impl core::ops::Not for FormatFeatureFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueryControlFlags" — bits from vk.xml <enums name="VkQueryControlFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueryControlFlags" — bits from vk.xml enums name="VkQueryControlFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2420,7 +2420,7 @@ impl core::ops::Not for QueryControlFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueryResultFlags" — bits from vk.xml <enums name="VkQueryResultFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueryResultFlags" — bits from vk.xml enums name="VkQueryResultFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2470,7 +2470,7 @@ impl core::ops::Not for QueryResultFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkShaderModuleCreateFlags" — bits from vk.xml <enums name="VkShaderModuleCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkShaderModuleCreateFlags" — bits from vk.xml enums name="VkShaderModuleCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2516,7 +2516,7 @@ impl core::ops::Not for ShaderModuleCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCommandPoolCreateFlags" — bits from vk.xml <enums name="VkCommandPoolCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCommandPoolCreateFlags" — bits from vk.xml enums name="VkCommandPoolCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2565,7 +2565,7 @@ impl core::ops::Not for CommandPoolCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCommandBufferResetFlags" — bits from vk.xml <enums name="VkCommandBufferResetFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCommandBufferResetFlags" — bits from vk.xml enums name="VkCommandBufferResetFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2611,7 +2611,7 @@ impl core::ops::Not for CommandBufferResetFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCommandBufferUsageFlags" — bits from vk.xml <enums name="VkCommandBufferUsageFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCommandBufferUsageFlags" — bits from vk.xml enums name="VkCommandBufferUsageFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2660,7 +2660,7 @@ impl core::ops::Not for CommandBufferUsageFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueryPipelineStatisticFlags" — bits from vk.xml <enums name="VkQueryPipelineStatisticFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkQueryPipelineStatisticFlags" — bits from vk.xml enums name="VkQueryPipelineStatisticFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2706,7 +2706,7 @@ impl core::ops::Not for QueryPipelineStatisticFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkMemoryMapFlags" — bits from vk.xml <enums name="VkMemoryMapFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkMemoryMapFlags" — bits from vk.xml enums name="VkMemoryMapFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2752,7 +2752,7 @@ impl core::ops::Not for MemoryMapFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkImageAspectFlags" — bits from vk.xml <enums name="VkImageAspectFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkImageAspectFlags" — bits from vk.xml enums name="VkImageAspectFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2803,7 +2803,7 @@ impl core::ops::Not for ImageAspectFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSubpassDescriptionFlags" — bits from vk.xml <enums name="VkSubpassDescriptionFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSubpassDescriptionFlags" — bits from vk.xml enums name="VkSubpassDescriptionFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2849,7 +2849,7 @@ impl core::ops::Not for SubpassDescriptionFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineStageFlags" — bits from vk.xml <enums name="VkPipelineStageFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkPipelineStageFlags" — bits from vk.xml enums name="VkPipelineStageFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2905,7 +2905,7 @@ impl core::ops::Not for PipelineStageFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSampleCountFlags" — bits from vk.xml <enums name="VkSampleCountFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSampleCountFlags" — bits from vk.xml enums name="VkSampleCountFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -2954,7 +2954,7 @@ impl core::ops::Not for SampleCountFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkAttachmentDescriptionFlags" — bits from vk.xml <enums name="VkAttachmentDescriptionFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkAttachmentDescriptionFlags" — bits from vk.xml enums name="VkAttachmentDescriptionFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3000,7 +3000,7 @@ impl core::ops::Not for AttachmentDescriptionFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCullModeFlags" — bits from vk.xml <enums name="VkCullModeFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCullModeFlags" — bits from vk.xml enums name="VkCullModeFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3050,7 +3050,7 @@ impl core::ops::Not for CullModeFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDescriptorPoolCreateFlags" — bits from vk.xml <enums name="VkDescriptorPoolCreateFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDescriptorPoolCreateFlags" — bits from vk.xml enums name="VkDescriptorPoolCreateFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3096,7 +3096,7 @@ impl core::ops::Not for DescriptorPoolCreateFlags {
     }
 }
 
-/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDependencyFlags" — bits from vk.xml <enums name="VkDependencyFlagBits">.
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDependencyFlags" — bits from vk.xml enums name="VkDependencyFlagBits">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3142,7 +3142,7 @@ impl core::ops::Not for DependencyFlags {
     }
 }
 
-/// VK_KHR_surface · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCompositeAlphaFlagsKHR" — bits from vk.xml <enums name="VkCompositeAlphaFlagBitsKHR">.
+/// VK_KHR_surface · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkCompositeAlphaFlagsKHR" — bits from vk.xml enums name="VkCompositeAlphaFlagBitsKHR">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3191,7 +3191,7 @@ impl core::ops::Not for CompositeAlphaFlagsKHR {
     }
 }
 
-/// VK_KHR_display · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSurfaceTransformFlagsKHR" — bits from vk.xml <enums name="VkSurfaceTransformFlagBitsKHR">.
+/// VK_KHR_display · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSurfaceTransformFlagsKHR" — bits from vk.xml enums name="VkSurfaceTransformFlagBitsKHR">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3237,7 +3237,7 @@ impl core::ops::Not for SurfaceTransformFlagsKHR {
     }
 }
 
-/// VK_KHR_swapchain · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSwapchainCreateFlagsKHR" — bits from vk.xml <enums name="VkSwapchainCreateFlagBitsKHR">.
+/// VK_KHR_swapchain · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkSwapchainCreateFlagsKHR" — bits from vk.xml enums name="VkSwapchainCreateFlagBitsKHR">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3283,7 +3283,7 @@ impl core::ops::Not for SwapchainCreateFlagsKHR {
     }
 }
 
-/// VK_EXT_debug_utils · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDebugUtilsMessageSeverityFlagsEXT" — bits from vk.xml <enums name="VkDebugUtilsMessageSeverityFlagBitsEXT">.
+/// VK_EXT_debug_utils · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDebugUtilsMessageSeverityFlagsEXT" — bits from vk.xml enums name="VkDebugUtilsMessageSeverityFlagBitsEXT">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3333,7 +3333,7 @@ impl core::ops::Not for DebugUtilsMessageSeverityFlagsEXT {
     }
 }
 
-/// VK_EXT_debug_utils · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDebugUtilsMessageTypeFlagsEXT" — bits from vk.xml <enums name="VkDebugUtilsMessageTypeFlagBitsEXT">.
+/// VK_EXT_debug_utils · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDebugUtilsMessageTypeFlagsEXT" — bits from vk.xml enums name="VkDebugUtilsMessageTypeFlagBitsEXT">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3384,7 +3384,7 @@ impl core::ops::Not for DebugUtilsMessageTypeFlagsEXT {
     }
 }
 
-/// VK_EXT_debug_utils · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDebugUtilsMessengerCreateFlagsEXT" — bits from vk.xml <enums name="VkDebugUtilsMessengerCreateFlagBitsEXT">.
+/// VK_EXT_debug_utils · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDebugUtilsMessengerCreateFlagsEXT" — bits from vk.xml enums name="VkDebugUtilsMessengerCreateFlagBitsEXT">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
@@ -3430,7 +3430,7 @@ impl core::ops::Not for DebugUtilsMessengerCreateFlagsEXT {
     }
 }
 
-/// VK_EXT_debug_utils · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDebugUtilsMessengerCallbackDataFlagsEXT" — bits from vk.xml <enums name="VkDebugUtilsMessengerCallbackDataFlagBitsEXT">.
+/// VK_EXT_debug_utils · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml bitmask name="VkDebugUtilsMessengerCallbackDataFlagsEXT" — bits from vk.xml enums name="VkDebugUtilsMessengerCallbackDataFlagBitsEXT">.
 /// Named constants: exactly the bits the measured 21-file surface reads
 /// (enumeration rule recorded in the module docs; ash names verified).
 #[repr(transparent)]
