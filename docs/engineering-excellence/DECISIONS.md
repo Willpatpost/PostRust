@@ -864,12 +864,15 @@ other evidence in its row.
     occupant; a process-local arena identity in every handle makes
     cross-arena use a typed refusal. Measured at a fixed live set of one
     (N = 0…16,384 churn): 2 retained slots, 0 steady-state bookkeeping
-    allocations, and flat lookup at every N (release 8–9 ns). Lookup
-    across live populations 1/64/1,024/4,096: base 3/13/17/27 ns,
-    candidate 2/3/3/3 ns (the same release command); the one-entry
-    constant is a few ns above the ordered map's best case, and flat
-    where the ordered map grows logarithmically. Generation exhaustion
-    retires the slot;
+    allocations, and flat lookup at every N (release ~10 ns, the
+    cold N=0 case 15 ns). Lookup across live populations
+    1/64/1,024/4,096: base 3/13/17/27 ns, candidate 2/2/2/2 ns (the
+    same release command); the one-entry constant is a few ns above
+    the ordered map's best case, and flat where the ordered map grows
+    logarithmically. A release-all after 64 fresh admissions is
+    debug-clean and allocation-free (the review's HIGH regression:
+    the first reserve covered one release per admission, not one per
+    live slot). Generation exhaustion retires the slot;
     foreign, unknown, stale, and double releases are distinct typed
     refusals. Handles are transient, non-serialized capabilities. Evidence:
     `cargo test --locked -p engine-animation --lib

@@ -1125,15 +1125,25 @@ impl<T> SlotMap<T> {
             .try_reserve(1)
             .map_err(|_| ArenaExhausted::SlotSpaceExhausted)?;
         // The slot's eventual release must be infallible: reserve
-        // its free-list entry now, while admission can still refuse.
+        // capacity for EVERY live slot's release entry now, while
+        // admission can still refuse. Reserving one entry per
+        // admission call is not enough — fresh admissions can outrun
+        // the allocator's minimum capacity (the review's HIGH: five
+        // fresh admissions, then the fifth release, broke the old
+        // one-entry reserve).
+        let release_entries = self.free.len() + self.live + 1;
         self.free
-            .try_reserve(1)
+            .try_reserve(release_entries)
             .map_err(|_| ArenaExhausted::SlotSpaceExhausted)?;
         self.slots.push(Slot {
             generation: 1,
             value: Some(value),
         });
         self.live += 1;
+        debug_assert!(
+            self.free.capacity() >= self.free.len() + self.live,
+            "free-list capacity must cover every live slot's release"
+        );
         Ok((index, 1))
     }
 
@@ -1156,11 +1166,16 @@ impl<T> SlotMap<T> {
         if slot.value.is_none() {
             return Err(ArenaReleaseError::AlreadyReleased);
         }
+        // `insert` reserved this slot's free-list entry before the
+        // slot could become live, so the push cannot allocate. The
+        // assertion precedes the mutations: a capacity-invariant
+        // violation must never leave a release half-applied.
+        debug_assert!(
+            self.free.capacity() >= self.free.len() + self.live,
+            "free-list capacity must cover every live slot's release"
+        );
         slot.value = None;
         self.live -= 1;
-        // `insert` reserved this slot's free-list entry before the
-        // slot could become live, so the push cannot allocate.
-        debug_assert!(self.free.len() < self.free.capacity());
         self.free.push(index);
         Ok(())
     }
@@ -3121,6 +3136,34 @@ mod tests {
             ));
         }
         print!("{out}");
+    }
+
+    /// FA-08 regression (the review's HIGH): N FRESH admissions
+    /// followed by N valid releases must stay debug-clean and
+    /// allocate nothing on the release path. The free list must hold
+    /// capacity for every live slot's eventual release, not one entry
+    /// per admission call. At f665d6f1 the capacity stayed at the
+    /// allocator's minimum 4 while five slots went live, so the fifth
+    /// release tripped the debug assertion (and allocated in release).
+    #[test]
+    fn fa08_growing_live_release_all_is_debug_clean_and_allocation_free() {
+        let joints = crate::humanoid_skeleton();
+        let mut arena = SkeletalArena::new();
+        let mut handles = Vec::new();
+        for _ in 0..64 {
+            handles.push(arena.admit_skeleton(&joints).unwrap());
+        }
+        assert_eq!(arena.live_skeletons(), 64);
+        let scope = crowd_alloc_seam::CrowdAllocScope::new();
+        for handle in handles {
+            assert_eq!(arena.release_skeleton(handle), Ok(()));
+        }
+        let (events, bytes) = scope.counted();
+        drop(scope);
+        assert_eq!(arena.live_skeletons(), 0);
+        assert_eq!(arena.skeletons.free.len(), 64);
+        assert_eq!(events, 0, "the release path allocates nothing");
+        assert_eq!(bytes, 0);
     }
 
     /// FA-08: after a released slot is reused, every handle from the
