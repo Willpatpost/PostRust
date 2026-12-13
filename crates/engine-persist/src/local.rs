@@ -324,6 +324,7 @@ impl CanonicalMedium for LocalFileMedium {
     fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
         #[cfg(test)]
         LOCKING_RECORD_READS.with(|count| count.set(count.get() + 1));
+        self.walks.direct_record_reads += 1;
         self.lock()?;
         let decoded = self
             .load_object(id)

@@ -957,3 +957,64 @@ fn pp_b4_an_open_under_a_held_write_lock_is_the_typed_contention() {
     }
     cleanup_db(&path);
 }
+
+// ------------------------------------------- the FA-07 advisory surface
+// (the latest-scene locator's substrate — engine-slice owns the
+// locator; these batteries pin the substrate's own laws)
+
+/// The unwalked open's contract: the connection discipline holds
+/// (a non-WAL database refuses exactly as the verified opens do),
+/// NO trusted cursor is established (zero cold-walk records, no
+/// verified head), the raw observed-head row is readable without
+/// validation, direct record reads count themselves (the FA-07
+/// lookup's measured cost), and the existing dispatch still
+/// cold-walks on demand (the cursor discipline: nothing is trusted
+/// until a walk validates it).
+#[test]
+fn fa07_the_unwalked_open_establishes_no_trusted_cursor() {
+    // A non-WAL database refuses (the connection discipline).
+    let plain = temp_db("unwalked-plain");
+    {
+        let conn = Connection::open(&plain).unwrap();
+        conn.execute_batch("PRAGMA journal_mode=delete;").unwrap();
+    }
+    assert!(SqliteMedium::open_read_only_unwalked(&plain).is_err());
+    cleanup_db(&plain);
+
+    let path = temp_db("unwalked");
+    let mut medium = SqliteMedium::open(&path).unwrap();
+    let founding = founding("unwalked");
+    medium.append(&founding, &[], None).unwrap();
+    drop(medium);
+    let mut at_rest = SqliteMedium::open_read_only_unwalked(&path).unwrap();
+    assert_eq!(at_rest.walk_stats().cold_walk_records, 0);
+    assert_eq!(at_rest.verified_head(), None);
+    assert_eq!(
+        at_rest.observed_head_unverified().unwrap(),
+        Some(founding.id())
+    );
+    // A direct record read counts itself — the locator-served
+    // lookup's measured cost — and only that.
+    at_rest.read_record(&founding.id()).unwrap();
+    assert_eq!(at_rest.walk_stats().direct_record_reads, 1);
+    assert_eq!(at_rest.walk_stats().cold_walk_records, 0);
+    // The dispatch still walks on demand: `head` establishes the
+    // cursor through the full cold walk, never a shortcut (sqlite's
+    // diagnostics map a fresh-establish walk into
+    // `last_append_walked` — the provider stats discipline).
+    assert_eq!(at_rest.head().unwrap(), Some(founding.id()));
+    assert_eq!(at_rest.walk_stats().last_append_walked, 1);
+    assert_eq!(at_rest.verified_head(), Some(founding.id()));
+    // The raw authority row is readable at rest (the FA-07 lookup
+    // stores the copy the walked open validated and compares later
+    // reads against it).
+    let authority = at_rest.authority_row_bytes().unwrap().unwrap();
+    drop(at_rest);
+    let walked = SqliteMedium::open_read_only(&path).unwrap();
+    assert_eq!(
+        walked.authority_row_bytes().unwrap().as_deref(),
+        Some(&authority[..])
+    );
+    drop(walked);
+    cleanup_db(&path);
+}

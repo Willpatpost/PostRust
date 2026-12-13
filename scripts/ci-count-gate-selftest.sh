@@ -450,7 +450,16 @@ n=$(grep -c 'expected_results=' "$wf")
 # move the core shard pin 777 -> 782 (Darwin 706 -> 711,
 # platform-uniform); the shard sum control moves 2161 -> 2166 in
 # step on this branch (MEASURED at 7b5c6006).
-aggregate_passed=2166
+# (fa07, 2026-12-12) The locator's 3 sqlite-gated persist battery
+# tests move the persist shard pin 934 -> 937 (Darwin 931 -> 934,
+# Windows 878 -> 881, platform-uniform); the shard sum control
+# moves 2161 -> 2164 in step (MEASURED at 0620be76).
+# COMPOSED (2026-12-13, the #259 merge + this rebase): the fa07
+# remediation then DELETED the advisory-form witness (-1 g1) and
+# the probe batteries (-2 persist): core 782 + persist 935 +
+# renderer 450 = 2167 — the merge-time composition of #257's
+# rebase onto post-#259 main.
+aggregate_passed=2167
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -537,13 +546,16 @@ blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
 # gates, no new binary — Darwin 925 -> 927, Windows 872 -> 874 by
 # the platform-uniform inference (Linux MEASURED 930/0/14 at the
 # lane tree with the shard persist step's exact command and awk).
-persist_darwin_pin=931
+# (fa07, 2026-12-12) the persist Darwin/Windows literals move with the
+# +3 sqlite-gated substrate tests (931 -> 934, 878 -> 881 — the same
+# platform-uniform compose as the Linux pin's 934 -> 937).
+persist_darwin_pin=932
 if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
   note "persist Darwin pin $persist_darwin_pin present (931 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5 + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform)"
 else
   failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-persist_windows_pin=878
+persist_windows_pin=879
 if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
   note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
 else
@@ -754,7 +766,11 @@ done
 # witness 1; Windows composes 885 -> 903, zero cfg gates); the heavy
 # sum control moves 1251 -> 1269 in step (MEASURED at the lane tree
 # 6ef15657, the workflow's own command pair + awk).
-[ "$heavy_sum_p" -eq 1269 ] && note "the three heavy-group passed pins sum to the current aggregate (1269)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1269"
+# (fa07, 2026-12-12) The locator's 7 library tests move the g1 pin
+# 906 -> 913, Windows composes 903 -> 910 (zero cfg gates); the heavy
+# sum control moves 1269 -> 1276 in step (MEASURED at the lane tree
+# 0620be76, the workflow's own command pair + awk).
+[ "$heavy_sum_p" -eq 1275 ] && note "the three heavy-group passed pins sum to the current aggregate (1275)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1275"
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 

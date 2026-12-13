@@ -88,7 +88,7 @@ mod rows;
 mod walks;
 
 use meta::{
-    META_MIGRATION_PENDING, META_PROVENANCE, SCHEMA_SQL, configure_writable,
+    META_AUTHORITY, META_MIGRATION_PENDING, META_PROVENANCE, SCHEMA_SQL, configure_writable,
     decode_migration_pending, migration_pending_bytes, read_meta_head, read_meta_row,
     verify_authority_row,
 };
@@ -412,12 +412,27 @@ impl SqliteMedium {
         read_only: bool,
         observe: &mut dyn FnMut(&RevisionRecord),
     ) -> Result<Self, MediumError> {
+        let conn = Self::open_checked_connection(&db_path, read_only)?;
+        let medium = Self::finish_open(conn, db_path, read_only, None, observe)?;
+        if !read_only {
+            configure_writable(&medium.conn, &SqliteMediumConfig::default())?;
+        }
+        Ok(medium)
+    }
+
+    /// The connection-discipline half of every open: the flags-moded
+    /// connection, the WAL verification (journal_mode is persistent
+    /// in the database header — queried, never set, and verified on
+    /// the read-only connection too), and the migration-target
+    /// refusal (a pending target is not a live campaign — every open
+    /// mode refuses it, the unwalked read included).
+    fn open_checked_connection(db_path: &Path, read_only: bool) -> Result<Connection, MediumError> {
         let (flags, operation) = if read_only {
             (OpenFlags::SQLITE_OPEN_READ_ONLY, "open read-only")
         } else {
             (OpenFlags::SQLITE_OPEN_READ_WRITE, "open existing database")
         };
-        let conn = Connection::open_with_flags(&db_path, flags | OpenFlags::SQLITE_OPEN_URI)
+        let conn = Connection::open_with_flags(db_path, flags | OpenFlags::SQLITE_OPEN_URI)
             .map_err(|e| sqlite_err(operation, e))?;
         // journal_mode is persistent in the database header — query
         // (never set) on a read-only connection and verify.
@@ -442,11 +457,62 @@ impl SqliteMedium {
                 ),
             });
         }
-        let medium = Self::finish_open(conn, db_path, read_only, None, observe)?;
-        if !read_only {
-            configure_writable(&medium.conn, &SqliteMediumConfig::default())?;
-        }
-        Ok(medium)
+        Ok(conn)
+    }
+
+    /// The FA-07 at-rest read-only open: the connection discipline of
+    /// [`Self::open_read_only`] (the WAL verification and the
+    /// migration-target refusal) WITHOUT the mandatory verified cold
+    /// walk — no trusted cursor is established, and any later
+    /// `head`/`validate` call on the handle cold-walks on demand
+    /// through the existing dispatch (the cursor discipline holds:
+    /// nothing is trusted until a walk validates it). This
+    /// constructor exists for exactly ONE class of caller: a lookup
+    /// that re-verifies every claim against the store's own
+    /// content-addressed bytes and treats every auxiliary row as
+    /// unverified input — every claim re-verified against the
+    /// store's own rows). It is never a substitute for the
+    /// verified open: skipping the cold walk is sound ONLY because
+    /// the caller's own verification (the locator's proven-head
+    /// equality plus the record and object hash checks) replaces it
+    /// for that isolated lookup; the open write path's mandatory
+    /// walk is untouched (the ten-priority FA-07 ruling: cold
+    /// validation still visits all required records).
+    pub fn open_read_only_unwalked(path: impl Into<PathBuf>) -> Result<Self, MediumError> {
+        let db_path = path.into();
+        let conn = Self::open_checked_connection(&db_path, true)?;
+        Ok(SqliteMedium {
+            conn,
+            db_path,
+            cursor: None,
+            read_only: true,
+            fault: None,
+            walks: WalkStats::default(),
+        })
+    }
+
+    /// The raw `meta.head` row — the observed head WITHOUT the walk
+    /// that would validate it. NEVER trusted on its own (the same
+    /// discipline every open applies to the row before its walk
+    /// confirms it): the FA-07 locator consumes it only as an
+    /// equality check against a head a prior verified walk proved,
+    /// and any mismatch degrades to the full walk. A store whose
+    /// head row names a divergent or corrupt chain is caught by that
+    /// walk, never by this accessor.
+    pub fn observed_head_unverified(&self) -> Result<Option<Hash>, MediumError> {
+        read_meta_head(&self.conn)
+    }
+
+    /// The raw `meta.authority` row — readable on every open mode,
+    /// including the at-rest one. NEVER trusted on its own (the same
+    /// discipline every open applies before its walk confirms it):
+    /// the FA-07 lookup stores the copy a VERIFIED walk validated
+    /// (`verify_authority_row` passed against it at open) and later
+    /// reads compare against that stored copy — a post-walk tamper
+    /// degrades the lookup to the walked fallback, which refuses
+    /// exactly as the verified opens do.
+    pub fn authority_row_bytes(&self) -> Result<Option<Vec<u8>>, MediumError> {
+        read_meta_row(&self.conn, META_AUTHORITY)
     }
 
     /// §6.1's target lifecycle (the review corrective): opens the
@@ -894,6 +960,7 @@ impl CanonicalMedium for SqliteMedium {
     }
 
     fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+        self.walks.direct_record_reads += 1;
         let bytes = load_record_verified(&self.conn, id)?;
         RevisionRecord::decode(&bytes).map_err(MediumError::Format)
     }

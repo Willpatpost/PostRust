@@ -3242,3 +3242,480 @@ fn remove_object_refuses_while_parented_to() {
     reopened.close().unwrap();
     remove_scratch_root(&root);
 }
+
+/// journal.rs:312's pattern, verbatim in shape (the audit's own
+/// unrelated-record fixture — the FA-07 batteries' K dial).
+fn append_unrelated_records(dir: &Path, count: usize) {
+    use engine_persist::{AppendOutcome, RevisionRecord};
+    let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+    let mut head = medium
+        .head()
+        .unwrap()
+        .expect("a created project has a head");
+    for step in 0..count {
+        let epoch = medium.read_record(&head).unwrap().epoch;
+        let record = RevisionRecord::regular(head, epoch, 10_000 + step as u64)
+            .with_idempotency_key(format!("postrust/test-history-noise/{step}").into_bytes());
+        head = match medium.append(&record, &[], Some(head)).unwrap() {
+            AppendOutcome::Accepted { id, .. } => id,
+            other => panic!("the unrelated append must be accepted: {other:?}"),
+        };
+    }
+}
+
+/// The FA-07 K-slope battery (the RED witness at base 64766cfb
+/// measured this invariant through the then-production walk and
+/// FAILED at [4, 20, 260] — the audited 1/17/257 class; evidence
+/// ~/.local/state/opencode/fa07-evidence/red-at-base-64766cfb.txt;
+/// the pre-remediation head b7d5c8de additionally failed the forged
+/// prior-revision witness — red-prior-revision-at-b7d5c8de.txt):
+/// the latest-document lookup's record reads are FLAT in unrelated
+/// history. The measurement drives the production seam
+/// `ProjectService::load_document` delegates to (the session's
+/// walk-proven facts + the at-rest re-verification), and the reads
+/// are the medium's own deterministic counters, never asserted.
+#[test]
+fn fa07_latest_document_lookup_reads_are_flat_in_unrelated_history() {
+    let mut reads = Vec::new();
+    for unrelated in [0usize, 16, 256] {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let service = ProjectService::create(&dir).unwrap();
+        let born = service.document().encode();
+        service.close().unwrap();
+        append_unrelated_records(&dir, unrelated);
+        // The open's mandatory walk proves the session anchor (the
+        // observed head and the newest scene record under it); the
+        // production lookup then serves from those facts.
+        let service = ProjectService::open(&dir).unwrap();
+        let (served, report) = crate::app::scene::load_latest_document(
+            &dir.join("store.db"),
+            &service.latest,
+            &service.authority_row,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Anchored,
+            "the session anchor serves the lookup"
+        );
+        assert_eq!(served.encode(), born, "the same authored bytes at every K");
+        // The public API delegates to the same seam.
+        assert_eq!(service.load_document().unwrap().encode(), born);
+        reads.push(report.record_reads);
+        drop(service);
+        remove_scratch_root(&root);
+    }
+    assert!(
+        reads.iter().all(|count| *count <= 2) && reads[1] == reads[2],
+        "the latest-document lookup's reads are a CONSTANT bounded by the head \
+         record and the named scene record, never growing with unrelated history \
+         (measured {reads:?} at K=0/16/256 — K=0 reads one fewer because the head \
+         IS the named scene record)"
+    );
+    assert_eq!(
+        reads[1], 2,
+        "the anchored lookup reads exactly the head record and the named scene record"
+    );
+}
+
+/// The acceptance's same-authored-bytes law at every K, over all
+/// three audited scenarios: the v2 born document, the runtime-only
+/// legacy root (the walk-proven absence — zero record reads), and
+/// the v1 migrated head. The anchored document must be
+/// byte-identical to the verified walk's own selection.
+#[test]
+fn fa07_the_anchor_serves_the_same_authored_bytes_at_every_k() {
+    for unrelated in [0usize, 16, 256] {
+        // ---- the v2 born document.
+        let root = scratch_root();
+        let dir = root.join("project");
+        let service = ProjectService::create(&dir).unwrap();
+        let born = service.document().encode();
+        service.close().unwrap();
+        append_unrelated_records(&dir, unrelated);
+        let service = ProjectService::open(&dir).unwrap();
+        let (served, report) = crate::app::scene::load_latest_document(
+            &dir.join("store.db"),
+            &service.latest,
+            &service.authority_row,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap();
+        assert_eq!(report.path, crate::app::scene::LatestLookupPath::Anchored);
+        assert_eq!(served.encode(), born);
+        drop(service);
+        remove_scratch_root(&root);
+
+        // ---- the runtime-only legacy root: no scene-family
+        // revision exists; the walk-proven absence serves the
+        // recovery default with ZERO record reads, matching the
+        // verified walk's own unfounded selection.
+        let root = scratch_root();
+        let dir = root.join("project");
+        let runtime = crate::app::ProjectRuntime::create(&dir).unwrap();
+        runtime.close().unwrap();
+        append_unrelated_records(&dir, unrelated);
+        let default_bytes = SceneDocument::from_v1_object(&SceneObject::default())
+            .unwrap()
+            .encode();
+        let service = ProjectService::open(&dir).unwrap();
+        // The unfounded form NEVER serves flat (an absence claim has
+        // no bounded sound re-verification): the walked fallback
+        // establishes the recovery default exactly as the
+        // pre-locator lookup did.
+        let (served, report) = crate::app::scene::load_latest_document(
+            &dir.join("store.db"),
+            &service.latest,
+            &service.authority_row,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Walk,
+            "the absence claim always takes the walked fallback"
+        );
+        assert_eq!(served.encode(), default_bytes);
+        drop(service);
+        remove_scratch_root(&root);
+
+        // ---- the v1 migrated head: the anchor names the v1 scene
+        // record; the served document is its explicit migration,
+        // byte-identical to the verified walk's selection.
+        let root = scratch_root();
+        let dir = root.join("project");
+        create_v1_project(&dir, &[[4.0, 0.0, 0.0]]);
+        append_unrelated_records(&dir, unrelated);
+        let (mut walk_medium, record) = SqliteMedium::open_read_only_with_latest(
+            dir.join("store.db"),
+            crate::app::scene::SCENE_FAMILY.as_bytes(),
+        )
+        .unwrap();
+        let walked = match crate::app::scene::decode_document_record(
+            &mut walk_medium,
+            record,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap()
+        {
+            crate::app::scene::DocumentHead::Document(document)
+            | crate::app::scene::DocumentHead::Migrated(document) => document,
+            crate::app::scene::DocumentHead::Unfounded(_) => panic!("a v1 project has a head"),
+        };
+        drop(walk_medium);
+        let service = ProjectService::open(&dir).unwrap();
+        let (served, report) = crate::app::scene::load_latest_document(
+            &dir.join("store.db"),
+            &service.latest,
+            &service.authority_row,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Anchored,
+            "a migrated head is served by the anchor (its own domain decoder)"
+        );
+        // The bounded constant (the head record plus the named scene
+        // record — one fewer when the head IS the named record).
+        assert!(report.record_reads <= 2);
+        assert_eq!(served.encode(), walked.encode());
+        drop(service);
+        remove_scratch_root(&root);
+    }
+}
+
+/// The compatible historical lookup + the unproven-facts case: a
+/// lookup with no walk-proven anchor (the pre-locator shape — every
+/// chain ever written serves here) is served by the mandatory
+/// verified walk — the legacy cost, with its honest measured slope —
+/// and the service open's own walk establishes the anchor.
+#[test]
+fn fa07_unproven_facts_fall_back_to_the_verified_walk_and_the_open_proves_them() {
+    let mut reads = Vec::new();
+    for unrelated in [0usize, 256] {
+        let root = scratch_root();
+        let dir = root.join("project");
+        create_v1_project(&dir, &[[2.0, 0.0, 0.0]]);
+        append_unrelated_records(&dir, unrelated);
+        // No service boundary has opened this project: no walk has
+        // proven any anchor — the pre-locator compatibility shape.
+        let unproven = crate::app::scene::LatestSceneFacts {
+            proven_head: engine_persist::Hash::ZERO,
+            scene: None,
+        };
+        let (served, report) = crate::app::scene::load_latest_document(
+            &dir.join("store.db"),
+            &unproven,
+            &[],
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap();
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Walk,
+            "unproven facts degrade to the verified walk"
+        );
+        reads.push(report.record_reads);
+        // The walk's own answer, bit-compared.
+        let (mut walk_medium, record) = SqliteMedium::open_read_only_with_latest(
+            dir.join("store.db"),
+            crate::app::scene::SCENE_FAMILY.as_bytes(),
+        )
+        .unwrap();
+        let walked = match crate::app::scene::decode_document_record(
+            &mut walk_medium,
+            record,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap()
+        {
+            crate::app::scene::DocumentHead::Document(document)
+            | crate::app::scene::DocumentHead::Migrated(document) => document,
+            crate::app::scene::DocumentHead::Unfounded(_) => panic!("a v1 project has a head"),
+        };
+        drop(walk_medium);
+        assert_eq!(served.encode(), walked.encode());
+        // The service open's walk proves the anchor.
+        let service = ProjectService::open(&dir).unwrap();
+        let (proven, report) = crate::app::scene::load_latest_document(
+            &dir.join("store.db"),
+            &service.latest,
+            &service.authority_row,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap();
+        assert_eq!(report.path, crate::app::scene::LatestLookupPath::Anchored);
+        assert_eq!(proven.encode(), walked.encode());
+        drop(service);
+        remove_scratch_root(&root);
+    }
+    assert_eq!(
+        reads[1] - reads[0],
+        256,
+        "the fallback walk's honest slope: one record read per unrelated revision (measured {reads:?})"
+    );
+}
+
+/// THE RECENCY WITNESS (the review's BLOCKER, at its remediated
+/// shape): once a NEWER scene revision exists above the facts'
+/// scene record — a foreign scene append moving the head — the
+/// lookup must NEVER serve the facts' record as latest. The head
+/// drift degrades to the walk, which selects the NEWEST family
+/// record; the same holds for an uncertain append (`Unknown`:
+/// installed → the head drifts and the walk reconciles; not
+/// installed → the head holds and the facts remain the proven
+/// truth — pinned by `unknown_outcomes_are_real_sqlite_commit_windows`).
+#[test]
+fn fa07_a_newer_scene_revision_never_serves_stale_facts() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let service = ProjectService::create(&dir).unwrap();
+    let born = service.document().encode();
+    drop(service);
+    // The OLD facts, captured BEFORE the newer scene revision lands
+    // (a walk over the born document's state: its head and its
+    // scene record).
+    let (walk_medium, record) = SqliteMedium::open_read_only_with_latest(
+        dir.join("store.db"),
+        crate::app::scene::SCENE_FAMILY.as_bytes(),
+    )
+    .unwrap();
+    let prior_scene = record.as_ref().unwrap().id();
+    let prior_content = record.unwrap().content_refs[0];
+    let stale_head = walk_medium.verified_head().unwrap();
+    let authority = walk_medium.authority_row_bytes().unwrap().unwrap();
+    drop(walk_medium);
+    // A second, NEWER scene revision through the frozen v1 seam on
+    // the closed project (the review's prior-revision attack
+    // material, now on the OTHER side: the facts name the OLD
+    // revision and the chain moved above it).
+    {
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let object = SceneObject {
+            translation: [6.0, 0.0, 0.0],
+            ..SceneObject::default()
+        };
+        crate::app::scene::save(&mut medium, &object, 77).unwrap();
+        drop(medium);
+    }
+    let stale_facts = crate::app::scene::LatestSceneFacts {
+        proven_head: stale_head,
+        scene: Some((prior_scene, prior_content)),
+    };
+    let (served, report) = crate::app::scene::load_latest_document(
+        &dir.join("store.db"),
+        &stale_facts,
+        &authority,
+        &DOCUMENT_DECODE_LIMITS,
+    )
+    .unwrap();
+    assert_eq!(
+        report.path,
+        crate::app::scene::LatestLookupPath::Walk,
+        "stale facts never serve once the head moved"
+    );
+    assert_ne!(
+        served.encode(),
+        born,
+        "the NEWEST scene revision serves — never the stale facts' record"
+    );
+    // And the in-session shape: an open service whose head drifts
+    // under it (a rogue writer bypassing the journal lock) also
+    // degrades to the walk and serves the newest revision.
+    let service = ProjectService::open(&dir).unwrap();
+    {
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let object = SceneObject {
+            translation: [8.0, 0.0, 0.0],
+            ..SceneObject::default()
+        };
+        crate::app::scene::save(&mut medium, &object, 78).unwrap();
+        drop(medium);
+    }
+    let durable = service.load_document().unwrap();
+    assert_ne!(
+        durable.encode(),
+        born,
+        "the newest revision serves through the service"
+    );
+    drop(service);
+    remove_scratch_root(&root);
+}
+
+/// The invalid-anchor shapes (the review's forged-locator classes at
+/// their remediated form — facts that fail re-verification): facts
+/// naming a nonexistent record, a real record outside the scene
+/// family, a mismatched content commitment, a nonexistent head
+/// record, and a wrong authority-row copy — every shape degrades to
+/// the walk and stays correct. The positive control: the exact
+/// walked truth serves.
+#[test]
+fn fa07_facts_that_fail_reverification_fall_back() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let service = ProjectService::create(&dir).unwrap();
+    let born = service.document().encode();
+    drop(service);
+    let service = ProjectService::open(&dir).unwrap();
+    // The walked truth (the positive control's material) and a real
+    // non-scene record for the wrong-family shape.
+    let (walk_medium, record) = SqliteMedium::open_read_only_with_latest(
+        dir.join("store.db"),
+        crate::app::scene::SCENE_FAMILY.as_bytes(),
+    )
+    .unwrap();
+    let scene_record = record.as_ref().unwrap().id();
+    let scene_content = record.unwrap().content_refs[0];
+    let proven_head = walk_medium.verified_head().unwrap();
+    let authority = walk_medium.authority_row_bytes().unwrap().unwrap();
+    drop(walk_medium);
+    let unrelated_record = {
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let mut id = medium.head().unwrap().unwrap();
+        loop {
+            let record = medium.read_record(&id).unwrap();
+            let is_scene = record
+                .idempotency_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(crate::app::scene::SCENE_FAMILY.as_bytes()));
+            if !is_scene {
+                break id;
+            }
+            id = record.parent.expect("the chain reaches non-scene records");
+        }
+    };
+    drop(service);
+
+    let lookup = |facts: &crate::app::scene::LatestSceneFacts, authority: &[u8]| {
+        crate::app::scene::load_latest_document(
+            &dir.join("store.db"),
+            facts,
+            authority,
+            &DOCUMENT_DECODE_LIMITS,
+        )
+        .unwrap()
+    };
+    let facts = |scene: Option<(engine_persist::Hash, engine_persist::Hash)>| {
+        crate::app::scene::LatestSceneFacts { proven_head, scene }
+    };
+    let bogus = hash_object(b"a record that does not exist");
+    let invalid_shapes = [
+        facts(Some((bogus, bogus))),
+        facts(Some((unrelated_record, hash_object(b"anything")))),
+        facts(Some((scene_record, engine_persist::Hash::ZERO))),
+        facts(None),
+    ];
+    for invalid in &invalid_shapes {
+        let (served, report) = lookup(invalid, &authority);
+        assert_eq!(
+            report.path,
+            crate::app::scene::LatestLookupPath::Walk,
+            "facts that fail re-verification never serve ({invalid:?})"
+        );
+        assert_eq!(served.encode(), born, "the fallback stays correct");
+    }
+    // A nonexistent head record degrades identically.
+    let headless = crate::app::scene::LatestSceneFacts {
+        proven_head: bogus,
+        scene: Some((scene_record, scene_content)),
+    };
+    let (served, report) = lookup(&headless, &authority);
+    assert_eq!(report.path, crate::app::scene::LatestLookupPath::Walk);
+    assert_eq!(served.encode(), born);
+    // A wrong authority-row copy (the post-walk tamper shape — the
+    // comparison is symmetric) degrades identically.
+    let (served, report) = lookup(&facts(Some((scene_record, scene_content))), b"not the row");
+    assert_eq!(report.path, crate::app::scene::LatestLookupPath::Walk);
+    assert_eq!(served.encode(), born);
+    // The positive control: the exact walked truth serves flat (the
+    // head record plus the named scene record — one fewer when the
+    // head IS the named record, this project's shape after create).
+    let (served, report) = lookup(&facts(Some((scene_record, scene_content))), &authority);
+    assert_eq!(report.path, crate::app::scene::LatestLookupPath::Anchored);
+    assert!(report.record_reads <= 2);
+    assert_eq!(served.encode(), born);
+    remove_scratch_root(&root);
+}
+
+/// The publication cost, recorded separately (the acceptance's own
+/// accounting): an accepted save re-establishes the anchor from the
+/// append's own receipt at ZERO additional record reads — the one
+/// record read on the publication path is the pre-existing
+/// parent-epoch check — and the re-anchored lookup serves the saved
+/// document's bytes (the scene record IS the head: one record read).
+#[test]
+fn fa07_a_save_reanchors_at_zero_additional_record_reads() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let service = ProjectService::create(&dir).unwrap();
+    let born_root = service.root().to_path_buf();
+    drop(service);
+    let mut service = ProjectService::open(&born_root).unwrap();
+    let before = service.writer.walk_stats().direct_record_reads;
+    let mut object = service.object().clone();
+    object.translation = [7.0, 0.0, 0.0];
+    let next = service.document().with_object(object).unwrap();
+    let receipt = service.save_document(&next).unwrap();
+    assert!(receipt.changed);
+    let after = service.writer.walk_stats().direct_record_reads;
+    assert_eq!(
+        after - before,
+        1,
+        "the publication path reads exactly the parent-epoch record; the anchor adds none"
+    );
+    let (served, report) = crate::app::scene::load_latest_document(
+        &dir.join("store.db"),
+        &service.latest,
+        &service.authority_row,
+        &DOCUMENT_DECODE_LIMITS,
+    )
+    .unwrap();
+    assert_eq!(report.path, crate::app::scene::LatestLookupPath::Anchored);
+    assert_eq!(report.record_reads, 1, "the new scene record is the head");
+    assert_eq!(served.encode(), next.encode());
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}

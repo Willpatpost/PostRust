@@ -235,6 +235,16 @@ pub struct ProjectService {
     /// this service's authored value. Neither may be followed by a
     /// write derived from the now-untrusted in-memory value.
     write_refusal: Option<AppendOutcome>,
+    /// The FA-07 session anchor: the latest-scene facts the open's
+    /// mandatory walk proved (and every accepted append
+    /// re-established from its own receipt) plus the authority-row
+    /// copy that walk validated. `load_document`'s flat path serves
+    /// only under these facts' head-equality + hash re-verification;
+    /// any drift or failure degrades to the walked fallback. The
+    /// initial value is unproven (create's born append replaces it
+    /// before the service is ever returned).
+    latest: scene::LatestSceneFacts,
+    authority_row: Vec<u8>,
     /// Whether the journal head's scene content IS the current
     /// document's v2 encoding — the FA-24 no-op condition. False
     /// after opening a v1 head (the required first upgrade is a
@@ -256,9 +266,20 @@ impl ProjectService {
         })?;
         let writer = SqliteMedium::open_existing(runtime.root.join("store.db"))
             .map_err(|error| ServiceError::Refusal(format!("open project database: {error}")))?;
+        let authority_row = writer
+            .authority_row_bytes()
+            .map_err(|error| ServiceError::Refusal(format!("read project authority: {error:?}")))?
+            .ok_or_else(|| {
+                ServiceError::Refusal("the founded project carries no authority row".to_owned())
+            })?;
         let mut service = Self {
             writer,
             runtime,
+            latest: scene::LatestSceneFacts {
+                proven_head: engine_persist::Hash::ZERO,
+                scene: None,
+            },
+            authority_row,
             document: born.clone(),
             #[cfg(feature = "presentation")]
             ops: OpStack::new(),
@@ -298,7 +319,39 @@ impl ProjectService {
         .map_err(|error| {
             ServiceError::Refusal(format!("read project {}: {error}", runtime.root.display()))
         })?;
+        // The FA-07 session anchor: capture the walk's own selection
+        // (the record's identity and single content object) BEFORE
+        // the decode consumes it, then keep the facts only after the
+        // decode proved the record decodable (a malformed family
+        // record refuses the open below exactly as before — the
+        // anchor never outlives a refusal) together with the head
+        // the walk verified and the authority row it validated.
+        let walked_scene =
+            record
+                .as_ref()
+                .and_then(|record| match record.content_refs.as_slice() {
+                    [content] => Some((record.id(), *content)),
+                    _ => None,
+                });
         let (document, head_stores_document) = Self::decode_head(&mut writer, record)?;
+        let proven_head = writer
+            .verified_head()
+            .expect("a service open follows a founded campaign");
+        let authority_row = writer
+            .authority_row_bytes()
+            .map_err(|error| {
+                ServiceError::Refusal(format!(
+                    "read project authority for {}: {error:?}",
+                    runtime.root.display()
+                ))
+            })?
+            .ok_or_else(|| {
+                ServiceError::Refusal("the founded project carries no authority row".to_owned())
+            })?;
+        let latest = scene::LatestSceneFacts {
+            proven_head,
+            scene: walked_scene,
+        };
         #[cfg(feature = "presentation")]
         let history = {
             let head = writer.verified_head();
@@ -313,6 +366,8 @@ impl ProjectService {
         Ok(Self {
             writer,
             runtime,
+            latest,
+            authority_row,
             document,
             #[cfg(feature = "presentation")]
             ops: OpStack::new(),
@@ -404,18 +459,28 @@ impl ProjectService {
     /// Loads the authored document at the journal head — v2 by its
     /// `/2` decoder, a v1 head through the explicit migration. This
     /// read does not replace the service's current value; `open` is
-    /// the boundary operation that loads into a live session.
+    /// the boundary operation that loads into a live session. The
+    /// FA-07 session anchor serves the lookup when its facts hold
+    /// (a flat number of record reads — see
+    /// `scene::load_latest_document`; the served bytes are read
+    /// from disk and hash-verified, so the audit still observes the
+    /// durable truth independently of the writer's in-memory
+    /// document); any drift or failed re-verification degrades to
+    /// the mandatory verified walk, which remains exactly the
+    /// pre-locator lookup for every chain ever written.
     pub fn load_document(&self) -> ServiceResult<SceneDocument> {
         // An explicit audit must observe disk independently of the writer.
         let root = self.root();
-        let (mut audit, record) = SqliteMedium::open_read_only_with_latest(
-            root.join("store.db"),
-            scene::SCENE_FAMILY.as_bytes(),
+        let (document, _report) = scene::load_latest_document(
+            &root.join("store.db"),
+            &self.latest,
+            &self.authority_row,
+            &DOCUMENT_DECODE_LIMITS,
         )
         .map_err(|error| {
             ServiceError::Refusal(format!("read project {}: {error}", root.display()))
         })?;
-        Self::decode_head(&mut audit, record).map(|(document, _)| document)
+        Ok(document)
     }
 
     fn decode_head(
@@ -632,11 +697,27 @@ impl ProjectService {
     /// drops until reopen re-derives it from the chain.
     fn absorb_outcome(&mut self, document: &SceneDocument, outcome: &AppendOutcome) {
         match outcome {
-            AppendOutcome::Accepted { .. } => {
+            AppendOutcome::Accepted { id, .. } => {
                 self.document = document.clone();
                 self.recovery_required = false;
                 self.write_refusal = None;
                 self.head_stores_document = true;
+                // The FA-07 session anchor's save-boundary refresh:
+                // the append's own receipt IS the proof (the new
+                // record is the head and the newest scene revision
+                // by construction), so the facts update in memory —
+                // no auxiliary write, nothing to interrupt. An
+                // uncertain append (`Unknown` below) needs no
+                // invalidation either way: if the candidate
+                // installed, the observed head drifts from these
+                // facts and the lookup degrades to the walk; if it
+                // did not, the head is unchanged and the facts
+                // remain the walk-proven truth.
+                let content = engine_persist::hash::hash_object(&document.encode());
+                self.latest = scene::LatestSceneFacts {
+                    proven_head: *id,
+                    scene: Some((*id, content)),
+                };
             }
             AppendOutcome::Unknown { .. } => {
                 self.recovery_required = true;
