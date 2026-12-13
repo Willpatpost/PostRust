@@ -4190,6 +4190,80 @@ body.
 
 ---
 
+## R4-DEBUG-REPLAY — the transferable bug report / replay verifier (2026-12-13)
+
+**The demand (plan §5, D2-R4-debug).** The scripted replay fixture proves
+the determinism pillar inside one process; the plan requires the PRODUCT
+form: a report a first operator records that a second operator reproduces
+with the package alone — binding build identity, project revision, asset
+hashes, starting snapshot, ordered inputs, ticks, and expected
+fingerprints; replayed offline in a fresh process; reporting the first
+divergent tick/domain for a deliberately changed input, a wrong asset, an
+incompatible schema, and a mismatched build.
+
+**The shape.** One package directory: `report.txt` (the bound record) plus
+`inputs/` (the copied authorized assets). The verifier is two CLI modes on
+the existing binary (`--replay-record` / `--replay-verify`) — no new target,
+no new dependency (engine-core's hand-rolled SHA-256 and FNV fingerprinters
+are the digests). Admission checks run fail-closed in order (format
+version, build identity + revision stamps, asset digests + name safety),
+then the replay drives the report's own script from its own snapshot one
+tick at a time, comparing per-tick digests; the first mismatch is the
+first divergent tick with its state domains (player-trace, crate-dynamics).
+The witness battery is pure black-box (spawns the binary; compiles at the
+base revision; 9/9 RED at base through the honest door — the base binary
+refuses the modes).
+
+**Trade 1 — plain text, not the house wire.** The report is a
+line-oriented, fixed-order TEXT format, deliberately operator-readable and
+operator-editable: a bug report a human can open, diff, and tamper with
+(the divergent-class arms are constructed exactly that way). The safety the
+binary wire's versioning would have given is carried by the strict
+fail-closed parser (every line's exact shape, ascending contiguous tick
+rows, segment table pinned to the stated total), the format-version
+refusal, and the asset-name path-escape guard. The existing wire formats
+are untouched — the report is a NEW artifact (the charter's constraint).
+
+**Trade 2 — per-tick digests, not checkpoints + bisection.** The record
+carries the trace and dynamics digests at EVERY executed tick (210 rows,
+~14 KB), not only at segment boundaries. Rejected: checkpoint digests with
+runtime bisection between them — the first-divergent-tick report would be
+checkpoint-bounded and would need a reference re-run to locate; the per-tick
+table makes the report exact and the verifier a single ascending scan that
+stops at the first mismatch (no work past divergence). The fixture's pinned
+checkpoints remain the in-repo pin; the boundary-tie witness pins the
+package's rows at the boundaries to them (one record, two readouts).
+
+**Trade 3 — build/revision mismatch refuses at admission.** A report
+recorded under a different engine version, digest-algorithm tag, or
+built-from revision refuses BEFORE replay, naming the field and both
+values — the digests are meaningless across builds, so replaying them
+would misreport an execution divergence. Strictness disclosed: the check
+includes the tree-status stamp, so a dirty-built binary refuses against a
+clean-built record (uncommitted changes can change behavior; the refusal
+names everything, and re-recording on a clean build is the remedy).
+
+**Trade 4 — the asset binding is package integrity, not room provenance.**
+The manifest's SHA-256 binds the bytes the package CARRIES to the bytes
+the recording stood on (a wrong asset diverges at tick 0, before any
+execution). It does NOT prove the engine's compiled room came from those
+bytes — that tie is the play tables' own layout-oracle battery's editorial
+discipline. Disclosed residual: an edited `layout.json` with stale play
+tables would still hash consistently; the drift gate for that class is the
+oracle's, not the report's.
+
+**Offline and fresh-process by construction.** The verifier reads no
+clock, no environment, no network, and no file outside the package; the
+build identity comes from the binary's own compile-time provenance stamps
+(the E5/FA-03 surface), so no git invocation runs at verify time. The
+verdict bytes are a pure function of the package (no paths in the output)
+— the transfer witness pins byte-identical verdicts across locations and
+byte-identical packages across recordings.
+
+Commands, exit statuses, and tree SHAs: the PR body.
+
+---
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

@@ -260,7 +260,7 @@ fn the_package_alone_replays_offline_in_a_fresh_process_from_a_clean_directory()
         )
     );
     assert!(
-        lines[2].starts_with("replay-verify: revision commit=")
+        lines[2].starts_with("replay-verify: revision: commit=")
             && lines[2].contains(" tree=")
             && lines[2].contains(" provenance="),
         "the revision line echoes the report's recorded stamps:\n{stdout_transferred}"
@@ -476,7 +476,7 @@ fn a_mismatched_revision_refuses_typed_naming_the_field_and_both_values() {
         .unwrap()
         .to_owned();
     let wrong = revision_line.replacen(&commit, "not-the-recorded-commit", 1);
-    tamper_report(&copied, &revision_line, &wrong);
+    tamper_report(&copied, revision_line, &wrong);
 
     let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
     let stdout = String::from_utf8_lossy(&output.stdout);
