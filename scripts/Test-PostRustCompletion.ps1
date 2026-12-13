@@ -51,6 +51,8 @@ $parsers = @{
 $samples = @{
     '--benchmark-perf-sweep' = 'baseline-1 '
     '--demo-persist' = '.\Campaign '
+    '--replay-record' = 'pkg '
+    '--replay-verify' = 'pkg '
     '--scene' = 'garage '
     '--soak' = '1 '
 }
