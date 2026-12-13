@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-docs-gate.sh — the E1 docs gate (project review, 2026-11-29).
 #
-# Run two checks on the maintained documentation.
+# Run three checks on the maintained documentation and its CI trigger.
 #
 #   1. Link check: every LOCAL Markdown link in the maintained entry
 #      documents resolves to a file in the tree (http(s)/mailto and
@@ -17,12 +17,22 @@
 #      the cargo-metadata workspace members — no omission (a crate
 #      silently missing from the contributor map) and no phantom (a
 #      removed crate still advertised).
+#   3. Pull-request trigger inventory: the workflow's pull_request
+#      doc paths are EXACTLY ENTRY_DOCS — every entry document is
+#      watched, and no other docs path/glob is watched. This is the
+#      #230/#264 no-checks class: the docs gate already treated a
+#      consolidated guide as an entry document while the workflow
+#      filter still named retired paths, so a docs-only PR could
+#      arrive with no required checks. The push filter deliberately
+#      stays docs-free (the PR run validates the tree); a wholesale
+#      docs/** watch is rejected here rather than silently broadening
+#      the trigger.
 #
 # Check the full maintained collection. Retired records are addressed
 # by their immutable GitHub links in the engineering index.
 #
-# bash + grep + awk + cargo metadata only (runs locally and as a CI
-# step on every OS; no build required — cargo metadata --no-deps
+# bash + grep + awk + sort + cargo metadata only (runs locally and as
+# a CI step on every OS; no build required — cargo metadata --no-deps
 # parses manifests without compiling).
 
 set -u
@@ -105,6 +115,54 @@ for doc in $ENTRY_DOCS; do
     note "$doc: local links resolve"
   fi
 done
+
+# The pull_request filter's doc paths, one per line, exactly as written.
+# (Event/paths state is tracked explicitly so a job key or a later event
+# cannot leak into the result.)
+pull_request_paths() {
+  awk '
+    /^  [[:alnum:]_-]+:/ {
+      in_pr = ($0 == "  pull_request:")
+      in_paths = 0
+    }
+    in_pr && /^    paths:/ { in_paths = 1; next }
+    in_paths && /^    [[:alnum:]_-]+:/ { in_paths = 0 }
+    in_paths && /^[[:space:]]*-[[:space:]]*/ {
+      path = $0
+      sub(/^[[:space:]]*-[[:space:]]*/, "", path)
+      sub(/^"/, "", path)
+      sub(/"[[:space:]]*$/, "", path)
+      print path
+    }
+  ' .github/workflows/engine-ci.yml
+}
+
+echo "pull_request entry-document path filter:"
+before=$failures
+printf '%s\n' $ENTRY_DOCS | sort -u > "$tmp/entry-doc-paths"
+if [ ! -f .github/workflows/engine-ci.yml ]; then
+  failed ".github/workflows/engine-ci.yml is missing (the entry-document trigger cannot be checked)"
+  : > "$tmp/watched-doc-paths"
+else
+  pull_request_paths | awk '
+    $0 == "README.md" || $0 == "AGENTS.md" || $0 ~ /^docs\// { print }
+  ' | sort -u > "$tmp/watched-doc-paths"
+fi
+while IFS= read -r doc; do
+  [ -n "$doc" ] || continue
+  if ! grep -qxF "$doc" "$tmp/watched-doc-paths"; then
+    failed "$doc is in ENTRY_DOCS but is not a pull_request path (a docs-only PR would get no checks)"
+  fi
+done < "$tmp/entry-doc-paths"
+while IFS= read -r doc; do
+  [ -n "$doc" ] || continue
+  if ! grep -qxF "$doc" "$tmp/entry-doc-paths"; then
+    failed ".github/workflows/engine-ci.yml watches non-entry doc path $doc (keep the trigger exact — no docs/** or retired globs)"
+  fi
+done < "$tmp/watched-doc-paths"
+if [ "$failures" -eq "$before" ]; then
+  note "pull_request doc paths match ENTRY_DOCS exactly ($(awk 'END {print NR}' "$tmp/entry-doc-paths") documents)"
+fi
 
 echo "README crate inventory (cargo metadata):"
 members=$(cargo metadata --no-deps --format-version 1 \
