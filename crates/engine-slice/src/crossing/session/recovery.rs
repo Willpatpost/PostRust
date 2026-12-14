@@ -212,11 +212,20 @@ impl<S: MediumSource> SessionCrossing<S> {
         // duplicate keys), re-read and strictly decoded. Any drift
         // or failed re-verification degrades to the find descent —
         // today's exact behavior.
-        let founding = index
-            .founding
-            .ok_or(PipelineError::Medium(MediumError::Chain {
-                rule: "unfounded",
-            }))?;
+        // (FA-07X review remediation 4) THE FOUNDING DRIFT FALLBACK:
+        // the index's founding is valid only under the head the walk
+        // verified. A stale-unfounded index over a chain founded
+        // SINCE the walk re-derives the founding from the CURRENT
+        // chain (the pre-fix probe's own behavior — it derived from
+        // the current chain every time) instead of refusing
+        // "unfounded".
+        let founding = match index.founding {
+            Some(founding) if medium.head().map_err(PipelineError::Medium)? == index.head => {
+                founding
+            }
+            _ => engine_persist::reclaim::founding_identity_medium(&mut medium)
+                .map_err(PipelineError::Medium)?,
+        };
         let installed = installed_binding_at(&mut medium, index, &founding)?;
         let bound_identities = match &installed {
             Some((_id, binding)) => {
@@ -426,6 +435,21 @@ impl<S: MediumSource> SessionCrossing<S> {
         //    the bound journal scan) run unchanged, and the
         //    pipeline's verifier collection rides the index under
         //    its head-drift guard.
+        //    (FA-07X review remediation 3) THE JOIN-TIME HEAD GUARD:
+        //    the pre-fix join re-derived the founding and the
+        //    binding AT JOIN TIME (after the journal open); the flat
+        //    facts are valid only under the head they were derived
+        //    under. Any drift in the journal-open window re-derives
+        //    both exactly as the pre-fix join did.
+        let (founding, installed) = if medium.head().map_err(PipelineError::Medium)? == index.head {
+            (founding, installed)
+        } else {
+            let founding = engine_persist::reclaim::founding_identity_medium(&mut medium)
+                .map_err(PipelineError::Medium)?;
+            let installed = find_installed_journal_root_binding(&mut medium, &founding)
+                .map_err(PipelineError::Medium)?;
+            (founding, installed)
+        };
         let mut crossing = Self::join_and_construct(
             source,
             medium,
@@ -738,7 +762,16 @@ fn latest_snapshot_at_indexed<M: CanonicalMedium>(
     if medium.head()? != index.head {
         return latest_snapshot_from(medium);
     }
+    // (FA-07X review remediation 1) THE GAP LATCH: the pre-index
+    // descent follows RAW PARENTS and refuses at a missing parent —
+    // a session snapshot at or below an authenticated skip jump is
+    // never served flat; the selection falls back to the descent,
+    // which refuses exactly where the parent chain refuses.
+    let mut crossed_gap = false;
     for revision in &index.revisions {
+        if revision.gap_above {
+            crossed_gap = true;
+        }
         let Some(content) = revision.content_refs.first().copied() else {
             // The founding record carries no content (the only
             // content-less indexed revision); the descent skips it
@@ -763,6 +796,14 @@ fn latest_snapshot_at_indexed<M: CanonicalMedium>(
         };
         if !is_session_object(&bytes) {
             continue;
+        }
+        if crossed_gap {
+            // The newest session object sits at or below a gap the
+            // walk crossed: the parent descent REFUSES at the
+            // missing parent above it — the descent is the authority
+            // (its refusal is the pre-index behavior for every chain
+            // ever written).
+            return latest_snapshot_from(medium);
         }
         // The descent's own completion (verbatim): the object
         // constructs ONCE, hashes, and restores — the content

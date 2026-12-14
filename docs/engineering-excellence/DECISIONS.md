@@ -1122,7 +1122,22 @@ missing-database refusal door.
 anchor's theorem: the index is valid only under the head the walk verified —
 a foreign or uncertain append moves `meta.head`) and re-verifies exactly what
 it serves; any drift or failed re-verification runs the pre-index derivation,
-which IS the former behavior for every chain ever written. The disclosed
+which IS the former behavior for every chain ever written. The first review
+round (REQUEST-CHANGES, 1 HIGH + 2 MEDIUM + 1 LOW — the indexed/fallback
+equivalence class) tightened four guards, each RED-first at the pre-fix
+source: **(1) the gap latch** — the walk crosses authenticated skip jumps
+while the pre-index descent follows RAW PARENTS and refuses at a missing
+parent, so `IndexedRevision::gap_above` (the collector detects a jump as the
+mismatch between the previous record's parent and the next visited record)
+latches in the selection: a session snapshot at or below a gap is never
+served flat — the descent refuses exactly where the parent chain refuses;
+**(2) the boundary scan scans EVERY directory of the boundary record** —
+last-wins and the conflicting-founding refusal, exactly the verifier walk's
+own descent; **(3) the join-time head guard** — the pre-fix join re-derived
+the founding and the binding after the journal open, so a drift in that
+window re-derives both at the join; **(4) the founding drift fallback** — a
+stale-unfounded index over a since-founded chain re-derives the founding
+from the current chain instead of refusing "unfounded". The disclosed
 residual is the FA-07 locator's own class: a mid-recovery corruption of
 record rows below an unchanged head (bypassing SQLite's write serialization)
 is not re-read — it can never yield wrong served bytes (every served record

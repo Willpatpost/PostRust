@@ -67,6 +67,14 @@ pub struct IndexedRevision {
     /// campaign the verifier's collection and the crossing's join
     /// consume; every other revision is `None`).
     pub founding: Option<(AuthorityMode, String)>,
+    /// (FA-07X review remediation 1) Whether the walk reached this
+    /// record THROUGH a gap — an authenticated skip jump over a
+    /// reclaimed (or excluded) range immediately above it. The
+    /// pre-index snapshot descent follows RAW PARENTS and REFUSES at
+    /// a missing parent: a session snapshot at or below a gap is
+    /// never served flat — the selection falls back to the descent,
+    /// which refuses exactly where the parent chain refuses.
+    pub gap_above: bool,
     /// The revision's content commitments, in record order.
     pub content_refs: Vec<Hash>,
 }
@@ -106,6 +114,14 @@ pub(crate) struct IndexCollector {
     /// The FIRST observed record's epoch — the head's (the walk
     /// visits newest first).
     head_epoch: Option<u64>,
+    /// The previous observed record's parent — the linkage the
+    /// gap detection compares against (the walk visits newest
+    /// first; consecutive visited records are parent-linked except
+    /// across authenticated skip jumps).
+    last_parent: Option<Hash>,
+    /// Whether a skip jump has been observed (the gap latch): every
+    /// indexed record at or below the first gap carries it.
+    crossed_gap: bool,
 }
 
 impl IndexCollector {
@@ -114,6 +130,19 @@ impl IndexCollector {
         if self.head_epoch.is_none() {
             self.head_epoch = Some(record.epoch);
         }
+        // (FA-07X review remediation 1) THE GAP DETECTION: the walk
+        // visits newest first and every visited record's parent is
+        // the next visit EXCEPT across a skip jump (a missing parent
+        // crossed under an authenticated skip table). A mismatch
+        // between the previous record's parent and this record's
+        // identity is exactly the jump — the gap above this record —
+        // and every indexed record at or below it latches the flag
+        // (the pre-index descent refuses at the missing parent, so a
+        // snapshot at or below the gap is never served flat).
+        if self.last_parent.is_some_and(|parent| record.id() != parent) {
+            self.crossed_gap = true;
+        }
+        self.last_parent = record.parent;
         let founding = match &record.kind {
             RecordKind::Founding {
                 authority,
@@ -133,6 +162,7 @@ impl IndexCollector {
             epoch: record.epoch,
             idempotency_key: record.idempotency_key.clone(),
             founding,
+            gap_above: self.crossed_gap,
             content_refs: record.content_refs.clone(),
         });
     }

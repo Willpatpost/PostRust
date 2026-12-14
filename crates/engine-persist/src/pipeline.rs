@@ -1481,6 +1481,11 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                     // never decoded here.
                     continue;
                 }
+                // (FA-07X review remediation 2) EVERY directory of the
+                // boundary record is scanned — the walk's own descent
+                // never stops at the first: the LAST directory wins,
+                // and a CONFLICTING founding refuses exactly where
+                // the walk refuses.
                 let directory = crate::residency::ConfirmedLedgerDirectory::decode(&bytes)
                     .map_err(PipelineError::Format)?;
                 match (&self.founding, self.founding_id) {
@@ -1505,7 +1510,6 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                     directory,
                 });
                 boundary = Some(position);
-                break;
             }
             if boundary.is_some() {
                 break;
