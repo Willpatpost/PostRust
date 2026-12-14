@@ -48,6 +48,18 @@
 //! authored translation re-derives the identical course (the
 //! deterministic re-derivation the physics replay battery pins).
 //!
+//! ## The restore boundary (D3)
+//!
+//! A play session is exactly ONE authored crate. A dynamics snapshot
+//! is valid data even when it holds zero, several, or a differently
+//! shaped body, so restore validates the one-crate invariant BEFORE
+//! installing anything: malformed wire bytes, an empty world, a
+//! multi-body world, and a single body with the wrong authored
+//! geometry/material are all typed refusals, and every refusal leaves
+//! the prior session untouched (never the old zero-body panic, never
+//! a partial install). The legitimate mid-course state — center,
+//! velocity, sleep, tick, and identity — restores unchanged.
+//!
 //! ## The presentation contract (E9, ratified)
 //!
 //! The camera and the third-person body proxy derive from the
@@ -89,11 +101,13 @@
 //! composition keeps the play core; the window/renderer route (the
 //! hub's wiring) stays behind the `presentation` feature.
 
+use std::fmt;
 use std::time::Duration;
 
 use engine_core::{
-    BodySpec, CameraMode, CollisionWorld, DynamicsConfig, DynamicsWorld, KinematicPusher,
-    MoveIntent, PlayerDriver, PlayerState, StaticCollider, camera_pose_obstructed, player_box,
+    BodySpec, CameraMode, CollisionWorld, DynamicBody, DynamicsConfig, DynamicsWorld,
+    KinematicPusher, MoveIntent, PlayerDriver, PlayerState, StaticCollider, camera_pose_obstructed,
+    player_box,
 };
 
 use crate::player_demo::{DEMO_TICK_HZ, demo_player_config};
@@ -129,6 +143,14 @@ const WALL_COLLIDERS: [StaticCollider; 3] = [
 /// own drift gate to the layout oracle).
 const CRATE_LOCAL_MIN: [f32; 3] = [-0.5, 0.0, -0.5];
 const CRATE_LOCAL_MAX: [f32; 3] = [0.5, 1.0, 0.5];
+/// The authored crate's half extents — the exact authored dimensions
+/// every restorable body must keep (the center/velocity/sleep state
+/// is the legitimate mid-course state the wire carries).
+const CRATE_HALF_EXTENTS: [f32; 3] = [
+    (CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0]) * 0.5,
+    (CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1]) * 0.5,
+    (CRATE_LOCAL_MAX[2] - CRATE_LOCAL_MIN[2]) * 0.5,
+];
 
 /// The play world's movement bounds: the room's INTERIOR (the walls'
 /// inner faces on X and −Z; the floor's front edge on +Z — the open
@@ -172,24 +194,61 @@ fn room_dynamics_config() -> DynamicsConfig {
 /// arithmetic for the authored local bounds, so the body's box IS
 /// the static form's box, bit for bit).
 fn crate_body_spec(crate_translation: [f32; 3]) -> BodySpec {
-    let half = [
-        (CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0]) * 0.5,
-        (CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1]) * 0.5,
-        (CRATE_LOCAL_MAX[2] - CRATE_LOCAL_MIN[2]) * 0.5,
-    ];
     let center = [
         crate_translation[0] + (CRATE_LOCAL_MIN[0] + CRATE_LOCAL_MAX[0]) * 0.5,
         crate_translation[1] + (CRATE_LOCAL_MIN[1] + CRATE_LOCAL_MAX[1]) * 0.5,
         crate_translation[2] + (CRATE_LOCAL_MIN[2] + CRATE_LOCAL_MAX[2]) * 0.5,
     ];
     BodySpec {
-        half,
+        half: CRATE_HALF_EXTENTS,
         center,
         velocity: [0.0; 3],
         mass: CRATE_MASS,
         restitution: CRATE_RESTITUTION,
         friction: CRATE_FRICTION,
     }
+}
+
+/// The restored world's ONE body, admitted only when it is the
+/// authored crate this session can simulate. Zero and multiple bodies
+/// are valid dynamics data but violate the session's one-crate
+/// invariant; a single body with the wrong authored geometry/material
+/// is valid data in the wrong shape. Nothing is installed on error.
+fn admitted_restored_crate(dynamics: &DynamicsWorld) -> Result<&DynamicBody, RestoreDynamicsError> {
+    let body = match dynamics.bodies() {
+        [] => return Err(RestoreDynamicsError::ZeroBodies),
+        [body] => body,
+        bodies => {
+            return Err(RestoreDynamicsError::MultipleBodies {
+                count: bodies.len(),
+            });
+        }
+    };
+    let geometry_matches = body.half().map(f32::to_bits) == CRATE_HALF_EXTENTS.map(f32::to_bits);
+    if !geometry_matches {
+        return Err(RestoreDynamicsError::IncompatibleCrate {
+            reason: CrateIncompatibility::Geometry,
+        });
+    }
+    let material_matches = body.mass().to_bits() == CRATE_MASS.to_bits()
+        && body.restitution().to_bits() == CRATE_RESTITUTION.to_bits()
+        && body.friction().to_bits() == CRATE_FRICTION.to_bits();
+    if !material_matches {
+        return Err(RestoreDynamicsError::IncompatibleCrate {
+            reason: CrateIncompatibility::Material,
+        });
+    }
+    Ok(body)
+}
+
+/// The session's one crate, by the runtime invariant (constructed at
+/// start; the restore boundary is the only seam that could ever
+/// replace it, and it refuses every other shape).
+fn session_crate(dynamics: &DynamicsWorld) -> &DynamicBody {
+    dynamics
+        .bodies()
+        .first()
+        .expect("the session's crate body (constructed at start, never removed)")
 }
 
 /// One play session's phase: RUNNING advances on the live clock;
@@ -199,6 +258,84 @@ fn crate_body_spec(crate_translation: [f32; 3]) -> BodySpec {
 pub enum PlayPhase {
     Running,
     Paused,
+}
+
+/// Why the play session refused a dynamics-state restore. Every
+/// variant is FAIL-CLOSED: the prior dynamics, player world, and
+/// session state are left exactly as they were.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreDynamicsError {
+    /// The bytes are not an admitted `engine-core/dynamics-save/1`
+    /// value (the house wire decoder's own typed refusal).
+    Decode(engine_core::SaveError),
+    /// A valid dynamics world with no bodies — valid data, but the
+    /// play session's invariant is exactly ONE crate.
+    ZeroBodies,
+    /// A valid dynamics world carrying more bodies than the session
+    /// can represent.
+    MultipleBodies { count: usize },
+    /// One body, but not the authored crate this session simulates.
+    IncompatibleCrate { reason: CrateIncompatibility },
+}
+
+/// The authored-crate property a single restored body failed to
+/// preserve. Position, velocity, sleep, tick, and identity state are
+/// legitimate mid-course state and are not constrained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrateIncompatibility {
+    /// The body's half extents differ from the authored crate's.
+    Geometry,
+    /// The body's mass, restitution, or friction differs from the
+    /// authored crate's material.
+    Material,
+}
+
+impl fmt::Display for CrateIncompatibility {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Geometry => f.write_str("its half extents differ from the authored crate's"),
+            Self::Material => {
+                f.write_str("its mass/restitution/friction differ from the authored crate's")
+            }
+        }
+    }
+}
+
+impl fmt::Display for RestoreDynamicsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decode(error) => write!(f, "the dynamics snapshot was not admitted: {error}"),
+            Self::ZeroBodies => f.write_str(
+                "the play session requires exactly one crate body, but the snapshot contains \
+                 zero; the prior session was left unchanged",
+            ),
+            Self::MultipleBodies { count } => write!(
+                f,
+                "the play session requires exactly one crate body, but the snapshot contains \
+                 {count}; the prior session was left unchanged"
+            ),
+            Self::IncompatibleCrate { reason } => write!(
+                f,
+                "the snapshot's single body is not this play session's authored crate ({reason}); \
+                 the prior session was left unchanged"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RestoreDynamicsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Decode(error) => Some(error),
+            Self::ZeroBodies | Self::MultipleBodies { .. } | Self::IncompatibleCrate { .. } => None,
+        }
+    }
+}
+
+impl From<engine_core::SaveError> for RestoreDynamicsError {
+    fn from(error: engine_core::SaveError) -> Self {
+        Self::Decode(error)
+    }
 }
 
 /// The readout's one-frame snapshot — the roadmap's "readout of tick
@@ -315,7 +452,7 @@ impl PlaySession {
         };
         let dt = 1.0 / (DEMO_TICK_HZ as f32);
         self.dynamics.step(&self.static_room, &[pusher], dt);
-        player_world_with_crate(&self.static_room, &self.dynamics)
+        player_world_with_crate(&self.static_room, session_crate(&self.dynamics))
     }
 
     /// One live frame: RUNNING advances the driver on the full raw
@@ -352,7 +489,10 @@ impl PlaySession {
             };
             let dt = 1.0 / (DEMO_TICK_HZ as f32);
             dynamics.step(static_room, &[pusher], dt);
-            Some(player_world_with_crate(static_room, dynamics))
+            Some(player_world_with_crate(
+                static_room,
+                session_crate(dynamics),
+            ))
         });
     }
 
@@ -523,11 +663,21 @@ impl PlaySession {
     /// scripted prefix — the replay pillar; the physics-replay
     /// battery pins the restored continuation identical to the
     /// uninterrupted run at every checkpoint).
-    pub fn restore_dynamics_state(&mut self, bytes: &[u8]) -> Result<(), engine_core::SaveError> {
+    ///
+    /// THE ONE-CRATE BOUNDARY: the session can only ever hold its
+    /// single authored crate, so the decoded world is validated
+    /// BEFORE any assignment. A valid empty world, a multi-body
+    /// world, or a one-body world with the wrong authored shape is a
+    /// typed refusal; a refusal leaves this session completely
+    /// unchanged.
+    pub fn restore_dynamics_state(&mut self, bytes: &[u8]) -> Result<(), RestoreDynamicsError> {
         let mut decoder = engine_core::Decoder::new(bytes);
         let restored = DynamicsWorld::decode(&mut decoder, room_dynamics_config())?;
+        let body = admitted_restored_crate(&restored)?;
+        let world = player_world_with_crate(&self.static_room, body);
+        // Both values are fully prepared: the install itself is
+        // infallible, so a refusal can never be a partial install.
         self.dynamics = restored;
-        let world = player_world_with_crate(&self.static_room, &self.dynamics);
         self.driver.set_world(world);
         Ok(())
     }
@@ -611,19 +761,12 @@ fn room_static_world() -> CollisionWorld {
 /// work per tick — the documented v0 cost (the in-place collider
 /// update is the recorded rung for the first real scene whose
 /// static population makes the rebuild measurable).
-fn player_world_with_crate(
-    static_room: &CollisionWorld,
-    dynamics: &DynamicsWorld,
-) -> CollisionWorld {
+fn player_world_with_crate(static_room: &CollisionWorld, body: &DynamicBody) -> CollisionWorld {
     let mut world = CollisionWorld::new(static_room.ground_y());
     for collider in static_room.colliders() {
         world = world.with_collider(*collider);
     }
-    let (min, max) = dynamics
-        .bodies()
-        .first()
-        .expect("the session's crate body (constructed at start, never removed)")
-        .bounds();
+    let (min, max) = body.bounds();
     world = world.with_collider(StaticCollider { min, max });
     if let Some(bounds) = static_room.bounds() {
         world = world.with_bounds(bounds.min, bounds.max);
@@ -666,6 +809,50 @@ mod tests {
 
     fn frame_ns(nanos: u64) -> Duration {
         Duration::from_nanos(nanos)
+    }
+
+    fn encode_world(world: &DynamicsWorld) -> Vec<u8> {
+        let mut encoder = engine_core::Encoder::new();
+        world.encode(&mut encoder);
+        encoder.into_bytes()
+    }
+
+    /// Everything a restore can touch, captured so every refusal can
+    /// prove the prior session survives unchanged.
+    #[derive(Debug, PartialEq)]
+    struct SessionWitness {
+        dynamics: Vec<u8>,
+        readout: PlayReadout,
+        trace: String,
+        presented: PlayerState,
+        phase: PlayPhase,
+        step_requested: bool,
+        world_colliders: Vec<StaticCollider>,
+        world_bounds: Option<StaticCollider>,
+        world_ground_y: f32,
+        world_bounds_refused: bool,
+    }
+
+    impl SessionWitness {
+        fn capture(session: &PlaySession) -> Self {
+            let world = session.driver.world();
+            Self {
+                dynamics: session.dynamics_state(),
+                readout: session.readout(),
+                trace: session.fingerprint_hex(),
+                presented: session.presented(),
+                phase: session.phase(),
+                step_requested: session.step_requested,
+                world_colliders: world.colliders().to_vec(),
+                world_bounds: world.bounds().copied(),
+                world_ground_y: world.ground_y(),
+                world_bounds_refused: world.bounds_refused(),
+            }
+        }
+
+        fn assert_preserved(&self, session: &PlaySession, label: &str) {
+            assert_eq!(&Self::capture(session), self, "{label}");
+        }
     }
 
     /// The drift gate: the play world's tables ARE the layout
@@ -1301,38 +1488,99 @@ mod tests {
         for _ in 0..20 {
             session.frame(frame_ns(TICK_PERIOD_NS), forward());
         }
-        let before_dynamics = session.dynamics_state();
-        let before_readout = session.readout();
-        let before_trace = session.fingerprint_hex();
-        let before_presented = session.presented();
-        let before_world = session.driver.world().clone();
-        let before_phase = session.phase();
+        let before = SessionWitness::capture(&session);
+        let empty = encode_world(&DynamicsWorld::new(session.dynamics().config()));
 
-        let mut encoder = engine_core::Encoder::new();
-        engine_core::DynamicsWorld::new(session.dynamics().config()).encode(&mut encoder);
-        let empty = encoder.into_bytes();
+        assert_eq!(
+            session.restore_dynamics_state(&empty),
+            Err(RestoreDynamicsError::ZeroBodies)
+        );
+        before.assert_preserved(&session, "the empty snapshot");
+    }
 
-        let refusal = session.restore_dynamics_state(&empty);
-        assert!(refusal.is_err(), "the empty snapshot must be refused");
+    /// D3 — THE MULTIPLE-BODY SNAPSHOT: a valid dynamics world with
+    /// two bodies is also incompatible with the one-crate session;
+    /// it is a typed refusal, never a partial install.
+    #[test]
+    fn a_multiple_body_dynamics_snapshot_is_refused_and_the_session_is_preserved() {
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let before = SessionWitness::capture(&session);
+        let mut world = DynamicsWorld::new(session.dynamics().config());
+        world
+            .add_body(&crate_body_spec([0.0, 0.0, -1.0]))
+            .expect("the first fixture body admits");
+        world
+            .add_body(&crate_body_spec([1.0, 0.0, -1.0]))
+            .expect("the second fixture body admits");
+
         assert_eq!(
-            session.dynamics_state(),
-            before_dynamics,
-            "the installed dynamics are untouched"
+            session.restore_dynamics_state(&encode_world(&world)),
+            Err(RestoreDynamicsError::MultipleBodies { count: 2 })
         );
-        assert_eq!(session.readout(), before_readout, "the tick/player state holds");
-        assert_eq!(session.fingerprint_hex(), before_trace, "the trace holds");
-        assert_eq!(session.presented(), before_presented, "the presented pose holds");
-        assert_eq!(session.phase(), before_phase, "the phase holds");
-        assert_eq!(
-            session.driver.world().colliders(),
-            before_world.colliders(),
-            "the player's world mirror holds"
-        );
-        assert_eq!(session.driver.world().bounds(), before_world.bounds());
-        assert_eq!(
-            session.driver.world().ground_y(),
-            before_world.ground_y(),
-            "the world's ground holds"
-        );
+        before.assert_preserved(&session, "the multiple-body snapshot");
+    }
+
+    /// D3 — THE INCOMPATIBLE SINGLE BODY: exactly one body is not
+    /// enough — the session can only simulate its authored crate. A
+    /// wrong half-extent shape or authored material is refused typed,
+    /// with the prior session preserved.
+    #[test]
+    fn an_incompatible_single_body_snapshot_is_refused_and_the_session_is_preserved() {
+        let base = crate_body_spec([0.0, 0.0, -1.0]);
+        let cases = [
+            (
+                "geometry",
+                BodySpec {
+                    half: [0.25, 0.5, 0.5],
+                    ..base
+                },
+                CrateIncompatibility::Geometry,
+            ),
+            (
+                "mass",
+                BodySpec {
+                    mass: CRATE_MASS + 1.0,
+                    ..base
+                },
+                CrateIncompatibility::Material,
+            ),
+            (
+                "restitution",
+                BodySpec {
+                    restitution: 0.5,
+                    ..base
+                },
+                CrateIncompatibility::Material,
+            ),
+            (
+                "friction",
+                BodySpec {
+                    friction: CRATE_FRICTION + 0.1,
+                    ..base
+                },
+                CrateIncompatibility::Material,
+            ),
+        ];
+        for (label, spec, reason) in cases {
+            let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+            for _ in 0..20 {
+                session.frame(frame_ns(TICK_PERIOD_NS), forward());
+            }
+            let before = SessionWitness::capture(&session);
+            let mut world = DynamicsWorld::new(session.dynamics().config());
+            world
+                .add_body(&spec)
+                .expect("the incompatible fixture body is valid dynamics data");
+
+            assert_eq!(
+                session.restore_dynamics_state(&encode_world(&world)),
+                Err(RestoreDynamicsError::IncompatibleCrate { reason }),
+                "{label}"
+            );
+            before.assert_preserved(&session, label);
+        }
     }
 }

@@ -349,6 +349,12 @@ impl DynamicBody {
         self.id
     }
 
+    /// The body's half extents from its center (m) — the authored
+    /// geometry a consumer can compare against its own fixed shape.
+    pub fn half(&self) -> [f32; 3] {
+        self.half
+    }
+
     /// The center position (m).
     pub fn center(&self) -> [f32; 3] {
         self.center
@@ -362,6 +368,16 @@ impl DynamicBody {
     /// The mass (kg).
     pub fn mass(&self) -> f32 {
         self.mass
+    }
+
+    /// The coefficient of restitution.
+    pub fn restitution(&self) -> f32 {
+        self.restitution
+    }
+
+    /// The Coulomb friction coefficient μ.
+    pub fn friction(&self) -> f32 {
+        self.friction
     }
 
     /// The world-space box (min, max) — the mirror form the player's
