@@ -722,6 +722,34 @@ fn a_symlinked_asset_path_refuses_typed_never_followed() {
         stdout.contains("replay-verify: divergence unsafe-asset-name"),
         "the refusal names the unsafe path:\n{stdout}"
     );
+
+    // The confirmation round's foldable LOW, folded with its
+    // witness: the INPUTS DIRECTORY ITSELF may not be a symlink
+    // either — the guard starts at the door (a symlinked `inputs`
+    // relocated every asset read outside the package at the
+    // pre-fold tree; the reviewer's PoC).
+    let package = record_canonical("symlinked-inputs");
+    let copied = transfer_package(&package, "symlinked-inputs-clean");
+    let inputs = copied.join("inputs");
+    let relocated = copied.join("the-real-inputs");
+    std::fs::rename(&inputs, &relocated).unwrap();
+    std::os::unix::fs::symlink(&relocated, &inputs).unwrap();
+    let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "a symlinked inputs directory is a malformed package (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict schema"),
+        "the verdict names the schema domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence unsafe-asset-name"),
+        "the refusal names the unsafe path:\n{stdout}"
+    );
 }
 
 /// A MALFORMED tick line: a digest field that is not hex — the

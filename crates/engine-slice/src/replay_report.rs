@@ -1031,7 +1031,17 @@ fn asset_name_is_safe(name: &str) -> bool {
 /// not exist yet) is not a symlink — the later read reports the
 /// missing asset typed.
 fn asset_path_has_no_symlinks(root: &Path, name: &str) -> bool {
+    // The inputs DIRECTORY itself is the first checked component
+    // (the confirmation round's foldable LOW: a symlinked `inputs`
+    // relocated every asset read outside the package — the guard
+    // must start at the door, not inside the room).
     let mut path = root.join(INPUTS_DIR);
+    let inputs_is_symlink = std::fs::symlink_metadata(&path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false);
+    if inputs_is_symlink {
+        return false;
+    }
     for component in name.split('/') {
         path = path.join(component);
         let is_symlink = std::fs::symlink_metadata(&path)
