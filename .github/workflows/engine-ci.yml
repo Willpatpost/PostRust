@@ -2919,13 +2919,21 @@ jobs:
           # tests (MEASURED at bdd83b48, platform-uniform, zero cfg
           # gates): g1 928 -> 930 / Win 924 -> 926; the heavy sum
           # control moves 1291 -> 1293 in step.
-          expected=930
+          # (fa07x remediation COMPOSED, 2026-12-14) The four
+          # review-equivalence witnesses +4 slice-lib tests (the
+          # reclaimed-gap snapshot latch, the all-refs boundary scan,
+          # the join-time head guard, the founding-drift fallback):
+          # MEASURED 536 -> 540 slice-lib at f7753094 (+4 #[test] in
+          # the diff, zero removed, zero cfg gates — Windows composes
+          # the same +4): g1 930 -> 934 / Win 926 -> 930; the heavy
+          # sum control moves 1293 -> 1297 in step.
+          expected=934
           # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=926 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=930 ;;
           esac
           expected_ignored=53
           expected_results=62
