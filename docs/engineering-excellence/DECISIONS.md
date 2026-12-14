@@ -4538,7 +4538,9 @@ the report's rows — a weakened oracle). Carrying the prefix makes a
 resumed session indistinguishable from the uninterrupted run through
 EVERY public read, at 26 bytes per tick — linear, disclosed, and
 bounded by the retention count (the package is already per-tick
-linear: one report row per tick, 88 bytes). Rejected for the record:
+linear: one report row per tick, ~58.5 B on average — 210 rows =
+12,282 B of the entry's 13,540 B total, the rest the header,
+segment table, and snapshot). Rejected for the record:
 changing the trace fingerprint's shape to allow midstate
 continuation — that is a fingerprint migration, exactly what the
 charter forbids.
