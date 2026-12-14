@@ -1672,11 +1672,7 @@ mod tests {
             text: text.to_owned(),
         };
         let scale_of = |hub: &Hub, id: u64| match &hub.screen {
-            Screen::Project(state) => state
-                .service
-                .object_with(id)
-                .expect("a held object")
-                .scale,
+            Screen::Project(state) => state.service.object_with(id).expect("a held object").scale,
             _ => panic!("the project stays open"),
         };
         let selected = |hub: &Hub| match &hub.screen {
@@ -1732,7 +1728,13 @@ mod tests {
                 "the seed is the SELECTED object's current scale"
             );
         }
-        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("2.5"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("2.5"),
+        );
         dispatch(
             &mut batch,
             &mut input,
@@ -1822,11 +1824,13 @@ mod tests {
             text: text.to_owned(),
         };
         let rotation_of = |hub: &Hub, id: u64| match &hub.screen {
-            Screen::Project(state) => state
-                .service
-                .object_with(id)
-                .expect("a held object")
-                .rotation,
+            Screen::Project(state) => {
+                state
+                    .service
+                    .object_with(id)
+                    .expect("a held object")
+                    .rotation
+            }
             _ => panic!("the project stays open"),
         };
         batch.begin(&mut hub);
@@ -1864,7 +1868,13 @@ mod tests {
                 "the seed is the SELECTED object's current rotation"
             );
         }
-        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("0.75"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("0.75"),
+        );
         dispatch(
             &mut batch,
             &mut input,
@@ -1937,11 +1947,13 @@ mod tests {
             text: text.to_owned(),
         };
         let translation_of = |hub: &Hub, id: u64| match &hub.screen {
-            Screen::Project(state) => state
-                .service
-                .object_with(id)
-                .expect("a held object")
-                .translation,
+            Screen::Project(state) => {
+                state
+                    .service
+                    .object_with(id)
+                    .expect("a held object")
+                    .translation
+            }
             _ => panic!("the project stays open"),
         };
         // Select the SECOND object: the machine stays unselected
@@ -1976,7 +1988,13 @@ mod tests {
                 "the seed is the SELECTED object's durable translation"
             );
         }
-        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("12.5"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("12.5"),
+        );
         dispatch(
             &mut batch,
             &mut input,
