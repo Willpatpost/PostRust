@@ -2953,7 +2953,13 @@ jobs:
           # gates): MEASURED 940/53/62 at 2a0972cb (the workflow's
           # own awk incl. the --doc leg); Windows composes 930 -> 936;
           # the heavy sum control moves 1297 -> 1303 in step.
-          expected=940
+          # (p0play, 2026-12-15) The D3 one-crate-restore witnesses +3
+          # (the empty/multiple/incompatible typed refusals,
+          # platform-uniform, zero cfg gates): COMPOSED at 2e35f19f on
+          # main eda8bb1d (934 + p0edit 6 + p0play 3): MEASURED
+          # 943/53/62 with the workflow's own awk incl. the --doc leg;
+          # Windows composes 936 -> 939; the heavy sum 1303 -> 1306.
+          expected=943
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -2972,7 +2978,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=936 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=939 ;;
           esac
           expected_ignored=53
           expected_results=62

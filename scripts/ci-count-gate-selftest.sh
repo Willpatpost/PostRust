@@ -830,7 +830,8 @@ done
 # (fa07x COMPOSED at the 2026-12-14 rebase onto post-#274 main) The index batteries +2: g1 928 -> 930 / Win 924 -> 926; the heavy sum control 1291 -> 1293.
 # (fa07x remediation COMPOSED, 2026-12-14) The four review-equivalence witnesses +4: g1 930 -> 934 / Win 926 -> 930; the heavy sum control 1293 -> 1297 (measured at f7753094, slice-lib 536 -> 540).
 # (p0edit, 2026-12-15) The repair witnesses +6: g1 934 -> 940 / Win 930 -> 936; the heavy sum control 1297 -> 1303.
-[ "$heavy_sum_p" -eq 1303 ] && note "the three heavy-group passed pins sum to the current aggregate (1303)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1303"
+# (p0play, 2026-12-15) The D3 witnesses +3 composed on main eda8bb1d: g1 940 -> 943 / Win 936 -> 939; the heavy sum 1303 -> 1306.
+[ "$heavy_sum_p" -eq 1306 ] && note "the three heavy-group passed pins sum to the current aggregate (1306)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1306"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 96 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (96)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 96"
