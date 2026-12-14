@@ -1613,7 +1613,7 @@ digest:
 
 ## The final removal record (E-5's landing — the DE-4 dossier's execution)
 
-**Status: DRAFT PR, awaiting the owner's DE-4 physical sign-off (§5 item 3).**
+**Status: COMPLETE — the owner's DE-4 physical sign-off received; #266 merged at `57fc375f` (2026-12-14).**
 The nine-item retirement manifest executed on base 45d01f24 (the DE-4
 reference tree; the ONLY inter-tree delta is the removal itself):
 

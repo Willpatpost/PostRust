@@ -3,9 +3,9 @@
 //! `ba46501`).
 //!
 //! Scope: direct Vulkan as the single rendering backend (T-02) through
-//! the hand-rolled FFI transcription (ash 0.38 remains only as the
-//! parity battery's cross-check until the final removal); SDL3-window
-//! integration (surface + instance extensions through the raw-handle
+//! the hand-rolled FFI transcription (the ash dependency retired at
+//! E-5's final removal, PR #266 — 57fc375f); SDL3-window integration
+//! (surface + instance extensions through the raw-handle
 //! SDL seam, ruling DE-3); instance, physical-device selection, logical device,
 //! graphics/presentation queues, swapchain with out-of-date/suboptimal/
 //! minimization handling; a depth-correct 3D scene with a 6-DoF camera

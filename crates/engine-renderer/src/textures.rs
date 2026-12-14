@@ -41,13 +41,13 @@ use super::ffi::types;
 use super::staging::{FlushDisposition, FlushMode, StagingBatch};
 use super::{RendererError, VulkanContext, find_memory_type, with_upload_commands};
 // The capture witness's crate-reachable ffi face — the residue sweep's
-// re-export surface: the transcription's composite-alpha flags, exposed
-// under the historical `vk` module name so the witness's source text
-// and its named constants stay byte-identical while the ash re-export
-// dies. The three constants below complete the measured flag set (the
-// transcription names only OPAQUE, which was the src-side surface's
-// whole use; the witness's policy battery names the other three — the
-// registry's own bits). Named items only; the ffi tree stays private.
+// re-export surface: the transcription's composite-alpha flags, named
+// directly now that the historical `vk` module wrapper is retired and
+// the witness is re-pointed at the ffi types. The three constants below
+// complete the measured flag set (the transcription names only OPAQUE,
+// which was the src-side surface's whole use; the witness's policy
+// battery names the other three — the registry's own bits). Named items
+// only; the ffi tree stays private.
 
 impl types::CompositeAlphaFlagsKHR {
     pub const PRE_MULTIPLIED: Self = Self::from_raw(0x2);
