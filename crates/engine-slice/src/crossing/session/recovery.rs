@@ -3,9 +3,14 @@ use std::path::Path;
 
 use engine_core::{Event, EventClass, LodLevel, ReconstructionError, Spine};
 
+use engine_persist::CanonicalMedium;
+use engine_persist::reclaim::{
+    JournalRootBinding, find_installed_journal_root_binding, journal_root_binding_idempotency_key,
+};
+use engine_persist::walk_index::WalkIndex;
 use engine_persist::{
-    AwardState, ConfirmedEvidence, ConsequenceId, CounterValues, Hash, OccurrenceSpan,
-    PipelineError, RecoveryAnchor, SourcePosition, T1Journal, active_journal_path,
+    AwardState, ConfirmedEvidence, ConsequenceId, CounterValues, Hash, MediumError, OccurrenceSpan,
+    PipelineError, RecoveryAnchor, SourcePosition, StoredObject, T1Journal, active_journal_path,
     reconcile_from_parts,
 };
 
@@ -13,9 +18,9 @@ use crate::npc::{NPC_COUNT, NpcWorld, REGION_COUNT};
 use crate::region::{CaptureStatus, RegionCheckpoint, RegionDirector};
 use crate::store::MediumSource;
 
-use super::{CoveringSnapshot, RootPolicy, SessionCrossing, latest_snapshot_at};
+use super::{CoveringSnapshot, LatestSnapshot, RootPolicy, SessionCrossing, latest_snapshot_from};
 use crate::crossing::plan::DeactivationPlan;
-use crate::crossing::snapshot::{restore_session, save_session};
+use crate::crossing::snapshot::{is_session_object, restore_session, save_session};
 use crate::crossing::surface::TransitionError;
 
 #[cfg(test)]
@@ -28,14 +33,35 @@ impl<S: MediumSource> SessionCrossing<S> {
     /// The provider-aware recovery (PP-B1, source-generalized at
     /// PP-B4 checkpoint 1): the same reconstruction over the explicit
     /// medium source — the same composition, the same contracts, the
-    /// same fail-closed behavior.
+    /// same fail-closed behavior. (FA-07X) The ONE indexed open —
+    /// the medium's mandatory cold walk carries the session index
+    /// the recovery's flat serves consume.
     pub fn recover_at(
         source: &S,
         journal_path: &Path,
         campaign: &str,
     ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
-        Self::recover_with_root_policy(
+        let (medium, index) = source.open_indexed().map_err(PipelineError::Medium)?;
+        Self::recover_at_over(source, medium, &index, journal_path, campaign)
+    }
+
+    /// (FA-07X) The recovery over an ALREADY-OPENED indexed medium —
+    /// the caller that needs a walk-proven fact before the recovery
+    /// runs (the runtime open's campaign name) opens ONCE through
+    /// [`MediumSource::open_indexed`] and hands both products here;
+    /// every step is [`Self::recover_at`]'s, over the same mandatory
+    /// walk (never a second one).
+    pub fn recover_at_over(
+        source: &S,
+        medium: S::Medium,
+        index: &engine_persist::walk_index::WalkIndex,
+        journal_path: &Path,
+        campaign: &str,
+    ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
+        Self::recover_over_with_root_policy(
             source,
+            medium,
+            index,
             journal_path,
             campaign,
             &RootPolicy::AuthoritativeRoot,
@@ -77,8 +103,11 @@ impl<S: MediumSource> SessionCrossing<S> {
         expected_founding: &Hash,
         expected_root_id: &Hash,
     ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
-        Self::recover_with_root_policy(
+        let (medium, index) = source.open_indexed().map_err(PipelineError::Medium)?;
+        Self::recover_over_with_root_policy(
             source,
+            medium,
+            &index,
             journal_path,
             campaign,
             &RootPolicy::IsolatedCopy {
@@ -93,19 +122,32 @@ impl<S: MediumSource> SessionCrossing<S> {
     /// authoritative-root policy; the isolated resolver delegates
     /// with the isolated-copy policy. The policy is consulted at
     /// exactly two gates — the bound-identities probe below and the
-    /// bound join inside [`Self::open_at_with_root_policy`]; every
-    /// other step is the unchanged recovery.
-    fn recover_with_root_policy(
+    /// bound join inside [`Self::join_and_construct`]; every other
+    /// step is the unchanged recovery. (FA-07X) The medium and its
+    /// walk index arrive TOGETHER from the caller's ONE
+    /// [`MediumSource::open_indexed`] — the recovery never opens a
+    /// second medium and never re-derives a fact the walk proved;
+    /// the pre-index derivations remain the fail-closed fallback
+    /// (the FA-07 anchor's law: the walk is the authority, and the
+    /// fallback IS the former behavior for every chain ever
+    /// written).
+    fn recover_over_with_root_policy(
         source: &S,
+        mut medium: S::Medium,
+        index: &engine_persist::walk_index::WalkIndex,
         journal_path: &Path,
         campaign: &str,
         root_policy: &RootPolicy<'_>,
     ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
-        // 1. The snapshot — fail closed on a recognizable-but-invalid
-        //    newest session object (corruption of the newest
-        //    authoritative state is never walked past).
+        // 1. The snapshot — the newest session object among the
+        //    walked content-bearing revisions (the index's walk
+        //    order IS the descent's newest-first order; the served
+        //    record and object are re-read and hash-verified) — fail
+        //    closed on a recognizable-but-invalid newest session
+        //    object (corruption of the newest authoritative state is
+        //    never walked past).
         let Some((mut spine, mut director, snapshot_content, snapshot_revision)) =
-            latest_snapshot_at(source)?
+            latest_snapshot_at_indexed(&mut medium, index)?
         else {
             return Err(TransitionError::NoSnapshot);
         };
@@ -161,14 +203,22 @@ impl<S: MediumSource> SessionCrossing<S> {
         // empty fallback). A campaign with NO binding keeps the
         // accepted legacy recovery unchanged (the no-migration
         // rule).
-        let mut probe = source.open_medium().map_err(PipelineError::Medium)?;
-        let founding = engine_persist::reclaim::founding_identity_medium(&mut probe)
-            .map_err(PipelineError::Medium)?;
-        let bound_identities = match engine_persist::reclaim::find_installed_journal_root_binding(
-            &mut probe, &founding,
-        )
-        .map_err(PipelineError::Medium)?
-        {
+        // (FA-07X) The flat resolution: the founding IS the walk's
+        // cursor founding (exactly `founding_identity_medium`'s
+        // product over the same walked chain — the identity the
+        // walk terminated at, gap-aware, cycle-refused); the
+        // binding IS the index's keyed record (the deterministic
+        // key of THIS founding — at most one, the walk refuses
+        // duplicate keys), re-read and strictly decoded. Any drift
+        // or failed re-verification degrades to the find descent —
+        // today's exact behavior.
+        let founding = index
+            .founding
+            .ok_or(PipelineError::Medium(MediumError::Chain {
+                rule: "unfounded",
+            }))?;
+        let installed = installed_binding_at(&mut medium, index, &founding)?;
+        let bound_identities = match &installed {
             Some((_id, binding)) => {
                 match root_policy {
                     RootPolicy::AuthoritativeRoot => {
@@ -255,7 +305,6 @@ impl<S: MediumSource> SessionCrossing<S> {
                 None
             }
         };
-        drop(probe);
         // (P3-L4) THE SINGLE DECODE: the journal is opened ONCE and
         // both recovery views — the replay's committed/cancellation
         // set and the reconcile view — are BORROWED from that opened
@@ -371,7 +420,24 @@ impl<S: MediumSource> SessionCrossing<S> {
         //    re-applied), every later one claims against zero — the
         //    prior install's capture zeroed the scratch exactly as
         //    the live sequence did.
-        let mut crossing = Self::open_at_with_root_policy(source, journal, campaign, root_policy)?;
+        //    (FA-07X) The crossing opens over the SAME medium and
+        //    walk index — no second open, no re-derived founding or
+        //    binding: the join's own re-reads (the founding record,
+        //    the bound journal scan) run unchanged, and the
+        //    pipeline's verifier collection rides the index under
+        //    its head-drift guard.
+        let mut crossing = Self::join_and_construct(
+            source,
+            medium,
+            journal,
+            campaign,
+            root_policy,
+            super::JoinFacts {
+                founding,
+                installed,
+            },
+            Some(index),
+        )?;
         // The campaign journal ROOT (the review corrective F1): the
         // pointer's authoritative location — NOT the resolved active
         // journal the pipeline holds. Repeated rotations and the
@@ -650,6 +716,116 @@ impl<S: MediumSource> SessionCrossing<S> {
         // 5. The recovered session, with the re-opened crossing.
         Ok((spine, director, crossing))
     }
+}
+
+/// (FA-07X) The newest session snapshot's flat selection over the
+/// walk index: the walked content-bearing revisions in walk order
+/// (the descent's own newest-first order), each candidate's record
+/// re-read — its bytes hash-checking at its identity, its first
+/// content commitment confirmed against the walk-proven reference —
+/// then the object read and hash-verified, the FIRST recognizable
+/// session object serving: exactly [`latest_snapshot_at`]'s
+/// selection rule over the same newest-first sequence of candidates.
+/// The head-drift guard first (the FA-07 anchor's theorem: the flat
+/// facts are valid only under the head the walk verified — a foreign
+/// or uncertain append moves the head, and the descent re-derives);
+/// any failed re-verification likewise degrades to the descent —
+/// the pre-index behavior for every chain ever written.
+fn latest_snapshot_at_indexed<M: CanonicalMedium>(
+    medium: &mut M,
+    index: &WalkIndex,
+) -> Result<Option<LatestSnapshot>, TransitionError> {
+    if medium.head()? != index.head {
+        return latest_snapshot_from(medium);
+    }
+    for revision in &index.revisions {
+        let Some(content) = revision.content_refs.first().copied() else {
+            // The founding record carries no content (the only
+            // content-less indexed revision); the descent skips it
+            // in one cursor step.
+            continue;
+        };
+        // Re-verify the durable bytes the selection consumes. Any
+        // failure — a hash mismatch, a moved commitment — degrades
+        // to the descent (the walk is the authority; the descent
+        // re-reads the same rows and refuses exactly as before).
+        let reverified = (|| -> Result<Option<Vec<u8>>, MediumError> {
+            let record = medium.read_record(&revision.id)?;
+            if record.content_refs.first().copied() != Some(content) {
+                return Ok(None);
+            }
+            Ok(Some(medium.read_object(&content)?))
+        })();
+        let bytes = match reverified {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return latest_snapshot_from(medium),
+            Err(_) => return latest_snapshot_from(medium),
+        };
+        if !is_session_object(&bytes) {
+            continue;
+        }
+        // The descent's own completion (verbatim): the object
+        // constructs ONCE, hashes, and restores — the content
+        // identity is the C1 covering track's recovery seed and the
+        // carrying revision its revision. A recognizable-but-invalid
+        // newest session object fails CLOSED (never walked past to
+        // an older snapshot, which would resurrect stale
+        // authoritative state).
+        let object = StoredObject::new(bytes)?;
+        let content_hash = object.hash();
+        return restore_session(object.bytes())
+            .map(|pair| Some((pair.0, pair.1, content_hash, revision.id)))
+            .map_err(|_| TransitionError::CorruptSnapshot("newest-snapshot-restore-failed"));
+    }
+    // No session object among the walked content-bearing revisions:
+    // the descent's own genesis result (the NoSnapshot refusal the
+    // caller maps).
+    Ok(None)
+}
+
+/// (FA-07X) The installed binding's flat resolution over the walk
+/// index: the record whose idempotency key IS the deterministic key
+/// of THIS walk-proven founding (at most one can exist — the walk
+/// refuses duplicate keys), re-read — its bytes hash-checking at its
+/// identity — with the binding strictly decoded from its first
+/// content object: the same verification
+/// [`find_installed_journal_root_binding`] performs on its own match.
+/// The head-drift guard first; any failure degrades to the find
+/// descent (today's exact behavior over the same rows).
+fn installed_binding_at<M: CanonicalMedium>(
+    medium: &mut M,
+    index: &WalkIndex,
+    founding: &Hash,
+) -> Result<Option<(Hash, JournalRootBinding)>, PipelineError> {
+    if medium.head().map_err(PipelineError::Medium)? != index.head {
+        return find_installed_journal_root_binding(medium, founding)
+            .map_err(PipelineError::Medium);
+    }
+    let key = journal_root_binding_idempotency_key(founding);
+    for revision in &index.revisions {
+        if revision.idempotency_key.as_deref() != Some(key.as_slice()) {
+            continue;
+        }
+        let reverified = (|| -> Result<Option<JournalRootBinding>, MediumError> {
+            let record = medium.read_record(&revision.id)?;
+            let Some(content) = record.content_refs.first().copied() else {
+                return Ok(None);
+            };
+            let bytes = medium.read_object(&content)?;
+            JournalRootBinding::decode(&bytes)
+                .map(Some)
+                .map_err(MediumError::Format)
+        })();
+        return match reverified {
+            Ok(Some(binding)) => Ok(Some((revision.id, binding))),
+            _ => {
+                find_installed_journal_root_binding(medium, founding).map_err(PipelineError::Medium)
+            }
+        };
+    }
+    // No keyed record in the walked universe: the find's own None
+    // over the same chain (the legacy arm).
+    Ok(None)
 }
 
 /// The plan's obligations as spine events (the id-exact

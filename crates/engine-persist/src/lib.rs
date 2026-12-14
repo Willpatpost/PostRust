@@ -116,6 +116,7 @@ pub mod session_anchor;
 // MediumError::SqliteNotBuilt refusal, never a silent downgrade).
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
+pub mod walk_index;
 pub mod worker_stats;
 
 #[cfg(test)]

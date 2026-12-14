@@ -14,12 +14,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use engine_core::Spine;
-use engine_persist::{JournalError, PipelineError, SqliteMedium};
+use engine_persist::{JournalError, PipelineError};
 
 use crate::crossing::{SessionCrossing, TransitionError};
 use crate::npc::{NpcConfig, NpcWorld, install_initial_schedules};
 use crate::region::{RegionConfig, RegionDirector};
-use crate::store::StoreLocation;
+use crate::store::{MediumSource, StoreLocation};
 
 #[cfg(feature = "presentation")]
 mod preferences;
@@ -151,15 +151,28 @@ impl ProjectRuntime {
             .canonicalize()
             .map_err(|error| format!("open project directory {}: {error}", root.display()))?;
         let database = root.join("store.db");
-        let audit = SqliteMedium::open_read_only(&database)
-            .map_err(|error| format!("read project {}: {error}", root.display()))?;
-        let (_, _, name) = audit
-            .campaign()
-            .ok_or("the project campaign is unfounded")?;
-        let name = name.to_owned();
         let store = StoreLocation::Database(database);
-        let (spine, director, crossing) = SessionCrossing::recover_at(
+        // (FA-07X) THE ONE INDEXED OPEN: the former audit read-only
+        // open and the recovery's medium opens collapse into ONE —
+        // the medium's mandatory cold walk (existing-only: the
+        // missing-database refusal door the read-only audit held —
+        // a missing database refuses, never silently re-created)
+        // establishes the trusted cursor — the campaign name, the
+        // same fact the audit's walk derived, still an independent
+        // input the recovery's join re-verifies against the founding
+        // record's own bytes — AND the walk index the recovery's
+        // flat serves consume.
+        let (medium, index) = store
+            .open_indexed()
+            .map_err(|error| format!("read project {}: {error}", root.display()))?;
+        let name = index
+            .campaign_id
+            .clone()
+            .ok_or("the project campaign is unfounded")?;
+        let (spine, director, crossing) = SessionCrossing::recover_at_over(
             &store,
+            medium,
+            &index,
             &root.join("journal.t1"),
             &name,
         )
