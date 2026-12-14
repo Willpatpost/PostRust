@@ -116,11 +116,14 @@ for doc in $ENTRY_DOCS; do
   fi
 done
 
-# The pull_request filter's doc paths, one per line, exactly as written.
+# The pull_request filter's doc paths, one per line, unquoted. YAML
+# permits both quote styles, so both are stripped (a single-quoted
+# docs/** is exactly as over-broad as a double-quoted one).
 # (Event/paths state is tracked explicitly so a job key or a later event
 # cannot leak into the result.)
 pull_request_paths() {
   awk '
+    BEGIN { sq = sprintf("%c", 39) }
     /^  [[:alnum:]_-]+:/ {
       in_pr = ($0 == "  pull_request:")
       in_paths = 0
@@ -130,8 +133,11 @@ pull_request_paths() {
     in_paths && /^[[:space:]]*-[[:space:]]*/ {
       path = $0
       sub(/^[[:space:]]*-[[:space:]]*/, "", path)
-      sub(/^"/, "", path)
-      sub(/"[[:space:]]*$/, "", path)
+      sub(/[[:space:]]+$/, "", path)
+      if (substr(path, 1, 1) == "\"") path = substr(path, 2)
+      if (substr(path, length(path), 1) == "\"") path = substr(path, 1, length(path) - 1)
+      if (substr(path, 1, 1) == sq) path = substr(path, 2)
+      if (substr(path, length(path), 1) == sq) path = substr(path, 1, length(path) - 1)
       print path
     }
   ' .github/workflows/engine-ci.yml
