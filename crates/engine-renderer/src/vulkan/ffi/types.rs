@@ -328,7 +328,6 @@ impl Buffer {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct BufferView(u64);
-impl BufferView {}
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml handle name="VkImage" — non-dispatchable (u64, the registry's own type).
 #[repr(transparent)]
@@ -590,7 +589,6 @@ impl DebugUtilsMessengerEXT {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct FramebufferCreateFlags(u32);
-impl FramebufferCreateFlags {}
 impl core::ops::BitOr for FramebufferCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -621,7 +619,6 @@ impl core::ops::Not for FramebufferCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct QueryPoolCreateFlags(u32);
-impl QueryPoolCreateFlags {}
 impl core::ops::BitOr for QueryPoolCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -652,7 +649,6 @@ impl core::ops::Not for QueryPoolCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct RenderPassCreateFlags(u32);
-impl RenderPassCreateFlags {}
 impl core::ops::BitOr for RenderPassCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -683,7 +679,6 @@ impl core::ops::Not for RenderPassCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SamplerCreateFlags(u32);
-impl SamplerCreateFlags {}
 impl core::ops::BitOr for SamplerCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -714,7 +709,6 @@ impl core::ops::Not for SamplerCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineLayoutCreateFlags(u32);
-impl PipelineLayoutCreateFlags {}
 impl core::ops::BitOr for PipelineLayoutCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -745,7 +739,6 @@ impl core::ops::Not for PipelineLayoutCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineCacheCreateFlags(u32);
-impl PipelineCacheCreateFlags {}
 impl core::ops::BitOr for PipelineCacheCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -776,7 +769,6 @@ impl core::ops::Not for PipelineCacheCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineDepthStencilStateCreateFlags(u32);
-impl PipelineDepthStencilStateCreateFlags {}
 impl core::ops::BitOr for PipelineDepthStencilStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -807,7 +799,6 @@ impl core::ops::Not for PipelineDepthStencilStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineDynamicStateCreateFlags(u32);
-impl PipelineDynamicStateCreateFlags {}
 impl core::ops::BitOr for PipelineDynamicStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -838,7 +829,6 @@ impl core::ops::Not for PipelineDynamicStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineColorBlendStateCreateFlags(u32);
-impl PipelineColorBlendStateCreateFlags {}
 impl core::ops::BitOr for PipelineColorBlendStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -869,7 +859,6 @@ impl core::ops::Not for PipelineColorBlendStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineMultisampleStateCreateFlags(u32);
-impl PipelineMultisampleStateCreateFlags {}
 impl core::ops::BitOr for PipelineMultisampleStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -900,7 +889,6 @@ impl core::ops::Not for PipelineMultisampleStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineRasterizationStateCreateFlags(u32);
-impl PipelineRasterizationStateCreateFlags {}
 impl core::ops::BitOr for PipelineRasterizationStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -931,7 +919,6 @@ impl core::ops::Not for PipelineRasterizationStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineViewportStateCreateFlags(u32);
-impl PipelineViewportStateCreateFlags {}
 impl core::ops::BitOr for PipelineViewportStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -962,7 +949,6 @@ impl core::ops::Not for PipelineViewportStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineTessellationStateCreateFlags(u32);
-impl PipelineTessellationStateCreateFlags {}
 impl core::ops::BitOr for PipelineTessellationStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -993,7 +979,6 @@ impl core::ops::Not for PipelineTessellationStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineInputAssemblyStateCreateFlags(u32);
-impl PipelineInputAssemblyStateCreateFlags {}
 impl core::ops::BitOr for PipelineInputAssemblyStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1024,7 +1009,6 @@ impl core::ops::Not for PipelineInputAssemblyStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineVertexInputStateCreateFlags(u32);
-impl PipelineVertexInputStateCreateFlags {}
 impl core::ops::BitOr for PipelineVertexInputStateCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1055,7 +1039,6 @@ impl core::ops::Not for PipelineVertexInputStateCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineShaderStageCreateFlags(u32);
-impl PipelineShaderStageCreateFlags {}
 impl core::ops::BitOr for PipelineShaderStageCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1086,7 +1069,6 @@ impl core::ops::Not for PipelineShaderStageCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DescriptorSetLayoutCreateFlags(u32);
-impl DescriptorSetLayoutCreateFlags {}
 impl core::ops::BitOr for DescriptorSetLayoutCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1163,7 +1145,6 @@ impl core::ops::Not for InstanceCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DeviceCreateFlags(u32);
-impl DeviceCreateFlags {}
 impl core::ops::BitOr for DeviceCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1194,7 +1175,6 @@ impl core::ops::Not for DeviceCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DeviceQueueCreateFlags(u32);
-impl DeviceQueueCreateFlags {}
 impl core::ops::BitOr for DeviceQueueCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1307,7 +1287,6 @@ impl core::ops::Not for MemoryPropertyFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct MemoryHeapFlags(u32);
-impl MemoryHeapFlags {}
 impl core::ops::BitOr for MemoryHeapFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1381,7 +1360,6 @@ impl core::ops::Not for AccessFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct BufferUsageFlags(u32);
-impl BufferUsageFlags {}
 impl BufferUsageFlags {
     pub const INDEX_BUFFER: Self = Self(0x40);
     pub const INDIRECT_BUFFER: Self = Self(0x100);
@@ -1421,7 +1399,6 @@ impl core::ops::Not for BufferUsageFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct BufferCreateFlags(u32);
-impl BufferCreateFlags {}
 impl core::ops::BitOr for BufferCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1452,7 +1429,6 @@ impl core::ops::Not for BufferCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ShaderStageFlags(u32);
-impl ShaderStageFlags {}
 impl ShaderStageFlags {
     pub const FRAGMENT: Self = Self(0x10);
     pub const VERTEX: Self = Self(0x1);
@@ -1566,7 +1542,6 @@ impl core::ops::Not for ImageCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ImageViewCreateFlags(u32);
-impl ImageViewCreateFlags {}
 impl core::ops::BitOr for ImageViewCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1597,7 +1572,6 @@ impl core::ops::Not for ImageViewCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineCreateFlags(u32);
-impl PipelineCreateFlags {}
 impl core::ops::BitOr for PipelineCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1628,7 +1602,6 @@ impl core::ops::Not for PipelineCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ColorComponentFlags(u32);
-impl ColorComponentFlags {}
 impl ColorComponentFlags {
     pub const RGBA: Self = Self(0xf);
 }
@@ -1662,7 +1635,6 @@ impl core::ops::Not for ColorComponentFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct FenceCreateFlags(u32);
-impl FenceCreateFlags {}
 impl FenceCreateFlags {
     pub const SIGNALED: Self = Self(0x1);
 }
@@ -1696,7 +1668,6 @@ impl core::ops::Not for FenceCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SemaphoreCreateFlags(u32);
-impl SemaphoreCreateFlags {}
 impl core::ops::BitOr for SemaphoreCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1767,7 +1738,6 @@ impl core::ops::Not for FormatFeatureFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct QueryControlFlags(u32);
-impl QueryControlFlags {}
 impl core::ops::BitOr for QueryControlFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1798,7 +1768,6 @@ impl core::ops::Not for QueryControlFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct QueryResultFlags(u32);
-impl QueryResultFlags {}
 impl QueryResultFlags {
     pub const TYPE_64: Self = Self(0x1);
     pub const WAIT: Self = Self(0x2);
@@ -1833,7 +1802,6 @@ impl core::ops::Not for QueryResultFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ShaderModuleCreateFlags(u32);
-impl ShaderModuleCreateFlags {}
 impl core::ops::BitOr for ShaderModuleCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -1864,7 +1832,6 @@ impl core::ops::Not for ShaderModuleCreateFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct CommandPoolCreateFlags(u32);
-impl CommandPoolCreateFlags {}
 impl CommandPoolCreateFlags {
     pub const RESET_COMMAND_BUFFER: Self = Self(0x2);
 }
@@ -1933,7 +1900,6 @@ impl core::ops::Not for CommandBufferResetFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct CommandBufferUsageFlags(u32);
-impl CommandBufferUsageFlags {}
 impl CommandBufferUsageFlags {
     pub const ONE_TIME_SUBMIT: Self = Self(0x1);
 }
@@ -1967,7 +1933,6 @@ impl core::ops::Not for CommandBufferUsageFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct QueryPipelineStatisticFlags(u32);
-impl QueryPipelineStatisticFlags {}
 impl core::ops::BitOr for QueryPipelineStatisticFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -2073,7 +2038,6 @@ impl core::ops::Not for ImageAspectFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SubpassDescriptionFlags(u32);
-impl SubpassDescriptionFlags {}
 impl core::ops::BitOr for SubpassDescriptionFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -2104,7 +2068,6 @@ impl core::ops::Not for SubpassDescriptionFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineStageFlags(u32);
-impl PipelineStageFlags {}
 impl PipelineStageFlags {
     pub const BOTTOM_OF_PIPE: Self = Self(0x2000);
     pub const COLOR_ATTACHMENT_OUTPUT: Self = Self(0x400);
@@ -2145,7 +2108,6 @@ impl core::ops::Not for PipelineStageFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SampleCountFlags(u32);
-impl SampleCountFlags {}
 impl SampleCountFlags {
     pub const TYPE_1: Self = Self(0x1);
 }
@@ -2179,7 +2141,6 @@ impl core::ops::Not for SampleCountFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct AttachmentDescriptionFlags(u32);
-impl AttachmentDescriptionFlags {}
 impl core::ops::BitOr for AttachmentDescriptionFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -2210,7 +2171,6 @@ impl core::ops::Not for AttachmentDescriptionFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct CullModeFlags(u32);
-impl CullModeFlags {}
 impl CullModeFlags {
     pub const BACK: Self = Self(0x2);
     pub const NONE: Self = Self(0x0);
@@ -2245,7 +2205,6 @@ impl core::ops::Not for CullModeFlags {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DescriptorPoolCreateFlags(u32);
-impl DescriptorPoolCreateFlags {}
 impl core::ops::BitOr for DescriptorPoolCreateFlags {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -2360,7 +2319,6 @@ impl core::ops::Not for CompositeAlphaFlagsKHR {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SurfaceTransformFlagsKHR(u32);
-impl SurfaceTransformFlagsKHR {}
 impl core::ops::BitOr for SurfaceTransformFlagsKHR {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -2391,7 +2349,6 @@ impl core::ops::Not for SurfaceTransformFlagsKHR {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SwapchainCreateFlagsKHR(u32);
-impl SwapchainCreateFlagsKHR {}
 impl core::ops::BitOr for SwapchainCreateFlagsKHR {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -2463,7 +2420,6 @@ impl core::ops::Not for DebugUtilsMessageSeverityFlagsEXT {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DebugUtilsMessageTypeFlagsEXT(u32);
-impl DebugUtilsMessageTypeFlagsEXT {}
 impl DebugUtilsMessageTypeFlagsEXT {
     pub const GENERAL: Self = Self(0x1);
     pub const PERFORMANCE: Self = Self(0x4);
@@ -2499,7 +2455,6 @@ impl core::ops::Not for DebugUtilsMessageTypeFlagsEXT {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DebugUtilsMessengerCreateFlagsEXT(u32);
-impl DebugUtilsMessengerCreateFlagsEXT {}
 impl core::ops::BitOr for DebugUtilsMessengerCreateFlagsEXT {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -2530,7 +2485,6 @@ impl core::ops::Not for DebugUtilsMessengerCreateFlagsEXT {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DebugUtilsMessengerCallbackDataFlagsEXT(u32);
-impl DebugUtilsMessengerCallbackDataFlagsEXT {}
 impl core::ops::BitOr for DebugUtilsMessengerCallbackDataFlagsEXT {
     type Output = Self;
     fn bitor(self, r: Self) -> Self {
@@ -2562,7 +2516,6 @@ impl core::ops::Not for DebugUtilsMessengerCallbackDataFlagsEXT {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct AttachmentLoadOp(i32);
-impl AttachmentLoadOp {}
 impl AttachmentLoadOp {
     pub const CLEAR: Self = Self(1);
     pub const DONT_CARE: Self = Self(2);
@@ -2575,7 +2528,6 @@ impl AttachmentLoadOp {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct AttachmentStoreOp(i32);
-impl AttachmentStoreOp {}
 impl AttachmentStoreOp {
     pub const DONT_CARE: Self = Self(1);
     pub const STORE: Self = Self(0);
@@ -2588,7 +2540,6 @@ impl AttachmentStoreOp {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct BlendFactor(i32);
-impl BlendFactor {}
 impl BlendFactor {
     pub const ONE: Self = Self(1);
     pub const ONE_MINUS_SRC_ALPHA: Self = Self(7);
@@ -2603,7 +2554,6 @@ impl BlendFactor {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct BlendOp(i32);
-impl BlendOp {}
 impl BlendOp {
     pub const ADD: Self = Self(0);
 }
@@ -2615,7 +2565,6 @@ impl BlendOp {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct BorderColor(i32);
-impl BorderColor {}
 impl BorderColor {
     pub const FLOAT_OPAQUE_WHITE: Self = Self(4);
 }
@@ -2627,7 +2576,6 @@ impl BorderColor {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ComponentSwizzle(i32);
-impl ComponentSwizzle {}
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml enum name="VkCommandBufferLevel".
 /// Named constants: exactly the variants the measured surface reads
@@ -2636,7 +2584,6 @@ impl ComponentSwizzle {}
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct CommandBufferLevel(i32);
-impl CommandBufferLevel {}
 impl CommandBufferLevel {
     pub const PRIMARY: Self = Self(0);
 }
@@ -2648,7 +2595,6 @@ impl CommandBufferLevel {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct CompareOp(i32);
-impl CompareOp {}
 impl CompareOp {
     pub const EQUAL: Self = Self(2);
     pub const LESS: Self = Self(1);
@@ -2661,7 +2607,6 @@ impl CompareOp {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DescriptorType(i32);
-impl DescriptorType {}
 impl DescriptorType {
     pub const COMBINED_IMAGE_SAMPLER: Self = Self(1);
     pub const SAMPLED_IMAGE: Self = Self(2);
@@ -2678,7 +2623,6 @@ impl DescriptorType {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct DynamicState(i32);
-impl DynamicState {}
 impl DynamicState {
     pub const SCISSOR: Self = Self(1);
     pub const VIEWPORT: Self = Self(0);
@@ -2691,7 +2635,6 @@ impl DynamicState {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PolygonMode(i32);
-impl PolygonMode {}
 impl PolygonMode {
     pub const FILL: Self = Self(0);
 }
@@ -2740,7 +2683,6 @@ impl Format {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct FrontFace(i32);
-impl FrontFace {}
 impl FrontFace {
     pub const CLOCKWISE: Self = Self(1);
     pub const COUNTER_CLOCKWISE: Self = Self(0);
@@ -2753,7 +2695,6 @@ impl FrontFace {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ImageLayout(i32);
-impl ImageLayout {}
 impl ImageLayout {
     pub const COLOR_ATTACHMENT_OPTIMAL: Self = Self(2);
     pub const DEPTH_STENCIL_ATTACHMENT_OPTIMAL: Self = Self(3);
@@ -2771,7 +2712,6 @@ impl ImageLayout {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ImageTiling(i32);
-impl ImageTiling {}
 impl ImageTiling {
     pub const OPTIMAL: Self = Self(0);
 }
@@ -2783,7 +2723,6 @@ impl ImageTiling {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ImageType(i32);
-impl ImageType {}
 impl ImageType {
     pub const TYPE_2D: Self = Self(1);
 }
@@ -2795,7 +2734,6 @@ impl ImageType {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ImageViewType(i32);
-impl ImageViewType {}
 impl ImageViewType {
     pub const TYPE_2D: Self = Self(1);
 }
@@ -2807,7 +2745,6 @@ impl ImageViewType {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SharingMode(i32);
-impl SharingMode {}
 impl SharingMode {
     pub const EXCLUSIVE: Self = Self(0);
 }
@@ -2819,7 +2756,6 @@ impl SharingMode {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct IndexType(i32);
-impl IndexType {}
 impl IndexType {
     pub const UINT16: Self = Self(0);
     pub const UINT32: Self = Self(1);
@@ -2832,7 +2768,6 @@ impl IndexType {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct LogicOp(i32);
-impl LogicOp {}
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml enum name="VkPhysicalDeviceType".
 /// Named constants: exactly the variants the measured surface reads
@@ -2841,7 +2776,6 @@ impl LogicOp {}
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PhysicalDeviceType(i32);
-impl PhysicalDeviceType {}
 impl PhysicalDeviceType {
     pub const CPU: Self = Self(4);
     pub const DISCRETE_GPU: Self = Self(2);
@@ -2856,7 +2790,6 @@ impl PhysicalDeviceType {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PipelineBindPoint(i32);
-impl PipelineBindPoint {}
 impl PipelineBindPoint {
     pub const GRAPHICS: Self = Self(0);
 }
@@ -2868,7 +2801,6 @@ impl PipelineBindPoint {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct PrimitiveTopology(i32);
-impl PrimitiveTopology {}
 impl PrimitiveTopology {
     pub const TRIANGLE_LIST: Self = Self(3);
 }
@@ -2880,7 +2812,6 @@ impl PrimitiveTopology {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct QueryType(i32);
-impl QueryType {}
 impl QueryType {
     pub const TIMESTAMP: Self = Self(2);
 }
@@ -2892,7 +2823,6 @@ impl QueryType {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SubpassContents(i32);
-impl SubpassContents {}
 impl SubpassContents {
     pub const INLINE: Self = Self(0);
 }
@@ -2956,7 +2886,6 @@ impl core::fmt::Debug for Result {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct StencilOp(i32);
-impl StencilOp {}
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml enum name="VkStructureType".
 /// Named constants: exactly the variants the measured surface reads
@@ -2965,7 +2894,6 @@ impl StencilOp {}
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct StructureType(i32);
-impl StructureType {}
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml enum name="VkSystemAllocationScope".
 /// Named constants: exactly the variants the measured surface reads
@@ -2974,7 +2902,6 @@ impl StructureType {}
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SystemAllocationScope(i32);
-impl SystemAllocationScope {}
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml enum name="VkInternalAllocationType".
 /// Named constants: exactly the variants the measured surface reads
@@ -2983,7 +2910,6 @@ impl SystemAllocationScope {}
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct InternalAllocationType(i32);
-impl InternalAllocationType {}
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml enum name="VkSamplerAddressMode".
 /// Named constants: exactly the variants the measured surface reads
@@ -2992,7 +2918,6 @@ impl InternalAllocationType {}
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SamplerAddressMode(i32);
-impl SamplerAddressMode {}
 impl SamplerAddressMode {
     pub const CLAMP_TO_BORDER: Self = Self(3);
     pub const CLAMP_TO_EDGE: Self = Self(2);
@@ -3006,7 +2931,6 @@ impl SamplerAddressMode {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Filter(i32);
-impl Filter {}
 impl Filter {
     pub const LINEAR: Self = Self(1);
     pub const NEAREST: Self = Self(0);
@@ -3019,7 +2943,6 @@ impl Filter {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SamplerMipmapMode(i32);
-impl SamplerMipmapMode {}
 impl SamplerMipmapMode {
     pub const LINEAR: Self = Self(1);
     pub const NEAREST: Self = Self(0);
@@ -3032,7 +2955,6 @@ impl SamplerMipmapMode {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct VertexInputRate(i32);
-impl VertexInputRate {}
 impl VertexInputRate {
     pub const INSTANCE: Self = Self(1);
     pub const VERTEX: Self = Self(0);
@@ -3045,7 +2967,6 @@ impl VertexInputRate {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ObjectType(i32);
-impl ObjectType {}
 
 /// VK_KHR_surface · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml enum name="VkColorSpaceKHR".
 /// Named constants: exactly the variants the measured surface reads
@@ -3092,7 +3013,6 @@ impl PresentModeKHR {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ValidationFeatureEnableEXT(i32);
-impl ValidationFeatureEnableEXT {}
 impl ValidationFeatureEnableEXT {
     pub const SYNCHRONIZATION_VALIDATION: Self = Self(4);
 }
@@ -3104,7 +3024,6 @@ impl ValidationFeatureEnableEXT {
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct ValidationFeatureDisableEXT(i32);
-impl ValidationFeatureDisableEXT {}
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml struct name="VkOffset2D".
 /// Layout: size 8, align 4 (C ABI: member order above, natural

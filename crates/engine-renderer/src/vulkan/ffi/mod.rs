@@ -14,9 +14,8 @@
 //!   loaders (§5-§6: Surface, Swapchain, DebugUtils): the thin owned
 //!   surfaces the creation path and the migrated consumers ride.
 //!
-//! The ABI parity battery lives in the `abi` test module. This tree sits
-//! under `vulkan.rs`'s scoped `#![allow(unsafe_code)]` — the crate's only
-//! override — with per-block SAFETY comments throughout.
+//! This tree sits under `vulkan.rs`'s scoped `#![allow(unsafe_code)]` —
+//! the crate's only override — with per-block SAFETY comments throughout.
 
 // INERT-PHASE ALLOW, dated 2026-12-09 (E-5 L2a), REFRESHED 2026-12-09
 // (E-5 L2b): this module lands BEFORE its consumers — the L2b tables/
@@ -38,7 +37,7 @@
 // the legitimate not-yet-consumed surface (verified by the masking
 // test: the instance-table fields awaiting the resources/textures
 // landings + the battery-only constants) — CLOSED at the final removal
-// (every consumer landed; the allow retired with the battery). This module lands
+// (every consumer landed; the allow retired with the battery).
 
 pub(crate) mod platform;
 pub(crate) mod signatures;
