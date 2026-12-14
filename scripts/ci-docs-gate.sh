@@ -51,7 +51,8 @@ ENTRY_DOCS="README.md AGENTS.md docs/README.md docs/PLAYER-INPUT.md docs/BLENDER
 docs/EDITOR-ROADMAP.md docs/engineering-excellence/README.md
 docs/engineering-excellence/ALPHA-PORTABLE.md docs/engineering-excellence/DECISIONS.md
 docs/engineering-excellence/DEVELOPMENT-PLAN.md docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md
-docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md"
+docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md
+docs/depelim-e6-brief.md"
 # Reviewed NON-ENTRY pull_request triggers (code, build, and fixture
 # inputs). Every path outside ENTRY_DOCS must appear here or the
 # trigger check fails closed.

@@ -47,6 +47,7 @@ on:
       - "docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md"
       - "docs/engineering-excellence/PROGRAM-REGISTER.md"
       - "docs/engineering-excellence/RULINGS.md"
+      - "docs/depelim-e6-brief.md"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
