@@ -18,11 +18,15 @@ on the physical GPU precedes the final merge).
   instanced_proxy[+skinned[+shadowed]], shadow_depth[+instanced/+skinned],
   post, post_srgb) — plus **4 GLSL** (scene.vert/scene.frag,
   overlay.vert/overlay.frag — the legacy pairs).
-- **~26 emitted `.spv` modules** through `engine-renderer/build.rs`
-  (`compile_shader` ×4 for the GLSL; `compile_wgsl` ×5 + 
-  `compile_wgsl_composed` ×11 for the WGSL; the composition is the
-  build-time byte-level splice at the `// @core:<name>` anchors — preserved
-  as-is, ruling 4's composition order).
+- **20 emitted `.spv` modules + ONE generated layout file** through
+  `engine-renderer/build.rs` (measured at `12335999`, the owner-corrected
+  count — Codex's independent DE-4-qualification verification; the original
+  brief's "~26" was a grep artifact counting the compile-fn definitions with
+  the calls): `compile_shader` ×4 (the GLSL pairs), `compile_wgsl` ×5,
+  `compile_wgsl_composed` ×11 — and `OUT_DIR/layout_pins.rs` (build.rs:522,
+  the cross-variant-agreement pins the renderer includes). The composition
+  is the build-time byte-level splice at the `// @core:<name>` anchors —
+  preserved as-is, ruling 4's composition order).
 - **The binding surface** (measured): `@group(0)` only, bindings 0–5 (six
   slots); `var<uniform>` blocks (FrameParams, SkyParams, LightMatrix,
   MaterialParams, the post/prelude params); **ONE storage buffer**
