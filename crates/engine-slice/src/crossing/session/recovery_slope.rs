@@ -770,9 +770,15 @@ fn fa07x_a_drift_during_the_journal_open_window_rederives_at_the_join() {
     // the head read that follows the journal open — the join-time
     // guard's own read in the guarded shape.
     source.script.lock().unwrap().inject_before_head = Some((4, dir.join("store.db")));
-    let (_spine, _director, _crossing) =
-        SessionCrossing::recover_at(&source, &dir.join("journal.t1"), &name)
-            .expect("the drifted recovery succeeds through the re-derivation");
+    // The crossing — and its sqlite connection and journal handle —
+    // drops BEFORE the scratch cleanup (Windows cannot unlink a
+    // database another handle holds; the FA-07 batteries' own
+    // documented hazard).
+    {
+        let (_spine, _director, _crossing) =
+            SessionCrossing::recover_at(&source, &dir.join("journal.t1"), &name)
+                .expect("the drifted recovery succeeds through the re-derivation");
+    }
     let reads = source.counts.records.load(Ordering::Relaxed);
     assert!(
         reads >= 30,
@@ -821,17 +827,21 @@ fn fa07x_a_stale_unfounded_index_over_a_since_founded_chain_rederives() {
     drop(side);
     // THE STALE RECOVERY: the pre-fix behavior derives every fact
     // from the CURRENT chain and succeeds; the unguarded index path
-    // refused "unfounded".
-    let (_recovered_spine, _recovered_director, _crossing) = SessionCrossing::recover_at_over(
-        &source,
-        medium,
-        &stale,
-        &dir.join("journal.t1"),
-        "drift-campaign",
-    )
-    .expect(
-        "the stale-unfounded index re-derives the founding from the \
-             current chain — the pre-fix probe's own behavior",
-    );
+    // refused "unfounded". (The crossing drops before the scratch
+    // cleanup — Windows cannot unlink a database another handle
+    // holds.)
+    {
+        let (_recovered_spine, _recovered_director, _crossing) = SessionCrossing::recover_at_over(
+            &source,
+            medium,
+            &stale,
+            &dir.join("journal.t1"),
+            "drift-campaign",
+        )
+        .expect(
+            "the stale-unfounded index re-derives the founding from the \
+                 current chain — the pre-fix probe's own behavior",
+        );
+    }
     remove_scratch_root(&root);
 }
