@@ -24,12 +24,20 @@
 // use the default writer options), and its write_epilogue_position_y_flip
 // negates the stored Position Y — that epilogue is THIS pipeline's
 // ONE Y flip: the host `perspective()` no longer compensates with its
-// own (the orientation corrective A5, vulkan.rs's orientation pin is
-// the guard). The GLSL-era gl_Position emission carried the identical
-// backend epilogue, so the direct-NDC expression here renders
-// pixel-identically to the legacy shader. Manually negating Y in
-// source would double-flip — the owner-reported defect class the
-// orientation pin fails on.
+// own (the orientation corrective A5). The GLSL-era gl_Position
+// emission carried the identical backend epilogue, so the direct-NDC
+// expression here renders pixel-identically to the legacy shader.
+// GUARD ROLES, correctly named (the PR #280 review fold): the
+// STRUCTURAL orientation pin (vulkan.rs:1672) walks the emitted words
+// and pins the epilogue's Y-flip dataflow PRESENCE — it fails when
+// the flip goes MISSING (the original owner-reported upside-down
+// class), and it is the ONLY guard over overlay.vert.spv (which has
+// no runtime consumer; the runtime overlay rides the atlas pair). It
+// does NOT catch a second, SOURCE-LEVEL flip: the matcher stays GREEN
+// on one. THE RUNTIME DOUBLE-FLIP CATCHER is the lavapipe
+// render_orientation pixel smoke (upper_red==0 — the upper region
+// carries no ground colors — marker/top-surface assertions, overlay
+// glyphs top-left). No manual Y negation in this source either way.
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
     @location(0) vcol: vec3<f32>,
