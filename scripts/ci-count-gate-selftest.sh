@@ -794,10 +794,12 @@ done
 # sum control moves 1269 -> 1276 in step (MEASURED at the lane tree
 # 0620be76, the workflow's own command pair + awk).
 # COMPOSED (2026-12-13, delta-derived): main's 1275 + PERSIST-RACE's +2 = 1277.
-[ "$heavy_sum_p" -eq 1277 ] && note "the three heavy-group passed pins sum to the current aggregate (1277)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1277"
+# (r4-debug, 2026-12-14) The replay_transfer binary joins g1 name-sorted (+9) + bins +1 + replay_fixture +1: g1 914 -> 925 / Win 911 -> 922, result lines 61 -> 62; the heavy sum control 1277 -> 1288 in step (MEASURED at 81c21c5a).
+# (r4-debug remediation, 2026-12-14) +3 Linux (the fail-closed closures; +2 Windows — the symlink guard unix-only): g1 925 -> 928 / Win 922 -> 924; the heavy sum control 1288 -> 1291.
+[ "$heavy_sum_p" -eq 1291 ] && note "the three heavy-group passed pins sum to the current aggregate (1291)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1291"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
-[ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
+[ "$heavy_sum_r" -eq 96 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (96)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 96"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -811,7 +813,8 @@ listed=$(for g in g1 g2 g3; do
   sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$wf"
 done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort)
 n=$(printf '%s\n' "$listed" | grep -c .)
-[ "$n" -eq 83 ] && note "the three groups list 83 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 83)"
+# (r4-debug, 2026-12-14) replay_transfer joins g1: the groups list 84 --test targets.
+[ "$n" -eq 84 ] && note "the three groups list 84 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 84)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"

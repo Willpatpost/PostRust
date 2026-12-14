@@ -41,6 +41,8 @@ $parsers = @{
     '--player' = 'parse_graphics_options'
     '--player-headless' = 'parse_player_headless'
     '--render' = 'parse_render'
+    '--replay-record' = 'parse_package_mode'
+    '--replay-verify' = 'parse_package_mode'
     '--scene' = 'parse_scene'
     '--sim' = 'parse_sim'
     '--soak' = 'parse_soak'
@@ -49,6 +51,8 @@ $parsers = @{
 $samples = @{
     '--benchmark-perf-sweep' = 'baseline-1 '
     '--demo-persist' = '.\Campaign '
+    '--replay-record' = 'pkg '
+    '--replay-verify' = 'pkg '
     '--scene' = 'garage '
     '--soak' = '1 '
 }
