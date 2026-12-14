@@ -84,8 +84,8 @@ on the `2732a70` consolidation base): Wave-1a → [§2 Editor data](DEVELOPMENT-
 Wave-1b → [§2 Editor data](DEVELOPMENT-PLAN.md#2-editor-data), Wave-2a →
 [§5 Dependencies and gameplay](DEVELOPMENT-PLAN.md#5-dependencies-and-gameplay).
 The pre-consolidation register rows that named them are preserved at
-[79d5b04](https://github.com/Willpatpost/PostRust/blob/79d5b04/docs/engineering-excellence/PROGRAM-REGISTER.md)
-(the campaign records at
+[0804e667](https://github.com/Willpatpost/PostRust/blob/0804e667/docs/engineering-excellence/PROGRAM-REGISTER.md)
+(the commit that added the register; the campaign records at
 [a4ed3fb](https://github.com/Willpatpost/PostRust/tree/a4ed3fb/docs));
 the bare citations were retired by `93fdceb4` (the 2026-12-10 register
 truth-up, which marked them historical). Cite the plan section, never the
