@@ -2928,13 +2928,19 @@ jobs:
           # the diff, zero removed, zero cfg gates — Windows composes
           # the same +4): g1 930 -> 934 / Win 926 -> 930; the heavy
           # sum control moves 1293 -> 1297 in step.
-          expected=934
+          # (p0edit, 2026-12-15) The Priority-Zero repair witnesses +6
+          # slice-lib tests (the wrong-object seeds + the silent
+          # stale-parent acceptance, platform-uniform, zero cfg
+          # gates): MEASURED 940/53/62 at 2a0972cb (the workflow's
+          # own awk incl. the --doc leg); Windows composes 930 -> 936;
+          # the heavy sum control moves 1297 -> 1303 in step.
+          expected=940
           # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=930 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=936 ;;
           esac
           expected_ignored=53
           expected_results=62

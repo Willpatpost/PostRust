@@ -2531,6 +2531,44 @@ fn stale_parent_is_a_real_sqlite_cas_outcome() {
     remove_scratch_root(&root);
 }
 
+/// P0 D2 (the parent door's write gate): after an UNCERTAIN append
+/// closes the write channel, the parent value op refuses with the
+/// uncertain durability carried as-is — never a silent success,
+/// never a guessed failure — exactly as the edit channel and the
+/// definition door do. The hub's parent commit routes the same
+/// outcome through the shared inspector mapping, so the uncertain
+/// refusal reaches the inspector's error line identically.
+#[test]
+fn the_parent_door_refuses_after_an_uncertain_append() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let root_id = service.object().id;
+    let child = service
+        .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+        .unwrap();
+    let current = service.document().clone();
+    let unknown = AppendOutcome::Unknown {
+        reason: UnknownReason::CommitUncertain,
+    };
+    service.absorb_outcome(&current, &unknown);
+    assert_eq!(
+        service.set_object_parent(child, Some(root_id)),
+        Err(ServiceError::Durability(unknown)),
+        "the uncertain outcome closes the parent door — carried as-is"
+    );
+    drop(service);
+    let recovered = ProjectService::recover_from_interruption(&dir).unwrap();
+    assert!(!recovered.recovery_required());
+    assert_eq!(
+        recovered.object_with(child).unwrap().parent,
+        None,
+        "recovery re-derives from the real journal — the candidate never installed"
+    );
+    recovered.close().unwrap();
+    remove_scratch_root(&root);
+}
+
 /// D2 (h), the real uncertainty legs: the existing SQLite fault
 /// seam produces `Unknown{CommitUncertain}` at the two distinct
 /// commit windows. The service exposes the raw outcome and
