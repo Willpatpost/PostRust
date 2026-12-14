@@ -1648,3 +1648,34 @@ reference tree; the ONLY inter-tree delta is the removal itself):
    (the L2b contract — load-bearing, never read); `vulkan.rs`'s
    `#![allow(unsafe_code)]` RETAINS (the hand-rolled chain's scoped exception).
 9. This record.
+
+## The E-5 completion record (2026-12-14 — the arc closed at 57fc375)
+
+**THE ASH-REMOVAL ARC IS COMPLETE.** PR #266 (the final removal) merged
+2026-12-14T02:03:32Z as `57fc375` — the DE-4 physical sign-off received, the
+independent review APPROVE, CI 21/21 at the qualified head `ef58ea5c` (the
+SHA-pinned tree the rig evidence compared; never rebased).
+
+- **The removal's outcome**: ash + libloading + windows-link out of the lock;
+  the dep-census at the measured **4/4/0/43/52** (verified green on merged
+  main); the renderer suite at the measured **437/0/0**; the 2299-line
+  transcription-vs-ash parity battery retired with its declaration; the
+  dead_code collapse law executed (the unconsumed identity-method fraction
+  retired; the 8 test-consumed methods cfg(test)-gated; the Entry.library
+  lifetime-guard's item-level exception retained; vulkan.rs's scoped
+  unsafe_code allow retained).
+- **The DE-4 qualification**: the owner's physical rig session (RTX 5070 Ti,
+  the paired protocol — reference `45d01f24` vs candidate `ef58ea5c`, the only
+  inter-tree delta the removal itself); the six protocol rulings recorded
+  verbatim in the arc's dossier addendum
+  (`~/.local/state/opencode/wave-e5-evidence/final-removal-prep.md` — the
+  allocation gates' exact equality w/ the two informational fields, the
+  validation-on routes, the composed three-frame proof via the external CLI
+  harness, the de4-protocol lane's W7 reconciliation, the VK_IMPLICIT_LAYER_PATH
+  override, the no-rebefore-evidence rule). **The de4-qualification archive's
+  SHA-256:
+  0CCC4F261D3CADC51F7F566924DA539D5F077ABAE51DF4C13FE30508EF1BC7D1.**
+- **Open for the owner's disposition**: the #266 review's 3 LOW doc-truth
+  findings (reported, not folded — the qualified tree governs); the
+  post-qualification cleanup ledger (81 empty impls + stale comments)
+  deferred to the owner's call.
