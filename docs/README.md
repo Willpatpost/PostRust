@@ -17,9 +17,10 @@ the ten guides produced by the post-#252 consolidation, the restored
 [development plan](engineering-excellence/DEVELOPMENT-PLAN.md), the root
 [contributor map](../README.md), and the owner-ratified
 [engineering law](../AGENTS.md). `scripts/ci-docs-gate.sh` checks their
-local links and enforces that the workflow's `pull_request` doc paths
-match this table's set exactly. A doc-only change to any of them needs
-the required checks; no other docs path should trigger them.
+local links, enforces that the workflow's `pull_request` doc paths match
+this table's set exactly, and requires every other trigger to be a
+reviewed non-entry input. A doc-only change to any of them needs the
+required checks; no other docs path should trigger them.
 
 | File | Docs-gate checks it? | `pull_request` watches it? | Should a doc-only change trigger CI? | Load-bearing role |
 | --- | --- | --- | --- | --- |
@@ -42,8 +43,9 @@ files, but the `pull_request` filter watched only six of them and still
 carried the retired `docs/dec2*.md` and `docs/depelim*.md` globs (no live
 files match them). `AGENTS.md` was outside both lists. The reconciliation
 adds the missing six watches, adds `AGENTS.md` to both lists, and removes
-the retired globs. The docs gate now rejects both a missing entry-document
-watch and any extra docs watch, so the two lists cannot drift apart again.
+the retired globs. The docs gate now rejects a missing entry-document
+watch and any `pull_request` path outside the reviewed non-entry
+allowlist, so the two lists cannot drift or broaden unnoticed.
 
 The filter stays exact — never `docs/**`. The negative control is a
 disposable docs-only PR touching only non-entry files (including names

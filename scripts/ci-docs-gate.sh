@@ -17,16 +17,16 @@
 #      the cargo-metadata workspace members — no omission (a crate
 #      silently missing from the contributor map) and no phantom (a
 #      removed crate still advertised).
-#   3. Pull-request trigger inventory: the workflow's pull_request
-#      doc paths are EXACTLY ENTRY_DOCS — every entry document is
-#      watched, and no other docs path/glob is watched. This is the
-#      #230/#264 no-checks class: the docs gate already treated a
+#   3. Pull-request trigger inventory: every ENTRY_DOCS path is
+#      watched, and every other pull_request path must be on the
+#      reviewed NON_ENTRY_TRIGGER_PATHS allowlist. An unclassified path
+#      or glob (CONTRIBUTING.md, **/*.md, docs/**, a retired docs glob,
+#      ...) fails rather than silently broadening the trigger. This is
+#      the #230/#264 no-checks class: the docs gate already treated a
 #      consolidated guide as an entry document while the workflow
 #      filter still named retired paths, so a docs-only PR could
 #      arrive with no required checks. The push filter deliberately
-#      stays docs-free (the PR run validates the tree); a wholesale
-#      docs/** watch is rejected here rather than silently broadening
-#      the trigger.
+#      stays docs-free (the PR run validates the tree).
 #
 # Check the full maintained collection. Retired records are addressed
 # by their immutable GitHub links in the engineering index.
@@ -52,6 +52,12 @@ docs/EDITOR-ROADMAP.md docs/engineering-excellence/README.md
 docs/engineering-excellence/ALPHA-PORTABLE.md docs/engineering-excellence/DECISIONS.md
 docs/engineering-excellence/DEVELOPMENT-PLAN.md docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md
 docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md"
+# Reviewed NON-ENTRY pull_request triggers (code, build, and fixture
+# inputs). Every path outside ENTRY_DOCS must appear here or the
+# trigger check fails closed.
+NON_ENTRY_TRIGGER_PATHS="crates/** build/** vendored/sqlite/** .cargo/** Cargo.toml
+Cargo.lock rust-toolchain.toml .github/workflows/engine-ci.yml scripts/**
+sample/crate-mesh.glb"
 
 echo "entry-document link check:"
 for doc in $ENTRY_DOCS; do
@@ -146,28 +152,31 @@ pull_request_paths() {
 echo "pull_request entry-document path filter:"
 before=$failures
 printf '%s\n' $ENTRY_DOCS | sort -u > "$tmp/entry-doc-paths"
+( set -f; printf '%s\n' $NON_ENTRY_TRIGGER_PATHS ) | sort -u > "$tmp/non-entry-paths"
 if [ ! -f .github/workflows/engine-ci.yml ]; then
   failed ".github/workflows/engine-ci.yml is missing (the entry-document trigger cannot be checked)"
-  : > "$tmp/watched-doc-paths"
+  : > "$tmp/watched-paths"
 else
-  pull_request_paths | awk '
-    $0 == "README.md" || $0 == "AGENTS.md" || $0 ~ /^docs\// { print }
-  ' | sort -u > "$tmp/watched-doc-paths"
+  pull_request_paths | sort -u > "$tmp/watched-paths"
 fi
 while IFS= read -r doc; do
   [ -n "$doc" ] || continue
-  if ! grep -qxF "$doc" "$tmp/watched-doc-paths"; then
+  if ! grep -qxF "$doc" "$tmp/watched-paths"; then
     failed "$doc is in ENTRY_DOCS but is not a pull_request path (a docs-only PR would get no checks)"
   fi
 done < "$tmp/entry-doc-paths"
-while IFS= read -r doc; do
-  [ -n "$doc" ] || continue
-  if ! grep -qxF "$doc" "$tmp/entry-doc-paths"; then
-    failed ".github/workflows/engine-ci.yml watches non-entry doc path $doc (keep the trigger exact — no docs/** or retired globs)"
+while IFS= read -r path; do
+  [ -n "$path" ] || continue
+  if grep -qxF "$path" "$tmp/entry-doc-paths"; then
+    continue
   fi
-done < "$tmp/watched-doc-paths"
+  if grep -qxF "$path" "$tmp/non-entry-paths"; then
+    continue
+  fi
+  failed ".github/workflows/engine-ci.yml has unclassified pull_request path $path (add an entry doc to ENTRY_DOCS or a reviewed non-entry input to NON_ENTRY_TRIGGER_PATHS)"
+done < "$tmp/watched-paths"
 if [ "$failures" -eq "$before" ]; then
-  note "pull_request doc paths match ENTRY_DOCS exactly ($(awk 'END {print NR}' "$tmp/entry-doc-paths") documents)"
+  note "pull_request paths classified: $(awk 'END {print NR}' "$tmp/entry-doc-paths") entry docs watched; every other path is a reviewed non-entry trigger"
 fi
 
 echo "README crate inventory (cargo metadata):"
