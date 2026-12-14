@@ -28,22 +28,25 @@ on:
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
       - "sample/crate-mesh.glb"
-      # Docs-only PRs on the live entry documents and dependency-elimination
-      # records need the required checks too.
-      - "docs/engineering-excellence/README.md"
-      - "docs/EDITOR-ROADMAP.md"
+      # Docs-only PRs on the live entry documents need the required
+      # checks too. This exact set mirrors ci-docs-gate.sh's ENTRY_DOCS;
+      # the docs gate enforces set equality (the #230/#264 no-checks
+      # class). Keep it minimal — never docs/**: an unindexed doc is
+      # deliberately not a CI trigger. The push filter stays docs-free
+      # because the PR run already validated the tree.
       - "README.md"
+      - "AGENTS.md"
       - "docs/README.md"
       - "docs/PLAYER-INPUT.md"
-      - "docs/dec2*.md"
-      - "docs/depelim*.md"
-      # (orchestrator, 2026-12-13 — the #264 no-checks class) The codex
-      # consolidation moved the dependency-elimination seam/design records
-      # into FUTURE-SCRIPTING-AND-DEPS.md; the watch list was never updated
-      # (the #230 paths-filter class, caught when this docs-only PR arrived
-      # with no checks). The docs-gate script already treats it as an entry
-      # document — the watch list now matches.
+      - "docs/BLENDER-AUTHORING-WALKTHROUGH.md"
+      - "docs/EDITOR-ROADMAP.md"
+      - "docs/engineering-excellence/README.md"
+      - "docs/engineering-excellence/ALPHA-PORTABLE.md"
+      - "docs/engineering-excellence/DECISIONS.md"
+      - "docs/engineering-excellence/DEVELOPMENT-PLAN.md"
       - "docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md"
+      - "docs/engineering-excellence/PROGRAM-REGISTER.md"
+      - "docs/engineering-excellence/RULINGS.md"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
@@ -154,8 +157,8 @@ jobs:
       # Markdown link in the maintained entry documents resolves, and
       # the README's crate list covers exactly the cargo-metadata
       # workspace members. Runs before Build (cargo metadata parses
-      # manifests without compiling); deliberately scoped to the four
-      # entry documents so the program's archival evidence records
+      # manifests without compiling); deliberately scoped to the
+      # ENTRY_DOCS inventory so the program's archival evidence records
       # (audits, registers, decision ledgers referencing the swept
       # pre-2026-11-28 paths) keep their historical meaning. The
       # macOS job mirrors CPU gates only — this gate is
