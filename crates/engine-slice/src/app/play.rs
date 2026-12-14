@@ -1583,4 +1583,66 @@ mod tests {
             before.assert_preserved(&session, label);
         }
     }
+
+    /// D3 — THE NON-ADVANCEABLE COUNTERS (the review's HIGH): the
+    /// snapshot's world-level counters are state the session must be
+    /// able to CONTINUE. A valid one-body snapshot whose tick (or
+    /// refused-step count) already sits at u64::MAX installs at an
+    /// unfixed boundary and defers the panic to the next executed
+    /// frame — the tick increment overflows in debug while release
+    /// silently wraps to 0 (the demonstrated debug/release
+    /// divergence). The boundary must refuse both typed, with every
+    /// legitimate mid-course counter below u64::MAX restorable.
+    #[test]
+    fn a_non_advanceable_counter_snapshot_is_refused_and_the_session_is_preserved() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        // The wire prefix ahead of the counters: the length-prefixed
+        // domain tag, the format version, and the identity watermark.
+        let counters_at = 8 + engine_core::DYNAMICS_SAVE_DOMAIN.len() + 4 + 4;
+
+        // The tick at u64::MAX — the demonstrated deferred panic.
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let before = SessionWitness::capture(&session);
+        let mut max_tick = session.dynamics_state();
+        max_tick[counters_at..counters_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        if let Ok(()) = session.restore_dynamics_state(&max_tick) {
+            // The unfixed boundary: the state installed, and the next
+            // executed frame is the deferred panic (debug overflow;
+            // release silently wraps to tick 0 — the divergence the
+            // typed refusal removes).
+            let stepped = catch_unwind(AssertUnwindSafe(|| {
+                session.frame(frame_ns(TICK_PERIOD_NS), forward());
+            }));
+            panic!(
+                "the u64::MAX-tick snapshot was accepted and the next frame {}",
+                if stepped.is_err() {
+                    "PANICKED (the deferred D3 defect)"
+                } else {
+                    "survived (the release wrap)"
+                }
+            );
+        }
+        before.assert_preserved(&session, "the u64::MAX-tick snapshot");
+
+        // The refused-step counter: the same class (a snapshot at
+        // u64::MAX cannot survive another refused step's increment).
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let before = SessionWitness::capture(&session);
+        let mut max_refused = session.dynamics_state();
+        max_refused[counters_at + 8..counters_at + 16].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(
+            session
+                .restore_dynamics_state(&max_refused)
+                .is_err(),
+            "the u64::MAX-refused-steps snapshot must be refused"
+        );
+        before.assert_preserved(&session, "the u64::MAX-refused-steps snapshot");
+    }
 }
