@@ -320,10 +320,74 @@ fn a_deliberately_changed_input_reports_the_first_divergent_tick_and_domain() {
         stdout.contains("replay-verify: first-divergent-tick 51\n"),
         "the first divergent tick is the edited segment's first tick:\n{stdout}"
     );
+    // L3 (review round 1): the whole divergence report is pinned —
+    // BOTH state domains (the mount gesture drives the player into
+    // the crate's face, so the pusher's changed intent moves the
+    // crate too) and both expected/actual digest lines (16 hex
+    // characters each, the trace pair then the dynamics pair).
     assert!(
-        stdout.contains("replay-verify: divergence-domains player-trace"),
-        "the player-trace domain diverges at the first divergent tick:\n{stdout}"
+        stdout.contains("replay-verify: divergence-domains player-trace crate-dynamics\n"),
+        "both state domains diverge at the first divergent tick:\n{stdout}"
     );
+    let trace_line = stdout
+        .lines()
+        .find(|line| line.starts_with("replay-verify: divergence trace "))
+        .expect("the trace divergence line is printed");
+    assert_eq!(
+        trace_line,
+        format!(
+            "replay-verify: divergence trace expected {} actual {}",
+            expected_digest_at(&copied, 51, "trace"),
+            actual_digest_of(trace_line)
+        ),
+        "the trace divergence line carries the recorded and replayed digests"
+    );
+    let dynamics_line = stdout
+        .lines()
+        .find(|line| line.starts_with("replay-verify: divergence dynamics "))
+        .expect("the dynamics divergence line is printed");
+    assert_eq!(
+        dynamics_line,
+        format!(
+            "replay-verify: divergence dynamics expected {} actual {}",
+            expected_digest_at(&copied, 51, "dynamics"),
+            actual_digest_of(dynamics_line)
+        ),
+        "the dynamics divergence line carries the recorded and replayed digests"
+    );
+    for line in [trace_line, dynamics_line] {
+        let actual = actual_digest_of(line);
+        assert_eq!(
+            actual.len(),
+            16,
+            "the replayed digest is the FNV-1a 64-bit hex form:\n{stdout}"
+        );
+    }
+}
+
+/// The report's recorded digest for the tick row `tick` (the
+/// `trace=` or `dynamics=` field of the package's own tick line).
+fn expected_digest_at(package: &Path, tick: u64, field: &str) -> String {
+    let prefix = format!("tick: {tick} ");
+    let report = read_report(package);
+    let row = report
+        .lines()
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("the report carries the tick {tick} row"));
+    let field_prefix = format!("{field}=");
+    row.split_whitespace()
+        .find(|word| word.starts_with(&field_prefix))
+        .and_then(|word| word.strip_prefix(&field_prefix))
+        .unwrap_or_else(|| panic!("the tick {tick} row carries its {field} digest"))
+        .to_owned()
+}
+
+/// The actual (replayed) digest of a divergence line — the last
+/// whitespace-separated word.
+fn actual_digest_of(line: &str) -> &str {
+    line.split_whitespace()
+        .next_back()
+        .unwrap_or_else(|| panic!("the divergence line carries its actual digest: {line}"))
 }
 
 /// THE WRONG-ASSET ARM: one byte of the copied authorized asset
@@ -543,6 +607,120 @@ fn an_unsafe_asset_name_in_the_report_refuses_typed() {
     assert!(
         stdout.contains("replay-verify: divergence unsafe-asset-name ../outside-the-package.json"),
         "the refusal names the unsafe name:\n{stdout}"
+    );
+}
+
+/// THE M1 FAIL-CLOSED WITNESS (review round 1): an absurd total
+/// tick count must refuse TYPED (the schema domain's malformed
+/// class) — never a capacity preallocation panic. The hostile
+/// report is the review's PoC verbatim: the claimed total and the
+/// single segment's held ticks BOTH `u64::MAX` (the segment table
+/// covers the claim, so the parse reaches the preallocation) with
+/// no tick rows — at the pre-fix tree `Vec::with_capacity` panics
+/// "capacity overflow" (exit 101, no verdict at all).
+#[test]
+fn an_absurd_total_tick_count_refuses_typed_never_a_prealloc_panic() {
+    let package = record_canonical("absurd-total");
+    let copied = transfer_package(&package, "absurd-total-clean");
+    // The hostile report: everything up to the segment table, the
+    // total claim replaced, and ONE segment that covers it.
+    let report = read_report(&copied);
+    let cut = report
+        .find("segment: ")
+        .expect("the canonical report carries its segment table");
+    let mut hostile = report[..cut].to_owned();
+    hostile = hostile.replacen("total-ticks: 210", "total-ticks: 18446744073709551615", 1);
+    hostile.push_str(
+        "segment: ticks=18446744073709551615 forward=0 strafe=0 jump=0 sprint=0 \
+         look-yaw=00000000 look-pitch=00000000\n",
+    );
+    std::fs::write(copied.join("report.txt"), hostile).unwrap();
+
+    let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "an absurd total refuses typed in the schema domain (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict schema"),
+        "the verdict names the schema domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence malformed"),
+        "the refusal names the malformed line:\n{stdout}"
+    );
+}
+
+/// THE M2 FAIL-CLOSED WITNESS (review round 1): an asset that
+/// CANNOT BE READ (here: a directory standing where the asset file
+/// belongs — the cross-platform unreadable shape; a permission
+/// denial is the same class) is a divergence the package carries,
+/// so it must surface as the TYPED asset verdict — never an I/O
+/// error escaping the verdict contract (exit 1 + stderr at the
+/// pre-fix tree).
+#[test]
+fn an_unreadable_asset_refuses_typed_in_the_asset_domain() {
+    let package = record_canonical("unreadable-asset");
+    let copied = transfer_package(&package, "unreadable-asset-clean");
+    let asset_path = copied.join("inputs/reference-room/layout.json");
+    std::fs::remove_file(&asset_path).unwrap();
+    std::fs::create_dir(&asset_path).unwrap();
+
+    let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(5),
+        "an unreadable asset is the asset domain's typed refusal (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict asset"),
+        "the verdict names the asset domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence asset reference-room/layout.json"),
+        "the refusal names the asset:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("actual unreadable"),
+        "the refusal says the asset could not be read:\n{stdout}"
+    );
+}
+
+/// THE L1 SYMLINK WITNESS (review round 1, Unix only — the symlink
+/// primitive's home): the lexical name guard is not enough — a
+/// package whose asset path passes THROUGH a symlink must refuse
+/// typed, never follow the link outside the package (the "reads
+/// nothing outside the package" contract).
+#[cfg(unix)]
+#[test]
+fn a_symlinked_asset_path_refuses_typed_never_followed() {
+    let package = record_canonical("symlinked-asset");
+    let copied = transfer_package(&package, "symlinked-asset-clean");
+    let asset_path = copied.join("inputs/reference-room/layout.json");
+    let target = copied.join("the-real-asset.json");
+    std::fs::rename(&asset_path, &target).unwrap();
+    std::os::unix::fs::symlink(&target, &asset_path).unwrap();
+
+    let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "a symlinked asset path is a malformed package (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict schema"),
+        "the verdict names the schema domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence unsafe-asset-name"),
+        "the refusal names the unsafe path:\n{stdout}"
     );
 }
 

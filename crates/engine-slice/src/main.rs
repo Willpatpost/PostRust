@@ -728,7 +728,8 @@ fn parse_package_mode(mode: &str, args: &[String], record: bool) -> Result<Comma
 }
 
 /// `--app` — the SQLite editor-project commands. Every arm's root
-/// directory goes through the ONE shared value-take/// ([`soak_scenario::value_after`], the same refusal the five soak
+/// directory goes through the ONE shared value-take
+/// ([`soak_scenario::value_after`], the same refusal the five soak
 /// flags and the demo-persist skip use), so a flag-shaped token can
 /// never become a project name: at the pre-fix tree `--app new
 /// --no-overlay` created a project literally named `--no-overlay`

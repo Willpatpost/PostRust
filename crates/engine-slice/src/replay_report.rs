@@ -308,6 +308,32 @@ pub struct MalformedLine {
 // The verdicts
 // ------------------------------------------------------------------
 
+/// How a package's copied asset actually read at admission: the
+/// digest when the bytes read, or the typed refusal word when they
+/// could not (missing / unreadable — the fail-closed law: an I/O
+/// error is never allowed to escape the verdict contract).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssetActual {
+    /// The digest of the bytes that read (divergent or not).
+    Digest(String),
+    /// The package does not carry the manifest's asset.
+    Missing,
+    /// The bytes could not be read (a directory standing where the
+    /// file belongs, a permission denial — the same class).
+    Unreadable,
+}
+
+impl AssetActual {
+    /// The refusal word the verdict line carries after `actual`.
+    fn as_str(&self) -> &str {
+        match self {
+            AssetActual::Digest(hex) => hex,
+            AssetActual::Missing => "missing",
+            AssetActual::Unreadable => "unreadable",
+        }
+    }
+}
+
 /// The verifier's whole output contract: one verdict per package,
 /// fixed-order output lines, one exit code (the CLI's contract; the
 /// battery pins every class).
@@ -343,8 +369,12 @@ pub enum Verdict {
     Asset {
         name: String,
         expected: String,
-        /// `None` when the asset file is missing from the package.
-        actual: Option<String>,
+        /// How the package's copy actually read: the digest when it
+        /// did, or the typed refusal word when it could not (every
+        /// read failure is a VERDICT — a divergence the package
+        /// carries, never an I/O error escaping the contract;
+        /// review round 1, M2).
+        actual: AssetActual,
     },
     /// The replay diverged: the FIRST divergent tick, and at that
     /// tick which state domains differ (either side alone, or both).
@@ -442,9 +472,9 @@ impl Verdict {
             } => {
                 lines.push("verdict asset".to_owned());
                 lines.push("first-divergent-tick 0".to_owned());
-                let actual = actual.as_deref().unwrap_or("missing");
                 lines.push(format!(
-                    "divergence asset {name} expected {expected} actual {actual}"
+                    "divergence asset {name} expected {expected} actual {}",
+                    actual.as_str()
                 ));
             }
             Verdict::Execution {
@@ -723,6 +753,18 @@ fn parse_report(text: &str) -> Result<Report, MalformedLine> {
     let total_ticks = expect(&mut index, "total-ticks: ")?
         .parse::<u64>()
         .map_err(|_| malformed(index, "the total tick count is not a number"))?;
+    // The claimed total is bounded by the report's OWN remaining
+    // lines BEFORE any preallocation reads it (the tick table is the
+    // final section, one row per tick — a claim larger than the
+    // lines that remain cannot be covered and refuses typed; an
+    // absurd claim never reaches `Vec::with_capacity` — review
+    // round 1, M1).
+    if total_ticks > (lines.len() - index) as u64 {
+        return Err(malformed(
+            index,
+            "the total tick count exceeds the report's remaining lines",
+        ));
+    }
 
     // The asset manifest: every line until the snapshot line.
     let mut assets = Vec::new();
@@ -785,7 +827,12 @@ fn parse_report(text: &str) -> Result<Report, MalformedLine> {
         index += 1;
         let fields = parse_segment_fields(line)
             .ok_or_else(|| malformed(line_number, "the segment line is malformed"))?;
-        covered += fields.ticks;
+        // Checked accumulation: a hostile tick count in one segment
+        // refuses typed (the table exceeds the stated total), never
+        // an arithmetic overflow panic (review round 1, M1's class).
+        covered = covered
+            .checked_add(fields.ticks)
+            .ok_or_else(|| malformed(line_number, "the segment table's tick count overflows"))?;
         if covered > total_ticks {
             return Err(malformed(
                 line_number,
@@ -976,6 +1023,27 @@ fn asset_name_is_safe(name: &str) -> bool {
             .any(|component| matches!(component, std::path::Component::Normal(_)))
 }
 
+/// The STRUCTURAL half of the asset-name guard: no component of
+/// the path inside the package may be a symlink — `std::fs::read`
+/// follows links, so the lexical guard alone does not hold the
+/// "reads nothing outside the package" contract (review round 1,
+/// L1). A component whose metadata cannot be read (the path does
+/// not exist yet) is not a symlink — the later read reports the
+/// missing asset typed.
+fn asset_path_has_no_symlinks(root: &Path, name: &str) -> bool {
+    let mut path = root.join(INPUTS_DIR);
+    for component in name.split('/') {
+        path = path.join(component);
+        let is_symlink = std::fs::symlink_metadata(&path)
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_symlink {
+            return false;
+        }
+    }
+    true
+}
+
 // ------------------------------------------------------------------
 // Verification
 // ------------------------------------------------------------------
@@ -1066,8 +1134,12 @@ pub fn verify_package(root: &Path) -> std::io::Result<Verdict> {
         });
     }
 
-    // Admission 3 — the copied authorized assets (name safety
-    // first: the guard must fire before any filesystem read).
+    // Admission 3 — the copied authorized assets. The name guard is
+    // LEXICAL first (the path-escape refusal fires before any
+    // filesystem read), then STRUCTURAL: no component of the path
+    // inside the package may be a symlink — the verifier never
+    // follows a link out of the package (review round 1, L1; the
+    // lexical guard alone was not the whole contract).
     for asset in &report.assets {
         if !asset_name_is_safe(&asset.name) {
             return Ok(Verdict::Schema {
@@ -1076,15 +1148,26 @@ pub fn verify_package(root: &Path) -> std::io::Result<Verdict> {
                 },
             });
         }
+        if !asset_path_has_no_symlinks(root, &asset.name) {
+            return Ok(Verdict::Schema {
+                detail: SchemaRefusal::UnsafeAssetName {
+                    name: format!("{} (a symlinked path is never followed)", asset.name),
+                },
+            });
+        }
     }
     for asset in &report.assets {
         let path = root.join(INPUTS_DIR).join(&asset.name);
+        // EVERY read failure is a typed verdict (review round 1,
+        // M2): a missing asset and an unreadable one are both
+        // divergences the package carries — an I/O error never
+        // escapes the verdict contract.
         let actual = match std::fs::read(&path) {
-            Ok(bytes) => Some(sha256_hex(&bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
+            Ok(bytes) => AssetActual::Digest(sha256_hex(&bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => AssetActual::Missing,
+            Err(_) => AssetActual::Unreadable,
         };
-        if actual.as_deref() != Some(asset.sha256_hex.as_str()) {
+        if actual != AssetActual::Digest(asset.sha256_hex.clone()) {
             return Ok(Verdict::Asset {
                 name: asset.name.clone(),
                 expected: asset.sha256_hex.clone(),
