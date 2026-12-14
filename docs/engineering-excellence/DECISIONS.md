@@ -4366,6 +4366,82 @@ Commands, exit statuses, and tree SHAs: the PR body.
 
 ---
 
+## P0-EDITOR — the 2026-12-14 product-expansion owner directive (2026-12-14T23:30Z, at `12335999`)
+
+**The record's purpose.** The owner's product-expansion directive (2026-12-14T23:30Z,
+delivered through the standing orchestrator and recorded verbatim in the workspace
+orchestration state) governs the next arc. This entry is the repo-side permanent
+record the directive requires: the priority-zero findings, the three-phase
+authorization, the parallel replay increment, and the standing rulings, so the
+control plane resumes from disk with zero context loss.
+
+**E-6 continues under its charter** (the pixel-identity gate MANDATORY incl. the
+four WGSL ports); the E-6 brief's emitted inventory CORRECTED — Codex verified
+20 SPIR-V modules + the generated layout file at DE-4 (the brief's ~26 was a grep
+artifact counting definitions with calls). E6-0 GO.
+
+**PRIORITY ZERO (before dependent editor expansion lands — RED-first permanent
+coverage + remediation):**
+
+- **D1** — selecting object 2 + editing its scale modifies object 1 (SURVIVES
+  REOPEN — audit ALL transform groups + selection-dependent editing paths);
+- **D2** — a rejected stale-parent transaction can fail to surface an immediate
+  inspector error (preserve stale + uncertain durability outcomes consistently);
+- **D3** — restoring a valid EMPTY dynamics snapshot into a play session panics
+  (enforce the one-crate invariant BEFORE installing; zero/multiple/incompatible
+  cases; the prior session preserved on refusal).
+
+**§8 PRIMARY: the editor authoring arc — three phases, dependency-ordered.**
+Phase 1 practical multi-object editing (create/duplicate/delete; stable-ID
+selection across viewport/outliner/inspector; correct per-object transforms;
+visible representation + picking; hierarchy authoring w/ deterministic
+parent/child transforms + cycle refusal + explicit reparenting; reliable
+undo/redo/save/reopen; authored-vs-runtime isolation) → Phase 2 transform
+tooling (gizmos; axis constraints + planes; configurable grid/translate/rotate/
+scale snapping; local/world semantics; one reversible op per gesture; exact
+cancellation + focus-loss) → Phase 3 editor navigation (orbit/pan/zoom/
+frame-selected; editor-vs-runtime cameras; consistent focus ownership;
+authoring preserved through play/pause/stop). Reviewable vertical slices;
+unresolved semantics/migrations/trades ESCALATE to the owner. THE ACCEPTANCE
+DEMO: construct a meaningful multi-object scene, manipulate independently,
+organize a hierarchy, save, reopen, play, return to an unchanged authored scene.
+
+**§8 PARALLEL: the replay increment** (builds #274): bounded checkpoints; seek
+to target tick; backward+forward replay verified vs uninterrupted execution;
+first-divergence reporting; existing fingerprints + save compatibility
+preserved. The mechanism + public demonstration FIRST; timeline UI deferred.
+
+**SUBSEQUENT (roadmap priorities, NOT blanket authorization):**
+multi-selection/batch-undo/prefabs; asset browser + atomic hot reload; expanded
+replay/debug UI; animation timeline/cinematics.
+
+**STANDING RULINGS:**
+
+- **D2-F-24** — explicit production restore limits SELECTED (inventory →
+  measured proposal → RATIFY before enforcement);
+- **D2-F-25** — the 2^20 ceiling RETAINED;
+- **asset GC** — non-destructive inventory + retention design ONLY (protect
+  saved heads/recoverable history/undo-reachable/backups/shared refs/in-flight
+  publication; no destructive collection w/o separate authorization);
+- **physics** — the real-consumer rule continues;
+- **behavior tooling** — the gentle-language decision DEFERRED (preserve
+  deterministic WASM);
+- **NO new dependencies**;
+- **release qualification DEFERRED** until the multi-object workflow is
+  demonstrable (targeted hardware qualification continues per active gates).
+
+**Execution law (the directive's own closing block):** AGENTS.md in full;
+worktrees; single-writer; deterministic byte contracts; dep policy; measurement;
+independent review; E-6 + product concurrent where boundaries permit; shared
+files/infra serialized. Record in the permanent control plane; return the lane
+decomposition + dependency order + acceptance demos + remaining owner decisions;
+proceed autonomously on authorized work.
+
+The P0-EDIT lane (this record's carrying PR, `ee/p0-editor-correctness`) opens
+the Phase-1 work with D1+D2 RED-first.
+
+---
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

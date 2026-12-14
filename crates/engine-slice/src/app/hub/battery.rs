@@ -3760,6 +3760,60 @@ pub(super) mod tests {
         relaunched.apply(Action::Quit);
         let _ = fs::remove_dir_all(root);
     }
+
+    /// WITNESS (P0 D2 — the shared durability mapping): the
+    /// inspector commit seam maps EVERY durability outcome
+    /// distinctly — the honest no-op and the accepted append pass
+    /// through as success; the stale-parent rejection and the
+    /// uncertain outcome both refuse with their OWN messages (never
+    /// conflated, never swallowed, never converted into a success
+    /// claim). This is the exact seam every inspector commit routes
+    /// through — the numeric fields' own route since the ladder's
+    /// step 2, and the parent field's route since P0 D2 (the
+    /// defect: the parent commit once checked only the `Err`
+    /// channel, so a refused append carried as
+    /// `Ok(SaveOutcome)` surfaced nothing).
+    #[test]
+    fn the_inspector_commit_result_maps_every_durability_outcome() {
+        use engine_persist::{AppendOutcome, SyncTier, UnknownReason};
+        let accepted = crate::app::SaveOutcome {
+            changed: true,
+            durability: Some(AppendOutcome::Accepted {
+                id: hash_object(b"accepted"),
+                tier: SyncTier::FullPosixSequence,
+            }),
+        };
+        let no_op = crate::app::SaveOutcome {
+            changed: false,
+            durability: None,
+        };
+        let stale = crate::app::SaveOutcome {
+            changed: true,
+            durability: Some(AppendOutcome::RejectedStaleParent { observed: None }),
+        };
+        let unknown = crate::app::SaveOutcome {
+            changed: true,
+            durability: Some(AppendOutcome::Unknown {
+                reason: UnknownReason::CommitUncertain,
+            }),
+        };
+        assert_eq!(inspector_commit_result(no_op), Ok(()));
+        assert_eq!(inspector_commit_result(accepted), Ok(()));
+        let stale_refusal = inspector_commit_result(stale).unwrap_err();
+        assert_eq!(
+            stale_refusal.to_string(),
+            "the project changed during the edit. Reopen it before retrying",
+            "the stale-parent refusal keeps its own message"
+        );
+        let unknown_refusal = inspector_commit_result(unknown).unwrap_err();
+        assert_eq!(
+            unknown_refusal.to_string(),
+            "the scene save outcome is uncertain (CommitUncertain). Reopen the project to \
+             recover it",
+            "the uncertain outcome keeps its own message — never a failure claim, never a \
+             success claim"
+        );
+    }
     #[test]
     fn missing_meshes_can_be_restored_independently() {
         let root = scratch_root();

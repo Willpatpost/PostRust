@@ -297,22 +297,34 @@ impl ProjectScreen {
     }
 
     /// Commits one numeric field value — the inspector's Enter
-    /// gesture's decision half: for the TRANSLATION group, the SAME
-    /// operation a completed drag commits (the owner's M3 ruling;
-    /// one axis changes, the other two hold the working
-    /// translation's values, and a value equal to the axis's
-    /// current one is a no-op — no op, like a click). For the
-    /// ladder's step-2 groups, the commit routes through the
-    /// service's value ops directly (the journaled seam — there is
-    /// no scale/rotation drag, so there is no working state to
+    /// gesture's decision half. The TARGET is the SELECTED object
+    /// (the outliner's stable id — the same target the parent field
+    /// commits on; the D2 single-object view `service.object()` is
+    /// the MACHINE's object alone). For the machine's own object the
+    /// translation group keeps the M3 working-edit flow (the owner's
+    /// ruling: the SAME operation a completed drag commits — one
+    /// axis changes, the other two hold the working translation's
+    /// values, and a value equal to the axis's current one is a
+    /// no-op — no op, like a click). Every OTHER selection — and the
+    /// ladder's step-2 groups on any selection — commits through the
+    /// service's value ops directly (the journaled seam: there is no
+    /// drag for that object/group, so there is no working state to
     /// hold: the value is durable the moment it commits, and the
     /// service's own bit-exact no-op law makes an equal-value commit
     /// append nothing). A typed refusal surfaces in the panel's
     /// error line through the screen's refusal slot.
     fn commit_numeric(&mut self, group: TransformGroup, axis: usize, value: f32) {
-        let before = self.edit.translation();
+        // The inspector edits the SELECTED object; nothing selected
+        // names the correction path exactly as the press does (the
+        // entry cannot begin without a selection — the defensive
+        // arm mirrors the parent field's own).
+        let Some(id) = self.outliner.selected() else {
+            self.refusal = Some("Select an object to edit its transform.".to_owned());
+            return;
+        };
         match group {
-            TransformGroup::Translation => {
+            TransformGroup::Translation if id == self.service.object().id => {
+                let before = self.edit.translation();
                 let mut after = before;
                 after[axis] = value;
                 // (The bit-exact move law, the #226 seam) A typed −0.0 over
@@ -324,7 +336,6 @@ impl ProjectScreen {
                     return;
                 }
                 self.edit.restore(after);
-                let id = self.service.object().id;
                 if let Err(error) = self.service.record_completed_edit(id, before, after) {
                     self.refusal = Some(error.to_string());
                 }
@@ -333,14 +344,37 @@ impl ProjectScreen {
                 // staleness a committed drag sets).
                 self.composition.stale = true;
             }
+            TransformGroup::Translation => {
+                // A selected object the MACHINE does not hold (its
+                // crate-ray picks the first object alone): no drag
+                // exists for this object, so there is no working
+                // state to hold — the numeric commit routes through
+                // the service's value op, durable the moment it
+                // commits (the step-2 groups' own law; the service's
+                // no-op law owns the equal-value commit, and the
+                // composition needs no staleness: it embeds only the
+                // machine object's translation).
+                let Some(object) = self.service.object_with(id).cloned() else {
+                    self.refusal = Some(format!("the scene has no object with ID {id}"));
+                    return;
+                };
+                let mut after = object.translation;
+                after[axis] = value;
+                if let Err(error) = self.service.move_object(id, after) {
+                    self.refusal = Some(error.to_string());
+                }
+            }
             TransformGroup::Rotation | TransformGroup::Scale => {
-                // The step-2 groups: the durable triple with the one
-                // axis replaced, committed through the service's value
-                // op (the service's no-op law handles the equal-value
-                // commit — nothing appends; the composition needs no
-                // staleness: it embeds only the translation today).
-                let id = self.service.object().id;
-                let mut object = self.service.object().clone();
+                // The step-2 groups: the SELECTED object's durable
+                // triple with the one axis replaced, committed
+                // through the service's value op (the service's
+                // no-op law handles the equal-value commit — nothing
+                // appends; the composition needs no staleness: it
+                // embeds only the translation today).
+                let Some(mut object) = self.service.object_with(id).cloned() else {
+                    self.refusal = Some(format!("the scene has no object with ID {id}"));
+                    return;
+                };
                 let outcome = if group == TransformGroup::Rotation {
                     object.rotation[axis] = value;
                     self.service.set_object_rotation(id, object.rotation)
@@ -357,14 +391,25 @@ impl ProjectScreen {
 
     /// The selected transform group's current triple — the value the
     /// inspector's fields display and seed an entry from: the
-    /// WORKING translation for the M3 group (live through a drag),
-    /// the DURABLE rotation/scale for the step-2 groups (which hold
-    /// no working state).
+    /// MACHINE object keeps the M3 WORKING translation while
+    /// selected (live through a drag); every other selection — and
+    /// every rotation/scale read, which holds no working state —
+    /// addresses the SELECTED object's DURABLE triple (the value a
+    /// commit writes is the value the field shows; the machine's
+    /// object is the fallback when nothing is selected, the panel's
+    /// hidden dead value).
     fn transform_values(&self, group: TransformGroup) -> [f32; 3] {
+        let id = self.outliner.selected().unwrap_or(self.service.object().id);
+        let object = self.service.object_with(id);
         match group {
-            TransformGroup::Translation => self.edit.translation(),
-            TransformGroup::Rotation => self.service.object().rotation,
-            TransformGroup::Scale => self.service.object().scale,
+            TransformGroup::Translation if id == self.service.object().id => {
+                self.edit.translation()
+            }
+            TransformGroup::Translation => {
+                object.map(|object| object.translation).unwrap_or([0.0; 3])
+            }
+            TransformGroup::Rotation => object.map(|object| object.rotation).unwrap_or([0.0; 3]),
+            TransformGroup::Scale => object.map(|object| object.scale).unwrap_or([1.0; 3]),
         }
     }
 }
@@ -820,7 +865,16 @@ impl Hub {
                 return;
             };
             state.inspector.end();
-            if let Err(error) = state.service.set_object_parent(id, parent) {
+            // The refused-append mapping (P0 D2): the value op carries
+            // a refused or uncertain append as `Ok(SaveOutcome)` with
+            // NON-ACCEPTED durability — checking only the `Err`
+            // channel left the FIRST stale-parent rejection silent
+            // (the field looked accepted while the transaction
+            // refused). The shared inspector mapping refuses both
+            // outcomes with their own messages, exactly as the
+            // numeric fields' commits do.
+            let outcome = state.service.set_object_parent(id, parent);
+            if let Err(error) = outcome.and_then(inspector_commit_result) {
                 state.refusal = Some(error.to_string());
             }
             self.error = state.take_refusal();

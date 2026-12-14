@@ -1618,6 +1618,601 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// The outliner row bands at the launch size (the router's own
+    /// geometry): row 0/1/2 and the parent field's press point.
+    const ROW_POINT: [f32; 2] = [100.0, 165.0];
+    const ROW_1_POINT: [f32; 2] = [100.0, 193.0];
+    const ROW_2_POINT: [f32; 2] = [100.0, 221.0];
+    const PARENT_POINT: [f32; 2] = [650.0, 268.0];
+    const TURN_POINT: [f32; 2] = [640.0, 152.0];
+    /// The selector row's Size slot (the third group) and the X
+    /// numeric field's band at the launch size.
+    const SIZE_POINT: [f32; 2] = [720.0, 152.0];
+    const FIELD_X_POINT: [f32; 2] = [650.0, 180.0];
+
+    /// WITNESS (P0 D1 — the owner's reproduction, through the LIVE
+    /// router): two objects, select the SECOND, edit its scale —
+    /// the edit modifies THE SELECTED OBJECT and leaves the first
+    /// object byte-unchanged, through save/reopen. At the defect
+    /// the scale field addressed the FIRST object (the D2
+    /// single-object view, `service.object()`), so the typed value
+    /// landed on object 1's scale, the field seeded from object 1's
+    /// value, and the WRONG mutation was durable — it survived the
+    /// reopen.
+    #[test]
+    fn the_scale_field_edits_the_selected_object_not_the_first() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Scale Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let pallet = state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            // A distinct current scale, so the SEED names the object
+            // the field addresses (not only the commit).
+            state
+                .service
+                .set_object_scale(pallet, [3.0, 4.0, 5.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let scale_of = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => state.service.object_with(id).expect("a held object").scale,
+            _ => panic!("the project stays open"),
+        };
+        let selected = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.outliner.selected(),
+            _ => panic!("the project stays open"),
+        };
+        // Select the SECOND object through the outliner row press.
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(selected(&hub), Some(2), "the row press selected object 2");
+        // The Size group (the selector row's third slot) — verified
+        // through the layout's own hit test.
+        assert_eq!(
+            geometry
+                .layout()
+                .inspector_group_at(geometry.logical, SIZE_POINT),
+            Some(crate::app::inspector::TransformGroup::Scale),
+            "the fixture presses the Size slot"
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, SIZE_POINT),
+        );
+        // The X field: the entry seeds from the SELECTED object's
+        // current scale ("3"), not the first object's ("1").
+        assert_eq!(
+            geometry
+                .layout()
+                .inspector_field_at(geometry.logical, FIELD_X_POINT),
+            Some(0),
+            "the fixture presses the X field"
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, FIELD_X_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.inspector.is_active());
+            assert_eq!(
+                state.inspector.draft(),
+                "3",
+                "the seed is the SELECTED object's current scale"
+            );
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("2.5"),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        // THE OWNER'S ASSERTS: object 2 changed; object 1
+        // byte-unchanged.
+        assert_eq!(
+            scale_of(&hub, 2).map(f32::to_bits),
+            [2.5, 4.0, 5.0].map(f32::to_bits),
+            "the selected object's scale changed"
+        );
+        assert_eq!(
+            scale_of(&hub, 1).map(f32::to_bits),
+            [1.0, 1.0, 1.0].map(f32::to_bits),
+            "the first object's scale is byte-unchanged"
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // Save, close, reopen: the CORRECT mutation is durable — at
+        // the defect the WRONG one was (the first object's scale
+        // survived the reopen instead).
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::S, KeyModifiers::empty()),
+        );
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            service.object_with(2).unwrap().scale.map(f32::to_bits),
+            [2.5, 4.0, 5.0].map(f32::to_bits),
+            "the selected object's scale survived the reopen"
+        );
+        assert_eq!(
+            service.object_with(1).unwrap().scale.map(f32::to_bits),
+            [1.0, 1.0, 1.0].map(f32::to_bits),
+            "the first object stayed byte-unchanged through the reopen"
+        );
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0 D1, the rotation group — the same wrong-object
+    /// class through the LIVE router): the rotation field seeds from
+    /// the SELECTED object's current rotation and commits on the
+    /// SELECTED object, the first object byte-unchanged — durable
+    /// through the reopen.
+    #[test]
+    fn the_rotation_field_seeds_from_and_edits_the_selected_object() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Rotation Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let crate_id = state.service.object().id;
+            let pallet = state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            // Distinct current rotations, so both the SEED and the
+            // COMMIT name the object the field addresses.
+            state
+                .service
+                .set_object_rotation(crate_id, [45.0, 0.0, 0.0])
+                .unwrap();
+            state
+                .service
+                .set_object_rotation(pallet, [90.0, 0.0, 0.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let rotation_of = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => {
+                state
+                    .service
+                    .object_with(id)
+                    .expect("a held object")
+                    .rotation
+            }
+            _ => panic!("the project stays open"),
+        };
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(
+            geometry
+                .layout()
+                .inspector_group_at(geometry.logical, TURN_POINT),
+            Some(crate::app::inspector::TransformGroup::Rotation),
+            "the fixture presses the Turn slot"
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, TURN_POINT),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, FIELD_X_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.inspector.draft(),
+                "90",
+                "the seed is the SELECTED object's current rotation"
+            );
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("0.75"),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            rotation_of(&hub, 2).map(f32::to_bits),
+            [0.75, 0.0, 0.0].map(f32::to_bits),
+            "the selected object's rotation changed"
+        );
+        assert_eq!(
+            rotation_of(&hub, 1).map(f32::to_bits),
+            [45.0, 0.0, 0.0].map(f32::to_bits),
+            "the first object's rotation is byte-unchanged"
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The value op is durable the moment it commits (the step-2
+        // law) — the reopen carries the CORRECT mutation.
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            service.object_with(2).unwrap().rotation.map(f32::to_bits),
+            [0.75, 0.0, 0.0].map(f32::to_bits),
+            "the selected object's rotation survived the reopen"
+        );
+        assert_eq!(
+            service.object_with(1).unwrap().rotation.map(f32::to_bits),
+            [45.0, 0.0, 0.0].map(f32::to_bits),
+            "the first object stayed byte-unchanged through the reopen"
+        );
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0 D1, the translation group — the working-state
+    /// half, through the LIVE router): a numeric translation edit on
+    /// a selected object the MACHINE does not hold (the crate-ray's
+    /// single pickable is the first object) seeds from the SELECTED
+    /// object's durable translation and commits through the
+    /// service's value op — the object's own value changes durably,
+    /// the machine's working translation (the first object's) is
+    /// untouched and NOT dirty, and the journaled inverse restores
+    /// the selected object alone.
+    #[test]
+    fn the_translation_field_edits_the_selected_object_through_the_value_op() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Translation Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [10.0, 0.0, 0.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let translation_of = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => {
+                state
+                    .service
+                    .object_with(id)
+                    .expect("a held object")
+                    .translation
+            }
+            _ => panic!("the project stays open"),
+        };
+        // Select the SECOND object: the machine stays unselected
+        // (its crate-ray cannot pick this row).
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(!state.edit.selected(), "the machine holds no pick");
+        }
+        // The Move group is the default; the X field seeds from the
+        // SELECTED object's durable translation ("10"), not the
+        // machine's working translation ("0" — the first object's).
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, FIELD_X_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.inspector.draft(),
+                "10",
+                "the seed is the SELECTED object's durable translation"
+            );
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("12.5"),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                translation_of(&hub, 2).map(f32::to_bits),
+                [12.5, 0.0, 0.0].map(f32::to_bits),
+                "the selected object's translation changed"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                [0.0; 3],
+                "the machine's working translation (the first object's) is untouched"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "the machine's working state holds no edit"
+            );
+        }
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The journaled inverse restores the SELECTED object alone —
+        // the machine never moved.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Z, KeyModifiers::LCTRLMOD),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                translation_of(&hub, 2),
+                [10.0, 0.0, 0.0],
+                "the undo restored the selected object's translation"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                [0.0; 3],
+                "the undo left the machine's working translation alone"
+            );
+        }
+        // The reopen carries the honest post-undo state: the
+        // selected object's value, the first object byte-unchanged.
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            service.object_with(2).unwrap().translation,
+            [10.0, 0.0, 0.0],
+            "the reopened project holds the restored value"
+        );
+        assert_eq!(
+            service.object_with(1).unwrap().translation,
+            [0.0; 3],
+            "the first object's translation stayed byte-unchanged"
+        );
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0 D2 — the stale-parent rejection's IMMEDIATE
+    /// inspector error, through the LIVE router): a foreign writer
+    /// commits under the open session (the FA-07 in-session rogue
+    /// precedent — the journal lock is advisory; the service's CAS
+    /// append must refuse against its verified head), and the
+    /// refused parent transaction must reach the inspector's error
+    /// line ON THE COMMIT — not silently leave the field looking
+    /// accepted. At the defect the parent commit checked only the
+    /// `Err` channel while `set_object_parent` carries a refused
+    /// append as `Ok(SaveOutcome)` with non-accepted durability, so
+    /// the FIRST rejection surfaced nothing (only a follow-up
+    /// gesture hit the closed channel's `Err`). The candidate never
+    /// installs, and every door on the closed channel surfaces the
+    /// same rule.
+    #[test]
+    fn a_stale_parent_rejection_surfaces_in_the_inspector_error_line() {
+        let root = scratch_root();
+        let project = root.join("Stale Parent Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            // The rogue write: a foreign revision lands under the
+            // open session, moving the journal head past the
+            // service's verified snapshot.
+            let dir = state.service.root().to_owned();
+            let mut rogue = engine_persist::SqliteMedium::open_existing(dir.join("store.db"))
+                .map_err(|error| error.to_string())
+                .unwrap();
+            let foreign = crate::app::scene::SceneObject {
+                translation: [7.0, 0.0, 0.0],
+                ..crate::app::scene::SceneObject::default()
+            };
+            crate::app::scene::save(&mut rogue, &foreign, 42).unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let parent_of = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => state.service.object_with(id).expect("a held object").parent,
+            _ => panic!("the project stays open"),
+        };
+        // Select the first object, open the parent field, type a
+        // HELD id, and commit: the transaction refuses against the
+        // rogue head — the refusal must surface IMMEDIATELY.
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_POINT), button(false, ROW_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("2"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("the project changed during the edit. Reopen it before retrying"),
+            "the stale-parent rejection reached the error line immediately: {:?}",
+            hub.error
+        );
+        assert_eq!(
+            parent_of(&hub, 1),
+            None,
+            "the refused candidate did not install"
+        );
+        // Every door on the now-closed channel surfaces the same
+        // rule — the follow-up parent commit and the numeric door.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, PARENT_POINT),
+        );
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("2"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("the project changed during the edit. Reopen it before retrying"),
+            "the closed channel refuses the follow-up parent commit: {:?}",
+            hub.error
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, TURN_POINT),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, FIELD_X_POINT),
+        );
+        dispatch(&mut batch, &mut input, &mut geometry, &mut hub, typed("1"));
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("the project changed during the edit. Reopen it before retrying"),
+            "the numeric door surfaces the same closed-channel rule: {:?}",
+            hub.error
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// WITNESS (the ladder's step 3 — the outliner's forest through
     /// the LIVE router): the rows follow the depth-first forest
     /// order (a 3-object chain renders 2 under 1 and 3 under 2); a
@@ -1797,14 +2392,6 @@ mod tests {
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
-
-    /// The outliner row bands at the launch size (the router's own
-    /// geometry): row 0/1/2 and the parent field's press point.
-    const ROW_POINT: [f32; 2] = [100.0, 165.0];
-    const ROW_1_POINT: [f32; 2] = [100.0, 193.0];
-    const ROW_2_POINT: [f32; 2] = [100.0, 221.0];
-    const PARENT_POINT: [f32; 2] = [650.0, 268.0];
-    const TURN_POINT: [f32; 2] = [640.0, 152.0];
 
     /// WITNESS (the review's LOW — the stale row focus vs the
     /// visible window): a keyboard focus on a row the layout no
