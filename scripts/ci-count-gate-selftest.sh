@@ -521,12 +521,13 @@ done
 # literals inside their step blocks (the same block extraction the
 # sum control uses).
 echo "macOS sharding (bc10):"
-# The matrix: macos-15 appears in EXACTLY ONE os list (tests-shard)
-# — the main and config-batteries matrices stay ubuntu/windows (no
+# The matrix: macos-15 appears in EXACTLY TWO os lists (tests-shard
+# and, since cp2 2026-12-15, heavy-shard — the bc11 transfer) — the
+# main and config-batteries matrices stay ubuntu/windows (no
 # near-empty macOS jobs), and the macos-arm64 job keeps its own
 # runner label.
 n=$(grep -c 'os: \[ubuntu-latest, windows-latest, macos-15\]' "$wf")
-[ "$n" -eq 1 ] && note "tests-shard is the only os matrix carrying macos-15" || failed "expected exactly 1 os matrix line with macos-15 (tests-shard), found $n"
+[ "$n" -eq 2 ] && note "tests-shard and heavy-shard carry macos-15 in their os matrices" || failed "expected exactly 2 os matrix lines with macos-15 (tests-shard + heavy-shard), found $n"
 n=$(grep -c 'runs-on: macos-15' "$wf")
 [ "$n" -eq 1 ] && note "the only literal macos-15 runs-on remains the macos-arm64 job" || failed "expected exactly 1 runs-on macos-15 (macos-arm64), found $n"
 
@@ -606,7 +607,12 @@ fi
 # the platform branch re-assigns that same variable (never a second
 # literal set), and the two hardcoded result-line literals agree.
 echo "local-only battery (DOCS-10):"
-blk=$(sed -n "/- name: Local-only battery (engine-persist/,/store_selection_refuses_database_without_the_sqlite_feature/p" "$wf")
+# (cp2, 2026-12-15) The extraction's end anchor moved with the leg
+# split: the integration-tier commands left this step's run block
+# for the slice leg, so the block now ends at the step's own
+# result-line assertion (the slice-leg presence checks below pin
+# the moved commands' new home).
+blk=$(sed -n "/- name: Local-only battery (engine-persist/,/LOCAL-ONLY RESULT-LINE MISMATCH/p" "$wf")
 if [ -n "$blk" ]; then
   note "the local-only battery step found"
 else
@@ -643,34 +649,59 @@ else
   failed "the hardcoded result-line literals diverge (gate '$gate12' vs message '$msg12')"
 fi
 
-# The macos-arm64 job: the serial workspace battery is REPLACED by
-# the engine-slice heavy step (heavy command + the renamed tee
-# target the E4 accounting step reads); the superseded aggregate
-# command and its log name must be GONE everywhere; the shell-lib
-# and E4 discovery steps must REMAIN (engine-shell's macOS coverage
-# never leaves this job).
-# (dec2-f31, 2026-12-05, the CD-03 `test-support` feature — the
-# F-31 row) The macos-arm64 heavy command gains
-# engine-slice/test-support alongside crash-test-seams: the
-# worker's fault-control machinery is compile-time isolated behind
-# the default-off feature and the arming tests carry the matching
-# cfg, so the SAME tests run (the command literal below tracks the
-# workflow's step verbatim; NO pin moves — the heavy sum stays
-# 1061/69/93, measured at the lane tree with the whole-battery
-# command on Linux).
-if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log' "$wf"; then
-  note "macos-arm64 heavy step tees macos-heavy.log (the heavy-tests command shape)"
+# (cp2, 2026-12-15) The config-batteries leg split census: the bc8
+# job became a two-leg matrix (persist: the feature-disabled
+# production-path battery + the plain/local-only persist pair with
+# its exclusion map — the pair and its delta stay in one step;
+# slice: the integration-tier threading clauses moved
+# byte-identical out of the local-only step's run block + the E10
+# gate + both SHELL-15 clippy seats + the #163 witness). Zero pin
+# literals move; the structural facts pinned here are the leg
+# matrix itself, the if-condition census and the moved commands'
+# presence in the slice leg.
+echo "config-batteries leg split (cp2):"
+n=$(grep -c 'leg: \[persist, slice\]' "$wf")
+[ "$n" -eq 1 ] && note "the leg matrix appears exactly once" || failed "expected exactly 1 leg matrix line (config-batteries), found $n"
+n=$(grep -c "if: matrix.leg == 'persist'" "$wf")
+[ "$n" -eq 2 ] && note "the persist leg carries exactly two gated steps (production-path + local-only)" || failed "expected 2 persist-leg if-conditions, found $n"
+n=$(grep -c "if: matrix.leg == 'slice'" "$wf")
+[ "$n" -eq 5 ] && note "the slice leg carries exactly five gated steps (integration tier + E10 + both clippy seats + the witness)" || failed "expected 5 slice-leg if-conditions, found $n"
+blk=$(sed -n "/- name: Local-only slice integration tier/,/store_selection_refuses_database_without_the_sqlite_feature/p" "$wf")
+if [ -n "$blk" ]; then note "the slice-leg integration-tier step found"; else failed "the slice-leg integration-tier step not found"; blk=""; fi
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'cargo check -p engine-slice --no-default-features'; then
+  note "the integration-tier threading clause rides the slice leg"
 else
-  failed "macos-arm64 engine-slice heavy step / tee target missing"
+  failed "the integration-tier threading clause missing from the slice leg"
 fi
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'cargo test -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature'; then
+  note "the fail-visible refusal rides the slice leg"
+else
+  failed "the fail-visible refusal missing from the slice leg"
+fi
+
+# The macos-arm64 job: the serial engine-slice heavy battery is
+# RETIRED (cp2, 2026-12-15 — the bc11 transfer executed: the
+# coverage moved to the heavy-shard job's macos-15 legs, which pin
+# the counts per group); the superseded whole-battery command, its
+# macos-heavy.log tee target and the superseded aggregate command
+# must be GONE everywhere; the shell-lib and E4 discovery steps
+# must REMAIN (engine-shell's macOS coverage never leaves this
+# job); the E4 accounting reads the shell logs only.
+if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log' "$wf"; then
+  failed "the retired macos-arm64 whole-battery heavy command still appears"
+else
+  note "the macos-arm64 whole-battery heavy command is gone (the bc11 transfer)"
+fi
+n=$(grep -c 'macos-heavy' "$wf" || true)
+[ "$n" -eq 0 ] && note "the retired macos-heavy.log log name is gone everywhere" || failed "macos-heavy still referenced ($n occurrence(s))"
 n=$(grep -c -- '--workspace --exclude engine-shell' "$wf" || true)
 [ "$n" -eq 0 ] && note "the superseded macOS workspace command is gone" || failed "the superseded macOS workspace command still appears ($n occurrence(s))"
 n=$(grep -c 'macos-workspace' "$wf" || true)
 [ "$n" -eq 0 ] && note "the superseded macos-workspace log name is gone" || failed "macos-workspace still referenced ($n occurrence(s))"
-if grep -qF 'logs="macos-heavy.log macos-shell-lib.log macos-shell-integration.log"' "$wf"; then
-  note "the E4 accounting step reads the renamed heavy log (relative gate intact)"
+if grep -qF 'logs="macos-shell-lib.log macos-shell-integration.log"' "$wf"; then
+  note "the E4 accounting step reads the shell logs (relative gate intact)"
 else
-  failed "the E4 accounting step no longer reads macos-heavy.log"
+  failed "the E4 accounting step no longer reads the shell logs"
 fi
 if grep -q 'Tests (engine-shell library' "$wf" && grep -q 'one test per process, metadata-discovered' "$wf"; then
   note "engine-shell macOS coverage stays in macos-arm64 (shell-lib + E4 discovery)"

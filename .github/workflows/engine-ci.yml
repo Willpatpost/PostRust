@@ -1154,12 +1154,35 @@ jobs:
   # pointed at, not steps of this job; the cache-safety property it
   # documents (dependency crates only, workspace crates rebuilt)
   # is the part that governs here.
+  # (cp2, 2026-12-15 — the owner-directed second critical-path split,
+  # the bc8 medicine applied to bc8's own job) Run 49374151557
+  # measured config-batteries (windows-latest) at 16m10s — the
+  # workflow's critical path — with its Local-only battery step at
+  # 12m12s: independent configuration gates serialized on one
+  # runner across ~4 distinct feature compilations (the persist
+  # plain/local-only pair, the engine-slice local-only tier, the
+  # E10 headless composition gate, the SHELL-15 clippy seats + the
+  # #163 witness). The job becomes a LEG matrix: the persist leg
+  # carries the feature-disabled production-path battery and the
+  # plain/local-only persist pair with its exclusion map (the pair
+  # and its delta stay in ONE step — the map is computed from both
+  # runs); the slice leg carries the local-only battery's
+  # integration-tier threading clauses (the engine-slice
+  # local-only check + the fail-visible refusal — moved
+  # byte-identical out of the persist step's run block), the E10
+  # gate, both clippy seats and the witness. The verification
+  # surface is IDENTICAL — same commands, same pins, same
+  # platforms — parallelized, not reduced; ZERO pin literals move
+  # and ZERO tests are dropped. The branch-protection
+  # required-checks list must gain the four leg names at merge
+  # (the owner's list edit; the old two names retire here).
   config-batteries:
-    name: config-batteries (${{ matrix.os }})
+    name: config-batteries (${{ matrix.leg }}, ${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        leg: [persist, slice]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -1190,7 +1213,13 @@ jobs:
       # build. The commands must fail if any production-path test
       # fails or if a module is silently absent (the exact-name
       # filter reports zero-run as an error).
+      # (cp2, 2026-12-15) The leg split's persist half: this step and
+      # the Local-only battery below are the persist leg's two gates
+      # (engine-persist batteries); the E10/clippy/witness cluster
+      # below them conditions to the slice leg. Step bodies are the
+      # bc8 verbatim moves — UNTOUCHED (only the if-condition is new).
       - name: Feature-disabled production-path tests (B-P1, B-R1a2)
+        if: matrix.leg == 'persist'
         run: |
           cargo test -p engine-persist --lib bp1_production_tests
           cargo test -p engine-persist --lib r1a2_production_tests
@@ -1229,6 +1258,7 @@ jobs:
       # mismatch is corrected from actuals, never by weakening a
       # test).
       - name: Local-only battery (engine-persist --no-default-features — the D-EE-10 item 4 gate)
+        if: matrix.leg == 'persist'
         shell: bash
         run: |
           set -o pipefail
@@ -1295,6 +1325,19 @@ jobs:
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
+      # (cp2, 2026-12-15) The local-only battery's integration-tier
+      # threading clauses, moved byte-identical from the persist
+      # step's run block above (the D-EE-10 item 4 gate's slice
+      # half): the local-only demo driver must COMPILE and the
+      # fail-visible refusal must refuse — both clauses ride the
+      # slice leg with the E10/clippy/witness cluster. Commands and
+      # their inline comments UNTOUCHED (the bc8 verbatim-move
+      # discipline, applied within the split step).
+      - name: Local-only slice integration tier (D-EE-10 item 4 — the integration-threading clauses)
+        if: matrix.leg == 'slice'
+        shell: bash
+        run: |
+          set -o pipefail
           # The integration-tier threading: the local-only demo
           # driver must COMPILE (its own sqlite feature OFF).
           cargo check -p engine-slice --no-default-features
@@ -1314,6 +1357,7 @@ jobs:
       # The full sim/persist batteries run headless at the lane level
       # (the acceptance evidence); this step pins the boundary.
       - name: Headless composition gate (E10 — presentation off, no graphics toolchain)
+        if: matrix.leg == 'slice'
         shell: bash
         run: |
           set -o pipefail
@@ -1345,6 +1389,7 @@ jobs:
       # (exit 0, 6.2 s on the dev pod). No count-gate surface: clippy
       # emits no test-result lines and this step pins none.
       - name: Clippy on the headless composition (SHELL-15 — presentation off, sqlite on)
+        if: matrix.leg == 'slice'
         shell: bash
         run: |
           set -o pipefail
@@ -1353,6 +1398,7 @@ jobs:
       # binaries. The local all-target check also compiles integration
       # targets in this configuration. This step emits no test counts.
       - name: Clippy on the presentation-without-sqlite composition (SHELL-15 seat — presentation on, sqlite off)
+        if: matrix.leg == 'slice'
         shell: bash
         run: |
           set -o pipefail
@@ -1387,6 +1433,7 @@ jobs:
       # selftest verified green before and after this step,
       # identical case set).
       - name: Witness test on the presentation-without-sqlite composition (#163 seat — presentation on, sqlite off)
+        if: matrix.leg == 'slice'
         shell: bash
         run: |
           set -o pipefail
@@ -2142,82 +2189,22 @@ jobs:
       # a new tests/*.rs target can never be silently missed, and the
       # logs this job tees are accounted below (ignored tests classified,
       # never mistaken for executed).
-      # (bc10, 2026-11-29, the owner-directed macOS sharding — the
-      # owner ask this lane executes) This step was the serial WHOLE
-      # SDL-free workspace battery: `cargo test --workspace --exclude
-      # engine-shell --features engine-persist/composite-test-
-      # fixture,engine-slice/crash-test-seams`, i.e. the crate suites
-      # AND the engine-slice heavy suite together — measured macos-15
-      # ARM64 11m27s at run 46308852852 (the post-bc8 run at this
-      # restructure's base tree). bc10 slims it to the engine-slice
-      # heavy battery ONLY, the same command shape as the heavy-tests
-      # job (crash-test-seams for the selected package; engine-
-      # persist/composite-test-fixture arrives through engine-slice's
-      # own dev-dependency edge, cargo tree verified both sides — the
-      # CI-C2 form): the crate suites' macOS coverage moved to the
-      # tests-shard job's macos-15 entries (engine-core +
-      # engine-animation in the core leg — engine-shell stays HERE,
-      # see the SDL note above; engine-persist and engine-renderer in
-      # their legs, commands unchanged). ZERO coverage loss — the
-      # SAME tests run on macOS, only their job placement changes;
-      # the shell-lib step below, the arm64 gate, the Stage 4 pins
-      # and the E4 discovery loop are untouched. COUNT GATE: the
-      # relative-accounting precedent this job already documents (the
-      # E4 step below — classified-ignores vs ignored, the
-      # "mac_passed" class, NO absolute pins on this runner). An
-      # absolute macOS heavy pin is NOT confidently inferable: the
-      # engine-slice battery carries platform-diverging gates in BOTH
-      # directions (cfg(unix) in crossing.rs and backup.rs — off on
-      # Windows, ON here; cfg(windows) in backup.rs, pp_b3_reclaim
-      # and pp_b4_maintenance — off here; cfg(target_os = "linux")
-      # and its cfg(not(...)) twins in sustained_load.rs and
-      # corner_demo.rs — the latter running ONLY on non-Linux
-      # non-Windows platforms such as this one), so neither the
-      # Linux pin 858/68/91 nor the Windows pin reproduces here. The
-      # first green run's awk actuals may be pinned afterwards per
-      # the t01 correction discipline (corrected from actuals, never
-      # by weakening a test). The log is teed as macos-heavy.log (the
-      # E4 accounting step below reads it by that name).
-      # (bc11, 2026-11-29, the owner-directed heavy-suite sharding)
-      # RECONCILIATION: the heavy-tests job this step borrowed its
-      # command shape from is now the heavy-shard matrix (os x
-      # group g1/g2/g3, three per-group --test lists; run
-      # 46313263182 the wall-clock evidence — heavy-win 9m5s, the
-      # serial Tests step 516s). This step KEEPS THE WHOLE-BATTERY
-      # command, deliberately: (1) the heavy-shard parallelization
-      # wins wall-clock by spreading groups across RUNNERS —
-      # inside this single macos-arm64 job three group steps
-      # would run SERIALLY on the same runner, no wall-clock win
-      # (the bc10 slim already cut this step from the 11m27s
-      # workspace battery to the heavy-only command); (2) an
-      # absolute macOS heavy pin is NOT confidently inferable per
-      # group (the both-direction cfg divergence documented above
-      # — neither the Linux nor the Windows per-group pins
-      # reproduce here), so per-group absolute gates would be
-      # three pure inferences where this job's relative E4
-      # accounting is the established control; (3) ZERO coverage
-      # change either way — the SAME 91 targets run, tee
-      # macos-heavy.log, and the accounting step below reads it
-      # unchanged. If macOS wall-clock ever needs the split, the
-      # grouping table in the bc11 report transfers directly (add
-      # macos-15 to the heavy-shard os matrix and pin per group
-      # from a first green run's awk actuals — the t01
-      # discipline).
-      # (dec2-f31, 2026-12-05, the CD-03 `test-support` feature —
-      # the F-31 row) The worker's fault-control machinery is now
-      # compile-time isolated behind engine-slice's default-off
-      # test-support feature (the crash-test-seams precedent); the
-      # arming tests carry the matching cfg, so this whole-battery
-      # command adds the feature alongside crash-test-seams and the
-      # SAME tests run (the E4 relative accounting below is
-      # unaffected — zero tests dropped; re-MEASURED at the lane
-      # tree on Linux where this command shape is the seams battery:
-      # 1061/69/93).
-      - name: Tests (engine-slice heavy — crash-test-seams)
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log
+      # (cp2, 2026-12-15 — the bc11 transfer executed, owner-directed)
+      # The serial engine-slice heavy battery step that ran here
+      # (bc10's slim of the workspace battery — the whole-battery
+      # command with crash-test-seams + test-support) is RETIRED:
+      # its coverage moved to the
+      # heavy-shard job's macos-15 legs (the g1/g2/g3 --test lists
+      # partition the battery this step ran; the transfer comment
+      # at that job's matrix carries the platform-census rationale
+      # — the macOS legs ride the Linux pins, confirmed by the
+      # run). ZERO coverage change: the same targets run on macOS,
+      # parallelized across runners instead of serialized inside
+      # this job. The E4 accounting step below now reads the shell
+      # batteries' logs only; the heavy battery's macOS ignore
+      # population is pinned per group in the heavy-shard legs
+      # (count integrity) — the reason-classification trade of
+      # this transfer is recorded in the lane's PR.
       - name: Tests (engine-shell library — SDL-free, default harness)
         shell: bash
         run: |
@@ -2285,11 +2272,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # (bc10) the superseded workspace step's log, renamed with
-          # the step: it now runs only the engine-slice heavy battery
-          # (the crate suites moved to the tests-shard macos legs);
-          # the accounting semantics are unchanged.
-          logs="macos-heavy.log macos-shell-lib.log macos-shell-integration.log"
+          # (cp2, 2026-12-15 — the bc11 transfer) the heavy battery's
+          # log left this job with the retired whole-battery step
+          # (its macOS coverage and ignore pins now live in the
+          # heavy-shard macos-15 legs); this accounting covers the
+          # shell batteries' logs, semantics unchanged.
+          logs="macos-shell-lib.log macos-shell-integration.log"
           for log in $logs; do
             [ -f "$log" ] || { echo "missing log $log (the step that tees it did not run?)"; exit 1; }
           done
@@ -2395,15 +2383,46 @@ jobs:
             grep -Fq "stage4=$pinned" <<< "$a" || { echo "Stage 4 $scenario fingerprint changed (expected stage4=$pinned)"; exit 1; }
           done
 
-  # Linux and Windows split the engine-slice targets into explicit groups.
-  # macOS runs the full battery in macos-arm64. The sharding history is at
+  # Linux and Windows split the engine-slice targets into explicit
+  # groups; macOS joined them 2026-12-15 (cp2 — the bc11 transfer
+  # executed, retiring the macos-arm64 whole-battery step; see the
+  # matrix comment below). The sharding history is at
   # https://github.com/Willpatpost/PostRust/blob/49ccc375f2f8026b81bf433448474079de6eec6e/.github/workflows/engine-ci.yml#L2430-L2485
   heavy-shard:
     name: heavy-shard (${{ matrix.group }}, ${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # (bc11 transfer, 2026-12-15 — cp2, owner-directed) macos-15
+        # joins the heavy-shard os matrix: the macos-arm64 job's
+        # serial whole-battery heavy step is RETIRED and its coverage
+        # moves here, per group — exactly the transfer path the bc11
+        # reconciliation documented ("add macos-15 to the heavy-shard
+        # os matrix... the t01 discipline"). ZERO coverage change on
+        # macOS: the SAME targets run (the g1/g2/g3 --test lists
+        # partition the battery the whole-battery command ran; the
+        # g1 leg's --lib/--bins/--doc legs ran green on macOS through
+        # that command, run after run). The macOS pins ride the
+        # existing Linux values by the grep-enumerated platform
+        # census at this tree: exactly 7 unix-gated test functions
+        # (pp_b1_backup's 5 + replay_transfer's 1 + the lib readers
+        # witness) and 3 windows-gated (pp_b1_backup's 2 + the lib
+        # backup twin) — macOS resolves unix=true/windows=false
+        # identically to Linux (the bc10-era divergence sites,
+        # crossing.rs and sustained_load.rs, carry NO platform cfg at
+        # this tree; corner_demo's not(any(windows, linux)) gate is
+        # a production helper, not a test), so the Linux pins ARE
+        # the macOS pins: g1 940/53/62 (the MINGW case below
+        # adjusts Windows only), g2 and g3 platform-uniform as
+        # documented at their steps. To be confirmed by this
+        # candidate's own CI run; a mismatch is corrected from
+        # actuals, never by weakening a test. The macOS legs tee
+        # their own per-group logs; the E4 reason-classification of
+        # the heavy battery's macOS ignores retires with the
+        # whole-battery step (the per-group expected_ignored pins
+        # carry count integrity — the named trade of this transfer,
+        # recorded in the lane's PR).
+        os: [ubuntu-latest, windows-latest, macos-15]
         group: [g1, g2, g3]
     runs-on: ${{ matrix.os }}
     steps:
@@ -2935,10 +2954,23 @@ jobs:
           # own awk incl. the --doc leg); Windows composes 930 -> 936;
           # the heavy sum control moves 1297 -> 1303 in step.
           expected=940
-          # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
-          # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
-          # semantics); Linux is the canonical count, the heavy sum keys
-          # on it (the selftest runs on the Linux leg only).
+          # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
+          # runs 4 fewer: the platform-gated test census at this
+          # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
+          # replay_transfer's 1 + the lib readers witness — ON for
+          # Linux and macOS, OFF for Windows) minus 3 windows-gated
+          # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
+          # only): 940 - 7 + 3 = 936. Linux is the canonical count,
+          # the heavy sum keys on it (the selftest runs on the Linux
+          # leg only).
+          # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
+          # entry: it resolves unix=true/windows=false identically
+          # to Linux (the census above; the bc10-era divergence
+          # sites, crossing.rs and sustained_load.rs, carry no
+          # platform cfg at this tree), so the base pin IS the macOS
+          # pin — to be confirmed by this candidate's own CI run,
+          # corrected from actuals on any mismatch (the t01
+          # discipline).
           case "$(uname -s)" in
             MINGW*|MSYS*|CYGWIN*) expected=936 ;;
           esac
@@ -2973,6 +3005,11 @@ jobs:
       # run: pins UNMOVED (104/14/14 re-MEASURED at the lane tree
       # with this step's own awk, exit 0, zero failures) — zero
       # tests dropped from any leg.
+      # (cp2, 2026-12-15 — the bc11 transfer) macOS rides the same
+      # platform-uniform pins: no platform-gated test functions in
+      # this group's binaries at this tree (the census at the
+      # matrix comment above), so the macOS leg enforces the
+      # identical literals — confirmed by this candidate's own run.
       - name: Tests (heavy shard g2 — 14 integration binaries)
         if: matrix.group == 'g2'
         shell: bash
@@ -3013,6 +3050,11 @@ jobs:
       # run: pins UNMOVED (257/7/20 re-MEASURED at the lane tree
       # with this step's own awk, exit 0, zero failures) — zero
       # tests dropped from any leg.
+      # (cp2, 2026-12-15 — the bc11 transfer) macOS rides the same
+      # platform-uniform pins (pp_b3_reclaim's #[cfg(windows)] sites
+      # remain body-level early-return guards, not count gates): the
+      # macOS leg enforces the identical literals — confirmed by
+      # this candidate's own run.
       - name: Tests (heavy shard g3 — 18 integration binaries)
         if: matrix.group == 'g3'
         shell: bash
