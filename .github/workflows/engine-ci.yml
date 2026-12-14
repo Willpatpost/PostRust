@@ -2914,13 +2914,18 @@ jobs:
           # (r4-debug remediation, 2026-12-14) The fail-closed closures
           # +3 Linux (+2 Windows — the symlink guard is unix-only):
           # MEASURED 928/53/62 at e5cdcb01; Windows composes 924.
-          expected=928
+          # (fa07x COMPOSED at the 2026-12-14 rebase onto post-#274
+          # main): the crossing-recovery index batteries +2 slice-lib
+          # tests (MEASURED at bdd83b48, platform-uniform, zero cfg
+          # gates): g1 928 -> 930 / Win 924 -> 926; the heavy sum
+          # control moves 1291 -> 1293 in step.
+          expected=930
           # (wave-1b, 2026-12-09) Windows runs 3 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=924 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=926 ;;
           esac
           expected_ignored=53
           expected_results=62
