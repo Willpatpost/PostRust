@@ -1290,4 +1290,49 @@ mod tests {
             "the restored continuation is identical at every checkpoint"
         );
     }
+
+    /// D3 — THE EMPTY DYNAMICS SNAPSHOT: a valid `DynamicsWorld` with
+    /// zero bodies is NOT this session's crate. The restore boundary
+    /// must refuse it BEFORE installing anything, leaving the running
+    /// session exactly as it was (the fail-closed house rule).
+    #[test]
+    fn an_empty_dynamics_snapshot_is_refused_and_the_session_is_preserved() {
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let before_dynamics = session.dynamics_state();
+        let before_readout = session.readout();
+        let before_trace = session.fingerprint_hex();
+        let before_presented = session.presented();
+        let before_world = session.driver.world().clone();
+        let before_phase = session.phase();
+
+        let mut encoder = engine_core::Encoder::new();
+        engine_core::DynamicsWorld::new(session.dynamics().config()).encode(&mut encoder);
+        let empty = encoder.into_bytes();
+
+        let refusal = session.restore_dynamics_state(&empty);
+        assert!(refusal.is_err(), "the empty snapshot must be refused");
+        assert_eq!(
+            session.dynamics_state(),
+            before_dynamics,
+            "the installed dynamics are untouched"
+        );
+        assert_eq!(session.readout(), before_readout, "the tick/player state holds");
+        assert_eq!(session.fingerprint_hex(), before_trace, "the trace holds");
+        assert_eq!(session.presented(), before_presented, "the presented pose holds");
+        assert_eq!(session.phase(), before_phase, "the phase holds");
+        assert_eq!(
+            session.driver.world().colliders(),
+            before_world.colliders(),
+            "the player's world mirror holds"
+        );
+        assert_eq!(session.driver.world().bounds(), before_world.bounds());
+        assert_eq!(
+            session.driver.world().ground_y(),
+            before_world.ground_y(),
+            "the world's ground holds"
+        );
+    }
 }
