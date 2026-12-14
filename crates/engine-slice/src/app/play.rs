@@ -54,11 +54,14 @@
 //! is valid data even when it holds zero, several, or a differently
 //! shaped body, so restore validates the one-crate invariant BEFORE
 //! installing anything: malformed wire bytes, an empty world, a
-//! multi-body world, and a single body with the wrong authored
-//! geometry/material are all typed refusals, and every refusal leaves
-//! the prior session untouched (never the old zero-body panic, never
-//! a partial install). The legitimate mid-course state — center,
-//! velocity, sleep, tick, and identity — restores unchanged.
+//! multi-body world, a single body with the wrong authored
+//! geometry/material, and a world-level counter already at u64::MAX
+//! (a state whose next step could not advance) are all typed
+//! refusals, and every refusal leaves the prior session untouched
+//! (never the old zero-body panic, never a partial install, never a
+//! panic deferred to a later frame). The legitimate mid-course state
+//! — center, velocity, sleep, identity, and the tick/refused-step
+//! counters below u64::MAX — restores unchanged.
 //!
 //! ## The presentation contract (E9, ratified)
 //!
@@ -209,12 +212,26 @@ fn crate_body_spec(crate_translation: [f32; 3]) -> BodySpec {
     }
 }
 
-/// The restored world's ONE body, admitted only when it is the
+/// The decoded snapshot's admission at the session boundary. Two
+/// gates, both BEFORE anything is installed: the world-level counters
+/// must leave the session advanceable (a counter at u64::MAX cannot
+/// take its next increment — the deferred D3-class panic the boundary
+/// refuses typed instead), and the world's one body must be the
 /// authored crate this session can simulate. Zero and multiple bodies
 /// are valid dynamics data but violate the session's one-crate
 /// invariant; a single body with the wrong authored geometry/material
 /// is valid data in the wrong shape. Nothing is installed on error.
-fn admitted_restored_crate(dynamics: &DynamicsWorld) -> Result<&DynamicBody, RestoreDynamicsError> {
+fn admitted_restored_state(dynamics: &DynamicsWorld) -> Result<&DynamicBody, RestoreDynamicsError> {
+    if dynamics.tick() == u64::MAX {
+        return Err(RestoreDynamicsError::NonAdvanceable {
+            counter: NonAdvanceableCounter::Tick,
+        });
+    }
+    if dynamics.refused_steps() == u64::MAX {
+        return Err(RestoreDynamicsError::NonAdvanceable {
+            counter: NonAdvanceableCounter::RefusedSteps,
+        });
+    }
     let body = match dynamics.bodies() {
         [] => return Err(RestoreDynamicsError::ZeroBodies),
         [body] => body,
@@ -276,11 +293,18 @@ pub enum RestoreDynamicsError {
     MultipleBodies { count: usize },
     /// One body, but not the authored crate this session simulates.
     IncompatibleCrate { reason: CrateIncompatibility },
+    /// A world-level counter the session cannot advance another step
+    /// — the decoded state is valid, but its next increment would
+    /// overflow (a deferred panic the boundary refuses instead).
+    NonAdvanceable { counter: NonAdvanceableCounter },
 }
 
 /// The authored-crate property a single restored body failed to
-/// preserve. Position, velocity, sleep, tick, and identity state are
-/// legitimate mid-course state and are not constrained.
+/// preserve. Position, velocity, sleep, and identity state are
+/// legitimate mid-course state and are not constrained; the
+/// world-level tick and refused-step counters restore unchanged
+/// below u64::MAX (a counter at its maximum is
+/// [`RestoreDynamicsError::NonAdvanceable`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrateIncompatibility {
     /// The body's half extents differ from the authored crate's.
@@ -288,6 +312,29 @@ pub enum CrateIncompatibility {
     /// The body's mass, restitution, or friction differs from the
     /// authored crate's material.
     Material,
+}
+
+/// The world-level counter a decoded snapshot carried at u64::MAX, so
+/// this session could not advance it another step: the counter's next
+/// increment (`tick += 1` per executed step, `refused_steps += 1` per
+/// refused step) would overflow — in debug a panic, in release a
+/// silent wrap. Both are the deferred D3-class failure the boundary
+/// refuses typed instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NonAdvanceableCounter {
+    /// The executed-step counter (`tick`).
+    Tick,
+    /// The refused-step counter (`refused_steps`).
+    RefusedSteps,
+}
+
+impl fmt::Display for NonAdvanceableCounter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tick => f.write_str("executed-tick"),
+            Self::RefusedSteps => f.write_str("refused-step"),
+        }
+    }
 }
 
 impl fmt::Display for CrateIncompatibility {
@@ -319,6 +366,11 @@ impl fmt::Display for RestoreDynamicsError {
                 "the snapshot's single body is not this play session's authored crate ({reason}); \
                  the prior session was left unchanged"
             ),
+            Self::NonAdvanceable { counter } => write!(
+                f,
+                "the snapshot's {counter} counter sits at u64::MAX, so this session cannot \
+                 advance it another step; the prior session was left unchanged"
+            ),
         }
     }
 }
@@ -327,7 +379,10 @@ impl std::error::Error for RestoreDynamicsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Decode(error) => Some(error),
-            Self::ZeroBodies | Self::MultipleBodies { .. } | Self::IncompatibleCrate { .. } => None,
+            Self::ZeroBodies
+            | Self::MultipleBodies { .. }
+            | Self::IncompatibleCrate { .. }
+            | Self::NonAdvanceable { .. } => None,
         }
     }
 }
@@ -667,13 +722,14 @@ impl PlaySession {
     /// THE ONE-CRATE BOUNDARY: the session can only ever hold its
     /// single authored crate, so the decoded world is validated
     /// BEFORE any assignment. A valid empty world, a multi-body
-    /// world, or a one-body world with the wrong authored shape is a
-    /// typed refusal; a refusal leaves this session completely
-    /// unchanged.
+    /// world, a one-body world with the wrong authored shape, or a
+    /// world whose tick/refused-step counter already sits at u64::MAX
+    /// (a state the session cannot advance another step) is a typed
+    /// refusal; a refusal leaves this session completely unchanged.
     pub fn restore_dynamics_state(&mut self, bytes: &[u8]) -> Result<(), RestoreDynamicsError> {
         let mut decoder = engine_core::Decoder::new(bytes);
         let restored = DynamicsWorld::decode(&mut decoder, room_dynamics_config())?;
-        let body = admitted_restored_crate(&restored)?;
+        let body = admitted_restored_state(&restored)?;
         let world = player_world_with_crate(&self.static_room, body);
         // Both values are fully prepared: the install itself is
         // infallible, so a refusal can never be a partial install.
@@ -1595,7 +1651,7 @@ mod tests {
     /// legitimate mid-course counter below u64::MAX restorable.
     #[test]
     fn a_non_advanceable_counter_snapshot_is_refused_and_the_session_is_preserved() {
-        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
 
         // The wire prefix ahead of the counters: the length-prefixed
         // domain tag, the format version, and the identity watermark.
@@ -1609,22 +1665,30 @@ mod tests {
         let before = SessionWitness::capture(&session);
         let mut max_tick = session.dynamics_state();
         max_tick[counters_at..counters_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-        if let Ok(()) = session.restore_dynamics_state(&max_tick) {
-            // The unfixed boundary: the state installed, and the next
-            // executed frame is the deferred panic (debug overflow;
-            // release silently wraps to tick 0 — the divergence the
-            // typed refusal removes).
-            let stepped = catch_unwind(AssertUnwindSafe(|| {
-                session.frame(frame_ns(TICK_PERIOD_NS), forward());
-            }));
-            panic!(
-                "the u64::MAX-tick snapshot was accepted and the next frame {}",
-                if stepped.is_err() {
-                    "PANICKED (the deferred D3 defect)"
-                } else {
-                    "survived (the release wrap)"
+        match session.restore_dynamics_state(&max_tick) {
+            Err(refusal) => assert_eq!(
+                refusal,
+                RestoreDynamicsError::NonAdvanceable {
+                    counter: NonAdvanceableCounter::Tick
                 }
-            );
+            ),
+            Ok(()) => {
+                // The unfixed boundary: the state installed, and the next
+                // executed frame is the deferred panic (debug overflow;
+                // release silently wraps to tick 0 — the divergence the
+                // typed refusal removes).
+                let stepped = catch_unwind(AssertUnwindSafe(|| {
+                    session.frame(frame_ns(TICK_PERIOD_NS), forward());
+                }));
+                panic!(
+                    "the u64::MAX-tick snapshot was accepted and the next frame {}",
+                    if stepped.is_err() {
+                        "PANICKED (the deferred D3 defect)"
+                    } else {
+                        "survived (the release wrap)"
+                    }
+                );
+            }
         }
         before.assert_preserved(&session, "the u64::MAX-tick snapshot");
 
@@ -1637,11 +1701,11 @@ mod tests {
         let before = SessionWitness::capture(&session);
         let mut max_refused = session.dynamics_state();
         max_refused[counters_at + 8..counters_at + 16].copy_from_slice(&u64::MAX.to_le_bytes());
-        assert!(
-            session
-                .restore_dynamics_state(&max_refused)
-                .is_err(),
-            "the u64::MAX-refused-steps snapshot must be refused"
+        assert_eq!(
+            session.restore_dynamics_state(&max_refused),
+            Err(RestoreDynamicsError::NonAdvanceable {
+                counter: NonAdvanceableCounter::RefusedSteps
+            })
         );
         before.assert_preserved(&session, "the u64::MAX-refused-steps snapshot");
     }
