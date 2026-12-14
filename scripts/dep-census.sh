@@ -223,11 +223,17 @@ lock_count=$(count_externals "$tmp/lock-names.txt")
 # script's own commands as 15 -> 7 / 7 -> 7 / 0 -> 0 / 51 -> 45 /
 # 70 -> 55; the pre-re-pin run raised all three mismatches, exit 1,
 # the gate bites; the post-re-pin run is green.
-expected_default=7
-expected_presentation=7
+# (E-5 final removal, 2026-12-13: ash + libloading retired — the
+# empirically-measured post-removal actuals per the #264 audit's
+# scratch-archive run, confirmed on this tree: cfg-if leaves
+# default/presentation [its only normal path was libloading->ash] while
+# surviving builddeps via half->naga; windows-link leaves the lock [its
+# only dependent was libloading].)
+expected_default=4
+expected_presentation=4
 expected_local=0
-expected_builddeps=45
-expected_lock=55
+expected_builddeps=43
+expected_lock=52
 
 echo "dependency census (depelim E-4):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"

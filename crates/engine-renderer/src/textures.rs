@@ -48,9 +48,6 @@ use super::{RendererError, VulkanContext, find_memory_type, with_upload_commands
 // transcription names only OPAQUE, which was the src-side surface's
 // whole use; the witness's policy battery names the other three — the
 // registry's own bits). Named items only; the ffi tree stays private.
-pub mod vk {
-    pub use super::super::ffi::types::CompositeAlphaFlagsKHR;
-}
 
 impl types::CompositeAlphaFlagsKHR {
     pub const PRE_MULTIPLIED: Self = Self::from_raw(0x2);
@@ -107,7 +104,9 @@ impl core::fmt::Debug for types::CompositeAlphaFlagsKHR {
 // chain is the renderer's only route to it). Named items only; the
 // whole-workspace tree-walk's external consumers read none of these
 // (the re-export surface's census — the disclosure proof).
-pub use super::ffi::types::{ColorSpaceKHR, Extent2D, Format, SwapchainKHR};
+pub use super::ffi::types::{
+    ColorSpaceKHR, CompositeAlphaFlagsKHR, Extent2D, Format, SwapchainKHR,
+};
 
 // ═════════════════ the contract's types and pure functions ═════════════════
 // (no Vulkan state — every item here is CPU-verifiable; the tests in

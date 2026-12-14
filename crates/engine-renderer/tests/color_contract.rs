@@ -38,7 +38,7 @@
 // L3k's disclosure flip: the contract's vk-typed literals arrive as the
 // ffi transcription's own names through textures' re-export (the module
 // is on the ffi chain now — the names below are the SAME registry bits
-// the vk:: spellings named; every comparison moved to the same-bit
+// the ash-era vk:: spellings named (retired at the final removal); every comparison moved to the same-bit
 // as_raw form the transcription's missing Debug requires — the
 // established ffi-type pattern, itemized line-by-line in the landing's
 // disclosure proof).

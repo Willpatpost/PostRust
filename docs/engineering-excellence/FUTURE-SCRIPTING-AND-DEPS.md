@@ -1610,3 +1610,41 @@ digest:
   the W7 battery set, the corner argv matrix. Gates are EQUALITY, never
   timing. **§5 item 3: the owner's physical sign-off precedes the final
   removal's merge — CI/lavapipe is correctness-only.**
+
+## The final removal record (E-5's landing — the DE-4 dossier's execution)
+
+**Status: DRAFT PR, awaiting the owner's DE-4 physical sign-off (§5 item 3).**
+The nine-item retirement manifest executed on base 45d01f24 (the DE-4
+reference tree; the ONLY inter-tree delta is the removal itself):
+
+1. The manifest: `ash = "0.38.0"` retired; the description reworded; the T-03
+   comment truth-upped (the historical rationale named as interim).
+2. The lock: ash + libloading + windows-link leave (regenerated from the
+   manifest; cfg-if survives via naga's build-deps).
+3. `vulkan/ffi/abi.rs` RETIRED WHOLLY (the parity battery's job was
+   transcription-vs-ash validation — with ash gone there is nothing to compare
+   against) + its `#[cfg(test)] mod abi;` declaration.
+4. The two doc-comment truth-ups (wrappers.rs's depth-pick face; platform.rs's
+   soname provenance named ash-era).
+5. The tests' re-export surface re-pointed: `textures`' `pub mod vk` wrapper
+   retired; `CompositeAlphaFlagsKHR` joins the top-level named re-export; the
+   capture witness's 19 lines/21 occurrences re-pointed (assertions
+   byte-identical — the same registry bits); the two comment truth-ups
+   (color_contract :41, scene_replacement :43).
+6. The dep-census pins: **4/4/0/43/52** (the empirically-measured actuals, the
+   #264 audit's scratch-archive run confirmed on this tree; cfg-if and
+   windows-link tracked) — the same commit as the removal.
+7. The renderer suite pin 456→437 (abi.rs's 19 in-file parity tests die with
+   the module; MEASURED) — the workflow's both sites + the selftest's shard-sum
+   mirror (2180→2161) in the same commit.
+8. **The dead_code collapse law executed**: `ffi/mod.rs`'s module-level
+   inert-phase allow REMOVED; the unconsumed fraction it masked RETIRED with it
+   (the battery-only constants + api_version_variant + ~225 unconsumed identity
+   methods across the handle transcriptions — the raw-handle seam machinery
+   whose consumers all collapsed at the residue sweep); the 8 identity methods
+   whose remaining consumers are the in-file test batteries are `#[cfg(test)]`-
+   gated (the lib target stays warning-clean in both passes); the
+   `Entry.library` lifetime-guard field keeps its own ITEM-level exception
+   (the L2b contract — load-bearing, never read); `vulkan.rs`'s
+   `#![allow(unsafe_code)]` RETAINS (the hand-rolled chain's scoped exception).
+9. This record.
