@@ -5,7 +5,7 @@
 //! The FA-07 locator's trust theorem, applied to the crossing
 //! recovery: nothing serves without the walk's proof. The index
 //! exists only because a verified cold walk
-//! ([`crate::chain_walk::walk_observing`]) completed over the chain —
+//! (the crate's `walk_observing` core) completed over the chain —
 //! every entry below is a fact that walk read, hash-verified, and
 //! strict-decoded. The recovery's consumers (the newest-snapshot
 //! selection, the bound-identity probe, the verifier's
