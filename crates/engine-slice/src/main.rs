@@ -234,6 +234,7 @@ fn mode_keyword(token: &str) -> Option<&str> {
         | "--save-selftest"
         | "--replay-record"
         | "--replay-verify"
+        | "--replay-seek"
         | "--stdin"
         | "--sim"
         | "--demo-persist"
@@ -388,6 +389,14 @@ enum Command {
     /// to stdout with its exit code.
     ReplayVerify {
         root: PathBuf,
+    },
+    /// REPLAY-2: seek a package to a target tick — resume from the
+    /// nearest retained checkpoint at or below the target, replay
+    /// forward to it exactly, and report the verdict (match, or the
+    /// first divergent tick/domain in the seek domain).
+    ReplaySeek {
+        root: PathBuf,
+        tick: u64,
     },
     Benchmark(Benchmark),
     PerfSweep {
@@ -591,6 +600,7 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--save-selftest" => no_option_mode(mode, args, Command::SaveSelftest),
         "--replay-record" => parse_package_mode(mode, args, true),
         "--replay-verify" => parse_package_mode(mode, args, false),
+        "--replay-seek" => parse_seek_mode(mode, args),
         "--benchmark-persistence" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::Persistence))
         }
@@ -724,6 +734,41 @@ fn parse_package_mode(mode: &str, args: &[String], record: bool) -> Result<Comma
         Command::ReplayRecord { root }
     } else {
         Command::ReplayVerify { root }
+    })
+}
+
+/// `--replay-seek <package-dir> <tick>` — the REPLAY-2 seek mode:
+/// a package directory then a target tick, both through the shared
+/// value-take (a flag-shaped token can never become a value), and
+/// NOTHING else — a typo'd extra option refuses loudly, never a
+/// silent ignore (the package modes' own discipline, two-value
+/// edition). The target must be a tick NUMBER; the report's own
+/// range is the verifier's to check (it needs the package first).
+fn parse_seek_mode(mode: &str, args: &[String]) -> Result<Command, String> {
+    let position = args
+        .iter()
+        .position(|arg| arg == mode)
+        .expect("the seek mode was selected");
+    let dir = engine_slice::soak_scenario::value_after(mode, args, position)?;
+    let tick_text = engine_slice::soak_scenario::value_after(mode, args, position + 1)?;
+    let tick = tick_text
+        .parse::<u64>()
+        .map_err(|_| format!("{mode} requires a tick number (got {tick_text})"))?;
+    let leftovers: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != position && *index != position + 1 && *index != position + 2)
+        .map(|(_, token)| token.as_str())
+        .collect();
+    if !leftovers.is_empty() {
+        return Err(format!(
+            "{mode} takes exactly one package directory and one tick (got {})",
+            leftovers.join(" ")
+        ));
+    }
+    Ok(Command::ReplaySeek {
+        root: PathBuf::from(dir),
+        tick,
     })
 }
 
@@ -1649,10 +1694,16 @@ Headless modes
   --player-headless | --playable-headless | --combat-headless | --encounter-headless
   --fingerprint-selftest | --save-selftest
   --replay-record <package-dir>   Record the canonical transferable bug-report package
-                                  (the bound report plus the copied authorized asset)
+                                  (the bound report, the copied authorized asset, and the
+                                  retained bounded checkpoints the seek surface resumes from)
   --replay-verify <package-dir>   Verify a package offline in this fresh process: match,
                                   or the first divergent tick and its domain
                                   (exit 0 match; 3 schema; 4 build; 5 asset; 6 execution)
+  --replay-seek <package-dir> <tick>
+                                  Seek a package to a tick: resume from the nearest retained
+                                  checkpoint at or below it, replay forward exactly, and report
+                                  (exit 0 match; 3 schema/target/checkpoint; 4 build; 5 asset;
+                                  6 execution — the first divergent tick and its domain)
 
 Benchmarks
   --benchmark-render | --benchmark-encounter | --benchmark-persistence
@@ -1742,6 +1793,20 @@ fn main() {
         }
         Command::ReplayVerify { root } => {
             match engine_slice::replay_report::verify_package(&root) {
+                Ok(verdict) => {
+                    for line in verdict.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
+                    std::process::exit(verdict.exit_code());
+                }
+                Err(error) => {
+                    eprintln!("error: reading the package failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::ReplaySeek { root, tick } => {
+            match engine_slice::replay_checkpoint::verify_seek(&root, tick) {
                 Ok(verdict) => {
                     for line in verdict.output_lines() {
                         println!("replay-verify: {line}");
@@ -2884,6 +2949,39 @@ mod tests {
         assert!(
             refusal(&["--replay-record", "pkg", "--replay-verify", "pkg"])
                 .contains("ambiguous mode selection")
+        );
+    }
+
+    /// The REPLAY-2 seek mode's parse contract: one package
+    /// directory then one tick NUMBER, both through the shared
+    /// value-take, and NOTHING else — a typo'd extra option or a
+    /// non-numeric target refuses loudly, never a silent ignore.
+    #[test]
+    fn replay_seek_takes_exactly_one_package_directory_and_one_tick() {
+        match parse(&["--replay-seek", "some-package", "105"]) {
+            Ok(Command::ReplaySeek { root, tick }) => {
+                assert_eq!(root, std::path::PathBuf::from("some-package"));
+                assert_eq!(tick, 105);
+            }
+            Ok(_) => panic!("the seek mode must resolve to its command"),
+            Err(message) => panic!("the seek mode must parse: {message}"),
+        }
+        // Missing values (directory or tick), flag-shaped values,
+        // a non-numeric tick, and stray tokens: each refuses,
+        // naming the mode.
+        assert!(refusal(&["--replay-seek"]).contains("--replay-seek requires a value"));
+        assert!(refusal(&["--replay-seek", "pkg"]).contains("--replay-seek requires a value"));
+        assert!(
+            refusal(&["--replay-seek", "pkg", "--ticks"])
+                .contains("--replay-seek requires a value (got flag --ticks)")
+        );
+        assert!(
+            refusal(&["--replay-seek", "pkg", "later"])
+                .contains("--replay-seek requires a tick number (got later)")
+        );
+        assert!(
+            refusal(&["--replay-seek", "pkg", "105", "--extra"])
+                .contains("--replay-seek takes exactly one package directory and one tick")
         );
     }
 

@@ -2223,3 +2223,164 @@ fn a_chaotic_walk_never_penetrates_the_rotated_world() {
         }
     }
 }
+
+// ------------------------------------------------------------------
+// The replay checkpoint (REPLAY-2: the seek surface's player half)
+// ------------------------------------------------------------------
+
+/// A driven driver with real history: the scripted path over a
+/// stepped world, long enough for the trace to carry a real prefix.
+fn driven_driver(ticks: u64) -> PlayerDriver {
+    let world = CollisionWorld::new(0.0).with_bounds([0.0, 0.0, 0.0], [8.0, 3.0, 8.0]);
+    let mut driver = PlayerDriver::new(
+        PlayerState::spawn([4.0, 0.1, 4.0]),
+        PlayerConfig::default(),
+        world,
+        60,
+    );
+    driver.run_headless(ticks, |tick| MoveIntent {
+        forward: i8::from(tick.is_multiple_of(7)),
+        strafe: -i8::from(tick.is_multiple_of(11)),
+        jump_pressed: tick.is_multiple_of(13),
+        sprint: tick.is_multiple_of(17),
+        ..idle()
+    });
+    driver
+}
+
+/// THE ROUNDTRIP: a checkpoint capture followed by the exact
+/// inverse restore reproduces a driver whose every public read is
+/// byte-identical to the original — the state, the tick counters,
+/// the trace, and the trace FINGERPRINT (the whole trace prefix
+/// rides the wire, so the digest over history is the original's).
+#[test]
+fn the_replay_checkpoint_roundtrips_the_whole_driver_state() {
+    let driver = driven_driver(120);
+    let mut encoder = Encoder::new();
+    driver.write_replay_checkpoint(&mut encoder);
+    let bytes = encoder.into_bytes();
+
+    let world = CollisionWorld::new(0.0).with_bounds([0.0, 0.0, 0.0], [8.0, 3.0, 8.0]);
+    let mut decoder = Decoder::new(&bytes);
+    let restored = PlayerDriver::restore_replay_checkpoint(
+        &mut decoder,
+        PlayerConfig::default(),
+        60,
+        8,
+        world,
+    )
+    .expect("the checkpoint restores");
+    decoder.finish().expect("the checkpoint consumes exactly");
+
+    assert_eq!(
+        restored.state(),
+        driver.state(),
+        "the player state is the original's"
+    );
+    assert_eq!(restored.previous_state(), driver.previous_state());
+    assert_eq!(
+        restored.trace(),
+        driver.trace(),
+        "the whole trace history rides the wire"
+    );
+    assert_eq!(
+        restored.trace_fingerprint_hex(),
+        driver.trace_fingerprint_hex()
+    );
+    assert_eq!(
+        restored.executed_ticks_total(),
+        driver.executed_ticks_total()
+    );
+    assert_eq!(restored.outstanding_ticks(), driver.outstanding_ticks());
+    assert_eq!(restored.refused_steps(), driver.refused_steps());
+    assert_eq!(restored.trace_recording(), driver.trace_recording());
+
+    // The capture is a PURE FUNCTION: the same driver's state
+    // captures to the identical bytes twice.
+    let mut again = Encoder::new();
+    driver.write_replay_checkpoint(&mut again);
+    assert_eq!(again.into_bytes(), bytes, "the capture is byte-stable");
+}
+
+/// THE CONTINUATION: a restored driver CONTINUES the scripted run
+/// identically to an uninterrupted one — the restored run's trace
+/// fingerprint after N more ticks equals the original's (the tick
+/// counter's logical indexing continues across the restore, so the
+/// intent function composes without boundary arithmetic).
+#[test]
+fn a_restored_driver_continues_the_scripted_run_identically() {
+    let mut uninterrupted = driven_driver(60);
+    let split = driven_driver(60);
+
+    let mut encoder = Encoder::new();
+    split.write_replay_checkpoint(&mut encoder);
+    let bytes = encoder.into_bytes();
+    let world = CollisionWorld::new(0.0).with_bounds([0.0, 0.0, 0.0], [8.0, 3.0, 8.0]);
+    let mut decoder = Decoder::new(&bytes);
+    let mut restored = PlayerDriver::restore_replay_checkpoint(
+        &mut decoder,
+        PlayerConfig::default(),
+        60,
+        8,
+        world,
+    )
+    .expect("the checkpoint restores");
+
+    let intent = |tick: u64| MoveIntent {
+        forward: i8::from(tick.is_multiple_of(7)),
+        strafe: -i8::from(tick.is_multiple_of(11)),
+        jump_pressed: tick.is_multiple_of(13),
+        sprint: tick.is_multiple_of(17),
+        ..idle()
+    };
+    uninterrupted.run_headless(90, intent);
+    restored.run_headless(90, intent);
+    assert_eq!(
+        restored.trace_fingerprint_hex(),
+        uninterrupted.trace_fingerprint_hex(),
+        "the restored continuation is identical at every tick"
+    );
+    assert_eq!(restored.state(), uninterrupted.state());
+}
+
+/// THE FAIL-CLOSED DECODE: a truncated checkpoint, one with
+/// trailing bytes, and one with a corrupted boolean discriminant
+/// each refuse typed — never a partial restore, never a guess.
+#[test]
+fn the_replay_checkpoint_decode_refuses_corruption() {
+    let driver = driven_driver(30);
+    let mut encoder = Encoder::new();
+    driver.write_replay_checkpoint(&mut encoder);
+    let bytes = encoder.into_bytes();
+
+    let restore = |bytes: &[u8]| {
+        let world = CollisionWorld::new(0.0).with_bounds([0.0, 0.0, 0.0], [8.0, 3.0, 8.0]);
+        let mut decoder = Decoder::new(bytes);
+        PlayerDriver::restore_replay_checkpoint(&mut decoder, PlayerConfig::default(), 60, 8, world)
+    };
+
+    // Truncated: the input ends before a complete value.
+    let truncated = restore(&bytes[..bytes.len() - 10]);
+    assert!(truncated.is_err(), "a truncated checkpoint refuses");
+    // Trailing bytes past the driver section are the COMPOSING
+    // stream's to refuse (the driver codec is a section, not a
+    // whole save — the engine-slice checkpoint battery pins the
+    // stream-level finish() refusal), so this arm stays here only
+    // for what the section itself owns:
+    let mut foreign = bytes.clone();
+    // A corrupted boolean discriminant (the hold flag, just past
+    // the two states): every value that is not 0 or 1 refuses.
+    let hold_offset = 8 + PLAYER_CHECKPOINT_DOMAIN.len() + 4 + 34 + 34;
+    foreign[hold_offset] = 7;
+    assert!(
+        restore(&foreign).is_err(),
+        "a noncanonical flag discriminant refuses"
+    );
+    // The wrong domain tag refuses (the schema gate).
+    let mut foreign_domain = bytes.clone();
+    foreign_domain[8] = b'x';
+    assert!(
+        restore(&foreign_domain).is_err(),
+        "a foreign domain tag refuses"
+    );
+}

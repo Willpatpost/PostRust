@@ -1,0 +1,634 @@
+//! REPLAY-2 — the bounded-checkpoint / seek increment over the
+//! D2-R4-debug package (plan §8's parallel replay investment; the
+//! charter ~/.local/state/opencode/replay2-charter.md).
+//!
+//! The transferable bug report (`replay_transfer.rs`) binds a whole
+//! straight-line run: every per-tick digest, verified from tick 1
+//! every time. This battery proves the TIME-TRAVEL half the pillar
+//! exists for: the recorder also writes BOUNDED CHECKPOINTS during
+//! the run — the session's full deterministic state, byte-packed in
+//! the house wire discipline — and a second operator can SEEK to
+//! any tick: resume from the nearest retained checkpoint at or below
+//! the target and replay forward to it exactly, verifying every
+//! per-tick digest along the way. Seeking BACKWARD is the same
+//! mechanism (an earlier anchor, a forward replay to the earlier
+//! target); the report's own tick-0 snapshot anchors seeks below
+//! every retained boundary.
+//!
+//! ## What the checkpoint surface is
+//!
+//! ```text
+//! <package>/checkpoints/checkpoint-<tick>.bin   the retained
+//!                                                resume states
+//! ```
+//!
+//! One binary file per retained boundary, the house wire form
+//! (fixed-order, domain-tagged, length-prefixed — the same
+//! byte-packed discipline the fingerprints and the dynamics save
+//! use): the boundary tick, the session's cadence, the player
+//! driver's whole deterministic state (player state, presentation
+//! pair, tick counters, the trace history the per-tick digests
+//! hash), and the dynamics world's own save section. The cadence
+//! and the retention bound are MEASURED constants
+//! (`CHECKPOINT_CADENCE_TICKS` / `CHECKPOINT_RETENTION`): the
+//! canonical 210-tick record writes a checkpoint every 30 ticks
+//! (seven boundaries) and retains the most recent FIVE —
+//! {90, 120, 150, 180, 210} — pruning {30, 60} so the package's
+//! checkpoint growth is bounded in run length (the report's own
+//! tick-0 snapshot keeps every earlier tick reachable by full
+//! replay, never lost).
+//!
+//! ## What the seek mode does
+//!
+//! `engine-slice --replay-seek <package-dir> <tick>` runs the SAME
+//! admission checks as `--replay-verify` (format, build, assets —
+//! the existing divergence surface, verbatim), then seeks: the
+//! nearest retained checkpoint at or below the target restores into
+//! a fresh session, the replay drives forward to the target one
+//! tick at a time comparing every per-tick digest, and the verdict
+//! is exactly the verifier's contract extended to the seek domain:
+//!
+//! * `match` (exit 0): every replayed row reproduced — the sought
+//!   tick, the checkpoint resumed from, and the tick count replayed
+//!   are echoed.
+//! * `target` (exit 3): the requested tick is outside the report's
+//!   own `1..=<total>` — a typed refusal, never a guess.
+//! * the admission verdicts (exit 3/4/5): byte-identical to
+//!   `--replay-verify`'s (the shared fail-closed order).
+//! * `schema` via a malformed checkpoint (exit 3): a retained
+//!   checkpoint that fails the strict wire decode refuses typed,
+//!   naming the file.
+//! * `execution` (exit 6): the replay from the checkpoint diverged
+//!   — the FIRST divergent tick and the state domains that differ
+//!   there, exactly the existing report shape (a corrupted
+//!   checkpoint state surfaces here, at the first replayed tick —
+//!   the divergence the package carries, never an I/O escape).
+//!
+//! ## The witness map (RED-first at base)
+//!
+//! Every witness here is BLACK-BOX: it spawns the real binary and
+//! inspects files, stdout, and exit codes — no library surface, so
+//! the file compiles at the base revision and every witness runs
+//! RED there (the base binary refuses `--replay-seek` as an
+//! unrecognized argument, and the base recorder writes no
+//! checkpoints — the two absence-of-mechanism doors). The arms:
+//!
+//! * the RECORDING ARM — the recorder writes checkpoints at the
+//!   measured cadence, prunes to the retention bound, and two
+//!   recordings produce byte-identical checkpoint files (the
+//!   artifact is a deterministic function of the inputs).
+//! * THE SEEK TEST — a mid-tick seek (105) resumes from checkpoint
+//!   90, replays 15 ticks, and matches; the verdict bytes are a
+//!   function of the package alone (location independence, the
+//!   transfer shape).
+//! * the BIDIRECTIONAL ARM — seeks backward (below every retained
+//!   boundary: the report's own snapshot anchors the replay) and
+//!   forward (the last boundary, the last tick, and a tick one past
+//!   a boundary) all match.
+//! * an OUT-OF-RANGE target — a typed refusal naming the report's
+//!   own tick range.
+//! * a TAMPERED REPORT ROW — the seek-domain first-divergent-tick
+//!   report: the edited row's tick, the diverged domain named, the
+//!   recorded and replayed digests printed.
+//! * a CORRUPTED CHECKPOINT STATE — one byte of a retained
+//!   checkpoint's trace history flipped: the replay from it
+//!   diverges at the FIRST replayed tick in the player-trace domain
+//!   alone (the domain separation the contract reports).
+//! * a TRUNCATED CHECKPOINT — the strict wire decode refuses typed,
+//!   naming the file.
+//! * the ADMISSION EXTENSION — a build-mismatched package refuses
+//!   with byte-identical verdict lines under both `--replay-verify`
+//!   and `--replay-seek` (the existing divergence surface, shared).
+//!
+//! The IN-TREE half of the acceptance battery (the differential
+//! oracle: every boundary and mid-tick resume byte-equal to an
+//! uninterrupted twin run, backward and forward) lives in
+//! `src/replay_checkpoint.rs`'s own module battery — it drives the
+//! library surface directly, so it necessarily compiles only where
+//! the mechanism exists.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+mod common;
+
+/// The engine-slice binary (the fresh process the seek runs in —
+/// the same spawn surface the transfer battery drives).
+fn run_binary(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+        .args(args)
+        .output()
+        .expect("spawn the engine-slice binary")
+}
+
+/// The second operator's spawn: the binary runs with the CLEAN
+/// directory as its own working directory and receives the package
+/// by a path RELATIVE to that directory (the transfer shape).
+fn run_binary_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("spawn the engine-slice binary")
+}
+
+/// One scratch root per witness (the s6_soak convention).
+fn fresh_dir(label: &str) -> PathBuf {
+    common::temp_root(&format!("replay2-seek-{label}"))
+}
+
+/// Records the canonical package into a fresh directory and returns
+/// it. RED at base through this door: the base recorder writes no
+/// `checkpoints/` directory (the recording arm below fails first),
+/// and the base binary refuses `--replay-seek` (every seek arm).
+fn record_canonical(label: &str) -> PathBuf {
+    let package = fresh_dir(label);
+    let output = run_binary(&["--replay-record", package.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the canonical recording must succeed (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: recorded"),
+        "the recording reports its shape:\n{stdout}"
+    );
+    package
+}
+
+/// Copies ONLY the package (the report, the copied inputs, and the
+/// retained checkpoints — nothing else) into a fresh clean
+/// directory, as the second operator receives it.
+fn transfer_package(source: &Path, label: &str) -> PathBuf {
+    let clean = fresh_dir(label);
+    let copied = clean.join("pkg");
+    copy_tree(source, &copied);
+    copied
+}
+
+/// A deterministic recursive copy (file order fixed by the walk's
+/// own sort). Duplicated from the transfer battery rather than
+/// extracted into `common/`: the #267-reviewed file stays untouched
+/// (the compatibility law this landing carries); the extraction
+/// trade is recorded in DECISIONS.
+fn copy_tree(source: &Path, destination: &Path) {
+    std::fs::create_dir_all(destination).unwrap();
+    let mut entries: Vec<_> = std::fs::read_dir(source)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let to = destination.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), &to).unwrap();
+        }
+    }
+}
+
+/// Reads the package's report verbatim.
+fn read_report(package: &Path) -> String {
+    std::fs::read_to_string(package.join("report.txt"))
+        .unwrap_or_else(|error| panic!("read the package's report: {error}"))
+}
+
+/// The retained checkpoint boundaries the canonical 210-tick record
+/// carries: a checkpoint every 30 ticks (seven boundaries written),
+/// the most recent five retained — {30, 60} pruned by the retention
+/// bound (the measured cadence and bound; the recording arm pins
+/// the exact set).
+const RETAINED_BOUNDARIES: [u64; 5] = [90, 120, 150, 180, 210];
+
+/// The package's retained-checkpoint directory.
+fn checkpoints_dir(package: &Path) -> PathBuf {
+    package.join("checkpoints")
+}
+
+/// One checkpoint's path.
+fn checkpoint_path(package: &Path, tick: u64) -> PathBuf {
+    checkpoints_dir(package).join(format!("checkpoint-{tick}.bin"))
+}
+
+/// THE RECORDING ARM: the recorder writes a checkpoint at every
+/// cadence boundary and prunes to the retention bound — the
+/// canonical record carries EXACTLY the five most recent boundaries
+/// (the two oldest written were pruned; a boundary below every
+/// retained one is still reachable through the report's own tick-0
+/// snapshot, never lost). Two independent recordings produce
+/// byte-identical checkpoint files: the checkpoint artifact is a
+/// deterministic function of the inputs (no clocks, no paths, no
+/// hash-order iteration — the same discipline the report carries).
+#[test]
+fn recording_writes_bounded_checkpoints_at_the_measured_cadence() {
+    let package_a = record_canonical("record-a");
+    let package_b = record_canonical("record-b");
+
+    for tick in RETAINED_BOUNDARIES {
+        let path = checkpoint_path(&package_a, tick);
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|error| panic!("the retained checkpoint {tick} exists: {error}"));
+        assert!(!bytes.is_empty(), "the checkpoint {tick} carries its state");
+    }
+    // The pruned boundaries are gone — the retention bound held.
+    for tick in [30u64, 60] {
+        assert!(
+            !checkpoint_path(&package_a, tick).exists(),
+            "the boundary {tick} was pruned by the retention bound"
+        );
+    }
+    // The directory carries EXACTLY the retained set (no strays).
+    let mut listed: Vec<String> = std::fs::read_dir(checkpoints_dir(&package_a))
+        .expect("the package carries its checkpoints directory")
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    listed.sort();
+    let mut expected: Vec<String> = RETAINED_BOUNDARIES
+        .iter()
+        .map(|tick| format!("checkpoint-{tick}.bin"))
+        .collect();
+    expected.sort();
+    assert_eq!(
+        listed, expected,
+        "the retained checkpoint set is exactly the five most recent boundaries"
+    );
+
+    // The double-record identity at the checkpoint level: the same
+    // canonical inputs produce byte-identical checkpoint files.
+    for tick in RETAINED_BOUNDARIES {
+        assert_eq!(
+            std::fs::read(checkpoint_path(&package_a, tick)).unwrap(),
+            std::fs::read(checkpoint_path(&package_b, tick)).unwrap(),
+            "two recordings' checkpoint {tick} files are byte-identical"
+        );
+    }
+}
+
+/// THE SEEK TEST: a mid-tick seek (105 — inside the fifth gesture,
+/// thirty-five ticks past the prior boundary) resumes from
+/// checkpoint 90, replays exactly the 15 ticks to the target, and
+/// matches — and the verdict bytes are a function of the package
+/// alone (the same package, copied to a clean directory and sought
+/// from there by a relative path, produces the identical bytes).
+#[test]
+fn a_mid_tick_seek_resumes_from_the_nearest_checkpoint_and_matches() {
+    let package = record_canonical("seek-mid");
+    let output = run_binary(&["--replay-seek", package.to_str().unwrap(), "105"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the mid-tick seek matches (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    // The match verdict is exactly eight fixed-order lines: the
+    // admitted format, build, revision, assets, the sought tick,
+    // the checkpoint resumed from, the ticks replayed, and the
+    // verdict itself.
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(
+        lines.len(),
+        8,
+        "the seek match verdict is eight lines:\n{stdout}"
+    );
+    assert_eq!(lines[0], "replay-verify: report format 1");
+    assert_eq!(
+        lines[1],
+        format!(
+            "replay-verify: build engine-slice/{}",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+    assert!(
+        lines[2].starts_with("replay-verify: revision: commit=")
+            && lines[2].contains(" tree=")
+            && lines[2].contains(" provenance="),
+        "the revision line echoes the report's recorded stamps:\n{stdout}"
+    );
+    assert_eq!(lines[3], "replay-verify: assets 1");
+    assert_eq!(lines[4], "replay-verify: sought-tick 105");
+    assert_eq!(
+        lines[5], "replay-verify: from-checkpoint 90",
+        "the seek resumes from the nearest retained boundary at or below 105:\n{stdout}"
+    );
+    assert_eq!(lines[6], "replay-verify: replayed-ticks 15");
+    assert_eq!(lines[7], "replay-verify: verdict match");
+
+    // The transfer: ONLY the package travels; the verdict is a
+    // function of the package alone.
+    let copied = transfer_package(&package, "seek-mid-clean");
+    let clean_cwd = copied.parent().unwrap();
+    let seek_transferred = run_binary_in(clean_cwd, &["--replay-seek", "pkg", "105"]);
+    assert_eq!(
+        String::from_utf8_lossy(&seek_transferred.stdout),
+        stdout,
+        "the seek verdict is a function of the package alone"
+    );
+}
+
+/// THE BIDIRECTIONAL ARM: from the mid-tick seek point, seeks in
+/// BOTH directions match — backward to the prior retained boundary
+/// (90: a pure restore, zero ticks replayed), backward BELOW every
+/// retained boundary (45 and 1: the report's own tick-0 snapshot
+/// anchors the replay — nothing below the retained window is
+/// unreachable), and forward (209: the last retained boundary's
+/// full window; 210: the final boundary itself).
+#[test]
+fn seeks_backward_and_forward_from_the_mid_tick_both_match() {
+    let package = record_canonical("seek-both-ways");
+    let seek = |tick: u64, from: u64, replayed: u64| {
+        let output = run_binary(&[
+            "--replay-seek",
+            package.to_str().unwrap(),
+            &tick.to_string(),
+        ]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "the seek to {tick} matches (stdout:\n{stdout}\nstderr:\n{stderr})"
+        );
+        assert!(
+            stdout.contains(&format!("replay-verify: sought-tick {tick}\n")),
+            "the verdict names the sought tick:\n{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("replay-verify: from-checkpoint {from}\n")),
+            "the seek to {tick} resumes from {from}:\n{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("replay-verify: replayed-ticks {replayed}\n")),
+            "the seek to {tick} replays {replayed} ticks:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("replay-verify: verdict match"),
+            "the seek to {tick} matches:\n{stdout}"
+        );
+    };
+    // Backward from 105: the prior retained boundary is a pure
+    // restore; below the retained window the report's own snapshot
+    // anchors the replay (from-checkpoint 0).
+    seek(90, 90, 0);
+    seek(45, 0, 45);
+    seek(1, 0, 1);
+    // Forward from 105: the full window past boundary 180, and the
+    // final boundary itself.
+    seek(209, 180, 29);
+    seek(210, 210, 0);
+}
+
+/// AN OUT-OF-RANGE target: a tick past the report's own total (and
+/// the zeroth tick, before anything executed) refuses typed — the
+/// verdict names the report's own tick range, never a guess.
+#[test]
+fn an_out_of_range_target_refuses_typed() {
+    let package = record_canonical("seek-range");
+    for target in ["211", "0"] {
+        let output = run_binary(&["--replay-seek", package.to_str().unwrap(), target]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "an out-of-range target refuses typed (target {target}; stdout:\n{stdout}\n\
+             stderr:\n{stderr})"
+        );
+        assert!(
+            stdout.contains("replay-verify: verdict target"),
+            "the verdict names the target domain:\n{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "replay-verify: divergence seek-target {target} outside the report's ticks \
+                 1..=210\n"
+            )),
+            "the refusal names the target and the report's own range:\n{stdout}"
+        );
+    }
+}
+
+/// A TAMPERED REPORT ROW: the tick-100 trace digest edited in the
+/// copied report — the seek (resuming from checkpoint 90) replays
+/// rows 91..=105 and reports the FIRST divergent tick (100) with
+/// the diverged domain named and both digests printed. The replayed
+/// digest is the TRUE one — the untampered row's value in the
+/// original recording (the divergence is exactly the package's
+/// edited expectation, not the replay's).
+#[test]
+fn a_tampered_report_row_reports_the_first_divergent_tick_in_the_seek_domain() {
+    let package = record_canonical("seek-row-tamper");
+    let copied = transfer_package(&package, "seek-row-tamper-clean");
+    let report = read_report(&copied);
+    let row = report
+        .lines()
+        .find(|line| line.starts_with("tick: 100 trace="))
+        .expect("the report carries the tick 100 row");
+    let original_trace = original_digest_at(&package, 100, "trace");
+    let tampered_row = row.replacen(
+        &format!("trace={original_trace}"),
+        "trace=0123456789abcdef",
+        1,
+    );
+    assert_ne!(row, tampered_row, "the tamper changes the row");
+    std::fs::write(
+        copied.join("report.txt"),
+        report.replacen(row, &tampered_row, 1),
+    )
+    .unwrap();
+
+    let output = run_binary(&["--replay-seek", copied.to_str().unwrap(), "105"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "a seek-domain execution divergence exits 6 (stdout:\n{stdout})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict execution"),
+        "the verdict names the execution domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: first-divergent-tick 100\n"),
+        "the first divergent tick is the edited row's:\n{stdout}"
+    );
+    // Only the trace domain diverged (the edited expectation); the
+    // dynamics row still matches its replay.
+    assert!(
+        stdout.contains("replay-verify: divergence-domains player-trace\n"),
+        "the diverged domain is named (the trace alone):\n{stdout}"
+    );
+    // The divergence lines carry the recorded (tampered) and
+    // replayed (true) digests — the true one is the ORIGINAL
+    // recording's tick-100 trace digest.
+    let trace_line = stdout
+        .lines()
+        .find(|line| line.starts_with("replay-verify: divergence trace "))
+        .expect("the trace divergence line is printed");
+    let expected = format!(
+        "replay-verify: divergence trace expected 0123456789abcdef actual {}",
+        original_digest_at(&package, 100, "trace")
+    );
+    assert_eq!(
+        trace_line, expected,
+        "the trace divergence carries the tampered and true digests"
+    );
+    assert!(
+        !stdout.contains("divergence dynamics"),
+        "the dynamics row still matches its replay:\n{stdout}"
+    );
+    // The rows before the edited one all matched: the seek replayed
+    // from checkpoint 90 through 99 clean (the first divergent tick
+    // IS 100, not 91).
+    assert!(
+        stdout.contains("replay-verify: first-divergent-tick 100\n"),
+        "the checkpoint-resumed replay matched rows 91..=99 first:\n{stdout}"
+    );
+}
+
+/// The ORIGINAL recording's digest for a tick row (the `trace=` or
+/// `dynamics=` field of the untampered package's own tick line).
+fn original_digest_at(package: &Path, tick: u64, field: &str) -> String {
+    let prefix = format!("tick: {tick} ");
+    let report = read_report(package);
+    let row = report
+        .lines()
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("the report carries the tick {tick} row"));
+    let field_prefix = format!("{field}=");
+    row.split_whitespace()
+        .find(|word| word.starts_with(&field_prefix))
+        .and_then(|word| word.strip_prefix(&field_prefix))
+        .unwrap_or_else(|| panic!("the tick {tick} row carries its {field} digest"))
+        .to_owned()
+}
+
+/// A CORRUPTED CHECKPOINT STATE: one byte of a retained
+/// checkpoint's PLAYER TRACE HISTORY flipped — the trace entry the
+/// per-tick digests hash (the driver section's final 26 bytes are
+/// the boundary tick's own trace entry: position, velocity,
+/// on-ground, camera mode). The seek resumes from the corrupted
+/// checkpoint and diverges at the FIRST replayed tick (91) in the
+/// player-trace domain ALONE — the restored current state and the
+/// dynamics world are intact, so only the trace digest diverges:
+/// the domain separation the contract reports, demonstrated on the
+/// checkpoint's own state.
+#[test]
+fn a_corrupted_checkpoint_state_reports_first_divergence_at_the_first_replayed_tick() {
+    let package = record_canonical("seek-ckpt-corrupt");
+    let copied = transfer_package(&package, "seek-ckpt-corrupt-clean");
+    let path = checkpoint_path(&copied, 90);
+    let mut bytes = std::fs::read(&path).unwrap();
+    // The final 26 bytes are the boundary tick's trace entry; its
+    // first byte is the position X bit pattern's low byte. Flipping
+    // its lowest bit changes the recorded history without touching
+    // any other section.
+    let at = bytes.len() - 26;
+    bytes[at] ^= 0x01;
+    std::fs::write(&path, bytes).unwrap();
+
+    let output = run_binary(&["--replay-seek", copied.to_str().unwrap(), "105"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "a corrupted checkpoint state diverges in the execution domain \
+         (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict execution"),
+        "the verdict names the execution domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: first-divergent-tick 91\n"),
+        "the divergence surfaces at the FIRST replayed tick:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence-domains player-trace\n"),
+        "only the trace domain diverged (the state and dynamics are intact):\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("divergence dynamics"),
+        "the dynamics replay still matches its rows:\n{stdout}"
+    );
+}
+
+/// A TRUNCATED CHECKPOINT: a retained checkpoint cut short fails
+/// the strict wire decode — a typed schema refusal naming the file,
+/// never a lenient skip to replay (and never an I/O error escaping
+/// the verdict contract).
+#[test]
+fn a_truncated_checkpoint_refuses_typed() {
+    let package = record_canonical("seek-ckpt-truncated");
+    let copied = transfer_package(&package, "seek-ckpt-truncated-clean");
+    let path = checkpoint_path(&copied, 90);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+
+    let output = run_binary(&["--replay-seek", copied.to_str().unwrap(), "105"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "a truncated checkpoint refuses typed (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict schema"),
+        "the verdict names the schema domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence checkpoint-malformed checkpoint-90.bin"),
+        "the refusal names the malformed checkpoint file:\n{stdout}"
+    );
+}
+
+/// THE ADMISSION EXTENSION: a build-mismatched package refuses with
+/// BYTE-IDENTICAL verdict lines under both `--replay-verify` and
+/// `--replay-seek` — the seek mode runs the verifier's existing
+/// fail-closed admission order (format, build, assets) verbatim,
+/// before any checkpoint is touched.
+#[test]
+fn the_admission_refusals_extend_to_the_seek_domain() {
+    let package = record_canonical("seek-admission");
+    let copied = transfer_package(&package, "seek-admission-clean");
+    let report = read_report(&copied);
+    let build_line = report
+        .lines()
+        .find(|line| line.starts_with("build: "))
+        .expect("the report carries its build identity");
+    let wrong_build_line = build_line.replace(
+        &format!("engine-slice/{}", env!("CARGO_PKG_VERSION")),
+        "engine-slice/9.9.9",
+    );
+    std::fs::write(
+        copied.join("report.txt"),
+        report.replacen(build_line, &wrong_build_line, 1),
+    )
+    .unwrap();
+
+    let verify = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+    let seek = run_binary(&["--replay-seek", copied.to_str().unwrap(), "105"]);
+    assert_eq!(
+        verify.status.code(),
+        Some(4),
+        "the verify refusal exits 4 (stdout:\n{})",
+        String::from_utf8_lossy(&verify.stdout)
+    );
+    assert_eq!(
+        seek.status.code(),
+        Some(4),
+        "the seek refusal exits 4 (stdout:\n{})",
+        String::from_utf8_lossy(&seek.stdout)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&seek.stdout),
+        String::from_utf8_lossy(&verify.stdout),
+        "the admission verdict lines are byte-identical across the two modes"
+    );
+    assert!(
+        String::from_utf8_lossy(&seek.stdout).contains("replay-verify: verdict build"),
+        "the refusal names the build domain"
+    );
+}

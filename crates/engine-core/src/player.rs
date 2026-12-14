@@ -152,6 +152,7 @@ pub use collision::*;
 use std::time::Duration;
 
 use crate::fingerprint::Fingerprinter;
+use crate::wire::{Decoder, Encoder, SaveError};
 
 /// Contact separation skin: swept targets clamp this far short of a
 /// face, so resting contact (overlap of exactly [`SKIN`]) never counts
@@ -1129,6 +1130,234 @@ impl PlayerDriver {
         }
         fp.finish_hex()
     }
+
+    // ------------------------------------------------------------------
+    // The replay checkpoint (REPLAY-2: the seek surface's player half)
+    // ------------------------------------------------------------------
+
+    /// Captures the driver's FULL deterministic state in the house
+    /// wire form — fixed-order, byte-packed bit patterns, the same
+    /// discipline the trace fingerprint and the dynamics save use.
+    /// The wire carries: the authoritative player state, the
+    /// presentation pair's previous state and the scripted-pose
+    /// hold, the pending live input, the tick counters, the trace
+    /// recording policy, and the WHOLE trace history (the per-tick
+    /// digests hash the trace from tick 1, so a resumed session
+    /// reproduces them only from the full prefix — the reason the
+    /// checkpoint is linear in executed ticks, bounded by the
+    /// retention policy the recording side enforces).
+    ///
+    /// Deliberately NOT carried: the collision `world` (the restore
+    /// re-derives it from the restored dynamics body — the same
+    /// re-derivation the session's own restore performs), the
+    /// cadence constants `dt`/`period_ns` (reconstructed from the
+    /// `tick_hz` the restore is given, exactly as construction
+    /// does), and the live-clock accumulator state (the checkpoint
+    /// is a scripted-replay artifact: `run_headless` advances no
+    /// clock, so the accumulator is structurally zero on this
+    /// surface and carries no fingerprint input).
+    pub fn write_replay_checkpoint(&self, encoder: &mut Encoder) {
+        encoder.write_str(PLAYER_CHECKPOINT_DOMAIN);
+        encoder.write_u32(PLAYER_CHECKPOINT_VERSION);
+        write_player_state(encoder, &self.state);
+        write_player_state(encoder, &self.previous_state);
+        encoder.write_u8(u8::from(self.hold_scripted_pose));
+        encoder.write_u32(self.pending_look.0.to_bits());
+        encoder.write_u32(self.pending_look.1.to_bits());
+        encoder.write_u8(u8::from(self.pending_jump));
+        encoder.write_u64(self.headless_ticks);
+        encoder.write_u64(self.executed_ticks);
+        encoder.write_u64(self.refused_steps);
+        encoder.write_u8(u8::from(self.record_trace));
+        encoder.write_count(self.trace.len());
+        for entry in &self.trace {
+            for value in entry.position {
+                encoder.write_u32(value.to_bits());
+            }
+            for value in entry.velocity {
+                encoder.write_u32(value.to_bits());
+            }
+            encoder.write_u8(u8::from(entry.on_ground));
+            encoder.write_u8(camera_mode_wire(entry.camera_mode));
+        }
+    }
+
+    /// Restores a driver from the checkpoint wire — the exact
+    /// inverse of [`Self::write_replay_checkpoint`], fail-closed on
+    /// every field (domain, version, booleans, enum discriminants,
+    /// and a trace count bounded by the bytes that remain before
+    /// any allocation may trust it). `config`, `tick_hz`, and
+    /// `max_catchup_per_frame` reconstruct the driver's constants
+    /// exactly as [`Self::with_catchup`] does — the checkpoint wire
+    /// deliberately carries no copy of them (the caller has already
+    /// validated the checkpoint's recorded cadence against its own
+    /// session shape); `world` is the collision world the restored
+    /// driver runs against (the caller re-derives it from the
+    /// restored dynamics body).
+    pub fn restore_replay_checkpoint(
+        decoder: &mut Decoder,
+        config: PlayerConfig,
+        tick_hz: u32,
+        max_catchup_per_frame: u32,
+        world: CollisionWorld,
+    ) -> Result<PlayerDriver, SaveError> {
+        decoder.read_domain(PLAYER_CHECKPOINT_DOMAIN)?;
+        let version = decoder.read_u32()?;
+        if version != PLAYER_CHECKPOINT_VERSION {
+            return Err(SaveError::Version {
+                observed: version,
+                supported: PLAYER_CHECKPOINT_VERSION,
+            });
+        }
+        let state = read_player_state(decoder)?;
+        let previous_state = read_player_state(decoder)?;
+        let hold_scripted_pose = read_flag(decoder, "player-checkpoint hold")? == 1;
+        let pending_look = (
+            f32::from_bits(decoder.read_u32()?),
+            f32::from_bits(decoder.read_u32()?),
+        );
+        let pending_jump = read_flag(decoder, "player-checkpoint pending-jump")? == 1;
+        let headless_ticks = decoder.read_u64()?;
+        let executed_ticks = decoder.read_u64()?;
+        let refused_steps = decoder.read_u64()?;
+        let record_trace = read_flag(decoder, "player-checkpoint trace-policy")? == 1;
+        // The trace count is bounded by the bytes that remain
+        // BEFORE the allocation: each entry is a fixed 26-byte
+        // record, so a corrupted count cannot reserve memory it
+        // cannot read (the wire module's own law).
+        let max_entries = decoder.remaining() as u64 / TRACE_ENTRY_WIRE_BYTES;
+        let trace_len = decoder.read_count(max_entries, "player-checkpoint", "trace-entries")?;
+        let mut trace = Vec::with_capacity(trace_len as usize);
+        for _ in 0..trace_len {
+            let mut position = [0f32; 3];
+            for value in &mut position {
+                *value = f32::from_bits(decoder.read_u32()?);
+            }
+            let mut velocity = [0f32; 3];
+            for value in &mut velocity {
+                *value = f32::from_bits(decoder.read_u32()?);
+            }
+            let on_ground = read_flag(decoder, "player-checkpoint trace-on-ground")? == 1;
+            let camera_mode = read_camera_mode(decoder, "player-checkpoint trace-camera")?;
+            trace.push(TraceEntry {
+                position,
+                velocity,
+                on_ground,
+                camera_mode,
+            });
+        }
+        let rate = tick_hz.clamp(MIN_TICK_HZ, MAX_TICK_HZ);
+        Ok(PlayerDriver {
+            state,
+            previous_state,
+            hold_scripted_pose,
+            config,
+            world,
+            dt: 1.0 / (rate as f32),
+            period_ns: 1_000_000_000u128 / u128::from(rate),
+            max_catchup_per_frame: max_catchup_per_frame.max(1),
+            accumulator_ns: 0,
+            pending_look,
+            pending_jump,
+            total_advanced_ns: 0,
+            headless_ticks,
+            executed_ticks,
+            refused_steps,
+            record_trace,
+            trace,
+        })
+    }
+}
+
+/// The player driver's replay-checkpoint domain tag — new and
+/// separate; it reinterprets no historical fingerprint or save
+/// domain (the physics-behavior precedent's law).
+pub const PLAYER_CHECKPOINT_DOMAIN: &str = "engine-core/player-checkpoint/1";
+
+/// The player checkpoint wire's version.
+pub const PLAYER_CHECKPOINT_VERSION: u32 = 1;
+
+/// One trace entry's fixed wire size: three position words, three
+/// velocity words, the on-ground flag, and the camera-mode
+/// discriminant.
+const TRACE_ENTRY_WIRE_BYTES: u64 = 26;
+
+/// The camera-mode discriminant (the wire's own spelling; the
+/// fingerprint uses the same mapping).
+const fn camera_mode_wire(mode: CameraMode) -> u8 {
+    match mode {
+        CameraMode::FirstPerson => 1,
+        CameraMode::ThirdPerson => 2,
+    }
+}
+
+/// Reads a camera-mode discriminant, refusing any other value (the
+/// house fail-closed enum rule — never a guess across values).
+fn read_camera_mode(decoder: &mut Decoder, section: &'static str) -> Result<CameraMode, SaveError> {
+    match decoder.read_u8()? {
+        1 => Ok(CameraMode::FirstPerson),
+        2 => Ok(CameraMode::ThirdPerson),
+        discriminant => Err(SaveError::Enum {
+            section,
+            discriminant: u64::from(discriminant),
+        }),
+    }
+}
+
+/// Reads a boolean flag: exactly 0 or 1 (the house 0/1 fail-closed
+/// flag rule; anything else is corruption, not a value).
+fn read_flag(decoder: &mut Decoder, section: &'static str) -> Result<u8, SaveError> {
+    let value = decoder.read_u8()?;
+    match value {
+        0 | 1 => Ok(value),
+        discriminant => Err(SaveError::Enum {
+            section,
+            discriminant: u64::from(discriminant),
+        }),
+    }
+}
+
+/// Writes one player state in the checkpoint wire form: three
+/// position words, three velocity words, yaw, pitch (all f32 bit
+/// patterns — bits in, bits out), the on-ground flag, and the
+/// camera-mode discriminant.
+fn write_player_state(encoder: &mut Encoder, state: &PlayerState) {
+    for value in state.position {
+        encoder.write_u32(value.to_bits());
+    }
+    for value in state.velocity {
+        encoder.write_u32(value.to_bits());
+    }
+    encoder.write_u32(state.yaw.to_bits());
+    encoder.write_u32(state.pitch.to_bits());
+    encoder.write_u8(u8::from(state.on_ground));
+    encoder.write_u8(camera_mode_wire(state.camera_mode));
+}
+
+/// Reads one player state (the exact inverse of
+/// [`write_player_state`]; the flags and the discriminant refuse
+/// noncanonical values).
+fn read_player_state(decoder: &mut Decoder) -> Result<PlayerState, SaveError> {
+    let mut position = [0f32; 3];
+    for value in &mut position {
+        *value = f32::from_bits(decoder.read_u32()?);
+    }
+    let mut velocity = [0f32; 3];
+    for value in &mut velocity {
+        *value = f32::from_bits(decoder.read_u32()?);
+    }
+    let yaw = f32::from_bits(decoder.read_u32()?);
+    let pitch = f32::from_bits(decoder.read_u32()?);
+    let on_ground = read_flag(decoder, "player-checkpoint on-ground")? == 1;
+    let camera_mode = read_camera_mode(decoder, "player-checkpoint camera")?;
+    Ok(PlayerState {
+        position,
+        velocity,
+        yaw,
+        pitch,
+        on_ground,
+        camera_mode,
+    })
 }
 
 #[cfg(test)]

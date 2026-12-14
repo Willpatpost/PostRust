@@ -102,6 +102,7 @@ pub mod render_demo;
 // D2-R4-debug: the transferable bug report / replay verifier —
 // composes the play core and engine-core's digests; presentation-
 // and sqlite-free (the headless composition carries it whole).
+pub mod replay_checkpoint;
 pub mod replay_report;
 #[cfg(feature = "presentation")]
 pub mod ripple_visibility;
