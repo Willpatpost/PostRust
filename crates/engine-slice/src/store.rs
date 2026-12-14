@@ -68,6 +68,23 @@ pub trait MediumSource: Clone {
     /// the one serialization point.
     fn open_medium(&self) -> Result<Self::Medium, MediumError>;
 
+    /// (FA-07X) Opens ONE medium together with the walk index of its
+    /// own mandatory cold walk — the crossing recovery's flat
+    /// entrance. The default composes the generic builder over any
+    /// provider's handle (one opened medium plus ONE collecting walk
+    /// through the medium's hash-verifying reads); a provider whose
+    /// open already carries an internal cold walk overrides this to
+    /// ride that walk (the SQLite campaign database — zero additional
+    /// reads). The index is session memory only: nothing persisted,
+    /// nothing forged, nothing trusted across processes.
+    fn open_indexed(
+        &self,
+    ) -> Result<(Self::Medium, engine_persist::walk_index::WalkIndex), MediumError> {
+        let mut medium = self.open_medium()?;
+        let index = engine_persist::walk_index::collect_session_index(&mut medium)?;
+        Ok((medium, index))
+    }
+
     /// Whether the source's medium path is usable for AUTHORITATIVE
     /// progression (PP-B4 checkpoint 2's poison surface). The default
     /// is always true — a store location cannot die; the worker-backed
@@ -84,6 +101,44 @@ impl MediumSource for StoreLocation {
 
     fn open_medium(&self) -> Result<SessionStore, MediumError> {
         SessionStore::open(self)
+    }
+
+    /// (FA-07X) The SQLite override: the index rides the open's OWN
+    /// mandatory cold walk (the FA-07 ruling's sanctioned validation
+    /// law for every write-path open) — ONE walk, both products. The
+    /// existing-only form preserves the read-only audit's
+    /// missing-database refusal door exactly (the recovery's medium:
+    /// a missing database refuses, never silently re-created — the
+    /// create-if-absent `open_medium` stays the bootstrap's door).
+    fn open_indexed(
+        &self,
+    ) -> Result<(SessionStore, engine_persist::walk_index::WalkIndex), MediumError> {
+        match self {
+            StoreLocation::Directory(root) => {
+                let mut medium = LocalFileMedium::open(root.clone())?;
+                let index = engine_persist::walk_index::collect_session_index(&mut medium)?;
+                Ok((SessionStore::Local(medium), index))
+            }
+            StoreLocation::Database(path) => {
+                #[cfg(feature = "sqlite")]
+                {
+                    let (medium, index) = SqliteMedium::open_existing_with_index(path.clone())?;
+                    Ok((SessionStore::Sqlite(medium), index))
+                }
+                #[cfg(not(feature = "sqlite"))]
+                {
+                    Err(MediumError::SqliteNotBuilt {
+                        detail: format!(
+                            "the campaign location {} names the SQLite database \
+                             provider, which this build excludes — rebuild with \
+                             engine-persist's `sqlite` feature (the default); \
+                             refusing, never a silent local downgrade",
+                            path.display()
+                        ),
+                    })
+                }
+            }
+        }
     }
 }
 

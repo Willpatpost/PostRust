@@ -186,6 +186,7 @@ use crate::medium::{
 };
 use crate::record::{AuthorityMode, RecordKind, RevisionRecord};
 use crate::recovery::ConfirmedEvidence;
+use crate::walk_index::WalkIndex;
 
 mod batch;
 pub use batch::{
@@ -1378,8 +1379,39 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// chain-confirmed key from the `consequence-batch/2` objects and
     /// establishes the founding authority.
     pub fn open(medium: M) -> Result<Self, PipelineError> {
+        let mut verifier = Self::unwalked(medium)?;
+        verifier.walk_chain()?;
+        Ok(verifier)
+    }
+
+    /// (FA-07X) The indexed open: the verifier's session-open
+    /// collection over the walk-proven [`WalkIndex`] — the SAME
+    /// per-reference classification, batch decode, cold-ledger
+    /// boundary detection, and founding establishment the walk's own
+    /// collection performs, iterated over the content-bearing
+    /// revisions the medium's mandatory cold walk already read and
+    /// hash-verified (zero additional record reads — the recovery's
+    /// flat shape). The head-drift guard first: the medium's
+    /// observed head must still equal the walked head (the FA-07
+    /// anchor's own theorem — a foreign or uncertain append between
+    /// the walk and this open moves `meta.head`, and any drift runs
+    /// the verifier's OWN walk, exactly the pre-index shape for
+    /// every chain ever written).
+    pub fn open_indexed(medium: M, index: &WalkIndex) -> Result<Self, PipelineError> {
+        let mut verifier = Self::unwalked(medium)?;
+        let observed = verifier.medium.head()?;
+        if observed != index.head {
+            verifier.walk_chain()?;
+            return Ok(verifier);
+        }
+        verifier.collect_indexed(index)?;
+        Ok(verifier)
+    }
+
+    /// The unwalked verifier skeleton both opens share.
+    fn unwalked(medium: M) -> Result<Self, PipelineError> {
         let tier = medium.durability_tier();
-        let mut verifier = CommitVerifier {
+        Ok(CommitVerifier {
             medium,
             confirmed: BTreeMap::new(),
             cold_ledger: None,
@@ -1399,9 +1431,140 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
             pending: None,
             tier,
             walk_rounds: 0,
-        };
-        verifier.walk_chain()?;
-        Ok(verifier)
+        })
+    }
+
+    /// (FA-07X) The walk's collection pass over the indexed
+    /// revisions — the mirror of [`Self::walk_chain`]'s descent and
+    /// collection over pre-read records: the boundary scan
+    /// (newest-first, the descent's own order) classifies each
+    /// reference and stops at the cold-ledger directory exactly
+    /// where the descent stopped; the collection (oldest-first, the
+    /// walked chain's `rev()` order) establishes the founding and
+    /// inserts every batch-confirmed key with the same
+    /// exact-provenance conflict refusal. Every object the
+    /// collection consumes is read back through the medium's FULL
+    /// verified reads (`classify_object`, the consumed-object
+    /// `read_object`) — the S6-C4 within-walk memo discipline
+    /// preserved (one verified classification per object per walk).
+    fn collect_indexed(&mut self, index: &WalkIndex) -> Result<(), PipelineError> {
+        if index.head.is_none() {
+            // The unfounded medium: the walk's own early return (no
+            // collection, no completed-walk round).
+            return Ok(());
+        }
+        let mut classified: HashMap<Hash, ObjectClass> = HashMap::new();
+        // The boundary scan (newest-first — the descent's order).
+        let mut boundary: Option<usize> = None;
+        for (position, revision) in index.revisions.iter().enumerate() {
+            if let Some(object) = revision.content_refs.first() {
+                let class = self.classify_once(object, &mut classified)?;
+                if class.domain.as_deref() == Some(CHECKPOINT_METADATA_DOMAIN) {
+                    // The descent decoded the table for its gap
+                    // crossing; the indexed collection's gaps were
+                    // already crossed by the index's own walk — the
+                    // decode stays as the same defensive refusal door
+                    // the walk's decode was.
+                    let bytes = self.read_verified(object)?;
+                    CheckpointMetadata::decode(&bytes).map_err(PipelineError::Format)?;
+                }
+            }
+            for object in &revision.content_refs {
+                let class = self.classify_once(object, &mut classified)?;
+                if class.domain.as_deref() != Some(crate::residency::CONFIRMED_LEDGER_DOMAIN) {
+                    continue;
+                }
+                let bytes = self.read_verified(object)?;
+                if !crate::residency::is_ledger_directory(&bytes) {
+                    // A segment object: referenced by the ledger
+                    // revision, hash-verified by the classification —
+                    // never decoded here.
+                    continue;
+                }
+                // (FA-07X review remediation 2) EVERY directory of the
+                // boundary record is scanned — the walk's own descent
+                // never stops at the first: the LAST directory wins,
+                // and a CONFLICTING founding refuses exactly where
+                // the walk refuses.
+                let directory = crate::residency::ConfirmedLedgerDirectory::decode(&bytes)
+                    .map_err(PipelineError::Format)?;
+                match (&self.founding, self.founding_id) {
+                    (None, _) | (_, None) => {
+                        self.founding = Some((directory.authority, directory.campaign_id.clone()));
+                        self.founding_id = Some(directory.founding);
+                    }
+                    (Some((authority, campaign)), Some(founding_id)) => {
+                        if directory.authority != *authority
+                            || directory.campaign_id != *campaign
+                            || directory.founding != founding_id
+                        {
+                            return Err(PipelineError::Medium(MediumError::Chain {
+                                rule: "confirmed-ledger/founding-mismatch",
+                            }));
+                        }
+                    }
+                }
+                self.cold_ledger = Some(crate::residency::ColdLedger {
+                    boundary: revision.id,
+                    directory_hash: *object,
+                    directory,
+                });
+                boundary = Some(position);
+            }
+            if boundary.is_some() {
+                break;
+            }
+        }
+        // The collection (oldest-first — the walked chain's `rev()`
+        // order; the boundary record inclusive, nothing below it).
+        let end = boundary.map_or(index.revisions.len(), |boundary| boundary + 1);
+        for revision in index.revisions[..end].iter().rev() {
+            if let Some((authority, campaign_id)) = &revision.founding {
+                self.founding = Some((*authority, campaign_id.clone()));
+                self.founding_id = Some(revision.id);
+            }
+            for content in &revision.content_refs {
+                let class = self.classify_once(content, &mut classified)?;
+                if class.domain.as_deref() == Some(CONSEQUENCE_BATCH_DOMAIN) {
+                    let bytes = self.read_verified(content)?;
+                    let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
+                    for entry in batch.entries {
+                        if let Some(existing) = self.confirmed.get(&entry.id) {
+                            // Conflicting reuse of a ConsequenceId
+                            // across valid canonical batches: two
+                            // chain revisions claim the same identity.
+                            // The exact-provenance standard rejects
+                            // the second — never overwriting the first
+                            // revision's evidence, never guessing
+                            // which is authoritative.
+                            return Err(PipelineError::CanonicalIdentityConflict {
+                                id: entry.id,
+                                first_revision: existing.revision,
+                                second_revision: revision.id,
+                            });
+                        }
+                        self.confirmed.insert(
+                            entry.id,
+                            ConfirmedEntry {
+                                coverage: entry.coverage,
+                                transaction: entry.transaction,
+                                effect: entry.effect,
+                                revision: revision.id,
+                                epoch: revision.epoch,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        // The walked head (the per-record tracking ends at the head).
+        self.verified_head = index.head;
+        self.verified_epoch = index.epoch;
+        // A completed walk (today's walk-closing promotion trigger —
+        // the facade promotes tracked keys exactly when this
+        // advances).
+        self.walk_rounds += 1;
+        Ok(())
     }
 
     /// The retained unresolved canonical attempt's revision, if any.
@@ -2670,8 +2833,32 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// (bounded by the active journal's tracked set; the sketch makes
     /// the never-confirmed majority one hash check each).
     pub fn open(medium: M, journal: T1Journal) -> Result<Self, PipelineError> {
-        let mut authority = CommitAuthority::open(journal);
-        let mut verifier = CommitVerifier::open(medium)?;
+        let authority = CommitAuthority::open(journal);
+        let verifier = CommitVerifier::open(medium)?;
+        Self::from_parts(authority, verifier)
+    }
+
+    /// (FA-07X) The indexed pipeline open: the same facade assembly
+    /// as [`Self::open`] over the verifier's INDEXED collection (see
+    /// [`CommitVerifier::open_indexed`] — the recovery's flat shape;
+    /// the journal-derived staging, restaging, and promotion run
+    /// unchanged).
+    pub fn open_indexed(
+        medium: M,
+        journal: T1Journal,
+        index: &WalkIndex,
+    ) -> Result<Self, PipelineError> {
+        let authority = CommitAuthority::open(journal);
+        let verifier = CommitVerifier::open_indexed(medium, index)?;
+        Self::from_parts(authority, verifier)
+    }
+
+    /// The facade's shared tail: the journal-derived tracked-key
+    /// restage, the pin composition, and the walk-closing promotion.
+    fn from_parts(
+        mut authority: CommitAuthority,
+        mut verifier: CommitVerifier<M>,
+    ) -> Result<Self, PipelineError> {
         let tracked: Vec<ConsequenceId> = authority.keys.keys().copied().collect();
         verifier.restage_missing(&tracked)?;
         let mut pins: HashSet<ConsequenceId> = tracked.into_iter().collect();

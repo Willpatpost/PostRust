@@ -1066,7 +1066,109 @@ recency or membership — the review's demonstration); caching the document in
 the open service without disk re-reads (the audit path must observe the
 durable bytes).
 
-## Editor preview budget
+## FA-07X crossing-recovery session index (2026-12-14, PR pending, base `45d01f24`)
+
+The FA-07 decision's recorded residual — "the measured context finding (the
+runtime crossing recovery owns ~15 of the 16 per-record reads in a full fresh
+open) is recorded for a future lane" — is this lane. The crossing session
+recovery (`SessionCrossing::recover_at`, the service open's runtime half) was
+measured first at base `45d01f24` with the FA-07 lane's own instrumented-export
+method (per-phase record-read counters at the real read seams; evidence
+`~/.local/state/opencode/fa07x-evidence/`): the recovery read **15 records per
+unrelated revision** — four separately-opened media each running the mandatory
+cold walk (the audit's read-only open plus three opens whose walk facts were
+discarded), the snapshot descent (+1K), `founding_identity_medium` twice (+2K
+each, the current+parent double-read), `find_installed_journal_root_binding`
+twice (+2K each), and the verifier's own `walk_chain` (+2K). Reconcile was
+already flat. The RED slope witness (a counting `MediumSource` around the real
+SQLite store) pinned `opens [3,3,3]`, derivation reads `[34, 210, 2850]` at
+K=0/16/256, exit 101.
+
+**The design — the FA-07 trust theorem applied to the crossing.** One opened
+medium, one mandatory walk, an index established at open, every consumer
+re-verifying what it serves, the pre-index derivations as the fail-closed
+fallback. `WalkIndex` (engine-persist, a READ surface) holds the facts one
+verified cold walk established — the cursor facts (head, epoch, founding,
+authority, campaign) plus every content-bearing revision in walk order
+(newest-first) plus the founding record. Session memory only (the charter's
+load-bearing constraint: no persistence format changes, nothing persisted,
+nothing forged, nothing trusted across processes); its size is bounded by the
+campaign's own content-bearing records — strictly smaller than the whole-chain
+`Vec<(Hash, RevisionRecord)>` the verifier's walk already materialized.
+`MediumSource::open_indexed` opens one medium together with its index (the
+default composes one opened medium plus one collecting walk over the medium's
+hash-verifying reads — the provider-generic and test-fake form); the SQLite
+campaign database overrides it so the collector rides the open's OWN mandatory
+cold walk (zero additional reads — the one walk the ten-priority FA-07 ruling
+already sanctions for every write-path open). The recovery consumes the index:
+the newest session snapshot is selected from the walked content-bearing
+revisions (the descent's own newest-first candidate sequence, each record
+re-read with its content commitment confirmed, each object read and
+hash-verified); the founding IS the walk's cursor founding (exactly
+`founding_identity_medium`'s product); the installed binding IS the index's
+keyed record (the deterministic key of this founding — at most one, the walk
+refuses duplicate keys), re-read and strictly decoded; the verifier's
+confirmed-evidence collection (`CommitVerifier::open_indexed`) iterates the
+indexed revisions in the walked chain's own oldest-first order with the same
+per-reference verified classifications, batch decodes, cold-ledger boundary
+detection, and exact-provenance conflict refusals. The runtime open's audit
+read-only medium is gone — the campaign name comes from the same walk's
+cursor, still an independent input the join re-verifies against the founding
+record's own re-read bytes (the campaign-mismatch refusal surface is
+preserved), and the existing-only indexed open keeps the audit's
+missing-database refusal door.
+
+**The fail-closed law.** Every flat consumer guards the head first (the FA-07
+anchor's theorem: the index is valid only under the head the walk verified —
+a foreign or uncertain append moves `meta.head`) and re-verifies exactly what
+it serves; any drift or failed re-verification runs the pre-index derivation,
+which IS the former behavior for every chain ever written. The first review
+round (REQUEST-CHANGES, 1 HIGH + 2 MEDIUM + 1 LOW — the indexed/fallback
+equivalence class) tightened four guards, each RED-first at the pre-fix
+source: **(1) the gap latch** — the walk crosses authenticated skip jumps
+while the pre-index descent follows RAW PARENTS and refuses at a missing
+parent, so `IndexedRevision::gap_above` (the collector detects a jump as the
+mismatch between the previous record's parent and the next visited record)
+latches in the selection: a session snapshot at or below a gap is never
+served flat — the descent refuses exactly where the parent chain refuses;
+**(2) the boundary scan scans EVERY directory of the boundary record** —
+last-wins and the conflicting-founding refusal, exactly the verifier walk's
+own descent; **(3) the join-time head guard** — the pre-fix join re-derived
+the founding and the binding after the journal open, so a drift in that
+window re-derives both at the join; **(4) the founding drift fallback** — a
+stale-unfounded index over a since-founded chain re-derives the founding
+from the current chain instead of refusing "unfounded". The disclosed
+residual is the FA-07 locator's own class: a mid-recovery corruption of
+record rows below an unchanged head (bypassing SQLite's write serialization)
+is not re-read — it can never yield wrong served bytes (every served record
+and object is re-read and hash-verified against walk-proven commitments) and
+the next walked boundary refuses. Rejected alternatives: the service-level
+one-walk merge (touching the FA-07 locator's facts capture and the
+writer/crossing medium ownership for the second K — recorded for a possible
+follow-up); halving the descents' parent-presence double-reads (still O(K),
+changes the gap-race window); a persisted index row (the FA-07 first design's
+refused forgeable advisory row — and a format change the charter forbids).
+
+**Measured acceptance.** The slope witness turns green: the recovery opens
+exactly ONE medium (`opens [1,1,1]` at K=0/16/256) and its derivation reads
+beyond the one mandatory walk are the constant **[4, 4, 4]**; the recovered
+session serializes byte-identically at every K (88,776 bytes at 0/16/256
+unrelated). The drift battery pins the fallback law end-to-end: a stale index
+built before a rogue append carrying a NEWER session snapshot never serves
+stale facts — the drift guards fire, the derivations run, and the recovery
+serves the rogue append's newest snapshot, bit-identical to a fresh indexed
+recovery. The end-to-end instrumented open (the FA-07 lane's own fixture
+method, scratch export only): the v2 cold open drops from **54+16K to 12+2K**
+records (4150 → 524 at K=256; the warm open 4166 → 527), the recovery's own
+phases flat at every K (snapshot 2, journal decode 1, crossing open 1,
+reconcile 0) with its one remaining K the single mandatory indexed walk — the
+same sanctioned class as the service writer's own open walk — and the
+same-authored-bytes pins hold for all three scenarios (v2, legacy
+runtime-only, v1 migrated). The FA-07 acceptance suite passes unchanged
+(byte-identical authored documents at every K; the locator's own flat path
+untouched).
+
+
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-EDITOR-PREVIEW-BUDGET.md)
 

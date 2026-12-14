@@ -407,6 +407,35 @@ impl SqliteMedium {
         Self::open_existing_with_access(path.into(), false, &mut |_| {})
     }
 
+    /// (FA-07X) The indexed existing-open: the connection discipline
+    /// and mandatory cold walk of [`Self::open_existing`] with the
+    /// session-index collector riding the SAME walk — one walk, both
+    /// products: the trusted cursor AND the walk-proven index the
+    /// crossing recovery's flat serves consume (the FA-07 locator's
+    /// theorem: nothing serves without the walk's proof; the index
+    /// exists only because this verified walk completed).
+    /// Existing-only, exactly the read-only audit's missing-database
+    /// refusal door (the recovery's medium — a missing database
+    /// refuses, never silently re-created).
+    pub fn open_existing_with_index(
+        path: impl Into<PathBuf>,
+    ) -> Result<(Self, crate::walk_index::WalkIndex), MediumError> {
+        let mut collector = crate::walk_index::IndexCollector::default();
+        let medium = Self::open_existing_with_access(path.into(), false, &mut |record| {
+            collector.observe(record);
+        })?;
+        let campaign = medium.campaign();
+        let index = crate::walk_index::WalkIndex {
+            head: medium.verified_head(),
+            epoch: collector.head_epoch(),
+            founding: campaign.as_ref().map(|(founding, _, _)| *founding),
+            authority: campaign.as_ref().map(|(_, authority, _)| *authority),
+            campaign_id: campaign.as_ref().map(|(_, _, id)| (*id).to_owned()),
+            revisions: collector.into_revisions(),
+        };
+        Ok((medium, index))
+    }
+
     fn open_existing_with_access(
         db_path: PathBuf,
         read_only: bool,

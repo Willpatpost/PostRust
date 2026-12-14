@@ -25,6 +25,8 @@ use super::surface::{SessionCompaction, TransitionError};
 
 mod readers;
 mod recovery;
+#[cfg(all(test, feature = "sqlite"))]
+mod recovery_slope;
 
 /// The deactivation's capture envelope — the award form (§5.4.1): a
 /// fresh identity's first consequential record, uniform `Captured`
@@ -279,6 +281,15 @@ impl SessionCrossing<StoreLocation> {
     }
 }
 
+/// (FA-07X) The join's derived inputs: the founding identity and the
+/// installed binding — the two facts BOTH crossing opens resolve
+/// (each through its own trusted derivation) before the join
+/// consumes them.
+struct JoinFacts {
+    founding: Hash,
+    installed: Option<(Hash, JournalRootBinding)>,
+}
+
 impl<S: MediumSource> SessionCrossing<S> {
     /// The provider-aware constructor (PP-B1's integration seam,
     /// source-generalized at PP-B4 checkpoint 1): the same
@@ -334,7 +345,40 @@ impl<S: MediumSource> SessionCrossing<S> {
         // identity, and a bound campaign accepts only its own bound
         // active journal.
         let founding = engine_persist::reclaim::founding_identity_medium(&mut medium)?;
-        let founding_record = medium.read_record(&founding)?;
+        let installed =
+            engine_persist::reclaim::find_installed_journal_root_binding(&mut medium, &founding)?;
+        Self::join_and_construct(
+            source,
+            medium,
+            journal,
+            campaign,
+            root_policy,
+            JoinFacts {
+                founding,
+                installed,
+            },
+            None,
+        )
+    }
+
+    /// (FA-07X) The join core both crossing opens share: the
+    /// founding record's re-read and campaign check, the installed
+    /// binding's root-policy guards and bound scan, and the pipeline
+    /// assembly. `index` names the walk-proven facts the RECOVERY's
+    /// open supplies (the flat path — the pipeline's verifier
+    /// collection rides the index under its head-drift guard);
+    /// `None` keeps the verifier's own session-open walk (the
+    /// ordinary constructor's shape).
+    fn join_and_construct(
+        source: &S,
+        mut medium: S::Medium,
+        journal: T1Journal,
+        campaign: &str,
+        root_policy: &RootPolicy<'_>,
+        facts: JoinFacts,
+        index: Option<&engine_persist::walk_index::WalkIndex>,
+    ) -> Result<Self, PipelineError> {
+        let founding_record = medium.read_record(&facts.founding)?;
         match &founding_record.kind {
             engine_persist::record::RecordKind::Founding { campaign_id, .. }
                 if campaign_id == campaign => {}
@@ -349,9 +393,7 @@ impl<S: MediumSource> SessionCrossing<S> {
                 }));
             }
         }
-        let installed =
-            engine_persist::reclaim::find_installed_journal_root_binding(&mut medium, &founding)?;
-        let journal_root = match installed {
+        let journal_root = match facts.installed {
             Some((_id, binding)) => match root_policy {
                 RootPolicy::AuthoritativeRoot => {
                     // THE BOUND JOIN: the supplied journal must be the
@@ -461,7 +503,14 @@ impl<S: MediumSource> SessionCrossing<S> {
                 journal.path().to_path_buf()
             }
         };
-        let pipeline = CommitPipeline::open(medium, journal)?;
+        // (FA-07X) The pipeline: the recovery's open supplies the
+        // walk index (the verifier's collection rides it under its
+        // head-drift guard); the ordinary constructor keeps the
+        // verifier's own session-open walk.
+        let pipeline = match index {
+            Some(index) => CommitPipeline::open_indexed(medium, journal, index)?,
+            None => CommitPipeline::open(medium, journal)?,
+        };
         Ok(Self {
             pipeline,
             source: source.clone(),
@@ -2467,6 +2516,16 @@ fn latest_snapshot_at<S: MediumSource>(
     source: &S,
 ) -> Result<Option<LatestSnapshot>, TransitionError> {
     let mut medium = source.open_medium()?;
+    latest_snapshot_from(&mut medium)
+}
+
+/// (FA-07X) The descent core [`latest_snapshot_at`] walks over an
+/// already-opened medium — the flat index path's fail-closed
+/// fallback (the walk is the authority: any drift or failed
+/// re-verification re-runs exactly the pre-index selection).
+fn latest_snapshot_from<M: CanonicalMedium>(
+    medium: &mut M,
+) -> Result<Option<LatestSnapshot>, TransitionError> {
     let mut cursor = medium.head()?;
     while let Some(id) = cursor {
         let record = medium.read_record(&id)?;
