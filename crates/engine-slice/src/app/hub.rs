@@ -672,7 +672,13 @@ impl Hub {
             return;
         }
         self.error = None;
-        state.play = Some(state.service.derive_play_instance(state.edit.translation()));
+        // The runtime derives from the HELD object's COMPOSED world
+        // pose (Phase 1, slice f — the room the author sees is the
+        // room that plays, hierarchy included).
+        let pose = state
+            .current_translation(state.edit.held())
+            .unwrap_or_else(|| state.edit.translation());
+        state.play = Some(state.service.derive_play_instance(pose));
     }
 
     /// M4: toggles the play pause (the movement clock's freeze —

@@ -4184,4 +4184,158 @@ pub(super) mod tests {
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    /// WITNESS (Phase 1's ACCEPTANCE DEMO — slice f, the phase
+    /// closer): construct a meaningful multi-object scene FROM THE
+    /// EDITOR (creates, independent per-object transform edits, a
+    /// parented hierarchy), SAVE, CLOSE, REOPEN (the scene
+    /// identical), enter PLAY (the runtime diverges — ticks
+    /// advance, the player walks, the other objects render as the
+    /// frozen authored boxes), and STOP — returning to an UNCHANGED
+    /// authored scene (the document bytes bit-identical, the
+    /// follow-up save an honest no-op). The structural gestures are
+    /// refused while the session is live (the never-fight play
+    /// half).
+    #[test]
+    fn author1_f_the_acceptance_demo_play_returns_an_unchanged_authored_scene() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Demo Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // CONSTRUCT: two creates beside the born crate.
+        hub.apply(Action::CreateObject);
+        hub.apply(Action::CreateObject);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.service.objects().len(), 3, "a three-object scene");
+        }
+        // MANIPULATE INDEPENDENTLY: select object 2 through its row,
+        // commit a numeric translation edit (the M3 working flow),
+        // and SAVE.
+        hub.project_press(None, Some(1), None, false);
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("1.5");
+        hub.commit_inspector_entry();
+        hub.apply(Action::Save);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state
+                    .service
+                    .object_with(2)
+                    .unwrap()
+                    .translation
+                    .map(f32::to_bits),
+                [1.5, 0.0, 0.0].map(f32::to_bits),
+                "object 2's independent edit is durable (its spawn's Y/Z carried)"
+            );
+        }
+        // ORGANIZE A HIERARCHY: object 3 parents to object 2 (the
+        // world-preserving attach through the parent entry).
+        hub.project_press(None, Some(2), None, false);
+        assert!(matches!(
+            hub.project_press(None, None, None, true),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let authored_bytes = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.service.object_with(3).unwrap().parent, Some(2));
+            state.service.document().encode()
+        };
+        // SAVE, CLOSE, REOPEN: the scene identical.
+        hub.apply(Action::Save);
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            service.document().encode(),
+            authored_bytes,
+            "the reopened scene is identical to the authored one"
+        );
+        service.close().unwrap();
+        hub.apply(Action::Choose(ProjectChoice::Open));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // PLAY: the session derives from the held object's composed
+        // pose; the runtime diverges (ticks advance); the other
+        // objects render as the frozen authored boxes; the
+        // structural gestures are refused while live.
+        hub.apply(Action::Play);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let play = state.play.as_mut().expect("the play session");
+            for _ in 0..30 {
+                play.frame(
+                    Duration::from_millis(16),
+                    engine_core::MoveIntent::default(),
+                );
+            }
+            let readout = play.readout();
+            assert!(readout.tick >= 25, "the live clock executed its ticks");
+        }
+        hub.apply(Action::CreateObject);
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Stop the play session"),
+            "the structural gestures are refused while the session is live: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            let play = state.play.as_ref().expect("the play session");
+            let mut world = Vec::new();
+            push_play_crate(&mut world, state, play);
+            assert!(
+                world.len() >= 2 * 36,
+                "the playing frame renders the other authored objects as frozen boxes"
+            );
+        }
+        // STOP: the authored scene UNCHANGED (bit-identical) and the
+        // follow-up save an honest no-op.
+        hub.apply(Action::Stop);
+        let after_stop = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.play.is_none(), "the stop ended the session");
+            state.service.document().encode()
+        };
+        assert_eq!(
+            after_stop, authored_bytes,
+            "the authored scene returned UNCHANGED from play (bit-identical)"
+        );
+        hub.apply(Action::Save);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.service.document().encode(),
+                authored_bytes,
+                "the follow-up save appended nothing (the honest no-op)"
+            );
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

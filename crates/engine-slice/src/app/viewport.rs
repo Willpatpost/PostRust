@@ -166,7 +166,11 @@ const CRATE_LOCAL_MAX: [f32; 3] = [0.5, 1.0, 0.5];
 /// `crate-wood.png` until the crate's own lit-material milestone
 /// (the crate rides the UNLIT region pipeline by the owner's
 /// ruling — RegionStatics's route — so its color stays per-vertex).
-const CRATE_COLOR: [f32; 3] = [0.58, 0.42, 0.26];
+pub(super) const CRATE_COLOR: [f32; 3] = [0.58, 0.42, 0.26];
+/// The crate box's dimensions (the play composer's static boxes —
+/// the same footprint/height the editing frame's emitter rides).
+pub(super) const CRATE_FOOTPRINT: f32 = CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0];
+pub(super) const CRATE_HEIGHT: f32 = CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1];
 /// The SELECTED object's box color (Phase 1, slice c — the visible
 /// representation of the pick): the editor chrome's own accent, so
 /// the highlighted box and the outliner's selected row read as ONE

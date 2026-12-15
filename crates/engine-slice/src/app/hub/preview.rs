@@ -186,10 +186,41 @@ pub(super) fn push_play_crate(
     state: &ProjectScreen,
     play: &PlaySession,
 ) {
+    world.clear();
+    // The dynamic crate (the session body's CURRENT translation —
+    // the fallback box reads the same seam the player's mirror
+    // does, so the rendered crate is exactly the crate the solver
+    // and the player collide).
     if state.crate_gizmo() {
         viewport::rebuild_crate_world_vertices(world, play.crate_translation());
-    } else {
-        world.clear();
+    }
+    // Phase 1 (f): every OTHER authored object renders as a static
+    // box at its composed world pose — the authored data the play
+    // session derived from, frozen for the session's life (the
+    // editor surfaces hold their whole state verbatim while a
+    // session is live, so these poses cannot move under the
+    // runtime). An object whose placed mesh holds renders that mesh
+    // from the attached scene instead (the same per-object
+    // suppression law the editing frame rides).
+    let held = state.edit.held();
+    let objects = state.service.objects();
+    for object in objects {
+        if object.id == held {
+            continue;
+        }
+        let Some(pose) = state.current_translation(object.id) else {
+            continue;
+        };
+        if state.placement_holds(object.id, pose) {
+            continue;
+        }
+        engine_renderer::scene::push_box(
+            world,
+            pose,
+            viewport::CRATE_FOOTPRINT,
+            viewport::CRATE_HEIGHT,
+            viewport::CRATE_COLOR,
+        );
     }
 }
 
