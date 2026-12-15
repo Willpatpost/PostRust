@@ -258,13 +258,28 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             // The PLAYING frame never reads these bytes: it composes
             // the session's dynamic crate box below.
             if let Screen::Project(state) = &hub.screen {
-                let suppress = (!state.crate_gizmo()).then(|| state.first_object_id());
+                // The per-object box-suppression (the M5
+                // mesh-replacement law's Phase-1 form): an object's
+                // box hides while its placed mesh holds at its
+                // CURRENT pose; the selected object's box highlights
+                // (the chrome accent — the pick's visible
+                // representation).
+                let held = state.edit.held();
+                let working = state.edit.translation();
+                let selected = state.outliner.selected();
+                let objects = state.service.objects();
+                let holds = |id: u64| {
+                    state
+                        .current_translation(id)
+                        .is_some_and(|pose| state.placement_holds(id, pose))
+                };
                 viewport::rebuild_objects_world_vertices(
                     &mut crate_vertices,
-                    state.service.objects(),
-                    state.edit.held(),
-                    state.edit.translation(),
-                    suppress,
+                    objects,
+                    held,
+                    working,
+                    selected,
+                    &holds,
                 );
             } else {
                 crate_vertices.clear();

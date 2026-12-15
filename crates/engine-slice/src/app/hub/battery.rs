@@ -1,6 +1,6 @@
 //! Replay project, modal, editor and preview interactions through the hub.
 use super::{
-    composition::composed_scene,
+    composition::{Placement, composed_scene},
     import::{MAX_MESH_BYTES, admitted_mesh_envelope},
 };
 use crate::app::scene::AssetKind;
@@ -3349,19 +3349,23 @@ pub(super) mod tests {
             panic!("the import left the project screen");
         };
         let recorded = state.service.asset_references();
-        let translation = state.edit.translation();
+        let placements = vec![Placement {
+            id: 1,
+            translation: state.edit.translation(),
+            references: recorded.to_vec(),
+        }];
         assert_eq!(recorded.len(), 2);
         assert!(
-            composed_scene(&state.service, recorded, translation, limit)
+            composed_scene(&state.service, &placements, limit)
                 .err()
                 .is_some_and(|error| error.contains("editor preview geometry limit"))
         );
         let exact_limit = limit + stream.len() as usize;
         assert!(
-            composed_scene(&state.service, recorded, translation, exact_limit - 1).is_err(),
+            composed_scene(&state.service, &placements, exact_limit - 1).is_err(),
             "an indexed mesh consumes its expanded count"
         );
-        let composed = composed_scene(&state.service, recorded, translation, exact_limit).unwrap();
+        let composed = composed_scene(&state.service, &placements, exact_limit).unwrap();
         assert_eq!(composed.mesh.vertices.len(), exact_limit);
         let indexed_base = if recorded[0].hash == second_hash {
             viewport::ROOM_VERTICES
@@ -3371,7 +3375,8 @@ pub(super) mod tests {
         let expected: Vec<_> = (0..stream.len())
             .map(|offset| {
                 let mut vertex = second_program.mesh.vertices[stream.index(offset) as usize];
-                vertex.pos = std::array::from_fn(|axis| vertex.pos[axis] + translation[axis]);
+                vertex.pos =
+                    std::array::from_fn(|axis| vertex.pos[axis] + placements[0].translation[axis]);
                 vertex
             })
             .collect();
@@ -4016,6 +4021,165 @@ pub(super) mod tests {
                 [0.0; 3],
                 "the first object stayed byte-unchanged through the save"
             );
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (Phase 1, slice c — the per-object placed-mesh
+    /// composition and the selection's visible representation): a
+    /// mesh a SECOND object references — through its instantiated
+    /// DEFINITION (the shared-art shape: the object's own empty
+    /// section unioned with the definition's set) — places at THAT
+    /// object's pose in the one composed program, its world-layer
+    /// box suppressing while the placement holds (the per-object
+    /// mesh-replacement law), while the FIRST object — no mesh of
+    /// its own — keeps its box (the pinned M5 first-object law,
+    /// `crate_gizmo`, unregressed). The selected object's box
+    /// renders in the CHROME ACCENT (the pick's visible
+    /// representation — the highlighted box and the outliner's
+    /// selected row read as one selection state), and moving the
+    /// mesh-bearing object returns its box as the live edit gizmo
+    /// until the recompose re-places the mesh at the new pose.
+    #[test]
+    fn author1_c_a_second_objects_mesh_places_at_its_own_pose() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Per-Object").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // A second object whose mesh arrives through a definition
+        // (the shared-art shape — the per-object reference
+        // resolution's union path).
+        let pallet = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let registered = state
+                .service
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    crate::app::hub::import::admitted_mesh_envelope(&fs::read(&mesh_path).unwrap()),
+                )
+                .unwrap();
+            let pallet = state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            let definition = state
+                .service
+                .create_definition("Pallet Mesh".to_owned(), vec![registered.reference])
+                .unwrap();
+            state
+                .service
+                .set_object_definition(pallet, Some(definition))
+                .unwrap();
+            // The fixture's staleness stand-in: the definition
+            // instance-reference is a service-driven value op today
+            // (the editor's definition UI is a later slice's — the
+            // recorded residual), so the battery marks the
+            // composition stale exactly as every editor-reachable
+            // reference change does.
+            state.composition.stale = true;
+            pallet
+        };
+        // THE COMPOSE: the pallet's mesh places at the PALLET'S pose
+        // — the program beyond the room is the triangle translated
+        // by [2, 0, 1] — and the first object holds no placement
+        // (its box stays, the pinned M5 law).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let program = state
+                .composed_program()
+                .expect("the staleness composed the per-object placement");
+            assert!(
+                program.mesh.vertices.len() > viewport::ROOM_VERTICES,
+                "the pallet's mesh entered the composed program"
+            );
+            for vertex in &program.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 2.0
+                        && vertex.pos[0] <= 3.0
+                        && vertex.pos[1] >= 0.0
+                        && vertex.pos[1] <= 1.0
+                        && vertex.pos[2] == 1.0,
+                    "the mesh vertex {:?} places at the pallet's pose [2, 0, 1]",
+                    vertex.pos
+                );
+            }
+            assert!(
+                state.crate_gizmo(),
+                "the FIRST object holds no placement — its box stays (the pinned M5 law)"
+            );
+        }
+        // The per-object box-suppression through the run loop's own
+        // condition, with the first object SELECTED through its row:
+        // the pallet's box hides (its mesh renders), the first
+        // object's box stays, in the chrome accent.
+        hub.project_press(None, Some(0), None, false);
+        let holds = |state: &ProjectScreen, id: u64| {
+            state
+                .current_translation(id)
+                .is_some_and(|pose| state.placement_holds(id, pose))
+        };
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.outliner.selected(), Some(1));
+            let mut world = Vec::new();
+            let held = state.edit.held();
+            let working = state.edit.translation();
+            let selected = state.outliner.selected();
+            let objects = state.service.objects();
+            let holds_now = |id: u64| holds(state, id);
+            viewport::rebuild_objects_world_vertices(
+                &mut world, objects, held, working, selected, &holds_now,
+            );
+            // One 36-vertex box renders: the pallet's hides (its
+            // mesh renders instead), the first object's stays.
+            assert_eq!(
+                world.len(),
+                36,
+                "one box renders: the pallet's hides (its mesh renders), the first object's stays"
+            );
+            // The selected box's faces: the top face carries the
+            // accent VERBATIM (push_box's 1.0 multiplier) and no
+            // face renders the unselected timber.
+            assert!(
+                world[..6]
+                    .iter()
+                    .all(|vertex| vertex.col == [0.46, 0.90, 0.81]),
+                "the selected object's top face carries the chrome accent verbatim"
+            );
+            assert!(
+                world.iter().all(|vertex| vertex.col != [0.58, 0.42, 0.26]),
+                "no face renders the unselected timber color"
+            );
+            // The live edit gizmo, per object: moving the pallet
+            // past its placement returns its box until the
+            // recompose re-places the mesh at the new pose.
+            state.service.move_object(pallet, [3.0, 0.0, 1.0]).unwrap();
+            assert!(
+                !holds(state, pallet),
+                "the moved pallet's placement no longer holds — its box returns as the gizmo"
+            );
+            state.composition.stale = true;
+            let replaced = state
+                .composed_program()
+                .expect("the staleness recomposed at the new pose");
+            for vertex in &replaced.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 3.0 && vertex.pos[0] <= 4.0 && vertex.pos[2] == 1.0,
+                    "the mesh vertex {:?} re-placed at the pallet's new pose [3, 0, 1]",
+                    vertex.pos
+                );
+            }
+            assert!(holds(state, pallet), "the recomposed placement holds again");
         }
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();

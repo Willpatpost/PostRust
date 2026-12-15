@@ -2,8 +2,8 @@
 use super::{
     ProjectScreen,
     composition::{
-        MAX_PREVIEW_VERTICES, checked_preview_vertices, composed_scene, expanded_vertices,
-        read_placed_mesh,
+        MAX_PREVIEW_VERTICES, Placement, checked_preview_vertices, composed_scene,
+        expanded_vertices, object_references, read_placed_mesh,
     },
 };
 use crate::app::{play::PlaySession, scene::triples_bit_identical, viewport};
@@ -40,41 +40,57 @@ impl ProjectScreen {
             return None;
         }
         self.composition.stale = false;
-        let references = self.service.asset_references();
-        if references.is_empty() {
+        // The per-object placements (Phase 1, slice c): every
+        // mesh-bearing object at its CURRENT pose — its own
+        // references plus its instantiated definition's (the
+        // shared-art shape), placed at that object's pose (the
+        // working pose while the machine holds it — the room the
+        // author sees is the room that renders). The first object's
+        // mesh still places exactly as the M5 single-mesh form did.
+        let mut placements = Vec::new();
+        for object in self.service.objects() {
+            let references = object_references(&self.service, object);
+            if references.is_empty() {
+                continue;
+            }
+            let translation = self
+                .current_translation(object.id)
+                .expect("the iterated object is held");
+            placements.push(Placement {
+                id: object.id,
+                translation,
+                references,
+            });
+        }
+        if placements.is_empty() {
             self.composition.placed_vertices = None;
+            self.composition.placed.clear();
             return Some(viewport::room_description().into_program());
         }
-        // The M5 single-mesh placement addresses the document's
-        // FIRST object (the composition's anchor — the D2
-        // compatibility view's own target; the Phase-1 slice-(c)
-        // per-object placement generalizes it): its CURRENT
-        // translation, the working pose while the machine holds it.
-        let translation = self.first_translation();
-        match composed_scene(&self.service, references, translation, MAX_PREVIEW_VERTICES) {
+        match composed_scene(&self.service, &placements, MAX_PREVIEW_VERTICES) {
             Ok(program) => {
                 self.composition.placed_vertices = Some(program.mesh.vertices.len());
-                self.composition.at = translation;
+                self.composition.placed = placements
+                    .iter()
+                    .map(|placement| (placement.id, placement.translation))
+                    .collect();
                 Some(program)
             }
             Err(refusal) => {
                 self.refusal = Some(refusal);
                 self.composition.placed_vertices = None;
+                self.composition.placed.clear();
                 Some(viewport::room_description().into_program())
             }
         }
     }
 
-    /// M5: whether the crate's world-layer box renders this frame
-    /// — the object's screen presence while NO placed composition
-    /// holds (the un-replaced crate-mesh path, byte-identical to
-    /// the pre-M5 form; or the FALLBACK while a compose refused —
-    /// the object stays visible, pickable, and editable), and the
-    /// live edit GIZMO while placed and the working translation
-    /// moved past the composition (the box is the drag's visible,
-    /// pickable target — the pick math tests the crate box
-    /// regardless of the rendered mesh — and the mesh re-attaches
-    /// at the commit, the same frame this condition closes).
+    /// M5 + Phase 1 (c): whether an object's world-layer BOX renders
+    /// this frame — the mesh-replacement law's FIRST-OBJECT form
+    /// (the pinned M5 law, unchanged): the box renders while no
+    /// placement holds for the first object, or its placement moved
+    /// past its current pose (the live edit gizmo). The per-object
+    /// form the editing frame consults is [`Self::placement_holds`].
     pub(super) fn crate_gizmo(&self) -> bool {
         match self.composition.placed_vertices {
             None => true,
@@ -83,8 +99,38 @@ impl ProjectScreen {
             // the first object's current one is a REAL move — the
             // gizmo shows, an `f32 !=` that equated the zeros would
             // hide it.
-            Some(_) => !triples_bit_identical(&self.composition.at, &self.first_translation()),
+            Some(_) => !self.placement_holds(self.first_object_id(), self.first_translation()),
         }
+    }
+
+    /// Whether an object's placed mesh holds at its CURRENT pose —
+    /// the per-object box-suppression condition (the editing frame
+    /// consults it for every object; `false` for an object with no
+    /// placement, whose box always renders — its visible
+    /// representation).
+    pub(super) fn placement_holds(&self, id: u64, current: [f32; 3]) -> bool {
+        self.composition
+            .placed
+            .iter()
+            .any(|(placed, pose)| *placed == id && triples_bit_identical(pose, &current))
+    }
+
+    /// An object's CURRENT pose — its WORKING translation while the
+    /// machine holds it (the live gizmo), its durable pose otherwise
+    /// (`None` for an id the document does not hold — a stale
+    /// machine target).
+    pub(super) fn current_translation(&self, id: u64) -> Option<[f32; 3]> {
+        self.service
+            .objects()
+            .iter()
+            .find(|object| object.id == id)
+            .map(|object| {
+                if object.id == self.edit.held() {
+                    self.edit.translation()
+                } else {
+                    object.translation
+                }
+            })
     }
 
     pub(super) fn check_import_preview(

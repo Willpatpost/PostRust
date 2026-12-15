@@ -167,6 +167,11 @@ const CRATE_LOCAL_MAX: [f32; 3] = [0.5, 1.0, 0.5];
 /// (the crate rides the UNLIT region pipeline by the owner's
 /// ruling — RegionStatics's route — so its color stays per-vertex).
 const CRATE_COLOR: [f32; 3] = [0.58, 0.42, 0.26];
+/// The SELECTED object's box color (Phase 1, slice c — the visible
+/// representation of the pick): the editor chrome's own accent, so
+/// the highlighted box and the outliner's selected row read as ONE
+/// selection state.
+const SELECTED_BOX_COLOR: [f32; 3] = [0.46, 0.90, 0.81];
 
 /// Emits one FULL box — all six faces, six vertices per face (the
 /// layout contract's full-face boxes: 4 × 36 = 144 lit vertices).
@@ -361,36 +366,45 @@ fn object_world_translation(
 }
 
 /// Every authored object's world-layer box — the multi-object
-/// editing frame's visible representation (Phase 1, slice a/c):
+/// editing frame's visible representation (Phase 1, slices a/c):
 /// one 36-vertex crate box per object, in the document's canonical
 /// id order, at each object's current translation (the held
-/// object's at its WORKING pose — the drag's visible target).
-/// `suppress` names the ONE object whose box hides this frame (the
-/// M5 mesh-replacement law: a placed composition renders the
-/// object's imported mesh INSTEAD of its box, so the box suppresses
-/// while the placement holds at the object's current translation —
-/// see `ProjectScreen::crate_gizmo`). Into the caller's WARMED
-/// buffer (cleared and refilled; capacity grows once for the
-/// largest collection a build has served — the crate emitter's own
-/// zero-allocation law, per object at authoring scales).
+/// object's at its WORKING pose — the drag's visible target), the
+/// SELECTED object's box in the chrome accent (the pick's visible
+/// representation — the highlighted box and the outliner's selected
+/// row read as one selection state). `suppress` names the objects
+/// whose boxes hide this frame (the M5 mesh-replacement law's
+/// per-object form: a placed composition renders the object's
+/// imported mesh INSTEAD of its box while the placement holds at
+/// the object's current pose — see `ProjectScreen::crate_gizmo`).
+/// Into the caller's WARMED buffer (cleared and refilled; capacity
+/// grows once for the largest collection a build has served — the
+/// crate emitter's own zero-allocation law, per object at
+/// authoring scales).
 pub(super) fn rebuild_objects_world_vertices(
     vertices: &mut Vec<SceneVertex>,
     objects: &[SceneObject],
     held: u64,
     working: [f32; 3],
-    suppress: Option<u64>,
+    selected: Option<u64>,
+    suppress: &dyn Fn(u64) -> bool,
 ) {
     vertices.clear();
     vertices.reserve(objects.len() * 6 * QUAD_VERTICES as usize);
     let footprint = CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0];
     let height = CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1];
     for object in objects {
-        if suppress == Some(object.id) {
+        if suppress(object.id) {
             continue;
         }
         let translation = object_world_translation(objects, held, working, object.id)
             .expect("the iterated object is held");
-        push_box(vertices, translation, footprint, height, CRATE_COLOR);
+        let color = if selected == Some(object.id) {
+            SELECTED_BOX_COLOR
+        } else {
+            CRATE_COLOR
+        };
+        push_box(vertices, translation, footprint, height, color);
     }
 }
 
@@ -407,10 +421,11 @@ pub(super) fn objects_world_vertices(
     objects: &[SceneObject],
     held: u64,
     working: [f32; 3],
-    suppress: Option<u64>,
+    selected: Option<u64>,
+    suppress: &dyn Fn(u64) -> bool,
 ) -> Vec<SceneVertex> {
     let mut vertices = Vec::new();
-    rebuild_objects_world_vertices(&mut vertices, objects, held, working, suppress);
+    rebuild_objects_world_vertices(&mut vertices, objects, held, working, selected, suppress);
     vertices
 }
 
@@ -1359,7 +1374,8 @@ mod tests {
         // order — the held object (1) at its WORKING pose, the
         // others at their durable ones.
         let working = [0.5, 0.0, 0.25];
-        let world = objects_world_vertices(&objects, 1, working, None);
+        let none = |_: u64| false;
+        let world = objects_world_vertices(&objects, 1, working, None, &none);
         assert_eq!(world.len(), 3 * BOX_VERTICES, "one box per object");
         for (index, translation) in [working, [2.0, 0.0, 1.0], [-2.5, 0.0, 0.0]]
             .into_iter()
@@ -1374,14 +1390,15 @@ mod tests {
         // The warm-retained rebuild is byte-identical to the fresh
         // emission (the crate emitter's own law, per object).
         let mut retained = Vec::new();
-        rebuild_objects_world_vertices(&mut retained, &objects, 1, working, None);
+        rebuild_objects_world_vertices(&mut retained, &objects, 1, working, None, &none);
         assert_eq!(
             engine_animation::pod::cast_slice::<SceneVertex, u8>(&retained),
             engine_animation::pod::cast_slice::<SceneVertex, u8>(&world)
         );
         // Suppression hides exactly the named object's box (the M5
         // mesh-replacement law's per-object form).
-        let suppressed = objects_world_vertices(&objects, 1, working, Some(2));
+        let suppress_second = |id: u64| id == 2;
+        let suppressed = objects_world_vertices(&objects, 1, working, None, &suppress_second);
         assert_eq!(suppressed.len(), 2 * BOX_VERTICES, "one box hides");
         assert_eq!(
             bounds(&suppressed[..BOX_VERTICES]),

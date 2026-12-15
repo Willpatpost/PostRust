@@ -155,11 +155,16 @@ struct Composition {
     /// Expanded vertex count of the last successful placed preview, including the room.
     /// Its absence enables the crate box for an empty or refused preview.
     placed_vertices: Option<usize>,
-    /// Working translation at which the placed preview was built.
-    at: [f32; 3],
+    /// The per-object PLACED poses (Phase 1, slice c): the pose each
+    /// mesh-bearing object's references placed at, at the last
+    /// successful compose — the box-suppression law's per-object
+    /// form (an object's box hides while its placement holds AT its
+    /// CURRENT pose; the bit-exact comparison, the #226 seam).
+    placed: Vec<(u64, [f32; 3])>,
     /// Whether the authored state moved past the composition —
-    /// set at open, by the import action, and by every gesture
-    /// that moves the working translation (a committed edit, an
+    /// set at open, by the import action, by the structural
+    /// gestures (the references may change), and by every gesture
+    /// that moves a mesh-bearing object's pose (a committed edit, an
     /// undo/redo restore); cleared by the compose attempt itself
     /// (success, refusal, or the un-placed form — one surface, so
     /// a refusal surfaces ONCE per staleness, never per frame).

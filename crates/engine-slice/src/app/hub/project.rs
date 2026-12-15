@@ -154,7 +154,7 @@ impl Hub {
                     import: None,
                     composition: Composition {
                         placed_vertices: None,
-                        at: [0.0; 3],
+                        placed: Vec::new(),
                         stale: true,
                     },
                 }));
