@@ -119,18 +119,18 @@ impl ProjectScreen {
     /// machine holds it (the live gizmo), its durable pose otherwise
     /// (`None` for an id the document does not hold — a stale
     /// machine target).
+    /// An object's CURRENT COMPOSED world pose (Phase 1, slice d):
+    /// the object's local — WORKING while the machine holds it (the
+    /// live gizmo), durable otherwise — summed up its parent chain
+    /// (`None` for an id the document does not hold — a stale
+    /// machine target). The pose the mesh placement places at and
+    /// the per-object box-suppression compares against.
     pub(super) fn current_translation(&self, id: u64) -> Option<[f32; 3]> {
-        self.service
-            .objects()
-            .iter()
-            .find(|object| object.id == id)
-            .map(|object| {
-                if object.id == self.edit.held() {
-                    self.edit.translation()
-                } else {
-                    object.translation
-                }
-            })
+        crate::app::scene::composed_world_translation_with(
+            self.service.objects(),
+            id,
+            Some((self.edit.held(), self.edit.translation())),
+        )
     }
 
     pub(super) fn check_import_preview(

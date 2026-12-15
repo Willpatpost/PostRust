@@ -3,10 +3,23 @@
 use super::HistoryOutcome;
 use super::{EditOp, EditOutcome, ProjectService, SaveOutcome, ServiceError, ServiceResult};
 #[cfg(feature = "presentation")]
-use crate::app::ops::{SceneField, SceneOp};
-use crate::app::scene::{AssetRef, SceneDefinition, SceneObject, triples_bit_identical};
+use crate::app::ops::SceneOp;
+use crate::app::scene::{
+    AssetRef, SceneDefinition, SceneObject, composed_world_translation, triples_bit_identical,
+};
 #[cfg(feature = "presentation")]
 use engine_persist::AppendOutcome;
+
+/// The reparent's world-preservation tolerance (the owner's
+/// 2026-12-15 ruling, requirement 8 — the deterministic policy
+/// PROPOSED for ratification): the recomputed local's round trip
+/// through the new chain must land within this per-axis distance of
+/// the old composed world, else the op refuses TYPED before
+/// mutation. The bound is on the ERROR, never on coordinates; the
+/// measured boundary and the proposal live in DECISIONS
+/// (#author1-phase-1).
+pub(super) const REPARENT_WORLD_TOLERANCE: f32 = 1e-3;
+
 impl ProjectService {
     /// Applies one validated edit to the authored document and
     /// journals it as one revision, recording the undo step only
@@ -79,9 +92,8 @@ impl ProjectService {
         // a phantom step (in-session depth disagreeing with the
         // reopen's walk, an undo that "restores" nothing).
         if record_history && !triples_bit_identical(&current.translation, &translation) {
-            self.ops.commit(SceneOp {
+            self.ops.commit(SceneOp::Move {
                 object: id,
-                field: SceneField::Translation,
                 before: current.translation,
                 after: translation,
             });
@@ -399,30 +411,39 @@ impl ProjectService {
         self.save_document(&edited)
     }
 
-    /// The schema ladder, step 3: sets one object's parent —
-    /// `Some(id)` parents it to the held object, `None` detaches it
-    /// to a root. The edit rides the D2 value seam
-    /// ([`SceneDocument::with_object`](crate::app::scene::SceneDocument::with_object)):
-    /// the parent admission is
-    /// the decoder's own one rule set (a dangling parent, a
-    /// self-parent, or a parent that would close a cycle refuses
-    /// typed — the successor would be a document whose decode
-    /// refuses), and the FA-24 no-op law carries through the
-    /// bit-exact document identity — the parent compares by type
-    /// (`Option<u64>` equality is bit-exact; there is no
-    /// signed-zero class), so setting the parent to the value the
-    /// journal head already stores appends nothing
-    /// (`changed: false`), while the same edit on a v1 head is the
-    /// required first v1→v2 upgrade (a real revision, never
-    /// suppressed; the set_object_definition precedent). A detach
-    /// to `None` DROPS the section from the successor's bytes — a
-    /// real revision, exactly as a re-parent is. A parent change is
-    /// not a translation move and records no undo pair (the
-    /// step-1/2 recorded choice for non-translation value edits;
-    /// the journal's translation pair-diff skips the revision — no
-    /// phantom step, the #211 lesson), and the structural undo of a
-    /// parented subtree's removal stays D3's restore primitive's
-    /// own path.
+    /// The schema ladder, step 3 + the owner's 2026-12-15 REPARENTING
+    /// RULING (Option A, world-position preservation): sets one
+    /// object's parent — `Some(id)` parents it to the held object,
+    /// `None` detaches it to a root — PRESERVING the object's
+    /// composed WORLD position by construction: the local
+    /// translation is recomputed as `world_old − world_new_parent`
+    /// (component-wise fixed-order f32 subtraction, deterministic on
+    /// every platform; a detach's new parent chain is empty, so the
+    /// local becomes the world itself). The op is ONE atomic
+    /// revision (both fields together through the D2 value seam —
+    /// a rejected op installs NEITHER field: the
+    /// cycle/self/dangling admission runs inside `with_object`
+    /// BEFORE any append, and the local arithmetic refuses
+    /// non-finite results BEFORE the successor is built). A
+    /// SAME-PARENT set is the document identity's own no-op (no
+    /// arithmetic, nothing appended — the FA-24 law); a detach to
+    /// `None` DROPS the section from the successor's bytes — a real
+    /// revision, exactly as a re-parent is. Descendants keep their
+    /// locals untouched (the chain-sum composition carries their
+    /// world poses through the preserved pose — the ruling's
+    /// requirement 5).
+    ///
+    /// THE WORLD-PRESERVATION TOLERANCE (the ruling's requirement 8,
+    /// the deterministic policy PROPOSED for the owner's
+    /// ratification): after the recompute the new chain's composed
+    /// world is re-derived and compared against `world_old` — a
+    /// cancellation error beyond [`REPARENT_WORLD_TOLERANCE`] on any
+    /// axis refuses the op TYPED before mutation (extreme finite
+    /// coordinates can produce MATERIAL displacement through f32
+    /// cancellation; the refusal names the boundary, never a silent
+    /// visual jump; the tolerance is on the ERROR, not on
+    /// coordinates). The measured boundary lives in the slice-(d)
+    /// witness and DECISIONS.
     pub fn set_object_parent(
         &mut self,
         id: u64,
@@ -434,11 +455,142 @@ impl ProjectService {
                 "the scene has no object with ID {id}"
             )));
         };
+        // The same-parent no-op: the document identity's own law, no
+        // arithmetic (the ruling's requirement 4).
+        if object.parent == parent {
+            let edited = self.document.with_object(object).map_err(|error| {
+                ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+            })?;
+            return self.save_document(&edited);
+        }
+        let objects = self.document.objects();
+        // The OLD chain's composed world (None only for an id the
+        // document does not hold — the lookup above proved it held).
+        let world_old =
+            composed_world_translation(objects, id).expect("the settable object's chain composes");
+        // The NEW chain's parent world: the new parent's composed
+        // pose (a root's new chain is empty). An UNKNOWN parent
+        // names the admission's own dangling rule — the plain value
+        // seam refuses it with the pinned typed text, nothing
+        // installed either way.
+        let parent_world = match parent {
+            None => None,
+            Some(new_parent) => match composed_world_translation(objects, new_parent) {
+                Some(world) => Some(world),
+                None => {
+                    object.parent = parent;
+                    let edited = self.document.with_object(object).map_err(|error| {
+                        ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+                    })?;
+                    return self.save_document(&edited);
+                }
+            },
+        };
+        // The world-preserving local: world_old − parent_world
+        // (component-wise, fixed order; the detach keeps the world).
+        let mut local_new = world_old;
+        if let Some(parent_world) = parent_world {
+            for axis in 0..3 {
+                local_new[axis] = world_old[axis] - parent_world[axis];
+            }
+        }
+        // The finiteness gate BEFORE any successor is built (the
+        // ruling's requirement 7): never author state a store could
+        // not hold.
+        if !local_new.iter().all(|value| value.is_finite()) {
+            return Err(ServiceError::Refusal(
+                "the reparent would compute a non-finite local translation".to_owned(),
+            ));
+        }
         object.parent = parent;
+        object.translation = local_new;
+        // The admission FIRST (the ruling's requirement 6): the
+        // cycle/self/dangling rules run inside `with_object` BEFORE
+        // any append — a rejected op installs NEITHER field, and the
+        // pinned typed refusal texts surface exactly as the value
+        // seam's always have.
         let edited = self.document.with_object(object).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
+        // The world-preservation tolerance (the ruling's requirement
+        // 8, the deterministic policy PROPOSED for the owner's
+        // ratification): re-derive the composed world under the
+        // ADMITTED successor's new chain and refuse a MATERIAL
+        // displacement — extreme finite coordinates can produce one
+        // through f32 cancellation; the refusal names the boundary,
+        // never a silent visual jump (the tolerance is on the ERROR,
+        // not on coordinates). The measured boundary lives in the
+        // slice-(d) witness and DECISIONS.
+        let world_new = composed_world_translation(edited.objects(), id)
+            .expect("the admitted successor's chain composes");
+        for axis in 0..3 {
+            if (world_new[axis] - world_old[axis]).abs() > REPARENT_WORLD_TOLERANCE {
+                return Err(ServiceError::Refusal(format!(
+                    "the reparent cannot preserve the world position within the \
+                     {REPARENT_WORLD_TOLERANCE} tolerance (axis {axis} would move by {})",
+                    (world_new[axis] - world_old[axis]).abs()
+                )));
+            }
+        }
         self.save_document(&edited)
+    }
+
+    /// The reparent op's EXACT inverse (the ruling's requirement 2):
+    /// restores the RECORDED parent ref and local triple verbatim —
+    /// never recomputed — as ONE atomic revision (the undo/redo
+    /// application; the admission re-runs inside `with_object`, so a
+    /// recorded value the current document cannot hold refuses
+    /// typed with nothing installed).
+    #[cfg(feature = "presentation")]
+    fn restore_reparent_outcome(
+        &mut self,
+        id: u64,
+        parent: Option<u64>,
+        local: [f32; 3],
+    ) -> ServiceResult<AppendOutcome> {
+        self.ensure_writable()?;
+        let Some(mut object) = self.settable_object(id) else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        object.parent = parent;
+        object.translation = local;
+        let edited = self.document.with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        let outcome = self.append_document(&edited)?;
+        Self::require_accepted(outcome)
+    }
+
+    /// Records one completed reparent in the undo history (the
+    /// hub's parent-entry commit gesture — the M3
+    /// `record_completed_edit` pattern): the ONE atomic reversible
+    /// record of the owner's 2026-12-15 ruling (requirements 1+2) —
+    /// before/after parent refs + EXACT before/after local triples,
+    /// restored bit-for-bit on undo/redo, never recomputed. A
+    /// same-parent identity no-op mints nothing (the FA-24 law's
+    /// own decision).
+    #[cfg(feature = "presentation")]
+    pub fn record_reparent(
+        &mut self,
+        object: u64,
+        parent_before: Option<u64>,
+        parent_after: Option<u64>,
+        local_before: [f32; 3],
+        local_after: [f32; 3],
+    ) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        if parent_before != parent_after {
+            self.ops.commit(SceneOp::Reparent {
+                object,
+                parent_before,
+                parent_after,
+                local_before,
+                local_after,
+            });
+        }
+        Ok(())
     }
 
     /// The step-2/step-3 value ops' shared object lookup: the held
@@ -467,9 +619,8 @@ impl ProjectService {
     ) -> ServiceResult<()> {
         self.ensure_writable()?;
         if !triples_bit_identical(&before, &after) {
-            self.ops.commit(SceneOp {
+            self.ops.commit(SceneOp::Move {
                 object,
-                field: SceneField::Translation,
                 before,
                 after,
             });
@@ -543,7 +694,7 @@ impl ProjectService {
                 durability: None,
             });
         };
-        let durability = self.apply_history_translation(op.object, op.before)?;
+        let durability = self.apply_history_inverse(&op)?;
         if self.ops.can_undo() {
             let popped = self.ops.undo().expect("the peeked undo op is present");
             debug_assert_eq!(popped, op);
@@ -553,9 +704,12 @@ impl ProjectService {
             self.ops.offer_redo(pair);
         }
         Ok(HistoryOutcome {
-            object: Some(op.object),
+            object: Some(op.object()),
             applied: true,
-            translation: Some(op.before),
+            translation: Some(match op {
+                SceneOp::Move { before, .. } => before,
+                SceneOp::Reparent { local_before, .. } => local_before,
+            }),
             durability,
         })
     }
@@ -574,24 +728,71 @@ impl ProjectService {
                 durability: None,
             });
         };
-        let durability = self.apply_history_translation(op.object, op.after)?;
+        let durability = self.apply_history_forward(&op)?;
         let popped = self.ops.redo().expect("the peeked redo op is present");
         debug_assert_eq!(popped, op);
         Ok(HistoryOutcome {
-            object: Some(op.object),
+            object: Some(op.object()),
             applied: true,
-            translation: Some(op.after),
+            translation: Some(match op {
+                SceneOp::Move { after, .. } => after,
+                SceneOp::Reparent { local_after, .. } => local_after,
+            }),
             durability,
         })
     }
 
+    /// One history step's INVERSE application (the ruling's
+    /// requirement 2): a Move op's before-value re-commits through
+    /// the edit channel; a Reparent op's RECORDED parent ref and
+    /// local triple restore VERBATIM through the atomic restore op —
+    /// never recomputed.
     #[cfg(feature = "presentation")]
-    fn apply_history_translation(
-        &mut self,
-        id: u64,
-        translation: [f32; 3],
-    ) -> ServiceResult<Option<AppendOutcome>> {
-        self.apply_edit_inner(EditOp::MoveObject { id, translation }, false)
-            .map(|outcome| outcome.durability)
+    fn apply_history_inverse(&mut self, op: &SceneOp) -> ServiceResult<Option<AppendOutcome>> {
+        match *op {
+            SceneOp::Move { object, before, .. } => self
+                .apply_edit_inner(
+                    EditOp::MoveObject {
+                        id: object,
+                        translation: before,
+                    },
+                    false,
+                )
+                .map(|outcome| outcome.durability),
+            SceneOp::Reparent {
+                object,
+                parent_before,
+                local_before,
+                ..
+            } => self
+                .restore_reparent_outcome(object, parent_before, local_before)
+                .map(Some),
+        }
+    }
+
+    /// One history step's FORWARD application: a Move op's
+    /// after-value re-commits; a Reparent op's recorded forward pair
+    /// re-applies verbatim.
+    #[cfg(feature = "presentation")]
+    fn apply_history_forward(&mut self, op: &SceneOp) -> ServiceResult<Option<AppendOutcome>> {
+        match *op {
+            SceneOp::Move { object, after, .. } => self
+                .apply_edit_inner(
+                    EditOp::MoveObject {
+                        id: object,
+                        translation: after,
+                    },
+                    false,
+                )
+                .map(|outcome| outcome.durability),
+            SceneOp::Reparent {
+                object,
+                parent_after,
+                local_after,
+                ..
+            } => self
+                .restore_reparent_outcome(object, parent_after, local_after)
+                .map(Some),
+        }
     }
 }

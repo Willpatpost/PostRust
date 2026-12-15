@@ -3038,4 +3038,326 @@ mod tests {
         service.close().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    /// WITNESS (Phase 1, slice d — the ruled hierarchy through the
+    /// LIVE router, the owner's 2026-12-15 Option-A ruling): the
+    /// parent/child composition is the translation chain-sum (a
+    /// child's box renders and picks at its COMPOSED world pose); a
+    /// reparent PRESERVES the object's world position (the local
+    /// recomputed, exact at room scale) and leaves DESCENDANT locals
+    /// untouched (their worlds carry through the preserved pose);
+    /// the same-parent set is the identity no-op (nothing appended);
+    /// the cycle-forming edge refuses typed with nothing installed;
+    /// the machine's working pose FOLLOWS the recomputed local of
+    /// the held object (clean — the reparent is durable at commit);
+    /// UNDO restores the recorded parent ref and local triple
+    /// BIT-FOR-BIT (never recomputed) and REDO re-applies them; and
+    /// the whole hierarchy is durable through the reopen — with the
+    /// recovery offering NO phantom translation undo for a reparent
+    /// revision (the journal's parent-skip safety, requirement 3).
+    #[test]
+    fn author1_d_hierarchy_reparents_preserve_world_and_undo_restores_exactly() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Hierarchy Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            state
+                .service
+                .create_object("Box".to_owned(), [3.0, 0.0, 2.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let object = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => state
+                .service
+                .object_with(id)
+                .expect("a held object")
+                .clone(),
+            _ => panic!("the project stays open"),
+        };
+        let reparent = |hub: &mut Hub,
+                        batch: &mut EditorInput,
+                        input: &mut InputState,
+                        geometry: &mut Geometry,
+                        row: [f32; 2],
+                        parent: &str| {
+            batch.begin(hub);
+            for event in [button(true, row), button(false, row)] {
+                dispatch(batch, input, geometry, hub, event);
+            }
+            batch.begin(hub);
+            dispatch(batch, input, geometry, hub, button(true, PARENT_POINT));
+            dispatch(batch, input, geometry, hub, typed(parent));
+            dispatch(
+                batch,
+                input,
+                geometry,
+                hub,
+                key(Keycode::Return, KeyModifiers::empty()),
+            );
+        };
+        // ATTACH: object 3 (world [3, 0, 2]) parents to object 2
+        // (world [2, 0, 1]) — the world is PRESERVED (the local
+        // recomputes to the offset [1, 0, 1], exact at room scale),
+        // and the machine (holding object 3 through the row press)
+        // FOLLOWS the recomputed local, clean.
+        reparent(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            ROW_2_POINT,
+            "2",
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(object(&hub, 3).parent, Some(2), "the parent edge installed");
+            assert_eq!(
+                object(&hub, 3).translation.map(f32::to_bits),
+                [1.0, 0.0, 1.0].map(f32::to_bits),
+                "the local recomputed to the world-preserving offset"
+            );
+            assert_eq!(
+                state.edit.translation().map(f32::to_bits),
+                [1.0, 0.0, 1.0].map(f32::to_bits),
+                "the machine's working pose followed the recomputed local"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "the reparent is durable at commit (clean)"
+            );
+            assert_eq!(
+                state.undo_depth(),
+                1,
+                "the reparent minted its ONE atomic undo record"
+            );
+            // The composed world is preserved EXACTLY at room scale.
+            let world =
+                crate::app::scene::composed_world_translation(state.service.objects(), 3).unwrap();
+            assert_eq!(
+                world.map(f32::to_bits),
+                [3.0, 0.0, 2.0].map(f32::to_bits),
+                "the composed world position is preserved exactly"
+            );
+        }
+        // NESTED: object 2 parents to object 1 (the origin) — the
+        // local stays [2, 0, 1] (the parent chain above it is the
+        // zero origin), object 3's local is UNTOUCHED (its world
+        // carries through the preserved pose — requirement 5).
+        reparent(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            ROW_1_POINT,
+            "1",
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(object(&hub, 2).parent, Some(1));
+            assert_eq!(
+                object(&hub, 2).translation.map(f32::to_bits),
+                [2.0, 0.0, 1.0].map(f32::to_bits),
+                "the attach to the origin parent keeps the local (the world already held it)"
+            );
+            assert_eq!(
+                object(&hub, 3).translation.map(f32::to_bits),
+                [1.0, 0.0, 1.0].map(f32::to_bits),
+                "the DESCENDANT local is untouched (its world carries through)"
+            );
+            assert_eq!(
+                crate::app::scene::composed_world_translation(state.service.objects(), 3)
+                    .unwrap()
+                    .map(f32::to_bits),
+                [3.0, 0.0, 2.0].map(f32::to_bits),
+                "the descendant's composed world still holds"
+            );
+        }
+        // THE SAME-PARENT NO-OP: setting object 3's parent to 2
+        // again appends NOTHING (the identity law, requirement 4).
+        let head_before = journal_head(&project);
+        reparent(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            ROW_2_POINT,
+            "2",
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert_eq!(
+            journal_head(&project),
+            head_before,
+            "the same-parent set appended nothing (the identity no-op)"
+        );
+        // THE CYCLE-FORMING EDGE: parenting object 1 to its own
+        // descendant 3 would close the ring — refused typed, nothing
+        // installed.
+        reparent(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            ROW_POINT,
+            "3",
+        );
+        {
+            let Screen::Project(_) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                hub.error
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("parent-cycle"),
+                "the cycle refusal names the rule: {:?}",
+                hub.error
+            );
+            assert_eq!(
+                object(&hub, 1).parent,
+                None,
+                "the refused op installed nothing"
+            );
+            assert_eq!(
+                object(&hub, 1).translation.map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the refused op installed NEITHER field"
+            );
+        }
+        // UNDO (twice — the two real reparents, newest first):
+        // object 2's attach restores the RECORDED parent ref and
+        // local triple BIT-FOR-BIT (never recomputed); object 3's
+        // attach likewise.
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Z, KeyModifiers::LCTRLMOD),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                object(&hub, 2).parent,
+                None,
+                "the undo restored the parent ref"
+            );
+            assert_eq!(
+                object(&hub, 2).translation.map(f32::to_bits),
+                [2.0, 0.0, 1.0].map(f32::to_bits),
+                "the undo restored the recorded local triple verbatim"
+            );
+            assert_eq!(
+                state.edit.translation().map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the machine kept the held object's (1's — the cycle edge's row press \
+                 retargeted it) pose: the undone op named object 2"
+            );
+        }
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Z, KeyModifiers::LCTRLMOD),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                object(&hub, 3).parent,
+                None,
+                "the undo restored the parent ref"
+            );
+            assert_eq!(
+                object(&hub, 3).translation.map(f32::to_bits),
+                [3.0, 0.0, 2.0].map(f32::to_bits),
+                "the undo restored object 3's ORIGINAL local (the pre-attach world) verbatim"
+            );
+            assert_eq!(
+                state.edit.translation().map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the machine's held pose (object 1's) is untouched by object 3's restore"
+            );
+        }
+        // REDO: object 3's attach re-applies the recorded pair
+        // verbatim.
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Y, KeyModifiers::LCTRLMOD),
+        );
+        {
+            let Screen::Project(_) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(object(&hub, 3).parent, Some(2));
+            assert_eq!(
+                object(&hub, 3).translation.map(f32::to_bits),
+                [1.0, 0.0, 1.0].map(f32::to_bits),
+                "the redo re-applied the recorded forward pair verbatim"
+            );
+        }
+        // DURABILITY + THE RECOVERY SAFETY (requirement 3): the
+        // hierarchy survives the reopen, and the recovery offers NO
+        // phantom translation undo for the reparented FIRST object
+        // (a fresh project whose first object's local changed ONLY
+        // by the attach arithmetic recovers an EMPTY tail — the
+        // walk's parent-skip).
+        hub.close_project().unwrap();
+        let reopened = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            reopened.object_with(3).unwrap().parent,
+            Some(2),
+            "the hierarchy survived the reopen"
+        );
+        assert_eq!(
+            reopened
+                .object_with(3)
+                .unwrap()
+                .translation
+                .map(f32::to_bits),
+            [1.0, 0.0, 1.0].map(f32::to_bits),
+            "the recomputed local survived the reopen"
+        );
+        assert_eq!(
+            reopened.undo_depth(),
+            0,
+            "the recovery offered no phantom translation undo for the reparent chain"
+        );
+        reopened.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

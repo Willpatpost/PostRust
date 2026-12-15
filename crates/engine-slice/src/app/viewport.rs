@@ -345,24 +345,20 @@ pub(super) fn rebuild_crate_world_vertices(vertices: &mut Vec<SceneVertex>, tran
 }
 
 /// One authored object's world box translation for RENDERING and
-/// PICKING: the HELD object renders and picks at its WORKING
-/// translation (the live gizmo pose — the box the eye sees), every
-/// other object at its durable one. `None` for an id the document
-/// does not hold (a stale machine target after a structural edit
-/// renders and picks nowhere — the delete-to-empty safety).
+/// PICKING: the COMPOSED world pose (Phase 1, slice d — the
+/// translation chain-sum up the parent chain), with the HELD
+/// object's WORKING local substituted for its durable one (the live
+/// gizmo pose — the box the eye sees, the whole subtree following).
+/// `None` for an id the document does not hold (a stale machine
+/// target after a structural edit renders and picks nowhere — the
+/// delete-to-empty safety).
 fn object_world_translation(
     objects: &[SceneObject],
     held: u64,
     working: [f32; 3],
     id: u64,
 ) -> Option<[f32; 3]> {
-    objects.iter().find(|object| object.id == id).map(|object| {
-        if object.id == held {
-            working
-        } else {
-            object.translation
-        }
-    })
+    crate::app::scene::composed_world_translation_with(objects, id, Some((held, working)))
 }
 
 /// Every authored object's world-layer box — the multi-object
@@ -1469,6 +1465,96 @@ mod tests {
             pick_object(&tied, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
             Some(1),
             "an exact tie keeps the lower id"
+        );
+    }
+
+    /// WITNESS (Phase 1, slice d — the composed hierarchy in the
+    /// viewport): a child's box renders and picks at its COMPOSED
+    /// world pose (the translation chain-sum), and the held
+    /// ancestor's WORKING local carries the whole subtree — the
+    /// child's composed box follows the drag live.
+    #[test]
+    fn hierarchy_children_render_and_pick_at_their_composed_pose() {
+        let object = |id: u64, translation: [f32; 3], parent: Option<u64>| SceneObject {
+            id,
+            translation,
+            parent,
+            ..SceneObject::default()
+        };
+        // The design's chain: 1 at [2, 0, 1] (root), 2 local
+        // [1, 0, 1] under 1 — 2's COMPOSED world is [3, 0, 2].
+        let chain = [
+            object(1, [2.0, 0.0, 1.0], None),
+            object(2, [1.0, 0.0, 1.0], Some(1)),
+        ];
+        let none = |_: u64| false;
+        let world = objects_world_vertices(&chain, 1, [2.0, 0.0, 1.0], None, &none);
+        assert_eq!(world.len(), 2 * BOX_VERTICES, "both boxes render");
+        let bounds = |vertices: &[SceneVertex]| {
+            let mut min = [f32::MAX; 3];
+            let mut max = [f32::MIN; 3];
+            for vertex in vertices {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(vertex.pos[axis]);
+                    max[axis] = max[axis].max(vertex.pos[axis]);
+                }
+            }
+            (min, max)
+        };
+        let crate_bounds = |translation: [f32; 3]| {
+            (
+                std::array::from_fn(|axis| CRATE_LOCAL_MIN[axis] + translation[axis]),
+                std::array::from_fn(|axis| CRATE_LOCAL_MAX[axis] + translation[axis]),
+            )
+        };
+        assert_eq!(
+            bounds(&world[..BOX_VERTICES]),
+            crate_bounds([2.0, 0.0, 1.0]),
+            "the parent's box renders at its own pose"
+        );
+        assert_eq!(
+            bounds(&world[BOX_VERTICES..]),
+            crate_bounds([3.0, 0.0, 2.0]),
+            "the child's box renders at its COMPOSED pose (the chain-sum)"
+        );
+        // The pick through the child's composed box picks the child.
+        let toward = |point: [f32; 3]| std::array::from_fn(|axis| point[axis] - EDITOR_EYE[axis]);
+        assert_eq!(
+            pick_object(
+                &chain,
+                1,
+                [2.0, 0.0, 1.0],
+                EDITOR_EYE,
+                toward([3.0, 0.5, 2.0])
+            ),
+            Some(2),
+            "a ray through the child's composed box picks the child"
+        );
+        // The held ancestor's WORKING local carries the subtree: the
+        // parent's working pose moves to [2.5, 0, 1] and the child's
+        // composed box follows to [3.5, 0, 2] — the drag's live
+        // subtree motion.
+        let dragging = objects_world_vertices(&chain, 1, [2.5, 0.0, 1.0], None, &none);
+        assert_eq!(
+            bounds(&dragging[..BOX_VERTICES]),
+            crate_bounds([2.5, 0.0, 1.0]),
+            "the held parent's box renders at its working pose"
+        );
+        assert_eq!(
+            bounds(&dragging[BOX_VERTICES..]),
+            crate_bounds([3.5, 0.0, 2.0]),
+            "the child's composed box follows the held ancestor's working pose"
+        );
+        assert_eq!(
+            pick_object(
+                &chain,
+                1,
+                [2.5, 0.0, 1.0],
+                EDITOR_EYE,
+                toward([3.5, 0.5, 2.0])
+            ),
+            Some(2),
+            "the pick follows the composed working pose"
         );
     }
 }

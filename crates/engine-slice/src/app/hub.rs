@@ -282,21 +282,16 @@ impl ProjectScreen {
             .map_or(u64::MAX, |object| object.id)
     }
 
-    /// The first object's CURRENT translation — its WORKING pose
-    /// while the machine holds it (the live gizmo), its durable pose
-    /// otherwise: the translation the M5 composition places meshes
+    /// The first object's CURRENT COMPOSED world pose — its WORKING
+    /// local while the machine holds it (the live gizmo), its
+    /// durable local otherwise, summed up its parent chain (Phase
+    /// 1, slice d): the translation the M5 composition places meshes
     /// at and the crate-gizmo law compares against.
     fn first_translation(&self) -> [f32; 3] {
         self.service
             .objects()
             .first()
-            .map(|object| {
-                if object.id == self.edit.held() {
-                    self.edit.translation()
-                } else {
-                    object.translation
-                }
-            })
+            .and_then(|object| self.current_translation(object.id))
             .unwrap_or([0.0; 3])
     }
 
@@ -1086,6 +1081,10 @@ impl Hub {
                 return;
             };
             state.inspector.end();
+            // The op record's BEFORE half (the ruling's requirements
+            // 1+2): the parent ref and local triple as they stand —
+            // captured BEFORE the op applies.
+            let before = state.service.object_with(id).cloned();
             // The refused-append mapping (P0 D2): the value op carries
             // a refused or uncertain append as `Ok(SaveOutcome)` with
             // NON-ACCEPTED durability — checking only the `Err`
@@ -1097,6 +1096,36 @@ impl Hub {
             let outcome = state.service.set_object_parent(id, parent);
             if let Err(error) = outcome.and_then(inspector_commit_result) {
                 state.refusal = Some(error.to_string());
+            } else if let Some(before) = before {
+                // The accepted op: mint the ONE atomic reversible
+                // record (before/after parent refs + EXACT
+                // before/after local triples — the 2026-12-15
+                // ruling's requirements 1+2) and refresh the
+                // machine's working pose when the edited object is
+                // the held one (the world-preserving recompute
+                // changed its LOCAL underneath the machine — the
+                // working surface follows the new local, clean: the
+                // reparent is durable the moment it commits).
+                let after = state.service.object_with(id).cloned();
+                if let Some(after) = after {
+                    if let Err(error) = state.service.record_reparent(
+                        id,
+                        before.parent,
+                        parent,
+                        before.translation,
+                        after.translation,
+                    ) {
+                        state.refusal = Some(error.to_string());
+                    }
+                    if id == state.edit.held() {
+                        state.edit.restore(after.translation);
+                        state.edit.mark_saved();
+                    }
+                }
+                // The reparent moved the object's composed WORLD
+                // pose's chain (and every descendant's) — the placed
+                // meshes re-place on the next compose.
+                state.composition.stale = true;
             }
             self.error = state.take_refusal();
             return;

@@ -4655,6 +4655,75 @@ Commands, exit statuses, and tree SHAs: the PR body.
 
 ---
 
+## AUTHOR1-PHASE-1 — the §8 multi-object authoring rulings (owner-ratified 2026-12-15T23:45Z, at `c7d56e56`)
+
+**The rulings.** The Phase-1 authoring lane escalated the reparenting
+semantics before implementation (the charter's reserved product call) with
+two scoping calls folded in. The owner ruled:
+
+1. **REPARENTING = OPTION A, world-position preservation** — reparenting,
+   initial parenting, AND detachment preserve the object's composed world
+   position by default; the authored LOCAL triple may change; deterministic
+   rounding and bit drift across independent manual ops are accepted.
+2. **Phase-1 parent/child transform composition = TRANSLATION CHAIN-SUM
+   ONLY** — TRS matrix composition is Phase-2 transform tooling; the
+   non-uniform-scale/negative-scale/shear/non-invertible-parent questions
+   escalate when that activates. (The renderer consumes no rotation/scale
+   today; nothing else could compose.)
+3. **Duplicate keeps the original name** — stable ids are the authoritative
+   identity; no name mangling.
+
+**The binding requirements (the owner's nine, as implemented):** (1) ONE
+atomic reversible authored op — before/after parent refs + EXACT before/after
+local triples (`SceneOp::Reparent`); (2) undo/redo restore the recorded
+values BIT-FOR-BIT, never recompute (the inverse applies through
+`restore_reparent`); (3) journal recovery post save/reopen never recovers a
+reparent as translation-only undo leaving the wrong parent installed — the
+recovery walk SKIPS parent-changed pairs (the combined recovery is the
+slice-(e) extension); (4) same-parent reparent is the document identity's
+own no-op — no arithmetic; (5) descendant world positions carry through the
+preserved pose WITHOUT rewriting descendant locals (the chain-sum property);
+(6) the cycle/self/dangling/stale/uncertain protections preserved — a
+rejected op installs NEITHER field (the admission runs inside `with_object`
+before any append); (7) a non-finite computed local refuses BEFORE mutation;
+(8) the numerical boundary INVESTIGATED + MEASURED (below); (9) permanent
+regression coverage (the slice-(d) witnesses: nested hierarchies, attach,
+reparent, detach, same-parent no-op, exact undo/redo, save/reopen recovery,
+failed transactions, numerical edges).
+
+**The measured numerical boundary (requirement 8) + the PROPOSED policy.**
+The world-preserving recompute is `local = world − parent_chain` and the
+verification re-derives `world' = local + parent_chain` (both child-first
+fixed-order f32, no libm). MEASURED: at room scale (the reference room is
+8.4 m) the round trip is BIT-EXACT — the chain arithmetic stays on the f32
+grid (`service/edits.rs`'s `author1_d_the_reparent_world_preservation_boundary_is_measured`:
+room-scale attach/detach round-trips bit-identically). At larger magnitudes
+the re-association's cancellation error grows with the ulp of the chain's
+intermediates: a representative 1e6-scale chain with opposite-sign ancestors
+round-trips ONE ULP off (0.0625), and `ulp/2` crosses the 1e-3 tolerance
+where intermediates leave the ~2^14 band (~16 km — far beyond the product's
+room-scale domain). The PROPOSED deterministic policy, implemented for
+ratification: **the round-trip error must land within
+`REPARENT_WORLD_TOLERANCE = 1e-3` per axis, else the op refuses TYPED before
+mutation** — the bound is on the ERROR, never on coordinates (no silent
+arbitrary coordinate limits); the overflow arm refuses non-finite locals
+before any successor is built. The owner ratifies the constant (or adjusts
+it); the refusal message names the boundary and the measured would-be
+displacement.
+
+**The implementation shape.** `composed_world_translation` (scene.rs) is the
+ONE chain-sum (child-first accumulation, partition-point lookups, fail-closed
+on an impossible cycle); the viewport's render/pick, the mesh placement, and
+the drag's subtree motion all compose through it with the held object's
+WORKING local substituted. `set_object_parent` computes the world-preserving
+local (the unknown-parent case routes through the value seam so the
+admission's own pinned dangling text surfaces); the hub's parent-entry commit
+mints the atomic `SceneOp::Reparent` record and refreshes the held machine's
+working pose (the local changed underneath it — clean, the reparent is
+durable at commit).
+
+---
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

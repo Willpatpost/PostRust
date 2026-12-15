@@ -4,10 +4,13 @@
 //! WHAT THIS MODULE OWNS: the reversible-op record and its two
 //! stacks. Pure CPU, fixed-order, no window, no renderer, no wall
 //! clock — the same discipline as [`super::edit`]. The record's
-//! shape is the owner's 2026-12-01 evening ruling VERBATIM: one op
-//! names `{object id, field, before-value, after-value}` — the
-//! four-part shape the M4 journal-as-undo adapter
-//! ([`super::journal`]) now consumes: the stack MINTS the ops, the
+//! shape is the owner's 2026-12-01 evening ruling (one op names its
+//! object and before/after values), carried at Phase 1 as the
+//! two-variant enum the editing surface mints (the Move op — the
+//! owner's M3 "one op type" ruling for drags and numeric commits —
+//! and the Reparent op — the 2026-12-15 Phase-1 ruling's atomic
+//! parent+local record) — the shape the M4 journal-as-undo adapter
+//! ([`super::journal`]) consumes: the stack MINTS the ops, the
 //! adapter journals each undo/redo as an inverse/forward
 //! transaction and recovers the restart-surviving history back
 //! into the same shape. The stack itself stays IN-MEMORY ONLY (no
@@ -44,33 +47,48 @@
 //! is bounded by construction: it can never exceed the undo depth
 //! it branched from, plus the journal-recovered tail it served.
 
-/// The authored field one op edits — the journal-nameable half of
-/// the op record's shape. M3 owns exactly one field; the M4 journal
-/// adapter names it when the op-log shape gains its serializer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SceneField {
-    /// The object's whole translation `[x, y, z]` — the m2c gizmo's
-    /// ground-plane drag and the inspector's numeric commit are ONE
-    /// operation (the owner's M3 ruling: they route through the same
-    /// op type).
-    Translation,
-}
-
-/// One reversible authored-scene edit: the object, the field, the
-/// before-value, and the after-value. The M4 journal-as-undo
+/// One reversible authored-scene edit. The M4 journal-as-undo
 /// adapter ([`super::journal`]) consumes this shape — the ops the
 /// stack mints journal as inverse/forward transactions, and the
-/// restart-surviving history recovers back into it.
+/// restart-surviving history recovers back into it. The Move op is
+/// the owner's M3 ruling (the drag and the numeric commit route
+/// through ONE op type); the Reparent op is the owner's
+/// 2026-12-15 Phase-1 ruling (requirements 1+2: the ONE atomic
+/// reversible parent op — before/after parent refs + EXACT
+/// before/after local triples, restored bit-for-bit, never
+/// recomputed).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct SceneOp {
-    /// The authored object's stable ID (the outliner's row identity).
-    pub(super) object: u64,
-    /// The field the op edits.
-    pub(super) field: SceneField,
-    /// The field's value before the edit — what undo restores.
-    pub(super) before: [f32; 3],
-    /// The field's value after the edit — what redo re-applies.
-    pub(super) after: [f32; 3],
+pub(super) enum SceneOp {
+    /// One object's whole translation change.
+    Move {
+        object: u64,
+        /// The field's value before the edit — what undo restores.
+        before: [f32; 3],
+        /// The field's value after the edit — what redo re-applies.
+        after: [f32; 3],
+    },
+    /// The reparent's atomic reversible op (Phase 1, slice d): the
+    /// parent ref before/after AND the local triple before/after —
+    /// undo restores `(parent_before, local_before)` verbatim, redo
+    /// re-applies `(parent_after, local_after)` verbatim (the
+    /// world-preservation arithmetic NEVER re-runs on undo; the
+    /// recorded values are the exact wire bytes both directions).
+    Reparent {
+        object: u64,
+        parent_before: Option<u64>,
+        parent_after: Option<u64>,
+        local_before: [f32; 3],
+        local_after: [f32; 3],
+    },
+}
+
+impl SceneOp {
+    /// The op's target object (the history walk's identity).
+    pub(super) fn object(&self) -> u64 {
+        match *self {
+            Self::Move { object, .. } | Self::Reparent { object, .. } => object,
+        }
+    }
 }
 
 /// The undo history's depth bound: how many committed ops the
@@ -88,8 +106,8 @@ pub(super) struct OpStack {
 
 impl OpStack {
     pub(super) fn forget_object(&mut self, id: u64) {
-        self.undo.retain(|op| op.object != id);
-        self.redo.retain(|op| op.object != id);
+        self.undo.retain(|op| op.object() != id);
+        self.redo.retain(|op| op.object() != id);
     }
 
     /// The history for a freshly opened project: EMPTY — undo does
@@ -181,9 +199,8 @@ mod tests {
 
     /// One translation op for the authored starter crate (ID 1).
     fn op(before: [f32; 3], after: [f32; 3]) -> SceneOp {
-        SceneOp {
+        SceneOp::Move {
             object: 1,
-            field: SceneField::Translation,
             before,
             after,
         }

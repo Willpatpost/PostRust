@@ -230,6 +230,66 @@ pub(in crate::app) fn triples_bit_identical(before: &[f32; 3], after: &[f32; 3])
         && before[2].to_bits() == after[2].to_bits()
 }
 
+/// The object's COMPOSED world translation — the Phase-1
+/// parent/child transform composition (the owner's 2026-12-15
+/// ratification: TRANSLATION CHAIN-SUM ONLY; TRS matrix composition
+/// is Phase-2 transform tooling, to be escalated when it activates).
+/// The wire stores each object's LOCAL translation; the world pose
+/// an object renders and picks at is the chain-sum up its parent
+/// chain, accumulated CHILD-FIRST (`pose = pose + parent.local`,
+/// root last) — the ONE fixed association, deterministic on every
+/// platform (plain f32 adds, no libm; identical chains compose
+/// bit-identically). The parent lookups ride the collection's
+/// id-sorted order (partition-point, ⌈log2 n⌉ probes per link; the
+/// forest law bounds the chain at the object count). `None` for an
+/// id the collection does not hold.
+pub(in crate::app) fn composed_world_translation(
+    objects: &[SceneObject],
+    id: u64,
+) -> Option<[f32; 3]> {
+    composed_world_translation_with(objects, id, None)
+}
+
+/// The composed world pose with ONE local substitution: the HELD
+/// object's WORKING local (the live gizmo pose — the drag moves the
+/// local, the composed world follows) replaces its durable one in
+/// the SAME child-first accumulation — the viewport's render and
+/// pick path. The substitution applies only where the walk passes
+/// through the held id (a stale machine target substitutes
+/// nothing); the ancestors compose from their durable locals.
+pub(in crate::app) fn composed_world_translation_with(
+    objects: &[SceneObject],
+    id: u64,
+    working: Option<(u64, [f32; 3])>,
+) -> Option<[f32; 3]> {
+    let object_at = |id: u64| {
+        let at = objects.partition_point(|object| object.id < id);
+        objects.get(at).filter(|object| object.id == id)
+    };
+    let local_of = |id: u64| -> Option<[f32; 3]> {
+        match working {
+            Some((held, pose)) if held == id => Some(pose),
+            _ => object_at(id).map(|object| object.translation),
+        }
+    };
+    let mut pose = local_of(id)?;
+    let mut current = id;
+    // The forest law (the admission's marking walk) guarantees the
+    // chain terminates at a root; the count bound makes the walk
+    // finite regardless — reaching the loop's end means a cycle the
+    // admission would have refused, and the composition fails
+    // closed.
+    for _ in 0..objects.len() {
+        let Some(parent) = object_at(current).and_then(|object| object.parent) else {
+            return Some(pose);
+        };
+        let parent_local = local_of(parent)?;
+        pose = std::array::from_fn(|axis| pose[axis] + parent_local[axis]);
+        current = parent;
+    }
+    None
+}
+
 /// The admitted pipeline a scene asset reference names — the typed
 /// half of the reference (M5 §1c's ratified subset: static meshes
 /// onto the lit-textured pipeline). The wire form is a `u64`
