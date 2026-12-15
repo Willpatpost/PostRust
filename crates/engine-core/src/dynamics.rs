@@ -502,6 +502,18 @@ pub enum StepRefusal {
     InvalidDt,
     /// A body's state was non-finite.
     NonFiniteState,
+    /// The tick horizon (the owner's 2026-12-15 D3 round-2 ruling):
+    /// the world has executed u64::MAX steps and cannot advance.
+    /// Terminal — every further step refuses identically, before any
+    /// simulation mutation; never saturation (distinct histories
+    /// must never collide), never wrap.
+    TickExhausted,
+    /// The refused-step accounting itself is exhausted (u64::MAX
+    /// refused steps): the step is refused, but the counter cannot
+    /// advance. The terminal accounting is named explicitly so the
+    /// refusal mechanism itself never overflows (a refused step at
+    /// this boundary still refuses — nothing mutates, nothing wraps).
+    RefusedStepsExhausted,
 }
 
 /// One step's observability.
@@ -603,7 +615,14 @@ impl DynamicsWorld {
 
     /// Advances exactly one fixed step (the authoritative tick). See
     /// the module docs for the fixed phase order; a refused step
-    /// mutates nothing and counts itself.
+    /// mutates nothing and counts itself. The admission ladder is
+    /// fail-closed in a fixed order — the input contracts first
+    /// (`dt`, then body state), then the ADVANCEMENT CAPACITY: a
+    /// world at the tick horizon (u64::MAX executed steps) refuses
+    /// every further step typed as [`StepRefusal::TickExhausted`]
+    /// before any simulation mutation (the owner's 2026-12-15 D3
+    /// round-2 ruling — never saturation, never wrap, never a
+    /// deferred panic).
     pub fn step(
         &mut self,
         statics: &CollisionWorld,
@@ -612,11 +631,7 @@ impl DynamicsWorld {
     ) -> DynamicsReport {
         // 1. Admission — fail-closed before any mutation.
         if !dt.is_finite() || dt <= 0.0 {
-            self.refused_steps += 1;
-            return DynamicsReport {
-                refused: Some(StepRefusal::InvalidDt),
-                ..DynamicsReport::default()
-            };
+            return self.refuse(StepRefusal::InvalidDt);
         }
         for body in &self.bodies {
             let finite = body
@@ -625,12 +640,15 @@ impl DynamicsWorld {
                 .chain(body.velocity.iter())
                 .all(|v| v.is_finite());
             if !finite {
-                self.refused_steps += 1;
-                return DynamicsReport {
-                    refused: Some(StepRefusal::NonFiniteState),
-                    ..DynamicsReport::default()
-                };
+                return self.refuse(StepRefusal::NonFiniteState);
             }
+        }
+        // The tick horizon: advancement AT exhaustion refuses before
+        // any simulation mutation (the admission above guarantees
+        // `tick < u64::MAX` on every advancing path, so the closing
+        // increment cannot overflow).
+        if self.tick == u64::MAX {
+            return self.refuse(StepRefusal::TickExhausted);
         }
 
         // 2. The wake pre-pass (before velocity integration, so a
@@ -675,6 +693,10 @@ impl DynamicsWorld {
         // 7. Sleep accounting — timers, then whole-island sleep.
         let slept = self.sleep_accounting();
 
+        // The horizon admission above refused at u64::MAX, so this
+        // increment cannot overflow (the owner's D3 round-2 ruling:
+        // the last legitimate step advances the tick TO the horizon,
+        // and the step after it refuses typed).
         self.tick += 1;
         let awake = self.bodies.iter().filter(|b| !b.asleep()).count();
         DynamicsReport {
@@ -684,6 +706,26 @@ impl DynamicsWorld {
             slept,
             normal_impulse_sum,
             refused: None,
+        }
+    }
+
+    /// Records one refused step and builds its report. The refusal's
+    /// own accounting never overflows: at u64::MAX refused steps the
+    /// counter cannot advance, so the outcome names the TERMINAL
+    /// accounting instead — the step still refuses, nothing mutates,
+    /// nothing wraps (the owner's D3 round-2 ruling, requirement: the
+    /// refusal mechanism itself must not overflow).
+    fn refuse(&mut self, refusal: StepRefusal) -> DynamicsReport {
+        if self.refused_steps == u64::MAX {
+            return DynamicsReport {
+                refused: Some(StepRefusal::RefusedStepsExhausted),
+                ..DynamicsReport::default()
+            };
+        }
+        self.refused_steps += 1;
+        DynamicsReport {
+            refused: Some(refusal),
+            ..DynamicsReport::default()
         }
     }
 
@@ -1750,8 +1792,8 @@ mod tests {
     /// advancement refuses AT exhaustion — typed, before any
     /// simulation mutation; never saturation, never wrap, never a
     /// deferred panic): a world one step below u64::MAX executes
-    /// that last legitimate step, and then every further step must
-    /// refuse without panicking in EITHER profile.
+    /// that last legitimate step, and then every further step
+    /// refuses typed.
     #[test]
     fn a_max_minus_one_world_advances_once_then_refuses_at_the_horizon() {
         let mut world = world_at_counters(u64::MAX - 1, 0);
@@ -1760,17 +1802,106 @@ mod tests {
         let report = world.step(&room(), &[], DT);
         assert!(report.refused.is_none(), "the last legitimate step runs");
         assert_eq!(world.tick(), u64::MAX);
-        // The horizon: the next step must refuse typed — never the
-        // `attempt to add with overflow` panic (debug) nor the
-        // silent wrap to 0 (release) the confirmation demonstrated.
-        let stepped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            world.step(&room(), &[], DT)
-        }));
-        assert!(
-            stepped.is_ok(),
-            "the step at the horizon must refuse typed, never panic"
-        );
+
+        // The horizon: the next step refuses typed, before any
+        // mutation — the very panic the round-2 RED pinned
+        // (`attempt to add with overflow` in debug, silent wrap to 0
+        // in release) is now a named refusal in BOTH profiles.
+        let report = world.step(&room(), &[], DT);
+        assert_eq!(report.refused, Some(StepRefusal::TickExhausted));
         assert_eq!(world.tick(), u64::MAX, "a refused step advances no tick");
+        assert_eq!(world.refused_steps(), 1, "the refusal counts itself");
+        assert_eq!(report.contacts, 0, "the refused step solved nothing");
+    }
+
+    /// D3 ROUND 2 — MAX: a world already at the horizon refuses
+    /// every step typed, before any mutation, and the refusals
+    /// count themselves exactly (repeated refusal).
+    #[test]
+    fn a_max_tick_world_refuses_every_step_typed_before_any_mutation() {
+        let mut world = world_at_counters(u64::MAX, 0);
+        let before_bodies = world.bodies().to_vec();
+
+        for expected_refused in 1..=3u64 {
+            let report = world.step(&room(), &[], DT);
+            assert_eq!(
+                report.refused,
+                Some(StepRefusal::TickExhausted),
+                "repeated refusal {expected_refused}"
+            );
+            assert_eq!(world.tick(), u64::MAX);
+            assert_eq!(world.refused_steps(), expected_refused);
+        }
+
+        // The refusals are the ONLY mutation: the body state is
+        // exactly what it was (the refusal bookkeeping aside,
+        // nothing moved).
+        assert_eq!(world.bodies(), before_bodies.as_slice());
+    }
+
+    /// D3 ROUND 2 — MAX−k: a world k steps below the horizon
+    /// advances EXACTLY k more steps (every one legitimate) and then
+    /// refuses — the panic the confirmation traced to k+1 frames is
+    /// a typed refusal at frame k+1.
+    #[test]
+    fn a_max_minus_k_world_advances_exactly_k_steps_then_refuses() {
+        const K: u64 = 3;
+        let mut world = world_at_counters(u64::MAX - K, 0);
+        for advanced in 1..=K {
+            let report = world.step(&room(), &[], DT);
+            assert!(
+                report.refused.is_none(),
+                "step {advanced} of {K} is legitimate"
+            );
+            assert_eq!(world.tick(), u64::MAX - K + advanced);
+        }
+        let report = world.step(&room(), &[], DT);
+        assert_eq!(report.refused, Some(StepRefusal::TickExhausted));
+        assert_eq!(world.tick(), u64::MAX, "exactly K steps advanced");
+    }
+
+    /// D3 ROUND 2 — THE REFUSAL MECHANISM ITSELF: a world whose
+    /// refused-step accounting is already at u64::MAX refuses typed
+    /// without overflowing the accounting (the counter neither wraps
+    /// nor saturates), a VALID step still advances normally (the
+    /// accounting exhaustion never blocks legitimate advancement),
+    /// and a world exhausted on BOTH counters refuses with the whole
+    /// state byte-identical.
+    #[test]
+    fn refused_steps_exhaustion_is_typed_and_never_overflows_the_accounting() {
+        // An input-invalid step at the accounting horizon: the
+        // terminal accounting is NAMED (not the dt reason) and the
+        // counter does not move.
+        let mut world = world_at_counters(5, u64::MAX);
+        let report = world.step(&room(), &[], 0.0);
+        assert_eq!(report.refused, Some(StepRefusal::RefusedStepsExhausted));
+        assert_eq!(world.refused_steps(), u64::MAX, "no overflow, no wrap");
+        assert_eq!(world.tick(), 5, "the refused step advances no tick");
+
+        // A VALID step at the accounting horizon still advances: the
+        // exhausted accounting only governs the refusal bookkeeping.
+        let report = world.step(&room(), &[], DT);
+        assert!(
+            report.refused.is_none(),
+            "legitimate advancement is unaffected"
+        );
+        assert_eq!(world.tick(), 6);
+
+        // Both counters exhausted: the typed terminal accounting,
+        // and NOTHING mutates (the whole world byte-identical).
+        let mut world = world_at_counters(u64::MAX, u64::MAX);
+        let mut encoder = Encoder::new();
+        world.encode(&mut encoder);
+        let before = encoder.into_bytes();
+        let report = world.step(&room(), &[], DT);
+        assert_eq!(report.refused, Some(StepRefusal::RefusedStepsExhausted));
+        let mut encoder = Encoder::new();
+        world.encode(&mut encoder);
+        assert_eq!(
+            encoder.into_bytes(),
+            before,
+            "the exhausted refusal mutates nothing at all"
+        );
     }
 
     /// RESTING CONTACT — the matrix's first cell: the crate spawned

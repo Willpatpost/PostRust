@@ -4442,6 +4442,61 @@ the Phase-1 work with D1+D2 RED-first.
 
 ---
 
+## P0-PLAY — the D3 tick-horizon totality (owner-ratified 2026-12-15, at `60ed29c5`)
+
+**The ruling.** The D3 review arc surfaced a residual HIGH no value-guard can
+close: a restored one-body snapshot with `tick = u64::MAX−k` is valid wire
+data that installs cleanly and then panics `k+1` frames later
+(`self.tick += 1` overflow in debug; silent wrap to 0 in release — a deferred
+D3-class panic AND a debug/release determinism divergence). The owner reviewed
+the two coherent closures presented and **RATIFIED OPTION A1: the typed
+step-admission refusal in engine-core's step path** — advancement refuses AT
+exhaustion, before any simulation mutation. Explicitly rejected: saturation
+(distinct histories must never collide — a determinism wart), wrap,
+ratification of the near-MAX residual, and deferral.
+
+**The policy (the owner's eight requirements, verbatim-dense):**
+
+1. legitimate near-horizon states (incl. `MAX−1`) stay restorable and advance
+   their remaining steps;
+2. advancement refuses AT exhaustion, BEFORE any simulation mutation;
+3. `refused_steps` exhaustion is handled explicitly and safely likewise;
+4. the refusal mechanism itself must not overflow;
+5. wire compatibility and normal-path determinism are preserved (no format,
+   fingerprint, or successful-step behavior change);
+6. the play-session composition cannot advance the player past a refused
+   dynamics tick — running frames, multi-tick catch-up frames, the paused
+   single-step gesture, AND scripted execution alike;
+7. consumers get an EXPLICIT TERMINAL EXHAUSTION OUTCOME;
+8. permanent RED-first regression coverage for MAX, MAX−1, MAX−k, REPEATED
+   REFUSAL, and BOTH counters' exhaustion, with debug/release agreement.
+
+**The implementation.** `engine-core`'s `DynamicsWorld::step` admission ladder
+gains the horizon rung: `tick == u64::MAX` refuses as the new typed
+`StepRefusal::TickExhausted` before any mutation (the admission guarantees
+`tick < u64::MAX` on every advancing path, so the closing increment cannot
+overflow); every refusal arm routes through one `refuse()` helper whose own
+accounting is guarded — at `refused_steps == u64::MAX` the outcome names the
+terminal accounting (`StepRefusal::RefusedStepsExhausted`) instead of
+overflowing, and a VALID step at the accounting horizon still advances
+normally. The engine-core decode-admission alternative was NOT taken (it
+would change wire admission for every consumer — the step path is narrower by
+design). The play composition honors the pairing on every path: each frame's
+catch-up batch is capped at the world's remaining advancement budget through
+the new `PlayerDriver::advance_observed_with_world_within` (the no-discard
+law holds — capped-off due ticks stay outstanding), the paused gesture and
+the scripted drive check the same horizon, and the frame that reaches it
+reports the terminal `FrameOutcome::Exhausted` (`StepGesture::Exhausted` for
+the gesture; `run_scripted` returns its executed count) — every further frame
+refuses identically, discards its input, and mutates nothing.
+
+**Residual, disclosed:** the hub loop currently discards the frame outcome
+(a terminal session freezes safely — every frame refuses, nothing advances);
+rendering the terminal state in the hub UI is a presentation-layer decision
+left to the owner.
+
+---
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

@@ -56,12 +56,29 @@
 //! installing anything: malformed wire bytes, an empty world, a
 //! multi-body world, a single body with the wrong authored
 //! geometry/material, and a world-level counter already at u64::MAX
-//! (a state whose next step could not advance) are all typed
+//! (a state that cannot take even one more step) are all typed
 //! refusals, and every refusal leaves the prior session untouched
-//! (never the old zero-body panic, never a partial install, never a
-//! panic deferred to a later frame). The legitimate mid-course state
-//! — center, velocity, sleep, identity, and the tick/refused-step
-//! counters below u64::MAX — restores unchanged.
+//! (never the old zero-body panic, never a partial install). The
+//! legitimate mid-course state — center, velocity, sleep, identity,
+//! and the tick/refused-step counters below u64::MAX — restores
+//! unchanged.
+//!
+//! ## The tick horizon (D3 round 2, owner-ratified 2026-12-15)
+//!
+//! The paired dynamics world's step path refuses advancement AT
+//! exhaustion — `tick == u64::MAX` is a typed
+//! [`engine_core::StepRefusal::TickExhausted`] before any simulation
+//! mutation, never saturation, never wrap, never a deferred panic —
+//! and the refused-step accounting itself is guarded the same way
+//! ([`engine_core::StepRefusal::RefusedStepsExhausted`]). The play
+//! composition honors the pairing on every path: each frame's
+//! catch-up batch is capped at the world's remaining advancement
+//! budget, so the player NEVER advances past a refused dynamics tick
+//! (running frames, multi-tick catch-up, the paused single-step
+//! gesture, and scripted execution alike), and the frame that
+//! reaches the horizon reports the terminal
+//! [`FrameOutcome::Exhausted`] — every further frame refuses
+//! identically and mutates nothing.
 //!
 //! ## The presentation contract (E9, ratified)
 //!
@@ -275,6 +292,42 @@ fn session_crate(dynamics: &DynamicsWorld) -> &DynamicBody {
 pub enum PlayPhase {
     Running,
     Paused,
+}
+
+/// One live frame's outcome — the terminal-exhaustion surface (the
+/// owner's 2026-12-15 D3 round-2 ruling). A frame either advances
+/// the session's paired ticks, or it stops at the dynamics tick
+/// horizon: the paired world has executed u64::MAX steps, its step
+/// path refuses further advancement typed, and the player NEVER
+/// advances past a refused dynamics tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameOutcome {
+    /// The frame advanced `ticks` authoritative player+dynamics tick
+    /// pairs (zero when paused without a step request, or when
+    /// nothing was due).
+    Advanced { ticks: u64 },
+    /// The frame ended at the dynamics tick horizon: `ticks` pairs
+    /// advanced this frame (the last legitimate steps), the horizon
+    /// is now terminal, and every further frame refuses identically
+    /// — nothing advances, the frame's input is discarded, and the
+    /// session state holds byte-identically.
+    Exhausted { ticks: u64 },
+}
+
+/// The paused single-step gesture's outcome (the T key's decision
+/// surface, mapped onto the same tick-horizon law as
+/// [`FrameOutcome`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepGesture {
+    /// The gesture is paused-only: a running session silently drops
+    /// it (the live clock owns advancement).
+    IgnoredWhileRunning,
+    /// Exactly one fixed tick ran (the paused debugging gesture).
+    Advanced,
+    /// The dynamics tick horizon is exhausted: the gesture refused —
+    /// the player never advances past a refused dynamics tick.
+    /// Terminal.
+    Exhausted,
 }
 
 /// Why the play session refused a dynamics-state restore. Every
@@ -518,15 +571,42 @@ impl PlaySession {
     /// executes exactly one tick with the frame's intent. A step
     /// request while running is dropped (the live clock owns
     /// advancement).
-    pub fn frame(&mut self, elapsed: Duration, intent: MoveIntent) {
+    ///
+    /// THE TICK HORIZON (the owner's 2026-12-15 D3 round-2 ruling):
+    /// the frame's catch-up batch is capped at the paired dynamics
+    /// world's remaining advancement budget
+    /// (`u64::MAX − tick`), so the player NEVER advances past a
+    /// refused dynamics tick — not in a running frame, not in a
+    /// multi-tick catch-up batch, not in the paused gesture, not in
+    /// scripted execution. The frame that reaches the horizon
+    /// reports [`FrameOutcome::Exhausted`] (terminal — every further
+    /// frame refuses identically, discards its input, and mutates
+    /// nothing).
+    pub fn frame(&mut self, elapsed: Duration, intent: MoveIntent) -> FrameOutcome {
         if self.phase == PlayPhase::Paused {
             if self.step_requested {
                 self.step_requested = false;
-                self.step(intent);
+                return match self.step(intent) {
+                    StepGesture::Advanced => self.outcome_at_horizon(1),
+                    StepGesture::Exhausted => FrameOutcome::Exhausted { ticks: 0 },
+                    // Unreachable in the paused arm (the gesture is
+                    // paused-only); the honest mapping is the no-op.
+                    StepGesture::IgnoredWhileRunning => FrameOutcome::Advanced { ticks: 0 },
+                };
             }
-            return;
+            return FrameOutcome::Advanced { ticks: 0 };
         }
         self.step_requested = false;
+        let budget = u64::MAX - self.dynamics.tick();
+        if budget == 0 {
+            // TERMINAL: the horizon is reached. The player never
+            // advances past a refused dynamics tick, so the frame
+            // advances nothing and discards its input (the paused
+            // freeze's own anti-stuck discipline — a look held at
+            // the horizon never bursts later; there is no later).
+            self.driver.clear_pending_input();
+            return FrameOutcome::Exhausted { ticks: 0 };
+        }
         let config = *self.driver.config();
         let PlaySession {
             driver,
@@ -534,21 +614,39 @@ impl PlaySession {
             dynamics,
             ..
         } = self;
-        driver.advance_observed_with_world(elapsed, intent, |state, _world, _index| {
-            let (min, max) = player_box(state.position, &config);
-            let walking = walking_velocity(&intent, state.yaw, &config);
-            let pusher = KinematicPusher {
-                min,
-                max,
-                velocity: [walking[0], state.velocity[1], walking[2]],
-            };
-            let dt = 1.0 / (DEMO_TICK_HZ as f32);
-            dynamics.step(static_room, &[pusher], dt);
-            Some(player_world_with_crate(
-                static_room,
-                session_crate(dynamics),
-            ))
-        });
+        let step = driver.advance_observed_with_world_within(
+            elapsed,
+            intent,
+            budget,
+            |state, _world, _index| {
+                let (min, max) = player_box(state.position, &config);
+                let walking = walking_velocity(&intent, state.yaw, &config);
+                let pusher = KinematicPusher {
+                    min,
+                    max,
+                    velocity: [walking[0], state.velocity[1], walking[2]],
+                };
+                let dt = 1.0 / (DEMO_TICK_HZ as f32);
+                dynamics.step(static_room, &[pusher], dt);
+                Some(player_world_with_crate(
+                    static_room,
+                    session_crate(dynamics),
+                ))
+            },
+        );
+        self.outcome_at_horizon(u64::from(step.executed_ticks))
+    }
+
+    /// The uniform frame classification: a frame that ends with the
+    /// paired dynamics at the tick horizon is TERMINAL — it advanced
+    /// its `ticks` pairs and reached the horizon no further frame
+    /// can cross.
+    fn outcome_at_horizon(&self, ticks: u64) -> FrameOutcome {
+        if self.dynamics.tick() == u64::MAX {
+            FrameOutcome::Exhausted { ticks }
+        } else {
+            FrameOutcome::Advanced { ticks }
+        }
     }
 
     /// Toggles the pause. The FREEZE edge discards the driver's
@@ -575,19 +673,24 @@ impl PlaySession {
     /// tick (the same shared composition as the live frame — the
     /// cross-cadence equality) — the E9 present-and-hold rule
     /// shows the stepped pose immediately and holds it until a live
-    /// tick opens a new interpolation window. Returns `true` when a
-    /// tick ran (the paused gesture); `false` while running (the
-    /// silent no-op — the live clock owns advancement, exactly like
-    /// every keyless gesture).
-    pub fn step(&mut self, intent: MoveIntent) -> bool {
+    /// tick opens a new interpolation window. The gesture is
+    /// paused-only (a request while running is the silent no-op —
+    /// the live clock owns advancement, exactly like every keyless
+    /// gesture), and at the dynamics tick horizon it REFUSES (the
+    /// owner's D3 round-2 law: the player never advances past a
+    /// refused dynamics tick — terminal).
+    pub fn step(&mut self, intent: MoveIntent) -> StepGesture {
         if self.phase == PlayPhase::Running {
-            return false;
+            return StepGesture::IgnoredWhileRunning;
+        }
+        if self.dynamics.tick() == u64::MAX {
+            return StepGesture::Exhausted;
         }
         self.driver.run_headless(1, |_| intent);
         let state = *self.driver.state();
         let world = self.compose_after_player_tick(&state, &intent);
         self.driver.set_world(world);
-        true
+        StepGesture::Advanced
     }
 
     /// Toggles the player camera mode with E9's snap rule at the
@@ -659,15 +762,25 @@ impl PlaySession {
     /// same shared composition as the live frame's observer — one
     /// tick of player, one tick of crate, never batched). Bypasses
     /// the phase (the fixture owns its cadence); the hub's live loop
-    /// never calls it.
-    pub fn run_scripted(&mut self, ticks: u64, intent_at: impl Fn(u64) -> MoveIntent) {
+    /// never calls it. Returns the number of tick pairs EXECUTED: a
+    /// run that reaches the dynamics tick horizon stops there (the
+    /// owner's D3 round-2 law — the player never advances past a
+    /// refused dynamics tick), so a shortfall from `ticks` is the
+    /// scripted path's terminal-exhaustion signal.
+    pub fn run_scripted(&mut self, ticks: u64, intent_at: impl Fn(u64) -> MoveIntent) -> u64 {
+        let mut executed = 0;
         for _ in 0..ticks {
+            if self.dynamics.tick() == u64::MAX {
+                break;
+            }
             let intent = intent_at(self.driver.executed_ticks_total());
             self.driver.run_headless(1, |_| intent);
             let state = *self.driver.state();
             let world = self.compose_after_player_tick(&state, &intent);
             self.driver.set_world(world);
+            executed += 1;
         }
+        executed
     }
 
     /// The player trace fingerprint (hex) — the authoritative
@@ -1037,7 +1150,7 @@ mod tests {
         let ticks = session.readout().tick;
 
         // While running: the direct call and the request both no-op.
-        assert!(!session.step(forward()));
+        assert_eq!(session.step(forward()), StepGesture::IgnoredWhileRunning);
         session.request_step();
         session.frame(frame_ns(TICK_PERIOD_NS), forward());
         assert_eq!(
@@ -1106,7 +1219,7 @@ mod tests {
         let config = session.config();
         let before = session.readout().player.position;
         session.pause();
-        assert!(session.step(forward()));
+        assert_eq!(session.step(forward()), StepGesture::Advanced);
         let after = session.readout().player.position;
         let expected = config.walk_speed / (DEMO_TICK_HZ as f32);
         assert!(
@@ -1710,46 +1823,136 @@ mod tests {
         before.assert_preserved(&session, "the u64::MAX-refused-steps snapshot");
     }
 
-    /// D3 ROUND 2 — THE TICK HORIZON AT THE PLAY LOOP (the owner's
-    /// 2026-12-15 ruling): a restored MAX−1 snapshot is a legitimate
-    /// near-horizon state — it advances its last legitimate tick
-    /// pair, and then every further frame must refuse WITHOUT
-    /// advancing the player past the refused dynamics tick: never
-    /// the two-frame panic the confirmation demonstrated (debug
-    /// overflow at dynamics.rs:678 / release silent wrap).
-    #[test]
-    fn a_max_minus_one_session_advances_once_then_refuses_every_frame() {
-        use std::panic::{catch_unwind, AssertUnwindSafe};
-
+    /// A running session restored to `short_of` steps below the
+    /// dynamics tick horizon (the wire round trip's evil twin — the
+    /// legitimate near-horizon states the owner's round-2 ruling
+    /// preserves).
+    fn session_short_of_horizon(short_of: u64) -> PlaySession {
         let mut session = PlaySession::start([0.0, 0.0, -1.0]);
         for _ in 0..20 {
             session.frame(frame_ns(TICK_PERIOD_NS), forward());
         }
         let mut bytes = session.dynamics_state();
         let tick_at = 8 + engine_core::DYNAMICS_SAVE_DOMAIN.len() + 4 + 4;
-        bytes[tick_at..tick_at + 8].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
+        bytes[tick_at..tick_at + 8].copy_from_slice(&(u64::MAX - short_of).to_le_bytes());
         session
             .restore_dynamics_state(&bytes)
-            .expect("MAX−1 is a legitimate near-horizon state");
-        assert_eq!(session.dynamics().tick(), u64::MAX - 1);
+            .expect("a near-horizon tick is a legitimate restorable state");
+        assert_eq!(session.dynamics().tick(), u64::MAX - short_of);
+        session
+    }
 
-        // Frame 1 — the last legitimate tick pair (must not panic).
-        let stepped = catch_unwind(AssertUnwindSafe(|| {
-            session.frame(frame_ns(TICK_PERIOD_NS), forward());
-        }));
-        assert!(stepped.is_ok(), "the last legitimate frame must not panic");
+    /// D3 ROUND 2 — THE TICK HORIZON AT THE PLAY LOOP (the owner's
+    /// 2026-12-15 ruling): a restored MAX−1 snapshot is a legitimate
+    /// near-horizon state — it advances its last legitimate tick
+    /// pair (the frame reports the terminal outcome the moment the
+    /// horizon is reached), and then every further frame refuses
+    /// WITHOUT advancing the player past the refused dynamics tick —
+    /// never the two-frame panic the round-2 RED pinned (debug
+    /// overflow at dynamics.rs:678 / release silent wrap).
+    #[test]
+    fn a_max_minus_one_session_advances_once_then_refuses_every_frame() {
+        let mut session = session_short_of_horizon(1);
+
+        // Frame 1 — the last legitimate tick pair: it advances, and
+        // the frame reports the terminal outcome at the horizon.
+        assert_eq!(
+            session.frame(frame_ns(TICK_PERIOD_NS), forward()),
+            FrameOutcome::Exhausted { ticks: 1 }
+        );
         assert_eq!(session.dynamics().tick(), u64::MAX);
 
-        // Frame 2 — the horizon: the frame must refuse without
-        // advancing the player, never panic.
+        // Frames 2..n — repeated refusal: nothing advances, the
+        // input is discarded, the session holds byte-identically.
         let before = SessionWitness::capture(&session);
-        let stepped = catch_unwind(AssertUnwindSafe(|| {
-            session.frame(frame_ns(TICK_PERIOD_NS), forward());
-        }));
-        assert!(
-            stepped.is_ok(),
-            "the frame at the horizon must refuse, never panic (the deferred D3 defect)"
+        for _ in 0..3 {
+            assert_eq!(
+                session.frame(frame_ns(TICK_PERIOD_NS), forward()),
+                FrameOutcome::Exhausted { ticks: 0 }
+            );
+        }
+        before.assert_preserved(&session, "the horizon frames");
+    }
+
+    /// D3 ROUND 2 — MULTI-TICK CATCH-UP: a frame that grants MORE
+    /// ticks than the horizon budget executes exactly the budget —
+    /// the player never advances past a refused dynamics tick
+    /// mid-batch — and the unexecuted due ticks stay outstanding
+    /// (the no-discard law), frozen at the terminal horizon.
+    #[test]
+    fn a_multi_tick_catch_up_frame_stops_at_the_tick_horizon() {
+        let mut session = session_short_of_horizon(3);
+        let ticks_before = session.readout().tick;
+
+        // One frame granting 5 ticks (the driver's catch-up cap is
+        // 8): the horizon budget is 3, so exactly 3 pairs advance.
+        assert_eq!(
+            session.frame(frame_ns(5 * TICK_PERIOD_NS), forward()),
+            FrameOutcome::Exhausted { ticks: 3 }
         );
-        before.assert_preserved(&session, "the horizon frame");
+        assert_eq!(session.dynamics().tick(), u64::MAX);
+        assert_eq!(session.readout().tick, ticks_before + 3);
+        assert_eq!(
+            session.readout().outstanding,
+            2,
+            "the unexecuted due ticks stay outstanding"
+        );
+
+        // The terminal hold: further frames refuse identically.
+        let before = SessionWitness::capture(&session);
+        assert_eq!(
+            session.frame(frame_ns(TICK_PERIOD_NS), forward()),
+            FrameOutcome::Exhausted { ticks: 0 }
+        );
+        before.assert_preserved(&session, "the terminal catch-up frame");
+    }
+
+    /// D3 ROUND 2 — THE PAUSED STEP GESTURE: the single-tick
+    /// debugging gesture honors the horizon — it advances the last
+    /// legitimate steps, then refuses typed (nothing advances), and
+    /// the frame-mapped request surfaces the same terminal outcome.
+    #[test]
+    fn the_paused_step_gesture_refuses_at_the_tick_horizon() {
+        let mut session = session_short_of_horizon(2);
+        session.pause();
+
+        // Two legitimate steps remain; each advances.
+        assert_eq!(session.step(forward()), StepGesture::Advanced);
+        assert_eq!(session.dynamics().tick(), u64::MAX - 1);
+        assert_eq!(session.step(forward()), StepGesture::Advanced);
+        assert_eq!(session.dynamics().tick(), u64::MAX);
+
+        // The horizon: the gesture refuses, the session holds.
+        let before = SessionWitness::capture(&session);
+        assert_eq!(session.step(forward()), StepGesture::Exhausted);
+        before.assert_preserved(&session, "the exhausted step gesture");
+
+        // The frame-mapped surface: a consumed request at the
+        // horizon is the terminal frame outcome.
+        session.request_step();
+        assert_eq!(
+            session.frame(frame_ns(TICK_PERIOD_NS), forward()),
+            FrameOutcome::Exhausted { ticks: 0 }
+        );
+        before.assert_preserved(&session, "the exhausted step-request frame");
+    }
+
+    /// D3 ROUND 2 — SCRIPTED EXECUTION: the scripted path stops at
+    /// the horizon and reports the shortfall — the player never
+    /// advances past a refused dynamics tick on the replay drive.
+    #[test]
+    fn scripted_execution_stops_at_the_tick_horizon() {
+        let mut session = session_short_of_horizon(2);
+        let ticks_before = session.readout().tick;
+
+        // Five requested, two remain: exactly two pairs execute.
+        assert_eq!(session.run_scripted(5, |_| forward()), 2);
+        assert_eq!(session.dynamics().tick(), u64::MAX);
+        assert_eq!(session.readout().tick, ticks_before + 2);
+
+        // The terminal hold: further scripted runs execute nothing.
+        let before = SessionWitness::capture(&session);
+        assert_eq!(session.run_scripted(3, |_| forward()), 0);
+        before.assert_preserved(&session, "the terminal scripted run");
     }
 }

@@ -787,6 +787,61 @@ fn observed_world_changes_apply_between_batch_steps() {
 }
 
 #[test]
+/// D3 round 2 — THE PER-CALL TICK CAP: a caller's advancement budget
+/// cuts the catch-up batch without discarding due ticks (the
+/// no-discard law holds — the unexecuted remainder stays
+/// outstanding), composes with the configured catch-up bound, and a
+/// budget above the grant leaves the batch untouched.
+fn a_per_call_tick_cap_cuts_the_catch_up_batch() {
+    let make = || {
+        let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+        state.on_ground = true;
+        PlayerDriver::with_catchup(
+            state,
+            PlayerConfig::default(),
+            CollisionWorld::new(0.0),
+            100,
+            8,
+        )
+    };
+    // 200 ms at 100 Hz: exactly 20 due ticks.
+    let batch = Duration::from_nanos(200_000_000);
+
+    // The control: the uncapped form executes the configured
+    // catch-up bound (8 of the 20 due; the other 12 stay
+    // outstanding — the no-discard law).
+    let mut control = make();
+    let step = control.advance(batch, idle());
+    assert_eq!(step.executed_ticks, 8);
+    assert_eq!(step.outstanding_ticks, 12);
+    assert_eq!(control.executed_ticks_total(), 8);
+
+    // A budget of 3 cuts the batch below the configured bound; the
+    // 17 due ticks stay outstanding (reported, never dropped).
+    let mut capped = make();
+    let step = capped.advance_observed_with_world_within(batch, idle(), 3, |_, _, _| None);
+    assert_eq!(step.executed_ticks, 3);
+    assert_eq!(step.outstanding_ticks, 17);
+    assert_eq!(capped.executed_ticks_total(), 3);
+
+    // A budget above the catch-up bound is inert (the batch equals
+    // the control's, bit-for-bit).
+    let mut inert = make();
+    inert.advance_observed_with_world_within(batch, idle(), 50, |_, _, _| None);
+    assert_eq!(bits(inert.state().position), bits(control.state().position));
+    assert_eq!(inert.executed_ticks_total(), 8);
+    assert_eq!(inert.outstanding_ticks(), 12);
+
+    // A zero budget executes nothing, exactly as a zero-due frame
+    // (the elapsed time still accrues).
+    let mut zero = make();
+    let step = zero.advance_observed_with_world_within(batch, idle(), 0, |_, _, _| None);
+    assert_eq!(step.executed_ticks, 0);
+    assert_eq!(step.outstanding_ticks, 20);
+    assert_eq!(zero.executed_ticks_total(), 0);
+}
+
+#[test]
 fn no_discard_accounting() {
     let mut driver = PlayerDriver::with_catchup(
         PlayerState::spawn([0.0, 0.0, 0.0]),
