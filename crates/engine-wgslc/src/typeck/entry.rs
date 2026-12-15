@@ -114,7 +114,7 @@ impl<'a> Checker<'a> {
         }
         if let Type::Struct(struct_ty) = self.module.ty(ty).clone() {
             for member in &struct_ty.members {
-                let member_span = span;
+                let member_span = member.span;
                 let Some((binding, invariant)) = self.io_binding(&member.attrs, member_span)?
                 else {
                     return Err(self.error_at(

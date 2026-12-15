@@ -532,6 +532,7 @@ impl<'a> Checker<'a> {
                     name: member.name.clone(),
                     ty,
                     attrs,
+                    span: member.span,
                 });
             }
             if members.is_empty() {

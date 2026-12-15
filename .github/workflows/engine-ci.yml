@@ -253,10 +253,24 @@ jobs:
       # corpus acceptance (the build's @core splice reproduced). The
       # cross-validation oracle against naga runs inside the renderer
       # shard; this step is the frontend's standalone gate.
+      # (orchestrator pin, 2026-12-16) The wgslc leg joins the count
+      # census: an uncounted pass/fail leg cannot catch silent test
+      # deletion. MEASURED 30/0/6 at 51e6e861 (E6-2's layout battery:
+      # 23 frontend + 7 layout tests, 6 result lines); the selftest
+      # mirror rides the same lease.
       - name: Tests (engine-wgslc — the WGSL frontend's corpus)
         if: runner.os == 'Linux'
         shell: bash
-        run: cargo test --locked -p engine-wgslc
+        run: |
+          set -o pipefail
+          cargo test --locked -p engine-wgslc 2>&1 | tee tests-wgslc.log
+          passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-wgslc.log)
+          ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-wgslc.log)
+          results=$(grep -o 'test result:' tests-wgslc.log | wc -l)
+          echo "wgslc corpus: $passed passed, $ignored ignored, $results test-result lines (expected 30 / 0 / 6)"
+          [ "$passed" -eq 30 ] || { echo "WGLSC COUNT MISMATCH: $passed != 30"; exit 1; }
+          [ "$ignored" -eq 0 ] || { echo "WGLSC IGNORED MISMATCH: $ignored != 0"; exit 1; }
+          [ "$results" -eq 6 ] || { echo "WGLSC RESULT-LINE MISMATCH: $results != 6"; exit 1; }
       - name: Build
         run: cargo build --workspace
       # R16 (the K2-C1 final-review activation-isolation check): the

@@ -275,6 +275,26 @@ fn entry_point_errors_refuse_with_an_entry_rule() {
 }
 
 #[test]
+fn entry_struct_member_diagnostics_point_at_the_member() {
+    let missing_binding = "struct Out {\n    @location(0) a: vec4<f32>,\n    b: vec4<f32>,\n};\n@vertex\nfn main() -> Out {\n    var o: Out;\n    return o;\n}\n";
+    let missing_error = error(missing_binding);
+    assert_eq!(
+        missing_error.rule, "entry/struct-binding",
+        "{missing_error}"
+    );
+    assert_eq!(
+        (missing_error.line, missing_error.column),
+        (3, 5),
+        "{missing_error}"
+    );
+
+    let bad_type = "struct Out {\n    @location(0) a: mat4x4<f32>,\n};\n@vertex\nfn main() -> Out {\n    var o: Out;\n    return o;\n}\n";
+    let type_error = error(bad_type);
+    assert_eq!(type_error.rule, "entry/binding-type", "{type_error}");
+    assert_eq!((type_error.line, type_error.column), (2, 5), "{type_error}");
+}
+
+#[test]
 fn errors_name_the_file_and_the_source_line() {
     let error = engine_wgslc::parse_with_name("sample.wgsl", "fn f() {\n  let x: f32 = 1u;\n}\n")
         .unwrap_err();
