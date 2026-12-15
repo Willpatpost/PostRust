@@ -4655,6 +4655,8 @@ Commands, exit statuses, and tree SHAs: the PR body.
 
 ---
 
+---
+
 ## AUTHOR1-PHASE-1 — the §8 multi-object authoring rulings (owner-ratified 2026-12-15T23:45Z, at `c7d56e56`)
 
 **The rulings.** The Phase-1 authoring lane escalated the reparenting
@@ -4739,6 +4741,251 @@ admission's own pinned dangling text surfaces); the hub's parent-entry commit
 mints the atomic `SceneOp::Reparent` record and refreshes the held machine's
 working pose (the local changed underneath it — clean, the reparent is
 durable at commit).
+
+---
+
+## ASSET-GC — the non-destructive asset inventory and retention-policy design (2026-12-15)
+
+**The mandate.** The owner's standing ruling (the 2026-12-14 product-expansion
+directive, recorded at [P0-EDITOR](#p0-editor--the-2026-12-14-product-expansion-owner-directive-2026-12-14t2330z-at-1233599)'s standing-rulings block): *"asset GC —
+non-destructive inventory + retention design ONLY (protect
+saved heads/recoverable history/undo-reachable/backups/shared refs/in-flight
+publication; no destructive collection w/o separate authorization)."* This
+entry is that design — D2-OD-7's owner-gated bounded-sweep question answered
+as a DESIGN, never an implementation. **ZERO destructive code landed**: no
+collector exists, no CLI mode was added, no file this PR touches is code; the
+collection shapes below describe what a FUTURE, separately authorized lane
+COULD do, and every one of them is gated on an explicit owner authorization
+this entry does not grant.
+
+**The method.** Read-only source survey at `ed5588b1` (the E-6-3 settled
+main): every stored-asset class enumerated with its writer, its on-disk
+form, its referencing chain, and its lifecycle TODAY; the existing
+deletion sites classified (production vs test teardown); the existing
+reachability machinery (reclaim's survivor partition, dark reachability's
+live-set model) read as the precedent vocabulary. Reproduction in §5.
+
+### 1. The asset inventory — every class the engine produces or references
+
+Three residences. **The project tree** (the user's authored unit —
+`ProjectRuntime::create` founds `store.db` + `journal.t1` +
+`assets/` lazily, `app.rs:109`–`:143`; the sample generator's directory
+pin is exactly `assets/`, `journal.t1`, `journal.t1.lock`, `store.db`,
+`app/sample.rs:287`–`:301`): 
+
+| Class | Lives at | Referenced by | Lifecycle today |
+|---|---|---|---|
+| **Campaign store** | `store.db` — SQLite, WAL+FULL verified by query at open (`sqlite.rs:3`–`:4`, `:453`–`:481`) | the editor session; the head row | append-only revision chain; rotation; reclamation only when separately driven |
+| **Content objects** | `store.db` `objects(hash,domain,bytes)` — content-addressed, insert-once | revision records' `content_refs`; composite manifests; checkpoint indexes | hash-verified every read; deletion ONLY through the audited reclaim PASS 2 (`sqlite/reclaim_exec.rs:595`–`:635`) |
+| **Revision records** | `store.db` `records(hash,bytes,epoch,parent,idem,kind,tick)` + the partial `idem` unique index | the `meta` head row; descendants' parent links; `depends_on` | append-only; the chain IS the recoverable history |
+| **The T1 journal** | `journal.t1` (+ `.lock`, `.active`, `.generations`, rotated `journal-<nanos>.t1` generations) | the `.active` pointer; the ownership record is the retirement authority | append-only, one fsync per committed transaction; rotation re-anchors survivors into a fresh generation and RETIRES (never deletes) the old file (`rotation.rs:11`–`:13`) |
+| **Authored art assets** | `assets/<64-hex>` — one file per content identity, no extension (`assets.rs:33`–`:43`, `:243`–`:245`) | scene revisions' `AssetRef{kind,hash}` sections (`scene.rs` asset wire; two kinds: `StaticMesh`, `SkinnedMesh`, `scene.rs:248`–`:262`) | staged publication (temp inside `assets/`, write+flush+verify+atomic rename+double dir sync, `assets.rs:558`–`:683`); **the retention floor: never deleted, never repaired, never renamed over** (`assets.rs:76`–`:86`) |
+| **Publication staging temps** | `assets/.<hex>.tmp-<pid>-<seq>` | nothing — unaddressable by identity | inert on interruption; **never read, never swept** (a sweep could delete a concurrent writer's temp, `assets.rs:375`–`:379`) |
+| **(legacy provider only)** | `HEAD`, `HEAD.lock`, `HEAD.tmp`, `objects/<hex>`, `quarantine/<name>`, `MIGRATED` | the HEAD protocol | non-production (`StoreLocation::Directory`); unreferenced objects quarantined at open — preserved, never deleted |
+
+**The wider artifact families** (outside the live project tree): backup
+sets (caller-named directories holding a SQLite **native-backup page
+copy** — not `VACUUM INTO` — plus the journal, the v5 asset payloads, and
+an atomically published `MANIFEST` v3/4/5; **no rotation, no retention, no
+pruning exists** — offline, single-set, never-overwriting,
+`backup.rs:81`–`:89`, `:1220`–`:1499`); replay packages
+(`report.txt` + `inputs/reference-room/layout.json` — a compile-time
+embedded input — + `checkpoints/checkpoint-<tick>.bin`, written every 30
+ticks and **pruned to the 5 most recent** — the engine's one existing
+bounded-deletion policy, touching only engine-owned artifact names
+(`replay_checkpoint.rs:100`, `:106`, `:160`–`:187`, `:226`–`:236`;
+`replay_report.rs:611`–`:681`)); editor preferences (the user config dir —
+`~/.config/postrust/preferences.bin` &c. — never inside a project,
+atomic tmp+rename, flock-serialized, `preferences.rs:7`–`:13`,
+`:117`–`:134`, `:137`–`:160`); repo-tracked authoring inputs
+(`examples/*.glb`, `sample/crate-mesh.glb`,
+`crates/engine-slice/assets/reference-room/*`); build-time shader
+artifacts (the 43-file WGSL corpus compiled to 20 `.spv` modules in
+`OUT_DIR` by build.rs — include_bytes!-consumed, never committed, never
+runtime-written); opt-in soak-evidence directories (`manifest.json` +
+`*.jsonl`, exclusive-create, `soak_evidence.rs:47`, `:842`–`:847`).
+
+**Never persisted**: the GPU/runtime residency (textures, the glyph
+atlas, procedural textures, proxy/populated/lit meshes, the skeletal
+arena, skin/clip assets admitted under the R4-1b bounds —
+`gltf_skin.rs:105`, `:114`), frame captures (`CapturedFrame` bytes go to
+a stdout digest line only, `corner_demo.rs:1760`–`:1768`), audio (zero
+audio assets — deterministic synthesis, `audio_synth.rs:1`–`:16`), and
+the NPC world save section (a codec over bytes inside the spine save,
+`npc_world_save.rs:99` — no file of its own). `campaign.db` is fixture
+naming for the same store schema, not a distinct artifact.
+
+**The deletion census** (measured, §5): 872 `remove_*` grep hits across
+`crates/`; the production deletions are exactly four families — (a)
+own-staging-temp cleanup in the atomic-publication patterns (assets,
+preferences, backup manifest/restore claims — each removing only a temp
+or a file the same attempt created); (b) the audited reclamation
+execution (records newest-first, then hash-authenticated MANDATORY
+objects; a mismatched file at an audited name is PRESERVED evidence;
+deferred identities never touched, `local/reclaim_exec.rs:1191`–`:1253`,
+`medium.rs:733`–`:758`); (c) the checkpoint retention prune + reset
+(engine-owned names only); (d) the retired-journal-generation removal in
+the crossing's authorized reclaim pass, gated on the ownership record
+(`rotation.rs:280`–`:291`). Everything else is test-module scratch
+teardown.
+
+### 2. The reachability map — the protected categories and their semantics
+
+The ruling names six categories. For each: what it IS in this engine, and
+how a non-destructive pass would DISTINGUISH it. The unifying precedent
+is `dark_reachability.rs`'s own law — *"the live set is EVIDENCE for a
+future sweep, never reclamation authority: an identity absent from one
+walk's live set is not thereby authorized to be deleted"* — and the
+fail-closed defaults everywhere: an undecodable revision ends the walk;
+an unrecognized domain family refuses typed; an identity that cannot be
+PROVEN protected-or-unreachable is protected.
+
+- **Saved heads** — the store's `meta` head row and the revision it
+  names; the active journal generation via `.active`; the newest
+  scene-family revision (what `scene::load` serves). Distinguished by:
+  reading the head through the medium's own verified reads (never a
+  caller's guess). Everything head-referenced is live by definition.
+- **Recoverable history** — the ENTIRE revision chain below the head
+  (recovery walks, ancestry, checkpoints make every revision
+  recoverable), plus retired journal generations until reclamation, plus
+  quarantine evidence (preserved by law). Distinguished by: the
+  chain walk itself. **Consequence for `assets/`**: an asset referenced
+  by ANY revision in the chain — not only the head — is protected; the
+  backup tool's `referenced_assets_in_captured_db` already enumerates
+  exactly this reachable inventory from a store alone, read-only
+  (`backup.rs:1632`–`:1694`) — the mark phase's natural seam.
+- **Undo-reachable** — strictly a SUBSET of recoverable history: the M4
+  journal-as-undo window (the newest 128 consecutive scene-family
+  before/after pairs recovered at open) plus the in-session op stack
+  (`app/journal.rs`, DECISIONS [M4 journal undo](#m4-journal-undo)).
+  Subsumed by the whole-chain rule; recorded separately because undo is
+  the category a head-only reachability analysis would wrongly prune.
+- **Backups** — backup sets live in caller-named directories OUTSIDE the
+  project root. Distinguished by: scope construction — a collector
+  scoped to one project root cannot touch them; the design makes that
+  scope boundary a hard precondition, and a set's own assets are its
+  private copies (restore re-materializes them by staged rename).
+- **Shared references** — one content identity referenced from multiple
+  objects/revisions/documents (the store's dedup law: same bytes = one
+  asset), plus the replay packages' `inputs/` copies and the
+  compile-time embedded inputs. Distinguished by: reference COUNTS over
+  distinct reachable roots — dark reachability's per-chunk counting
+  shape (`dark_reachability.rs:60`–`:67`); an identity shared by any
+  surviving root is DEFERRED (reclaim's own partition invariant,
+  `execution.rs:9`–`:62`).
+- **In-flight publication** — the staging temps
+  (`assets/.<hex>.tmp-*`, `MANIFEST.tmp`, `preferences.tmp`,
+  `HEAD.tmp`, `.active.tmp`): unaddressable, bounded by interrupted
+  attempts, and protected by the FA-06 no-sweep law — the same-identity
+  prefix is NOT proof of abandonment. Distinguished by: NAME SHAPE ONLY
+  (dot-prefix + `.tmp-` + pid), and the design's rule is stronger than
+  today's: any temp present during a mark pass marks the whole identity
+  contested and the pass reports rather than classifies.
+
+For the STORE's own content, reachability is already defined law — the
+survivor-exclusion walk and Mandatory/Deferred partition
+(`execution.rs:9`–`:62`), the permanent classes (the founding, the MK
+checkpoint metadata — "never GC'd", `reclaim.rs:14`–`:16`), the
+namespace-collision conservatism (`ancestry_accounting.rs:82`–`:101`),
+and the journal ownership record ("a shared directory's foreign
+`journal-*.t1` files are never deletion candidates",
+`rotation.rs:280`–`:291`). The asset-GC design EXTENDS this vocabulary
+to `assets/`; it does not replace or bypass it.
+
+### 3. The retention-policy design — what a collector COULD do, never executed
+
+**Option A — mark-only.** A read-only pass that computes the
+reachability partition (live / history-reachable / undo-reachable /
+contested-temp / unclassifiable-protected) and returns it as DATA —
+dark_reachability's exact shape, bound to the real project: walk the
+chain from the verified head through the medium's own reads, decode each
+scene-family revision's asset-reference section (the backup inventory's
+seam), count references per identity, and report. Writes nothing inside
+the project tree (a persisted artifact, if the owner ever wants one,
+gets its own explicitly named advisory file — never a store record).
+Safeguards inherited by construction: read-only opens; quiescence via
+the backup tool's `JournalGuard` try-acquire shape (a live session
+refuses, never blocks, `backup.rs:623`–`:662`); head-stability fencing
+(read the head before and after, `backup.rs:1283`–`:1306`); bounded
+walks under the existing 2²⁰ ceilings; fail-closed classification
+(undecodable ⇒ protected; unknown family ⇒ typed refusal).
+
+**Option B — advisory reports.** The same partition surfaced as a CLI
+report (an `--asset-report`-class mode on the existing binary, the
+replay modes' own precedent): per-class counts and byte totals, the
+protected-set sizes, the candidate set, and — decisive under today's
+law — the honest headline that the candidate set is EMPTY for any store
+whose revisions all survive: the files-never-deleted floor means
+`assets/` collects nothing until a separately authorized reclamation has
+retired the referencing revisions. The report is what the owner reviews
+before ANY further authorization; it names its tree SHA, its walk bound,
+and its refusal count. Costs are the walk's own (O(chain), the same
+class as every recovery walk — measured before any claim, per the
+measurement law).
+
+**Option C — explicit owner-confirmed collection** (the shape only; NOT
+authorized, NOT implemented): a future destructive lane would have to
+ride the reclaim protocol's spine, adapted per class —
+1. a separate owner authorization naming the class and the policy
+   (this entry grants nothing);
+2. **audit before deletion** — the eligibility ledger appended to the
+   canonical chain BEFORE any destructive action, verified against
+   still-present bytes, digests recomputed, retention window checked
+   (reclaim's Phase A, `reclaim.rs:1`–`:11`);
+3. the six protected categories as HARD PRECONDITIONS in the partition
+   (any staging temp anywhere ⇒ the identity is deferred; any
+   undecodable revision ⇒ the pass refuses; backup sets out of scope by
+   construction; shared identities deferred; undo-reachable folded into
+   history-reachable; heads permanent);
+4. **hash-authenticated deletion only** — never a filename match
+   (`local/reclaim_exec.rs:1222`–`:1223`);
+5. **quarantine-first, reversible**: move candidates to a project-local
+   quarantine with `.reason` sidecars (the local medium's own
+   discipline), with actual unlink only after a SECOND owner
+   confirmation and a configurable grace window — strictly more
+   conservative than reclaim's two-pass schedule;
+6. idempotent, restartable, deterministic (fixed-order walks; no
+   wall-clock input in any published record — the P5 wall-clock lesson);
+7. permanent RED-first witnesses for every refusal and protection arm
+   BEFORE the first real pass; and
+8. the checkpoint class stays EXEMPT (its own bounded retention already
+   rules it), and the staging temps stay under the FA-06 no-sweep law
+   unless the owner separately rules a bounded-age, no-live-writer
+   sweep.
+
+**What is collectible under each policy, stated plainly**: today —
+nothing (Option A/B report zero candidates while the floor holds);
+after a separately authorized revision reclamation — the assets
+unreferenced by ALL surviving revisions, through the audited chain
+only; never — heads, history, undo windows, backups, shared
+identities, temps (absent a separate ruling), quarantine evidence, and
+the permanent store classes.
+
+### 4. Interlocks with standing law
+
+The files-never-deleted floor and OD-7 (R2 §3.3 — "referenced = alive";
+this design is OD-7's bounded-sweep half, delivered as design);
+FA-06's staged publication and no-sweep rule; M4's undo-as-journal
+(meaning undo reachability is chain reachability — a head-only
+analysis is the design's named trap); P5's determinism (no wall clock
+in published records); the 2²⁰ traversal ceilings; the backup
+ownership record and the checkpoint ownership predicate (both cited in
+§2); and reclaim's audit-before-deletion spine (the protocol Option C
+inherits). No test, no pin, no count moves — this landing is
+documentation only.
+
+### 5. Reproduction
+
+At `ed5588b1` (this PR's base), with the commands embedded in each
+evidence file under `~/.local/state/opencode/assetgc-evidence/`:
+`census-domain-tags.txt` (every `postrust/` + `sektor7/` wire-domain
+tag — the persisted-family inventory, 30 `postrust/` + 32 `sektor7/`
+distinct tags), `census-filenames.txt` (on-disk artifact filename
+literals), `census-deletion-sites.txt` (the 872-hit deletion census
+and its production/test classification). The docs gate
+(`scripts/ci-docs-gate.sh`) runs green on the changed tree (commands
+and exit status in the PR body); no other gate is affected by a
+docs-only change.
 
 ---
 
