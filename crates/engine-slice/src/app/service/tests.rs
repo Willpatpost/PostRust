@@ -3768,7 +3768,7 @@ fn fa07_a_save_reanchors_at_zero_additional_record_reads() {
 /// on the f32 grid); at larger magnitudes the cancellation error of
 /// the re-association grows with the ulp of the chain's
 /// intermediates (MEASURED: a representative 1e6-scale chain with
-/// opposite-sign ancestors round-trips one ulp off, 0.0625), and
+/// opposite-sign ancestors round-trips one ulp off, 0.03125), and
 /// the deterministic tolerance REFUSES the op typed — installing
 /// NOTHING — once that error crosses
 /// [`REPARENT_WORLD_TOLERANCE`]; the overflow arm (requirement 7)

@@ -155,14 +155,14 @@ impl JournalUndo {
         // exist), and the ladder's later value ops carry the same
         // recorded choice for their own non-translation revisions:
         // a TRANSFORM-ONLY revision (the step-2 seam: the same
-        // translation, a new rotation or scale) and a PARENT-ONLY
-        // revision (the step-3 seam: the same translation, a new
-        // parent edge) are equally not undoable moves — the
-        // structural undo of a parented removal is D3's restore
-        // primitive, and an op-stack `SceneField::Parent` variant
-        // was considered and rejected (the recorded choice's own
-        // shape: the pair-diff stays translation-only, no phantom
-        // step class grows beside it). The pre-fix walk diffed
+        // translation, a new rotation or scale) is not an undoable
+        // move. A PARENT-CHANGED revision is different (the
+        // owner's 2026-12-15 reparenting ruling, requirement 3):
+        // the walk serves it as the COMBINED Reparent op — the
+        // recorded parent refs and local triples from the SAME
+        // revision pair, restored together, never a phantom
+        // translation-only step that would leave the wrong parent
+        // installed (see the pairing below). The pre-fix walk diffed
         // translations only and
         // minted a PHANTOM pair for it — an undo step that
         // "restores" an already-current translation, consuming

@@ -108,6 +108,12 @@ use super::viewport;
 /// reads the id back; no other consumer mints 1).
 pub(super) const VIEWPORT: FocusOwner = FocusOwner::new(1);
 
+/// The GROUNDED machine's held sentinel (no object): above every
+/// id the watermark can mint (the checked-add overflow refusal
+/// bounds the watermark below `u64::MAX`), so it names no target
+/// any document can hold.
+const HELD_NONE: u64 = u64::MAX;
+
 /// The shell's pending-interaction transition for an editor edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum InteractionDrive {
@@ -215,6 +221,28 @@ impl EditMachine {
     /// unification's machine half).
     pub(super) fn held(&self) -> u64 {
         self.held
+    }
+
+    /// GROUNDS the machine (the delete-to-empty honesty, the pr283
+    /// review's MEDIUM-2): no object is held — the sentinel names
+    /// no removable target (the watermark law keeps every real id
+    /// below `u64::MAX`; the mint's checked add refuses there), so
+    /// the grounded machine picks nothing, renders nothing, drags
+    /// nothing, and the save/play gestures take the
+    /// empty-scene-explicit refusals. The next selection edge (a
+    /// create, a row press, a pick) re-arms it.
+    pub(super) fn ground(&mut self) {
+        self.held = HELD_NONE;
+        self.translation = [0.0; 3];
+        self.saved = [0.0; 3];
+        self.selected = false;
+        self.drag = None;
+    }
+
+    /// Whether the machine is GROUNDED (no object held — the
+    /// emptied document's honest state).
+    pub(super) fn grounded(&self) -> bool {
+        self.held == HELD_NONE
     }
 
     /// Retargets the machine to `id` at its durable translation,

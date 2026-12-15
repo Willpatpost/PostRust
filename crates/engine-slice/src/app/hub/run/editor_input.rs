@@ -2540,8 +2540,9 @@ mod tests {
         // The chain the design names: 2 grows from 1, then 3 from
         // 2 — each re-parent through the live router (row press,
         // parent field, typed id, Enter). A row press on a
-        // NON-first row selects that row's stable id and leaves
-        // the machine's pick alone (the crate-ray's own gesture).
+        // NON-first row selects that row's stable id AND retargets
+        // the machine to it (the Phase-1 stable-ID unification —
+        // the block below pins the retargeted pose).
         batch.begin(&mut hub);
         for (point, id, parent) in [(ROW_1_POINT, 2u64, 1u64), (ROW_2_POINT, 3, 2)] {
             for event in [button(true, point), button(false, point)] {

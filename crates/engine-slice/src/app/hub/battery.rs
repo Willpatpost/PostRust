@@ -4338,4 +4338,168 @@ pub(super) mod tests {
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    /// WITNESS (the pr283 review's MEDIUM-1, RED at the pushed
+    /// head): a NON-FIRST mesh-bearing object's committed move must
+    /// set the composition stale — its placed mesh re-places at the
+    /// new pose. At the defect the staleness gate covered the FIRST
+    /// object alone (the single-object legacy), so the mesh FROZE at
+    /// the old pose while the box moved.
+    #[test]
+    fn author1_r1_a_nonfirst_mesh_move_replaces_its_placement() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Stale Mesh").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // A second object whose mesh arrives through a definition,
+        // placed at its pose (the slice-(c) fixture shape).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let registered = state
+                .service
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    crate::app::hub::import::admitted_mesh_envelope(&fs::read(&mesh_path).unwrap()),
+                )
+                .unwrap();
+            let pallet = state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            let definition = state
+                .service
+                .create_definition("Pallet Mesh".to_owned(), vec![registered.reference])
+                .unwrap();
+            state
+                .service
+                .set_object_definition(pallet, Some(definition))
+                .unwrap();
+            state.composition.stale = true;
+            state.composed_program().expect("the placement composed");
+        }
+        // Select the PALLET (row 1 — a NON-first mesh-bearing
+        // object) and commit a numeric translation edit: the
+        // placement must go STALE (the mesh re-places at the new
+        // pose).
+        hub.project_press(None, Some(1), None, false);
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("3.0");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.composition.stale,
+                "the non-first mesh-bearing object's committed move set the composition stale"
+            );
+            let program = state
+                .composed_program()
+                .expect("the staleness recomposed the placement");
+            for vertex in &program.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 3.0 && vertex.pos[0] <= 4.0 && vertex.pos[2] == 1.0,
+                    "the mesh re-placed at the moved pose [3, 0, 1]: {:?}",
+                    vertex.pos
+                );
+            }
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the pr283 review's MEDIUM-2, RED at the pushed
+    /// head): delete-to-empty GROUNDS the machine — the Save and
+    /// Play gestures on the emptied document take the
+    /// empty-scene-explicit refusals (never an error naming the
+    /// REMOVED object, never a phantom crate rendered by Play). At
+    /// the defect the machine kept the removed id: Save errored
+    /// "the scene has no object with ID …" and Play started a
+    /// session rendering a 36-vertex phantom crate.
+    #[test]
+    fn author1_r2_delete_to_empty_grounds_the_machine_for_every_consumer() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Empty Ground").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // Delete down to empty through the editor (the born crate —
+        // row 0).
+        hub.project_press(None, Some(0), None, false);
+        hub.apply(Action::DeleteObject);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.service.objects().is_empty(), "the document emptied");
+        }
+        // SAVE on the emptied document: the empty-scene-explicit
+        // refusal, never the removed object's id.
+        hub.apply(Action::Save);
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("the empty scene holds no object"),
+            "the emptied save names the empty scene itself: {:?}",
+            hub.error
+        );
+        // PLAY on the emptied document: the same explicit refusal —
+        // never a phantom crate.
+        hub.apply(Action::Play);
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("the empty scene holds no object"),
+            "the emptied play names the empty scene itself: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.play.is_none(),
+                "no play session started on the emptied document"
+            );
+        }
+        // A fresh create re-arms the machine (the recovery path).
+        hub.apply(Action::CreateObject);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.service.objects().len(),
+                1,
+                "the create re-armed the scene"
+            );
+            assert_eq!(
+                state.outliner.selected(),
+                Some(2),
+                "the new object selected"
+            );
+        }
+        hub.apply(Action::Play);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.play.is_some(),
+                "the play session starts again once an object exists"
+            );
+        }
+        hub.apply(Action::Stop);
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

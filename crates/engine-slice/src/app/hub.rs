@@ -256,18 +256,31 @@ impl ProjectScreen {
                     self.refusal = Some(error.to_string());
                 }
             }
-            // M5: a committed edit of the FIRST object moves its
-            // placed mesh's pose — the next hub frame re-attaches
-            // the composition at the commit (a committed edit of any
-            // OTHER object changes no placed pose; the composition
-            // embeds only the first object's translation today, the
-            // slice-(c) per-object placement generalizes it).
-            if id == self.first_object_id() {
+            // M5 + the pr283 review's MEDIUM-1: a committed edit of
+            // the composition's ANCHOR (the first object — the
+            // pinned M2/M4 recompose law) or of ANY mesh-bearing
+            // object moves a placed mesh's pose — the next hub frame
+            // re-attaches the composition at the commit (the
+            // per-object placement the arc promises, never the
+            // single-object legacy alone).
+            if id == self.first_object_id() || self.mesh_bearing(id) {
                 self.composition.stale = true;
             }
         }
         let picked = self.edit.selected().then_some(self.edit.held());
         self.outliner.sync_from_viewport(picked);
+    }
+
+    /// Whether an object is MESH-BEARING (the per-object placement
+    /// staleness gate, the pr283 review's MEDIUM-1): the object's
+    /// own asset section or its instantiated definition can place a
+    /// mesh, so a committed move of THIS object must re-compose —
+    /// every selected/moved object's mesh, not the first alone
+    /// (the single-object legacy the arc replaces).
+    fn mesh_bearing(&self, id: u64) -> bool {
+        self.service
+            .object_with(id)
+            .is_some_and(|object| !object.assets.is_empty() || object.definition.is_some())
     }
 
     /// The document's first object's id — the M5 placed-mesh
@@ -357,16 +370,22 @@ impl ProjectScreen {
                 }
                 None => {
                     // The undo-of-a-mint: the minted object is gone —
-                    // displace and retarget to the first remaining.
+                    // displace and retarget to the first remaining,
+                    // GROUNDING the machine on the emptied document
+                    // (the MEDIUM-2 honesty).
                     self.outliner.displace();
-                    if let Some(first) = self.service.objects().first() {
-                        self.edit.retarget(first.id, first.translation);
+                    match self.service.objects().first() {
+                        Some(first) => self.edit.retarget(first.id, first.translation),
+                        None => self.edit.ground(),
                     }
                 }
             }
             self.composition.stale = true;
         }
-        if outcome.object == Some(self.first_object_id()) {
+        if outcome
+            .object
+            .is_some_and(|id| id == self.first_object_id() || self.mesh_bearing(id))
+        {
             self.composition.stale = true;
         }
         true
@@ -444,11 +463,12 @@ impl ProjectScreen {
                 if let Err(error) = self.service.record_completed_edit(id, before, after) {
                     self.refusal = Some(error.to_string());
                 }
-                // M5: the committed numeric edit moves the working
-                // translation past the placed composition when the
-                // held object IS the composition's anchor (the same
-                // staleness a committed drag sets).
-                if id == self.first_object_id() {
+                // M5 + the pr283 review's MEDIUM-1: the committed
+                // numeric edit moves the working translation past
+                // the placed composition whenever the edited object
+                // is the composition's anchor or mesh-bearing (the
+                // same staleness a committed drag sets).
+                if id == self.first_object_id() || self.mesh_bearing(id) {
                     self.composition.stale = true;
                 }
             }
@@ -671,6 +691,14 @@ impl Hub {
             self.error = Some("Commit or cancel the entry before playing.".to_owned());
             return;
         }
+        // The pr283 review's MEDIUM-2: the emptied document names
+        // the empty scene itself (never a phantom crate rendered
+        // from a removed id).
+        if state.edit.grounded() {
+            self.error =
+                Some("the empty scene holds no object to play — create an object first".to_owned());
+            return;
+        }
         self.error = None;
         // The runtime derives from the HELD object's COMPOSED world
         // pose (Phase 1, slice f — the room the author sees is the
@@ -836,8 +864,16 @@ impl Hub {
         match state.service.remove_object(id) {
             Ok(removed) => {
                 state.outliner.displace();
-                if let Some(first) = state.service.objects().first() {
-                    state.edit.retarget(first.id, first.translation);
+                match state.service.objects().first() {
+                    Some(first) => {
+                        state.edit.retarget(first.id, first.translation);
+                    }
+                    // The pr283 review's MEDIUM-2: delete-to-empty
+                    // GROUNDS the machine (never the removed id —
+                    // the save/play gestures take the
+                    // empty-scene-explicit refusals, no phantom
+                    // crate).
+                    None => state.edit.ground(),
                 }
                 if let Err(error) = state.service.record_removed(removed) {
                     state.refusal = Some(error.to_string());

@@ -183,6 +183,14 @@ impl Hub {
             self.error = Some("Release or cancel the drag before saving.".to_owned());
             return;
         }
+        // The pr283 review's MEDIUM-2: the emptied document names
+        // the empty scene itself (the P2-2 explicit-at-the-door
+        // law — never an error naming a removed object).
+        if state.edit.grounded() {
+            self.error =
+                Some("the empty scene holds no object to save — create an object first".to_owned());
+            return;
+        }
         // The save gesture writes the HELD object's working
         // translation (the stable-ID unification: whichever object
         // the author last selected is the working surface the Save

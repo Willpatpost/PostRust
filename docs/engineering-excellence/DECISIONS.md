@@ -4700,7 +4700,7 @@ grid (`service/edits.rs`'s `author1_d_the_reparent_world_preservation_boundary_i
 room-scale attach/detach round-trips bit-identically). At larger magnitudes
 the re-association's cancellation error grows with the ulp of the chain's
 intermediates: a representative 1e6-scale chain with opposite-sign ancestors
-round-trips ONE ULP off (0.0625), and `ulp/2` crosses the 1e-3 tolerance
+round-trips ONE ULP off (0.03125), and `ulp/2` crosses the 1e-3 tolerance
 where intermediates leave the ~2^14 band (~16 km — far beyond the product's
 room-scale domain). The PROPOSED deterministic policy, implemented for
 ratification: **the round-trip error must land within
