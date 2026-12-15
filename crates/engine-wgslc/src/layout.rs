@@ -43,24 +43,22 @@ impl LayoutClass {
         }
     }
 
-    const fn rounds_to_sixteen(self) -> bool {
-        matches!(self, Self::Uniform)
-    }
-
+    // WGSL 14.4 (naga 29.0.4's proc/layouter.rs, the ONE table): memory
+    // layout is ADDRESS-SPACE INDEPENDENT — there is no std140-style
+    // re-rounding of arrays/structs/matrix columns in any class. The
+    // #284 review's MEDIUM correction: the former Uniform-class
+    // rounds_to_sixteen diverged from WGSL on valid non-corpus shapes
+    // (struct{a:f32} 16/16 vs the spec's 4/4; mat2x2 re-rounded vs the
+    // column alignment's own 8). The class survives for address-space
+    // bookkeeping only; the layout math below is class-independent.
     fn array_alignment(self, element_alignment: u32) -> Result<u32, LayoutError> {
-        if self.rounds_to_sixteen() {
-            round_up_to(16, element_alignment).ok_or(LayoutError::SizeOverflow)
-        } else {
-            Ok(element_alignment)
-        }
+        let _ = self;
+        Ok(element_alignment)
     }
 
     fn struct_alignment(self, natural_alignment: u32) -> Result<u32, LayoutError> {
-        if self.rounds_to_sixteen() {
-            round_up_to(16, natural_alignment).ok_or(LayoutError::SizeOverflow)
-        } else {
-            Ok(natural_alignment)
-        }
+        let _ = self;
+        Ok(natural_alignment)
     }
 
     fn array_geometry(self, element: TypeLayout) -> Result<(u32, u32), LayoutError> {
@@ -321,9 +319,12 @@ impl<'a> LayoutEngine<'a> {
                 let columns = columns.components();
                 let rows = rows.components();
                 let column = vector_layout(rows, ScalarType::F32)?;
-                // A matrix is an array of column vectors, including the
-                // class's array-alignment rule.
-                let (alignment, column_stride) = self.class.array_geometry(column)?;
+                // WGSL 14.4: a matrix's alignment is its column vector's
+                // alignment (NO re-rounding); the column stride is
+                // roundUp(align, size) — naga's TypeLayout::to_stride.
+                let alignment = column.alignment;
+                let column_stride =
+                    round_up_to(alignment, column.size).ok_or(LayoutError::SizeOverflow)?;
                 let size = column_stride
                     .checked_mul(u32::from(columns))
                     .ok_or(LayoutError::SizeOverflow)?;

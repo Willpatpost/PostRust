@@ -113,14 +113,16 @@ struct S {
             );
         }
     }
-    // std140 stores a matrix as an array of column vectors, so the
-    // two-row column alignment/stride is rounded to 16 in uniform.
+    // WGSL 14.4 (the #284 review's MEDIUM correction): a matrix's
+    // alignment is its column vector's own alignment — vec2's 8 for the
+    // two-row matrices, 16 for three/four-row — with the stride
+    // roundUp(align, size). Address-space independent.
     for (name, size, alignment, column_stride) in [
-        ("m22", 32, 16, 16),
+        ("m22", 16, 8, 8),
         ("m23", 32, 16, 16),
         ("m33", 48, 16, 16),
         ("m44", 64, 16, 16),
-        ("m42", 64, 16, 16),
+        ("m42", 32, 8, 8),
     ] {
         let layout = matrix_layout(
             &module,
@@ -163,15 +165,9 @@ struct S {
     let immediate = array_layout(&module, scalars, LayoutClass::Immediate).unwrap();
     assert_eq!(immediate, storage, "immediate uses the std430-shaped rules");
     let uniform = array_layout(&module, scalars, LayoutClass::Uniform).unwrap();
-    assert_eq!(
-        (
-            uniform.size,
-            uniform.alignment,
-            uniform.stride,
-            uniform.count
-        ),
-        (64, 16, 16, Some(4))
-    );
+    // WGSL 14.4: no std140 array re-rounding — the uniform array's
+    // layout is IDENTICAL to storage (address-space independent).
+    assert_eq!(uniform, storage, "uniform uses the same rules as storage");
 
     let vectors = member_ty(&module, struct_ty, "vectors");
     for class in [
@@ -237,10 +233,11 @@ struct AlignedOuter { head: f32, inner: AlignedInner, tail: f32, };
         vec![0, 4]
     );
     let uniform_pair = struct_layout_for(&module, "ScalarPair", LayoutClass::Uniform);
+    // WGSL 14.4: no std140 struct re-rounding — identical to storage.
+    let storage_pair = struct_layout_for(&module, "ScalarPair", LayoutClass::Storage);
     assert_eq!(
-        (uniform_pair.size, uniform_pair.alignment),
-        (16, 16),
-        "uniform rounds the structure's base alignment and trailing size"
+        uniform_pair, storage_pair,
+        "uniform uses the same rules as storage (address-space independent)"
     );
 
     let vec3_tail = struct_layout_for(&module, "Vec3Tail", LayoutClass::Storage);
@@ -267,15 +264,17 @@ struct AlignedOuter { head: f32, inner: AlignedInner, tail: f32, };
         "std430 keeps the nested struct at its natural offset"
     );
     let uniform_nested = struct_layout_for(&module, "Nested", LayoutClass::Uniform);
-    assert_eq!((uniform_nested.size, uniform_nested.alignment), (48, 16));
+    // WGSL 14.4: the nested struct keeps its NATURAL alignment (4) —
+    // no std140 base re-rounding; identical to storage.
+    assert_eq!((uniform_nested.size, uniform_nested.alignment), (16, 4));
     assert_eq!(
         uniform_nested
             .members
             .iter()
             .map(|member| member.offset)
             .collect::<Vec<_>>(),
-        vec![0, 16, 32],
-        "std140 rounds the nested struct's base alignment up to 16"
+        vec![0, 4, 12],
+        "the nested struct sits at its natural offset in every class"
     );
 
     for class in [LayoutClass::Storage, LayoutClass::Uniform] {

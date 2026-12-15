@@ -398,10 +398,11 @@ fn compare_layout_module(
         ));
     }
 
-    // Global checks: use the class named by the address space, which is
-    // where the uniform std140-shaped vs storage/immediate std430-shaped
-    // rules can differ. The corpus's resource structs are 16-byte
-    // aligned in both, so these must all agree with naga too.
+    // Global checks: use the class named by the address space. WGSL 14.4
+    // (the #284 review's MEDIUM correction): the layout is
+    // ADDRESS-SPACE INDEPENDENT — the former uniform std140-shaped
+    // re-rounding is gone; the class feeds address-space bookkeeping
+    // only, so every class must agree with naga's ONE table.
     let naga = NagaLayoutContext {
         module: naga_module,
         layouter: &layouter,
@@ -927,6 +928,66 @@ fn attribute_name(attribute: &Attribute) -> String {
     }
 }
 
+/// The #284 review's MEDIUM remediation: the DIFFERENTIAL BATTERY
+/// BEYOND THE CORPUS — the valid WGSL shapes the corpus cannot express,
+/// where the former std140-style Uniform rules diverged from WGSL 14.4.
+/// Each module parses through BOTH frontends and compares layouts vs
+/// naga's ONE address-space-independent table (rule-truth, not just
+/// corpus-truth: the corpus's own shapes happen to be 16-aligned, which
+/// is why the byte-identity alone could not catch the class bug).
+const DIFFERENTIAL: &[(&str, &str)] = &[
+    (
+        "diff/small_struct",
+        "struct Small { a: f32, }\n@group(0) @binding(0) var<uniform> u: Small;\n",
+    ),
+    (
+        "diff/scalar_pair",
+        "struct ScalarPair { a: f32, b: f32, }\n@group(0) @binding(0) var<uniform> u: ScalarPair;\n",
+    ),
+    (
+        "diff/mat2x2_member",
+        "struct M { m: mat2x2<f32>, }\n@group(0) @binding(0) var<uniform> u: M;\n",
+    ),
+    (
+        "diff/scalar_then_mat2x2",
+        "struct SM { a: f32, m: mat2x2<f32>, }\n@group(0) @binding(0) var<uniform> u: SM;\n",
+    ),
+    (
+        "diff/mat3x3_uniform",
+        "struct M3 { m: mat3x3<f32>, }\n@group(0) @binding(0) var<uniform> u: M3;\n",
+    ),
+    (
+        "diff/vec3_tail",
+        "struct Vec3Tail { v: vec3<f32>, tail: f32, }\n@group(0) @binding(0) var<uniform> u: Vec3Tail;\n",
+    ),
+    // These two shapes are INVALID as var<uniform> bindings under
+    // naga's VALIDATOR (the uniform-buffer layout constraints — a
+    // validation layer SEPARATE from the WGSL 14.4 layout table: naga
+    // refuses MemberOffsetAfterStruct [12 < 20] and ArrayStride [4 vs
+    // Alignment(16)] on uniform globals). They are valid in storage —
+    // the layout-table agreement is what the differential proves, so
+    // they bind as storage here. The uniform-VALIDITY constraint layer
+    // (what naga's validator enforces) is the emitter phase's duty: the
+    // E6-3 charter must carry the equivalent refusal so the toolchain
+    // never emits a Vulkan-invalid uniform layout (the recorded gap).
+    (
+        "diff/nested_small",
+        "struct Pair { a: f32, b: f32, }\nstruct Nested { head: f32, inner: Pair, tail: f32, }\n@group(0) @binding(0) var<storage, read> u: Nested;\n",
+    ),
+    (
+        "diff/f32_array_storage",
+        "struct A { data: array<f32, 4>, }\n@group(0) @binding(0) var<storage, read> u: A;\n",
+    ),
+    (
+        "diff/mat2x2_array",
+        "struct MA { ms: array<mat2x2<f32>, 2>, }\n@group(0) @binding(0) var<uniform> u: MA;\n",
+    ),
+    (
+        "diff/aligned_inner",
+        "struct Inner { v: vec4<f32>, }\nstruct Outer { head: f32, inner: Inner, tail: f32, }\n@group(0) @binding(0) var<uniform> u: Outer;\n",
+    ),
+];
+
 fn main() {
     let dir = shader_dir();
     let mut modules: Vec<(String, String)> = Vec::new();
@@ -938,6 +999,9 @@ fn main() {
     }
     for variant in VARIANTS {
         modules.push((format!("variants/{variant}"), compose(variant)));
+    }
+    for (label, source) in DIFFERENTIAL {
+        modules.push(((*label).to_string(), (*source).to_string()));
     }
 
     let mut failures = 0usize;
