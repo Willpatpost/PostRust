@@ -891,6 +891,13 @@ done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort)
 n=$(printf '%s\n' "$listed" | grep -c .)
 # (r4-debug, 2026-12-14) replay_transfer joins g1: the groups list 84 --test targets.
 # (replay2, 2026-12-16) replay_seek joins g1 name-sorted: the groups list 85 --test targets.
+# (orchestrator pin, 2026-12-16) The wgslc leg joins the count census
+# (E6-2's lease item, tracked since #282's review): 30/0/6 MEASURED at
+# 51e6e861. The literals must stay present + aligned in the workflow.
+for lit in 'WGLSC COUNT MISMATCH: $passed != 30' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 6'; do
+  if grep -qF "$lit" "$wf"; then note "the wgslc census literal present: $lit"
+  else failed "the wgslc census literal ABSENT from the workflow: $lit"; fi
+done
 [ "$n" -eq 85 ] && note "the three groups list 85 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 85)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
