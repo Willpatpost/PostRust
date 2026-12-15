@@ -454,7 +454,7 @@ impl ProjectService {
     /// the deterministic policy PROPOSED for the owner's
     /// ratification): after the recompute the new chain's composed
     /// world is re-derived and compared against `world_old` — a
-    /// cancellation error beyond [`REPARENT_WORLD_TOLERANCE`] on any
+    /// cancellation error beyond `REPARENT_WORLD_TOLERANCE` on any
     /// axis refuses the op TYPED before mutation (extreme finite
     /// coordinates can produce MATERIAL displacement through f32
     /// cancellation; the refusal names the boundary, never a silent
