@@ -137,6 +137,11 @@
 #      detected) and substitute a literal for the enforced variable
 #      (the 74/64/72 class).
 #
+#   6. (depelim E-6 E6-1, 2026-12-15) The workspace inventory guard
+#      mirror: the guard's expected member count and authorized
+#      package set are pinned here (the package set is the sharding
+#      coverage contract), and a count-only doctoring must break it.
+#
 # Runs locally and as a CI step (bash + awk + grep only; no bash-4
 # constructs — the macOS bash 3.2 discipline).
 
@@ -231,6 +236,36 @@ set +o pipefail
 
 echo "workflow agreement (engine-ci.yml):"
 wf=.github/workflows/engine-ci.yml
+
+# (depelim E-6 E6-1) The workspace inventory guard's mirror: the
+# package set is the sharding coverage contract, so the guard's
+# expected count and authorized package list are pinned here exactly
+# as the workflow holds them. A new workspace member must move BOTH
+# (the guard's explicit inventory review) — this census is the
+# selftest's half of that same-commit law.
+echo "workspace inventory guard (7 -> 8, engine-wgslc):"
+inventory_guard_census() { # $1 = workflow file; 0 iff the guard's count + set hold
+  blk=$(sed -n '/- name: Workspace inventory guard/,/inventory guard: exactly/p' "$1")
+  [ -n "$blk" ] || return 1
+  printf '%s\n' "$blk" | grep -qF '[ "$count" -eq 8 ]' || return 1
+  printf '%s\n' "$blk" | grep -qF 'for pkg in engine-core engine-persist engine-renderer engine-shell engine-slice engine-animation engine-wasm engine-wgslc; do' || return 1
+  printf '%s\n' "$blk" | grep -qF 'echo "inventory guard: exactly the eight authorized packages"' || return 1
+  return 0
+}
+if inventory_guard_census "$wf"; then
+  note "the workspace inventory guard expects exactly the eight authorized packages"
+else
+  failed "the workspace inventory guard no longer expects the eight authorized packages"
+fi
+# Negative control: a count move without the package-set review must
+# break the mirror (the guard cannot silently accept a ninth member).
+inventory_doctor="$tmp/inventory-guard-doctored.yml"
+sed 's/-eq 8/-eq 9/' "$wf" > "$inventory_doctor"
+if inventory_guard_census "$inventory_doctor"; then
+  failed "a count-only inventory-guard move passed the mirror (the review cannot bite)"
+else
+  note "a count-only inventory-guard move breaks the mirror (the review bites)"
+fi
 
 # The heavy echo line must print the centralized variables,
 # not literals (a literal here is how 74 drifted from 64 and 72).

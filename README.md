@@ -48,7 +48,7 @@ commit before the sweep:
 
 ## Layout
 
-Seven workspace crates:
+Eight workspace crates:
 
 | Path | Contents |
 |---|---|
@@ -59,6 +59,7 @@ Seven workspace crates:
 | `crates/engine-shell` | The SDL3 application shell (windowing, input intents, audio device) |
 | `crates/engine-slice` | The integration/demo driver and test batteries |
 | `crates/engine-wasm` | The hand-rolled WebAssembly 1.0 (MVP) interpreter — the scripting rung's ruled mechanism (safe Rust, zero dependencies; dialect contract in the crate's DIALECT.md) |
+| `crates/engine-wgslc` | The deterministic WGSL frontend (lexer, parser, type checker) for the renderer's measured shader corpus — std-only, typed IR, fail-closed refusals |
 | `docs/` | The engineering-excellence control plane (status, the program register, rulings, decisions, designs) |
 | `scripts/` | The CI gate scripts (count-gate self-test, docs gate) |
 
@@ -69,10 +70,11 @@ dependencies:
 engine-core            no dependencies (the zero-registry-dep spine)
 ├─ engine-animation    no dependencies (the SkinnedVertex byte boundary's pod module is in-tree)
 ├─ engine-persist      core + vendored SQLite 3.54.1 (C, zero registry deps)
-├─ engine-renderer     core + animation + ash, sdl3, naga (shader build)
+├─ engine-renderer     core + animation + sdl3, naga + engine-wgslc (shader build)
 ├─ engine-shell        core + sdl3, sdl3-sys
 └─ engine-slice        all five engine crates (the integration driver)
 engine-wasm         no dependencies (the WebAssembly 1.0 interpreter, standalone until the post-alpha host)
+engine-wgslc        no dependencies (the WGSL frontend; engine-renderer build-dependency)
 ```
 
 Every crate is consumable through its public API; the measured
