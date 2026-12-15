@@ -1247,6 +1247,21 @@ impl PlayerDriver {
             });
         }
         let rate = tick_hz.clamp(MIN_TICK_HZ, MAX_TICK_HZ);
+        // The driver's own accounting invariants, fail-closed at the
+        // restore: every trace entry was pushed by an executed tick,
+        // every refusal was counted on an executed tick, and the
+        // headless index never exceeds the executed count — a
+        // doctored counter cannot enter a session (its next
+        // increment, its intent indexing, and the caller's boundary
+        // arithmetic all stand on these).
+        if trace.len() as u64 > executed_ticks
+            || refused_steps > executed_ticks
+            || headless_ticks > executed_ticks
+        {
+            return Err(SaveError::Integrity(
+                "the checkpoint's tick accounting is inconsistent",
+            ));
+        }
         Ok(PlayerDriver {
             state,
             previous_state,

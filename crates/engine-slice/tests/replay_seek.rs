@@ -507,23 +507,28 @@ fn original_digest_at(package: &Path, tick: u64, field: &str) -> String {
 /// checkpoint's PLAYER TRACE HISTORY flipped — the trace entry the
 /// per-tick digests hash (the driver section's final 26 bytes are
 /// the boundary tick's own trace entry: position, velocity,
-/// on-ground, camera mode). The seek resumes from the corrupted
-/// checkpoint and diverges at the FIRST replayed tick (91) in the
-/// player-trace domain ALONE — the restored current state and the
-/// dynamics world are intact, so only the trace digest diverges:
-/// the domain separation the contract reports, demonstrated on the
-/// checkpoint's own state.
+/// on-ground, camera mode). The ANCHOR VALIDATION catches it at the
+/// boundary's own row (the review round's finding B: the restored
+/// checkpoint is checked against the report's tick-90 digests
+/// BEFORE any replay), so the divergence surfaces at the FIRST
+/// replayed row's anchor tick (90) in the player-trace domain ALONE
+/// — the restored current state and the dynamics world are intact,
+/// so only the trace digest diverges: the domain separation the
+/// contract reports, demonstrated on the checkpoint's own state.
 #[test]
 fn a_corrupted_checkpoint_state_reports_first_divergence_at_the_first_replayed_tick() {
     let package = record_canonical("seek-ckpt-corrupt");
     let copied = transfer_package(&package, "seek-ckpt-corrupt-clean");
     let path = checkpoint_path(&copied, 90);
     let mut bytes = std::fs::read(&path).unwrap();
-    // The final 26 bytes are the boundary tick's trace entry; its
-    // first byte is the position X bit pattern's low byte. Flipping
-    // its lowest bit changes the recorded history without touching
-    // any other section.
-    let at = bytes.len() - 26;
+    // The final 52 bytes are the trace's last TWO entries; the
+    // byte at len-52 is the PREVIOUS tick's entry (tick 89's
+    // position X low byte) — a history doctor that leaves the
+    // driver's internal consistency intact (the state still equals
+    // the untouched last entry), so the ANCHOR VALIDATION against
+    // the report's own row catches it: the trace digest over the
+    // doctored history diverges from row 90's at the boundary.
+    let at = bytes.len() - 52;
     bytes[at] ^= 0x01;
     std::fs::write(&path, bytes).unwrap();
 
@@ -541,8 +546,9 @@ fn a_corrupted_checkpoint_state_reports_first_divergence_at_the_first_replayed_t
         "the verdict names the execution domain:\n{stdout}"
     );
     assert!(
-        stdout.contains("replay-verify: first-divergent-tick 91\n"),
-        "the divergence surfaces at the FIRST replayed tick:\n{stdout}"
+        stdout.contains("replay-verify: first-divergent-tick 90\n"),
+        "the divergence surfaces at the anchor boundary's own row \
+         (the anchor validation checks the restored state BEFORE the replay):\n{stdout}"
     );
     assert!(
         stdout.contains("replay-verify: divergence-domains player-trace\n"),
@@ -581,6 +587,67 @@ fn a_truncated_checkpoint_refuses_typed() {
     assert!(
         stdout.contains("replay-verify: divergence checkpoint-malformed checkpoint-90.bin"),
         "the refusal names the malformed checkpoint file:\n{stdout}"
+    );
+}
+
+/// AN EXACT-BOUNDARY SEEK VALIDATES THE RESTORED CHECKPOINT (the
+/// review round's finding B): a checkpoint whose driver STATE was
+/// doctored — one byte of the position bit pattern, a wire that
+/// still decodes — sought to EXACTLY its own boundary must refuse
+/// typed. At the pre-fix tree the empty row range `[from..from]`
+/// skipped every comparison and the verdict was `match` (the false
+/// green: the doctored state was never checked against anything).
+/// The doctored byte is the driver state's position-X low byte —
+/// computed from the wire's own fixed order (the header, the
+/// length-prefixed dynamics blob, then the driver section's domain
+/// tag, version, and state).
+#[test]
+fn an_exact_boundary_seek_validates_the_restored_checkpoint_state() {
+    let package = record_canonical("seek-exact-boundary");
+    let copied = transfer_package(&package, "seek-exact-boundary-clean");
+    let path = checkpoint_path(&copied, 90);
+    let mut bytes = std::fs::read(&path).unwrap();
+    // The dynamics blob's length prefix sits at offset 56; the
+    // driver section follows the blob; its state's position-X low
+    // byte sits past the domain tag (8 + 31), the version (4), and
+    // nothing else.
+    let blob_len = u64::from_le_bytes(bytes[56..64].try_into().unwrap()) as usize;
+    let at = 64 + blob_len + 8 + "engine-core/player-checkpoint/1".len() + 4;
+    bytes[at] ^= 0x01;
+    std::fs::write(&path, bytes).unwrap();
+
+    // The exact-boundary seek: the doctored state must refuse typed
+    // (the checkpoint is internally inconsistent — the state is not
+    // the trace's last entry), never a silent match.
+    let output = run_binary(&["--replay-seek", copied.to_str().unwrap(), "90"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "the doctored state at the exact boundary refuses typed \
+         (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict schema"),
+        "the verdict names the schema domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence checkpoint-malformed checkpoint-90.bin"),
+        "the refusal names the inconsistent checkpoint:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("verdict match"),
+        "the false green is dead:\n{stdout}"
+    );
+
+    // The control: the UNTOUCHED package still matches at the same
+    // boundary (the anchor validation passes a faithful checkpoint).
+    let control = run_binary(&["--replay-seek", package.to_str().unwrap(), "90"]);
+    assert!(
+        control.status.success(),
+        "the faithful exact-boundary seek still matches (stdout:\n{})",
+        String::from_utf8_lossy(&control.stdout)
     );
 }
 

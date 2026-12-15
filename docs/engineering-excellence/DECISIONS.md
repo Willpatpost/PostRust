@@ -4606,6 +4606,51 @@ compatibility law); the extraction crosses the second-consumer
 threshold but would churn a three-times-reviewed file for zero
 behavior change — recorded here for a future consolidation lane.
 
+**The review round's three findings (2026-12-15, all three
+CONFIRMED and remediated RED-first — never silently folded).**
+Finding B (the exact-boundary false green): a seek whose target
+EQUALS the anchor boundary replayed an empty row range and could
+report `match` without checking the restored state at all — a
+structurally decodable doctored checkpoint sought to its own
+boundary was a silent match (RED: exit 0 at the pre-fix tree, both
+the CLI door and the library door). The close is two-legged:
+the checkpoint's INTERNAL consistency (the driver's state IS its
+last trace entry; its accounting invariants — trace length,
+refusals, and the headless index never exceed the executed count)
+refuses typed at the restore, and the ANCHOR VALIDATION checks the
+restored session's trace and dynamics digests against the report's
+OWN row at the boundary before any replay — so an exact-boundary
+seek verifies its anchor, an internally-consistent-but-wrong
+checkpoint reports the boundary tick as an execution divergence
+with its domains named, and the two verdict families stay
+principled (bytes that disagree with each other = schema; bytes
+that agree with each other but not with the report = execution).
+Finding A (the admission boundary + the counters): the restore
+decoded the dynamics world and built the player world directly, so
+a valid ZERO-body blob panicked in the player world's crate-body
+`expect` — the #278 class at this door, escaping the verdict
+contract (exit 101). This tree carries the boundary's MINIMAL form
+(exactly one body, the authored crate's bit-exact half extents,
+non-advanceable world counters — a counter at u64::MAX is the
+deferred `tick += 1` panic); the rebase onto #278 routes the same
+semantics through its settled `admitted_restored_state` (the
+material check this tree lacks — no `DynamicBody` material
+accessors yet — is covered fail-visibly by the anchor validation's
+dynamics digest, which includes the material). The restored
+driver's counters are validated twice: the engine-core invariants
+above, and the boundary equality (the session's executed-tick
+counter must stand at the boundary the file names — a doctored
+counter is the deferred-panic or silently-misindexed class; RED:
+`match` at 91, a panic at u64::MAX, at the pre-fix tree). Finding
+C (the ownership semantics): the recorder's reset removed the
+ENTIRE `checkpoints/` directory, destroying unrelated files (RED:
+a foreign file deleted by a re-record). The reset now touches only
+the ENGINE-OWNED artifact names (`checkpoint-<tick>.bin` files —
+the same predicate the seek's listing shares), creating the
+directory if absent; foreign files and directories survive, and a
+stale engine-owned boundary from a longer previous recording is
+still removed (a re-record is a fresh artifact).
+
 Commands, exit statuses, and tree SHAs: the PR body.
 
 ---

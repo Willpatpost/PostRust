@@ -885,6 +885,24 @@ impl PlaySession {
     /// checkpoint's recorded rate against it); the session starts
     /// RUNNING with no pending step, exactly as [`Self::start`]
     /// leaves one.
+    ///
+    /// THE ONE-CRATE BOUNDARY (this tree's minimal form — the rebase
+    /// onto #278 routes the same semantics through its settled
+    /// `admitted_restored_state`): a decodable dynamics blob is
+    /// validated BEFORE anything is constructed — exactly one body,
+    /// carrying the authored crate's bit-exact half extents, with
+    /// world counters a step can still advance (a counter at
+    /// u64::MAX is the deferred D3-class panic the boundary refuses
+    /// typed instead). A wrong-material body is not re-checked here
+    /// (this tree's `DynamicBody` exposes no material accessors):
+    /// the anchor validation against the report's own row catches
+    /// it fail-visibly (the dynamics digest includes the material),
+    /// and the #278 boundary's bit-exact material check replaces
+    /// that reliance at the rebase. The driver's own consistency —
+    /// its state IS its last trace entry (the post-tick state the
+    /// tick itself pushed) — is validated with it, so a doctored
+    /// STATE cannot pass as a faithful capture (the exact-boundary
+    /// false green the review round closed).
     pub(crate) fn restore_checkpoint_sections(
         decoder: &mut engine_core::Decoder,
         tick_hz: u32,
@@ -893,6 +911,36 @@ impl PlaySession {
         let blob = decoder.read_bytes(engine_core::wire::MAX_BYTE_LEN, "replay-checkpoint")?;
         let mut dynamics_decoder = engine_core::Decoder::new(blob);
         let dynamics = DynamicsWorld::decode(&mut dynamics_decoder, room_dynamics_config())?;
+        if dynamics.bodies().len() != 1 {
+            return Err(engine_core::SaveError::Integrity(
+                "the checkpoint's dynamics world is not the session's one-crate form",
+            ));
+        }
+        let body = dynamics
+            .bodies()
+            .first()
+            .expect("the body count was validated above");
+        let (min, max) = body.bounds();
+        let half = [
+            (max[0] - min[0]) * 0.5,
+            (max[1] - min[1]) * 0.5,
+            (max[2] - min[2]) * 0.5,
+        ];
+        let authored_half = [
+            (CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0]) * 0.5,
+            (CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1]) * 0.5,
+            (CRATE_LOCAL_MAX[2] - CRATE_LOCAL_MIN[2]) * 0.5,
+        ];
+        if half != authored_half {
+            return Err(engine_core::SaveError::Integrity(
+                "the checkpoint's body is not the authored crate's geometry",
+            ));
+        }
+        if dynamics.tick() == u64::MAX || dynamics.refused_steps() == u64::MAX {
+            return Err(engine_core::SaveError::Integrity(
+                "the checkpoint's dynamics world counters cannot advance another step",
+            ));
+        }
         let world = player_world_with_crate(&static_room, &dynamics);
         let driver = PlayerDriver::restore_replay_checkpoint(
             decoder,
@@ -901,6 +949,18 @@ impl PlaySession {
             8,
             world,
         )?;
+        if let Some(entry) = driver.trace().last() {
+            let state = driver.state();
+            if entry.position != state.position
+                || entry.velocity != state.velocity
+                || entry.on_ground != state.on_ground
+                || entry.camera_mode != state.camera_mode
+            {
+                return Err(engine_core::SaveError::Integrity(
+                    "the driver's state is not its last trace entry",
+                ));
+            }
+        }
         Ok(PlaySession {
             driver,
             static_room,
