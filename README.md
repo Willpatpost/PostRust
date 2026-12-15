@@ -103,8 +103,8 @@ cargo test -p engine-slice --features engine-slice/crash-test-seams --lib --bins
 ```
 
 CI additionally splits engine-slice's integration battery into three explicit
-`--test` group lists (g1/g2/g3, `engine-ci.yml` — the macOS leg runs the whole
-battery); the count-gate selftest's tree-side enumeration keeps the groups
+`--test` group lists (g1/g2/g3, `engine-ci.yml` — every platform, macOS included,
+runs the groups); the count-gate selftest's tree-side enumeration keeps the groups
 covering every `tests/<name>.rs` binary.
 
 Headless entry points need no GPU:

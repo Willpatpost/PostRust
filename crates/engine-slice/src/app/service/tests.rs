@@ -2239,7 +2239,10 @@ fn the_service_derives_an_isolated_play_instance() {
     let authored = service.document().clone();
     let mut play = service.derive_saved_play_instance();
     play.pause();
-    assert!(play.step(engine_core::MoveIntent::default()));
+    assert_eq!(
+        play.step(engine_core::MoveIntent::default()),
+        crate::app::play::StepGesture::Advanced
+    );
     play.toggle_camera();
     assert_eq!(
         service.document(),

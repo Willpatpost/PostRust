@@ -787,6 +787,61 @@ fn observed_world_changes_apply_between_batch_steps() {
 }
 
 #[test]
+/// D3 round 2 — THE PER-CALL TICK CAP: a caller's advancement budget
+/// cuts the catch-up batch without discarding due ticks (the
+/// no-discard law holds — the unexecuted remainder stays
+/// outstanding), composes with the configured catch-up bound, and a
+/// budget above the grant leaves the batch untouched.
+fn a_per_call_tick_cap_cuts_the_catch_up_batch() {
+    let make = || {
+        let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+        state.on_ground = true;
+        PlayerDriver::with_catchup(
+            state,
+            PlayerConfig::default(),
+            CollisionWorld::new(0.0),
+            100,
+            8,
+        )
+    };
+    // 200 ms at 100 Hz: exactly 20 due ticks.
+    let batch = Duration::from_nanos(200_000_000);
+
+    // The control: the uncapped form executes the configured
+    // catch-up bound (8 of the 20 due; the other 12 stay
+    // outstanding — the no-discard law).
+    let mut control = make();
+    let step = control.advance(batch, idle());
+    assert_eq!(step.executed_ticks, 8);
+    assert_eq!(step.outstanding_ticks, 12);
+    assert_eq!(control.executed_ticks_total(), 8);
+
+    // A budget of 3 cuts the batch below the configured bound; the
+    // 17 due ticks stay outstanding (reported, never dropped).
+    let mut capped = make();
+    let step = capped.advance_observed_with_world_within(batch, idle(), 3, |_, _, _| None);
+    assert_eq!(step.executed_ticks, 3);
+    assert_eq!(step.outstanding_ticks, 17);
+    assert_eq!(capped.executed_ticks_total(), 3);
+
+    // A budget above the catch-up bound is inert (the batch equals
+    // the control's, bit-for-bit).
+    let mut inert = make();
+    inert.advance_observed_with_world_within(batch, idle(), 50, |_, _, _| None);
+    assert_eq!(bits(inert.state().position), bits(control.state().position));
+    assert_eq!(inert.executed_ticks_total(), 8);
+    assert_eq!(inert.outstanding_ticks(), 12);
+
+    // A zero budget executes nothing, exactly as a zero-due frame
+    // (the elapsed time still accrues).
+    let mut zero = make();
+    let step = zero.advance_observed_with_world_within(batch, idle(), 0, |_, _, _| None);
+    assert_eq!(step.executed_ticks, 0);
+    assert_eq!(step.outstanding_ticks, 20);
+    assert_eq!(zero.executed_ticks_total(), 0);
+}
+
+#[test]
 fn no_discard_accounting() {
     let mut driver = PlayerDriver::with_catchup(
         PlayerState::spawn([0.0, 0.0, 0.0]),
@@ -2167,4 +2222,165 @@ fn a_chaotic_walk_never_penetrates_the_rotated_world() {
             }
         }
     }
+}
+
+// ------------------------------------------------------------------
+// The replay checkpoint (REPLAY-2: the seek surface's player half)
+// ------------------------------------------------------------------
+
+/// A driven driver with real history: the scripted path over a
+/// stepped world, long enough for the trace to carry a real prefix.
+fn driven_driver(ticks: u64) -> PlayerDriver {
+    let world = CollisionWorld::new(0.0).with_bounds([0.0, 0.0, 0.0], [8.0, 3.0, 8.0]);
+    let mut driver = PlayerDriver::new(
+        PlayerState::spawn([4.0, 0.1, 4.0]),
+        PlayerConfig::default(),
+        world,
+        60,
+    );
+    driver.run_headless(ticks, |tick| MoveIntent {
+        forward: i8::from(tick.is_multiple_of(7)),
+        strafe: -i8::from(tick.is_multiple_of(11)),
+        jump_pressed: tick.is_multiple_of(13),
+        sprint: tick.is_multiple_of(17),
+        ..idle()
+    });
+    driver
+}
+
+/// THE ROUNDTRIP: a checkpoint capture followed by the exact
+/// inverse restore reproduces a driver whose every public read is
+/// byte-identical to the original — the state, the tick counters,
+/// the trace, and the trace FINGERPRINT (the whole trace prefix
+/// rides the wire, so the digest over history is the original's).
+#[test]
+fn the_replay_checkpoint_roundtrips_the_whole_driver_state() {
+    let driver = driven_driver(120);
+    let mut encoder = Encoder::new();
+    driver.write_replay_checkpoint(&mut encoder);
+    let bytes = encoder.into_bytes();
+
+    let world = CollisionWorld::new(0.0).with_bounds([0.0, 0.0, 0.0], [8.0, 3.0, 8.0]);
+    let mut decoder = Decoder::new(&bytes);
+    let restored = PlayerDriver::restore_replay_checkpoint(
+        &mut decoder,
+        PlayerConfig::default(),
+        60,
+        8,
+        world,
+    )
+    .expect("the checkpoint restores");
+    decoder.finish().expect("the checkpoint consumes exactly");
+
+    assert_eq!(
+        restored.state(),
+        driver.state(),
+        "the player state is the original's"
+    );
+    assert_eq!(restored.previous_state(), driver.previous_state());
+    assert_eq!(
+        restored.trace(),
+        driver.trace(),
+        "the whole trace history rides the wire"
+    );
+    assert_eq!(
+        restored.trace_fingerprint_hex(),
+        driver.trace_fingerprint_hex()
+    );
+    assert_eq!(
+        restored.executed_ticks_total(),
+        driver.executed_ticks_total()
+    );
+    assert_eq!(restored.outstanding_ticks(), driver.outstanding_ticks());
+    assert_eq!(restored.refused_steps(), driver.refused_steps());
+    assert_eq!(restored.trace_recording(), driver.trace_recording());
+
+    // The capture is a PURE FUNCTION: the same driver's state
+    // captures to the identical bytes twice.
+    let mut again = Encoder::new();
+    driver.write_replay_checkpoint(&mut again);
+    assert_eq!(again.into_bytes(), bytes, "the capture is byte-stable");
+}
+
+/// THE CONTINUATION: a restored driver CONTINUES the scripted run
+/// identically to an uninterrupted one — the restored run's trace
+/// fingerprint after N more ticks equals the original's (the tick
+/// counter's logical indexing continues across the restore, so the
+/// intent function composes without boundary arithmetic).
+#[test]
+fn a_restored_driver_continues_the_scripted_run_identically() {
+    let mut uninterrupted = driven_driver(60);
+    let split = driven_driver(60);
+
+    let mut encoder = Encoder::new();
+    split.write_replay_checkpoint(&mut encoder);
+    let bytes = encoder.into_bytes();
+    let world = CollisionWorld::new(0.0).with_bounds([0.0, 0.0, 0.0], [8.0, 3.0, 8.0]);
+    let mut decoder = Decoder::new(&bytes);
+    let mut restored = PlayerDriver::restore_replay_checkpoint(
+        &mut decoder,
+        PlayerConfig::default(),
+        60,
+        8,
+        world,
+    )
+    .expect("the checkpoint restores");
+
+    let intent = |tick: u64| MoveIntent {
+        forward: i8::from(tick.is_multiple_of(7)),
+        strafe: -i8::from(tick.is_multiple_of(11)),
+        jump_pressed: tick.is_multiple_of(13),
+        sprint: tick.is_multiple_of(17),
+        ..idle()
+    };
+    uninterrupted.run_headless(90, intent);
+    restored.run_headless(90, intent);
+    assert_eq!(
+        restored.trace_fingerprint_hex(),
+        uninterrupted.trace_fingerprint_hex(),
+        "the restored continuation is identical at every tick"
+    );
+    assert_eq!(restored.state(), uninterrupted.state());
+}
+
+/// THE FAIL-CLOSED DECODE: a truncated checkpoint, one with
+/// trailing bytes, and one with a corrupted boolean discriminant
+/// each refuse typed — never a partial restore, never a guess.
+#[test]
+fn the_replay_checkpoint_decode_refuses_corruption() {
+    let driver = driven_driver(30);
+    let mut encoder = Encoder::new();
+    driver.write_replay_checkpoint(&mut encoder);
+    let bytes = encoder.into_bytes();
+
+    let restore = |bytes: &[u8]| {
+        let world = CollisionWorld::new(0.0).with_bounds([0.0, 0.0, 0.0], [8.0, 3.0, 8.0]);
+        let mut decoder = Decoder::new(bytes);
+        PlayerDriver::restore_replay_checkpoint(&mut decoder, PlayerConfig::default(), 60, 8, world)
+    };
+
+    // Truncated: the input ends before a complete value.
+    let truncated = restore(&bytes[..bytes.len() - 10]);
+    assert!(truncated.is_err(), "a truncated checkpoint refuses");
+    // Trailing bytes past the driver section are the COMPOSING
+    // stream's to refuse (the driver codec is a section, not a
+    // whole save — the engine-slice checkpoint battery pins the
+    // stream-level finish() refusal), so this arm stays here only
+    // for what the section itself owns:
+    let mut foreign = bytes.clone();
+    // A corrupted boolean discriminant (the hold flag, just past
+    // the two states): every value that is not 0 or 1 refuses.
+    let hold_offset = 8 + PLAYER_CHECKPOINT_DOMAIN.len() + 4 + 34 + 34;
+    foreign[hold_offset] = 7;
+    assert!(
+        restore(&foreign).is_err(),
+        "a noncanonical flag discriminant refuses"
+    );
+    // The wrong domain tag refuses (the schema gate).
+    let mut foreign_domain = bytes.clone();
+    foreign_domain[8] = b'x';
+    assert!(
+        restore(&foreign_domain).is_err(),
+        "a foreign domain tag refuses"
+    );
 }

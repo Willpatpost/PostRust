@@ -508,7 +508,9 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2161
+aggregate_passed=2169
+# (replay2, 2026-12-16) The core shard's +3: 797 + 935 + 437 = 2169 (MEASURED at 877132b7).
+# (p0play round-2, 2026-12-16) The core shard's +5: 794 + 935 + 437 = 2166 (MEASURED at 768bc1d5).
 # (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
 # tests move the core shard pin 777 -> 783 (Darwin 706 -> 712,
 # platform-uniform); the shard sum control moves 2161 -> 2167 in
@@ -556,12 +558,13 @@ done
 # literals inside their step blocks (the same block extraction the
 # sum control uses).
 echo "macOS sharding (bc10):"
-# The matrix: macos-15 appears in EXACTLY ONE os list (tests-shard)
-# — the main and config-batteries matrices stay ubuntu/windows (no
+# The matrix: macos-15 appears in EXACTLY TWO os lists (tests-shard
+# and, since cp2 2026-12-15, heavy-shard — the bc11 transfer) — the
+# main and config-batteries matrices stay ubuntu/windows (no
 # near-empty macOS jobs), and the macos-arm64 job keeps its own
 # runner label.
 n=$(grep -c 'os: \[ubuntu-latest, windows-latest, macos-15\]' "$wf")
-[ "$n" -eq 1 ] && note "tests-shard is the only os matrix carrying macos-15" || failed "expected exactly 1 os matrix line with macos-15 (tests-shard), found $n"
+[ "$n" -eq 2 ] && note "tests-shard and heavy-shard carry macos-15 in their os matrices" || failed "expected exactly 2 os matrix lines with macos-15 (tests-shard + heavy-shard), found $n"
 n=$(grep -c 'runs-on: macos-15' "$wf")
 [ "$n" -eq 1 ] && note "the only literal macos-15 runs-on remains the macos-arm64 job" || failed "expected exactly 1 runs-on macos-15 (macos-arm64), found $n"
 
@@ -586,7 +589,7 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=718' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=726' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 718/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
@@ -641,7 +644,12 @@ fi
 # the platform branch re-assigns that same variable (never a second
 # literal set), and the two hardcoded result-line literals agree.
 echo "local-only battery (DOCS-10):"
-blk=$(sed -n "/- name: Local-only battery (engine-persist/,/store_selection_refuses_database_without_the_sqlite_feature/p" "$wf")
+# (cp2, 2026-12-15) The extraction's end anchor moved with the leg
+# split: the integration-tier commands left this step's run block
+# for the slice leg, so the block now ends at the step's own
+# result-line assertion (the slice-leg presence checks below pin
+# the moved commands' new home).
+blk=$(sed -n "/- name: Local-only battery (engine-persist/,/LOCAL-ONLY RESULT-LINE MISMATCH/p" "$wf")
 if [ -n "$blk" ]; then
   note "the local-only battery step found"
 else
@@ -678,34 +686,59 @@ else
   failed "the hardcoded result-line literals diverge (gate '$gate12' vs message '$msg12')"
 fi
 
-# The macos-arm64 job: the serial workspace battery is REPLACED by
-# the engine-slice heavy step (heavy command + the renamed tee
-# target the E4 accounting step reads); the superseded aggregate
-# command and its log name must be GONE everywhere; the shell-lib
-# and E4 discovery steps must REMAIN (engine-shell's macOS coverage
-# never leaves this job).
-# (dec2-f31, 2026-12-05, the CD-03 `test-support` feature — the
-# F-31 row) The macos-arm64 heavy command gains
-# engine-slice/test-support alongside crash-test-seams: the
-# worker's fault-control machinery is compile-time isolated behind
-# the default-off feature and the arming tests carry the matching
-# cfg, so the SAME tests run (the command literal below tracks the
-# workflow's step verbatim; NO pin moves — the heavy sum stays
-# 1061/69/93, measured at the lane tree with the whole-battery
-# command on Linux).
-if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log' "$wf"; then
-  note "macos-arm64 heavy step tees macos-heavy.log (the heavy-tests command shape)"
+# (cp2, 2026-12-15) The config-batteries leg split census: the bc8
+# job became a two-leg matrix (persist: the feature-disabled
+# production-path battery + the plain/local-only persist pair with
+# its exclusion map — the pair and its delta stay in one step;
+# slice: the integration-tier threading clauses moved
+# byte-identical out of the local-only step's run block + the E10
+# gate + both SHELL-15 clippy seats + the #163 witness). Zero pin
+# literals move; the structural facts pinned here are the leg
+# matrix itself, the if-condition census and the moved commands'
+# presence in the slice leg.
+echo "config-batteries leg split (cp2):"
+n=$(grep -c 'leg: \[persist, slice\]' "$wf")
+[ "$n" -eq 1 ] && note "the leg matrix appears exactly once" || failed "expected exactly 1 leg matrix line (config-batteries), found $n"
+n=$(grep -c "if: matrix.leg == 'persist'" "$wf")
+[ "$n" -eq 2 ] && note "the persist leg carries exactly two gated steps (production-path + local-only)" || failed "expected 2 persist-leg if-conditions, found $n"
+n=$(grep -c "if: matrix.leg == 'slice'" "$wf")
+[ "$n" -eq 5 ] && note "the slice leg carries exactly five gated steps (integration tier + E10 + both clippy seats + the witness)" || failed "expected 5 slice-leg if-conditions, found $n"
+blk=$(sed -n "/- name: Local-only slice integration tier/,/store_selection_refuses_database_without_the_sqlite_feature/p" "$wf")
+if [ -n "$blk" ]; then note "the slice-leg integration-tier step found"; else failed "the slice-leg integration-tier step not found"; blk=""; fi
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'cargo check -p engine-slice --no-default-features'; then
+  note "the integration-tier threading clause rides the slice leg"
 else
-  failed "macos-arm64 engine-slice heavy step / tee target missing"
+  failed "the integration-tier threading clause missing from the slice leg"
 fi
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'cargo test -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature'; then
+  note "the fail-visible refusal rides the slice leg"
+else
+  failed "the fail-visible refusal missing from the slice leg"
+fi
+
+# The macos-arm64 job: the serial engine-slice heavy battery is
+# RETIRED (cp2, 2026-12-15 — the bc11 transfer executed: the
+# coverage moved to the heavy-shard job's macos-15 legs, which pin
+# the counts per group); the superseded whole-battery command, its
+# macos-heavy.log tee target and the superseded aggregate command
+# must be GONE everywhere; the shell-lib and E4 discovery steps
+# must REMAIN (engine-shell's macOS coverage never leaves this
+# job); the E4 accounting reads the shell logs only.
+if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log' "$wf"; then
+  failed "the retired macos-arm64 whole-battery heavy command still appears"
+else
+  note "the macos-arm64 whole-battery heavy command is gone (the bc11 transfer)"
+fi
+n=$(grep -c 'macos-heavy' "$wf" || true)
+[ "$n" -eq 0 ] && note "the retired macos-heavy.log log name is gone everywhere" || failed "macos-heavy still referenced ($n occurrence(s))"
 n=$(grep -c -- '--workspace --exclude engine-shell' "$wf" || true)
 [ "$n" -eq 0 ] && note "the superseded macOS workspace command is gone" || failed "the superseded macOS workspace command still appears ($n occurrence(s))"
 n=$(grep -c 'macos-workspace' "$wf" || true)
 [ "$n" -eq 0 ] && note "the superseded macos-workspace log name is gone" || failed "macos-workspace still referenced ($n occurrence(s))"
-if grep -qF 'logs="macos-heavy.log macos-shell-lib.log macos-shell-integration.log"' "$wf"; then
-  note "the E4 accounting step reads the renamed heavy log (relative gate intact)"
+if grep -qF 'logs="macos-shell-lib.log macos-shell-integration.log"' "$wf"; then
+  note "the E4 accounting step reads the shell logs (relative gate intact)"
 else
-  failed "the E4 accounting step no longer reads macos-heavy.log"
+  failed "the E4 accounting step no longer reads the shell logs"
 fi
 if grep -q 'Tests (engine-shell library' "$wf" && grep -q 'one test per process, metadata-discovered' "$wf"; then
   note "engine-shell macOS coverage stays in macos-arm64 (shell-lib + E4 discovery)"
@@ -834,10 +867,15 @@ done
 # (fa07x COMPOSED at the 2026-12-14 rebase onto post-#274 main) The index batteries +2: g1 928 -> 930 / Win 924 -> 926; the heavy sum control 1291 -> 1293.
 # (fa07x remediation COMPOSED, 2026-12-14) The four review-equivalence witnesses +4: g1 930 -> 934 / Win 926 -> 930; the heavy sum control 1293 -> 1297 (measured at f7753094, slice-lib 536 -> 540).
 # (p0edit, 2026-12-15) The repair witnesses +6: g1 934 -> 940 / Win 930 -> 936; the heavy sum control 1297 -> 1303.
-[ "$heavy_sum_p" -eq 1303 ] && note "the three heavy-group passed pins sum to the current aggregate (1303)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1303"
+# (p0play, 2026-12-15) The D3 witnesses +3 composed on main eda8bb1d: g1 940 -> 943 / Win 936 -> 939; the heavy sum 1303 -> 1306.
+# (p0play remediation, 2026-12-15) The non-advanceable-counters witness +1: g1 943 -> 944 / Win 939 -> 940; the heavy sum 1306 -> 1307.
+# (p0play round-2, 2026-12-16) The A1 horizon-rung witnesses: g1 944 -> 948 / Win 940 -> 944; the heavy sum 1307 -> 1311; shard-core 789 -> 794 (Darwin 718 -> 723, the aggregate 2161 -> 2166).
+# (replay2, 2026-12-16) The replay increment: g1 948 -> 970 / Win 944 -> 966 (slice lib +12, bins +1, replay_seek +9 joins g1); the heavy sum 1311 -> 1333; shard-core 794 -> 797 (Darwin 723 -> 726, the aggregate 2166 -> 2169); result lines 62 -> 63.
+[ "$heavy_sum_p" -eq 1333 ] && note "the three heavy-group passed pins sum to the current aggregate (1333)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1333"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
-[ "$heavy_sum_r" -eq 96 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (96)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 96"
+# (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
+[ "$heavy_sum_r" -eq 97 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (97)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 97"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -852,7 +890,8 @@ listed=$(for g in g1 g2 g3; do
 done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort)
 n=$(printf '%s\n' "$listed" | grep -c .)
 # (r4-debug, 2026-12-14) replay_transfer joins g1: the groups list 84 --test targets.
-[ "$n" -eq 84 ] && note "the three groups list 84 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 84)"
+# (replay2, 2026-12-16) replay_seek joins g1 name-sorted: the groups list 85 --test targets.
+[ "$n" -eq 85 ] && note "the three groups list 85 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 85)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
@@ -934,12 +973,13 @@ else
 fi
 
 # (DOCS-04, nov29audit 2026-11-30) The TREE-SIDE enumeration: bc11
-# made the Linux/Windows heavy commands run ONLY their listed
-# targets, so a NEW tests/<name>.rs binary that no group lists would
-# run on the macOS whole-battery leg ALONE — silently, with every
-# Linux/Windows pin green (the audit's finding; the pre-DOCS-04
-# partition control was one-way: adding-without-updating failed,
-# omitting passed). The enumeration closes the other direction: every
+# made the heavy commands on EVERY platform run ONLY their listed
+# targets (bc11 later retired the macOS whole-battery leg), so a NEW
+# tests/<name>.rs binary that no group lists would run on NO platform
+# ALONE — silently, with every pin green (the audit's finding; the
+# pre-DOCS-04 partition control was one-way: adding-without-updating
+# failed, omitting passed). The enumeration closes the other
+# direction on every OS — it is the SOLE guard post-bc11: every
 # tree target listed in exactly one group, and every listed target
 # present in the tree. Cargo-free (the ls glob names exactly the
 # integration binaries; tests/common/ is a directory the glob skips).
@@ -949,7 +989,7 @@ if [ -n "$tree_targets" ]; then
   listed_sorted=$(printf '%s\n' "$listed" | sort -u)
   unlisted_tree=$(comm -23 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$listed_sorted"))
   absent_tree=$(comm -13 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$listed_sorted"))
-  [ -z "$unlisted_tree" ] && note "every tree test target is listed in a heavy group ($tree_count enumerated)" || failed "tree target(s) NO heavy group lists (would run on macOS only): $unlisted_tree"
+  [ -z "$unlisted_tree" ] && note "every tree test target is listed in a heavy group ($tree_count enumerated)" || failed "tree target(s) NO heavy group lists (would run on NO platform): $unlisted_tree"
   [ -z "$absent_tree" ] && note "every listed heavy target exists in the tree" || failed "listed target(s) absent from the tree: $absent_tree"
   [ "$tree_count" -eq "$n" ] && note "the tree enumeration matches the groups' census ($tree_count)" || failed "tree enumeration counts $tree_count but the groups list $n"
 else

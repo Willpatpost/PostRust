@@ -48,6 +48,38 @@
 //! authored translation re-derives the identical course (the
 //! deterministic re-derivation the physics replay battery pins).
 //!
+//! ## The restore boundary (D3)
+//!
+//! A play session is exactly ONE authored crate. A dynamics snapshot
+//! is valid data even when it holds zero, several, or a differently
+//! shaped body, so restore validates the one-crate invariant BEFORE
+//! installing anything: malformed wire bytes, an empty world, a
+//! multi-body world, a single body with the wrong authored
+//! geometry/material, and a world-level counter already at u64::MAX
+//! (a state that cannot take even one more step) are all typed
+//! refusals, and every refusal leaves the prior session untouched
+//! (never the old zero-body panic, never a partial install). The
+//! legitimate mid-course state — center, velocity, sleep, identity,
+//! and the tick/refused-step counters below u64::MAX — restores
+//! unchanged.
+//!
+//! ## The tick horizon (D3 round 2, owner-ratified 2026-12-15)
+//!
+//! The paired dynamics world's step path refuses advancement AT
+//! exhaustion — `tick == u64::MAX` is a typed
+//! [`engine_core::StepRefusal::TickExhausted`] before any simulation
+//! mutation, never saturation, never wrap, never a deferred panic —
+//! and the refused-step accounting itself is guarded the same way
+//! ([`engine_core::StepRefusal::RefusedStepsExhausted`]). The play
+//! composition honors the pairing on every path: each frame's
+//! catch-up batch is capped at the world's remaining advancement
+//! budget, so the player NEVER advances past a refused dynamics tick
+//! (running frames, multi-tick catch-up, the paused single-step
+//! gesture, and scripted execution alike), and the frame that
+//! reaches the horizon reports the terminal
+//! [`FrameOutcome::Exhausted`] — every further frame refuses
+//! identically and mutates nothing.
+//!
 //! ## The presentation contract (E9, ratified)
 //!
 //! The camera and the third-person body proxy derive from the
@@ -89,11 +121,13 @@
 //! composition keeps the play core; the window/renderer route (the
 //! hub's wiring) stays behind the `presentation` feature.
 
+use std::fmt;
 use std::time::Duration;
 
 use engine_core::{
-    BodySpec, CameraMode, CollisionWorld, DynamicsConfig, DynamicsWorld, KinematicPusher,
-    MoveIntent, PlayerDriver, PlayerState, StaticCollider, camera_pose_obstructed, player_box,
+    BodySpec, CameraMode, CollisionWorld, DynamicBody, DynamicsConfig, DynamicsWorld,
+    KinematicPusher, MoveIntent, PlayerDriver, PlayerState, StaticCollider, camera_pose_obstructed,
+    player_box,
 };
 
 use crate::player_demo::{DEMO_TICK_HZ, demo_player_config};
@@ -129,6 +163,14 @@ const WALL_COLLIDERS: [StaticCollider; 3] = [
 /// own drift gate to the layout oracle).
 const CRATE_LOCAL_MIN: [f32; 3] = [-0.5, 0.0, -0.5];
 const CRATE_LOCAL_MAX: [f32; 3] = [0.5, 1.0, 0.5];
+/// The authored crate's half extents — the exact authored dimensions
+/// every restorable body must keep (the center/velocity/sleep state
+/// is the legitimate mid-course state the wire carries).
+const CRATE_HALF_EXTENTS: [f32; 3] = [
+    (CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0]) * 0.5,
+    (CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1]) * 0.5,
+    (CRATE_LOCAL_MAX[2] - CRATE_LOCAL_MIN[2]) * 0.5,
+];
 
 /// The play world's movement bounds: the room's INTERIOR (the walls'
 /// inner faces on X and −Z; the floor's front edge on +Z — the open
@@ -172,24 +214,75 @@ fn room_dynamics_config() -> DynamicsConfig {
 /// arithmetic for the authored local bounds, so the body's box IS
 /// the static form's box, bit for bit).
 fn crate_body_spec(crate_translation: [f32; 3]) -> BodySpec {
-    let half = [
-        (CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0]) * 0.5,
-        (CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1]) * 0.5,
-        (CRATE_LOCAL_MAX[2] - CRATE_LOCAL_MIN[2]) * 0.5,
-    ];
     let center = [
         crate_translation[0] + (CRATE_LOCAL_MIN[0] + CRATE_LOCAL_MAX[0]) * 0.5,
         crate_translation[1] + (CRATE_LOCAL_MIN[1] + CRATE_LOCAL_MAX[1]) * 0.5,
         crate_translation[2] + (CRATE_LOCAL_MIN[2] + CRATE_LOCAL_MAX[2]) * 0.5,
     ];
     BodySpec {
-        half,
+        half: CRATE_HALF_EXTENTS,
         center,
         velocity: [0.0; 3],
         mass: CRATE_MASS,
         restitution: CRATE_RESTITUTION,
         friction: CRATE_FRICTION,
     }
+}
+
+/// The decoded snapshot's admission at the session boundary. Two
+/// gates, both BEFORE anything is installed: the world-level counters
+/// must leave the session advanceable (a counter at u64::MAX cannot
+/// take its next increment — the deferred D3-class panic the boundary
+/// refuses typed instead), and the world's one body must be the
+/// authored crate this session can simulate. Zero and multiple bodies
+/// are valid dynamics data but violate the session's one-crate
+/// invariant; a single body with the wrong authored geometry/material
+/// is valid data in the wrong shape. Nothing is installed on error.
+fn admitted_restored_state(dynamics: &DynamicsWorld) -> Result<&DynamicBody, RestoreDynamicsError> {
+    if dynamics.tick() == u64::MAX {
+        return Err(RestoreDynamicsError::NonAdvanceable {
+            counter: NonAdvanceableCounter::Tick,
+        });
+    }
+    if dynamics.refused_steps() == u64::MAX {
+        return Err(RestoreDynamicsError::NonAdvanceable {
+            counter: NonAdvanceableCounter::RefusedSteps,
+        });
+    }
+    let body = match dynamics.bodies() {
+        [] => return Err(RestoreDynamicsError::ZeroBodies),
+        [body] => body,
+        bodies => {
+            return Err(RestoreDynamicsError::MultipleBodies {
+                count: bodies.len(),
+            });
+        }
+    };
+    let geometry_matches = body.half().map(f32::to_bits) == CRATE_HALF_EXTENTS.map(f32::to_bits);
+    if !geometry_matches {
+        return Err(RestoreDynamicsError::IncompatibleCrate {
+            reason: CrateIncompatibility::Geometry,
+        });
+    }
+    let material_matches = body.mass().to_bits() == CRATE_MASS.to_bits()
+        && body.restitution().to_bits() == CRATE_RESTITUTION.to_bits()
+        && body.friction().to_bits() == CRATE_FRICTION.to_bits();
+    if !material_matches {
+        return Err(RestoreDynamicsError::IncompatibleCrate {
+            reason: CrateIncompatibility::Material,
+        });
+    }
+    Ok(body)
+}
+
+/// The session's one crate, by the runtime invariant (constructed at
+/// start; the restore boundary is the only seam that could ever
+/// replace it, and it refuses every other shape).
+fn session_crate(dynamics: &DynamicsWorld) -> &DynamicBody {
+    dynamics
+        .bodies()
+        .first()
+        .expect("the session's crate body (constructed at start, never removed)")
 }
 
 /// One play session's phase: RUNNING advances on the live clock;
@@ -199,6 +292,158 @@ fn crate_body_spec(crate_translation: [f32; 3]) -> BodySpec {
 pub enum PlayPhase {
     Running,
     Paused,
+}
+
+/// One live frame's outcome — the terminal-exhaustion surface (the
+/// owner's 2026-12-15 D3 round-2 ruling). A frame either advances
+/// the session's paired ticks, or it stops at the dynamics tick
+/// horizon: the paired world has executed u64::MAX steps, its step
+/// path refuses further advancement typed, and the player NEVER
+/// advances past a refused dynamics tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameOutcome {
+    /// The frame advanced `ticks` authoritative player+dynamics tick
+    /// pairs (zero when paused without a step request, or when
+    /// nothing was due).
+    Advanced { ticks: u64 },
+    /// The frame ended at the dynamics tick horizon: `ticks` pairs
+    /// advanced this frame (the last legitimate steps), the horizon
+    /// is now terminal, and every further frame refuses identically
+    /// — nothing advances, the frame's input is discarded, and the
+    /// session state holds byte-identically.
+    Exhausted { ticks: u64 },
+}
+
+/// The paused single-step gesture's outcome (the T key's decision
+/// surface, mapped onto the same tick-horizon law as
+/// [`FrameOutcome`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepGesture {
+    /// The gesture is paused-only: a running session silently drops
+    /// it (the live clock owns advancement).
+    IgnoredWhileRunning,
+    /// Exactly one fixed tick ran (the paused debugging gesture).
+    Advanced,
+    /// The dynamics tick horizon is exhausted: the gesture refused —
+    /// the player never advances past a refused dynamics tick.
+    /// Terminal.
+    Exhausted,
+}
+
+/// Why the play session refused a dynamics-state restore. Every
+/// variant is FAIL-CLOSED: the prior dynamics, player world, and
+/// session state are left exactly as they were.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreDynamicsError {
+    /// The bytes are not an admitted `engine-core/dynamics-save/1`
+    /// value (the house wire decoder's own typed refusal).
+    Decode(engine_core::SaveError),
+    /// A valid dynamics world with no bodies — valid data, but the
+    /// play session's invariant is exactly ONE crate.
+    ZeroBodies,
+    /// A valid dynamics world carrying more bodies than the session
+    /// can represent.
+    MultipleBodies { count: usize },
+    /// One body, but not the authored crate this session simulates.
+    IncompatibleCrate { reason: CrateIncompatibility },
+    /// A world-level counter the session cannot advance another step
+    /// — the decoded state is valid, but its next increment would
+    /// overflow (a deferred panic the boundary refuses instead).
+    NonAdvanceable { counter: NonAdvanceableCounter },
+}
+
+/// The authored-crate property a single restored body failed to
+/// preserve. Position, velocity, sleep, and identity state are
+/// legitimate mid-course state and are not constrained; the
+/// world-level tick and refused-step counters restore unchanged
+/// below u64::MAX (a counter at its maximum is
+/// [`RestoreDynamicsError::NonAdvanceable`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrateIncompatibility {
+    /// The body's half extents differ from the authored crate's.
+    Geometry,
+    /// The body's mass, restitution, or friction differs from the
+    /// authored crate's material.
+    Material,
+}
+
+/// The world-level counter a decoded snapshot carried at u64::MAX, so
+/// this session could not advance it another step: the counter's next
+/// increment (`tick += 1` per executed step, `refused_steps += 1` per
+/// refused step) would overflow — in debug a panic, in release a
+/// silent wrap. Both are the deferred D3-class failure the boundary
+/// refuses typed instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NonAdvanceableCounter {
+    /// The executed-step counter (`tick`).
+    Tick,
+    /// The refused-step counter (`refused_steps`).
+    RefusedSteps,
+}
+
+impl fmt::Display for NonAdvanceableCounter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tick => f.write_str("executed-tick"),
+            Self::RefusedSteps => f.write_str("refused-step"),
+        }
+    }
+}
+
+impl fmt::Display for CrateIncompatibility {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Geometry => f.write_str("its half extents differ from the authored crate's"),
+            Self::Material => {
+                f.write_str("its mass/restitution/friction differ from the authored crate's")
+            }
+        }
+    }
+}
+
+impl fmt::Display for RestoreDynamicsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decode(error) => write!(f, "the dynamics snapshot was not admitted: {error}"),
+            Self::ZeroBodies => f.write_str(
+                "the play session requires exactly one crate body, but the snapshot contains \
+                 zero; the prior session was left unchanged",
+            ),
+            Self::MultipleBodies { count } => write!(
+                f,
+                "the play session requires exactly one crate body, but the snapshot contains \
+                 {count}; the prior session was left unchanged"
+            ),
+            Self::IncompatibleCrate { reason } => write!(
+                f,
+                "the snapshot's single body is not this play session's authored crate ({reason}); \
+                 the prior session was left unchanged"
+            ),
+            Self::NonAdvanceable { counter } => write!(
+                f,
+                "the snapshot's {counter} counter sits at u64::MAX, so this session cannot \
+                 advance it another step; the prior session was left unchanged"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RestoreDynamicsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Decode(error) => Some(error),
+            Self::ZeroBodies
+            | Self::MultipleBodies { .. }
+            | Self::IncompatibleCrate { .. }
+            | Self::NonAdvanceable { .. } => None,
+        }
+    }
+}
+
+impl From<engine_core::SaveError> for RestoreDynamicsError {
+    fn from(error: engine_core::SaveError) -> Self {
+        Self::Decode(error)
+    }
 }
 
 /// The readout's one-frame snapshot — the roadmap's "readout of tick
@@ -315,7 +560,7 @@ impl PlaySession {
         };
         let dt = 1.0 / (DEMO_TICK_HZ as f32);
         self.dynamics.step(&self.static_room, &[pusher], dt);
-        player_world_with_crate(&self.static_room, &self.dynamics)
+        player_world_with_crate(&self.static_room, session_crate(&self.dynamics))
     }
 
     /// One live frame: RUNNING advances the driver on the full raw
@@ -326,15 +571,42 @@ impl PlaySession {
     /// executes exactly one tick with the frame's intent. A step
     /// request while running is dropped (the live clock owns
     /// advancement).
-    pub fn frame(&mut self, elapsed: Duration, intent: MoveIntent) {
+    ///
+    /// THE TICK HORIZON (the owner's 2026-12-15 D3 round-2 ruling):
+    /// the frame's catch-up batch is capped at the paired dynamics
+    /// world's remaining advancement budget
+    /// (`u64::MAX − tick`), so the player NEVER advances past a
+    /// refused dynamics tick — not in a running frame, not in a
+    /// multi-tick catch-up batch, not in the paused gesture, not in
+    /// scripted execution. The frame that reaches the horizon
+    /// reports [`FrameOutcome::Exhausted`] (terminal — every further
+    /// frame refuses identically, discards its input, and mutates
+    /// nothing).
+    pub fn frame(&mut self, elapsed: Duration, intent: MoveIntent) -> FrameOutcome {
         if self.phase == PlayPhase::Paused {
             if self.step_requested {
                 self.step_requested = false;
-                self.step(intent);
+                return match self.step(intent) {
+                    StepGesture::Advanced => self.outcome_at_horizon(1),
+                    StepGesture::Exhausted => FrameOutcome::Exhausted { ticks: 0 },
+                    // Unreachable in the paused arm (the gesture is
+                    // paused-only); the honest mapping is the no-op.
+                    StepGesture::IgnoredWhileRunning => FrameOutcome::Advanced { ticks: 0 },
+                };
             }
-            return;
+            return FrameOutcome::Advanced { ticks: 0 };
         }
         self.step_requested = false;
+        let budget = u64::MAX - self.dynamics.tick();
+        if budget == 0 {
+            // TERMINAL: the horizon is reached. The player never
+            // advances past a refused dynamics tick, so the frame
+            // advances nothing and discards its input (the paused
+            // freeze's own anti-stuck discipline — a look held at
+            // the horizon never bursts later; there is no later).
+            self.driver.clear_pending_input();
+            return FrameOutcome::Exhausted { ticks: 0 };
+        }
         let config = *self.driver.config();
         let PlaySession {
             driver,
@@ -342,18 +614,39 @@ impl PlaySession {
             dynamics,
             ..
         } = self;
-        driver.advance_observed_with_world(elapsed, intent, |state, _world, _index| {
-            let (min, max) = player_box(state.position, &config);
-            let walking = walking_velocity(&intent, state.yaw, &config);
-            let pusher = KinematicPusher {
-                min,
-                max,
-                velocity: [walking[0], state.velocity[1], walking[2]],
-            };
-            let dt = 1.0 / (DEMO_TICK_HZ as f32);
-            dynamics.step(static_room, &[pusher], dt);
-            Some(player_world_with_crate(static_room, dynamics))
-        });
+        let step = driver.advance_observed_with_world_within(
+            elapsed,
+            intent,
+            budget,
+            |state, _world, _index| {
+                let (min, max) = player_box(state.position, &config);
+                let walking = walking_velocity(&intent, state.yaw, &config);
+                let pusher = KinematicPusher {
+                    min,
+                    max,
+                    velocity: [walking[0], state.velocity[1], walking[2]],
+                };
+                let dt = 1.0 / (DEMO_TICK_HZ as f32);
+                dynamics.step(static_room, &[pusher], dt);
+                Some(player_world_with_crate(
+                    static_room,
+                    session_crate(dynamics),
+                ))
+            },
+        );
+        self.outcome_at_horizon(u64::from(step.executed_ticks))
+    }
+
+    /// The uniform frame classification: a frame that ends with the
+    /// paired dynamics at the tick horizon is TERMINAL — it advanced
+    /// its `ticks` pairs and reached the horizon no further frame
+    /// can cross.
+    fn outcome_at_horizon(&self, ticks: u64) -> FrameOutcome {
+        if self.dynamics.tick() == u64::MAX {
+            FrameOutcome::Exhausted { ticks }
+        } else {
+            FrameOutcome::Advanced { ticks }
+        }
     }
 
     /// Toggles the pause. The FREEZE edge discards the driver's
@@ -380,19 +673,24 @@ impl PlaySession {
     /// tick (the same shared composition as the live frame — the
     /// cross-cadence equality) — the E9 present-and-hold rule
     /// shows the stepped pose immediately and holds it until a live
-    /// tick opens a new interpolation window. Returns `true` when a
-    /// tick ran (the paused gesture); `false` while running (the
-    /// silent no-op — the live clock owns advancement, exactly like
-    /// every keyless gesture).
-    pub fn step(&mut self, intent: MoveIntent) -> bool {
+    /// tick opens a new interpolation window. The gesture is
+    /// paused-only (a request while running is the silent no-op —
+    /// the live clock owns advancement, exactly like every keyless
+    /// gesture), and at the dynamics tick horizon it REFUSES (the
+    /// owner's D3 round-2 law: the player never advances past a
+    /// refused dynamics tick — terminal).
+    pub fn step(&mut self, intent: MoveIntent) -> StepGesture {
         if self.phase == PlayPhase::Running {
-            return false;
+            return StepGesture::IgnoredWhileRunning;
+        }
+        if self.dynamics.tick() == u64::MAX {
+            return StepGesture::Exhausted;
         }
         self.driver.run_headless(1, |_| intent);
         let state = *self.driver.state();
         let world = self.compose_after_player_tick(&state, &intent);
         self.driver.set_world(world);
-        true
+        StepGesture::Advanced
     }
 
     /// Toggles the player camera mode with E9's snap rule at the
@@ -464,15 +762,25 @@ impl PlaySession {
     /// same shared composition as the live frame's observer — one
     /// tick of player, one tick of crate, never batched). Bypasses
     /// the phase (the fixture owns its cadence); the hub's live loop
-    /// never calls it.
-    pub fn run_scripted(&mut self, ticks: u64, intent_at: impl Fn(u64) -> MoveIntent) {
+    /// never calls it. Returns the number of tick pairs EXECUTED: a
+    /// run that reaches the dynamics tick horizon stops there (the
+    /// owner's D3 round-2 law — the player never advances past a
+    /// refused dynamics tick), so a shortfall from `ticks` is the
+    /// scripted path's terminal-exhaustion signal.
+    pub fn run_scripted(&mut self, ticks: u64, intent_at: impl Fn(u64) -> MoveIntent) -> u64 {
+        let mut executed = 0;
         for _ in 0..ticks {
+            if self.dynamics.tick() == u64::MAX {
+                break;
+            }
             let intent = intent_at(self.driver.executed_ticks_total());
             self.driver.run_headless(1, |_| intent);
             let state = *self.driver.state();
             let world = self.compose_after_player_tick(&state, &intent);
             self.driver.set_world(world);
+            executed += 1;
         }
+        executed
     }
 
     /// The player trace fingerprint (hex) — the authoritative
@@ -523,11 +831,22 @@ impl PlaySession {
     /// scripted prefix — the replay pillar; the physics-replay
     /// battery pins the restored continuation identical to the
     /// uninterrupted run at every checkpoint).
-    pub fn restore_dynamics_state(&mut self, bytes: &[u8]) -> Result<(), engine_core::SaveError> {
+    ///
+    /// THE ONE-CRATE BOUNDARY: the session can only ever hold its
+    /// single authored crate, so the decoded world is validated
+    /// BEFORE any assignment. A valid empty world, a multi-body
+    /// world, a one-body world with the wrong authored shape, or a
+    /// world whose tick/refused-step counter already sits at u64::MAX
+    /// (a state the session cannot advance another step) is a typed
+    /// refusal; a refusal leaves this session completely unchanged.
+    pub fn restore_dynamics_state(&mut self, bytes: &[u8]) -> Result<(), RestoreDynamicsError> {
         let mut decoder = engine_core::Decoder::new(bytes);
         let restored = DynamicsWorld::decode(&mut decoder, room_dynamics_config())?;
+        let body = admitted_restored_state(&restored)?;
+        let world = player_world_with_crate(&self.static_room, body);
+        // Both values are fully prepared: the install itself is
+        // infallible, so a refusal can never be a partial install.
         self.dynamics = restored;
-        let world = player_world_with_crate(&self.static_room, &self.dynamics);
         self.driver.set_world(world);
         Ok(())
     }
@@ -536,6 +855,76 @@ impl PlaySession {
     /// and checkpoint reads).
     pub fn dynamics(&self) -> &DynamicsWorld {
         &self.dynamics
+    }
+
+    /// The replay-checkpoint CAPTURE seam (REPLAY-2; `pub(crate)`
+    /// for the `replay_checkpoint` module — the seek surface): the
+    /// session's full deterministic state in the house wire form,
+    /// fixed order — the dynamics world's own save section FIRST,
+    /// carried as a length-prefixed BYTE BLOB (the section's own
+    /// decoder refuses trailing bytes by design, so a composed
+    /// stream frames it as exactly the bytes it stands on — the
+    /// blob IS the house wire form, unchanged), then the player
+    /// driver's checkpoint section. The player's collision `world`
+    /// rides no bytes: it is a pure function of the static room and
+    /// the dynamics body, and the restore re-derives it exactly as
+    /// [`Self::restore_dynamics_state`] does.
+    pub(crate) fn write_checkpoint_sections(&self, encoder: &mut engine_core::Encoder) {
+        encoder.write_bytes(&self.dynamics_state());
+        self.driver.write_replay_checkpoint(encoder);
+    }
+
+    /// The replay-checkpoint RESTORE seam (REPLAY-2): assembles a
+    /// session from the checkpoint wire's two sections — the
+    /// dynamics world's save blob (decoded through the module's own
+    /// typed admission over exactly its own bytes) and the player
+    /// driver (its whole deterministic state, fail-closed) — over
+    /// the derived static room, with the player's crate-mirror world
+    /// re-derived from the restored body. `tick_hz` is the
+    /// session's own cadence (the caller has validated the
+    /// checkpoint's recorded rate against it); the session starts
+    /// RUNNING with no pending step, exactly as [`Self::start`]
+    /// leaves one.
+    ///
+    /// THE ONE-CRATE BOUNDARY rides #278's settled
+    /// [`admitted_restored_state`] — the SAME validation the
+    /// mid-course save/restore surface stands on (exactly one body,
+    /// the authored crate's bit-exact SPEC-BIT geometry and
+    /// material, non-advanceable world counters), so no alternate
+    /// restoration path exists and the two restore doors cannot
+    /// drift. The driver's own consistency — its state IS its last
+    /// trace entry (the post-tick state the tick itself pushed) —
+    /// is validated in the engine-core restore beside its
+    /// accounting invariants, so a doctored STATE cannot pass as a
+    /// faithful capture (the exact-boundary false green the review
+    /// round closed).
+    pub(crate) fn restore_checkpoint_sections(
+        decoder: &mut engine_core::Decoder,
+        tick_hz: u32,
+    ) -> Result<PlaySession, RestoreDynamicsError> {
+        let static_room = room_static_world();
+        let blob = decoder
+            .read_bytes(engine_core::wire::MAX_BYTE_LEN, "replay-checkpoint")
+            .map_err(RestoreDynamicsError::Decode)?;
+        let mut dynamics_decoder = engine_core::Decoder::new(blob);
+        let dynamics = DynamicsWorld::decode(&mut dynamics_decoder, room_dynamics_config())?;
+        let body = admitted_restored_state(&dynamics)?;
+        let world = player_world_with_crate(&static_room, body);
+        let driver = PlayerDriver::restore_replay_checkpoint(
+            decoder,
+            demo_player_config(),
+            tick_hz,
+            8,
+            world,
+        )
+        .map_err(RestoreDynamicsError::Decode)?;
+        Ok(PlaySession {
+            driver,
+            static_room,
+            dynamics,
+            phase: PlayPhase::Running,
+            step_requested: false,
+        })
     }
 }
 
@@ -611,19 +1000,12 @@ fn room_static_world() -> CollisionWorld {
 /// work per tick — the documented v0 cost (the in-place collider
 /// update is the recorded rung for the first real scene whose
 /// static population makes the rebuild measurable).
-fn player_world_with_crate(
-    static_room: &CollisionWorld,
-    dynamics: &DynamicsWorld,
-) -> CollisionWorld {
+fn player_world_with_crate(static_room: &CollisionWorld, body: &DynamicBody) -> CollisionWorld {
     let mut world = CollisionWorld::new(static_room.ground_y());
     for collider in static_room.colliders() {
         world = world.with_collider(*collider);
     }
-    let (min, max) = dynamics
-        .bodies()
-        .first()
-        .expect("the session's crate body (constructed at start, never removed)")
-        .bounds();
+    let (min, max) = body.bounds();
     world = world.with_collider(StaticCollider { min, max });
     if let Some(bounds) = static_room.bounds() {
         world = world.with_bounds(bounds.min, bounds.max);
@@ -666,6 +1048,50 @@ mod tests {
 
     fn frame_ns(nanos: u64) -> Duration {
         Duration::from_nanos(nanos)
+    }
+
+    fn encode_world(world: &DynamicsWorld) -> Vec<u8> {
+        let mut encoder = engine_core::Encoder::new();
+        world.encode(&mut encoder);
+        encoder.into_bytes()
+    }
+
+    /// Everything a restore can touch, captured so every refusal can
+    /// prove the prior session survives unchanged.
+    #[derive(Debug, PartialEq)]
+    struct SessionWitness {
+        dynamics: Vec<u8>,
+        readout: PlayReadout,
+        trace: String,
+        presented: PlayerState,
+        phase: PlayPhase,
+        step_requested: bool,
+        world_colliders: Vec<StaticCollider>,
+        world_bounds: Option<StaticCollider>,
+        world_ground_y: f32,
+        world_bounds_refused: bool,
+    }
+
+    impl SessionWitness {
+        fn capture(session: &PlaySession) -> Self {
+            let world = session.driver.world();
+            Self {
+                dynamics: session.dynamics_state(),
+                readout: session.readout(),
+                trace: session.fingerprint_hex(),
+                presented: session.presented(),
+                phase: session.phase(),
+                step_requested: session.step_requested,
+                world_colliders: world.colliders().to_vec(),
+                world_bounds: world.bounds().copied(),
+                world_ground_y: world.ground_y(),
+                world_bounds_refused: world.bounds_refused(),
+            }
+        }
+
+        fn assert_preserved(&self, session: &PlaySession, label: &str) {
+            assert_eq!(&Self::capture(session), self, "{label}");
+        }
     }
 
     /// The drift gate: the play world's tables ARE the layout
@@ -794,7 +1220,7 @@ mod tests {
         let ticks = session.readout().tick;
 
         // While running: the direct call and the request both no-op.
-        assert!(!session.step(forward()));
+        assert_eq!(session.step(forward()), StepGesture::IgnoredWhileRunning);
         session.request_step();
         session.frame(frame_ns(TICK_PERIOD_NS), forward());
         assert_eq!(
@@ -863,7 +1289,7 @@ mod tests {
         let config = session.config();
         let before = session.readout().player.position;
         session.pause();
-        assert!(session.step(forward()));
+        assert_eq!(session.step(forward()), StepGesture::Advanced);
         let after = session.readout().player.position;
         let expected = config.walk_speed / (DEMO_TICK_HZ as f32);
         assert!(
@@ -1289,5 +1715,314 @@ mod tests {
             restored_checkpoints, checkpoints,
             "the restored continuation is identical at every checkpoint"
         );
+    }
+
+    /// D3 — THE EMPTY DYNAMICS SNAPSHOT: a valid `DynamicsWorld` with
+    /// zero bodies is NOT this session's crate. The restore boundary
+    /// must refuse it BEFORE installing anything, leaving the running
+    /// session exactly as it was (the fail-closed house rule).
+    #[test]
+    fn an_empty_dynamics_snapshot_is_refused_and_the_session_is_preserved() {
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let before = SessionWitness::capture(&session);
+        let empty = encode_world(&DynamicsWorld::new(session.dynamics().config()));
+
+        assert_eq!(
+            session.restore_dynamics_state(&empty),
+            Err(RestoreDynamicsError::ZeroBodies)
+        );
+        before.assert_preserved(&session, "the empty snapshot");
+    }
+
+    /// D3 — THE MULTIPLE-BODY SNAPSHOT: a valid dynamics world with
+    /// two bodies is also incompatible with the one-crate session;
+    /// it is a typed refusal, never a partial install.
+    #[test]
+    fn a_multiple_body_dynamics_snapshot_is_refused_and_the_session_is_preserved() {
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let before = SessionWitness::capture(&session);
+        let mut world = DynamicsWorld::new(session.dynamics().config());
+        world
+            .add_body(&crate_body_spec([0.0, 0.0, -1.0]))
+            .expect("the first fixture body admits");
+        world
+            .add_body(&crate_body_spec([1.0, 0.0, -1.0]))
+            .expect("the second fixture body admits");
+
+        assert_eq!(
+            session.restore_dynamics_state(&encode_world(&world)),
+            Err(RestoreDynamicsError::MultipleBodies { count: 2 })
+        );
+        before.assert_preserved(&session, "the multiple-body snapshot");
+    }
+
+    /// D3 — THE INCOMPATIBLE SINGLE BODY: exactly one body is not
+    /// enough — the session can only simulate its authored crate. A
+    /// wrong half-extent shape or authored material is refused typed,
+    /// with the prior session preserved.
+    #[test]
+    fn an_incompatible_single_body_snapshot_is_refused_and_the_session_is_preserved() {
+        let base = crate_body_spec([0.0, 0.0, -1.0]);
+        let cases = [
+            (
+                "geometry",
+                BodySpec {
+                    half: [0.25, 0.5, 0.5],
+                    ..base
+                },
+                CrateIncompatibility::Geometry,
+            ),
+            (
+                "mass",
+                BodySpec {
+                    mass: CRATE_MASS + 1.0,
+                    ..base
+                },
+                CrateIncompatibility::Material,
+            ),
+            (
+                "restitution",
+                BodySpec {
+                    restitution: 0.5,
+                    ..base
+                },
+                CrateIncompatibility::Material,
+            ),
+            (
+                "friction",
+                BodySpec {
+                    friction: CRATE_FRICTION + 0.1,
+                    ..base
+                },
+                CrateIncompatibility::Material,
+            ),
+        ];
+        for (label, spec, reason) in cases {
+            let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+            for _ in 0..20 {
+                session.frame(frame_ns(TICK_PERIOD_NS), forward());
+            }
+            let before = SessionWitness::capture(&session);
+            let mut world = DynamicsWorld::new(session.dynamics().config());
+            world
+                .add_body(&spec)
+                .expect("the incompatible fixture body is valid dynamics data");
+
+            assert_eq!(
+                session.restore_dynamics_state(&encode_world(&world)),
+                Err(RestoreDynamicsError::IncompatibleCrate { reason }),
+                "{label}"
+            );
+            before.assert_preserved(&session, label);
+        }
+    }
+
+    /// D3 — THE NON-ADVANCEABLE COUNTERS (the review's HIGH): the
+    /// snapshot's world-level counters are state the session must be
+    /// able to CONTINUE. A valid one-body snapshot whose tick (or
+    /// refused-step count) already sits at u64::MAX installs at an
+    /// unfixed boundary and defers the panic to the next executed
+    /// frame — the tick increment overflows in debug while release
+    /// silently wraps to 0 (the demonstrated debug/release
+    /// divergence). The boundary must refuse both typed, with every
+    /// legitimate mid-course counter below u64::MAX restorable.
+    #[test]
+    fn a_non_advanceable_counter_snapshot_is_refused_and_the_session_is_preserved() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        // The wire prefix ahead of the counters: the length-prefixed
+        // domain tag, the format version, and the identity watermark.
+        let counters_at = 8 + engine_core::DYNAMICS_SAVE_DOMAIN.len() + 4 + 4;
+
+        // The tick at u64::MAX — the demonstrated deferred panic.
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let before = SessionWitness::capture(&session);
+        let mut max_tick = session.dynamics_state();
+        max_tick[counters_at..counters_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        match session.restore_dynamics_state(&max_tick) {
+            Err(refusal) => assert_eq!(
+                refusal,
+                RestoreDynamicsError::NonAdvanceable {
+                    counter: NonAdvanceableCounter::Tick
+                }
+            ),
+            Ok(()) => {
+                // The unfixed boundary: the state installed, and the next
+                // executed frame is the deferred panic (debug overflow;
+                // release silently wraps to tick 0 — the divergence the
+                // typed refusal removes).
+                let stepped = catch_unwind(AssertUnwindSafe(|| {
+                    session.frame(frame_ns(TICK_PERIOD_NS), forward());
+                }));
+                panic!(
+                    "the u64::MAX-tick snapshot was accepted and the next frame {}",
+                    if stepped.is_err() {
+                        "PANICKED (the deferred D3 defect)"
+                    } else {
+                        "survived (the release wrap)"
+                    }
+                );
+            }
+        }
+        before.assert_preserved(&session, "the u64::MAX-tick snapshot");
+
+        // The refused-step counter: the same class (a snapshot at
+        // u64::MAX cannot survive another refused step's increment).
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let before = SessionWitness::capture(&session);
+        let mut max_refused = session.dynamics_state();
+        max_refused[counters_at + 8..counters_at + 16].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert_eq!(
+            session.restore_dynamics_state(&max_refused),
+            Err(RestoreDynamicsError::NonAdvanceable {
+                counter: NonAdvanceableCounter::RefusedSteps
+            })
+        );
+        before.assert_preserved(&session, "the u64::MAX-refused-steps snapshot");
+    }
+
+    /// A running session restored to `short_of` steps below the
+    /// dynamics tick horizon (the wire round trip's evil twin — the
+    /// legitimate near-horizon states the owner's round-2 ruling
+    /// preserves).
+    fn session_short_of_horizon(short_of: u64) -> PlaySession {
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let mut bytes = session.dynamics_state();
+        let tick_at = 8 + engine_core::DYNAMICS_SAVE_DOMAIN.len() + 4 + 4;
+        bytes[tick_at..tick_at + 8].copy_from_slice(&(u64::MAX - short_of).to_le_bytes());
+        session
+            .restore_dynamics_state(&bytes)
+            .expect("a near-horizon tick is a legitimate restorable state");
+        assert_eq!(session.dynamics().tick(), u64::MAX - short_of);
+        session
+    }
+
+    /// D3 ROUND 2 — THE TICK HORIZON AT THE PLAY LOOP (the owner's
+    /// 2026-12-15 ruling): a restored MAX−1 snapshot is a legitimate
+    /// near-horizon state — it advances its last legitimate tick
+    /// pair (the frame reports the terminal outcome the moment the
+    /// horizon is reached), and then every further frame refuses
+    /// WITHOUT advancing the player past the refused dynamics tick —
+    /// never the two-frame panic the round-2 RED pinned (debug
+    /// overflow at dynamics.rs:678 / release silent wrap).
+    #[test]
+    fn a_max_minus_one_session_advances_once_then_refuses_every_frame() {
+        let mut session = session_short_of_horizon(1);
+
+        // Frame 1 — the last legitimate tick pair: it advances, and
+        // the frame reports the terminal outcome at the horizon.
+        assert_eq!(
+            session.frame(frame_ns(TICK_PERIOD_NS), forward()),
+            FrameOutcome::Exhausted { ticks: 1 }
+        );
+        assert_eq!(session.dynamics().tick(), u64::MAX);
+
+        // Frames 2..n — repeated refusal: nothing advances, the
+        // input is discarded, the session holds byte-identically.
+        let before = SessionWitness::capture(&session);
+        for _ in 0..3 {
+            assert_eq!(
+                session.frame(frame_ns(TICK_PERIOD_NS), forward()),
+                FrameOutcome::Exhausted { ticks: 0 }
+            );
+        }
+        before.assert_preserved(&session, "the horizon frames");
+    }
+
+    /// D3 ROUND 2 — MULTI-TICK CATCH-UP: a frame that grants MORE
+    /// ticks than the horizon budget executes exactly the budget —
+    /// the player never advances past a refused dynamics tick
+    /// mid-batch — and the unexecuted due ticks stay outstanding
+    /// (the no-discard law), frozen at the terminal horizon.
+    #[test]
+    fn a_multi_tick_catch_up_frame_stops_at_the_tick_horizon() {
+        let mut session = session_short_of_horizon(3);
+        let ticks_before = session.readout().tick;
+
+        // One frame granting 5 ticks (the driver's catch-up cap is
+        // 8): the horizon budget is 3, so exactly 3 pairs advance.
+        assert_eq!(
+            session.frame(frame_ns(5 * TICK_PERIOD_NS), forward()),
+            FrameOutcome::Exhausted { ticks: 3 }
+        );
+        assert_eq!(session.dynamics().tick(), u64::MAX);
+        assert_eq!(session.readout().tick, ticks_before + 3);
+        assert_eq!(
+            session.readout().outstanding,
+            2,
+            "the unexecuted due ticks stay outstanding"
+        );
+
+        // The terminal hold: further frames refuse identically.
+        let before = SessionWitness::capture(&session);
+        assert_eq!(
+            session.frame(frame_ns(TICK_PERIOD_NS), forward()),
+            FrameOutcome::Exhausted { ticks: 0 }
+        );
+        before.assert_preserved(&session, "the terminal catch-up frame");
+    }
+
+    /// D3 ROUND 2 — THE PAUSED STEP GESTURE: the single-tick
+    /// debugging gesture honors the horizon — it advances the last
+    /// legitimate steps, then refuses typed (nothing advances), and
+    /// the frame-mapped request surfaces the same terminal outcome.
+    #[test]
+    fn the_paused_step_gesture_refuses_at_the_tick_horizon() {
+        let mut session = session_short_of_horizon(2);
+        session.pause();
+
+        // Two legitimate steps remain; each advances.
+        assert_eq!(session.step(forward()), StepGesture::Advanced);
+        assert_eq!(session.dynamics().tick(), u64::MAX - 1);
+        assert_eq!(session.step(forward()), StepGesture::Advanced);
+        assert_eq!(session.dynamics().tick(), u64::MAX);
+
+        // The horizon: the gesture refuses, the session holds.
+        let before = SessionWitness::capture(&session);
+        assert_eq!(session.step(forward()), StepGesture::Exhausted);
+        before.assert_preserved(&session, "the exhausted step gesture");
+
+        // The frame-mapped surface: a consumed request at the
+        // horizon is the terminal frame outcome.
+        session.request_step();
+        assert_eq!(
+            session.frame(frame_ns(TICK_PERIOD_NS), forward()),
+            FrameOutcome::Exhausted { ticks: 0 }
+        );
+        before.assert_preserved(&session, "the exhausted step-request frame");
+    }
+
+    /// D3 ROUND 2 — SCRIPTED EXECUTION: the scripted path stops at
+    /// the horizon and reports the shortfall — the player never
+    /// advances past a refused dynamics tick on the replay drive.
+    #[test]
+    fn scripted_execution_stops_at_the_tick_horizon() {
+        let mut session = session_short_of_horizon(2);
+        let ticks_before = session.readout().tick;
+
+        // Five requested, two remain: exactly two pairs execute.
+        assert_eq!(session.run_scripted(5, |_| forward()), 2);
+        assert_eq!(session.dynamics().tick(), u64::MAX);
+        assert_eq!(session.readout().tick, ticks_before + 2);
+
+        // The terminal hold: further scripted runs execute nothing.
+        let before = SessionWitness::capture(&session);
+        assert_eq!(session.run_scripted(3, |_| forward()), 0);
+        before.assert_preserved(&session, "the terminal scripted run");
     }
 }

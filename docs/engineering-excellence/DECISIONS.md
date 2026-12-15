@@ -4442,6 +4442,219 @@ the Phase-1 work with D1+D2 RED-first.
 
 ---
 
+## P0-PLAY — the D3 tick-horizon totality (owner-ratified 2026-12-15, at `60ed29c5`)
+
+**The ruling.** The D3 review arc surfaced a residual HIGH no value-guard can
+close: a restored one-body snapshot with `tick = u64::MAX−k` is valid wire
+data that installs cleanly and then panics `k+1` frames later
+(`self.tick += 1` overflow in debug; silent wrap to 0 in release — a deferred
+D3-class panic AND a debug/release determinism divergence). The owner reviewed
+the two coherent closures presented and **RATIFIED OPTION A1: the typed
+step-admission refusal in engine-core's step path** — advancement refuses AT
+exhaustion, before any simulation mutation. Explicitly rejected: saturation
+(distinct histories must never collide — a determinism wart), wrap,
+ratification of the near-MAX residual, and deferral.
+
+**The policy (the owner's eight requirements, verbatim-dense):**
+
+1. legitimate near-horizon states (incl. `MAX−1`) stay restorable and advance
+   their remaining steps;
+2. advancement refuses AT exhaustion, BEFORE any simulation mutation;
+3. `refused_steps` exhaustion is handled explicitly and safely likewise;
+4. the refusal mechanism itself must not overflow;
+5. wire compatibility and normal-path determinism are preserved (no format,
+   fingerprint, or successful-step behavior change);
+6. the play-session composition cannot advance the player past a refused
+   dynamics tick — running frames, multi-tick catch-up frames, the paused
+   single-step gesture, AND scripted execution alike;
+7. consumers get an EXPLICIT TERMINAL EXHAUSTION OUTCOME;
+8. permanent RED-first regression coverage for MAX, MAX−1, MAX−k, REPEATED
+   REFUSAL, and BOTH counters' exhaustion, with debug/release agreement.
+
+**The implementation.** `engine-core`'s `DynamicsWorld::step` admission ladder
+gains the horizon rung: `tick == u64::MAX` refuses as the new typed
+`StepRefusal::TickExhausted` before any mutation (the admission guarantees
+`tick < u64::MAX` on every advancing path, so the closing increment cannot
+overflow); every refusal arm routes through one `refuse()` helper whose own
+accounting is guarded — at `refused_steps == u64::MAX` the outcome names the
+terminal accounting (`StepRefusal::RefusedStepsExhausted`) instead of
+overflowing, and a VALID step at the accounting horizon still advances
+normally. The engine-core decode-admission alternative was NOT taken (it
+would change wire admission for every consumer — the step path is narrower by
+design). The play composition honors the pairing on every path: each frame's
+catch-up batch is capped at the world's remaining advancement budget through
+the new `PlayerDriver::advance_observed_with_world_within` (the no-discard
+law holds — capped-off due ticks stay outstanding), the paused gesture and
+the scripted drive check the same horizon, and the frame that reaches it
+reports the terminal `FrameOutcome::Exhausted` (`StepGesture::Exhausted` for
+the gesture; `run_scripted` returns its executed count) — every further frame
+refuses identically, discards its input, and mutates nothing.
+
+**Residual, disclosed:** the hub loop currently discards the frame outcome
+(a terminal session freezes safely — every frame refuses, nothing advances);
+rendering the terminal state in the hub UI is a presentation-layer decision
+left to the owner.
+
+## REPLAY-CHECKPOINTS — the bounded-checkpoint / seek increment (2026-12-14)
+
+**The demand (plan §8's parallel replay investment; the charter
+`~/.local/state/opencode/replay2-charter.md`).** The D2-R4-debug
+package (#274) binds a whole straight-line run and verifies it from
+tick 1 every time. The plan requires the time-travel half: bounded
+checkpoints during recording, seek to a target tick (resume from the
+nearest checkpoint at or below it, replay forward exactly),
+backward+forward verification against the uninterrupted execution,
+first-divergence reporting in the seek domain, and the existing
+fingerprints and save formats UNCHANGED (the checkpoint a NEW
+artifact riding the package).
+
+**The shape.** The recorder writes
+`<package>/checkpoints/checkpoint-<tick>.bin` — one binary file per
+RETAINED boundary, the house wire form (domain-tagged, fixed-order,
+length-prefixed): an engine-slice header (boundary tick, cadence),
+the dynamics world's own save section as a length-prefixed byte
+blob, and the player driver's own checkpoint section (state,
+presentation pair, pending input, tick counters, the trace policy,
+and the WHOLE trace history). `engine-slice --replay-seek
+<package-dir> <tick>` runs the verifier's own admission checks
+(factor-shared, byte-identical verdicts), then resumes and replays;
+the verdict surface is the existing contract extended — `match`
+(exit 0, echoing the sought tick, the anchor, and the replayed
+count), the admission verdicts (3/4/5, verbatim), a malformed
+checkpoint or an out-of-range target (3, typed), and `execution`
+(6, the first divergent tick and its domains — a corrupted
+checkpoint state surfaces here at the first replayed tick).
+
+**Trade 1 — the checkpoint carries the trace HISTORY, not a digest
+midstate.** The per-tick trace digest hashes the domain tag, the
+trace LENGTH, then the entries — the length sits between the tag and
+the entries, so an FNV midstate cannot be continued across a
+length change (the splice is impossible by the hash's own shape).
+The alternatives were: recompute the prefix at every resume
+(correct but O(t) per seek — a seek to tick 105 from checkpoint 90
+would replay 90 hidden ticks first), or resume with a truncated
+trace (the session's fingerprint reads would silently differ from
+the report's rows — a weakened oracle). Carrying the prefix makes a
+resumed session indistinguishable from the uninterrupted run through
+EVERY public read, at 26 bytes per tick — linear, disclosed, and
+bounded by the retention count (the package is already per-tick
+linear: one report row per tick, ~58.5 B on average — 210 rows =
+12,282 B of the entry's 13,540 B total, the rest the header,
+segment table, and snapshot). Rejected for the record:
+changing the trace fingerprint's shape to allow midstate
+continuation — that is a fingerprint migration, exactly what the
+charter forbids.
+
+**Trade 2 — cadence 30, retention 5 (measured).** A checkpoint
+every 30 executed ticks; the five most recent retained (the
+canonical 210-tick record writes seven boundaries, prunes {30, 60},
+and carries exactly {90, 120, 150, 180, 210}). Measured: 342 fixed
+bytes per checkpoint + 26 per trace entry (checkpoint-90 = 2,682 B
+through checkpoint-210 = 5,802 B; 21,210 B retained total against
+the report's 13,540 B); the worst seek replays 29 ticks (a cadence
+span minus one); seeks below the retained window anchor at the
+report's own tick-0 snapshot (the full-replay fallback — nothing is
+unreachable, only slower). Rejected: retaining every boundary
+(retention ∝ run length — the unbounded-growth class) and a
+coarser cadence (a worse worst-case seek window for the same
+per-tick cost). The retention bound makes the package's checkpoint
+cost O(retention × ticks) = a constant factor over the report's own
+linearity (13,540 B for the canonical record), with the count
+measured, not guessed.
+
+**Trade 3 — the dynamics section rides as a length-prefixed
+blob.** `DynamicsWorld::decode` refuses trailing bytes by design
+(its own `finish()`), so a composed stream cannot inline it after
+other sections. The checkpoint frames the section as exactly the
+bytes `dynamics_state()` produces (the house wire form, unchanged),
+length-prefixed; the restore decodes the blob in its own decoder,
+preserving the section's own fail-closed surface unchanged. No
+existing save format, fingerprint, or report byte moves (the #274
+transfer battery and the fixture's boundary-tie witness re-run green
+— report.txt is byte-identical before and after this landing).
+
+**Trade 4 — the admission checks are factor-shared, not
+duplicated.** `replay_report::load_and_admit` is the verifier's own
+admission sequence (parse, format, build, assets) moved verbatim out
+of `verify_package`; the seek verifier calls it so both modes refuse
+identically (the black-box battery pins byte-identical verdict
+lines across `--replay-verify` and `--replay-seek` on the same
+tampered package). `verify_package`'s verdicts are unchanged byte
+for byte (the pure-code-motion claim, guarded by the untouched #274
+battery).
+
+**Trade 5 — the oracle is the straight-line twin, byte-compared.**
+The acceptance battery drives the canonical script uninterrupted,
+capturing at EVERY tick the trace digest, the dynamics digest, and
+the full checkpoint bytes; then every tick 1..=210 is sought (each
+from its nearest retained anchor, or tick 0 below the window) and
+the resumed session must reproduce all three — the byte-equality of
+the re-captured checkpoint surface being the strongest form (every
+public read agrees, not only the digests the report binds). The
+backward and forward legs from a mid-tick seek point (105 → the
+prior boundary 90 backward, the later boundary 120 forward on the
+SAME resumed session) are the demonstration shape. RED-first: the
+black-box witnesses (8) ran 8/8 RED at base through the two honest
+doors — the base binary refuses `--replay-seek`, and the base
+recorder writes no checkpoints.
+
+**Helper duplication, disclosed.** `tests/replay_seek.rs` duplicates
+the transfer battery's spawn/copy/tamper helpers (~55 lines) rather
+than extracting them into `tests/common/`: the #267-reviewed
+`replay_transfer.rs` stays byte-untouched (this landing's
+compatibility law); the extraction crosses the second-consumer
+threshold but would churn a three-times-reviewed file for zero
+behavior change — recorded here for a future consolidation lane.
+
+**The review round's three findings (2026-12-15, all three
+CONFIRMED and remediated RED-first — never silently folded).**
+Finding B (the exact-boundary false green): a seek whose target
+EQUALS the anchor boundary replayed an empty row range and could
+report `match` without checking the restored state at all — a
+structurally decodable doctored checkpoint sought to its own
+boundary was a silent match (RED: exit 0 at the pre-fix tree, both
+the CLI door and the library door). The close is two-legged:
+the checkpoint's INTERNAL consistency (the driver's state IS its
+last trace entry; its accounting invariants — trace length,
+refusals, and the headless index never exceed the executed count)
+refuses typed at the restore, and the ANCHOR VALIDATION checks the
+restored session's trace and dynamics digests against the report's
+OWN row at the boundary before any replay — so an exact-boundary
+seek verifies its anchor, an internally-consistent-but-wrong
+checkpoint reports the boundary tick as an execution divergence
+with its domains named, and the two verdict families stay
+principled (bytes that disagree with each other = schema; bytes
+that agree with each other but not with the report = execution).
+Finding A (the admission boundary + the counters): the restore
+decoded the dynamics world and built the player world directly, so
+a valid ZERO-body blob panicked in the player world's crate-body
+`expect` — the #278 class at this door, escaping the verdict
+contract (exit 101). This tree carries the boundary's MINIMAL form
+(exactly one body, the authored crate's bit-exact half extents,
+non-advanceable world counters — a counter at u64::MAX is the
+deferred `tick += 1` panic); the rebase onto #278 routes the same
+semantics through its settled `admitted_restored_state` (the
+material check this tree lacks — no `DynamicBody` material
+accessors yet — is covered fail-visibly by the anchor validation's
+dynamics digest, which includes the material). The restored
+driver's counters are validated twice: the engine-core invariants
+above, and the boundary equality (the session's executed-tick
+counter must stand at the boundary the file names — a doctored
+counter is the deferred-panic or silently-misindexed class; RED:
+`match` at 91, a panic at u64::MAX, at the pre-fix tree). Finding
+C (the ownership semantics): the recorder's reset removed the
+ENTIRE `checkpoints/` directory, destroying unrelated files (RED:
+a foreign file deleted by a re-record). The reset now touches only
+the ENGINE-OWNED artifact names (`checkpoint-<tick>.bin` files —
+the same predicate the seek's listing shares), creating the
+directory if absent; foreign files and directories survive, and a
+stale engine-owned boundary from a longer previous recording is
+still removed (a re-record is a fresh artifact).
+
+Commands, exit statuses, and tree SHAs: the PR body.
+
+---
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
