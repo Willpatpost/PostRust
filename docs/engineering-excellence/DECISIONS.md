@@ -4686,7 +4686,8 @@ preserved pose WITHOUT rewriting descendant locals (the chain-sum property);
 (6) the cycle/self/dangling/stale/uncertain protections preserved — a
 rejected op installs NEITHER field (the admission runs inside `with_object`
 before any append); (7) a non-finite computed local refuses BEFORE mutation;
-(8) the numerical boundary INVESTIGATED + MEASURED (below); (9) permanent
+(8) the numerical boundary INVESTIGATED + MEASURED (below — the 1e-3
+   tolerance RATIFIED 2026-12-17); (9) permanent
 regression coverage (the slice-(d) witnesses: nested hierarchies, attach,
 reparent, detach, same-parent no-op, exact undo/redo, save/reopen recovery,
 failed transactions, numerical edges).
@@ -4707,9 +4708,11 @@ ratification: **the round-trip error must land within
 `REPARENT_WORLD_TOLERANCE = 1e-3` per axis, else the op refuses TYPED before
 mutation** — the bound is on the ERROR, never on coordinates (no silent
 arbitrary coordinate limits); the overflow arm refuses non-finite locals
-before any successor is built. The owner ratifies the constant (or adjusts
-it); the refusal message names the boundary and the measured would-be
-displacement.
+before any successor is built. **RATIFIED 2026-12-17 (the owner's word, via the orchestrator): the
+1e-3 round-trip error tolerance is the law** — the bound stays on the
+ERROR, never on coordinates; the refusal message names the boundary and
+the measured would-be displacement. The proposal-to-ratification arc is
+closed; #283's merge gate on requirement 8 is satisfied.
 
 **The round-2 staleness predicate (the pr283 confirmation's residual
 MEDIUM).** A move marks the composition stale exactly when it can move a
