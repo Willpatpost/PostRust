@@ -1630,6 +1630,8 @@ mod tests {
     /// numeric field's band at the launch size.
     const SIZE_POINT: [f32; 2] = [720.0, 152.0];
     const FIELD_X_POINT: [f32; 2] = [650.0, 180.0];
+    const FIELD_Y_POINT: [f32; 2] = [650.0, 208.0];
+    const FIELD_Z_POINT: [f32; 2] = [650.0, 236.0];
 
     /// WITNESS (P0 D1 — the owner's reproduction, through the LIVE
     /// router): two objects, select the SECOND, edit its scale —
@@ -1777,6 +1779,224 @@ mod tests {
             service.object_with(1).unwrap().scale.map(f32::to_bits),
             [1.0, 1.0, 1.0].map(f32::to_bits),
             "the first object stayed byte-unchanged through the reopen"
+        );
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (Phase 1, slice b — the audited transform-commit
+    /// matrix's missing cell, through the LIVE router): the
+    /// rotation and scale groups on the MACHINE-HELD object — the
+    /// FIRST object, selected through its own row (the unification
+    /// makes the held selection the machine's target, so the
+    /// step-2 groups' durable-immediate route now serves the held
+    /// object exactly as it served every other selection). Each
+    /// edit bites the SELECTED object's durable triple ALONE: the
+    /// second object byte-unchanged, the target's OTHER transform
+    /// groups byte-unchanged (the isolation matrix the D1 lesson
+    /// demands), the value durable immediately (no working state
+    /// for the step-2 groups — the dirty flag honestly stays clear),
+    /// and the reopen holds it.
+    #[test]
+    fn the_rotation_and_scale_groups_edit_the_held_object_in_isolation() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Held Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [4.0, 0.0, 2.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let object = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => state
+                .service
+                .object_with(id)
+                .expect("a held object")
+                .clone(),
+            _ => panic!("the project stays open"),
+        };
+        // Select the FIRST object through its row: the machine
+        // holds it (the born target), selected in both places.
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_POINT), button(false, ROW_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.outliner.selected(), Some(1));
+            assert!(
+                state.edit.selected(),
+                "the first object's row press arms the machine on it"
+            );
+        }
+        // The rotation group: the Y field seeds from the held
+        // object's durable rotation ("0"), the commit writes the
+        // held object's durable rotation alone.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, TURN_POINT),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, FIELD_Y_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.inspector.draft(),
+                "0",
+                "the rotation seed is the held object's durable rotation"
+            );
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("1.5"),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                object(&hub, 1).rotation.map(f32::to_bits),
+                [0.0, 1.5, 0.0].map(f32::to_bits),
+                "the held object's rotation changed"
+            );
+            assert_eq!(
+                object(&hub, 1).translation.map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the isolation matrix: the translation is byte-unchanged"
+            );
+            assert_eq!(
+                object(&hub, 1).scale.map(f32::to_bits),
+                [1.0, 1.0, 1.0].map(f32::to_bits),
+                "the isolation matrix: the scale is byte-unchanged"
+            );
+            assert_eq!(
+                object(&hub, 2).rotation.map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the second object is byte-unchanged"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "the step-2 groups hold no working state (the value is durable)"
+            );
+        }
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The scale group: the Z field seeds from the held object's
+        // durable scale ("1"), the commit writes it alone.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, SIZE_POINT),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, FIELD_Z_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.inspector.draft(),
+                "1",
+                "the scale seed is the held object's durable scale"
+            );
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("2.5"),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        {
+            let Screen::Project(_) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                object(&hub, 1).scale.map(f32::to_bits),
+                [1.0, 1.0, 2.5].map(f32::to_bits),
+                "the held object's scale changed"
+            );
+            assert_eq!(
+                object(&hub, 1).rotation.map(f32::to_bits),
+                [0.0, 1.5, 0.0].map(f32::to_bits),
+                "the isolation matrix: the rotation survived byte-identically"
+            );
+            assert_eq!(
+                object(&hub, 2).scale.map(f32::to_bits),
+                [1.0, 1.0, 1.0].map(f32::to_bits),
+                "the second object is byte-unchanged"
+            );
+        }
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The reopen holds both edits exactly.
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        let held = service.object_with(1).unwrap();
+        assert_eq!(
+            held.rotation.map(f32::to_bits),
+            [0.0, 1.5, 0.0].map(f32::to_bits),
+            "the rotation survived the reopen"
+        );
+        assert_eq!(
+            held.scale.map(f32::to_bits),
+            [1.0, 1.0, 2.5].map(f32::to_bits),
+            "the scale survived the reopen"
+        );
+        assert_eq!(
+            service.object_with(2).unwrap().rotation.map(f32::to_bits),
+            [0.0; 3].map(f32::to_bits),
+            "the second object stayed byte-unchanged through the reopen"
         );
         service.close().unwrap();
         std::fs::remove_dir_all(root).unwrap();
