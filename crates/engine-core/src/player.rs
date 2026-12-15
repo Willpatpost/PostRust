@@ -868,7 +868,10 @@ impl PlayerDriver {
     /// stale world. The observer still cannot reach the driver (the
     /// state and the world arrive as snapshots), so the movement
     /// accounting is structurally untouched; an observer returning
-    /// `None` makes this exactly [`Self::advance_observed`].
+    /// `None` makes this exactly [`Self::advance_observed`]. This is
+    /// the UNCAPPED form of
+    /// [`Self::advance_observed_with_world_within`] (the maximal
+    /// per-call budget).
     /// Non-finite look deltas are zeroed at accumulation (CORE-04,
     /// nov29audit — the two consumers' own `finite_or_zero`
     /// discipline, extended to the buffer itself): the pending
@@ -878,6 +881,44 @@ impl PlayerDriver {
         &mut self,
         elapsed: Duration,
         intent: MoveIntent,
+        after_step: impl FnMut(&PlayerState, &CollisionWorld, u64) -> Option<CollisionWorld>,
+    ) -> DriveStep {
+        self.advance_capped(elapsed, intent, u64::MAX, after_step)
+    }
+
+    /// Advances by elapsed monotonic time — IDENTICAL accounting to
+    /// [`Self::advance_observed_with_world`] (one shared
+    /// implementation), with the frame's catch-up batch additionally
+    /// capped at `max_ticks`: the caller's own advancement budget, a
+    /// paired simulation whose steps this frame must not outrun (the
+    /// D3 round-2 play composition: a session at a paired tick
+    /// horizon may not run player ticks the pairing cannot advance).
+    /// The cap COMPOSES with the configured per-frame catch-up bound
+    /// — the batch executes at most
+    /// `min(max_ticks, max_catchup_per_frame)` ticks — and the
+    /// no-discard law holds exactly: due ticks the cap leaves
+    /// unexecuted stay outstanding (reported via
+    /// [`DriveStep::outstanding_ticks`]), never dropped. `max_ticks`
+    /// of zero executes nothing (the elapsed time still accrues to
+    /// the accumulator, exactly as a zero-due frame).
+    pub fn advance_observed_with_world_within(
+        &mut self,
+        elapsed: Duration,
+        intent: MoveIntent,
+        max_ticks: u64,
+        after_step: impl FnMut(&PlayerState, &CollisionWorld, u64) -> Option<CollisionWorld>,
+    ) -> DriveStep {
+        self.advance_capped(elapsed, intent, max_ticks, after_step)
+    }
+
+    /// The one shared advancement implementation (the capped and the
+    /// uncapped observers ride it; the uncapped form passes the
+    /// maximal budget).
+    fn advance_capped(
+        &mut self,
+        elapsed: Duration,
+        intent: MoveIntent,
+        max_ticks: u64,
         mut after_step: impl FnMut(&PlayerState, &CollisionWorld, u64) -> Option<CollisionWorld>,
     ) -> DriveStep {
         let requested = elapsed.as_nanos();
@@ -887,7 +928,11 @@ impl PlayerDriver {
         self.total_advanced_ns += granted;
         self.accumulator_ns += granted;
         let due = self.accumulator_ns / self.period_ns;
-        let executed = due.min(u128::from(self.max_catchup_per_frame));
+        // The batch bound: the configured catch-up cap, composed
+        // with the caller's per-call advancement budget.
+        let executed = due
+            .min(u128::from(self.max_catchup_per_frame))
+            .min(u128::from(max_ticks));
         // CORE-04 (nov29audit): sanitize at accumulation, exactly as
         // the two consumers already do (`finite_or_zero` in
         // `step_player` and `presentation_state`) — the buffer

@@ -473,7 +473,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2161
+aggregate_passed=2166
+# (p0play round-2, 2026-12-16) The core shard's +5: 794 + 935 + 437 = 2166 (MEASURED at 768bc1d5).
 # (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
 # tests move the core shard pin 777 -> 783 (Darwin 706 -> 712,
 # platform-uniform); the shard sum control moves 2161 -> 2167 in
@@ -552,7 +553,7 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=718' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=723' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 718/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
@@ -830,7 +831,10 @@ done
 # (fa07x COMPOSED at the 2026-12-14 rebase onto post-#274 main) The index batteries +2: g1 928 -> 930 / Win 924 -> 926; the heavy sum control 1291 -> 1293.
 # (fa07x remediation COMPOSED, 2026-12-14) The four review-equivalence witnesses +4: g1 930 -> 934 / Win 926 -> 930; the heavy sum control 1293 -> 1297 (measured at f7753094, slice-lib 536 -> 540).
 # (p0edit, 2026-12-15) The repair witnesses +6: g1 934 -> 940 / Win 930 -> 936; the heavy sum control 1297 -> 1303.
-[ "$heavy_sum_p" -eq 1303 ] && note "the three heavy-group passed pins sum to the current aggregate (1303)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1303"
+# (p0play, 2026-12-15) The D3 witnesses +3 composed on main eda8bb1d: g1 940 -> 943 / Win 936 -> 939; the heavy sum 1303 -> 1306.
+# (p0play remediation, 2026-12-15) The non-advanceable-counters witness +1: g1 943 -> 944 / Win 939 -> 940; the heavy sum 1306 -> 1307.
+# (p0play round-2, 2026-12-16) The A1 horizon-rung witnesses: g1 944 -> 948 / Win 940 -> 944; the heavy sum 1307 -> 1311; shard-core 789 -> 794 (Darwin 718 -> 723, the aggregate 2161 -> 2166).
+[ "$heavy_sum_p" -eq 1311 ] && note "the three heavy-group passed pins sum to the current aggregate (1311)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1311"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 96 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (96)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 96"
@@ -930,12 +934,13 @@ else
 fi
 
 # (DOCS-04, nov29audit 2026-11-30) The TREE-SIDE enumeration: bc11
-# made the Linux/Windows heavy commands run ONLY their listed
-# targets, so a NEW tests/<name>.rs binary that no group lists would
-# run on the macOS whole-battery leg ALONE — silently, with every
-# Linux/Windows pin green (the audit's finding; the pre-DOCS-04
-# partition control was one-way: adding-without-updating failed,
-# omitting passed). The enumeration closes the other direction: every
+# made the heavy commands on EVERY platform run ONLY their listed
+# targets (bc11 later retired the macOS whole-battery leg), so a NEW
+# tests/<name>.rs binary that no group lists would run on NO platform
+# ALONE — silently, with every pin green (the audit's finding; the
+# pre-DOCS-04 partition control was one-way: adding-without-updating
+# failed, omitting passed). The enumeration closes the other
+# direction on every OS — it is the SOLE guard post-bc11: every
 # tree target listed in exactly one group, and every listed target
 # present in the tree. Cargo-free (the ls glob names exactly the
 # integration binaries; tests/common/ is a directory the glob skips).
@@ -945,7 +950,7 @@ if [ -n "$tree_targets" ]; then
   listed_sorted=$(printf '%s\n' "$listed" | sort -u)
   unlisted_tree=$(comm -23 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$listed_sorted"))
   absent_tree=$(comm -13 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$listed_sorted"))
-  [ -z "$unlisted_tree" ] && note "every tree test target is listed in a heavy group ($tree_count enumerated)" || failed "tree target(s) NO heavy group lists (would run on macOS only): $unlisted_tree"
+  [ -z "$unlisted_tree" ] && note "every tree test target is listed in a heavy group ($tree_count enumerated)" || failed "tree target(s) NO heavy group lists (would run on NO platform): $unlisted_tree"
   [ -z "$absent_tree" ] && note "every listed heavy target exists in the tree" || failed "listed target(s) absent from the tree: $absent_tree"
   [ "$tree_count" -eq "$n" ] && note "the tree enumeration matches the groups' census ($tree_count)" || failed "tree enumeration counts $tree_count but the groups list $n"
 else
