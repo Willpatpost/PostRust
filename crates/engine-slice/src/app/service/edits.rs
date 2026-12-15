@@ -145,6 +145,28 @@ impl ProjectService {
     /// decode refuses — so the caller detaches the children first
     /// (`set_object_parent` to `None`).
     pub fn remove_object(&mut self, id: u64) -> ServiceResult<SceneObject> {
+        let object = self.remove_object_inner(id)?;
+        // (Phase 1, slice e) The forgetting retires the history a
+        // RECORD-LESS removal orphans (an undo step for an object
+        // that is not there can only refuse); the editor's delete
+        // gesture mints its own Remove record AFTER this returns,
+        // so the delete's own undo chain (restore, then redo)
+        // survives the forgetting — the deeper history for the
+        // removed object is the journal's (the recovery's
+        // `present` flag already skips it), the pre-existing
+        // recorded law.
+        #[cfg(feature = "presentation")]
+        {
+            self.ops.forget_object(id);
+            self.history.forget_object(id);
+        }
+        Ok(object)
+    }
+
+    /// The removal's inner path (Phase 1, slice e): the structural
+    /// append with NO history side effects — the undo machinery's
+    /// application (the op itself moves between the stacks).
+    fn remove_object_inner(&mut self, id: u64) -> ServiceResult<SceneObject> {
         self.ensure_writable()?;
         let Some(object) = self
             .document
@@ -172,11 +194,6 @@ impl ProjectService {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
         Self::require_accepted(self.append_structural_document(&successor)?)?;
-        #[cfg(feature = "presentation")]
-        {
-            self.ops.forget_object(id);
-            self.history.forget_object(id);
-        }
         Ok(object)
     }
 
@@ -593,6 +610,27 @@ impl ProjectService {
         Ok(())
     }
 
+    /// Records one structural mint (Phase 1, slice e — the create
+    /// and the duplicate gestures): the minted object's WHOLE
+    /// recorded value, so undo removes it and redo restores it
+    /// verbatim at its original id.
+    #[cfg(feature = "presentation")]
+    pub fn record_created(&mut self, object: SceneObject) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        self.ops.commit(SceneOp::Create { object });
+        Ok(())
+    }
+
+    /// Records one structural removal (Phase 1, slice e — the delete
+    /// gesture): the removed object's WHOLE recorded value, so undo
+    /// restores it verbatim and redo removes it again.
+    #[cfg(feature = "presentation")]
+    pub fn record_removed(&mut self, object: SceneObject) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        self.ops.commit(SceneOp::Remove { object });
+        Ok(())
+    }
+
     /// The step-2/step-3 value ops' shared object lookup: the held
     /// object with this id, cloned for the field write — one lookup
     /// shape for every single-object value seam (the
@@ -686,7 +724,12 @@ impl ProjectService {
     #[cfg(feature = "presentation")]
     pub fn undo(&mut self) -> ServiceResult<HistoryOutcome> {
         self.ensure_writable()?;
-        let Some(op) = self.ops.next_undo().or_else(|| self.history.next_tail()) else {
+        let op = self
+            .ops
+            .next_undo()
+            .cloned()
+            .or_else(|| self.history.next_tail());
+        let Some(op) = op else {
             return Ok(HistoryOutcome {
                 object: None,
                 applied: false,
@@ -703,13 +746,17 @@ impl ProjectService {
             debug_assert_eq!(pair, op);
             self.ops.offer_redo(pair);
         }
+        let object = op.object();
         Ok(HistoryOutcome {
-            object: Some(op.object()),
+            object: Some(object),
             applied: true,
-            translation: Some(match op {
-                SceneOp::Move { before, .. } => before,
-                SceneOp::Reparent { local_before, .. } => local_before,
-            }),
+            translation: match op {
+                SceneOp::Move { before, .. } => Some(before),
+                SceneOp::Reparent { local_before, .. } => Some(local_before),
+                // A structural step names no translation (the hub
+                // refreshes the machine from the restored object).
+                SceneOp::Create { .. } | SceneOp::Remove { .. } => None,
+            },
             durability,
         })
     }
@@ -720,7 +767,7 @@ impl ProjectService {
     #[cfg(feature = "presentation")]
     pub fn redo(&mut self) -> ServiceResult<HistoryOutcome> {
         self.ensure_writable()?;
-        let Some(op) = self.ops.next_redo() else {
+        let Some(op) = self.ops.next_redo().cloned() else {
             return Ok(HistoryOutcome {
                 object: None,
                 applied: false,
@@ -731,13 +778,15 @@ impl ProjectService {
         let durability = self.apply_history_forward(&op)?;
         let popped = self.ops.redo().expect("the peeked redo op is present");
         debug_assert_eq!(popped, op);
+        let object = op.object();
         Ok(HistoryOutcome {
-            object: Some(op.object()),
+            object: Some(object),
             applied: true,
-            translation: Some(match op {
-                SceneOp::Move { after, .. } => after,
-                SceneOp::Reparent { local_after, .. } => local_after,
-            }),
+            translation: match op {
+                SceneOp::Move { after, .. } => Some(after),
+                SceneOp::Reparent { local_after, .. } => Some(local_after),
+                SceneOp::Create { .. } | SceneOp::Remove { .. } => None,
+            },
             durability,
         })
     }
@@ -746,15 +795,20 @@ impl ProjectService {
     /// requirement 2): a Move op's before-value re-commits through
     /// the edit channel; a Reparent op's RECORDED parent ref and
     /// local triple restore VERBATIM through the atomic restore op —
-    /// never recomputed.
+    /// never recomputed; a structural mint's inverse REMOVES the
+    /// minted object (the inner path — no history forgetting: the
+    /// op itself moves to the redo branch below, and the LIFO order
+    /// guarantees any later parenting was already undone, so the
+    /// in-use refusal cannot fire); a removal's inverse RESTORES the
+    /// recorded value verbatim at its original id.
     #[cfg(feature = "presentation")]
     fn apply_history_inverse(&mut self, op: &SceneOp) -> ServiceResult<Option<AppendOutcome>> {
-        match *op {
+        match op {
             SceneOp::Move { object, before, .. } => self
                 .apply_edit_inner(
                     EditOp::MoveObject {
-                        id: object,
-                        translation: before,
+                        id: *object,
+                        translation: *before,
                     },
                     false,
                 )
@@ -765,22 +819,26 @@ impl ProjectService {
                 local_before,
                 ..
             } => self
-                .restore_reparent_outcome(object, parent_before, local_before)
+                .restore_reparent_outcome(*object, *parent_before, *local_before)
                 .map(Some),
+            SceneOp::Create { object } => self.remove_object_inner(object.id).map(|_| None),
+            SceneOp::Remove { object } => self.restore_object(object.clone()).map(|_| None),
         }
     }
 
     /// One history step's FORWARD application: a Move op's
     /// after-value re-commits; a Reparent op's recorded forward pair
-    /// re-applies verbatim.
+    /// re-applies verbatim; a mint's forward RESTORES the recorded
+    /// value verbatim; a removal's forward removes again (the LIFO
+    /// order guarantees the in-use refusal cannot fire).
     #[cfg(feature = "presentation")]
     fn apply_history_forward(&mut self, op: &SceneOp) -> ServiceResult<Option<AppendOutcome>> {
-        match *op {
+        match op {
             SceneOp::Move { object, after, .. } => self
                 .apply_edit_inner(
                     EditOp::MoveObject {
-                        id: object,
-                        translation: after,
+                        id: *object,
+                        translation: *after,
                     },
                     false,
                 )
@@ -791,8 +849,10 @@ impl ProjectService {
                 local_after,
                 ..
             } => self
-                .restore_reparent_outcome(object, parent_after, local_after)
+                .restore_reparent_outcome(*object, *parent_after, *local_after)
                 .map(Some),
+            SceneOp::Create { object } => self.restore_object(object.clone()).map(|_| None),
+            SceneOp::Remove { object } => self.remove_object_inner(object.id).map(|_| None),
         }
     }
 }

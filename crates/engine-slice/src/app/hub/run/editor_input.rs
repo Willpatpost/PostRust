@@ -3360,4 +3360,256 @@ mod tests {
         reopened.close().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    /// WITNESS (Phase 1, slice e — the structural undo/redo
+    /// orchestration through the LIVE router): the create's undo
+    /// REMOVES the minted object (the selection displaced, the
+    /// machine retargeted to the first remaining) and the redo
+    /// re-creates it VERBATIM at its original id; the duplicate's
+    /// undo removes the copy; the delete's undo RESTORES the
+    /// recorded value verbatim (the restored object returns
+    /// SELECTED) and the redo removes it again; the whole
+    /// structural chain is DURABLE (each inverse/forward appends a
+    /// revision — save, close, reopen hold the walked state); and
+    /// the journal recovery serves the FIRST-object reparent as the
+    /// COMBINED op (the recorded parent ref and local triple
+    /// restore TOGETHER — never the phantom translation-only undo
+    /// the ruling's requirement 3 forbids).
+    #[test]
+    fn author1_e_structural_undo_redo_and_the_reparent_recovery() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("History Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let drive = |hub: &mut Hub,
+                     batch: &mut EditorInput,
+                     input: &mut InputState,
+                     geometry: &mut Geometry,
+                     code: Keycode,
+                     modifiers: KeyModifiers| {
+            batch.begin(hub);
+            dispatch(batch, input, geometry, hub, key(code, modifiers));
+        };
+        let objects = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state
+                .service
+                .objects()
+                .iter()
+                .map(|object| (object.id, object.name.clone(), object.translation))
+                .collect::<Vec<_>>(),
+            _ => panic!("the project stays open"),
+        };
+        let selected = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.outliner.selected(),
+            _ => panic!("the project stays open"),
+        };
+        // CREATE → UNDO removes → REDO re-creates verbatim.
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::N,
+            KeyModifiers::empty(),
+        );
+        assert_eq!(objects(&hub).len(), 2, "the create minted object 2");
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Z,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(
+            objects(&hub).len(),
+            1,
+            "the create's undo removed the minted object"
+        );
+        assert_eq!(selected(&hub), None, "the removal displaced the selection");
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Y,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(
+            objects(&hub),
+            vec![
+                (1, "Crate".to_owned(), [0.0; 3]),
+                (2, "Object 2".to_owned(), [-2.5, 0.0, 0.0]),
+            ],
+            "the redo re-created the object VERBATIM at its original id"
+        );
+        // DUPLICATE → UNDO removes the copy.
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::D,
+            KeyModifiers::empty(),
+        );
+        assert_eq!(objects(&hub).len(), 3, "the duplicate minted the copy");
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Z,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(
+            objects(&hub).len(),
+            2,
+            "the duplicate's undo removed the copy"
+        );
+        // DELETE → UNDO restores verbatim (selected) → REDO removes.
+        // (The duplicate's undo displaced the selection — re-select
+        // object 2 through its row first.)
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Delete,
+            KeyModifiers::empty(),
+        );
+        assert_eq!(
+            objects(&hub).len(),
+            1,
+            "the delete removed the selected object"
+        );
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Z,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(
+            objects(&hub),
+            vec![
+                (1, "Crate".to_owned(), [0.0; 3]),
+                (2, "Object 2".to_owned(), [-2.5, 0.0, 0.0]),
+            ],
+            "the delete's undo restored the recorded value verbatim"
+        );
+        assert_eq!(
+            selected(&hub),
+            Some(2),
+            "the restored object returned selected"
+        );
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Y,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(objects(&hub).len(), 1, "the redo removed it again");
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The walked state is DURABLE: save, close, reopen.
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::S,
+            KeyModifiers::empty(),
+        );
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            service
+                .objects()
+                .iter()
+                .map(|object| (object.id, object.name.clone()))
+                .collect::<Vec<_>>(),
+            vec![(1, "Crate".to_owned())],
+            "the structural undo chain's final state survived the reopen"
+        );
+        service.close().unwrap();
+        // THE FIRST-OBJECT REPARENT RECOVERY (requirement 3's full
+        // form): a fresh project whose FIRST object reparented —
+        // reopen, and the recovery serves the COMBINED op.
+        let project2 = root.join("Recovery Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project2.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::N,
+            KeyModifiers::empty(),
+        );
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let world = [0.0, 0.0, 0.0];
+            let parent_world = state
+                .service
+                .object_with(2)
+                .map(|object| object.translation)
+                .unwrap();
+            let local = [
+                world[0] - parent_world[0],
+                world[1] - parent_world[1],
+                world[2] - parent_world[2],
+            ];
+            state.service.set_object_parent(1, Some(2)).unwrap();
+            assert_eq!(
+                state
+                    .service
+                    .object_with(1)
+                    .unwrap()
+                    .translation
+                    .map(f32::to_bits),
+                local.map(f32::to_bits),
+                "the first object's attach recomputed its world-preserving local"
+            );
+        }
+        hub.close_project().unwrap();
+        let mut reopened = ProjectService::open(&project2).unwrap();
+        assert!(
+            reopened.undo_depth() >= 1,
+            "the first-object reparent recovered as history"
+        );
+        let outcome = reopened.undo().unwrap();
+        assert!(outcome.applied, "the recovered combined op served");
+        assert_eq!(
+            reopened.object_with(1).unwrap().parent,
+            None,
+            "the recovery restored the PARENT ref (never the phantom translation-only undo)"
+        );
+        assert_eq!(
+            reopened
+                .object_with(1)
+                .unwrap()
+                .translation
+                .map(f32::to_bits),
+            [0.0; 3].map(f32::to_bits),
+            "the recovery restored the local triple TOGETHER with the parent"
+        );
+        reopened.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

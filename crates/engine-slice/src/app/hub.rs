@@ -323,26 +323,53 @@ impl ProjectScreen {
             return false;
         }
         match self.service.undo() {
-            Ok(outcome) if outcome.applied => {
-                if outcome.object == Some(self.edit.held()) {
-                    self.edit
-                        .restore(outcome.translation.expect("an applied undo names the pose"));
-                }
-                // M5: the journaled inverse moved the working (and
-                // durable) translation of the object it named — the
-                // placed mesh re-attaches when that object is the
-                // first (the composition's anchor).
-                if outcome.object == Some(self.first_object_id()) {
-                    self.composition.stale = true;
-                }
-                true
-            }
+            Ok(outcome) if outcome.applied => self.absorb_history_outcome(&outcome),
             Ok(_) => false,
             Err(error) => {
                 self.refusal = Some(error.to_string());
                 false
             }
         }
+    }
+
+    /// Absorbs one applied history step (Phase 1, slice e): a
+    /// translation-carrying step restores the machine's working pose
+    /// when it names the held object; a STRUCTURAL step (no
+    /// translation — a mint's removal or a removal's restore)
+    /// refreshes the selection and the machine from the document's
+    /// post-apply state (the restored object returns SELECTED; a
+    /// removed mint displaces and the machine retargets to the
+    /// first remaining object). The placed meshes re-attach when
+    /// the first object moved or the references changed.
+    fn absorb_history_outcome(&mut self, outcome: &super::HistoryOutcome) -> bool {
+        if let Some(pose) = outcome.translation {
+            if outcome.object == Some(self.edit.held()) {
+                self.edit.restore(pose);
+            }
+        } else if let Some(id) = outcome.object {
+            match self.service.object_with(id) {
+                Some(object) => {
+                    // The undo-of-a-delete: the restored object
+                    // returns, selected in both places.
+                    let translation = object.translation;
+                    self.outliner.select(id);
+                    self.edit.select_object(id, translation);
+                }
+                None => {
+                    // The undo-of-a-mint: the minted object is gone —
+                    // displace and retarget to the first remaining.
+                    self.outliner.displace();
+                    if let Some(first) = self.service.objects().first() {
+                        self.edit.retarget(first.id, first.translation);
+                    }
+                }
+            }
+            self.composition.stale = true;
+        }
+        if outcome.object == Some(self.first_object_id()) {
+            self.composition.stale = true;
+        }
+        true
     }
 
     /// One redo step — the JOURNALED FORWARD transaction (M4): the
@@ -358,20 +385,7 @@ impl ProjectScreen {
             return false;
         }
         match self.service.redo() {
-            Ok(outcome) if outcome.applied => {
-                if outcome.object == Some(self.edit.held()) {
-                    self.edit
-                        .restore(outcome.translation.expect("an applied redo names the pose"));
-                }
-                // M5: the journaled forward transaction moved the
-                // working (and durable) translation of the object it
-                // named — the placed mesh re-attaches when that
-                // object is the first (the composition's anchor).
-                if outcome.object == Some(self.first_object_id()) {
-                    self.composition.stale = true;
-                }
-                true
-            }
+            Ok(outcome) if outcome.applied => self.absorb_history_outcome(&outcome),
             Ok(_) => false,
             Err(error) => {
                 self.refusal = Some(error.to_string());
@@ -726,6 +740,11 @@ impl Hub {
             Ok(minted) => {
                 state.outliner.select(minted);
                 state.edit.select_object(minted, translation);
+                if let Some(object) = state.service.object_with(minted)
+                    && let Err(error) = state.service.record_created(object.clone())
+                {
+                    state.refusal = Some(error.to_string());
+                }
                 self.error = None;
             }
             Err(error) => self.error = Some(error.to_string()),
@@ -774,6 +793,11 @@ impl Hub {
             Ok(minted) => {
                 state.outliner.select(minted);
                 state.edit.select_object(minted, translation);
+                if let Some(object) = state.service.object_with(minted)
+                    && let Err(error) = state.service.record_created(object.clone())
+                {
+                    state.refusal = Some(error.to_string());
+                }
                 state.composition.stale = true;
                 self.error = None;
             }
@@ -804,10 +828,13 @@ impl Hub {
             return;
         };
         match state.service.remove_object(id) {
-            Ok(_) => {
+            Ok(removed) => {
                 state.outliner.displace();
                 if let Some(first) = state.service.objects().first() {
                     state.edit.retarget(first.id, first.translation);
+                }
+                if let Err(error) = state.service.record_removed(removed) {
+                    state.refusal = Some(error.to_string());
                 }
                 state.composition.stale = true;
                 self.error = None;

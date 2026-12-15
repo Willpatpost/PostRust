@@ -193,20 +193,30 @@ impl JournalUndo {
             // is D3 presentation (the restore primitive); the
             // translation history pairs only an object with itself.
             //
-            // (Phase 1, slice d — the owner's reparenting ruling,
-            // requirement 3) A pair whose PARENT EDGE changed is a
-            // reparent revision: its local triple changed BY THE
-            // world-preservation arithmetic, and pairing it as a
-            // translation-only move would restore the local while
-            // leaving the WRONG parent installed. The recovery
-            // SKIPS such pairs (the combined parent+local recovery
-            // is the slice-(e) extension); the journal owns what it
-            // can prove.
-            if !pair[0].3
-                || pair[0].0 != pair[1].0
-                || pair[0].2 != pair[1].2
-                || triples_bit_identical(&pair[0].1, &pair[1].1)
-            {
+            // (Phase 1, slices d+e — the owner's reparenting
+            // ruling, requirement 3's full form) A pair whose PARENT
+            // EDGE changed is a reparent revision: its local triple
+            // changed BY the world-preservation arithmetic, and
+            // pairing it as a translation-only move would restore
+            // the local while leaving the WRONG parent installed.
+            // The recovery serves the COMBINED op instead — the
+            // recorded parent refs and local triples from the SAME
+            // revision pair, restored together (bit-for-bit, never
+            // recomputed).
+            if !pair[0].3 || pair[0].0 != pair[1].0 {
+                continue;
+            }
+            if pair[0].2 != pair[1].2 {
+                tail.push(SceneOp::Reparent {
+                    object: pair[1].0,
+                    parent_before: pair[0].2,
+                    parent_after: pair[1].2,
+                    local_before: pair[0].1,
+                    local_after: pair[1].1,
+                });
+                continue;
+            }
+            if triples_bit_identical(&pair[0].1, &pair[1].1) {
                 continue;
             }
             tail.push(SceneOp::Move {
@@ -236,7 +246,7 @@ impl JournalUndo {
     /// only on success ([`Self::take_tail`]), so a refused append
     /// leaves the history unchanged.
     pub(super) fn next_tail(&self) -> Option<SceneOp> {
-        self.tail.last().copied()
+        self.tail.last().cloned()
     }
 
     /// Takes the peeked pair — the undo consumed it (it leaves for
@@ -396,7 +406,7 @@ mod tests {
             before: second,
             after: third,
         };
-        assert_eq!(history.next_tail(), Some(newest));
+        assert_eq!(history.next_tail(), Some(newest.clone()));
         assert_eq!(history.take_tail(), newest);
         assert_eq!(
             history.take_tail(),

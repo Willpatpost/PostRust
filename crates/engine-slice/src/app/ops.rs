@@ -57,7 +57,9 @@
 /// reversible parent op — before/after parent refs + EXACT
 /// before/after local triples, restored bit-for-bit, never
 /// recomputed).
-#[derive(Debug, Clone, Copy, PartialEq)]
+use super::scene::SceneObject;
+
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum SceneOp {
     /// One object's whole translation change.
     Move {
@@ -66,6 +68,23 @@ pub(super) enum SceneOp {
         before: [f32; 3],
         /// The field's value after the edit — what redo re-applies.
         after: [f32; 3],
+    },
+    /// A structural mint (Phase 1, slice e — the create and the
+    /// duplicate): the minted object's WHOLE recorded value — the
+    /// undo REMOVES the object (the never-reuse watermark keeps the
+    /// id safe), the redo RESTORES it verbatim at its original id.
+    Create {
+        /// The minted object's recorded value.
+        object: SceneObject,
+    },
+    /// A structural removal (Phase 1, slice e — the delete): the
+    /// removed object's WHOLE recorded value — the undo RESTORES it
+    /// verbatim at its original id, the redo removes it again (the
+    /// LIFO order guarantees any parenting above was already
+    /// undone, so the in-use refusal cannot fire on the redo).
+    Remove {
+        /// The removed object's recorded value.
+        object: SceneObject,
     },
     /// The reparent's atomic reversible op (Phase 1, slice d): the
     /// parent ref before/after AND the local triple before/after —
@@ -85,8 +104,9 @@ pub(super) enum SceneOp {
 impl SceneOp {
     /// The op's target object (the history walk's identity).
     pub(super) fn object(&self) -> u64 {
-        match *self {
-            Self::Move { object, .. } | Self::Reparent { object, .. } => object,
+        match self {
+            Self::Move { object, .. } | Self::Reparent { object, .. } => *object,
+            Self::Create { object } | Self::Remove { object } => object.id,
         }
     }
 }
@@ -105,6 +125,9 @@ pub(super) struct OpStack {
 }
 
 impl OpStack {
+    /// Retires every op naming a removed object from BOTH stacks —
+    /// the record-less removal's orphan-history law (an undo step
+    /// for an object that is not there can only refuse).
     pub(super) fn forget_object(&mut self, id: u64) {
         self.undo.retain(|op| op.object() != id);
         self.redo.retain(|op| op.object() != id);
@@ -152,7 +175,7 @@ impl OpStack {
     /// found). `None` when the history is empty.
     pub(super) fn undo(&mut self) -> Option<SceneOp> {
         let op = self.undo.pop()?;
-        self.redo.push(op);
+        self.redo.push(op.clone());
         Some(op)
     }
 
@@ -161,7 +184,7 @@ impl OpStack {
     /// authored). `None` when the branch is empty.
     pub(super) fn redo(&mut self) -> Option<SceneOp> {
         let op = self.redo.pop()?;
-        self.undo.push(op);
+        self.undo.push(op.clone());
         Some(op)
     }
 
@@ -170,15 +193,15 @@ impl OpStack {
     /// transaction first ([`super::ProjectService::move_object`]) and pops
     /// only on success, so a refused append leaves the op retained
     /// (the history unchanged, the typed refusal surfaced).
-    pub(super) fn next_undo(&self) -> Option<SceneOp> {
-        self.undo.last().copied()
+    pub(super) fn next_undo(&self) -> Option<&SceneOp> {
+        self.undo.last()
     }
 
     /// Peeks the redo step [`Self::redo`] would pop — the
     /// journal-facing peek's redo half (the forward transaction
     /// journals before the pop, same retention rule).
-    pub(super) fn next_redo(&self) -> Option<SceneOp> {
-        self.redo.last().copied()
+    pub(super) fn next_redo(&self) -> Option<&SceneOp> {
+        self.redo.last()
     }
 
     /// Places a JOURNAL-RECOVERED op onto the redo branch — the M4
@@ -330,17 +353,17 @@ mod tests {
         assert_eq!(ops.next_redo(), None, "an empty branch peeks nothing");
         ops.commit(op([0.0; 3], [1.0; 3]));
         ops.commit(op([1.0; 3], [2.0; 3]));
-        assert_eq!(ops.next_undo(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.next_undo(), Some(&op([1.0; 3], [2.0; 3])));
         assert_eq!(ops.depth(), 2, "the undo peek moved nothing");
         ops.undo();
-        assert_eq!(ops.next_redo(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.next_redo(), Some(&op([1.0; 3], [2.0; 3])));
         assert_eq!(ops.depth(), 1, "the redo peek moved nothing");
         assert!(ops.can_redo(), "the branch still holds the step");
         // The pops return the peeked op — the peek is the pop's
         // promise.
         assert_eq!(ops.redo(), Some(op([1.0; 3], [2.0; 3])));
         assert_eq!(ops.undo(), Some(op([1.0; 3], [2.0; 3])));
-        assert_eq!(ops.next_undo(), Some(op([0.0; 3], [1.0; 3])));
+        assert_eq!(ops.next_undo(), Some(&op([0.0; 3], [1.0; 3])));
     }
 
     /// WITNESS (the recovered pair's branch membership, M4): a
@@ -353,18 +376,18 @@ mod tests {
     fn a_recovered_op_offered_to_the_branch_redoes_and_clears_on_edit() {
         let mut ops = OpStack::new();
         let recovered = op([3.0; 3], [4.0; 3]);
-        ops.offer_redo(recovered);
+        ops.offer_redo(recovered.clone());
         assert!(ops.can_redo(), "the offered pair joins the branch");
         assert!(!ops.can_undo(), "the offer touches only the redo branch");
         assert_eq!(
             ops.redo(),
-            Some(recovered),
+            Some(recovered.clone()),
             "the ordinary pop re-applies it"
         );
         assert!(ops.can_undo(), "the redone pair joined the undo history");
         // Walk back and offer again, then a NEW EDIT clears it.
         ops.undo();
-        ops.offer_redo(recovered);
+        ops.offer_redo(recovered.clone());
         assert!(ops.can_redo());
         ops.commit(op([9.0; 3], [10.0; 3]));
         assert!(
