@@ -554,6 +554,10 @@ pub struct RecordSummary {
     pub ticks: u64,
     pub segments: usize,
     pub assets: usize,
+    /// The retained checkpoints the recording leaves in the package
+    /// (the REPLAY-2 seek surface; the count is the retention
+    /// bound's, not the written boundaries').
+    pub checkpoints: usize,
 }
 
 impl RecordSummary {
@@ -567,6 +571,7 @@ impl RecordSummary {
             format!("ticks {}", self.ticks),
             format!("segments {}", self.segments),
             format!("assets {}", self.assets),
+            format!("checkpoints {}", self.checkpoints),
         ]
     }
 }
@@ -585,15 +590,24 @@ fn revision_line() -> String {
 /// Records the canonical package (the fixture's own record: the
 /// reference room, the crate at its layout default, the canonical
 /// nine-gesture script) into `root` — `report.txt` plus the copied
-/// authorized asset under `inputs/`. The record is a pure function
-/// of the canonical inputs and this build's stamps: two recordings
-/// are byte-identical (the transfer battery's double-record
-/// witness).
+/// authorized asset under `inputs/`, plus the retained BOUNDED
+/// CHECKPOINTS under `checkpoints/` (the REPLAY-2 seek surface: one
+/// checkpoint every [`crate::replay_checkpoint::CHECKPOINT_CADENCE_TICKS`]
+/// executed ticks, the most recent
+/// [`crate::replay_checkpoint::CHECKPOINT_RETENTION`] retained — the
+/// report's own bytes are unchanged by any of this; the checkpoints
+/// are a NEW artifact riding the package). The record is a pure
+/// function of the canonical inputs and this build's stamps: two
+/// recordings are byte-identical (the transfer battery's
+/// double-record witness, at the report, the asset, AND every
+/// checkpoint file).
 ///
 /// # Errors
 ///
 /// Propagates filesystem errors (the package directory is created
-/// with its parents; existing files are overwritten).
+/// with its parents; existing files are overwritten; a previous
+/// recording's checkpoints are removed first so none survive into
+/// this one).
 pub fn record_canonical_package(root: &Path) -> std::io::Result<RecordSummary> {
     std::fs::create_dir_all(root)?;
     let asset_hex = sha256_hex(CANONICAL_ASSET_BYTES);
@@ -602,6 +616,7 @@ pub fn record_canonical_package(root: &Path) -> std::io::Result<RecordSummary> {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(&asset_path, CANONICAL_ASSET_BYTES)?;
+    crate::replay_checkpoint::reset_checkpoint_dir(root)?;
 
     let mut report = String::new();
     report.push_str(REPORT_HEADER);
@@ -637,13 +652,20 @@ pub fn record_canonical_package(root: &Path) -> std::io::Result<RecordSummary> {
     // time drive the verifier replays with (the scripted drive is
     // cadence-independent; the fixture's pinned checkpoints are
     // these rows at the segment boundaries — the boundary-tie
-    // witness pins that equality).
+    // witness pins that equality). The bounded checkpoints ride the
+    // same drive: at every cadence boundary the session's full
+    // deterministic state is captured (the state the seek surface
+    // resumes from), pruned to the retention bound.
     let mut session = PlaySession::start(CANONICAL_CRATE_TRANSLATION);
     for tick in 1..=TOTAL_TICKS {
         session.run_scripted(1, canonical_intent_at);
         let trace = session.fingerprint_hex();
         let dynamics = dynamics_digest(&session);
         report.push_str(&format!("tick: {tick} trace={trace} dynamics={dynamics}\n"));
+        if tick % crate::replay_checkpoint::CHECKPOINT_CADENCE_TICKS == 0 {
+            crate::replay_checkpoint::record_checkpoint(root, &session, tick)?;
+            crate::replay_checkpoint::prune_to_retention(root)?;
+        }
     }
     std::fs::write(root.join(REPORT_FILE), report)?;
 
@@ -654,6 +676,7 @@ pub fn record_canonical_package(root: &Path) -> std::io::Result<RecordSummary> {
         ticks: TOTAL_TICKS,
         segments: CANONICAL_SCRIPT.len(),
         assets: 1,
+        checkpoints: crate::replay_checkpoint::retained_checkpoints(root).len(),
     })
 }
 
@@ -1075,116 +1098,10 @@ fn asset_path_has_no_symlinks(root: &Path, name: &str) -> bool {
 /// without `report.txt` is not a report); every divergence the
 /// package CAN carry is a [`Verdict`], never an error.
 pub fn verify_package(root: &Path) -> std::io::Result<Verdict> {
-    let text = std::fs::read_to_string(root.join(REPORT_FILE))?;
-    let report = match parse_report(&text) {
+    let report = match load_and_admit(root)? {
         Ok(report) => report,
-        Err(line) => {
-            return Ok(Verdict::Schema {
-                detail: SchemaRefusal::Malformed { line },
-            });
-        }
+        Err(verdict) => return Ok(verdict),
     };
-
-    // Admission 1 — the format version.
-    if report.format != REPORT_FORMAT_VERSION {
-        return Ok(Verdict::Schema {
-            detail: SchemaRefusal::UnsupportedFormat {
-                reported: report.format,
-                supported: REPORT_FORMAT_VERSION,
-            },
-        });
-    }
-
-    // Admission 2 — the build identity (version, digest tags) and
-    // the revision stamps, each named on mismatch. The digests are
-    // meaningless across builds; the refusal precedes replay.
-    let checks: [(&'static str, String, String); 5] = [
-        (
-            "version",
-            report.build_version.clone(),
-            env!("CARGO_PKG_VERSION").to_owned(),
-        ),
-        (
-            "trace-algo",
-            report.trace_algo.clone(),
-            TRACE_ALGO.to_owned(),
-        ),
-        (
-            "dynamics-algo",
-            report.dynamics_algo.clone(),
-            DYNAMICS_ALGO.to_owned(),
-        ),
-        (
-            "revision",
-            report.commit.clone(),
-            env!("S7_GIT_COMMIT").to_owned(),
-        ),
-        (
-            "revision-tree",
-            report.tree.clone(),
-            env!("S7_GIT_DIRTY").to_owned(),
-        ),
-    ];
-    // The provenance disclosure rides the same refusal class but
-    // is checked last (a tree-status mismatch explains itself).
-    for (field, reported, actual) in checks {
-        if reported != actual {
-            return Ok(Verdict::Build {
-                field,
-                reported,
-                actual,
-            });
-        }
-    }
-    if report.provenance != env!("S7_GIT_PROVENANCE") {
-        return Ok(Verdict::Build {
-            field: "revision-provenance",
-            reported: report.provenance.clone(),
-            actual: env!("S7_GIT_PROVENANCE").to_owned(),
-        });
-    }
-
-    // Admission 3 — the copied authorized assets. The name guard is
-    // LEXICAL first (the path-escape refusal fires before any
-    // filesystem read), then STRUCTURAL: no component of the path
-    // inside the package may be a symlink — the verifier never
-    // follows a link out of the package (review round 1, L1; the
-    // lexical guard alone was not the whole contract).
-    for asset in &report.assets {
-        if !asset_name_is_safe(&asset.name) {
-            return Ok(Verdict::Schema {
-                detail: SchemaRefusal::UnsafeAssetName {
-                    name: asset.name.clone(),
-                },
-            });
-        }
-        if !asset_path_has_no_symlinks(root, &asset.name) {
-            return Ok(Verdict::Schema {
-                detail: SchemaRefusal::UnsafeAssetName {
-                    name: format!("{} (a symlinked path is never followed)", asset.name),
-                },
-            });
-        }
-    }
-    for asset in &report.assets {
-        let path = root.join(INPUTS_DIR).join(&asset.name);
-        // EVERY read failure is a typed verdict (review round 1,
-        // M2): a missing asset and an unreadable one are both
-        // divergences the package carries — an I/O error never
-        // escapes the verdict contract.
-        let actual = match std::fs::read(&path) {
-            Ok(bytes) => AssetActual::Digest(sha256_hex(&bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => AssetActual::Missing,
-            Err(_) => AssetActual::Unreadable,
-        };
-        if actual != AssetActual::Digest(asset.sha256_hex.clone()) {
-            return Ok(Verdict::Asset {
-                name: asset.name.clone(),
-                expected: asset.sha256_hex.clone(),
-                actual,
-            });
-        }
-    }
 
     // The replay: the report's own script, from its own snapshot,
     // one tick at a time (the same drive the recorder used). The
@@ -1238,4 +1155,134 @@ pub fn verify_package(root: &Path) -> std::io::Result<Verdict> {
         assets: report.assets.len(),
         ticks: report.total_ticks,
     })
+}
+
+/// Reads and ADMITS a package: the strict parse, then the
+/// fail-closed admission checks in their fixed order — the format
+/// version, the build identity and revision stamps, the asset name
+/// safety (lexical then structural) and digests. This is the
+/// verifier's own admission sequence, factored so the REPLAY-2 seek
+/// verifier ([`crate::replay_checkpoint::verify_seek`]) runs the
+/// IDENTICAL checks before any checkpoint is touched (the existing
+/// divergence surface, shared verbatim — a pure code motion out of
+/// [`verify_package`], whose verdicts are unchanged byte for byte).
+///
+/// # Errors
+///
+/// Only filesystem errors reaching the report itself; every
+/// admission divergence the package carries is a [`Verdict`],
+/// never an error.
+pub(crate) fn load_and_admit(root: &Path) -> std::io::Result<Result<Report, Verdict>> {
+    let text = std::fs::read_to_string(root.join(REPORT_FILE))?;
+    let report = match parse_report(&text) {
+        Ok(report) => report,
+        Err(line) => {
+            return Ok(Err(Verdict::Schema {
+                detail: SchemaRefusal::Malformed { line },
+            }));
+        }
+    };
+
+    // Admission 1 — the format version.
+    if report.format != REPORT_FORMAT_VERSION {
+        return Ok(Err(Verdict::Schema {
+            detail: SchemaRefusal::UnsupportedFormat {
+                reported: report.format,
+                supported: REPORT_FORMAT_VERSION,
+            },
+        }));
+    }
+
+    // Admission 2 — the build identity (version, digest tags) and
+    // the revision stamps, each named on mismatch. The digests are
+    // meaningless across builds; the refusal precedes replay.
+    let checks: [(&'static str, String, String); 5] = [
+        (
+            "version",
+            report.build_version.clone(),
+            env!("CARGO_PKG_VERSION").to_owned(),
+        ),
+        (
+            "trace-algo",
+            report.trace_algo.clone(),
+            TRACE_ALGO.to_owned(),
+        ),
+        (
+            "dynamics-algo",
+            report.dynamics_algo.clone(),
+            DYNAMICS_ALGO.to_owned(),
+        ),
+        (
+            "revision",
+            report.commit.clone(),
+            env!("S7_GIT_COMMIT").to_owned(),
+        ),
+        (
+            "revision-tree",
+            report.tree.clone(),
+            env!("S7_GIT_DIRTY").to_owned(),
+        ),
+    ];
+    // The provenance disclosure rides the same refusal class but
+    // is checked last (a tree-status mismatch explains itself).
+    for (field, reported, actual) in checks {
+        if reported != actual {
+            return Ok(Err(Verdict::Build {
+                field,
+                reported,
+                actual,
+            }));
+        }
+    }
+    if report.provenance != env!("S7_GIT_PROVENANCE") {
+        return Ok(Err(Verdict::Build {
+            field: "revision-provenance",
+            reported: report.provenance.clone(),
+            actual: env!("S7_GIT_PROVENANCE").to_owned(),
+        }));
+    }
+
+    // Admission 3 — the copied authorized assets. The name guard is
+    // LEXICAL first (the path-escape refusal fires before any
+    // filesystem read), then STRUCTURAL: no component of the path
+    // inside the package may be a symlink — the verifier never
+    // follows a link out of the package (review round 1, L1; the
+    // lexical guard alone was not the whole contract).
+    for asset in &report.assets {
+        if !asset_name_is_safe(&asset.name) {
+            return Ok(Err(Verdict::Schema {
+                detail: SchemaRefusal::UnsafeAssetName {
+                    name: asset.name.clone(),
+                },
+            }));
+        }
+        if !asset_path_has_no_symlinks(root, &asset.name) {
+            return Ok(Err(Verdict::Schema {
+                detail: SchemaRefusal::UnsafeAssetName {
+                    name: format!("{} (a symlinked path is never followed)", asset.name),
+                },
+            }));
+        }
+    }
+    for asset in &report.assets {
+        let path = root.join(INPUTS_DIR).join(&asset.name);
+        // EVERY read failure is a typed verdict (review round 1,
+        // M2): a missing asset and an unreadable one are both
+        // divergences the package carries — an I/O error never
+        // escapes the verdict contract.
+        let actual = match std::fs::read(&path) {
+            Ok(bytes) => AssetActual::Digest(sha256_hex(&bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => AssetActual::Missing,
+            Err(_) => AssetActual::Unreadable,
+        };
+        if actual != AssetActual::Digest(asset.sha256_hex.clone()) {
+            return Ok(Err(Verdict::Asset {
+                name: asset.name.clone(),
+                expected: asset.sha256_hex.clone(),
+                actual,
+            }));
+        }
+    }
+
+    Ok(Ok(report))
 }

@@ -473,7 +473,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2166
+aggregate_passed=2169
+# (replay2, 2026-12-16) The core shard's +3: 797 + 935 + 437 = 2169 (MEASURED at 877132b7).
 # (p0play round-2, 2026-12-16) The core shard's +5: 794 + 935 + 437 = 2166 (MEASURED at 768bc1d5).
 # (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
 # tests move the core shard pin 777 -> 783 (Darwin 706 -> 712,
@@ -553,7 +554,7 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=723' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=726' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 718/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
@@ -834,10 +835,12 @@ done
 # (p0play, 2026-12-15) The D3 witnesses +3 composed on main eda8bb1d: g1 940 -> 943 / Win 936 -> 939; the heavy sum 1303 -> 1306.
 # (p0play remediation, 2026-12-15) The non-advanceable-counters witness +1: g1 943 -> 944 / Win 939 -> 940; the heavy sum 1306 -> 1307.
 # (p0play round-2, 2026-12-16) The A1 horizon-rung witnesses: g1 944 -> 948 / Win 940 -> 944; the heavy sum 1307 -> 1311; shard-core 789 -> 794 (Darwin 718 -> 723, the aggregate 2161 -> 2166).
-[ "$heavy_sum_p" -eq 1311 ] && note "the three heavy-group passed pins sum to the current aggregate (1311)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1311"
+# (replay2, 2026-12-16) The replay increment: g1 948 -> 970 / Win 944 -> 966 (slice lib +12, bins +1, replay_seek +9 joins g1); the heavy sum 1311 -> 1333; shard-core 794 -> 797 (Darwin 723 -> 726, the aggregate 2166 -> 2169); result lines 62 -> 63.
+[ "$heavy_sum_p" -eq 1333 ] && note "the three heavy-group passed pins sum to the current aggregate (1333)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1333"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
-[ "$heavy_sum_r" -eq 96 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (96)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 96"
+# (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
+[ "$heavy_sum_r" -eq 97 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (97)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 97"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -852,7 +855,8 @@ listed=$(for g in g1 g2 g3; do
 done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort)
 n=$(printf '%s\n' "$listed" | grep -c .)
 # (r4-debug, 2026-12-14) replay_transfer joins g1: the groups list 84 --test targets.
-[ "$n" -eq 84 ] && note "the three groups list 84 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 84)"
+# (replay2, 2026-12-16) replay_seek joins g1 name-sorted: the groups list 85 --test targets.
+[ "$n" -eq 85 ] && note "the three groups list 85 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 85)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"

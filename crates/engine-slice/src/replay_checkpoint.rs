@@ -1,0 +1,1348 @@
+//! REPLAY-2 — the bounded-checkpoint / seek increment over the
+//! D2-R4-debug package (plan §8's parallel replay investment; the
+//! charter ~/.local/state/opencode/replay2-charter.md).
+//!
+//! [`crate::replay_report`] binds a whole straight-line run: every
+//! per-tick digest, replayed from tick 1 every time. This module
+//! is the TIME-TRAVEL half the determinism pillar exists for: the
+//! recorder writes BOUNDED CHECKPOINTS during the run — the
+//! session's full deterministic state in the house wire form — and
+//! a seek resumes from the nearest retained checkpoint at or below
+//! a target tick and replays forward to it EXACTLY. Seeking
+//! backward is the same mechanism (an earlier anchor — or the
+//! report's own tick-0 snapshot, when the target sits below every
+//! retained boundary — and a forward replay to the earlier
+//! target); there is no backwards stepping because there is no
+//! need for it: the checkpoint makes every tick reachable by a
+//! bounded forward replay.
+//!
+//! ## The artifact
+//!
+//! ```text
+//! <package>/checkpoints/checkpoint-<tick>.bin
+//! ```
+//!
+//! One binary file per RETAINED boundary, the house wire form
+//! (fixed-order, domain-tagged, length-prefixed — the same
+//! byte-packed discipline the fingerprints and the dynamics save
+//! use). The engine-slice header binds the boundary tick and the
+//! session's cadence (a checkpoint recorded under another cadence
+//! refuses typed — the physics constants differ); the two sections
+//! that follow are the dynamics world's own save section and the
+//! player driver's checkpoint section (its whole deterministic
+//! state, INCLUDING the trace history the per-tick digests hash —
+//! the reason a resumed session's fingerprint reads are
+//! indistinguishable from the uninterrupted run's, and the reason
+//! the checkpoint is linear in executed ticks).
+//!
+//! ## The measured bounds
+//!
+//! [`CHECKPOINT_CADENCE_TICKS`] and [`CHECKPOINT_RETENTION`] are
+//! MEASURED choices (see the DECISIONS entry): a checkpoint every
+//! 30 ticks and the five most recent retained bound the package's
+//! checkpoint growth (the recorder prunes the older boundaries —
+//! nothing is lost, because the report's own tick-0 snapshot keeps
+//! every earlier tick reachable by a full replay) while keeping
+//! the worst seek's replay window under a boundary plus one tick.
+//!
+//! ## The verdict surface
+//!
+//! [`SeekVerdict`] extends the verifier's existing contract to the
+//! seek domain: the admission checks (format, build, assets) run
+//! FIRST and their verdict lines are the existing ones verbatim; a
+//! checkpoint that fails the strict wire decode, its own internal
+//! consistency (the driver's state IS its last trace entry; its
+//! accounting invariants), or the one-crate boundary refuses typed
+//! in the schema family; an out-of-range target refuses typed naming
+//! the report's own tick range; and — before any replay — the
+//! ANCHOR VALIDATION checks the restored session's digests against
+//! the report's own row at the boundary (an exact-boundary seek
+//! verifies its anchor; a consistent-but-wrong checkpoint reports
+//! the boundary tick as an execution divergence); a replay that
+//! diverges reports the FIRST divergent tick and the state domains
+//! that differ there — exactly the report's execution shape (a
+//! corrupted checkpoint state surfaces here, at the anchor or the
+//! first replayed tick: the divergence the package carries, never
+//! an I/O escape).
+//!
+//! ## Determinism discipline
+//!
+//! The checkpoint is a pure function of the recorded run's state:
+//! fixed field order, f32 as bit patterns, u64 counts, no clocks,
+//! no paths, no unordered iteration (the checkpoint listing sorts
+//! by tick). Two recordings produce byte-identical checkpoint
+//! files; the same package produces byte-identical seek verdicts
+//! at every location (the black-box battery pins both).
+
+use std::path::{Path, PathBuf};
+
+use engine_core::MoveIntent;
+
+use crate::app::play::PlaySession;
+use crate::player_demo::DEMO_TICK_HZ;
+use crate::replay_report::{
+    REPORT_FORMAT_VERSION, Report, Verdict, dynamics_digest, load_and_admit,
+};
+
+/// The retained checkpoints' directory inside the package.
+pub const CHECKPOINT_DIR: &str = "checkpoints";
+
+/// The engine-slice checkpoint wire's domain tag — new and
+/// separate; it reinterprets no historical fingerprint or save
+/// domain (the physics-behavior precedent's law).
+pub const CHECKPOINT_DOMAIN: &str = "engine-slice/replay-checkpoint/1";
+
+/// The engine-slice checkpoint wire's version.
+pub const CHECKPOINT_FORMAT_VERSION: u32 = 1;
+
+/// How many executed ticks one checkpoint boundary spans (the
+/// measured cadence — see the module docs and the DECISIONS entry).
+pub const CHECKPOINT_CADENCE_TICKS: u64 = 30;
+
+/// How many checkpoints the recorder retains (the measured
+/// retention bound: the package's checkpoint growth is bounded in
+/// run length; earlier boundaries stay reachable through the
+/// report's own tick-0 snapshot).
+pub const CHECKPOINT_RETENTION: usize = 5;
+
+// ------------------------------------------------------------------
+// The record side
+// ------------------------------------------------------------------
+
+/// One retained checkpoint's path inside the package.
+#[must_use]
+pub fn checkpoint_path(root: &Path, tick: u64) -> PathBuf {
+    root.join(CHECKPOINT_DIR)
+        .join(format!("checkpoint-{tick}.bin"))
+}
+
+/// The retained boundaries, ascending (the listing sorts by tick —
+/// directory iteration order is never trusted). File names that are
+/// not checkpoint names cannot be selected and are ignored by the
+/// listing (the engine-owned name set; foreign files are not the
+/// recorder's to touch either way).
+#[must_use]
+pub fn retained_checkpoints(root: &Path) -> Vec<u64> {
+    let Ok(entries) = std::fs::read_dir(root.join(CHECKPOINT_DIR)) else {
+        return Vec::new();
+    };
+    let mut ticks: Vec<u64> = entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name();
+            let name = name.to_str()?;
+            checkpoint_tick_of(name)
+        })
+        .collect();
+    ticks.sort_unstable();
+    ticks
+}
+
+/// The boundary tick an ENGINE-OWNED checkpoint file name carries
+/// (`checkpoint-<tick>.bin`, exactly), or `None` for any other name
+/// — the ownership predicate the recorder's reset and the seek's
+/// listing share.
+fn checkpoint_tick_of(name: &str) -> Option<u64> {
+    let stem = name.strip_suffix(".bin")?;
+    let tick = stem.strip_prefix("checkpoint-")?;
+    tick.parse::<u64>().ok()
+}
+
+/// The nearest retained boundary at or below `tick` (the anchor a
+/// seek resumes from; `None` means the report's own tick-0
+/// snapshot anchors the replay).
+#[must_use]
+pub fn nearest_checkpoint_at_or_below(root: &Path, tick: u64) -> Option<u64> {
+    retained_checkpoints(root)
+        .into_iter()
+        .rfind(|boundary| *boundary <= tick)
+}
+
+/// Resets the package's checkpoint directory before a recording —
+/// the record is a pure function of its inputs, so no checkpoint
+/// from a previous (longer) recording may survive into this one.
+/// The reset touches ONLY the engine-owned recording artifacts (the
+/// `checkpoint-<tick>.bin` files this recorder writes — the names it
+/// owns outright, including a stale boundary from a longer previous
+/// record): foreign files and directories inside `checkpoints/` are
+/// not the engine's to delete and survive the re-record (the review
+/// round's finding C — the ownership semantics made explicit).
+///
+/// # Errors
+///
+/// Propagates filesystem errors (a missing directory is the clean
+/// start; the directory is created if absent).
+pub fn reset_checkpoint_dir(root: &Path) -> std::io::Result<()> {
+    let dir = root.join(CHECKPOINT_DIR);
+    std::fs::create_dir_all(&dir)?;
+    for entry in std::fs::read_dir(&dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if checkpoint_tick_of(name).is_some() {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// The session's full deterministic state at `tick` as the
+/// checkpoint wire bytes (a pure function of the session — two
+/// captures of the same state are byte-identical).
+#[must_use]
+pub fn session_checkpoint_bytes(session: &PlaySession, tick: u64) -> Vec<u8> {
+    let mut encoder = engine_core::Encoder::new();
+    encoder.write_str(CHECKPOINT_DOMAIN);
+    encoder.write_u32(CHECKPOINT_FORMAT_VERSION);
+    encoder.write_u64(tick);
+    encoder.write_u32(DEMO_TICK_HZ);
+    session.write_checkpoint_sections(&mut encoder);
+    encoder.into_bytes()
+}
+
+/// Writes one checkpoint at the cadence boundary `tick` (the
+/// recorder's per-boundary act).
+///
+/// # Errors
+///
+/// Propagates filesystem errors (the directory is created with its
+/// parents).
+pub fn record_checkpoint(root: &Path, session: &PlaySession, tick: u64) -> std::io::Result<()> {
+    let path = checkpoint_path(root, tick);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, session_checkpoint_bytes(session, tick))
+}
+
+/// Prunes the retained set to [`CHECKPOINT_RETENTION`] boundaries
+/// (the oldest first — the retention bound; the report's own
+/// tick-0 snapshot keeps every pruned boundary's ticks reachable by
+/// a full replay, so nothing is lost).
+///
+/// # Errors
+///
+/// Propagates filesystem errors.
+pub fn prune_to_retention(root: &Path) -> std::io::Result<()> {
+    let retained = retained_checkpoints(root);
+    let excess = retained.len().saturating_sub(CHECKPOINT_RETENTION);
+    for boundary in retained.into_iter().take(excess) {
+        std::fs::remove_file(checkpoint_path(root, boundary))?;
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------
+// The seek side
+// ------------------------------------------------------------------
+
+/// A resumed session: the session restored at `from_tick` (a
+/// retained checkpoint boundary, or 0 — the report's own tick-0
+/// snapshot, constructed by the caller from the report's snapshot
+/// line) and the tick it stands at. Replaying `target - from_tick`
+/// ticks reaches the target exactly.
+pub struct SeekAnchor {
+    pub session: PlaySession,
+    /// The tick the session stands at (a retained boundary, or 0).
+    pub from_tick: u64,
+}
+
+/// A retained checkpoint's typed refusal — every way the wire can
+/// fail the strict decode, each one a schema-class verdict (never a
+/// lenient skip to replay, never an I/O escape).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckpointRefusal {
+    /// The checkpoint wire's version is not the supported one.
+    UnsupportedVersion { reported: u32, supported: u32 },
+    /// The checkpoint was recorded under a different session
+    /// cadence — the physics constants differ, so replaying it
+    /// here would misreport an execution divergence.
+    Cadence { reported: u32, expected: u32 },
+    /// The file's name and its carried tick disagree (a renamed or
+    /// doctored artifact).
+    TickMismatch {
+        file: String,
+        named: u64,
+        carried: u64,
+    },
+    /// The restored session's tick counter disagrees with the
+    /// boundary the checkpoint is filed under (a doctored or
+    /// spliced artifact: the state's own accounting must stand at
+    /// the boundary it claims — the counter's next increment, its
+    /// intent indexing, and the anchor's row arithmetic all stand
+    /// on that equality).
+    Counters {
+        file: String,
+        boundary: u64,
+        executed: u64,
+    },
+    /// The strict wire decode failed (truncated, trailing bytes, a
+    /// noncanonical flag or discriminant, a wrong domain tag — the
+    /// house `SaveError` surface, named with the file).
+    Malformed { file: String, reason: String },
+}
+
+/// Resumes a session for a seek to `target`: the nearest retained
+/// checkpoint at or below the target restores into a fresh session
+/// (fail-closed on the wire); with no retained checkpoint at or
+/// below it, the report's own tick-0 snapshot — `snapshot`, the
+/// caller's `[PlaySession::start]` input — anchors a full replay.
+///
+/// # Errors
+///
+/// Only filesystem errors reaching a retained checkpoint file
+/// itself; every wire divergence the file carries is a typed
+/// [`CheckpointRefusal`].
+pub fn seek_anchor(
+    root: &Path,
+    snapshot: [f32; 3],
+    target: u64,
+) -> std::io::Result<Result<SeekAnchor, CheckpointRefusal>> {
+    let Some(boundary) = nearest_checkpoint_at_or_below(root, target) else {
+        return Ok(Ok(SeekAnchor {
+            session: PlaySession::start(snapshot),
+            from_tick: 0,
+        }));
+    };
+    let path = checkpoint_path(root, boundary);
+    let file = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("checkpoint")
+        .to_owned();
+    let bytes = std::fs::read(&path)?;
+    Ok(
+        restore_checkpoint(boundary, &bytes, &file).map(|session| SeekAnchor {
+            session,
+            from_tick: boundary,
+        }),
+    )
+}
+
+/// Restores the session a checkpoint file carries, validating its
+/// header against the boundary it is filed under (the file's name
+/// and its carried tick must agree) and its cadence against the
+/// session's own.
+fn restore_checkpoint(
+    boundary: u64,
+    bytes: &[u8],
+    file: &str,
+) -> Result<PlaySession, CheckpointRefusal> {
+    let malformed = |reason: String| CheckpointRefusal::Malformed {
+        file: file.to_owned(),
+        reason,
+    };
+    let mut decoder = engine_core::Decoder::new(bytes);
+    decoder
+        .read_domain(CHECKPOINT_DOMAIN)
+        .map_err(|error| malformed(error.to_string()))?;
+    let version = decoder
+        .read_u32()
+        .map_err(|error| malformed(error.to_string()))?;
+    if version != CHECKPOINT_FORMAT_VERSION {
+        return Err(CheckpointRefusal::UnsupportedVersion {
+            reported: version,
+            supported: CHECKPOINT_FORMAT_VERSION,
+        });
+    }
+    let carried = decoder
+        .read_u64()
+        .map_err(|error| malformed(error.to_string()))?;
+    if carried != boundary {
+        return Err(CheckpointRefusal::TickMismatch {
+            file: file.to_owned(),
+            named: boundary,
+            carried,
+        });
+    }
+    let cadence = decoder
+        .read_u32()
+        .map_err(|error| malformed(error.to_string()))?;
+    if cadence != DEMO_TICK_HZ {
+        return Err(CheckpointRefusal::Cadence {
+            reported: cadence,
+            expected: DEMO_TICK_HZ,
+        });
+    }
+    // The two sections ride #278's settled one-crate boundary (the
+    // same `admitted_restored_state` the mid-course save/restore
+    // surface stands on — no alternate restoration path) and the
+    // driver's own fail-closed restore; both error surfaces carry
+    // their typed detail through the Display into the refusal's
+    // reason.
+    let session = PlaySession::restore_checkpoint_sections(&mut decoder, DEMO_TICK_HZ)
+        .map_err(|error| malformed(error.to_string()))?;
+    decoder
+        .finish()
+        .map_err(|error| malformed(error.to_string()))?;
+    // The restored session's own tick accounting must stand at the
+    // boundary the file is filed under: the replay's row arithmetic,
+    // the driver's intent indexing, and its counter increments all
+    // assume it (a doctored counter is the deferred-panic class the
+    // review round's finding A closed — `tick += 1` on u64::MAX, or
+    // a silently misindexed continuation).
+    let executed = session.readout().tick;
+    if executed != boundary {
+        return Err(CheckpointRefusal::Counters {
+            file: file.to_owned(),
+            boundary,
+            executed,
+        });
+    }
+    Ok(session)
+}
+
+// ------------------------------------------------------------------
+// The verdict surface
+// ------------------------------------------------------------------
+
+/// The seek verifier's whole output contract: one verdict per
+/// package and target, fixed-order output lines, one exit code
+/// (the CLI's contract; the black-box battery pins every class).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SeekVerdict {
+    /// The replay from the anchor reached the target with every
+    /// per-tick digest reproduced.
+    Match {
+        /// The report's own build version (echoed in the output).
+        build_version: String,
+        /// The report's own revision line, verbatim.
+        revision_line: String,
+        /// The admitted asset count.
+        assets: usize,
+        /// The tick the seek targeted.
+        sought_tick: u64,
+        /// The checkpoint the replay resumed from (0: the report's
+        /// own tick-0 snapshot anchored the replay).
+        from_checkpoint: u64,
+        /// The ticks the seek replayed to reach the target.
+        replayed_ticks: u64,
+    },
+    /// An admission check refused (format, build, or asset) — the
+    /// existing verdict, its output lines verbatim (a `Match` can
+    /// never occur here: admission precedes everything).
+    Admission(Verdict),
+    /// A retained checkpoint refused the strict wire decode — the
+    /// schema family, naming the file.
+    Checkpoint { detail: CheckpointRefusal },
+    /// The requested tick is outside the report's own
+    /// `1..=<total>` — a typed refusal, never a guess.
+    Target { requested: u64, total: u64 },
+    /// The replay from the anchor diverged: the FIRST divergent
+    /// tick, and at that tick which state domains differ — exactly
+    /// the report verifier's execution shape.
+    Execution {
+        first_tick: u64,
+        /// (expected, actual) when the player trace diverged.
+        trace: Option<(String, String)>,
+        /// (expected, actual) when the crate dynamics diverged.
+        dynamics: Option<(String, String)>,
+    },
+}
+
+impl SeekVerdict {
+    /// The verdict's exit code (the CLI contract; the black-box
+    /// battery pins every value).
+    #[must_use]
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            SeekVerdict::Match { .. } => 0,
+            SeekVerdict::Admission(verdict) => verdict.exit_code(),
+            SeekVerdict::Checkpoint { .. } | SeekVerdict::Target { .. } => 3,
+            SeekVerdict::Execution { .. } => 6,
+        }
+    }
+
+    /// The verdict's output lines — fixed order, no paths, no
+    /// clocks: the same package and target produce these exact
+    /// bytes at every location.
+    #[must_use]
+    pub fn output_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        match self {
+            SeekVerdict::Match {
+                build_version,
+                revision_line,
+                assets,
+                sought_tick,
+                from_checkpoint,
+                replayed_ticks,
+            } => {
+                lines.push(format!("report format {REPORT_FORMAT_VERSION}"));
+                lines.push(format!("build engine-slice/{build_version}"));
+                lines.push(revision_line.clone());
+                lines.push(format!("assets {assets}"));
+                lines.push(format!("sought-tick {sought_tick}"));
+                lines.push(format!("from-checkpoint {from_checkpoint}"));
+                lines.push(format!("replayed-ticks {replayed_ticks}"));
+                lines.push("verdict match".to_owned());
+            }
+            SeekVerdict::Admission(verdict) => lines.extend(verdict.output_lines()),
+            SeekVerdict::Checkpoint { detail } => {
+                lines.push("verdict schema".to_owned());
+                match detail {
+                    CheckpointRefusal::UnsupportedVersion {
+                        reported,
+                        supported,
+                    } => lines.push(format!(
+                        "divergence checkpoint-version reported {reported} supported {supported}"
+                    )),
+                    CheckpointRefusal::Cadence { reported, expected } => lines.push(format!(
+                        "divergence checkpoint-cadence reported {reported} expected {expected}"
+                    )),
+                    CheckpointRefusal::TickMismatch {
+                        file,
+                        named,
+                        carried,
+                    } => lines.push(format!(
+                        "divergence checkpoint-tick-mismatch {file} named {named} carried {carried}"
+                    )),
+                    CheckpointRefusal::Counters {
+                        file,
+                        boundary,
+                        executed,
+                    } => lines.push(format!(
+                        "divergence checkpoint-counters {file} boundary {boundary} executed {executed}"
+                    )),
+                    CheckpointRefusal::Malformed { file, reason } => {
+                        lines.push(format!("divergence checkpoint-malformed {file} {reason}"));
+                    }
+                }
+            }
+            SeekVerdict::Target { requested, total } => {
+                lines.push("verdict target".to_owned());
+                lines.push(format!(
+                    "divergence seek-target {requested} outside the report's ticks 1..={total}"
+                ));
+            }
+            SeekVerdict::Execution {
+                first_tick,
+                trace,
+                dynamics,
+            } => {
+                lines.push("verdict execution".to_owned());
+                lines.push(format!("first-divergent-tick {first_tick}"));
+                let mut domains = Vec::new();
+                if trace.is_some() {
+                    domains.push("player-trace");
+                }
+                if dynamics.is_some() {
+                    domains.push("crate-dynamics");
+                }
+                lines.push(format!("divergence-domains {}", domains.join(" ")));
+                if let Some((expected, actual)) = trace {
+                    lines.push(format!(
+                        "divergence trace expected {expected} actual {actual}"
+                    ));
+                }
+                if let Some((expected, actual)) = dynamics {
+                    lines.push(format!(
+                        "divergence dynamics expected {expected} actual {actual}"
+                    ));
+                }
+            }
+        }
+        lines
+    }
+}
+
+// ------------------------------------------------------------------
+// The seek verifier
+// ------------------------------------------------------------------
+
+/// Verifies a seek to `target`: the fail-closed admission checks
+/// (the verifier's own order — format, build, assets), the target's
+/// range against the report's own ticks, then the anchor resume and
+/// the forward replay comparing every per-tick digest; the first
+/// mismatch is the first divergent tick with the state domains that
+/// differ there (a corrupted checkpoint state surfaces at the first
+/// replayed tick — the divergence the package carries).
+///
+/// Reads NOTHING outside the package (the same offline contract as
+/// the report verifier).
+///
+/// # Errors
+///
+/// Only filesystem errors reaching the report or a retained
+/// checkpoint file; every divergence the package or the target
+/// carries is a [`SeekVerdict`], never an error.
+pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
+    let report = match load_and_admit(root)? {
+        Ok(report) => report,
+        Err(verdict) => return Ok(SeekVerdict::Admission(verdict)),
+    };
+    if target == 0 || target > report.total_ticks {
+        return Ok(SeekVerdict::Target {
+            requested: target,
+            total: report.total_ticks,
+        });
+    }
+    let anchor = match seek_anchor(root, report.snapshot, target)? {
+        Ok(anchor) => anchor,
+        Err(detail) => return Ok(SeekVerdict::Checkpoint { detail }),
+    };
+
+    // THE ANCHOR VALIDATION (the review round's finding B): the
+    // restored checkpoint is checked against the report's OWN row at
+    // the boundary before any replay — the trace digest and the
+    // dynamics digest the report recorded for that very tick. An
+    // exact-boundary seek therefore verifies its anchor (the empty
+    // row range `[from..from]` alone checked nothing at the pre-fix
+    // tree — a doctored checkpoint sought to its own boundary
+    // reported `match` without a single comparison); a doctored
+    // trace or dynamics world surfaces as an execution divergence
+    // AT the boundary, with its domains named. The tick-0 anchor
+    // (below every retained boundary) IS the report's own snapshot
+    // — its construction is the evidence, and the first replayed
+    // row's comparison covers everything from tick 1.
+    if anchor.from_tick >= 1 {
+        let row = &report.ticks[(anchor.from_tick - 1) as usize];
+        let trace = anchor.session.fingerprint_hex();
+        let dynamics = dynamics_digest(&anchor.session);
+        let trace_diverged = trace != row.trace;
+        let dynamics_diverged = dynamics != row.dynamics;
+        if trace_diverged || dynamics_diverged {
+            return Ok(SeekVerdict::Execution {
+                first_tick: anchor.from_tick,
+                trace: trace_diverged.then(|| (row.trace.clone(), trace)),
+                dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
+            });
+        }
+    }
+
+    // The forward replay: the report's own script from the anchor,
+    // one tick at a time (the same drive the report verifier uses),
+    // comparing every per-tick digest from the first replayed tick
+    // to the target.
+    let mut session = anchor.session;
+    let from = anchor.from_tick as usize;
+    let to = target as usize;
+    for row in &report.ticks[from..to] {
+        let Some(intent) = intent_at(&report, row.tick - 1) else {
+            // The parse pinned the segment table to the total, so
+            // this is unreachable for an admitted report; fail
+            // closed regardless rather than guess an intent.
+            return Ok(SeekVerdict::Admission(Verdict::Schema {
+                detail: crate::replay_report::SchemaRefusal::Malformed {
+                    line: crate::replay_report::MalformedLine {
+                        line_number: 0,
+                        reason: "the segment table does not cover every tick".to_owned(),
+                    },
+                },
+            }));
+        };
+        session.run_scripted(1, |_| intent);
+        let trace = session.fingerprint_hex();
+        let dynamics = dynamics_digest(&session);
+        let trace_diverged = trace != row.trace;
+        let dynamics_diverged = dynamics != row.dynamics;
+        if trace_diverged || dynamics_diverged {
+            return Ok(SeekVerdict::Execution {
+                first_tick: row.tick,
+                trace: trace_diverged.then(|| (row.trace.clone(), trace)),
+                dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
+            });
+        }
+    }
+
+    Ok(SeekVerdict::Match {
+        build_version: report.build_version,
+        revision_line: format!(
+            "revision: commit={} tree={} provenance={}",
+            report.commit, report.tree, report.provenance
+        ),
+        assets: report.assets.len(),
+        sought_tick: target,
+        from_checkpoint: anchor.from_tick,
+        replayed_ticks: target - anchor.from_tick,
+    })
+}
+
+/// The intent for an executed tick `t` (the segment table as a
+/// function — the report verifier's own derivation).
+fn intent_at(report: &Report, logical_tick: u64) -> Option<MoveIntent> {
+    let mut covered = 0u64;
+    for segment in &report.segments {
+        covered += segment.ticks;
+        if logical_tick < covered {
+            return Some(segment.intent);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::replay_report::{
+        CANONICAL_CRATE_TRANSLATION, TOTAL_TICKS, canonical_intent_at, dynamics_digest,
+    };
+    use engine_core::{DynamicsConfig, DynamicsWorld};
+
+    /// One scratch root per witness (the black-box batteries'
+    /// convention, in-tree).
+    fn fresh_dir(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("replay2-ckpt-{label}"));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// The uninterrupted twin: the canonical script driven
+    /// straight-line from the canonical snapshot, capturing at EVERY
+    /// tick the three readouts the oracle compares — the trace
+    /// digest, the dynamics digest, and the FULL checkpoint bytes
+    /// (the whole state surface, byte-packed). Checkpoints are
+    /// recorded at the cadence with the retention bound, exactly as
+    /// the recorder does (the same code paths).
+    fn drive_twin(
+        root: &Path,
+        ticks: u64,
+        intent_at: impl Fn(u64) -> MoveIntent,
+    ) -> (PlaySession, Vec<String>, Vec<String>, Vec<Vec<u8>>) {
+        let mut session = PlaySession::start(CANONICAL_CRATE_TRANSLATION);
+        let mut traces = Vec::with_capacity(ticks as usize);
+        let mut dynamics = Vec::with_capacity(ticks as usize);
+        let mut checkpoints = Vec::with_capacity(ticks as usize);
+        reset_checkpoint_dir(root).unwrap();
+        for tick in 1..=ticks {
+            session.run_scripted(1, &intent_at);
+            traces.push(session.fingerprint_hex());
+            dynamics.push(dynamics_digest(&session));
+            checkpoints.push(session_checkpoint_bytes(&session, tick));
+            if tick % CHECKPOINT_CADENCE_TICKS == 0 {
+                record_checkpoint(root, &session, tick).unwrap();
+                prune_to_retention(root).unwrap();
+            }
+        }
+        (session, traces, dynamics, checkpoints)
+    }
+
+    /// THE DIFFERENTIAL ORACLE (the charter's acceptance core): at
+    /// EVERY tick of the canonical record — every retained boundary,
+    /// every mid-tick — a seek (resume from the nearest retained
+    /// checkpoint at or below the target, or the report's own tick-0
+    /// snapshot below the retained window, then replay forward)
+    /// lands on a session whose state is byte-identical to the
+    /// uninterrupted twin's: the trace digest, the dynamics digest,
+    /// AND the whole re-captured checkpoint surface (the strongest
+    /// form — every public read agrees, not only the digests the
+    /// report binds).
+    #[test]
+    fn every_tick_resume_equals_the_uninterrupted_twin() {
+        let root = fresh_dir("oracle");
+        let (_twin, traces, dynamics, checkpoints) =
+            drive_twin(&root, TOTAL_TICKS, canonical_intent_at);
+
+        for target in 1..=TOTAL_TICKS {
+            let anchor = seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, target)
+                .expect("the scratch root reads")
+                .unwrap_or_else(|refusal| panic!("the seek to {target} must anchor: {refusal:?}"));
+            let index = target as usize - 1;
+            // The anchor stands at a retained boundary at or below
+            // the target (or 0 below the retained window); the
+            // retained set on the canonical record is the five most
+            // recent boundaries, so the nearest cadence boundary is
+            // floored at the retention window's start.
+            let expected_from = if target >= 90 {
+                (target / CHECKPOINT_CADENCE_TICKS * CHECKPOINT_CADENCE_TICKS).max(90)
+            } else {
+                0
+            };
+            assert_eq!(
+                anchor.from_tick, expected_from,
+                "the seek to {target} anchors at the nearest retained boundary"
+            );
+            let mut resumed = anchor.session;
+            resumed.run_scripted(target - anchor.from_tick, canonical_intent_at);
+            assert_eq!(
+                resumed.fingerprint_hex(),
+                traces[index],
+                "tick {target}: the resumed trace digest is the twin's"
+            );
+            assert_eq!(
+                dynamics_digest(&resumed),
+                dynamics[index],
+                "tick {target}: the resumed dynamics digest is the twin's"
+            );
+            assert_eq!(
+                session_checkpoint_bytes(&resumed, target),
+                checkpoints[index],
+                "tick {target}: the resumed session's whole state surface is the twin's \
+                 (byte-identical checkpoint capture)"
+            );
+        }
+    }
+
+    /// THE BIDIRECTIONAL DEMONSTRATION: from a mid-tick seek point
+    /// (105), the replay reaches the PRIOR retained boundary
+    /// backward (a fresh anchor below it — 90 is itself retained, so
+    /// the backward seek is a pure restore) and a LATER boundary
+    /// forward (continuing the SAME resumed session to 120), with
+    /// byte-identical state at both boundaries — the state/fingerprint
+    /// at every boundary equals the uninterrupted execution's.
+    #[test]
+    fn the_seek_point_replays_backward_and_forward_to_boundaries() {
+        let root = fresh_dir("both-ways");
+        let (_twin, traces, dynamics, checkpoints) =
+            drive_twin(&root, TOTAL_TICKS, canonical_intent_at);
+
+        // The seek point: 105, resumed from checkpoint 90.
+        let mut forward = seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 105)
+            .expect("the scratch root reads")
+            .expect("the mid-tick seek anchors");
+        assert_eq!(forward.from_tick, 90);
+        forward.session.run_scripted(15, canonical_intent_at);
+
+        // BACKWARD from the seek point: the prior boundary (90) —
+        // a fresh anchor AT the boundary, byte-equal to the twin
+        // there (and to the checkpoint file it restored from).
+        let backward = seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 90)
+            .expect("the scratch root reads")
+            .expect("the backward seek anchors");
+        assert_eq!(backward.from_tick, 90);
+        assert_eq!(
+            session_checkpoint_bytes(&backward.session, 90),
+            checkpoints[89],
+            "the backward boundary state is the twin's"
+        );
+
+        // FORWARD from the seek point: continuing the SAME resumed
+        // session to the later boundary (120), byte-equal to the
+        // twin there.
+        forward.session.run_scripted(15, canonical_intent_at);
+        assert_eq!(
+            forward.session.fingerprint_hex(),
+            traces[119],
+            "the forward boundary's trace digest is the twin's"
+        );
+        assert_eq!(
+            dynamics_digest(&forward.session),
+            dynamics[119],
+            "the forward boundary's dynamics digest is the twin's"
+        );
+        assert_eq!(
+            session_checkpoint_bytes(&forward.session, 120),
+            checkpoints[119],
+            "the forward boundary state is the twin's"
+        );
+    }
+
+    /// The checkpoint files two independent runs write are
+    /// byte-identical (the black-box double-record witness, at the
+    /// library surface — the capture is a pure function of the
+    /// run's state).
+    #[test]
+    fn checkpoints_are_byte_stable_across_independent_runs() {
+        let root_a = fresh_dir("stable-a");
+        let root_b = fresh_dir("stable-b");
+        drive_twin(&root_a, TOTAL_TICKS, canonical_intent_at);
+        drive_twin(&root_b, TOTAL_TICKS, canonical_intent_at);
+        let retained = retained_checkpoints(&root_a);
+        assert_eq!(
+            retained,
+            vec![90, 120, 150, 180, 210],
+            "the canonical record retains exactly the five most recent boundaries"
+        );
+        for boundary in retained {
+            assert_eq!(
+                std::fs::read(checkpoint_path(&root_a, boundary)).unwrap(),
+                std::fs::read(checkpoint_path(&root_b, boundary)).unwrap(),
+                "checkpoint {boundary} is byte-identical across runs"
+            );
+        }
+    }
+
+    /// THE RETENTION BOUND: a run LONGER than the canonical record
+    /// still retains exactly [`CHECKPOINT_RETENTION`] boundaries —
+    /// the most recent ones, the oldest pruned (the package's
+    /// checkpoint growth is bounded in run length; the report's own
+    /// tick-0 snapshot keeps the pruned window reachable).
+    #[test]
+    fn retention_prunes_the_oldest_boundaries_on_long_runs() {
+        let root = fresh_dir("retention");
+        let idle = crate::replay_report::intent(0, 0, false, false);
+        drive_twin(&root, 300, |_| idle);
+        // Ten boundaries written (30..=300); the retention bound
+        // keeps exactly the five most recent — the oldest five are
+        // pruned, and the pruned window stays reachable through the
+        // tick-0 snapshot.
+        assert_eq!(
+            retained_checkpoints(&root),
+            vec![180, 210, 240, 270, 300],
+            "a 300-tick run retains exactly the five most recent boundaries"
+        );
+        // The pruned boundaries are gone but reachable: a seek
+        // below the retained window anchors at the tick-0 snapshot.
+        let anchor = seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 45)
+            .expect("the scratch root reads")
+            .expect("the below-window seek anchors");
+        assert_eq!(
+            anchor.from_tick, 0,
+            "the report's own snapshot anchors the seek"
+        );
+    }
+
+    /// THE FAIL-CLOSED RESTORE: a checkpoint with an unsupported
+    /// version, a foreign cadence, a name that disagrees with its
+    /// carried tick, trailing bytes, and a truncated file each
+    /// refuse typed — never a lenient skip to replay.
+    #[test]
+    fn the_restore_refuses_every_corruption_typed() {
+        let root = fresh_dir("fail-closed");
+        let (_session, _traces, _dynamics, _checkpoints) =
+            drive_twin(&root, TOTAL_TICKS, canonical_intent_at);
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+
+        // The header: domain tag (8-byte length + 32 chars), the
+        // version u32, the tick u64, the cadence u32.
+        let version_at = 8 + CHECKPOINT_DOMAIN.len();
+        let tick_at = version_at + 4;
+        let cadence_at = tick_at + 8;
+
+        let mut versioned = good.clone();
+        versioned[version_at..version_at + 4].copy_from_slice(&2u32.to_le_bytes());
+        let refusal = restore_checkpoint(90, &versioned, "checkpoint-90.bin")
+            .err()
+            .expect("the versioned checkpoint refuses");
+        assert_eq!(
+            refusal,
+            CheckpointRefusal::UnsupportedVersion {
+                reported: 2,
+                supported: CHECKPOINT_FORMAT_VERSION
+            }
+        );
+
+        let mut cadenced = good.clone();
+        cadenced[cadence_at..cadence_at + 4].copy_from_slice(&100u32.to_le_bytes());
+        let refusal = restore_checkpoint(90, &cadenced, "checkpoint-90.bin")
+            .err()
+            .expect("the foreign-cadence checkpoint refuses");
+        assert_eq!(
+            refusal,
+            CheckpointRefusal::Cadence {
+                reported: 100,
+                expected: DEMO_TICK_HZ
+            }
+        );
+
+        // A file filed under a boundary its carried tick disagrees
+        // with (a renamed artifact).
+        let refusal = restore_checkpoint(91, &good, "checkpoint-91.bin")
+            .err()
+            .expect("the renamed checkpoint refuses");
+        assert_eq!(
+            refusal,
+            CheckpointRefusal::TickMismatch {
+                file: "checkpoint-91.bin".to_owned(),
+                named: 91,
+                carried: 90
+            }
+        );
+
+        // Trailing bytes past the composed stream.
+        let mut trailing = good.clone();
+        trailing.push(0);
+        assert!(matches!(
+            restore_checkpoint(90, &trailing, "checkpoint-90.bin"),
+            Err(CheckpointRefusal::Malformed { .. })
+        ));
+
+        // Truncated mid-section.
+        assert!(matches!(
+            restore_checkpoint(90, &good[..good.len() / 2], "checkpoint-90.bin"),
+            Err(CheckpointRefusal::Malformed { .. })
+        ));
+    }
+
+    /// THE MEASURED BOUNDS (the charter's measurement duty, as
+    /// deterministic assertions — sizes and counts are facts of the
+    /// wire, not timings): each checkpoint is linear in its boundary
+    /// tick at exactly 26 bytes per trace entry (the fixed driver
+    /// surface), the retained set is the retention bound's, and the
+    /// worst seek's replay window is one cadence span minus one.
+    /// The RECORD-side wall-clock overhead is printed informationally
+    /// (never asserted — timing is not deterministic).
+    #[test]
+    fn the_checkpoint_surface_is_bounded_and_measured() {
+        // The measured wire constants (this landing's own shapes —
+        // the engine-slice header, the length-prefixed dynamics
+        // blob, and the driver's fixed fields; pinned from the
+        // actual files, the count-pin law).
+        const FIXED_SURFACE: u64 = 342;
+        const RETAINED_TOTAL: u64 = 21_210;
+
+        let root = fresh_dir("measured");
+        let started = std::time::Instant::now();
+        let (_session, _traces, _dynamics, checkpoints) =
+            drive_twin(&root, TOTAL_TICKS, canonical_intent_at);
+        let drive_nanos = started.elapsed().as_nanos();
+
+        // The wire's arithmetic: every checkpoint is the fixed
+        // surface (header + the length-prefixed dynamics blob + the
+        // driver's fixed fields) plus exactly 26 bytes per trace
+        // entry — the linearity the trace-carrying trade buys, at
+        // the retention bound's total cost.
+        let retained = retained_checkpoints(&root);
+        for boundary in &retained {
+            let size = std::fs::metadata(checkpoint_path(&root, *boundary))
+                .unwrap()
+                .len();
+            let fixed = size - 26 * boundary;
+            assert_eq!(
+                fixed, FIXED_SURFACE,
+                "checkpoint {boundary}'s fixed surface is the measured constant"
+            );
+        }
+        // The linearity: consecutive RETAINED boundaries differ by
+        // exactly cadence × 26 bytes (the trace's per-tick cost —
+        // the pruned boundaries would differ the same way, which is
+        // why the growth is bounded by the retention count).
+        for pair in retained.windows(2) {
+            let previous = std::fs::metadata(checkpoint_path(&root, pair[0]))
+                .unwrap()
+                .len();
+            let size = std::fs::metadata(checkpoint_path(&root, pair[1]))
+                .unwrap()
+                .len();
+            assert_eq!(
+                size - previous,
+                CHECKPOINT_CADENCE_TICKS * 26,
+                "checkpoint {} grows at exactly 26 bytes per tick",
+                pair[1]
+            );
+        }
+        // The total retained surface (the package's checkpoint cost).
+        let total: u64 = retained
+            .iter()
+            .map(|boundary| {
+                std::fs::metadata(checkpoint_path(&root, *boundary))
+                    .unwrap()
+                    .len()
+            })
+            .sum();
+        assert_eq!(
+            total, RETAINED_TOTAL,
+            "the canonical record's retained checkpoint bytes"
+        );
+        // The captured checkpoint bytes agree with the files (the
+        // in-memory and on-disk artifacts are the same bytes).
+        assert_eq!(
+            std::fs::read(checkpoint_path(&root, 210)).unwrap(),
+            checkpoints[209]
+        );
+        println!(
+            "replay2 measurement: the 210-tick twin drive (checkpoints on) took {drive_nanos} ns; \
+             retained {total} bytes across {} checkpoints; worst seek window {} ticks",
+            retained_checkpoints(&root).len(),
+            CHECKPOINT_CADENCE_TICKS - 1
+        );
+    }
+
+    /// The fail-closed restore witnesses for the review round's
+    /// findings (A/B): byte surgery on a REAL checkpoint's wire —
+    /// the offsets are the wire's own fixed order (the header, the
+    /// length-prefixed dynamics blob, then the driver section:
+    /// domain 39 B, version 4 B, the state 34 B, the previous state
+    /// 34 B, the hold flag, the pending input, then the counters).
+    struct WireOffsets {
+        driver_start: usize,
+    }
+
+    fn wire_offsets(bytes: &[u8]) -> WireOffsets {
+        let blob_len = u64::from_le_bytes(bytes[56..64].try_into().unwrap()) as usize;
+        WireOffsets {
+            driver_start: 64 + blob_len,
+        }
+    }
+
+    /// Doctors the driver STATE's position-X low byte (a decodable
+    /// but wrong state — the exact-boundary false-green shape).
+    fn doctor_state_position(bytes: &[u8]) -> Vec<u8> {
+        let mut doctored = bytes.to_vec();
+        let at = wire_offsets(bytes).driver_start + 43;
+        doctored[at] ^= 0x01;
+        doctored
+    }
+
+    /// Doctors the driver's EXECUTED-TICK counter (8 B little-endian,
+    /// past the two states, the hold flag, and the pending input).
+    fn doctor_executed_ticks(bytes: &[u8], value: u64) -> Vec<u8> {
+        let mut doctored = bytes.to_vec();
+        let at = wire_offsets(bytes).driver_start + 129;
+        doctored[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        doctored
+    }
+
+    /// Splices a ZERO-BODY dynamics blob into a real checkpoint (a
+    /// structurally valid wire — `DynamicsWorld::decode` admits an
+    /// empty world — whose restore used to panic in the player
+    /// world's crate-body expect, escaping the verdict contract).
+    fn splice_empty_dynamics(bytes: &[u8]) -> Vec<u8> {
+        let offsets = wire_offsets(bytes);
+        let blob_len = offsets.driver_start - 64;
+        let player = crate::player_demo::demo_player_config();
+        let empty_world = DynamicsWorld::new(DynamicsConfig {
+            gravity: player.gravity,
+            terminal_fall: player.terminal_fall,
+        });
+        let mut encoder = engine_core::Encoder::new();
+        empty_world.encode(&mut encoder);
+        let empty = encoder.into_bytes();
+        let mut doctored = bytes[..56].to_vec();
+        doctored.extend_from_slice(&(empty.len() as u64).to_le_bytes());
+        doctored.extend_from_slice(&empty);
+        doctored.extend_from_slice(&bytes[64 + blob_len..]);
+        doctored
+    }
+
+    /// FINDING B (the review round): an exact-boundary seek whose
+    /// checkpoint carries a doctored STATE — structurally decodable,
+    /// internally inconsistent (the state is not the trace's last
+    /// entry) — must refuse typed, never report a silent match. At
+    /// the pre-fix tree the empty row range `[from..from]` skipped
+    /// every comparison and the verdict was `match` (the false
+    /// green).
+    #[test]
+    fn a_doctored_state_at_an_exact_boundary_seek_refuses_typed() {
+        let root = fresh_dir("finding-b-state");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        std::fs::write(checkpoint_path(&root, 90), doctor_state_position(&good)).unwrap();
+
+        let verdict = verify_seek(&root, 90).expect("the package reads");
+        let refusal = match &verdict {
+            SeekVerdict::Checkpoint { detail } => detail.clone(),
+            other => panic!(
+                "the doctored state refuses typed at the exact boundary (got {:?})",
+                other.output_lines()
+            ),
+        };
+        assert!(
+            matches!(refusal, CheckpointRefusal::Malformed { ref reason, .. } if reason
+                .contains("the driver's state is not its last trace entry")),
+            "the refusal names the internal inconsistency: {refusal:?}"
+        );
+        assert_eq!(verdict.exit_code(), 3);
+    }
+
+    /// FINDING B, the report-evidence half: a checkpoint whose TRACE
+    /// HISTORY was doctored is caught BEFORE any replay — at the
+    /// anchor, against the report's own row. Two shapes, two
+    /// verdicts, both principled: a doctored LAST trace entry breaks
+    /// the driver's own internal consistency (the state is no longer
+    /// the entry the tick pushed) and refuses in the schema family;
+    /// a doctored EARLIER entry is internally consistent but
+    /// diverges from the report's row at the boundary — the first
+    /// divergent tick IS the boundary, in the player-trace domain
+    /// alone (the black-box arm pins the same shape through the CLI).
+    #[test]
+    fn a_doctored_trace_at_the_anchor_reports_the_boundary_tick() {
+        let root = fresh_dir("finding-b-trace");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+
+        // The LAST entry (the boundary tick's own): the internal
+        // consistency check refuses it typed.
+        let mut doctored = good.clone();
+        let at = doctored.len() - 26;
+        doctored[at] ^= 0x01;
+        std::fs::write(checkpoint_path(&root, 90), doctored).unwrap();
+        let verdict = verify_seek(&root, 105).expect("the package reads");
+        match &verdict {
+            SeekVerdict::Checkpoint { detail } => {
+                assert!(
+                    matches!(detail, CheckpointRefusal::Malformed { reason, .. } if reason
+                        .contains("the driver's state is not its last trace entry")),
+                    "the last-entry doctor breaks the internal consistency: {detail:?}"
+                );
+            }
+            other => panic!(
+                "the last-entry doctor refuses in the schema family (got {:?})",
+                other.output_lines()
+            ),
+        }
+        assert_eq!(verdict.exit_code(), 3);
+
+        // An EARLIER entry (the previous tick's): internally
+        // consistent, but the anchor's digests diverge from the
+        // report's row at the boundary.
+        let mut doctored = good.clone();
+        let at = doctored.len() - 52;
+        doctored[at] ^= 0x01;
+        std::fs::write(checkpoint_path(&root, 90), doctored).unwrap();
+        let verdict = verify_seek(&root, 105).expect("the package reads");
+        match &verdict {
+            SeekVerdict::Execution {
+                first_tick,
+                trace,
+                dynamics,
+            } => {
+                assert_eq!(*first_tick, 90, "the divergence is the anchor's own row");
+                assert!(trace.is_some(), "the trace domain diverged");
+                assert!(dynamics.is_none(), "the dynamics row still matches");
+            }
+            other => panic!(
+                "the earlier-entry doctor reports the boundary tick (got {:?})",
+                other.output_lines()
+            ),
+        }
+        assert_eq!(verdict.exit_code(), 6);
+    }
+
+    /// FINDING A (the counters): a checkpoint whose driver
+    /// executed-tick counter disagrees with the boundary it is filed
+    /// under refuses typed — the mismatched-counter shape (a seek
+    /// that silently misreported, or worse, indexed past the
+    /// script), and the u64::MAX shape whose next increment would
+    /// overflow (`tick += 1` — a deferred panic at the pre-fix tree).
+    #[test]
+    fn a_checkpoint_with_foreign_counters_refuses_typed() {
+        let root = fresh_dir("finding-a-counters");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+
+        for value in [91u64, u64::MAX] {
+            std::fs::write(
+                checkpoint_path(&root, 90),
+                doctor_executed_ticks(&good, value),
+            )
+            .unwrap();
+            let verdict = verify_seek(&root, 105).expect("the package reads");
+            match &verdict {
+                SeekVerdict::Checkpoint {
+                    detail:
+                        CheckpointRefusal::Counters {
+                            boundary, executed, ..
+                        },
+                } => {
+                    assert_eq!(*boundary, 90);
+                    assert_eq!(*executed, value);
+                }
+                other => panic!(
+                    "the counter {value} refuses typed (got {:?})",
+                    other.output_lines()
+                ),
+            }
+            assert_eq!(verdict.exit_code(), 3);
+        }
+    }
+
+    /// FINDING A, the engine-core accounting-invariant leg (the
+    /// review round's note 3 — the DIRECT witness): a checkpoint
+    /// whose executed-tick counter was doctored DOWN (below its own
+    /// honest trace count) violates the driver's accounting (every
+    /// entry was pushed by an executed tick) and refuses typed at
+    /// the engine-core restore — the leg the boundary-equality
+    /// check (the counters witness above) does not cover on its
+    /// own. (The count field itself cannot carry this shape: the
+    /// wire's own byte-bound refuses an inflated count before the
+    /// driver sees it — the invariant's honest reachable shape is
+    /// the counter, not the count.)
+    #[test]
+    fn a_checkpoint_with_an_undercounted_trace_refuses_typed() {
+        let root = fresh_dir("finding-a-trace-count");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        // The executed counter doctored to 80 while the trace
+        // honestly carries 90 entries: the wire reads clean, the
+        // accounting does not.
+        std::fs::write(checkpoint_path(&root, 90), doctor_executed_ticks(&good, 80)).unwrap();
+
+        let verdict = verify_seek(&root, 105).expect("the package reads");
+        let refusal = match &verdict {
+            SeekVerdict::Checkpoint { detail } => detail.clone(),
+            other => panic!(
+                "the undercounted trace refuses typed (got {:?})",
+                other.output_lines()
+            ),
+        };
+        assert!(
+            matches!(refusal, CheckpointRefusal::Malformed { ref reason, .. } if reason
+                .contains("tick accounting is inconsistent")),
+            "the refusal names the accounting invariant: {refusal:?}"
+        );
+        assert_eq!(verdict.exit_code(), 3);
+    }
+
+    /// FINDING A (the world half): a checkpoint whose dynamics blob
+    /// is a structurally valid ZERO-BODY world — the #278 class at
+    /// this door: at the pre-fix tree the restore panicked inside
+    /// the player world's crate-body `expect`, escaping the verdict
+    /// contract (exit 101, no verdict). The one-crate boundary (this
+    /// tree's minimal form; the rebase onto #278 routes it through
+    /// the settled `admitted_restored_state`) refuses typed instead.
+    #[test]
+    fn an_empty_dynamics_world_in_a_checkpoint_refuses_typed() {
+        let root = fresh_dir("finding-a-empty-world");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        std::fs::write(checkpoint_path(&root, 90), splice_empty_dynamics(&good)).unwrap();
+
+        let verdict = verify_seek(&root, 105).expect("the package reads");
+        let refusal = match &verdict {
+            SeekVerdict::Checkpoint { detail } => detail.clone(),
+            other => panic!(
+                "the empty world refuses typed (got {:?})",
+                other.output_lines()
+            ),
+        };
+        assert!(
+            matches!(refusal, CheckpointRefusal::Malformed { ref reason, .. } if reason
+                .contains("exactly one crate body")),
+            "the refusal names the one-crate boundary: {refusal:?}"
+        );
+        assert_eq!(verdict.exit_code(), 3);
+    }
+
+    /// FINDING C: the recorder's reset touches ONLY the engine-owned
+    /// recording artifacts — a foreign file and a foreign directory
+    /// inside `checkpoints/` survive a re-record (at the pre-fix
+    /// tree the whole directory was removed, destroying them), and
+    /// the retained set is still exactly the retention bound's.
+    #[test]
+    fn the_recorder_preserves_unrelated_files_in_the_checkpoints_directory() {
+        let root = fresh_dir("finding-c-ownership");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the first recording succeeds");
+        let dir = root.join(CHECKPOINT_DIR);
+        std::fs::write(dir.join("operators-notes.txt"), "not the engine's").unwrap();
+        std::fs::create_dir_all(dir.join("operator-data")).unwrap();
+        std::fs::write(dir.join("operator-data/keep.txt"), "kept").unwrap();
+        // A stale ENGINE-OWNED checkpoint from a longer recording is
+        // still removed (the recorder owns the checkpoint-*.bin
+        // names outright — a re-record is a fresh artifact).
+        std::fs::write(dir.join("checkpoint-999999.bin"), b"stale").unwrap();
+
+        crate::replay_report::record_canonical_package(&root).expect("the re-record succeeds");
+
+        assert_eq!(
+            std::fs::read_to_string(dir.join("operators-notes.txt")).unwrap(),
+            "not the engine's",
+            "the foreign file survives the re-record"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("operator-data/keep.txt")).unwrap(),
+            "kept",
+            "the foreign directory survives the re-record"
+        );
+        assert!(
+            !dir.join("checkpoint-999999.bin").exists(),
+            "the stale engine-owned checkpoint is still removed"
+        );
+        assert_eq!(
+            retained_checkpoints(&root),
+            vec![90, 120, 150, 180, 210],
+            "the retained set is exactly the retention bound's"
+        );
+    }
+}

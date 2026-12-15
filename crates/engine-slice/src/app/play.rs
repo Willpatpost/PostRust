@@ -856,6 +856,76 @@ impl PlaySession {
     pub fn dynamics(&self) -> &DynamicsWorld {
         &self.dynamics
     }
+
+    /// The replay-checkpoint CAPTURE seam (REPLAY-2; `pub(crate)`
+    /// for the `replay_checkpoint` module — the seek surface): the
+    /// session's full deterministic state in the house wire form,
+    /// fixed order — the dynamics world's own save section FIRST,
+    /// carried as a length-prefixed BYTE BLOB (the section's own
+    /// decoder refuses trailing bytes by design, so a composed
+    /// stream frames it as exactly the bytes it stands on — the
+    /// blob IS the house wire form, unchanged), then the player
+    /// driver's checkpoint section. The player's collision `world`
+    /// rides no bytes: it is a pure function of the static room and
+    /// the dynamics body, and the restore re-derives it exactly as
+    /// [`Self::restore_dynamics_state`] does.
+    pub(crate) fn write_checkpoint_sections(&self, encoder: &mut engine_core::Encoder) {
+        encoder.write_bytes(&self.dynamics_state());
+        self.driver.write_replay_checkpoint(encoder);
+    }
+
+    /// The replay-checkpoint RESTORE seam (REPLAY-2): assembles a
+    /// session from the checkpoint wire's two sections — the
+    /// dynamics world's save blob (decoded through the module's own
+    /// typed admission over exactly its own bytes) and the player
+    /// driver (its whole deterministic state, fail-closed) — over
+    /// the derived static room, with the player's crate-mirror world
+    /// re-derived from the restored body. `tick_hz` is the
+    /// session's own cadence (the caller has validated the
+    /// checkpoint's recorded rate against it); the session starts
+    /// RUNNING with no pending step, exactly as [`Self::start`]
+    /// leaves one.
+    ///
+    /// THE ONE-CRATE BOUNDARY rides #278's settled
+    /// [`admitted_restored_state`] — the SAME validation the
+    /// mid-course save/restore surface stands on (exactly one body,
+    /// the authored crate's bit-exact SPEC-BIT geometry and
+    /// material, non-advanceable world counters), so no alternate
+    /// restoration path exists and the two restore doors cannot
+    /// drift. The driver's own consistency — its state IS its last
+    /// trace entry (the post-tick state the tick itself pushed) —
+    /// is validated in the engine-core restore beside its
+    /// accounting invariants, so a doctored STATE cannot pass as a
+    /// faithful capture (the exact-boundary false green the review
+    /// round closed).
+    pub(crate) fn restore_checkpoint_sections(
+        decoder: &mut engine_core::Decoder,
+        tick_hz: u32,
+    ) -> Result<PlaySession, RestoreDynamicsError> {
+        let static_room = room_static_world();
+        let blob = decoder
+            .read_bytes(engine_core::wire::MAX_BYTE_LEN, "replay-checkpoint")
+            .map_err(RestoreDynamicsError::Decode)?;
+        let mut dynamics_decoder = engine_core::Decoder::new(blob);
+        let dynamics = DynamicsWorld::decode(&mut dynamics_decoder, room_dynamics_config())?;
+        let body = admitted_restored_state(&dynamics)?;
+        let world = player_world_with_crate(&static_room, body);
+        let driver = PlayerDriver::restore_replay_checkpoint(
+            decoder,
+            demo_player_config(),
+            tick_hz,
+            8,
+            world,
+        )
+        .map_err(RestoreDynamicsError::Decode)?;
+        Ok(PlaySession {
+            driver,
+            static_room,
+            dynamics,
+            phase: PlayPhase::Running,
+            step_requested: false,
+        })
+    }
 }
 
 /// The play world derived from the authored scene: the ground plane
