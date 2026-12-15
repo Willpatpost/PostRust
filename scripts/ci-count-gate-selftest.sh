@@ -871,8 +871,9 @@ done
 # (p0play remediation, 2026-12-15) The non-advanceable-counters witness +1: g1 943 -> 944 / Win 939 -> 940; the heavy sum 1306 -> 1307.
 # (p0play round-2, 2026-12-16) The A1 horizon-rung witnesses: g1 944 -> 948 / Win 940 -> 944; the heavy sum 1307 -> 1311; shard-core 789 -> 794 (Darwin 718 -> 723, the aggregate 2161 -> 2166).
 # (replay2, 2026-12-16) The replay increment: g1 948 -> 970 / Win 944 -> 966 (slice lib +12, bins +1, replay_seek +9 joins g1); the heavy sum 1311 -> 1333; shard-core 794 -> 797 (Darwin 723 -> 726, the aggregate 2166 -> 2169); result lines 62 -> 63.
-# (author1, 2026-12-16) The Phase-1 authoring arc: g1 970 -> 985 / Win 966 -> 981 (slice lib +15: the six slices' +13 + the remediation's +2); the heavy sum 1333 -> 1348. The headless-sqlite battery rides the unpinned E10 leg (its +3 movement disclosed, no census home).
-[ "$heavy_sum_p" -eq 1348 ] && note "the three heavy-group passed pins sum to the current aggregate (1348)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1348"
+# (author1, 2026-12-16) The Phase-1 authoring arc: g1 970 -> 985 / Win 966 -> 981 (slice lib +15: the six slices' +13 + the remediation's +2); the heavy sum 1333 -> 1348.
+# (author1 round-2, 2026-12-16) The ancestor-arm witness +1: g1 985 -> 986 / Win 981 -> 982; the heavy sum 1348 -> 1349. The headless-sqlite battery rides the unpinned E10 leg (its +3 movement disclosed, no census home).
+[ "$heavy_sum_p" -eq 1349 ] && note "the three heavy-group passed pins sum to the current aggregate (1349)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1349"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
