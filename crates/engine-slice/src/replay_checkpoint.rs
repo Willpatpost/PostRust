@@ -368,6 +368,12 @@ fn restore_checkpoint(
             expected: DEMO_TICK_HZ,
         });
     }
+    // The two sections ride #278's settled one-crate boundary (the
+    // same `admitted_restored_state` the mid-course save/restore
+    // surface stands on — no alternate restoration path) and the
+    // driver's own fail-closed restore; both error surfaces carry
+    // their typed detail through the Display into the refusal's
+    // reason.
     let session = PlaySession::restore_checkpoint_sections(&mut decoder, DEMO_TICK_HZ)
         .map_err(|error| malformed(error.to_string()))?;
     decoder
@@ -1229,6 +1235,44 @@ mod tests {
         }
     }
 
+    /// FINDING A, the engine-core accounting-invariant leg (the
+    /// review round's note 3 — the DIRECT witness): a checkpoint
+    /// whose executed-tick counter was doctored DOWN (below its own
+    /// honest trace count) violates the driver's accounting (every
+    /// entry was pushed by an executed tick) and refuses typed at
+    /// the engine-core restore — the leg the boundary-equality
+    /// check (the counters witness above) does not cover on its
+    /// own. (The count field itself cannot carry this shape: the
+    /// wire's own byte-bound refuses an inflated count before the
+    /// driver sees it — the invariant's honest reachable shape is
+    /// the counter, not the count.)
+    #[test]
+    fn a_checkpoint_with_an_undercounted_trace_refuses_typed() {
+        let root = fresh_dir("finding-a-trace-count");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        // The executed counter doctored to 80 while the trace
+        // honestly carries 90 entries: the wire reads clean, the
+        // accounting does not.
+        std::fs::write(checkpoint_path(&root, 90), doctor_executed_ticks(&good, 80)).unwrap();
+
+        let verdict = verify_seek(&root, 105).expect("the package reads");
+        let refusal = match &verdict {
+            SeekVerdict::Checkpoint { detail } => detail.clone(),
+            other => panic!(
+                "the undercounted trace refuses typed (got {:?})",
+                other.output_lines()
+            ),
+        };
+        assert!(
+            matches!(refusal, CheckpointRefusal::Malformed { ref reason, .. } if reason
+                .contains("tick accounting is inconsistent")),
+            "the refusal names the accounting invariant: {refusal:?}"
+        );
+        assert_eq!(verdict.exit_code(), 3);
+    }
+
     /// FINDING A (the world half): a checkpoint whose dynamics blob
     /// is a structurally valid ZERO-BODY world — the #278 class at
     /// this door: at the pre-fix tree the restore panicked inside
@@ -1254,7 +1298,7 @@ mod tests {
         };
         assert!(
             matches!(refusal, CheckpointRefusal::Malformed { ref reason, .. } if reason
-                .contains("one-crate")),
+                .contains("exactly one crate body")),
             "the refusal names the one-crate boundary: {refusal:?}"
         );
         assert_eq!(verdict.exit_code(), 3);

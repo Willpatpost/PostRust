@@ -1262,6 +1262,21 @@ impl PlayerDriver {
                 "the checkpoint's tick accounting is inconsistent",
             ));
         }
+        // The state IS the last trace entry (the post-tick state the
+        // tick itself pushed while recording) — a capture whose
+        // state disagrees with its own history is not a faithful
+        // session (the doctored-STATE class: internally
+        // inconsistent, refused at the restore rather than replayed).
+        if let Some(entry) = trace.last()
+            && (entry.position != state.position
+                || entry.velocity != state.velocity
+                || entry.on_ground != state.on_ground
+                || entry.camera_mode != state.camera_mode)
+        {
+            return Err(SaveError::Integrity(
+                "the driver's state is not its last trace entry",
+            ));
+        }
         Ok(PlayerDriver {
             state,
             previous_state,
