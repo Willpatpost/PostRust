@@ -198,6 +198,34 @@ impl ProjectService {
             .find(|object| object.id == id)
     }
 
+    /// Phase 1 (a): duplicates one held object — the structural
+    /// copy. The copy carries the source's WHOLE value (name kept
+    /// verbatim per the owner's 2026-12-15 ruling, transforms,
+    /// parent edge, references) on a fresh watermark-minted id,
+    /// placed at the CALLER's spawn translation (the editor's
+    /// beside-the-source policy — the same shape `create`'s
+    /// translation parameter carries); the append is the one
+    /// structural journal path, exactly as every structural edit's
+    /// (a stale or uncertain outcome closes the write channel until
+    /// reopen).
+    pub fn duplicate_object(&mut self, id: u64, translation: [f32; 3]) -> ServiceResult<u64> {
+        self.ensure_writable()?;
+        let mut successor = self.document.clone();
+        let minted = successor.duplicate(id, translation).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(minted)
+    }
+
+    /// Phase 1 (a): the next id a create would mint — the hub's
+    /// default-naming read (a fresh object names itself by the id
+    /// the mint will carry, so the outliner's label and the save
+    /// format's identity agree from birth).
+    pub fn next_object_id(&self) -> u64 {
+        self.document.next_id()
+    }
+
     /// The schema ladder, step 1: creates one asset definition — a
     /// named, shared reference set instances reference. The id is
     /// minted from the document's definition watermark (strictly

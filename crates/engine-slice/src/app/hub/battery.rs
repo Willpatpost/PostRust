@@ -346,18 +346,12 @@ pub(super) mod tests {
         let (origin, direction) = viewport::pointer_ray(press, extent);
         let anchor = viewport::ground_point(origin, direction)
             .expect("the crate's center aims below the horizon");
-        state
-            .edit
-            .frame(&edit_frame(press, true, false), extent, extent);
+        state.step_edit(&edit_frame(press, true, false), extent, extent);
         // The layout's framed walkthrough edit as the drag target:
         // the ground point 1.25 m +X, 1.5 m −Z from the grab.
         let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        state
-            .edit
-            .frame(&edit_frame(target, false, false), extent, extent);
-        state
-            .edit
-            .frame(&edit_frame(target, false, true), extent, extent);
+        state.step_edit(&edit_frame(target, false, false), extent, extent);
+        state.step_edit(&edit_frame(target, false, true), extent, extent);
     }
 
     /// The authored-scene revision's own bytes from a project's
@@ -3885,5 +3879,145 @@ pub(super) mod tests {
                 Err(crate::app::ServiceError::Durability(outcome))
             );
         }
+    }
+
+    /// WITNESS (Phase 1, slice a — the stable-ID unification's drag
+    /// half, through the LIVE step seam): selecting the SECOND
+    /// object through the outliner's row press retargets the machine
+    /// to it, and the ground-plane drag — the M3 gizmo — LIFTS to
+    /// the selected object: a press through the pallet's OWN world
+    /// box begins the drag, the release commits the PALLET's working
+    /// translation (one undo entry, the held object alone), and the
+    /// first object is byte-unchanged throughout. The selected
+    /// object's numeric translation edit takes the same M3 working
+    /// flow (the value is durable the moment the SAVE gesture runs —
+    /// one semantics for every object, the unification's own law).
+    #[test]
+    fn author1_a_the_drag_lifts_to_the_selected_object() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Lift Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+        }
+        // Select the pallet through the outliner's row press (the
+        // forest's second row — the derived order).
+        assert!(matches!(
+            hub.project_press(None, Some(1), None, false),
+            ProjectPress::Hud
+        ));
+        // The drag drives the live step seam inside this block; the
+        // hub-level gestures below need the screen borrow back.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.outliner.selected(), Some(2));
+            assert_eq!(
+                state.edit.translation(),
+                [2.0, 0.0, 1.0],
+                "the machine retargeted to the pallet's durable pose, clean"
+            );
+            // The drag: a press through the PALLET's own world box, motion
+            // to a new ground point, release — the exact frames the hub
+            // loop steps.
+            let press = pointer_pixel([2.0, 0.5, 1.0]);
+            let (origin, direction) = viewport::pointer_ray(press, MENU_SIZE);
+            let anchor = viewport::ground_point(origin, direction)
+                .expect("the press aims below the horizon");
+            let target = [anchor[0] + 1.0, 0.0, anchor[2] - 0.5];
+            state.step_edit(&edit_frame(press, true, false), MENU_SIZE, MENU_SIZE);
+            assert!(
+                state.edit.drag_in_flight(),
+                "the press through the pallet's box began the drag"
+            );
+            state.step_edit(
+                &edit_frame(pointer_pixel(target), false, false),
+                MENU_SIZE,
+                MENU_SIZE,
+            );
+            let outcome = state.step_edit(
+                &edit_frame(pointer_pixel(target), false, true),
+                MENU_SIZE,
+                MENU_SIZE,
+            );
+            assert!(
+                !outcome.commits.is_empty(),
+                "the drag on the pallet committed an op"
+            );
+            assert_eq!(state.undo_depth(), 1, "the committed drag minted one entry");
+            // The working translation moved by the drag's delta (the
+            // pixel round trip's own rounding aside); object 1 is
+            // byte-unchanged.
+            let moved = state.edit.translation();
+            for axis in 0..3 {
+                assert!(
+                    (moved[axis] - [3.0, 0.0, 0.5][axis]).abs() < 1e-3,
+                    "axis {axis}: the pallet followed the drag's delta: {moved:?}"
+                );
+            }
+            assert_eq!(
+                state.service.object_with(1).unwrap().translation,
+                [0.0; 3],
+                "the first object is byte-unchanged"
+            );
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [2.0, 0.0, 1.0],
+                "the drag's working pose is not yet durable (the M3 flow)"
+            );
+        }
+        // The numeric translation edit on the selected object takes
+        // the same working flow: the field seeds from the machine's
+        // working pose, the commit restores the machine, and the
+        // value is durable the moment the SAVE gesture runs.
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("4.5");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.translation(),
+                [4.5, 0.0, 0.5],
+                "the numeric commit wrote the machine's working pose"
+            );
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [2.0, 0.0, 1.0],
+                "the numeric edit is still working state (not durable)"
+            );
+        }
+        hub.apply(Action::Save);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [4.5, 0.0, 0.5],
+                "the Save gesture made the working pose durable"
+            );
+            assert!(!state.edit.dirty(), "the save cleared the dirty flag");
+            assert_eq!(
+                state.service.object_with(1).unwrap().translation,
+                [0.0; 3],
+                "the first object stayed byte-unchanged through the save"
+            );
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

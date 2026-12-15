@@ -121,12 +121,16 @@ impl Hub {
             Ok(project) => {
                 self.error = None;
                 self.update_preferences(|store| store.record_opened_project(project.root()));
-                // The edit machine is born from the durable
-                // translation: clean, nothing selected (a reopened
-                // project starts clean — the M2 contract). The M3
-                // state starts equally clean: the op history EMPTY
-                // (the in-session minting surface dies at close),
-                // while the M4 journal-as-undo adapter recovers the
+                // The edit machine is born from the durable state of
+                // the document's FIRST object (the D2 compatibility
+                // view's target): clean, nothing selected (a
+                // reopened project starts clean — the M2 contract),
+                // and the machine retargets from there as the
+                // author selects (the Phase-1 stable-ID
+                // unification). The M3 state starts equally clean:
+                // the op history EMPTY (the in-session minting
+                // surface dies at close), while the M4
+                // journal-as-undo adapter recovers the
                 // restart-SURVIVING history from the journal's
                 // scene-family chain into its tail beside it (the
                 // m4 witnesses pin the survival; the m3e exit
@@ -138,7 +142,8 @@ impl Hub {
                 // attaches; an assetless project's compose produces
                 // the room form the loop deduplicates against its
                 // live attach).
-                let edit = EditMachine::new(project.object().translation);
+                let born = project.object();
+                let edit = EditMachine::new(born.id, born.translation);
                 self.screen = Screen::Project(Box::new(ProjectScreen {
                     service: project,
                     edit,
@@ -178,7 +183,11 @@ impl Hub {
             self.error = Some("Release or cancel the drag before saving.".to_owned());
             return;
         }
-        let id = state.service.object().id;
+        // The save gesture writes the HELD object's working
+        // translation (the stable-ID unification: whichever object
+        // the author last selected is the working surface the Save
+        // gesture persists).
+        let id = state.edit.held();
         let translation = state.edit.translation();
         match state.service.save_working_translation(id, translation) {
             Ok(_) => {

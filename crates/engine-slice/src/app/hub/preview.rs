@@ -45,7 +45,12 @@ impl ProjectScreen {
             self.composition.placed_vertices = None;
             return Some(viewport::room_description().into_program());
         }
-        let translation = self.edit.translation();
+        // The M5 single-mesh placement addresses the document's
+        // FIRST object (the composition's anchor — the D2
+        // compatibility view's own target; the Phase-1 slice-(c)
+        // per-object placement generalizes it): its CURRENT
+        // translation, the working pose while the machine holds it.
+        let translation = self.first_translation();
         match composed_scene(&self.service, references, translation, MAX_PREVIEW_VERTICES) {
             Ok(program) => {
                 self.composition.placed_vertices = Some(program.mesh.vertices.len());
@@ -75,9 +80,10 @@ impl ProjectScreen {
             None => true,
             // (The bit-exact move law, the #226 seam) A sign-only
             // flip between the placed composition's translation and
-            // the working one is a REAL move — the gizmo shows, an
-            // `f32 !=` that equated the zeros would hide it.
-            Some(_) => !triples_bit_identical(&self.composition.at, &self.edit.translation()),
+            // the first object's current one is a REAL move — the
+            // gizmo shows, an `f32 !=` that equated the zeros would
+            // hide it.
+            Some(_) => !triples_bit_identical(&self.composition.at, &self.first_translation()),
         }
     }
 

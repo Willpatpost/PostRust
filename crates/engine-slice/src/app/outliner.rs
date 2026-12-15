@@ -174,6 +174,15 @@ impl Outliner {
         self.selected = Some(object);
     }
 
+    /// Displaces the selection (the delete gesture's own writer —
+    /// the removed object cannot stay selected): nothing selected,
+    /// and the pick mirror resets so the next viewport pick edge
+    /// writes through cleanly.
+    pub(super) fn displace(&mut self) {
+        self.selected = None;
+        self.synced_pick = None;
+    }
+
     /// The viewport's pick state mirrors in every project frame:
     /// the picked object (the machine's selection mapped to its
     /// stable ID) selects the row; a displacement (a press
