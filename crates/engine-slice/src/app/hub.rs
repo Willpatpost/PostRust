@@ -263,7 +263,7 @@ impl ProjectScreen {
             // re-attaches the composition at the commit (the
             // per-object placement the arc promises, never the
             // single-object legacy alone).
-            if id == self.first_object_id() || self.mesh_bearing(id) {
+            if self.moves_a_placed_pose(id) {
                 self.composition.stale = true;
             }
         }
@@ -281,6 +281,54 @@ impl ProjectScreen {
         self.service
             .object_with(id)
             .is_some_and(|object| !object.assets.is_empty() || object.definition.is_some())
+    }
+
+    /// Whether moving `id` can move a PLACED mesh (the pr283
+    /// round-2 predicate): the composition's ANCHOR (the first
+    /// object — the pinned M2/M4 recompose law), the object's OWN
+    /// mesh (its references or its instantiated definition), or any
+    /// MESH-BEARING DESCENDANT's composed pose (the chain-sum
+    /// carries the descendant's world through `id`'s local — the
+    /// reviewer's probe: a non-mesh ancestor's move froze its
+    /// descendant's placed mesh at the old pose).
+    fn moves_a_placed_pose(&self, id: u64) -> bool {
+        id == self.first_object_id() || self.mesh_bearing(id) || self.ancestor_of_mesh_bearing(id)
+    }
+
+    /// Whether `id` is an ANCESTOR of a mesh-bearing object — the
+    /// round-2 ancestor arm. For each mesh-bearing object, walk its
+    /// parent chain (the same edges the chain-sum composes through,
+    /// partition-point lookups, the forest law bounding each chain
+    /// at the count ceiling — O(mesh-bearing × depth × log n) at
+    /// the EVENT rate, never the render path). The rejected
+    /// alternative — stale on EVERY translation-carrying commit —
+    /// would recompose on assetless moves too (the anchor law's own
+    /// first-object behavior generalized); the walk keeps the
+    /// predicate semantically exact (stale exactly when a placed
+    /// descendant's composed pose can change), recorded in DECISIONS
+    /// #author1-phase-1.
+    fn ancestor_of_mesh_bearing(&self, id: u64) -> bool {
+        let objects = self.service.objects();
+        let object_at = |id: u64| {
+            let at = objects.partition_point(|object| object.id < id);
+            objects.get(at).filter(|object| object.id == id)
+        };
+        for object in objects {
+            if object.assets.is_empty() && object.definition.is_none() {
+                continue;
+            }
+            let mut next = object.parent;
+            for _ in 0..objects.len() {
+                let Some(parent) = next.and_then(object_at) else {
+                    break;
+                };
+                if parent.id == id {
+                    return true;
+                }
+                next = parent.parent;
+            }
+        }
+        false
     }
 
     /// The document's first object's id — the M5 placed-mesh
@@ -384,7 +432,7 @@ impl ProjectScreen {
         }
         if outcome
             .object
-            .is_some_and(|id| id == self.first_object_id() || self.mesh_bearing(id))
+            .is_some_and(|id| self.moves_a_placed_pose(id))
         {
             self.composition.stale = true;
         }
@@ -468,7 +516,7 @@ impl ProjectScreen {
                 // the placed composition whenever the edited object
                 // is the composition's anchor or mesh-bearing (the
                 // same staleness a committed drag sets).
-                if id == self.first_object_id() || self.mesh_bearing(id) {
+                if self.moves_a_placed_pose(id) {
                     self.composition.stale = true;
                 }
             }

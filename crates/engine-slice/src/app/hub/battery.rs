@@ -4502,4 +4502,103 @@ pub(super) mod tests {
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    /// WITNESS (the pr283 confirmation's residual MEDIUM, RED at
+    /// 57dceec7 — the reviewer's probe): a NON-MESH ANCESTOR's move
+    /// changes its mesh-bearing descendants' composed poses — a
+    /// numeric X move of a group at [1, 0, 0] whose child holds a
+    /// definition-mesh must set the composition stale (the child's
+    /// placed mesh re-places at its new composed pose). At the
+    /// defect the gate covered the anchor and the moved object's own
+    /// mesh alone, so the descendant's placed mesh FROZE while its
+    /// box moved.
+    #[test]
+    fn author1_r3_an_ancestor_move_replaces_its_descendants_meshes() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Ancestor Move").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // A GROUP object at [1, 0, 0] (no mesh of its own — a fresh
+        // root, NOT the machine-held born crate, so its durable
+        // local IS its live pose) whose CHILD — parented under it —
+        // holds a definition-mesh: the child's composed pose rides
+        // the group's local.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let registered = state
+                .service
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    crate::app::hub::import::admitted_mesh_envelope(&fs::read(&mesh_path).unwrap()),
+                )
+                .unwrap();
+            let group = state
+                .service
+                .create_object("Group".to_owned(), [1.0, 0.0, 0.0])
+                .unwrap();
+            let child = state
+                .service
+                .create_object("Child".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            let definition = state
+                .service
+                .create_definition("Child Mesh".to_owned(), vec![registered.reference])
+                .unwrap();
+            state
+                .service
+                .set_object_definition(child, Some(definition))
+                .unwrap();
+            state.service.set_object_parent(child, Some(group)).unwrap();
+            state.composition.stale = true;
+            let program = state
+                .composed_program()
+                .expect("the child's mesh placed at its composed pose");
+            // The child's world-preserving local under the group:
+            // [2, 0, 1] − [1, 0, 0] = [1, 0, 1]; its composed pose is
+            // the preserved world [2, 0, 1].
+            for vertex in &program.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 2.0 && vertex.pos[0] <= 3.0 && vertex.pos[2] == 1.0,
+                    "the child's mesh placed at its composed pose [2, 0, 1]: {:?}",
+                    vertex.pos
+                );
+            }
+        }
+        // Select the GROUP (the second root — row 1) and commit a
+        // numeric X move: the CHILD's placed mesh must re-place at
+        // the new composed pose ([3, 0, 1] after the group moves to
+        // [2, 0, 0]).
+        hub.project_press(None, Some(1), None, false);
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2.0");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.composition.stale,
+                "the ancestor's move set the composition stale (a placed descendant's pose moved)"
+            );
+            let program = state
+                .composed_program()
+                .expect("the staleness recomposed the descendant's placement");
+            for vertex in &program.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 3.0 && vertex.pos[0] <= 4.0 && vertex.pos[2] == 1.0,
+                    "the child's mesh re-placed at the new composed pose [3, 0, 1]: {:?}",
+                    vertex.pos
+                );
+            }
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

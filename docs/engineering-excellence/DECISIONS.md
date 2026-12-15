@@ -4711,6 +4711,21 @@ before any successor is built. The owner ratifies the constant (or adjusts
 it); the refusal message names the boundary and the measured would-be
 displacement.
 
+**The round-2 staleness predicate (the pr283 confirmation's residual
+MEDIUM).** A move marks the composition stale exactly when it can move a
+PLACED mesh: the composition's anchor (the first object — the pinned M2/M4
+recompose law), the moved object's own mesh (its references ∪ its
+definition's), or ANY mesh-bearing descendant's composed pose (a non-mesh
+ancestor's move carries its descendants' worlds through its local — the
+reviewer's probed defect). THE TRADE: the ancestor walk (for each
+mesh-bearing object, partition-point walk its parent chain — O(mesh-bearing
+× depth × log n) at the event rate, never the render path, the forest law
+bounding every chain) was taken over the approved alternative (stale on
+EVERY translation-carrying commit — simpler, but recomposes on assetless
+moves too); the walk keeps the predicate semantically exact. RED-first:
+`author1_r3_an_ancestor_move_replaces_its_descendants_meshes`
+(red-remediation-round2-at-57dceec7.txt).
+
 **The implementation shape.** `composed_world_translation` (scene.rs) is the
 ONE chain-sum (child-first accumulation, partition-point lookups, fail-closed
 on an impossible cycle); the viewport's render/pick, the mesh placement, and
