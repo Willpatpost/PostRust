@@ -1,12 +1,17 @@
 //! WGSL memory layout over the typed module IR.
 //!
 //! The calculator implements the layout rules E6-2 owns: scalar/vector
-//! alignment, matrices as arrays of aligned column vectors, ArrayStride,
-//! nested-structure propagation, and trailing rounding. The class is
-//! significant: uniform buffers use the std140-shaped rules, while
-//! storage buffers and the immediate/push class use the std430-shaped
-//! rules. The computation is deterministic and source ordered; no hash
-//! table participates.
+//! alignment, matrices as columns with AlignOf/SizeOf semantics,
+//! ArrayStride, nested-structure propagation, and trailing rounding.
+//! WGSL 14.4: the layout is ADDRESS-SPACE INDEPENDENT (naga 29.0.4's
+//! proc/layouter.rs — the ONE table); 14.4.5's roundUp(align, size)
+//! applies to array strides and struct footprints only — matrices keep
+//! their column-vector alignment with the stride roundUp(align, size).
+//! The uniform-buffer VALIDITY constraints (naga's validator layer —
+//! e.g. uniform arrays' 16-byte stride minimum) are a separate
+//! validation surface, the emitter phase's duty (the recorded deferral
+//! at wgslc_oracle.rs:951-963). The computation is deterministic and
+//! source ordered; no hash table participates.
 //!
 //! Layout is always derived from the frontend's [`Module`] IR, never
 //! from naga. `engine-renderer/build.rs` feeds its generated
@@ -20,15 +25,18 @@ use crate::ir::{Module, ScalarType, Type, TypeId, VectorSize};
 /// The address-space class whose layout rules apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayoutClass {
-    /// `var<uniform>` — the std140-shaped rules: arrays, matrices, and
-    /// structures have their base alignment rounded up to 16 bytes.
+    /// `var<uniform>` — WGSL 14.4: the SAME address-space-independent
+    /// layout table as every other class (the #284 remediation's
+    /// correction: the former std140-shaped re-rounding was not WGSL).
+    /// The class survives for address-space bookkeeping and the
+    /// emitter's uniform-validity duty.
     Uniform,
-    /// `var<storage, read>` — the std430-shaped rules: natural base
-    /// alignment, with no 16-byte rounding.
+    /// `var<storage, read>` — the natural AlignOf/SizeOf rules
+    /// (identical to every other class).
     Storage,
-    /// `var<immediate>` — the push-constant class. WGSL gives every
-    /// non-uniform address space the storage class's layout rules, and
-    /// Vulkan's push-constant layout is std430-shaped as well.
+    /// `var<immediate>` — the push-constant class: the same layout
+    /// table (address-space independent); Vulkan's push-constant
+    /// layout follows the same natural rules.
     Immediate,
 }
 
