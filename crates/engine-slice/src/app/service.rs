@@ -34,7 +34,7 @@ use super::scene::{self, DocumentDecodeLimits, DocumentHead, SceneDocument, Scen
 #[cfg(feature = "presentation")]
 use super::journal::JournalUndo;
 #[cfg(feature = "presentation")]
-use super::ops::{OpStack, SceneField, SceneOp};
+use super::ops::{OpStack, SceneOp};
 use super::play::PlaySession;
 #[cfg(feature = "presentation")]
 use super::scene::triples_bit_identical;
@@ -671,9 +671,8 @@ impl ProjectService {
             && before.id == after.id
             && !triples_bit_identical(&before.translation, &after.translation)
         {
-            self.ops.commit(SceneOp {
+            self.ops.commit(SceneOp::Move {
                 object: after.id,
-                field: SceneField::Translation,
                 before: before.translation,
                 after: after.translation,
             });

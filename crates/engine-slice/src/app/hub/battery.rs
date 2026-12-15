@@ -1,6 +1,6 @@
 //! Replay project, modal, editor and preview interactions through the hub.
 use super::{
-    composition::composed_scene,
+    composition::{Placement, composed_scene},
     import::{MAX_MESH_BYTES, admitted_mesh_envelope},
 };
 use crate::app::scene::AssetKind;
@@ -346,18 +346,12 @@ pub(super) mod tests {
         let (origin, direction) = viewport::pointer_ray(press, extent);
         let anchor = viewport::ground_point(origin, direction)
             .expect("the crate's center aims below the horizon");
-        state
-            .edit
-            .frame(&edit_frame(press, true, false), extent, extent);
+        state.step_edit(&edit_frame(press, true, false), extent, extent);
         // The layout's framed walkthrough edit as the drag target:
         // the ground point 1.25 m +X, 1.5 m −Z from the grab.
         let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        state
-            .edit
-            .frame(&edit_frame(target, false, false), extent, extent);
-        state
-            .edit
-            .frame(&edit_frame(target, false, true), extent, extent);
+        state.step_edit(&edit_frame(target, false, false), extent, extent);
+        state.step_edit(&edit_frame(target, false, true), extent, extent);
     }
 
     /// The authored-scene revision's own bytes from a project's
@@ -3355,19 +3349,23 @@ pub(super) mod tests {
             panic!("the import left the project screen");
         };
         let recorded = state.service.asset_references();
-        let translation = state.edit.translation();
+        let placements = vec![Placement {
+            id: 1,
+            translation: state.edit.translation(),
+            references: recorded.to_vec(),
+        }];
         assert_eq!(recorded.len(), 2);
         assert!(
-            composed_scene(&state.service, recorded, translation, limit)
+            composed_scene(&state.service, &placements, limit)
                 .err()
                 .is_some_and(|error| error.contains("editor preview geometry limit"))
         );
         let exact_limit = limit + stream.len() as usize;
         assert!(
-            composed_scene(&state.service, recorded, translation, exact_limit - 1).is_err(),
+            composed_scene(&state.service, &placements, exact_limit - 1).is_err(),
             "an indexed mesh consumes its expanded count"
         );
-        let composed = composed_scene(&state.service, recorded, translation, exact_limit).unwrap();
+        let composed = composed_scene(&state.service, &placements, exact_limit).unwrap();
         assert_eq!(composed.mesh.vertices.len(), exact_limit);
         let indexed_base = if recorded[0].hash == second_hash {
             viewport::ROOM_VERTICES
@@ -3377,7 +3375,8 @@ pub(super) mod tests {
         let expected: Vec<_> = (0..stream.len())
             .map(|offset| {
                 let mut vertex = second_program.mesh.vertices[stream.index(offset) as usize];
-                vertex.pos = std::array::from_fn(|axis| vertex.pos[axis] + translation[axis]);
+                vertex.pos =
+                    std::array::from_fn(|axis| vertex.pos[axis] + placements[0].translation[axis]);
                 vertex
             })
             .collect();
@@ -3885,5 +3884,721 @@ pub(super) mod tests {
                 Err(crate::app::ServiceError::Durability(outcome))
             );
         }
+    }
+
+    /// WITNESS (Phase 1, slice a — the stable-ID unification's drag
+    /// half, through the LIVE step seam): selecting the SECOND
+    /// object through the outliner's row press retargets the machine
+    /// to it, and the ground-plane drag — the M3 gizmo — LIFTS to
+    /// the selected object: a press through the pallet's OWN world
+    /// box begins the drag, the release commits the PALLET's working
+    /// translation (one undo entry, the held object alone), and the
+    /// first object is byte-unchanged throughout. The selected
+    /// object's numeric translation edit takes the same M3 working
+    /// flow (the value is durable the moment the SAVE gesture runs —
+    /// one semantics for every object, the unification's own law).
+    #[test]
+    fn author1_a_the_drag_lifts_to_the_selected_object() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Lift Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+        }
+        // Select the pallet through the outliner's row press (the
+        // forest's second row — the derived order).
+        assert!(matches!(
+            hub.project_press(None, Some(1), None, false),
+            ProjectPress::Hud
+        ));
+        // The drag drives the live step seam inside this block; the
+        // hub-level gestures below need the screen borrow back.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.outliner.selected(), Some(2));
+            assert_eq!(
+                state.edit.translation(),
+                [2.0, 0.0, 1.0],
+                "the machine retargeted to the pallet's durable pose, clean"
+            );
+            // The drag: a press through the PALLET's own world box, motion
+            // to a new ground point, release — the exact frames the hub
+            // loop steps.
+            let press = pointer_pixel([2.0, 0.5, 1.0]);
+            let (origin, direction) = viewport::pointer_ray(press, MENU_SIZE);
+            let anchor = viewport::ground_point(origin, direction)
+                .expect("the press aims below the horizon");
+            let target = [anchor[0] + 1.0, 0.0, anchor[2] - 0.5];
+            state.step_edit(&edit_frame(press, true, false), MENU_SIZE, MENU_SIZE);
+            assert!(
+                state.edit.drag_in_flight(),
+                "the press through the pallet's box began the drag"
+            );
+            state.step_edit(
+                &edit_frame(pointer_pixel(target), false, false),
+                MENU_SIZE,
+                MENU_SIZE,
+            );
+            let outcome = state.step_edit(
+                &edit_frame(pointer_pixel(target), false, true),
+                MENU_SIZE,
+                MENU_SIZE,
+            );
+            assert!(
+                !outcome.commits.is_empty(),
+                "the drag on the pallet committed an op"
+            );
+            assert_eq!(state.undo_depth(), 1, "the committed drag minted one entry");
+            // The working translation moved by the drag's delta (the
+            // pixel round trip's own rounding aside); object 1 is
+            // byte-unchanged.
+            let moved = state.edit.translation();
+            for axis in 0..3 {
+                assert!(
+                    (moved[axis] - [3.0, 0.0, 0.5][axis]).abs() < 1e-3,
+                    "axis {axis}: the pallet followed the drag's delta: {moved:?}"
+                );
+            }
+            assert_eq!(
+                state.service.object_with(1).unwrap().translation,
+                [0.0; 3],
+                "the first object is byte-unchanged"
+            );
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [2.0, 0.0, 1.0],
+                "the drag's working pose is not yet durable (the M3 flow)"
+            );
+        }
+        // The numeric translation edit on the selected object takes
+        // the same working flow: the field seeds from the machine's
+        // working pose, the commit restores the machine, and the
+        // value is durable the moment the SAVE gesture runs.
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("4.5");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.translation(),
+                [4.5, 0.0, 0.5],
+                "the numeric commit wrote the machine's working pose"
+            );
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [2.0, 0.0, 1.0],
+                "the numeric edit is still working state (not durable)"
+            );
+        }
+        hub.apply(Action::Save);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [4.5, 0.0, 0.5],
+                "the Save gesture made the working pose durable"
+            );
+            assert!(!state.edit.dirty(), "the save cleared the dirty flag");
+            assert_eq!(
+                state.service.object_with(1).unwrap().translation,
+                [0.0; 3],
+                "the first object stayed byte-unchanged through the save"
+            );
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (Phase 1, slice c — the per-object placed-mesh
+    /// composition and the selection's visible representation): a
+    /// mesh a SECOND object references — through its instantiated
+    /// DEFINITION (the shared-art shape: the object's own empty
+    /// section unioned with the definition's set) — places at THAT
+    /// object's pose in the one composed program, its world-layer
+    /// box suppressing while the placement holds (the per-object
+    /// mesh-replacement law), while the FIRST object — no mesh of
+    /// its own — keeps its box (the pinned M5 first-object law,
+    /// `crate_gizmo`, unregressed). The selected object's box
+    /// renders in the CHROME ACCENT (the pick's visible
+    /// representation — the highlighted box and the outliner's
+    /// selected row read as one selection state), and moving the
+    /// mesh-bearing object returns its box as the live edit gizmo
+    /// until the recompose re-places the mesh at the new pose.
+    #[test]
+    fn author1_c_a_second_objects_mesh_places_at_its_own_pose() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Per-Object").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // A second object whose mesh arrives through a definition
+        // (the shared-art shape — the per-object reference
+        // resolution's union path).
+        let pallet = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let registered = state
+                .service
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    crate::app::hub::import::admitted_mesh_envelope(&fs::read(&mesh_path).unwrap()),
+                )
+                .unwrap();
+            let pallet = state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            let definition = state
+                .service
+                .create_definition("Pallet Mesh".to_owned(), vec![registered.reference])
+                .unwrap();
+            state
+                .service
+                .set_object_definition(pallet, Some(definition))
+                .unwrap();
+            // The fixture's staleness stand-in: the definition
+            // instance-reference is a service-driven value op today
+            // (the editor's definition UI is a later slice's — the
+            // recorded residual), so the battery marks the
+            // composition stale exactly as every editor-reachable
+            // reference change does.
+            state.composition.stale = true;
+            pallet
+        };
+        // THE COMPOSE: the pallet's mesh places at the PALLET'S pose
+        // — the program beyond the room is the triangle translated
+        // by [2, 0, 1] — and the first object holds no placement
+        // (its box stays, the pinned M5 law).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let program = state
+                .composed_program()
+                .expect("the staleness composed the per-object placement");
+            assert!(
+                program.mesh.vertices.len() > viewport::ROOM_VERTICES,
+                "the pallet's mesh entered the composed program"
+            );
+            for vertex in &program.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 2.0
+                        && vertex.pos[0] <= 3.0
+                        && vertex.pos[1] >= 0.0
+                        && vertex.pos[1] <= 1.0
+                        && vertex.pos[2] == 1.0,
+                    "the mesh vertex {:?} places at the pallet's pose [2, 0, 1]",
+                    vertex.pos
+                );
+            }
+            assert!(
+                state.crate_gizmo(),
+                "the FIRST object holds no placement — its box stays (the pinned M5 law)"
+            );
+        }
+        // The per-object box-suppression through the run loop's own
+        // condition, with the first object SELECTED through its row:
+        // the pallet's box hides (its mesh renders), the first
+        // object's box stays, in the chrome accent.
+        hub.project_press(None, Some(0), None, false);
+        let holds = |state: &ProjectScreen, id: u64| {
+            state
+                .current_translation(id)
+                .is_some_and(|pose| state.placement_holds(id, pose))
+        };
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.outliner.selected(), Some(1));
+            let mut world = Vec::new();
+            let held = state.edit.held();
+            let working = state.edit.translation();
+            let selected = state.outliner.selected();
+            let objects = state.service.objects();
+            let holds_now = |id: u64| holds(state, id);
+            viewport::rebuild_objects_world_vertices(
+                &mut world, objects, held, working, selected, &holds_now,
+            );
+            // One 36-vertex box renders: the pallet's hides (its
+            // mesh renders instead), the first object's stays.
+            assert_eq!(
+                world.len(),
+                36,
+                "one box renders: the pallet's hides (its mesh renders), the first object's stays"
+            );
+            // The selected box's faces: the top face carries the
+            // accent VERBATIM (push_box's 1.0 multiplier) and no
+            // face renders the unselected timber.
+            assert!(
+                world[..6]
+                    .iter()
+                    .all(|vertex| vertex.col == [0.46, 0.90, 0.81]),
+                "the selected object's top face carries the chrome accent verbatim"
+            );
+            assert!(
+                world.iter().all(|vertex| vertex.col != [0.58, 0.42, 0.26]),
+                "no face renders the unselected timber color"
+            );
+            // The live edit gizmo, per object: moving the pallet
+            // past its placement returns its box until the
+            // recompose re-places the mesh at the new pose.
+            state.service.move_object(pallet, [3.0, 0.0, 1.0]).unwrap();
+            assert!(
+                !holds(state, pallet),
+                "the moved pallet's placement no longer holds — its box returns as the gizmo"
+            );
+            state.composition.stale = true;
+            let replaced = state
+                .composed_program()
+                .expect("the staleness recomposed at the new pose");
+            for vertex in &replaced.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 3.0 && vertex.pos[0] <= 4.0 && vertex.pos[2] == 1.0,
+                    "the mesh vertex {:?} re-placed at the pallet's new pose [3, 0, 1]",
+                    vertex.pos
+                );
+            }
+            assert!(holds(state, pallet), "the recomposed placement holds again");
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (Phase 1's ACCEPTANCE DEMO — slice f, the phase
+    /// closer): construct a meaningful multi-object scene FROM THE
+    /// EDITOR (creates, independent per-object transform edits, a
+    /// parented hierarchy), SAVE, CLOSE, REOPEN (the scene
+    /// identical), enter PLAY (the runtime diverges — ticks
+    /// advance, the player walks, the other objects render as the
+    /// frozen authored boxes), and STOP — returning to an UNCHANGED
+    /// authored scene (the document bytes bit-identical, the
+    /// follow-up save an honest no-op). The structural gestures are
+    /// refused while the session is live (the never-fight play
+    /// half).
+    #[test]
+    fn author1_f_the_acceptance_demo_play_returns_an_unchanged_authored_scene() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Demo Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // CONSTRUCT: two creates beside the born crate.
+        hub.apply(Action::CreateObject);
+        hub.apply(Action::CreateObject);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.service.objects().len(), 3, "a three-object scene");
+        }
+        // MANIPULATE INDEPENDENTLY: select object 2 through its row,
+        // commit a numeric translation edit (the M3 working flow),
+        // and SAVE.
+        hub.project_press(None, Some(1), None, false);
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("1.5");
+        hub.commit_inspector_entry();
+        hub.apply(Action::Save);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state
+                    .service
+                    .object_with(2)
+                    .unwrap()
+                    .translation
+                    .map(f32::to_bits),
+                [1.5, 0.0, 0.0].map(f32::to_bits),
+                "object 2's independent edit is durable (its spawn's Y/Z carried)"
+            );
+        }
+        // ORGANIZE A HIERARCHY: object 3 parents to object 2 (the
+        // world-preserving attach through the parent entry).
+        hub.project_press(None, Some(2), None, false);
+        assert!(matches!(
+            hub.project_press(None, None, None, true),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let authored_bytes = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.service.object_with(3).unwrap().parent, Some(2));
+            state.service.document().encode()
+        };
+        // SAVE, CLOSE, REOPEN: the scene identical.
+        hub.apply(Action::Save);
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            service.document().encode(),
+            authored_bytes,
+            "the reopened scene is identical to the authored one"
+        );
+        service.close().unwrap();
+        hub.apply(Action::Choose(ProjectChoice::Open));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // PLAY: the session derives from the held object's composed
+        // pose; the runtime diverges (ticks advance); the other
+        // objects render as the frozen authored boxes; the
+        // structural gestures are refused while live.
+        hub.apply(Action::Play);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let play = state.play.as_mut().expect("the play session");
+            for _ in 0..30 {
+                play.frame(
+                    Duration::from_millis(16),
+                    engine_core::MoveIntent::default(),
+                );
+            }
+            let readout = play.readout();
+            assert!(readout.tick >= 25, "the live clock executed its ticks");
+        }
+        hub.apply(Action::CreateObject);
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Stop the play session"),
+            "the structural gestures are refused while the session is live: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            let play = state.play.as_ref().expect("the play session");
+            let mut world = Vec::new();
+            push_play_crate(&mut world, state, play);
+            assert!(
+                world.len() >= 2 * 36,
+                "the playing frame renders the other authored objects as frozen boxes"
+            );
+        }
+        // STOP: the authored scene UNCHANGED (bit-identical) and the
+        // follow-up save an honest no-op.
+        hub.apply(Action::Stop);
+        let after_stop = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.play.is_none(), "the stop ended the session");
+            state.service.document().encode()
+        };
+        assert_eq!(
+            after_stop, authored_bytes,
+            "the authored scene returned UNCHANGED from play (bit-identical)"
+        );
+        hub.apply(Action::Save);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.service.document().encode(),
+                authored_bytes,
+                "the follow-up save appended nothing (the honest no-op)"
+            );
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the pr283 review's MEDIUM-1, RED at the pushed
+    /// head): a NON-FIRST mesh-bearing object's committed move must
+    /// set the composition stale — its placed mesh re-places at the
+    /// new pose. At the defect the staleness gate covered the FIRST
+    /// object alone (the single-object legacy), so the mesh FROZE at
+    /// the old pose while the box moved.
+    #[test]
+    fn author1_r1_a_nonfirst_mesh_move_replaces_its_placement() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Stale Mesh").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // A second object whose mesh arrives through a definition,
+        // placed at its pose (the slice-(c) fixture shape).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let registered = state
+                .service
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    crate::app::hub::import::admitted_mesh_envelope(&fs::read(&mesh_path).unwrap()),
+                )
+                .unwrap();
+            let pallet = state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            let definition = state
+                .service
+                .create_definition("Pallet Mesh".to_owned(), vec![registered.reference])
+                .unwrap();
+            state
+                .service
+                .set_object_definition(pallet, Some(definition))
+                .unwrap();
+            state.composition.stale = true;
+            state.composed_program().expect("the placement composed");
+        }
+        // Select the PALLET (row 1 — a NON-first mesh-bearing
+        // object) and commit a numeric translation edit: the
+        // placement must go STALE (the mesh re-places at the new
+        // pose).
+        hub.project_press(None, Some(1), None, false);
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("3.0");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.composition.stale,
+                "the non-first mesh-bearing object's committed move set the composition stale"
+            );
+            let program = state
+                .composed_program()
+                .expect("the staleness recomposed the placement");
+            for vertex in &program.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 3.0 && vertex.pos[0] <= 4.0 && vertex.pos[2] == 1.0,
+                    "the mesh re-placed at the moved pose [3, 0, 1]: {:?}",
+                    vertex.pos
+                );
+            }
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the pr283 review's MEDIUM-2, RED at the pushed
+    /// head): delete-to-empty GROUNDS the machine — the Save and
+    /// Play gestures on the emptied document take the
+    /// empty-scene-explicit refusals (never an error naming the
+    /// REMOVED object, never a phantom crate rendered by Play). At
+    /// the defect the machine kept the removed id: Save errored
+    /// "the scene has no object with ID …" and Play started a
+    /// session rendering a 36-vertex phantom crate.
+    #[test]
+    fn author1_r2_delete_to_empty_grounds_the_machine_for_every_consumer() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Empty Ground").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // Delete down to empty through the editor (the born crate —
+        // row 0).
+        hub.project_press(None, Some(0), None, false);
+        hub.apply(Action::DeleteObject);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.service.objects().is_empty(), "the document emptied");
+        }
+        // SAVE on the emptied document: the empty-scene-explicit
+        // refusal, never the removed object's id.
+        hub.apply(Action::Save);
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("the empty scene holds no object"),
+            "the emptied save names the empty scene itself: {:?}",
+            hub.error
+        );
+        // PLAY on the emptied document: the same explicit refusal —
+        // never a phantom crate.
+        hub.apply(Action::Play);
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("the empty scene holds no object"),
+            "the emptied play names the empty scene itself: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.play.is_none(),
+                "no play session started on the emptied document"
+            );
+        }
+        // A fresh create re-arms the machine (the recovery path).
+        hub.apply(Action::CreateObject);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.service.objects().len(),
+                1,
+                "the create re-armed the scene"
+            );
+            assert_eq!(
+                state.outliner.selected(),
+                Some(2),
+                "the new object selected"
+            );
+        }
+        hub.apply(Action::Play);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.play.is_some(),
+                "the play session starts again once an object exists"
+            );
+        }
+        hub.apply(Action::Stop);
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the pr283 confirmation's residual MEDIUM, RED at
+    /// 57dceec7 — the reviewer's probe): a NON-MESH ANCESTOR's move
+    /// changes its mesh-bearing descendants' composed poses — a
+    /// numeric X move of a group at [1, 0, 0] whose child holds a
+    /// definition-mesh must set the composition stale (the child's
+    /// placed mesh re-places at its new composed pose). At the
+    /// defect the gate covered the anchor and the moved object's own
+    /// mesh alone, so the descendant's placed mesh FROZE while its
+    /// box moved.
+    #[test]
+    fn author1_r3_an_ancestor_move_replaces_its_descendants_meshes() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Ancestor Move").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        // A GROUP object at [1, 0, 0] (no mesh of its own — a fresh
+        // root, NOT the machine-held born crate, so its durable
+        // local IS its live pose) whose CHILD — parented under it —
+        // holds a definition-mesh: the child's composed pose rides
+        // the group's local.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let registered = state
+                .service
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    crate::app::hub::import::admitted_mesh_envelope(&fs::read(&mesh_path).unwrap()),
+                )
+                .unwrap();
+            let group = state
+                .service
+                .create_object("Group".to_owned(), [1.0, 0.0, 0.0])
+                .unwrap();
+            let child = state
+                .service
+                .create_object("Child".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            let definition = state
+                .service
+                .create_definition("Child Mesh".to_owned(), vec![registered.reference])
+                .unwrap();
+            state
+                .service
+                .set_object_definition(child, Some(definition))
+                .unwrap();
+            state.service.set_object_parent(child, Some(group)).unwrap();
+            state.composition.stale = true;
+            let program = state
+                .composed_program()
+                .expect("the child's mesh placed at its composed pose");
+            // The child's world-preserving local under the group:
+            // [2, 0, 1] − [1, 0, 0] = [1, 0, 1]; its composed pose is
+            // the preserved world [2, 0, 1].
+            for vertex in &program.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 2.0 && vertex.pos[0] <= 3.0 && vertex.pos[2] == 1.0,
+                    "the child's mesh placed at its composed pose [2, 0, 1]: {:?}",
+                    vertex.pos
+                );
+            }
+        }
+        // Select the GROUP (the second root — row 1) and commit a
+        // numeric X move: the CHILD's placed mesh must re-place at
+        // the new composed pose ([3, 0, 1] after the group moves to
+        // [2, 0, 0]).
+        hub.project_press(None, Some(1), None, false);
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2.0");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.composition.stale,
+                "the ancestor's move set the composition stale (a placed descendant's pose moved)"
+            );
+            let program = state
+                .composed_program()
+                .expect("the staleness recomposed the descendant's placement");
+            for vertex in &program.mesh.vertices[viewport::ROOM_VERTICES..] {
+                assert!(
+                    vertex.pos[0] >= 3.0 && vertex.pos[0] <= 4.0 && vertex.pos[2] == 1.0,
+                    "the child's mesh re-placed at the new composed pose [3, 0, 1]: {:?}",
+                    vertex.pos
+                );
+            }
+        }
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
