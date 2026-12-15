@@ -13,6 +13,7 @@
 mod ast;
 pub mod error;
 pub mod ir;
+pub mod layout;
 mod lexer;
 mod parser;
 mod typeck;

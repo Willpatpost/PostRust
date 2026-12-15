@@ -154,6 +154,10 @@ pub struct StructMember {
     pub name: String,
     pub ty: TypeId,
     pub attrs: Vec<Attribute>,
+    /// The member's own source span, including its attributes and type.
+    /// Entry-point diagnostics for this member point here rather than
+    /// at the enclosing function.
+    pub span: Span,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -18,6 +18,7 @@ use engine_wgslc::ir::{
     AddressSpace as OurAddressSpace, Attribute, Builtin, IoBinding, Module, ScalarType,
     ShaderStage, Type, TypeId,
 };
+use engine_wgslc::layout::{LayoutClass, LayoutEngine};
 
 const DIRECT: &[&str] = &[
     "scene.vert.wgsl",
@@ -188,6 +189,394 @@ fn naga_named_type(module: &naga::Module, name: &str) -> Option<naga::Handle<nag
         .iter()
         .find(|(_, ty)| ty.name.as_deref() == Some(name))
         .map(|(handle, _)| handle)
+}
+
+fn naga_alignment(alignment: naga::proc::Alignment) -> u32 {
+    // Alignment is a power-of-two newtype without a public getter;
+    // rounding 1 up to it yields the byte value.
+    alignment.round_up(1)
+}
+
+fn naga_type_by_shape(module: &naga::Module, shape: &str) -> Option<naga::Handle<naga::Type>> {
+    module
+        .types
+        .iter()
+        .find(|(handle, _)| naga_shape(module, *handle) == shape)
+        .map(|(handle, _)| handle)
+}
+
+#[derive(Default)]
+struct LayoutReport {
+    problems: Vec<String>,
+    types: usize,
+    globals: usize,
+    members: usize,
+    lines: Vec<String>,
+}
+
+struct NagaLayoutContext<'a> {
+    module: &'a naga::Module,
+    layouter: &'a naga::proc::Layouter,
+}
+
+fn compare_layout_module(
+    label: &str,
+    our_module: &Module,
+    naga_module: &naga::Module,
+) -> LayoutReport {
+    let mut report = LayoutReport::default();
+    let mut layouter = naga::proc::Layouter::default();
+    if let Err(error) = layouter.update(naga_module.to_ctx()) {
+        report
+            .problems
+            .push(format!("naga layouter failed: {error:?}"));
+        return report;
+    }
+
+    // Storage's std430-shaped rules are WGSL's natural AlignOf/SizeOf
+    // table, which is what naga's layout table records independently of
+    // the address space. This gives the full per-type agreement check;
+    // the global checks below exercise the class-specific rules.
+    let mut natural = LayoutEngine::new(our_module, LayoutClass::Storage);
+    for (index, ty) in our_module.types.iter().enumerate() {
+        let ty_id = index as TypeId;
+        if matches!(
+            ty,
+            // bool has no host-shareable layout (the frontend rejects
+            // it in resource types), so naga's internal 1/1 bool
+            // layout is not a layout-pin comparison.
+            Type::Bool
+                | Type::Void
+                | Type::Texture2D { .. }
+                | Type::TextureDepth2D
+                | Type::Sampler
+                | Type::SamplerComparison
+        ) {
+            continue;
+        }
+        let shape = our_shape(our_module, ty_id);
+        let Some(naga_ty) = naga_type_by_shape(naga_module, &shape) else {
+            // The frontend predeclares bool/i32/u32/f32 even when the
+            // module never uses them; naga only materializes used types.
+            continue;
+        };
+        let our_layout = match natural.type_layout(ty_id) {
+            Ok(layout) => layout,
+            Err(error) => {
+                report
+                    .problems
+                    .push(format!("type {shape}: our layout failed: {error}"));
+                continue;
+            }
+        };
+        let naga_layout = layouter[naga_ty];
+        let naga_align = naga_alignment(naga_layout.alignment);
+        let mut mismatches = Vec::new();
+        if (our_layout.size, our_layout.alignment) != (naga_layout.size, naga_align) {
+            mismatches.push(format!(
+                "size/align ours={}/{} naga={}/{}",
+                our_layout.size, our_layout.alignment, naga_layout.size, naga_align
+            ));
+        }
+        let mut extra = String::new();
+        match ty {
+            Type::Array { .. } | Type::RuntimeArray { .. } => {
+                let our_array = natural.array_layout(ty_id).unwrap();
+                let naga::TypeInner::Array {
+                    size: naga_size,
+                    stride: naga_stride,
+                    ..
+                } = &naga_module.types[naga_ty].inner
+                else {
+                    mismatches.push("naga type is not an array".to_string());
+                    report.types += 1;
+                    report.lines.push(format!(
+                        "LAYOUT TYPE {label} {shape} FAIL (naga shape mismatch)"
+                    ));
+                    continue;
+                };
+                let naga_count = match naga_size {
+                    naga::ArraySize::Constant(count) => Some(count.get()),
+                    naga::ArraySize::Dynamic => None,
+                    naga::ArraySize::Pending(_) => Some(0),
+                };
+                if our_array.stride != *naga_stride || our_array.count != naga_count {
+                    mismatches.push(format!(
+                        "stride/count ours={}/{:?} naga={}/{:?}",
+                        our_array.stride, our_array.count, naga_stride, naga_count
+                    ));
+                }
+                extra = format!(
+                    " stride={}/{} count={:?}/{:?}",
+                    our_array.stride, naga_stride, our_array.count, naga_count
+                );
+            }
+            Type::Matrix { columns, .. } => {
+                let our_matrix = natural.matrix_layout(ty_id).unwrap();
+                let naga_column_stride = naga_layout.size / u32::from(columns.components());
+                if our_matrix.column_stride != naga_column_stride {
+                    mismatches.push(format!(
+                        "column stride ours={} naga={}",
+                        our_matrix.column_stride, naga_column_stride
+                    ));
+                }
+                extra = format!(
+                    " column_stride={}/{}",
+                    our_matrix.column_stride, naga_column_stride
+                );
+            }
+            Type::Struct(_) => {
+                let our_struct = natural.struct_layout(ty_id).unwrap();
+                let naga::TypeInner::Struct {
+                    members: naga_members,
+                    ..
+                } = &naga_module.types[naga_ty].inner
+                else {
+                    mismatches.push("naga type is not a struct".to_string());
+                    report.types += 1;
+                    report.lines.push(format!(
+                        "LAYOUT TYPE {label} {shape} FAIL (naga shape mismatch)"
+                    ));
+                    continue;
+                };
+                if our_struct.members.len() != naga_members.len() {
+                    mismatches.push(format!(
+                        "member count ours={} naga={}",
+                        our_struct.members.len(),
+                        naga_members.len()
+                    ));
+                }
+                let mut member_text = Vec::new();
+                for (our_member, naga_member) in our_struct.members.iter().zip(naga_members.iter())
+                {
+                    let naga_member_size = layouter[naga_member.ty].size;
+                    if our_member.name != naga_member.name.as_deref().unwrap_or("")
+                        || our_member.offset != naga_member.offset
+                        || our_member.size != naga_member_size
+                    {
+                        mismatches.push(format!(
+                            "member {} ours={}@{},size{} naga={}@{},size{}",
+                            our_member.name,
+                            our_member.name,
+                            our_member.offset,
+                            our_member.size,
+                            naga_member.name.as_deref().unwrap_or(""),
+                            naga_member.offset,
+                            naga_member_size
+                        ));
+                    }
+                    report.members += 1;
+                    member_text.push(format!(
+                        "{}@{} / {}:{}/{}",
+                        our_member.name,
+                        our_member.offset,
+                        naga_member.offset,
+                        our_member.size,
+                        naga_member_size
+                    ));
+                }
+                extra = format!(" members=[{}]", member_text.join("; "));
+            }
+            _ => {}
+        }
+        let status = if mismatches.is_empty() {
+            "AGREE"
+        } else {
+            for mismatch in &mismatches {
+                report.problems.push(format!("type {shape}: {mismatch}"));
+            }
+            "FAIL"
+        };
+        report.types += 1;
+        report.lines.push(format!(
+            "LAYOUT TYPE {label} {shape} size={}/{} align={}/{}{extra}{status}",
+            our_layout.size,
+            our_layout.alignment,
+            naga_layout.size,
+            naga_align,
+            status = if status == "AGREE" { " AGREE" } else { " FAIL" }
+        ));
+    }
+
+    // Global checks: use the class named by the address space, which is
+    // where the uniform std140-shaped vs storage/immediate std430-shaped
+    // rules can differ. The corpus's resource structs are 16-byte
+    // aligned in both, so these must all agree with naga too.
+    let naga = NagaLayoutContext {
+        module: naga_module,
+        layouter: &layouter,
+    };
+    let naga_globals: Vec<_> = naga_module.global_variables.iter().collect();
+    for global in &our_module.globals {
+        let Some(class) = LayoutClass::from_address_space(global.address_space) else {
+            continue;
+        };
+        let Some((_, naga_global)) = naga_globals
+            .iter()
+            .find(|(_, candidate)| candidate.name.as_deref() == Some(global.name.as_str()))
+        else {
+            report
+                .problems
+                .push(format!("global {}: missing from naga", global.name));
+            continue;
+        };
+        let mut engine = LayoutEngine::new(our_module, class);
+        let our_layout = match engine.type_layout(global.ty) {
+            Ok(layout) => layout,
+            Err(error) => {
+                report.problems.push(format!(
+                    "global {} class {class:?}: our layout failed: {error}",
+                    global.name
+                ));
+                continue;
+            }
+        };
+        let naga_layout = layouter[naga_global.ty];
+        let naga_align = naga_alignment(naga_layout.alignment);
+        let before = report.problems.len();
+        let checks = compare_class_type(
+            &mut engine,
+            our_module,
+            &naga,
+            global.ty,
+            naga_global.ty,
+            &format!("global {}", global.name),
+            &mut report.problems,
+        );
+        let status = if report.problems.len() == before {
+            "AGREE"
+        } else {
+            "FAIL"
+        };
+        report.globals += 1;
+        report.lines.push(format!(
+            "LAYOUT GLOBAL {label} {} class={class:?} shape={} size={}/{} align={}/{} checks={checks} {status}",
+            global.name,
+            our_shape(our_module, global.ty),
+            our_layout.size,
+            our_layout.alignment,
+            naga_layout.size,
+            naga_align,
+        ));
+    }
+    report
+}
+
+fn compare_class_type(
+    engine: &mut LayoutEngine<'_>,
+    our_module: &Module,
+    naga: &NagaLayoutContext<'_>,
+    our_ty: TypeId,
+    naga_ty: naga::Handle<naga::Type>,
+    path: &str,
+    problems: &mut Vec<String>,
+) -> usize {
+    let mut checks = 0usize;
+    let our_layout = match engine.type_layout(our_ty) {
+        Ok(layout) => layout,
+        Err(error) => {
+            problems.push(format!("{path}: our layout failed: {error}"));
+            return 1;
+        }
+    };
+    let naga_layout = naga.layouter[naga_ty];
+    let naga_align = naga_alignment(naga_layout.alignment);
+    checks += 1;
+    if (our_layout.size, our_layout.alignment) != (naga_layout.size, naga_align) {
+        problems.push(format!(
+            "{path}: size/align ours={}/{} naga={}/{}",
+            our_layout.size, our_layout.alignment, naga_layout.size, naga_align
+        ));
+    }
+    let our_type = our_module.ty(our_ty);
+    match (our_type, &naga.module.types[naga_ty].inner) {
+        (
+            Type::Array { element, .. } | Type::RuntimeArray { element },
+            naga::TypeInner::Array { base, size, stride },
+        ) => {
+            let our_array = engine.array_layout(our_ty).unwrap();
+            let naga_count = match size {
+                naga::ArraySize::Constant(count) => Some(count.get()),
+                naga::ArraySize::Dynamic => None,
+                naga::ArraySize::Pending(_) => Some(0),
+            };
+            checks += 1;
+            if our_array.stride != *stride || our_array.count != naga_count {
+                problems.push(format!(
+                    "{path}: stride/count ours={}/{:?} naga={}/{:?}",
+                    our_array.stride, our_array.count, stride, naga_count
+                ));
+            }
+            checks += compare_class_type(
+                engine,
+                our_module,
+                naga,
+                *element,
+                *base,
+                &format!("{path}[]"),
+                problems,
+            );
+        }
+        (Type::Struct(_), naga::TypeInner::Struct { members, .. }) => {
+            let our_struct = engine.struct_layout(our_ty).unwrap();
+            if our_struct.members.len() != members.len() {
+                problems.push(format!(
+                    "{path}: member count ours={} naga={}",
+                    our_struct.members.len(),
+                    members.len()
+                ));
+            }
+            for (our_member, naga_member) in our_struct.members.iter().zip(members.iter()) {
+                let naga_member_size = naga.layouter[naga_member.ty].size;
+                checks += 1;
+                if our_member.name != naga_member.name.as_deref().unwrap_or("")
+                    || our_member.offset != naga_member.offset
+                    || our_member.size != naga_member_size
+                {
+                    problems.push(format!(
+                        "{path}.{}: offset/size ours={}/{} naga={}/{} (name naga {})",
+                        our_member.name,
+                        our_member.offset,
+                        our_member.size,
+                        naga_member.offset,
+                        naga_member_size,
+                        naga_member.name.as_deref().unwrap_or("")
+                    ));
+                }
+                checks += compare_class_type(
+                    engine,
+                    our_module,
+                    naga,
+                    our_member.ty,
+                    naga_member.ty,
+                    &format!("{path}.{}", our_member.name),
+                    problems,
+                );
+            }
+        }
+        (Type::Matrix { columns, .. }, naga::TypeInner::Matrix { .. }) => {
+            let our_matrix = engine.matrix_layout(our_ty).unwrap();
+            let naga_column_stride = naga_layout.size / u32::from(columns.components());
+            checks += 1;
+            if our_matrix.column_stride != naga_column_stride {
+                problems.push(format!(
+                    "{path}: column stride ours={} naga={}",
+                    our_matrix.column_stride, naga_column_stride
+                ));
+            }
+        }
+        (Type::Array { .. } | Type::RuntimeArray { .. }, _) => {
+            problems.push(format!("{path}: naga type is not an array"));
+        }
+        (Type::Struct(_), _) => {
+            problems.push(format!("{path}: naga type is not a struct"));
+        }
+        (Type::Matrix { .. }, _) => {
+            problems.push(format!("{path}: naga type is not a matrix"));
+        }
+        _ => {}
+    }
+    checks
 }
 
 fn naga_io_binding(binding: &naga::Binding) -> (String, bool) {
@@ -554,6 +943,10 @@ fn main() {
     let mut failures = 0usize;
     let mut entry_points = 0usize;
     let mut globals = 0usize;
+    let mut layout_types = 0usize;
+    let mut layout_globals = 0usize;
+    let mut layout_members = 0usize;
+    let mut layout_failures = 0usize;
     for (label, source) in &modules {
         let naga_parsed = naga::front::wgsl::parse_str(source);
         let our_parsed = engine_wgslc::parse_with_name(label, source);
@@ -580,6 +973,17 @@ fn main() {
                     problems.push(format!("naga validation failed: {error:?}"));
                 }
                 problems.extend(compare_module(label, our_module, naga_module));
+                let layout_report = compare_layout_module(label, our_module, naga_module);
+                layout_types += layout_report.types;
+                layout_globals += layout_report.globals;
+                layout_members += layout_report.members;
+                if !layout_report.problems.is_empty() {
+                    layout_failures += 1;
+                }
+                for line in &layout_report.lines {
+                    println!("{line}");
+                }
+                problems.extend(layout_report.problems);
                 if problems.is_empty() {
                     entry_points += our_module.entry_points.len();
                     globals += our_module.globals.len();
@@ -603,6 +1007,9 @@ fn main() {
     println!(
         "ORACLE SUMMARY: modules={} entry_points={entry_points} globals={globals} failures={failures}",
         modules.len()
+    );
+    println!(
+        "LAYOUT AGREEMENT: types={layout_types} globals={layout_globals} members={layout_members} modules_with_failures={layout_failures}"
     );
     if failures > 0 {
         std::process::exit(1);
