@@ -1709,4 +1709,47 @@ mod tests {
         );
         before.assert_preserved(&session, "the u64::MAX-refused-steps snapshot");
     }
+
+    /// D3 ROUND 2 — THE TICK HORIZON AT THE PLAY LOOP (the owner's
+    /// 2026-12-15 ruling): a restored MAX−1 snapshot is a legitimate
+    /// near-horizon state — it advances its last legitimate tick
+    /// pair, and then every further frame must refuse WITHOUT
+    /// advancing the player past the refused dynamics tick: never
+    /// the two-frame panic the confirmation demonstrated (debug
+    /// overflow at dynamics.rs:678 / release silent wrap).
+    #[test]
+    fn a_max_minus_one_session_advances_once_then_refuses_every_frame() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let mut bytes = session.dynamics_state();
+        let tick_at = 8 + engine_core::DYNAMICS_SAVE_DOMAIN.len() + 4 + 4;
+        bytes[tick_at..tick_at + 8].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
+        session
+            .restore_dynamics_state(&bytes)
+            .expect("MAX−1 is a legitimate near-horizon state");
+        assert_eq!(session.dynamics().tick(), u64::MAX - 1);
+
+        // Frame 1 — the last legitimate tick pair (must not panic).
+        let stepped = catch_unwind(AssertUnwindSafe(|| {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }));
+        assert!(stepped.is_ok(), "the last legitimate frame must not panic");
+        assert_eq!(session.dynamics().tick(), u64::MAX);
+
+        // Frame 2 — the horizon: the frame must refuse without
+        // advancing the player, never panic.
+        let before = SessionWitness::capture(&session);
+        let stepped = catch_unwind(AssertUnwindSafe(|| {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }));
+        assert!(
+            stepped.is_ok(),
+            "the frame at the horizon must refuse, never panic (the deferred D3 defect)"
+        );
+        before.assert_preserved(&session, "the horizon frame");
+    }
 }

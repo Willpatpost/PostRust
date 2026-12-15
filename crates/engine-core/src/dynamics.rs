@@ -1613,6 +1613,8 @@ mod tests {
     enum WireField {
         Version,
         Watermark,
+        Tick,
+        RefusedSteps,
         Body0CenterX,
         Body0Asleep,
         Body1Id,
@@ -1626,10 +1628,31 @@ mod tests {
         match field {
             WireField::Version => domain,
             WireField::Watermark => domain + 4,
+            WireField::Tick => domain + 4 + 4,
+            WireField::RefusedSteps => domain + 4 + 4 + 8,
             WireField::Body0CenterX => domain + 4 + 4 + 8 + 8 + 8 + 4 + 12,
             WireField::Body0Asleep => domain + 4 + 4 + 8 + 8 + 8 + 4 + 12 + 12 + 12 + 4 + 4 + 4,
             WireField::Body1Id => domain + 4 + 4 + 8 + 8 + 8 + BODY_RECORD,
         }
+    }
+
+    /// A settled one-crate world doctored to the given world-level
+    /// counters (the wire round trip's evil twin — the only way in,
+    /// the same doctoring discipline the corruption corpus uses).
+    fn world_at_counters(tick: u64, refused_steps: u64) -> DynamicsWorld {
+        let mut world = DynamicsWorld::new(config());
+        world
+            .add_body(&crate_spec([0.0, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        let mut encoder = Encoder::new();
+        world.encode(&mut encoder);
+        let mut bytes = encoder.into_bytes();
+        let tick_at = wire_offset(WireField::Tick);
+        bytes[tick_at..tick_at + 8].copy_from_slice(&tick.to_le_bytes());
+        let refused_at = wire_offset(WireField::RefusedSteps);
+        bytes[refused_at..refused_at + 8].copy_from_slice(&refused_steps.to_le_bytes());
+        let mut decoder = Decoder::new(&bytes);
+        DynamicsWorld::decode(&mut decoder, config()).unwrap()
     }
 
     fn fingerprint_of(world: &DynamicsWorld) -> u64 {
@@ -1721,6 +1744,33 @@ mod tests {
             matches!(doctored, Err(SaveError::Integrity(_))),
             "a non-finite field is corruption: {doctored:?}"
         );
+    }
+
+    /// D3 ROUND 2 — THE TICK HORIZON (the owner's 2026-12-15 ruling:
+    /// advancement refuses AT exhaustion — typed, before any
+    /// simulation mutation; never saturation, never wrap, never a
+    /// deferred panic): a world one step below u64::MAX executes
+    /// that last legitimate step, and then every further step must
+    /// refuse without panicking in EITHER profile.
+    #[test]
+    fn a_max_minus_one_world_advances_once_then_refuses_at_the_horizon() {
+        let mut world = world_at_counters(u64::MAX - 1, 0);
+        // The last legitimate step: it advances the tick to the
+        // horizon and reports no refusal.
+        let report = world.step(&room(), &[], DT);
+        assert!(report.refused.is_none(), "the last legitimate step runs");
+        assert_eq!(world.tick(), u64::MAX);
+        // The horizon: the next step must refuse typed — never the
+        // `attempt to add with overflow` panic (debug) nor the
+        // silent wrap to 0 (release) the confirmation demonstrated.
+        let stepped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            world.step(&room(), &[], DT)
+        }));
+        assert!(
+            stepped.is_ok(),
+            "the step at the horizon must refuse typed, never panic"
+        );
+        assert_eq!(world.tick(), u64::MAX, "a refused step advances no tick");
     }
 
     /// RESTING CONTACT — the matrix's first cell: the crate spawned
