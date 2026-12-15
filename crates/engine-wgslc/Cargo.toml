@@ -1,0 +1,16 @@
+[package]
+name = "engine-wgslc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "PostRust — the deterministic WGSL frontend (lexer, parser, type checker) for the renderer's measured shader corpus"
+license.workspace = true
+
+# (depelim E-6, phase E6-1) ZERO dependencies, permanently: the
+# compiler core is hand-rolled (the E-6 charter's law — naga leaves
+# by being replaced, not by adopting a successor). The frontend is a
+# build-dependency of engine-renderer alongside the pinned naga; the
+# E6-5 removal is the only step that changes that relationship.
+
+[lints]
+workspace = true

@@ -102,6 +102,7 @@ version = "0.1.0"
 dependencies = [
  "engine-animation",
  "engine-core",
+ "engine-wgslc",
  "naga",
  "sdl3",
  "sdl3-sys",
@@ -129,6 +130,10 @@ dependencies = [
 
 [[package]]
 name = "engine-wasm"
+version = "0.1.0"
+
+[[package]]
+name = "engine-wgslc"
 version = "0.1.0"
 
 [[package]]

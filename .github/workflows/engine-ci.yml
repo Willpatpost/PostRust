@@ -248,6 +248,15 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p engine-wasm 2>&1 | tee engine-wasm-tests.log
+      # (depelim E-6, phase E6-1) The hand-rolled WGSL frontend's own
+      # battery: the measured construct/refusal tests and the 43-file
+      # corpus acceptance (the build's @core splice reproduced). The
+      # cross-validation oracle against naga runs inside the renderer
+      # shard; this step is the frontend's standalone gate.
+      - name: Tests (engine-wgslc — the WGSL frontend's corpus)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: cargo test --locked -p engine-wgslc
       - name: Build
         run: cargo build --workspace
       # R16 (the K2-C1 final-review activation-isolation check): the
@@ -2414,7 +2423,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # (CI-C2 §6) The workspace-membership guard: the sharding
       # partition is package-exact, so the package set itself is the
-      # coverage contract. Exactly the six authorized members — a
+      # coverage contract. Exactly the eight authorized members — a
       # NEW package REFUSES here by name (an explicit inventory
       # review, never a silent omission). New test targets inside
       # the five tests-shard crates run automatically and shift the
@@ -2425,7 +2434,7 @@ jobs:
       # macOS whole-battery leg would carry it alone, silently) —
       # the selftest's tree-side enumeration refuses that omission
       # (DOCS-04, nov29audit).
-      - name: Workspace inventory guard (exactly the seven authorized packages)
+      - name: Workspace inventory guard (exactly the eight authorized packages)
         shell: bash
         run: |
           # Package ids are "<path>#<version>" (the pinned toolchain's
@@ -2443,14 +2452,22 @@ jobs:
           # unmoved), sits in NO heavy/tests-shard --test group (its
           # corpus runs in the Linux leg's dedicated step), and adds
           # no consumer-closure growth).
+          # (depelim E-6 E6-1, 2026-12-15) 7 -> 8 — engine-wgslc
+          # added (the hand-rolled WGSL frontend's home; this guard
+          # refused it by design and the inventory review happened
+          # here): the new member is STD-ONLY (no dependency-graph
+          # change), sits in NO heavy/tests-shard --test group (its
+          # battery runs in the Linux leg's dedicated step), and is
+          # engine-renderer's build-dependency alongside naga until
+          # the E6-5 replacement — no consumer-closure growth).
           members=$(cargo metadata --no-deps --format-version 1 | grep -oE '"workspace_members":\[[^]]*\]' | grep -oE '[A-Za-z0-9_-]+#[0-9][0-9.]*' | sed 's/#.*//' | sort)
           count=$(printf '%s\n' "$members" | wc -l)
           echo "workspace members ($count): $(printf '%s\n' "$members" | tr '\n' ' ')"
-          [ "$count" -eq 7 ] || { echo "WORKSPACE INVENTORY CHANGED: $count members, expected exactly 7 — the package sharding requires an explicit inventory review"; exit 1; }
-          for pkg in engine-core engine-persist engine-renderer engine-shell engine-slice engine-animation engine-wasm; do
+          [ "$count" -eq 8 ] || { echo "WORKSPACE INVENTORY CHANGED: $count members, expected exactly 8 — the package sharding requires an explicit inventory review"; exit 1; }
+          for pkg in engine-core engine-persist engine-renderer engine-shell engine-slice engine-animation engine-wasm engine-wgslc; do
             printf '%s\n' "$members" | grep -qx "$pkg" || { echo "MISSING EXPECTED PACKAGE: $pkg"; exit 1; }
           done
-          echo "inventory guard: exactly the seven authorized packages"
+          echo "inventory guard: exactly the eight authorized packages"
       # (dec2 F-37, 2026-12-05) Provenance moved verbatim (1138 lines) to https://github.com/Willpatpost/PostRust/blob/a4ed3fbf706e6159b6d555faa66875a865a1cf90/docs/engineering-excellence/ENGINE-CI-NARRATIVE-ARCHIVE-2026-12-05.md#the-heavy-shard-narrative
       - name: Tests (heavy shard g1 — lib/bins/doc-tests + 49 integration binaries)
         if: matrix.group == 'g1'

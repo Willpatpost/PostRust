@@ -66,6 +66,10 @@ engine-animation = { path = "../engine-animation" }
 # brief §5, the campaign's second elimination).
 
 [build-dependencies]
+# (depelim E-6, phase E6-1) The hand-rolled WGSL frontend. It lands
+# alongside the pinned naga and is consumed by engine-renderer's
+# cross-validation oracle; build.rs keeps using naga until E6-5.
+engine-wgslc = { path = "../engine-wgslc" }
 # Minimal GLSL-to-SPIR-V path (T-05): pure-Rust compilation at build time —
 # no external shader tools on any platform (dev pod, CI runners, the lead's
 # rig). The permanent shader-toolchain decision remains deferred.
@@ -76,9 +80,13 @@ engine-animation = { path = "../engine-animation" }
 naga = { version = "=29.0.4", features = ["glsl-in", "spv-out", "wgsl-in"] }
 
 [dev-dependencies]
+# The frontend is exercised by its own crate tests; the cross-validation
+# oracle in tests/wgslc_oracle.rs consumes it here without adding naga
+# to any new dependency graph.
+engine-wgslc = { path = "../engine-wgslc" }
 # Test-side re-parse of the build-emitted SPIR-V (the orientation
 # corrective's A4 pin): the SAME pinned naga, with the spv-in frontend.
-naga = { version = "=29.0.4", features = ["spv-in"] }
+naga = { version = "=29.0.4", features = ["spv-in", "wgsl-in"] }
 
 [target.'cfg(unix)'.dependencies]
 # The same console-build enabler engine-shell carries (Stage 1's
@@ -89,3 +97,12 @@ naga = { version = "=29.0.4", features = ["spv-in"] }
 # batch-3 review's CI step) builds this crate alone, so the enabler
 # must be carried here too. Inert on Windows.
 sdl3-sys = { version = "=0.7.2", default-features = false, features = ["sdl-unix-console-build"] }
+
+# (depelim E-6, phase E6-1) The cross-validation oracle runs as a
+# harness=false test target: it executes during `cargo test -p
+# engine-renderer` but emits no `test result:` line, so the renderer
+# shard's pinned counts hold.
+[[test]]
+name = "wgslc_oracle"
+path = "tests/wgslc_oracle.rs"
+harness = false
