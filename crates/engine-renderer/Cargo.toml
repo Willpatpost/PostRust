@@ -66,9 +66,11 @@ engine-animation = { path = "../engine-animation" }
 # brief §5, the campaign's second elimination).
 
 [build-dependencies]
-# (depelim E-6, phase E6-1) The hand-rolled WGSL frontend. It lands
-# alongside the pinned naga and is consumed by engine-renderer's
-# cross-validation oracle; build.rs keeps using naga until E6-5.
+# (depelim E-6, phase E6-2) The hand-rolled WGSL frontend + memory-
+# layout calculator. build.rs parses each composed variant with it and
+# derives layout_pins.rs from its typed IR; the cross-validation oracle
+# consumes the same crate through the dev-dependency below. naga stays
+# for the SPIR-V emission until its E6-5 removal.
 engine-wgslc = { path = "../engine-wgslc" }
 # Minimal GLSL-to-SPIR-V path (T-05): pure-Rust compilation at build time —
 # no external shader tools on any platform (dev pod, CI runners, the lead's

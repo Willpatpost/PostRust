@@ -176,9 +176,10 @@ pub mod textures;
 
 /// The P4 S5 shader/host layout pins (design §6.4): the WGSL-side
 /// uniform-struct layouts the build script resolves from the COMPOSED
-/// variant sources (member offsets from the parsed IR — the same
-/// values the SPIR-V writer emits — sizes through naga's WGSL
-/// memory-layout table), cross-checked for agreement across every
+/// variant sources (member offsets and sizes from the ENGINE-WGSLC
+/// layout calculator over the frontend's IR — the E6-2 switch; the
+/// values byte-identical to the former naga-derived pins), cross-checked
+/// for agreement across every
 /// variant consumer before emission. The host mirrors
 /// ([`corner::FrameParams`], [`shadow_draw::ShadowFrameParams`], the
 /// material tail's `[f32; 4]`, the depth pass's light-matrix write)

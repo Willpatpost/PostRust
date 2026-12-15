@@ -1,10 +1,11 @@
-//! Minimal WGSL-to-SPIR-V compilation path: pure-Rust naga compilation
-//! at build time — no external shader tools required on the dev pod, CI
-//! runners, or the lead's rig. The four legacy GLSL scene/overlay pairs
-//! were ported to WGSL at E6-0 (depelim E-6,
-//! docs/depelim-e6-brief.md §1), so naga's GLSL front end now has ZERO
-//! consumers — it leaves with the E6-5 removal together with naga
-//! itself. The permanent shader-toolchain decision remains deferred.
+//! WGSL shader build path: the hand-rolled engine-wgslc frontend and
+//! layout calculator plus naga's SPIR-V emission, all at build time —
+//! no external shader tools on the dev pod, CI runners, or the lead's
+//! rig. The four legacy GLSL scene/overlay pairs were ported to WGSL at
+//! E6-0 (depelim E-6, docs/depelim-e6-brief.md §1), so naga's GLSL
+//! front end has ZERO consumers; naga remains here only for the SPIR-V
+//! writer until the E6-5 removal. The permanent shader-toolchain
+//! decision remains deferred.
 //!
 //! P4 S5 — shader build-time composition (design §6.3): the pinned
 //! naga's wgsl-in has no include/preprocessor facility, so the nine
@@ -26,20 +27,24 @@
 //!
 //! P4 S5 — layout pins (design §6.4): while compiling the composed
 //! variants, the host-mirrored uniform structs (FrameParams plain and
-//! shadowed, MaterialParams, LightMatrix) have their layouts resolved
-//! through the same parsed IR — member offsets from naga's
-//! `StructMember::offset` (the exact values the SPIR-V writer emits as
-//! the members' `Offset` decorations), sizes through naga's WGSL
-//! memory-layout table. The pins are cross-checked for agreement
-//! across EVERY variant consumer before `OUT_DIR/layout_pins.rs` is
-//! emitted; `vulkan::shader_layout_pins` includes that file and the
-//! Rust mirrors assert against it, so a layout drift between the Rust
-//! packing and the WGSL consumption fails the build on whichever side
-//! moved.
+//! shadowed, MaterialParams, LightMatrix, PostParams) have their
+//! layouts resolved through engine-wgslc's typed IR and E6-2 layout
+//! calculator — member offsets and sizes from our uniform-class rules,
+//! not from naga's layout table. The pins are cross-checked for
+//! agreement across EVERY variant consumer before
+//! `OUT_DIR/layout_pins.rs` is emitted; `vulkan::shader_layout_pins`
+//! includes that file and the Rust mirrors assert against it, so a
+//! layout drift between the Rust packing and the WGSL consumption
+//! fails the build on whichever side moved. The E6-2 acceptance keeps
+//! the generated file byte-identical to the former naga-derived
+//! reference, including its historical header text.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use engine_wgslc::ir::{Type, TypeId};
+use engine_wgslc::layout::{self, LayoutClass};
 
 fn main() {
     // The four legacy GLSL scene/overlay pairs — ported to WGSL at E6-0
@@ -234,11 +239,11 @@ fn compile_wgsl_composed(variant: &'static str, out_name: &str, pins: &mut Layou
         .unwrap_or_else(|error| panic!("dump composed {variant}: {error}"));
     let source =
         std::str::from_utf8(&bytes).unwrap_or_else(|error| panic!("compose {variant}: {error}"));
-    // The pin recording parses the composed source a second time (the
-    // compile pipeline below parses again) — build-time cost only, and
-    // it keeps the compile path byte-for-byte the Cycle 6-A shape.
-    let module = naga::front::wgsl::parse_str(source)
-        .unwrap_or_else(|error| panic!("WGSL parse variants/{variant}: {}", error));
+    // The pin recording parses the composed source with engine-wgslc
+    // (the compile pipeline below parses again with naga for SPIR-V) —
+    // build-time cost only, and it keeps naga's compile path unchanged.
+    let module = engine_wgslc::parse_with_name(&format!("variants/{variant}"), source)
+        .unwrap_or_else(|error| panic!("WGSL parse variants/{variant}: {error}"));
     pins.record(variant, &module);
     compile_wgsl_source(&format!("variants/{variant} (composed)"), source, out_name);
 }
@@ -284,46 +289,31 @@ fn compose(variant: &str) -> (Vec<u8>, Vec<PathBuf>) {
 }
 
 /// One uniform struct's WGSL-side layout: the resolved byte size plus
-/// each member's byte offset (naga's `StructMember::offset` — the
-/// exact value the SPIR-V writer emits as the member's `Offset`
-/// decoration, so these pins describe the emitted words, not just the
-/// source).
+/// each member's byte offset, from engine-wgslc's layout calculator.
 #[derive(Clone, PartialEq, Debug)]
 struct StructPin {
     size: u32,
     members: Vec<(String, u32)>,
 }
 
-/// Resolves `struct_name`'s layout through the parsed module (the
-/// name is unique per variant source — each uniform block appears
-/// once).
-fn struct_pin(module: &naga::Module, struct_name: &str) -> Option<StructPin> {
-    for (handle, ty) in module.types.iter() {
-        if ty.name.as_deref() != Some(struct_name) {
-            continue;
-        }
-        let naga::TypeInner::Struct { members, .. } = &ty.inner else {
-            continue;
-        };
-        let mut layouter = naga::proc::Layouter::default();
-        layouter
-            .update(module.to_ctx())
-            .unwrap_or_else(|error| panic!("layout {struct_name}: {error:?}"));
-        return Some(StructPin {
-            size: layouter[handle].size,
-            members: members
-                .iter()
-                .map(|member| {
-                    let name = member
-                        .name
-                        .clone()
-                        .unwrap_or_else(|| panic!("{struct_name}: unnamed member"));
-                    (name, member.offset)
-                })
-                .collect(),
-        });
-    }
-    None
+/// Resolves `struct_name`'s layout through the frontend's typed module
+/// (the name is unique per variant source — each uniform block appears
+/// once). Uniform is the class of every struct this pins file records.
+fn struct_pin(module: &engine_wgslc::Module, struct_name: &str) -> Option<StructPin> {
+    let ty = module.types.iter().enumerate().find_map(|(index, ty)| {
+        matches!(ty, Type::Struct(struct_ty) if struct_ty.name == struct_name)
+            .then_some(index as TypeId)
+    })?;
+    let layout = layout::struct_layout(module, ty, LayoutClass::Uniform)
+        .unwrap_or_else(|error| panic!("layout {struct_name}: {error}"));
+    Some(StructPin {
+        size: layout.size,
+        members: layout
+            .members
+            .into_iter()
+            .map(|member| (member.name, member.offset))
+            .collect(),
+    })
 }
 
 /// The P4 S5 layout pins (design §6.4): the WGSL-side uniform-struct
@@ -350,7 +340,7 @@ struct LayoutPins {
 
 impl LayoutPins {
     /// Records the pin-able uniform structs of one composed variant.
-    fn record(&mut self, variant: &'static str, module: &naga::Module) {
+    fn record(&mut self, variant: &'static str, module: &engine_wgslc::Module) {
         if let Some(pin) = struct_pin(module, "FrameParams") {
             if pin
                 .members
