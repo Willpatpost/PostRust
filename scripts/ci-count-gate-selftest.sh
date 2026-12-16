@@ -896,7 +896,8 @@ n=$(printf '%s\n' "$listed" | grep -c .)
 # (orchestrator pin, 2026-12-16) The wgslc leg joins the count census
 # (E6-2's lease item, tracked since #282's review): 30/0/6 MEASURED at
 # 51e6e861. The literals must stay present + aligned in the workflow.
-for lit in 'WGLSC COUNT MISMATCH: $passed != 30' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 6'; do
+# (E6-3, 2026-12-17) The emitter battery: 30 -> 39 passed, 6 -> 7 result lines.
+for lit in 'WGLSC COUNT MISMATCH: $passed != 39' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 7'; do
   if grep -qF "$lit" "$wf"; then note "the wgslc census literal present: $lit"
   else failed "the wgslc census literal ABSENT from the workflow: $lit"; fi
 done
