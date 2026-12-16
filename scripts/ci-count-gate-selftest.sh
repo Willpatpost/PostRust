@@ -508,8 +508,10 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2170
-# (d2f24 stage-2, 2026-12-18) The core shard's +1 (F3): 798 + 935 + 437 = 2170 (MEASURED at 0950c269; the renderer's +2 rides the unmerged #292).
+aggregate_passed=2172
+# (d2f24 stage-2 sync, 2026-12-18) The COMPOSED pin: the stage-2 core
+# shard's +1 (F3, MEASURED at 0950c269) composed with #292's renderer
+# shard +2 (MEASURED at acb6be55 on main): 798 + 935 + 439 = 2172.
 # (replay2, 2026-12-16) The core shard's +3: 797 + 935 + 437 = 2169 (MEASURED at 877132b7).
 # (p0play round-2, 2026-12-16) The core shard's +5: 794 + 935 + 437 = 2166 (MEASURED at 768bc1d5).
 # (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
