@@ -243,6 +243,17 @@ pub(in crate::app) fn triples_bit_identical(before: &[f32; 3], after: &[f32; 3])
 /// id-sorted order (partition-point, ⌈log2 n⌉ probes per link; the
 /// forest law bounds the chain at the object count). `None` for an
 /// id the collection does not hold.
+///
+/// This durable-only form is the tests' and the single-substitution
+/// callers' convenience; production composes through
+/// [`composed_world_translation_over`]'s local-lookup closure.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the durable-only convenience form; every production caller composes through the closure form"
+    )
+)]
 pub(in crate::app) fn composed_world_translation(
     objects: &[SceneObject],
     id: u64,
@@ -250,27 +261,24 @@ pub(in crate::app) fn composed_world_translation(
     composed_world_translation_with(objects, id, None)
 }
 
-/// The composed world pose with ONE local substitution: the HELD
-/// object's WORKING local (the live gizmo pose — the drag moves the
-/// local, the composed world follows) replaces its durable one in
-/// the SAME child-first accumulation — the viewport's render and
-/// pick path. The substitution applies only where the walk passes
-/// through the held id (a stale machine target substitutes
-/// nothing); the ancestors compose from their durable locals.
-pub(in crate::app) fn composed_world_translation_with(
+/// The composed world pose over a LOCAL-LOOKUP — the general form
+/// every caller with a view of the authored state beyond the
+/// durable document drives (P0-EDITOR-2: the reparent's
+/// world-preservation recompute and the editing surfaces' visible
+/// reads compose over the pending locals, never a rebuilt
+/// collection). `local_of` answers an object's EFFECTIVE local
+/// translation (the durable one, a working one, a stashed pending
+/// one — the caller's view); the child-first accumulation and the
+/// forest-law bounds are the single-substitution form's own, ONE
+/// fixed association for every caller.
+pub(in crate::app) fn composed_world_translation_over(
     objects: &[SceneObject],
     id: u64,
-    working: Option<(u64, [f32; 3])>,
+    local_of: &impl Fn(u64) -> Option<[f32; 3]>,
 ) -> Option<[f32; 3]> {
     let object_at = |id: u64| {
         let at = objects.partition_point(|object| object.id < id);
         objects.get(at).filter(|object| object.id == id)
-    };
-    let local_of = |id: u64| -> Option<[f32; 3]> {
-        match working {
-            Some((held, pose)) if held == id => Some(pose),
-            _ => object_at(id).map(|object| object.translation),
-        }
     };
     let mut pose = local_of(id)?;
     let mut current = id;
@@ -288,6 +296,27 @@ pub(in crate::app) fn composed_world_translation_with(
         current = parent;
     }
     None
+}
+
+/// The composed world pose with ONE local substitution: the HELD
+/// object's WORKING local (the live gizmo pose — the drag moves the
+/// local, the composed world follows) replaces its durable one in
+/// the SAME child-first accumulation — the viewport's render and
+/// pick path. The substitution applies only where the walk passes
+/// through the held id (a stale machine target substitutes
+/// nothing); the ancestors compose from their durable locals.
+pub(in crate::app) fn composed_world_translation_with(
+    objects: &[SceneObject],
+    id: u64,
+    working: Option<(u64, [f32; 3])>,
+) -> Option<[f32; 3]> {
+    composed_world_translation_over(objects, id, &|queried| match working {
+        Some((held, pose)) if held == queried => Some(pose),
+        _ => objects
+            .iter()
+            .find(|object| object.id == queried)
+            .map(|object| object.translation),
+    })
 }
 
 /// The admitted pipeline a scene asset reference names — the typed
@@ -1634,7 +1663,9 @@ mod tests {
         let registered = project
             .register_asset(AssetKind::StaticMesh, admitted_bytes(marker, 256))
             .unwrap();
-        project.attach_asset(registered.reference).unwrap();
+        project
+            .attach_asset(project.object().id, registered.reference)
+            .unwrap();
         registered.reference
     }
 

@@ -70,7 +70,8 @@
 //! the ONE undo entry per completed gesture — the pair's KIND rides
 //! the gesture (a translation gesture mints a Move pair, a rotation
 //! gesture a Rotate pair, a scale gesture a Scale pair — the
-//! Reparent record's own shape, exact bits both directions); a
+//! Reparent record's own shape, exact bits both directions), and
+//! the pair NAMES ITS OBJECT (the held id the gesture began on); a
 //! cancelled gesture reports none (the op-stack rides the commit,
 //! never the cancel); the outliner's row click retargets the
 //! machine to the row's object ([`EditMachine::select_object`],
@@ -107,6 +108,26 @@
 //! `to_bits()`, so a signed-zero flip is a real edit (the save
 //! bytes differ) and must read as moved/dirty — never an equality a
 //! stale save or a missing undo entry could hide behind.
+//!
+//! THE PENDING STASH (P0-EDITOR-2 — the owner's protect-authored-
+//! work-first directive, cases A/B): the machine preserves pending
+//! working transforms BY STABLE ID across selection changes — every
+//! retarget away from a dirty held object stashes its three
+//! triples, and a selection returning to a stashed object reloads
+//! them over the durable baseline (the dirty flag stays honest:
+//! held-dirty OR any stashed entry). SELECTION ALONE NEVER WRITES
+//! TO DISK: the stash lives in the machine alone, and the hub's
+//! save gesture accounts for ALL pending edits (every stashed entry
+//! plus the held object's working transform, one whole-transform
+//! revision per object in stable-id order). A removed object's
+//! entry dies with it ([`EditMachine::forget_object`]); a history
+//! step that names a stashed object reverts exactly the field its
+//! op recorded in the stash (the hub's absorb drives the field
+//! update, and an entry that no longer differs from the durable
+//! document retires). The reparent recomputes against the VISIBLE
+//! state (the stashed locals compose into the world-preservation
+//! arithmetic), so an Enter-accepted edit survives a reparenting
+//! selection change with its world pose intact.
 
 #[cfg(test)]
 use engine_shell::InputSnapshot;
@@ -164,12 +185,51 @@ pub(super) struct EditOutcome {
 /// shape: exact bits both directions, never recomputed). The KIND
 /// rides the gesture: a translation gesture (the free ground drag,
 /// an axis shaft, a plane slab) mints a Move pair; a ring gesture
-/// mints a Rotate pair; a scale shaft mints a Scale pair.
+/// mints a Rotate pair; a scale shaft mints a Scale pair. The pair
+/// carries its OBJECT — the id the gesture's drag began on (a
+/// retarget cannot change the held id mid-drag, so the id at the
+/// release is the id at the press): the hub records against it, so
+/// a same-poll release-then-retarget frames the record against the
+/// object that gestured, never the newly selected one (P0-EDITOR-2,
+/// the data-loss audit's own class).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum EditCommit {
-    Move { before: [f32; 3], after: [f32; 3] },
-    Rotate { before: [f32; 3], after: [f32; 3] },
-    Scale { before: [f32; 3], after: [f32; 3] },
+    Move {
+        object: u64,
+        before: [f32; 3],
+        after: [f32; 3],
+    },
+    Rotate {
+        object: u64,
+        before: [f32; 3],
+        after: [f32; 3],
+    },
+    Scale {
+        object: u64,
+        before: [f32; 3],
+        after: [f32; 3],
+    },
+}
+
+/// One object's PENDING working transform (P0-EDITOR-2, the owner's
+/// A/B law): the working triples a selection change STASHED by
+/// stable id — an entry exists only while it differs from the
+/// durable baseline the selection loaded, dies at the save gesture
+/// that flushes it (or the history step that reverts it), and never
+/// reaches the disk by selection alone. The entry is the machine's
+/// whole-triple form: the save flush writes translation, rotation,
+/// and scale together as ONE revision, exactly the held object's
+/// own save gesture.
+/// One stashed pending entry's whole-triple shape (the save
+/// gesture's flush set's element).
+pub(super) type PendingEntry = (u64, [f32; 3], [f32; 3], [f32; 3]);
+
+#[derive(Clone, Copy, PartialEq)]
+struct PendingTransform {
+    id: u64,
+    translation: [f32; 3],
+    rotation: [f32; 3],
+    scale: [f32; 3],
 }
 
 /// One drag in flight — the FREE ground-plane form or one of the
@@ -302,6 +362,19 @@ pub(super) struct EditMachine {
     /// persisted preferences and the momentary Shift toggle).
     snap: SnapConfig,
     drag: Option<Drag>,
+    /// The PENDING working transforms of the objects the machine
+    /// does NOT hold (P0-EDITOR-2, the owner's A/B law): stashed by
+    /// stable id at every retarget away from a dirty held object,
+    /// reloaded when the selection returns, flushed by the save
+    /// gesture (every entry, stable-id order — the save accounts for
+    /// ALL pending edits), reverted field-by-field by the history
+    /// steps that name them, and never written by selection alone.
+    /// An entry exists only while it differs from the durable
+    /// baseline its selection loaded; the held object's own working
+    /// state lives in the machine's fields (an invariant: the stash
+    /// never holds the held id — `retarget` consumes the incoming
+    /// entry into the fields and stashes the outgoing fields).
+    pending: Vec<PendingTransform>,
     /// Whether a FocusLost marker has been replayed in the current
     /// frame/probe. Presses after it use the hub's post-poll owner
     /// (the partition-independent answer for a press after a reset).
@@ -350,6 +423,7 @@ impl EditMachine {
                 invert: false,
             },
             drag: None,
+            pending: Vec::new(),
             focus_reset_seen: false,
             camera: crate::app::nav::NavCamera::default(),
             nav_pointer: false,
@@ -373,7 +447,7 @@ impl EditMachine {
     }
 
     /// The object whose working transform the machine holds —
-    /// the gestures' target and the save gesture's id (the stable-ID e86fe34d (gizmo2 g1+g2 core: the transform gizmos land — the gizmo module (the three forms' geometry, the nearest-hit oriented-slab pick, the anchor-derived constrained drag math, the libm-free snap quantization), the machine's working-TRIPLE unification (rotation/scale join translation as working state; typed EditCommit pairs per gesture kind; exact per-triple cancellation), SceneOp::Rotate/Scale + the record seams + the journal-walk recovery extension (the reparent pattern; the step-2 transform-only skip superseded), the save as ONE whole-transform revision, the W/E/R/L/Comma/Period key routes, the preferences v2 (backward-compatible), the status line, the run-loop emission. The changed-law witnesses rewritten assertion-by-assertion (the unified numeric flow). app:: lib 343/0/3 at the head (baseline 332/0/3))
+    /// the gestures' target and the save gesture's id (the stable-ID
     /// unification's machine half).
     pub(super) fn held(&self) -> u64 {
         self.held
@@ -386,7 +460,10 @@ impl EditMachine {
     /// the grounded machine picks nothing, renders nothing, drags
     /// nothing, and the save/play gestures take the
     /// empty-scene-explicit refusals. The next selection edge (a
-    /// create, a row press, a pick) re-arms it.
+    /// create, a row press, a pick) re-arms it. The emptied
+    /// document holds no object any stash entry could name, so the
+    /// pending stash clears with it (the delete gesture's own
+    /// forget retired the removed object's entry first).
     pub(super) fn ground(&mut self) {
         self.held = HELD_NONE;
         self.translation = [0.0; 3];
@@ -397,6 +474,7 @@ impl EditMachine {
         self.saved_scale = [1.0; 3];
         self.selected = false;
         self.drag = None;
+        self.pending.clear();
     }
 
     /// Whether the machine is GROUNDED (no object held — the
@@ -407,13 +485,24 @@ impl EditMachine {
 
     /// Retargets the machine to `id` at its durable translation,
     /// clean and unselected — the shared body of every selection
-    /// edge that names an object the machine does not held (the
+    /// edge that names an object the machine does not hold (the
     /// row press and the viewport pick select through it; the
     /// delete gesture retargets the machine off a removed object
     /// through it). A drag in flight owns the working translation,
     /// so the retarget refuses mid-drag (the never-fight contract:
     /// the caller's slot-only selection survives and the next edge
     /// retargets).
+    ///
+    /// P0-EDITOR-2 (the owner's A law — pending transforms are
+    /// preserved BY STABLE ID across selection changes): the
+    /// outgoing held object's working triples STASH when they
+    /// differ from its saved baseline (the selection change loses
+    /// nothing), and the incoming target LOADS its stashed entry
+    /// when one exists — the working values the stash holds over
+    /// the durable baseline the caller passes (the dirty flag
+    /// derives honestly: working versus the durable baseline).
+    /// Selection alone never writes to disk: the stash lives in
+    /// the machine, and only the save gesture flushes it.
     pub(super) fn retarget(
         &mut self,
         id: u64,
@@ -424,10 +513,24 @@ impl EditMachine {
         if id == self.held || self.drag.is_some() {
             return;
         }
+        if self.held != HELD_NONE && self.held_transform_dirty() {
+            self.upsert_pending(self.held, self.translation, self.rotation, self.scale);
+        }
         self.held = id;
-        self.translation = translation;
-        self.rotation = rotation;
-        self.scale = scale;
+        // The incoming target's stashed pending edit (if any) loads
+        // as the working state; the caller's durable triples are
+        // the SAVED baseline either way (the stash never holds the
+        // held id — the load consumes the entry).
+        if let Some(at) = self.pending.iter().position(|entry| entry.id == id) {
+            let entry = self.pending.remove(at);
+            self.translation = entry.translation;
+            self.rotation = entry.rotation;
+            self.scale = entry.scale;
+        } else {
+            self.translation = translation;
+            self.rotation = rotation;
+            self.scale = scale;
+        }
         self.saved_translation = translation;
         self.saved_rotation = rotation;
         self.saved_scale = scale;
@@ -548,8 +651,20 @@ impl EditMachine {
     /// moves off the saved value sets it, the save clears it, a
     /// cancelled gesture never leaves the saved value, and an
     /// undo/redo that RESTORES the saved transform clears it — the
-    /// flag can never lie about unsaved changes.
+    /// flag can never lie about unsaved changes. P0-EDITOR-2: the
+    /// flag also answers for the STASHED pending edits — the held
+    /// object's own dirty state OR any stashed entry keeps it set,
+    /// so an un-flushed edit of a non-held object is never
+    /// silently presented as clean (the indicator is the close's
+    /// only warning).
     pub(super) fn dirty(&self) -> bool {
+        self.held_transform_dirty() || !self.pending.is_empty()
+    }
+
+    /// The HELD object's own working-vs-saved dirty state (the
+    /// stash's baseline — the retarget's stash condition and the
+    /// save gesture's held flush condition).
+    pub(super) fn held_transform_dirty(&self) -> bool {
         !triples_bit_identical(&self.translation, &self.saved_translation)
             || !triples_bit_identical(&self.rotation, &self.saved_rotation)
             || !triples_bit_identical(&self.scale, &self.saved_scale)
@@ -561,6 +676,96 @@ impl EditMachine {
         self.saved_translation = self.translation;
         self.saved_rotation = self.rotation;
         self.saved_scale = self.scale;
+    }
+
+    /// The REPARENT's translation refresh (P0-EDITOR-2, the owner's
+    /// B law): the op made the recomputed local durable, so the
+    /// TRANSLATION baseline alone clears — the rotation and scale
+    /// keep their own working-vs-saved state (a whole `mark_saved`
+    /// here would lie clean over a still-pending rotation or scale,
+    /// the same-parent no-op's own defect shape).
+    pub(super) fn mark_translation_saved(&mut self) {
+        self.saved_translation = self.translation;
+    }
+
+    /// Inserts or replaces the pending entry for `id` (the stash's
+    /// one-writer shape — the retarget's stash arm, the history
+    /// absorb's field revert, and the reparent's local refresh all
+    /// route through here).
+    pub(super) fn upsert_pending(
+        &mut self,
+        id: u64,
+        translation: [f32; 3],
+        rotation: [f32; 3],
+        scale: [f32; 3],
+    ) {
+        let entry = PendingTransform {
+            id,
+            translation,
+            rotation,
+            scale,
+        };
+        match self.pending.iter_mut().find(|held| held.id == id) {
+            Some(at) => *at = entry,
+            None => self.pending.push(entry),
+        }
+    }
+
+    /// The stashed pending triples for `id`, if an entry exists (the
+    /// history absorb's revert condition and the reparent's
+    /// local-refresh condition read through here).
+    pub(super) fn pending_entry(&self, id: u64) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+        self.pending
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| (entry.translation, entry.rotation, entry.scale))
+    }
+
+    /// An object's stashed pending LOCAL translation, if one exists
+    /// (the visible-pose reads: the composition's local-lookup and
+    /// the reparent's substitution set consult the stash; `None`
+    /// when the durable local is the visible one).
+    pub(super) fn pending_translation_of(&self, id: u64) -> Option<[f32; 3]> {
+        self.pending
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.translation)
+    }
+
+    /// The whole stash, stable-id order (the save gesture's flush
+    /// set — every pending edit, one revision per object; the
+    /// reparent's visible-locals set reads the translation halves).
+    pub(super) fn pending_entries(&self) -> Vec<PendingEntry> {
+        let mut entries: Vec<PendingEntry> = self
+            .pending
+            .iter()
+            .map(|entry| (entry.id, entry.translation, entry.rotation, entry.scale))
+            .collect();
+        entries.sort_by_key(|entry| entry.0);
+        entries
+    }
+
+    /// Retires the pending entry for `id` (the save gesture's
+    /// flushed-object arm; the delete gesture's removed-object arm;
+    /// the history absorb's reverted-to-durable arm).
+    pub(super) fn forget_pending(&mut self, id: u64) {
+        self.pending.retain(|entry| entry.id != id);
+    }
+
+    /// FORGETS an object entirely (the delete gesture and the
+    /// undo-of-a-create): the stash entry dies with the object, and
+    /// a held machine on the removed id resets its working triples
+    /// to the saved baseline so the following retarget stashes
+    /// nothing for an object that is no longer there (the delete's
+    /// own honesty — the pending edit dies with the object, never
+    /// resurrected by the displacement retarget).
+    pub(super) fn forget_object(&mut self, id: u64) {
+        self.forget_pending(id);
+        if self.held == id && self.held != HELD_NONE {
+            self.translation = self.saved_translation;
+            self.rotation = self.saved_rotation;
+            self.scale = self.saved_scale;
+        }
     }
 
     /// Whether the crate is selected (the viewport's pick state —
@@ -1056,9 +1261,22 @@ impl EditMachine {
                 if !factor.is_finite() || factor <= 0.0 {
                     return;
                 }
+                let snapped = gizmo::snap_to_step(pre_scale[axis] * factor, self.snap.scale_step());
+                // P0-EDITOR-2 (the owner's F law — the FINAL SNAPPED
+                // RESULT is the checked value): a snap can round onto
+                // the ZERO rung of its ladder (the ratio guard above
+                // cannot see it — the factor stays positive while the
+                // landed scale does not), and a zero or sign-flipped
+                // axis is a scale no edit path may author through a
+                // gesture. The gesture HOLDS the last valid scale —
+                // the working triple stays untouched, the release
+                // commits nothing, and the drag resumes when the
+                // pointer recovers.
+                if !snapped.is_finite() || snapped == 0.0 || pre_scale[axis] * snapped < 0.0 {
+                    return;
+                }
                 let mut candidate = pre_scale;
-                candidate[axis] =
-                    gizmo::snap_to_step(pre_scale[axis] * factor, self.snap.scale_step());
+                candidate[axis] = snapped;
                 self.apply_scale_candidate(candidate, outcome);
             }
         }
@@ -1103,13 +1321,18 @@ impl EditMachine {
     /// the pre-FA-18 release arm's exact semantics) and records one
     /// typed (before, after) edit for the gesture's KIND iff the
     /// gesture moved that triple. A release with no drag is a no-op
-    /// (a click after a cancel, a foreign button).
+    /// (a click after a cancel, a foreign button). The commit names
+    /// its OBJECT — the held id the gesture began on (a retarget
+    /// refuses mid-drag, so the id at the release is the id at the
+    /// press).
     fn release(&mut self, outcome: &mut EditOutcome) {
         if let Some(drag) = self.drag.take() {
+            let object = self.held;
             match drag.kind {
                 DragKind::Free | DragKind::Axis(_) | DragKind::Plane(_) => {
                     if !triples_bit_identical(&self.translation, &drag.pre_translation) {
                         outcome.commits.push(EditCommit::Move {
+                            object,
                             before: drag.pre_translation,
                             after: self.translation,
                         });
@@ -1118,6 +1341,7 @@ impl EditMachine {
                 DragKind::Ring(_) => {
                     if !triples_bit_identical(&self.rotation, &drag.pre_rotation) {
                         outcome.commits.push(EditCommit::Rotate {
+                            object,
                             before: drag.pre_rotation,
                             after: self.rotation,
                         });
@@ -1126,6 +1350,7 @@ impl EditMachine {
                 DragKind::ScaleAxis(_) => {
                     if !triples_bit_identical(&self.scale, &drag.pre_scale) {
                         outcome.commits.push(EditCommit::Scale {
+                            object,
                             before: drag.pre_scale,
                             after: self.scale,
                         });
@@ -2025,7 +2250,7 @@ mod tests {
         // translation, and the machine now sits at the after.
         let committed = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
         assert_eq!(committed.drives, vec![super::InteractionDrive::End]);
-        let super::EditCommit::Move { before, after } = committed
+        let super::EditCommit::Move { before, after, .. } = committed
             .commits
             .first()
             .copied()
@@ -2702,6 +2927,74 @@ mod tests {
             machine.translation().map(f32::to_bits),
             minus_zero.map(f32::to_bits),
             "the cancel restored the pre-drag bits exactly"
+        );
+    }
+
+    /// WITNESS (F — the owner's sixth probe, the codex probe
+    /// `local_review_snap_zero`): a snapped scale gesture never
+    /// zeroes an axis or flips its sign — the FINAL SNAPPED RESULT
+    /// is the checked value (the ratio guard alone misses the snap
+    /// rounding onto the zero rung), and a gesture that would
+    /// produce one HOLDS the last valid scale (the working triple
+    /// unchanged, no commit, no dirty flag — the gesture stays live
+    /// and resumes when the pointer recovers). At the base tree the
+    /// scale-1.0 drag from the shaft coordinate 1.2 to 0.35 landed
+    /// the working scale at `[0, 1, 1]` — a zero scale authored
+    /// through a gesture.
+    #[test]
+    fn p0e2_f_a_snapped_scale_gesture_holds_the_last_valid_scale_at_zero() {
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        machine.set_snap(super::gizmo::SnapConfig {
+            translation: 0.0,
+            rotation_degrees: 0.0,
+            scale: 1.0,
+            invert: false,
+        });
+        machine.set_gizmo_mode(super::gizmo::GizmoMode::Scale);
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        // The shaft press at the coordinate 1.2, the drag to 0.35:
+        // the factor 0.2916… snaps onto the zero rung of the 1.0
+        // ladder — the gesture must HOLD the last valid scale.
+        let shaft = pixel_of([1.2, 0.5, 0.0]);
+        let target = pixel_of([0.35, 0.5, 0.0]);
+        machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            machine.drag.is_some(),
+            "the shaft press began the scale gesture"
+        );
+        machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            machine.scale()[0] > 0.0,
+            "the snapped gesture held the last valid scale (never zero): {:?}",
+            machine.scale()
+        );
+        assert_eq!(
+            machine.scale()[0].to_bits(),
+            1.0f32.to_bits(),
+            "the held scale is the pre-gesture value (the motion applied nothing)"
+        );
+        // The release commits NOTHING (the gesture produced no
+        // change — a held gesture is not an edit), and the working
+        // triple stays clean.
+        let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            outcome.commits.is_empty(),
+            "the held gesture committed no scale op"
+        );
+        assert!(!machine.dirty(), "the held gesture left no dirty flag");
+        // The positive control: a drag whose snapped result lands on
+        // a REAL rung still applies (the guard refuses exactly the
+        // zero and sign-flip shapes, never the ladder itself).
+        let doubled = pixel_of([2.4, 0.5, 0.0]);
+        machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        assert!(machine.drag.is_some());
+        machine.frame(&motion(pointer(doubled)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(
+            machine.scale()[0].to_bits(),
+            2.0f32.to_bits(),
+            "the doubled drag landed on the 2.0 rung of the ladder"
         );
     }
 }

@@ -5,7 +5,7 @@ use super::{EditOp, EditOutcome, ProjectService, SaveOutcome, ServiceError, Serv
 #[cfg(feature = "presentation")]
 use crate::app::ops::SceneOp;
 use crate::app::scene::{
-    AssetRef, SceneDefinition, SceneObject, composed_world_translation, triples_bit_identical,
+    AssetRef, SceneDefinition, SceneObject, composed_world_translation_over, triples_bit_identical,
 };
 #[cfg(feature = "presentation")]
 use engine_persist::AppendOutcome;
@@ -19,6 +19,37 @@ use engine_persist::AppendOutcome;
 /// measured boundary and the proposal live in DECISIONS
 /// (#author1-phase-1).
 pub(super) const REPARENT_WORLD_TOLERANCE: f32 = 1e-3;
+
+/// The members of the subtree rooted at `id` — the object and every
+/// descendant (P0-EDITOR-2 D, the reparent tolerance's scope): the
+/// objects whose composed worlds the parent edge moves. The walk is
+/// the admission's own marking shape over the id-sorted collection
+/// — each pass adopts the children of the members already adopted
+/// (bounded by the object-count ceiling and the forest depth, at
+/// the EVENT rate of the one reparent gesture; the members list is
+/// canonical by construction, adoption order = id-sorted document
+/// order, deterministic on every platform).
+fn subtree_members(objects: &[SceneObject], root: u64) -> Vec<u64> {
+    let mut members = vec![root];
+    // Each pass adopts the children of every adopted member; the
+    // loop runs at most the forest's depth times (the admission's
+    // acyclicity guarantee).
+    loop {
+        let mut adopted = false;
+        for object in objects {
+            if let Some(parent) = object.parent
+                && members.contains(&parent)
+                && !members.contains(&object.id)
+            {
+                members.push(object.id);
+                adopted = true;
+            }
+        }
+        if !adopted {
+            return members;
+        }
+    }
+}
 
 impl ProjectService {
     /// Applies one validated edit to the authored document and
@@ -487,19 +518,19 @@ impl ProjectService {
     }
 
     /// The schema ladder, step 3 + the owner's 2026-12-15 REPARENTING
-    /// RULING (Option A, world-position preservation): sets one
-    /// object's parent — `Some(id)` parents it to the held object,
-    /// `None` detaches it to a root — PRESERVING the object's
-    /// composed WORLD position by construction: the local
-    /// translation is recomputed as `world_old − world_new_parent`
-    /// (component-wise fixed-order f32 subtraction, deterministic on
-    /// every platform; a detach's new parent chain is empty, so the
-    /// local becomes the world itself). The op is ONE atomic
-    /// revision (both fields together through the D2 value seam —
-    /// a rejected op installs NEITHER field: the
-    /// cycle/self/dangling admission runs inside `with_object`
-    /// BEFORE any append, and the local arithmetic refuses
-    /// non-finite results BEFORE the successor is built). A
+    /// RULING (Option A, world-position preservation) + P0-EDITOR-2
+    /// (the owner's B and D laws): sets one object's parent —
+    /// `Some(id)` parents it to the held object, `None` detaches it
+    /// to a root — PRESERVING the object's composed WORLD position
+    /// by construction: the local translation is recomputed as
+    /// `world_old − world_new_parent` (component-wise fixed-order
+    /// f32 subtraction, deterministic on every platform; a detach's
+    /// new parent chain is empty, so the local becomes the world
+    /// itself). The op is ONE atomic revision (both fields together
+    /// through the D2 value seam — a rejected op installs NEITHER
+    /// field: the cycle/self/dangling admission runs inside
+    /// `with_object` BEFORE any append, and the local arithmetic
+    /// refuses non-finite results BEFORE the successor is built). A
     /// SAME-PARENT set is the document identity's own no-op (no
     /// arithmetic, nothing appended — the FA-24 law); a detach to
     /// `None` DROPS the section from the successor's bytes — a real
@@ -508,21 +539,46 @@ impl ProjectService {
     /// world poses through the preserved pose — the ruling's
     /// requirement 5).
     ///
-    /// THE WORLD-PRESERVATION TOLERANCE (the ruling's requirement 8,
-    /// the deterministic policy PROPOSED for the owner's
-    /// ratification): after the recompute the new chain's composed
-    /// world is re-derived and compared against `world_old` — a
-    /// cancellation error beyond `REPARENT_WORLD_TOLERANCE` on any
-    /// axis refuses the op TYPED before mutation (extreme finite
-    /// coordinates can produce MATERIAL displacement through f32
-    /// cancellation; the refusal names the boundary, never a silent
-    /// visual jump; the tolerance is on the ERROR, not on
-    /// coordinates). The measured boundary lives in the slice-(d)
-    /// witness and DECISIONS.
+    /// P0-EDITOR-2 (B): the recompute addresses the VISIBLE state —
+    /// `visible_locals` names every object whose pending working
+    /// local the author sees (the reparented object's own included),
+    /// and both the old world and the new parent's world compose
+    /// over them, so an Enter-accepted edit survives the reparenting
+    /// with its world pose intact. The empty set is the durable-only
+    /// form ([`Self::set_object_parent`]).
+    ///
+    /// THE WORLD-PRESERVATION TOLERANCE (the ruling's requirement 8
+    /// extended at P0-EDITOR-2 D to the ENTIRE affected subtree):
+    /// after the recompute, the new chain's composed world is
+    /// re-derived for the reparented object AND EVERY DESCENDANT —
+    /// the whole subtree the parent edge moves — and compared
+    /// against the old VISIBLE world: a cancellation error beyond
+    /// `REPARENT_WORLD_TOLERANCE` on any axis of any member, or a
+    /// member whose world cannot compose, refuses the op TYPED
+    /// before mutation (extreme finite coordinates can produce
+    /// MATERIAL displacement through f32 cancellation — a child at
+    /// local X = 1 under a subtree rooted at X = 0 reparented under
+    /// X = 1e8 snapped to 0 at the base tree, a 1.0 world error the
+    /// object-only check never saw; the refusal names the boundary,
+    /// never a silent visual jump; the tolerance is on the ERROR,
+    /// not on coordinates). The measured boundary lives in the
+    /// slice-(d) witness and DECISIONS.
     pub fn set_object_parent(
         &mut self,
         id: u64,
         parent: Option<u64>,
+    ) -> ServiceResult<SaveOutcome> {
+        self.set_object_parent_over(id, parent, &[])
+    }
+
+    /// The parent value op over the VISIBLE state — see
+    /// [`Self::set_object_parent`]'s doc for the whole law (the
+    /// P0-EDITOR-2 B/D paragraphs included).
+    pub fn set_object_parent_over(
+        &mut self,
+        id: u64,
+        parent: Option<u64>,
+        visible_locals: &[(u64, [f32; 3])],
     ) -> ServiceResult<SaveOutcome> {
         self.ensure_writable()?;
         let Some(mut object) = self.settable_object(id) else {
@@ -539,10 +595,25 @@ impl ProjectService {
             return self.save_document(&edited);
         }
         let objects = self.document.objects();
+        // The visible-state local lookup (P0-EDITOR-2 B): a pending
+        // local answers first, the durable document below — the
+        // recompute addresses the pose the author sees.
+        let local_of = |queried: u64| -> Option<[f32; 3]> {
+            visible_locals
+                .iter()
+                .find(|(held, _)| *held == queried)
+                .map(|(_, local)| *local)
+                .or_else(|| {
+                    objects
+                        .iter()
+                        .find(|object| object.id == queried)
+                        .map(|object| object.translation)
+                })
+        };
         // The OLD chain's composed world (None only for an id the
         // document does not hold — the lookup above proved it held).
-        let world_old =
-            composed_world_translation(objects, id).expect("the settable object's chain composes");
+        let world_old = composed_world_translation_over(objects, id, &local_of)
+            .expect("the settable object's chain composes");
         // The NEW chain's parent world: the new parent's composed
         // pose (a root's new chain is empty). An UNKNOWN parent
         // names the admission's own dangling rule — the plain value
@@ -550,16 +621,18 @@ impl ProjectService {
         // installed either way.
         let parent_world = match parent {
             None => None,
-            Some(new_parent) => match composed_world_translation(objects, new_parent) {
-                Some(world) => Some(world),
-                None => {
-                    object.parent = parent;
-                    let edited = self.document.with_object(object).map_err(|error| {
-                        ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
-                    })?;
-                    return self.save_document(&edited);
+            Some(new_parent) => {
+                match composed_world_translation_over(objects, new_parent, &local_of) {
+                    Some(world) => Some(world),
+                    None => {
+                        object.parent = parent;
+                        let edited = self.document.with_object(object).map_err(|error| {
+                            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+                        })?;
+                        return self.save_document(&edited);
+                    }
                 }
-            },
+            }
         };
         // The world-preserving local: world_old − parent_world
         // (component-wise, fixed order; the detach keeps the world).
@@ -587,24 +660,57 @@ impl ProjectService {
         let edited = self.document.with_object(object).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
-        // The world-preservation tolerance (the ruling's requirement
-        // 8, the deterministic policy PROPOSED for the owner's
-        // ratification): re-derive the composed world under the
-        // ADMITTED successor's new chain and refuse a MATERIAL
-        // displacement — extreme finite coordinates can produce one
-        // through f32 cancellation; the refusal names the boundary,
-        // never a silent visual jump (the tolerance is on the ERROR,
-        // not on coordinates). The measured boundary lives in the
-        // slice-(d) witness and DECISIONS.
-        let world_new = composed_world_translation(edited.objects(), id)
-            .expect("the admitted successor's chain composes");
-        for axis in 0..3 {
-            if (world_new[axis] - world_old[axis]).abs() > REPARENT_WORLD_TOLERANCE {
-                return Err(ServiceError::Refusal(format!(
-                    "the reparent cannot preserve the world position within the \
-                     {REPARENT_WORLD_TOLERANCE} tolerance (axis {axis} would move by {})",
-                    (world_new[axis] - world_old[axis]).abs()
-                )));
+        // The world-preservation tolerance over the ENTIRE affected
+        // subtree (P0-EDITOR-2 D): the reparented object and every
+        // descendant — the members the parent edge moves — each
+        // compare the ADMITTED successor's composed world (the
+        // object's new local durable in it; the other pending
+        // locals still substituting, the visible state) against the
+        // old VISIBLE world. A member that cannot compose, or an
+        // axis beyond the tolerance, refuses ATOMICALLY before the
+        // append (nothing installed, descendant locals untouched).
+        let subtree = subtree_members(edited.objects(), id);
+        let successor_local_of = |queried: u64| -> Option<[f32; 3]> {
+            if queried == id {
+                // The successor holds the recomputed local; a
+                // substitution entry for the object itself is the
+                // pre-op pose it replaces.
+                return edited
+                    .objects()
+                    .iter()
+                    .find(|object| object.id == queried)
+                    .map(|object| object.translation);
+            }
+            local_of(queried)
+        };
+        for member in subtree {
+            let old_world = composed_world_translation_over(objects, member, &local_of)
+                .ok_or_else(|| {
+                    ServiceError::Refusal(format!(
+                        "the reparent cannot compose the world of the object {member}"
+                    ))
+                })?;
+            let new_world =
+                composed_world_translation_over(edited.objects(), member, &successor_local_of)
+                    .ok_or_else(|| {
+                        ServiceError::Refusal(format!(
+                            "the reparent cannot compose the world of the object {member}"
+                        ))
+                    })?;
+            if !new_world.iter().all(|value| value.is_finite()) {
+                return Err(ServiceError::Refusal(
+                    "the reparent would compute a non-finite world position".to_owned(),
+                ));
+            }
+            for axis in 0..3 {
+                if (new_world[axis] - old_world[axis]).abs() > REPARENT_WORLD_TOLERANCE {
+                    return Err(ServiceError::Refusal(format!(
+                        "the reparent cannot preserve the world position within the \
+                         {REPARENT_WORLD_TOLERANCE} tolerance (the subtree member {member} \
+                         would move by {} on axis {axis})",
+                        (new_world[axis] - old_world[axis]).abs()
+                    )));
+                }
             }
         }
         self.save_document(&edited)
@@ -818,6 +924,55 @@ impl ProjectService {
         }
         let outcome = self.append_document(&edited)?;
         Self::require_accepted(outcome).map(Some)
+    }
+
+    /// TEST-ONLY (the P0-EDITOR-2 audit's failed-save leg): arms the
+    /// REAL sqlite commit-failure fault on one append attempt
+    /// through a second medium handle — the same fault-seam
+    /// discipline `append_document_for_test` records (the service
+    /// battery) — and absorbs the resulting `Unknown` exactly as
+    /// the production append path absorbs it: the write channel
+    /// closes until reopen and the recovery obligation sets. The
+    /// hub's next Save gesture then refuses typed through the same
+    /// door every production append takes (the uncertain write
+    /// protection, driven end-to-end). The presentation composition
+    /// alone (the hub battery is its consumer).
+    #[cfg(all(test, feature = "presentation"))]
+    pub(crate) fn enter_uncertain_commit_for_test(&mut self) -> ServiceResult<()> {
+        use engine_persist::{
+            AppendOutcome, SqliteFaultAction, SqliteFaultControl, SqliteFaultPoint, SqliteMedium,
+            SqliteMediumConfig,
+        };
+        let fault = SqliteFaultControl::new().arm(
+            SqliteFaultPoint::CommitFailure,
+            SqliteFaultAction::InjectError,
+        );
+        let mut medium = SqliteMedium::open_with(
+            self.root().join("store.db"),
+            &SqliteMediumConfig::default(),
+            Some(fault),
+        )
+        .map_err(|error| ServiceError::Refusal(format!("open project database: {error}")))?;
+        let outcome = crate::app::scene::save_document(
+            &mut medium,
+            &self.document,
+            self.runtime.spine.clock().as_u64(),
+        )
+        .map_err(ServiceError::Refusal)?;
+        match outcome {
+            AppendOutcome::Accepted { .. } => Err(ServiceError::Refusal(
+                "the fault seam did not fire".to_owned(),
+            )),
+            AppendOutcome::Unknown { .. } => {
+                self.recovery_required = true;
+                self.write_refusal = Some(outcome);
+                self.head_stores_document = false;
+                Ok(())
+            }
+            other => Err(ServiceError::Refusal(format!(
+                "the fault seam produced an unexpected outcome: {other:?}"
+            ))),
+        }
     }
 
     /// The offerable undo depth (in-session stack + recovered tail).

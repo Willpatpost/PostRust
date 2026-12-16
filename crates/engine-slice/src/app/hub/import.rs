@@ -175,7 +175,25 @@ impl Hub {
                 return;
             }
         };
-        if let Err(error) = state.service.attach_asset(reference) {
+        // P0-EDITOR-2 (the owner's finding 4): the attach addresses
+        // the SELECTION — the outliner's stable id, falling back to
+        // the document's first object when nothing is selected (the
+        // D2 compatibility view's own target, the M5 flow's born
+        // crate; the empty scene takes the service's explicit
+        // refusal at the door).
+        let target = state
+            .outliner
+            .selected()
+            .or_else(|| state.service.objects().first().map(|object| object.id));
+        let attach = match target {
+            Some(target) => state.service.attach_asset(target, reference),
+            None => Err(crate::app::ServiceError::Refusal(
+                "the empty scene holds no object to reference assets on — create an \
+                 object first"
+                    .to_owned(),
+            )),
+        };
+        if let Err(error) = attach {
             self.error = Some(format!("Attach the mesh reference. {error}"));
             self.refocus_path_field();
             return;

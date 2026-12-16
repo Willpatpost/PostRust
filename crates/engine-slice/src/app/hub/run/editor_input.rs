@@ -1701,7 +1701,7 @@ mod tests {
     }
 
     #[test]
-    fn recovered_undo_and_redo_keep_their_target_across_save() {
+    fn structural_history_recovers_and_serves_in_revision_order_at_the_hub() {
         use crate::app::ProjectService;
         let root = scratch_root();
         let dir = root.join("Project");
@@ -1716,9 +1716,28 @@ mod tests {
         service.close().unwrap();
         let mut hub = test_hub(&root);
         hub.opened_project(ProjectService::open(&dir));
+        // P0-EDITOR-2 (the owner's C law — the whole-document walk):
+        // the chain [create, remove, move, restore] recovers EVERY
+        // transition as its own op in revision order — the base
+        // tree's first-object projection offered only the move
+        // (across the structural edits it could not see, the
+        // directive's forbidden shape) while dropping the rest.
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!()
+            };
+            assert_eq!(
+                state.undo_depth(),
+                4,
+                "the create, the removal, the move, and the restore each recovered"
+            );
+        }
         let mut batch = EditorInput::default();
         let mut input = InputState::new();
         let mut geometry = LAUNCH;
+        // The newest step is the RESTORE (a structural op): its undo
+        // removes the restored object again — the machine retargets
+        // honestly (the displace arm).
         batch.begin(&mut hub);
         dispatch(
             &mut batch,
@@ -1727,15 +1746,51 @@ mod tests {
             &mut hub,
             key(Keycode::Z, KeyModifiers::LCTRLMOD),
         );
-        let Screen::Project(state) = &hub.screen else {
-            panic!()
-        };
-        assert_eq!(state.edit.translation(), first.translation);
-        assert_eq!(
-            state.service.object_with(second).unwrap().translation,
-            [10., 0., 0.]
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!()
+            };
+            assert!(
+                state.service.object_with(first.id).is_none(),
+                "the restore's undo removed the restored object (the structural op's inverse)"
+            );
+            assert_eq!(
+                state.edit.held(),
+                second,
+                "the machine retargeted to the first remaining object"
+            );
+            assert_eq!(
+                state.service.object_with(second).unwrap().translation,
+                [20., 0., 0.],
+                "the move below the restore is untouched by its undo"
+            );
+        }
+        // The next step is the MOVE (the value edit below the
+        // structural edits — reachable, never skipped across them).
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Z, KeyModifiers::LCTRLMOD),
         );
-        for (keycode, x) in [(Keycode::Y, 20.), (Keycode::Z, 10.)] {
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!()
+            };
+            assert_eq!(
+                state.service.object_with(second).unwrap().translation,
+                [10., 0., 0.],
+                "the move's undo restored the pre-move translation (across the \
+                 structural boundary — nothing skipped)"
+            );
+        }
+        // The redo branch re-applies both: the move, then the
+        // restore (the object returns verbatim, selected in both
+        // places — the D3 restore semantics).
+        for keycode in [Keycode::Y, Keycode::Y] {
+            batch.begin(&mut hub);
             dispatch(
                 &mut batch,
                 &mut input,
@@ -1743,15 +1798,24 @@ mod tests {
                 &mut hub,
                 key(keycode, KeyModifiers::LCTRLMOD),
             );
+        }
+        {
             let Screen::Project(state) = &hub.screen else {
                 panic!()
             };
-            assert_eq!(state.edit.translation(), first.translation);
             assert_eq!(
                 state.service.object_with(second).unwrap().translation,
-                [x, 0., 0.]
+                [20., 0., 0.],
+                "the redo re-applied the move"
             );
+            let restored = state
+                .service
+                .object_with(first.id)
+                .expect("the redo re-applied the restore");
+            assert_eq!(restored.translation, first.translation);
         }
+        // The save is the honest no-op it always was: nothing
+        // changed since the redos re-applied the recovered state.
         dispatch(
             &mut batch,
             &mut input,
@@ -1763,7 +1827,7 @@ mod tests {
         let service = ProjectService::open(&dir).unwrap();
         assert_eq!(
             service.object_with(second).unwrap().translation,
-            [10., 0., 0.]
+            [20., 0., 0.]
         );
         assert_eq!(service.object().translation, first.translation);
         service.close().unwrap();
@@ -1806,19 +1870,53 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
-    fn removed_targets_leave_no_undo_before_or_after_reopen() {
+    fn removed_targets_leave_no_in_session_undo_and_recover_their_removal_across_reopen() {
         use crate::app::ProjectService;
         let root = scratch_root();
         let dir = root.join("Project");
         let mut service = ProjectService::create(&dir).unwrap();
         service.move_object(1, [42., 0., 0.]).unwrap();
         service.remove_object(1).unwrap();
+        // The IN-SESSION law (the removal's own forgetting): the
+        // live op stack and the recovered tail both drop the
+        // removed object's steps — an undo for an object that is
+        // not there can only refuse.
         assert!(!service.can_undo());
         service.close().unwrap();
+        // P0-EDITOR-2 (the whole-document walk): the REOPEN recovers
+        // the removal itself as its own structural op (the base
+        // tree's first-object projection recovered nothing — the
+        // removal was invisible to it), so the delete is undoable
+        // across the restart: the removal's inverse restores the
+        // object verbatim, and the move below it follows in
+        // revision order.
         let mut service = ProjectService::open(&dir).unwrap();
-        assert_eq!(service.undo_depth(), 0);
-        assert!(!service.undo().unwrap().applied);
-        assert!(!service.can_undo());
+        assert_eq!(
+            service.undo_depth(),
+            2,
+            "the removal and the move recovered"
+        );
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(
+            step.object,
+            Some(1),
+            "the newest recovered step is the removal"
+        );
+        assert_eq!(
+            service.object_with(1).unwrap().translation,
+            [42., 0., 0.],
+            "the removal's inverse restored the recorded value verbatim"
+        );
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(step.object, Some(1), "the move below the removal follows");
+        assert_eq!(
+            service.object_with(1).unwrap().translation,
+            [0.0, 0.0, 0.0],
+            "the move's inverse restored the born translation"
+        );
+        assert!(!service.can_undo(), "the recovered history drained exactly");
         service.close().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -3857,14 +3955,16 @@ mod tests {
                 "the redo re-applied the recorded forward pair verbatim"
             );
         }
-        // DURABILITY + THE RECOVERY SAFETY (requirement 3): the
-        // hierarchy survives the reopen, and the recovery offers NO
-        // phantom translation undo for the reparented FIRST object
-        // (a fresh project whose first object's local changed ONLY
-        // by the attach arithmetic recovers an EMPTY tail — the
-        // walk's parent-skip).
+        // DURABILITY + THE RECOVERY SAFETY (requirement 3,
+        // P0-EDITOR-2's whole-document walk): the hierarchy survives
+        // the reopen, and the recovery serves the reparent chain's
+        // history as COMBINED ops in revision order — every step
+        // restores a parent EDGE with its local (never the phantom
+        // translation-only undo the ruling's requirement 3 forbids;
+        // the base tree's first-object projection hid the whole
+        // chain, offering nothing where the combined ops belong).
         hub.close_project().unwrap();
-        let reopened = ProjectService::open(&project).unwrap();
+        let mut reopened = ProjectService::open(&project).unwrap();
         assert_eq!(
             reopened.object_with(3).unwrap().parent,
             Some(2),
@@ -3879,10 +3979,47 @@ mod tests {
             [1.0, 0.0, 1.0].map(f32::to_bits),
             "the recomputed local survived the reopen"
         );
+        let depth = reopened.undo_depth();
+        assert!(
+            depth == 7,
+            "the whole-document walk serves the reparent chain's history (the two \
+             creates below the attaches included): {depth}"
+        );
+        // The recovered walk restores the recorded state in LIFO
+        // order — the five reparent transitions this witness drove
+        // (the redo, the two undos, the two attaches), then the two
+        // creates below them (each its own structural op: its undo
+        // removes the minted object).
+        let mut restored = Vec::new();
+        for _ in 0..depth {
+            let step = reopened.undo().unwrap();
+            assert!(step.applied);
+            let id = step.object.expect("a recovered step names its object");
+            assert!(
+                id == 2 || id == 3,
+                "no first-object phantom step: the step named {id}"
+            );
+            assert_eq!(step.rotation, None, "no rotation step in a reparent chain");
+            assert_eq!(step.scale, None, "no scale step in a reparent chain");
+            restored.push((id, reopened.object_with(id).map(|object| object.parent)));
+        }
         assert_eq!(
-            reopened.undo_depth(),
-            0,
-            "the recovery offered no phantom translation undo for the reparent chain"
+            restored,
+            vec![
+                (3, Some(None)),
+                (3, Some(Some(2))),
+                (2, Some(Some(1))),
+                (2, Some(None)),
+                (3, Some(None)),
+                (3, None),
+                (2, None),
+            ],
+            "the combined ops restored the recorded parent edges in revision order, \
+             then the creates' undos removed the minted objects"
+        );
+        assert!(
+            !reopened.can_undo(),
+            "the recovered history drained exactly"
         );
         reopened.close().unwrap();
         std::fs::remove_dir_all(root).unwrap();
