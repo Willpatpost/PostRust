@@ -4747,7 +4747,7 @@ durable at commit).
 ## ASSET-GC — the non-destructive asset inventory and retention-policy design (2026-12-15)
 
 **The mandate.** The owner's standing ruling (the 2026-12-14 product-expansion
-directive, recorded at [P0-EDITOR](#p0-editor--the-2026-12-14-product-expansion-owner-directive-2026-12-14t2330z-at-1233599)'s standing-rulings block): *"asset GC —
+directive, recorded at [P0-EDITOR](#p0-editor--the-2026-12-14-product-expansion-owner-directive-2026-12-14t2330z-at-12335999)'s standing-rulings block): *"asset GC —
 non-destructive inventory + retention design ONLY (protect
 saved heads/recoverable history/undo-reachable/backups/shared refs/in-flight
 publication; no destructive collection w/o separate authorization)."* This
@@ -4976,7 +4976,9 @@ documentation only.
 
 ### 5. Reproduction
 
-At `ed5588b1` (this PR's base), with the commands embedded in each
+At `ed5588b1` (the pinned read-only survey tree — the PR's original
+base; the rebased head's merge-base is `c72b1fd1`), with the commands
+embedded in each
 evidence file under `~/.local/state/opencode/assetgc-evidence/`:
 `census-domain-tags.txt` (every `postrust/` + `sektor7/` wire-domain
 tag — the persisted-family inventory, 30 `postrust/` + 32 `sektor7/`
