@@ -19,9 +19,9 @@ use crate::app::edit;
 use crate::app::nav::{EditorNav, NavCamera, NavGates};
 
 use super::composition::{object_references, read_placed_mesh};
+use super::gizmo;
 use super::view::{HubView, Layout, MENU_SIZE};
 use super::viewport;
-use super::gizmo;
 use super::{Hub, PreferencesStore, ProjectScreen, Screen, play_submission, push_play_crate};
 use editor_input::{EditorInput, Geometry};
 

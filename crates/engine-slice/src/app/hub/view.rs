@@ -757,8 +757,11 @@ impl HubView {
                 gizmo::GizmoMode::Rotate => hub.preferences.snap_rotation(),
                 gizmo::GizmoMode::Scale => hub.preferences.snap_scale(),
             };
+            // The overlay font is ASCII-only — the degree sign
+            // would render as "?" (the review's presentation LOW):
+            // spell the rotation step's unit.
             let unit = if state.edit.gizmo_mode() == gizmo::GizmoMode::Rotate {
-                "°"
+                " deg"
             } else {
                 ""
             };
