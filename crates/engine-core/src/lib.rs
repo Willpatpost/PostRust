@@ -102,9 +102,10 @@ pub use event::{
 pub use fingerprint::Fingerprinter;
 pub use interaction::{InteractionQuery, InteractionTarget, select_target};
 pub use player::{
-    CAMERA_BACKOFF, CAMERA_MARGIN, CameraMode, CameraPose, CollisionWorld, DriveStep, MoveIntent,
-    PlayerConfig, PlayerDriver, PlayerState, StaticCollider, StepOutcome, TraceEntry, camera_pose,
-    camera_pose_obstructed, look_direction, player_box, step_player,
+    CAMERA_BACKOFF, CAMERA_MARGIN, CameraMode, CameraPose, CollisionWorld, DriveStep,
+    DriverContinuation, MoveIntent, PlayerConfig, PlayerDriver, PlayerState, StaticCollider,
+    StepOutcome, TraceEntry, camera_pose, camera_pose_obstructed, look_direction, player_box,
+    scripted_look_state, step_player,
 };
 /// The engine's bit-portable `(sin, cos)` pair for a finite `f32`
 /// radian angle — the integration tier's import of the hand-rolled

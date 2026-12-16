@@ -229,6 +229,19 @@ fn crate_body_spec(crate_translation: [f32; 3]) -> BodySpec {
     }
 }
 
+/// The play session's dynamics-snapshot byte ceiling (the owner's
+/// ratified L1, directive 2026-12-18 §3): the one-crate
+/// `engine-core/dynamics-save/1` snapshot is EXACTLY this many bytes
+/// (domain tag 35, version 4, watermark 4, tick 8, refused 8, count
+/// 8, and the one 57-byte body — measured constant across 151
+/// sampled ticks, the arithmetic closing exactly), so a longer input
+/// is not this session's form. The ceiling refuses BEFORE decode at
+/// BOTH restore doors; shorter malformed inputs stay with the
+/// existing validation (the ceiling never short-circuits a length a
+/// legitimate form could carry). Wire evolution stays version-gated
+/// (a `/2` form is a new contract with its own explicit ceiling).
+pub(crate) const MAX_DYNAMICS_SNAPSHOT_BYTES: usize = 124;
+
 /// The decoded snapshot's admission at the session boundary. Two
 /// gates, both BEFORE anything is installed: the world-level counters
 /// must leave the session advanceable (a counter at u64::MAX cannot
@@ -350,6 +363,13 @@ pub enum RestoreDynamicsError {
     /// — the decoded state is valid, but its next increment would
     /// overflow (a deferred panic the boundary refuses instead).
     NonAdvanceable { counter: NonAdvanceableCounter },
+    /// The snapshot's byte length exceeds the play session's form
+    /// (the owner's ratified L1 ceiling): the one-crate snapshot is
+    /// exactly 124 bytes (the session's form constant), so a longer
+    /// input is not this session's form — refused BEFORE decode, at
+    /// both restore doors. The prior session is left unchanged, as
+    /// every refusal leaves it.
+    OverBudget { len: usize, max: usize },
 }
 
 /// The authored-crate property a single restored body failed to
@@ -424,6 +444,11 @@ impl fmt::Display for RestoreDynamicsError {
                 "the snapshot's {counter} counter sits at u64::MAX, so this session cannot \
                  advance it another step; the prior session was left unchanged"
             ),
+            Self::OverBudget { len, max } => write!(
+                f,
+                "the dynamics snapshot is {len} bytes, beyond this session's {max}-byte form; \
+                 the prior session was left unchanged"
+            ),
         }
     }
 }
@@ -435,7 +460,8 @@ impl std::error::Error for RestoreDynamicsError {
             Self::ZeroBodies
             | Self::MultipleBodies { .. }
             | Self::IncompatibleCrate { .. }
-            | Self::NonAdvanceable { .. } => None,
+            | Self::NonAdvanceable { .. }
+            | Self::OverBudget { .. } => None,
         }
     }
 }
@@ -791,6 +817,14 @@ impl PlaySession {
         self.driver.trace_fingerprint_hex()
     }
 
+    /// The driver's continuation state (G, the owner's 2026-12-18
+    /// directive): the execution-affecting fields the per-tick
+    /// digests do not cover — the replay-checkpoint anchor
+    /// validation's comparison input.
+    pub(crate) fn driver_continuation(&self) -> engine_core::DriverContinuation {
+        self.driver.continuation()
+    }
+
     /// The dynamic crate's box (min, max) — the world mirror's source
     /// and the renderer's fallback-box read. The session's only
     /// body, by construction.
@@ -840,6 +874,16 @@ impl PlaySession {
     /// (a state the session cannot advance another step) is a typed
     /// refusal; a refusal leaves this session completely unchanged.
     pub fn restore_dynamics_state(&mut self, bytes: &[u8]) -> Result<(), RestoreDynamicsError> {
+        // The owner's ratified L1 ceiling, BEFORE decode: the one-crate
+        // snapshot is exactly 124 bytes, so a longer input is not this
+        // session's form — fail-closed and fail-fast (shorter
+        // malformed inputs stay with the decoder's own validation).
+        if bytes.len() > MAX_DYNAMICS_SNAPSHOT_BYTES {
+            return Err(RestoreDynamicsError::OverBudget {
+                len: bytes.len(),
+                max: MAX_DYNAMICS_SNAPSHOT_BYTES,
+            });
+        }
         let mut decoder = engine_core::Decoder::new(bytes);
         let restored = DynamicsWorld::decode(&mut decoder, room_dynamics_config())?;
         let body = admitted_restored_state(&restored)?;
@@ -906,6 +950,16 @@ impl PlaySession {
         let blob = decoder
             .read_bytes(engine_core::wire::MAX_BYTE_LEN, "replay-checkpoint")
             .map_err(RestoreDynamicsError::Decode)?;
+        // The owner's ratified L1 ceiling at the checkpoint door, on
+        // the SAME form the mid-course door checks (the section is
+        // the one-crate snapshot; the framing prefix is not part of
+        // the snapshot's own length).
+        if blob.len() > MAX_DYNAMICS_SNAPSHOT_BYTES {
+            return Err(RestoreDynamicsError::OverBudget {
+                len: blob.len(),
+                max: MAX_DYNAMICS_SNAPSHOT_BYTES,
+            });
+        }
         let mut dynamics_decoder = engine_core::Decoder::new(blob);
         let dynamics = DynamicsWorld::decode(&mut dynamics_decoder, room_dynamics_config())?;
         let body = admitted_restored_state(&dynamics)?;
@@ -926,6 +980,44 @@ impl PlaySession {
             step_requested: false,
         })
     }
+}
+
+/// The EXPECTED driver continuation after `ticks` scripted ticks of
+/// a recorder-shaped drive (G's verified reconstruction,
+/// format-free): the look state folds the report's own intent table
+/// through the exact `step_player` application
+/// ([`engine_core::scripted_look_state`] — the honest-anchor
+/// equality the seek battery pins is the no-drift proof), and the
+/// pending inputs are empty with the scripted pose held — the
+/// scripted path consumes every intent inline
+/// (`run_headless` → `tick`) and sets the hold after any nonempty
+/// run, which is exactly the shape the recorder's checkpoints carry
+/// at every cadence boundary.
+pub(crate) fn expected_scripted_continuation(
+    ticks: u64,
+    intent_at: impl Fn(u64) -> Option<engine_core::MoveIntent>,
+) -> Option<engine_core::DriverContinuation> {
+    let spawn = PlayerState::spawn(PLAYER_SPAWN_FEET);
+    // The fold is fail-closed on coverage: every tick the fold reads
+    // must sit under the intent table (a gap refuses the validation
+    // rather than folding a zeroed intent over it — the same guard
+    // the forward replay applies).
+    let mut yaw = spawn.yaw;
+    let mut pitch = spawn.pitch;
+    for tick in 0..ticks {
+        let intent = intent_at(tick)?;
+        let (tick_yaw, tick_pitch) =
+            engine_core::scripted_look_state(yaw, pitch, &demo_player_config(), 1, |_| intent);
+        yaw = tick_yaw;
+        pitch = tick_pitch;
+    }
+    Some(engine_core::DriverContinuation {
+        yaw,
+        pitch,
+        pending_look: (0.0, 0.0),
+        pending_jump: false,
+        hold_scripted_pose: true,
+    })
 }
 
 /// The play world derived from the authored scene: the ground plane
@@ -1740,6 +1832,14 @@ mod tests {
     /// D3 — THE MULTIPLE-BODY SNAPSHOT: a valid dynamics world with
     /// two bodies is also incompatible with the one-crate session;
     /// it is a typed refusal, never a partial install.
+    /// [RATIFIED-AMENDED, the owner's L1 precedence ruling] The
+    /// PUBLIC door now refuses this crafted snapshot OVER BUDGET
+    /// first — two bodies ride 181 wire bytes, beyond the session's
+    /// 124-byte form, so the byte ceiling fires before the admission
+    /// walk (the diagnostic change the ratification documents). The
+    /// multiple-body validation itself is preserved DIRECTLY at the
+    /// admission layer (the witness below), and the public refusal
+    /// is independently proven session-unchanged here.
     #[test]
     fn a_multiple_body_dynamics_snapshot_is_refused_and_the_session_is_preserved() {
         let mut session = PlaySession::start([0.0, 0.0, -1.0]);
@@ -1754,12 +1854,91 @@ mod tests {
         world
             .add_body(&crate_body_spec([1.0, 0.0, -1.0]))
             .expect("the second fixture body admits");
+        let snapshot = encode_world(&world);
+        assert_eq!(
+            snapshot.len(),
+            MAX_DYNAMICS_SNAPSHOT_BYTES + 57,
+            "the two-body snapshot is one body over the session's form"
+        );
 
         assert_eq!(
-            session.restore_dynamics_state(&encode_world(&world)),
-            Err(RestoreDynamicsError::MultipleBodies { count: 2 })
+            session.restore_dynamics_state(&snapshot),
+            Err(RestoreDynamicsError::OverBudget {
+                len: snapshot.len(),
+                max: MAX_DYNAMICS_SNAPSHOT_BYTES,
+            })
         );
         before.assert_preserved(&session, "the multiple-body snapshot");
+    }
+
+    /// D3, the ADMISSION-LAYER half of the multiple-body validation
+    /// (the owner's L1 amendment: the specific multiple-body test is
+    /// preserved directly at the admission layer, where the byte
+    /// ceiling does not intervene): a constructed two-body world
+    /// through `admitted_restored_state` refuses `MultipleBodies`
+    /// with its exact count — the arm keeps its teeth.
+    #[test]
+    fn the_admission_layer_refuses_multiple_bodies_directly() {
+        let mut world = DynamicsWorld::new(room_dynamics_config());
+        world
+            .add_body(&crate_body_spec([0.0, 0.0, -1.0]))
+            .expect("the first fixture body admits");
+        world
+            .add_body(&crate_body_spec([1.0, 0.0, -1.0]))
+            .expect("the second fixture body admits");
+        assert_eq!(
+            admitted_restored_state(&world),
+            Err(RestoreDynamicsError::MultipleBodies { count: 2 })
+        );
+    }
+
+    /// L1 (the owner's ratified ceiling): the play session's snapshot
+    /// is EXACTLY 124 bytes — the at-limit form restores, and one
+    /// byte beyond refuses OVER BUDGET before decode (shorter
+    /// malformed inputs stay with the decoder's own validation: the
+    /// trailing-byte class below keeps its decode-side class).
+    #[test]
+    fn the_snapshot_byte_ceiling_is_exact_and_fail_fast() {
+        let mut session = PlaySession::start([0.0, 0.0, -1.0]);
+        for _ in 0..20 {
+            session.frame(frame_ns(TICK_PERIOD_NS), forward());
+        }
+        let saved = session.dynamics_state();
+        assert_eq!(
+            saved.len(),
+            MAX_DYNAMICS_SNAPSHOT_BYTES,
+            "the one-crate snapshot is exactly the session's form"
+        );
+
+        // The at-limit form re-admits (the honest round trip).
+        let mut restored = PlaySession::start([0.0, 0.0, -1.0]);
+        restored
+            .restore_dynamics_state(&saved)
+            .expect("the at-limit snapshot restores");
+
+        // One byte over: the ceiling refuses BEFORE decode — the
+        // session unchanged.
+        let before = SessionWitness::capture(&session);
+        let mut padded = saved.clone();
+        padded.push(0xAA);
+        assert_eq!(
+            session.restore_dynamics_state(&padded),
+            Err(RestoreDynamicsError::OverBudget {
+                len: padded.len(),
+                max: MAX_DYNAMICS_SNAPSHOT_BYTES,
+            })
+        );
+        before.assert_preserved(&session, "the over-budget snapshot");
+
+        // Shorter malformed stays the decoder's own class: a
+        // truncated snapshot is a decode refusal (Truncated), never
+        // the ceiling's.
+        assert!(matches!(
+            session.restore_dynamics_state(&saved[..saved.len() - 1]),
+            Err(RestoreDynamicsError::Decode(
+                engine_core::SaveError::Truncated
+            ))
+        ));
     }
 
     /// D3 — THE INCOMPATIBLE SINGLE BODY: exactly one body is not

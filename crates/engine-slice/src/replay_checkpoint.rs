@@ -105,6 +105,36 @@ pub const CHECKPOINT_CADENCE_TICKS: u64 = 30;
 /// report's own tick-0 snapshot).
 pub const CHECKPOINT_RETENTION: usize = 5;
 
+/// The checkpoint wire's FIXED byte overhead (the owner's ratified
+/// L2 ceiling's closed form, MEASURED: the recorder's own retained
+/// files match `342 + 26·boundary` exactly at every cadence
+/// boundary — probe-verified at boundaries 90..210 of the canonical
+/// package; the per-tick slope is the trace entry's 26 wire bytes).
+/// The boundary-consistent ceiling this constant defines refuses a
+/// padded or foreign file BEFORE any full-file read (the owner's
+/// bounded-read amendment closing seek_anchor's whole-file defect).
+/// Future checkpoint format evolution revisits this constant
+/// explicitly — a versioned contract, never a silent widening.
+pub const CHECKPOINT_FIXED_WIRE_BYTES: u64 = 342;
+
+/// The checkpoint wire's per-boundary-tick byte slope (one trace
+/// entry per executed tick — the recorder's sessions record the
+/// trace, so a checkpoint filed at boundary T carries exactly T
+/// entries).
+pub const CHECKPOINT_TRACE_BYTES_PER_TICK: u64 = 26;
+
+/// The boundary-consistent byte ceiling for a checkpoint filed at
+/// `boundary` (the owner's ratified L2): `342 + 26·boundary`, with
+/// CHECKED arithmetic — a boundary tick near u64::MAX cannot wrap
+/// the budget into an accepting value (the None is the typed
+/// overflow refusal's input; the file-name parser admits any u64,
+/// so the arm is reachable defense-in-depth for direct callers).
+fn checkpoint_byte_ceiling(boundary: u64) -> Option<u64> {
+    CHECKPOINT_TRACE_BYTES_PER_TICK
+        .checked_mul(boundary)
+        .and_then(|slope| slope.checked_add(CHECKPOINT_FIXED_WIRE_BYTES))
+}
+
 // ------------------------------------------------------------------
 // The record side
 // ------------------------------------------------------------------
@@ -284,6 +314,16 @@ pub enum CheckpointRefusal {
     /// noncanonical flag or discriminant, a wrong domain tag — the
     /// house `SaveError` surface, named with the file).
     Malformed { file: String, reason: String },
+    /// The file's byte length exceeds the boundary-consistent
+    /// ceiling `342 + 26·boundary` (the owner's ratified L2): a
+    /// padded or foreign artifact, refused before any walk — and,
+    /// on the seek path, before the file is read at all.
+    OverBudget { file: String, len: u64, max: u64 },
+    /// The closed-form ceiling itself is not representable for the
+    /// boundary the file names (checked arithmetic refusing a
+    /// near-u64::MAX boundary tick — the typed overflow refusal the
+    /// owner's L2 amendment requires; never a wrap into acceptance).
+    Overflow { file: String, boundary: u64 },
 }
 
 /// Resumes a session for a seek to `target`: the nearest retained
@@ -314,6 +354,26 @@ pub fn seek_anchor(
         .and_then(|name| name.to_str())
         .unwrap_or("checkpoint")
         .to_owned();
+    // THE BOUNDED FILE READ (the owner's ratified L2 amendment,
+    // closing the whole-file-read defect): the ceiling is decided
+    // from the boundary FIRST — with checked arithmetic and a typed
+    // overflow refusal — and only an in-budget file is read. The
+    // stat is metadata only; no content is allocated for a file the
+    // ceiling already refuses.
+    let Some(ceiling) = checkpoint_byte_ceiling(boundary) else {
+        return Ok(Err(CheckpointRefusal::Overflow {
+            file: file.clone(),
+            boundary,
+        }));
+    };
+    let len = std::fs::metadata(&path)?.len();
+    if len > ceiling {
+        return Ok(Err(CheckpointRefusal::OverBudget {
+            file,
+            len,
+            max: ceiling,
+        }));
+    }
     let bytes = std::fs::read(&path)?;
     Ok(
         restore_checkpoint(boundary, &bytes, &file).map(|session| SeekAnchor {
@@ -336,6 +396,23 @@ fn restore_checkpoint(
         file: file.to_owned(),
         reason,
     };
+    // The owner's ratified L2 ceiling, at the door's HEAD (before
+    // any walk): the closed form with checked arithmetic, refusing
+    // a padded or foreign artifact — and a boundary whose ceiling
+    // is not representable — typed, never a wrap into acceptance.
+    let Some(ceiling) = checkpoint_byte_ceiling(boundary) else {
+        return Err(CheckpointRefusal::Overflow {
+            file: file.to_owned(),
+            boundary,
+        });
+    };
+    if bytes.len() as u64 > ceiling {
+        return Err(CheckpointRefusal::OverBudget {
+            file: file.to_owned(),
+            len: bytes.len() as u64,
+            max: ceiling,
+        });
+    }
     let mut decoder = engine_core::Decoder::new(bytes);
     decoder
         .read_domain(CHECKPOINT_DOMAIN)
@@ -434,13 +511,22 @@ pub enum SeekVerdict {
     Target { requested: u64, total: u64 },
     /// The replay from the anchor diverged: the FIRST divergent
     /// tick, and at that tick which state domains differ — exactly
-    /// the report verifier's execution shape.
+    /// the report verifier's execution shape. The `look` domain (G,
+    /// the owner's 2026-12-18 directive) carries the anchor
+    /// validation's continuation-state divergence: a doctored
+    /// checkpoint whose unchecked-at-the-boundary fields (the look
+    /// state, the pending inputs, the pose hold) disagree with the
+    /// report's own verified reconstruction is reported divergent AT
+    /// the boundary, never silently `Match`.
     Execution {
         first_tick: u64,
         /// (expected, actual) when the player trace diverged.
         trace: Option<(String, String)>,
         /// (expected, actual) when the crate dynamics diverged.
         dynamics: Option<(String, String)>,
+        /// (expected, actual) when the anchor's continuation state
+        /// diverged (bit-pattern hex of the compared fields).
+        look: Option<(String, String)>,
     },
 }
 
@@ -511,6 +597,12 @@ impl SeekVerdict {
                     CheckpointRefusal::Malformed { file, reason } => {
                         lines.push(format!("divergence checkpoint-malformed {file} {reason}"));
                     }
+                    CheckpointRefusal::OverBudget { file, len, max } => lines.push(format!(
+                        "divergence checkpoint-over-budget {file} len {len} max {max}"
+                    )),
+                    CheckpointRefusal::Overflow { file, boundary } => lines.push(format!(
+                        "divergence checkpoint-ceiling-overflow {file} boundary {boundary}"
+                    )),
                 }
             }
             SeekVerdict::Target { requested, total } => {
@@ -523,6 +615,7 @@ impl SeekVerdict {
                 first_tick,
                 trace,
                 dynamics,
+                look,
             } => {
                 lines.push("verdict execution".to_owned());
                 lines.push(format!("first-divergent-tick {first_tick}"));
@@ -533,6 +626,9 @@ impl SeekVerdict {
                 if dynamics.is_some() {
                     domains.push("crate-dynamics");
                 }
+                if look.is_some() {
+                    domains.push("driver-look");
+                }
                 lines.push(format!("divergence-domains {}", domains.join(" ")));
                 if let Some((expected, actual)) = trace {
                     lines.push(format!(
@@ -542,6 +638,11 @@ impl SeekVerdict {
                 if let Some((expected, actual)) = dynamics {
                     lines.push(format!(
                         "divergence dynamics expected {expected} actual {actual}"
+                    ));
+                }
+                if let Some((expected, actual)) = look {
+                    lines.push(format!(
+                        "divergence look expected {expected} actual {actual}"
                     ));
                 }
             }
@@ -610,6 +711,50 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
                 first_tick: anchor.from_tick,
                 trace: trace_diverged.then(|| (row.trace.clone(), trace)),
                 dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
+                look: None,
+            });
+        }
+        // THE CONTINUATION-STATE VALIDATION (G, the owner's
+        // 2026-12-18 directive): the per-tick digests are
+        // look-blind — a doctored checkpoint state (yaw, pitch) or
+        // pending input passes the digest comparison at the exact
+        // boundary and only surfaces as a forward divergence at the
+        // first replayed tick, so an exact-boundary seek reported
+        // `Match` over a corrupt anchor. The verified
+        // reconstruction closes it format-free: the report's own
+        // segment table plus the build's spawn constants determine
+        // the expected continuation EXACTLY (the look fold is
+        // `step_player`'s own application, factored in
+        // `engine_core::scripted_look_state`; the scripted path
+        // consumes every intent inline and holds the latest pose —
+        // the recorder's shape at every boundary). A mismatch is
+        // reported divergent AT the boundary, in the `driver-look`
+        // domain — a changed anchor is never silently `Match`.
+        let Some(expected) = continuation_at(&report, anchor.from_tick) else {
+            // The same unreachable-for-an-admitted-report coverage
+            // guard the forward replay uses — fail closed.
+            return Ok(SeekVerdict::Admission(Verdict::Schema {
+                detail: crate::replay_report::SchemaRefusal::Malformed {
+                    line: crate::replay_report::MalformedLine {
+                        line_number: 0,
+                        reason: "the segment table does not cover every tick".to_owned(),
+                    },
+                },
+            }));
+        };
+        let actual = anchor.session.driver_continuation();
+        let look_diverged = actual.yaw.to_bits() != expected.yaw.to_bits()
+            || actual.pitch.to_bits() != expected.pitch.to_bits()
+            || actual.pending_look.0.to_bits() != expected.pending_look.0.to_bits()
+            || actual.pending_look.1.to_bits() != expected.pending_look.1.to_bits()
+            || actual.pending_jump != expected.pending_jump
+            || actual.hold_scripted_pose != expected.hold_scripted_pose;
+        if look_diverged {
+            return Ok(SeekVerdict::Execution {
+                first_tick: anchor.from_tick,
+                trace: None,
+                dynamics: None,
+                look: Some((continuation_hex(&expected), continuation_hex(&actual))),
             });
         }
     }
@@ -645,6 +790,7 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
                 first_tick: row.tick,
                 trace: trace_diverged.then(|| (row.trace.clone(), trace)),
                 dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
+                look: None,
             });
         }
     }
@@ -673,6 +819,35 @@ fn intent_at(report: &Report, logical_tick: u64) -> Option<MoveIntent> {
         }
     }
     None
+}
+
+/// The expected driver continuation at `tick` (G's verified
+/// reconstruction): the report's own segment table folded through
+/// the exact look application from the build's spawn state — the
+/// value every recorder-produced checkpoint at that boundary
+/// carries. `None` when the segment table does not cover the tick
+/// (the same coverage guard the forward replay applies — fail
+/// closed, never a zeroed-intent fold).
+fn continuation_at(report: &Report, tick: u64) -> Option<engine_core::DriverContinuation> {
+    crate::app::play::expected_scripted_continuation(tick, |t| intent_at(report, t))
+}
+
+/// The continuation's exact comparison form: the f32 bit patterns
+/// and flags as one hex word (the divergence line's payload —
+/// bit-exact, never a float `==`).
+fn continuation_hex(state: &engine_core::DriverContinuation) -> String {
+    let mut text = String::new();
+    for value in [
+        state.yaw.to_bits(),
+        state.pitch.to_bits(),
+        state.pending_look.0.to_bits(),
+        state.pending_look.1.to_bits(),
+    ] {
+        text.push_str(&format!("{value:08x}"));
+    }
+    text.push_str(if state.pending_jump { "j1" } else { "j0" });
+    text.push_str(if state.hold_scripted_pose { "h1" } else { "h0" });
+    text
 }
 
 #[cfg(test)]
@@ -944,15 +1119,22 @@ mod tests {
             }
         );
 
-        // Trailing bytes past the composed stream.
+        // Trailing bytes past the composed stream. [RATIFIED-AMENDED,
+        // L2] The byte ceiling now refuses this padded artifact BEFORE
+        // decode — the diagnostic class moves Malformed→OverBudget
+        // (the refusal still happens, earlier; the ceiling is the
+        // owner's ratified precedence at this door, the same class
+        // change L1 documents at the play doors).
         let mut trailing = good.clone();
         trailing.push(0);
         assert!(matches!(
             restore_checkpoint(90, &trailing, "checkpoint-90.bin"),
-            Err(CheckpointRefusal::Malformed { .. })
+            Err(CheckpointRefusal::OverBudget { .. })
         ));
 
-        // Truncated mid-section.
+        // Truncated mid-section (SHORTER stays the decoder's own
+        // class — the ceiling never short-circuits a length a
+        // legitimate form could carry).
         assert!(matches!(
             restore_checkpoint(90, &good[..good.len() / 2], "checkpoint-90.bin"),
             Err(CheckpointRefusal::Malformed { .. })
@@ -1183,6 +1365,7 @@ mod tests {
                 first_tick,
                 trace,
                 dynamics,
+                ..
             } => {
                 assert_eq!(*first_tick, 90, "the divergence is the anchor's own row");
                 assert!(trace.is_some(), "the trace domain diverged");
@@ -1343,6 +1526,194 @@ mod tests {
             retained_checkpoints(&root),
             vec![90, 120, 150, 180, 210],
             "the retained set is exactly the retention bound's"
+        );
+    }
+
+    /// Doctors the driver STATE's yaw (the look state's first word
+    /// past the two position/velocity blocks — the codex probe's
+    /// exact offset): a decodable, internally consistent checkpoint
+    /// whose LOOK STATE disagrees with the report's own script —
+    /// G's shape (the digests are look-blind, so the pre-G anchor
+    /// validation passed it and the divergence only surfaced at the
+    /// first replayed tick).
+    fn doctor_state_yaw(bytes: &[u8]) -> Vec<u8> {
+        let mut doctored = bytes.to_vec();
+        let at = wire_offsets(bytes).driver_start + 43 + 24;
+        let original = f32::from_le_bytes(doctored[at..at + 4].try_into().unwrap());
+        doctored[at..at + 4].copy_from_slice(&(original + 1.0).to_le_bytes());
+        doctored
+    }
+
+    /// G (the owner's 2026-12-18 directive): an exact-boundary seek
+    /// whose checkpoint carries a doctored LOOK STATE — yaw shifted
+    /// by one radian, everything else honest — must report the
+    /// divergence AT the boundary, in the `driver-look` domain,
+    /// never a silent `Match`. At the pre-fix tree the anchor
+    /// validation compared only the (look-blind) trace and dynamics
+    /// digests, so this shape reported `match` at 90 and
+    /// first-diverging 91 (the codex probe's reproduction, retained
+    /// at `codex-probes-f30aeea0.patch`).
+    #[test]
+    fn a_doctored_anchor_look_reports_the_boundary_tick_in_the_look_domain() {
+        let root = fresh_dir("finding-g-look");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        std::fs::write(checkpoint_path(&root, 90), doctor_state_yaw(&good)).unwrap();
+
+        let verdict = verify_seek(&root, 90).expect("the package reads");
+        match &verdict {
+            SeekVerdict::Execution {
+                first_tick,
+                trace,
+                dynamics,
+                look,
+            } => {
+                assert_eq!(
+                    *first_tick, 90,
+                    "the divergence is AT the anchor's boundary"
+                );
+                assert!(
+                    trace.is_none(),
+                    "the trace digest still matches (look-blind)"
+                );
+                assert!(dynamics.is_none(), "the dynamics digest still matches");
+                assert!(look.is_some(), "the look domain carries the divergence");
+            }
+            other => panic!(
+                "the doctored look reports the boundary in the look domain (got {:?})",
+                other.output_lines()
+            ),
+        }
+        assert_eq!(verdict.exit_code(), 6);
+        let lines = verdict.output_lines();
+        assert!(
+            lines.contains(&"divergence-domains driver-look".to_owned()),
+            "the domains line names the look domain: {lines:?}"
+        );
+
+        // The forward half of the same defect: a seek PAST the
+        // doctored anchor reports the SAME boundary divergence — the
+        // anchor validation runs before any replay on every seek, so
+        // the corrupt anchor is reported AT 90 on the forward path
+        // too (the pre-G tree's only signal was the first replayed
+        // tick, 91 — the anchor check now precedes and names it at
+        // the boundary).
+        let verdict = verify_seek(&root, 91).expect("the package reads");
+        match &verdict {
+            SeekVerdict::Execution {
+                first_tick, look, ..
+            } => {
+                assert_eq!(
+                    *first_tick, 90,
+                    "the forward seek reports the anchor's boundary divergence"
+                );
+                assert!(
+                    look.is_some(),
+                    "the look domain carries it on the forward path too"
+                );
+            }
+            other => panic!(
+                "the forward seek reports the boundary divergence (got {:?})",
+                other.output_lines()
+            ),
+        }
+    }
+
+    /// L2 (the owner's ratified ceiling): the checkpoint file's byte
+    /// length is boundary-consistent — `342 + 26·boundary` exactly.
+    /// The full matrix: the exact limit (the recorder's own file),
+    /// ONE BYTE OVER (the padded artifact), the checked-arithmetic
+    /// overflow arm (a near-u64::MAX boundary in a direct restore
+    /// call), truncation (the existing decode arms), and a valid
+    /// earlier package (the honest anchor one tick forward).
+    #[test]
+    fn the_checkpoint_file_ceiling_is_boundary_consistent() {
+        let root = fresh_dir("l2-ceiling");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+
+        // The exact limit: the recorder's own file IS the ceiling.
+        assert_eq!(
+            good.len(),
+            (CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90) as usize,
+            "the recorder's boundary-90 file matches the closed form exactly"
+        );
+        let verdict = verify_seek(&root, 90).expect("the package reads");
+        assert_eq!(
+            verdict.exit_code(),
+            0,
+            "the exact-limit file verifies: {:?}",
+            verdict.output_lines()
+        );
+
+        // One byte over: the padded artifact refuses OVERBUDGET on
+        // the seek path — before the file is read (the bounded read;
+        // the metadata length alone decides).
+        let mut padded = good.clone();
+        padded.push(0xAA);
+        std::fs::write(checkpoint_path(&root, 90), padded).unwrap();
+        let verdict = verify_seek(&root, 90).expect("the package reads");
+        match &verdict {
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::OverBudget { file, len, max },
+            } => {
+                assert!(
+                    file.ends_with("checkpoint-90.bin"),
+                    "the refusal names the file"
+                );
+                assert_eq!(*len, good.len() as u64 + 1);
+                assert_eq!(
+                    *max,
+                    CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90
+                );
+            }
+            other => panic!(
+                "the padded file refuses over-budget (got {:?})",
+                other.output_lines()
+            ),
+        }
+        assert_eq!(verdict.exit_code(), 3);
+
+        // The overflow arm: a boundary tick whose closed-form ceiling
+        // is not representable refuses typed (checked arithmetic,
+        // never a wrap into acceptance) — reachable for direct
+        // restore callers (the file-name parser admits any u64).
+        let refusal = match restore_checkpoint(u64::MAX, &good, "checkpoint-max.bin") {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("the u64::MAX boundary refuses typed"),
+        };
+        assert!(
+            matches!(refusal, CheckpointRefusal::Overflow { boundary, .. } if boundary == u64::MAX),
+            "the overflow arm refuses typed: {refusal:?}"
+        );
+
+        // Truncation: the existing decode arms keep their class (the
+        // ceiling never short-circuits a length a legitimate form
+        // could carry).
+        let mut truncated = good.clone();
+        truncated.truncate(truncated.len() - 1);
+        let refusal = match restore_checkpoint(90, &truncated, "checkpoint-90.bin") {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("the truncated file refuses typed"),
+        };
+        assert!(
+            matches!(refusal, CheckpointRefusal::Malformed { .. }),
+            "truncation stays the decode's own class: {refusal:?}"
+        );
+
+        // A valid earlier package: the honest anchor, one replayed
+        // tick forward, verifies Match (the no-drift pin — the
+        // continuation fold equals the real state on every honest
+        // checkpoint).
+        std::fs::write(checkpoint_path(&root, 90), good).unwrap();
+        let verdict = verify_seek(&root, 91).expect("the package reads");
+        assert_eq!(
+            verdict.exit_code(),
+            0,
+            "the honest anchor verifies forward: {:?}",
+            verdict.output_lines()
         );
     }
 }
