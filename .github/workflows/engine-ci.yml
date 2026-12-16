@@ -269,8 +269,8 @@ jobs:
           results=$(grep -o 'test result:' tests-wgslc.log | wc -l)
           echo "wgslc corpus: $passed passed, $ignored ignored, $results test-result lines (expected 41 / 0 / 7)"
           # (E6-5 lease, 2026-12-17) The div/rem refusal witness +1: 40 -> 41
-# (result lines hold at 7; MEASURED at 439c6aa0).
-# (E6-4 lease, 2026-12-17) The hash-order unit test +1: 39 -> 40
+          # (result lines hold at 7; MEASURED at 439c6aa0).
+          # (E6-4 lease, 2026-12-17) The hash-order unit test +1: 39 -> 40
           # (result lines hold at 7; MEASURED at d77bdd7f).
           # (E6-3, 2026-12-17) The emitter's tests +9 / +1 result line:
           # MEASURED 39/0/7 at 5e4a7ecd (the deterministic SPIR-V
