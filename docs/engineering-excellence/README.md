@@ -15,6 +15,7 @@ also preserves the historical setup and orchestration instructions.
 | What changed after the audit? | [Editor ownership and simulation costs](DECISIONS.md#editor-ownership-and-simulation-costs), [Workload admission and module boundaries](DECISIONS.md#workload-admission-and-module-boundaries), [Ten priorities](DECISIONS.md#ten-priorities) and [editor save measurements](DECISIONS.md#session-writes) |
 | Why does a subsystem work this way? | [Decisions and design contracts](DECISIONS.md) |
 | What did the owner authorize? | [Dated rulings](RULINGS.md) |
+| What could a non-destructive asset collector do, and what may it never touch? | [Asset GC design](DECISIONS.md#asset-gc--the-non-destructive-asset-inventory-and-retention-policy-design-2026-12-15) |
 | Which dependencies may change? | [Elimination order, census and Vulkan migration](FUTURE-SCRIPTING-AND-DEPS.md) |
 | How do we qualify a build? | [Portable distribution](ALPHA-PORTABLE.md) and [hardware checklist](ALPHA-PORTABLE.md#windows-and-gpu-checklist) |
 | How do I use the editor? | [Editor roadmap](../EDITOR-ROADMAP.md) and [user guides](../README.md) |
