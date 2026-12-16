@@ -5295,6 +5295,91 @@ trilinear in name only.
 `samplerlod-evidence/red-at-f30aeea0.log`); fix `34e73604`; gates at the
 head (fmt, clippy ×3, renderer debug+release, count/docs, both doc legs)
 in the PR body.
+---
+
+## SPINE-PERF — the sleeping-body wake pre-pass rulings (lane-recorded 2026-12-18, at `dda9b622`/`c5286089` on `ee/spine-sleeping-perf`; Astra's assessment finding 6)
+
+**The scope.** Astra's f30aeea0 assessment measured the settled
+dynamics ladder: 256/512/1024 separated sleeping crates stepping at
+p50 31.1/113.8/435.9 µs — quadratic growth in population for a world
+where nothing moves. The lane's charter: reproduce the ladder
+measured, root-cause, fix at the data-structure/algorithm level,
+determinism preserved.
+
+**The root cause.** The wake pre-pass scanned, for EVERY sleeping
+body, every body in the population for an awake band-contacting
+source (`dynamics.rs` `wake_pass`'s `'awake` loop over
+`0..bodies.len()` with the sleep check inside): with a settled world
+the scan was sleepers × population of pure skip iterations —
+1,048,576 at 1024 bodies, ~0.69 ns each, the measured curve exactly.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **THE ORDERED AWAKE-SOURCE SET.** A sleeping body can only be
+   woken by a pusher or an AWAKE body, so the candidate set is the
+   awake bodies, never the population: one linear id-order rebuild
+   into the retained `wake_sources` scratch, then the sleeper scan
+   iterates the set. The rejected alternatives: a live incremental
+   set maintained across body-state changes (more state to keep
+   coherent through add/decode/wake/sleep for no measured need — the
+   rebuild is one linear pass the step already pays six of), and a
+   spatial broad phase (the recorded next rung — the pair count
+   sleepers × awake is the genuine physics work until a scene's
+   populations make it measurable).
+2. **THE NO-SOURCE FAST PATH.** With no pusher and no awake body,
+   nothing can wake a sleeper — the settled world's step pays no
+   pair work at all. The whole sleeping population steps for the
+   cost of the linear phase loops.
+3. **DECISION-EQUALITY BY CONSTRUCTION, NOT BY TRUST.** The wake
+   decision is an existential over the candidate set ("some source
+   triggers"), so scan order cannot change it; and the only
+   candidates a live-flag scan could evaluate beyond the prebuilt
+   set — bodies woken earlier in the same pass — are provably
+   redundant: a wake source must be band-adjacent to its sleeper,
+   band-adjacency is symmetric (`prism_contact`'s gates are
+   order-symmetric), and the island flood closes over band-adjacency
+   sleep-agnostically, so any sleeper a just-woken body could reach
+   is already flooded awake. The equivalence is pinned body-for-body
+   by the oracle witness against the ORIGINAL algorithm, kept
+   verbatim in the test module as the slower path (the tie-break law:
+   an optimization that cannot prove identity against the slower
+   path does not land).
+4. **THE PAIR LAW IS THE CONTRACT, COUNTED.** The instrument is
+   `DynamicsReport::wake_candidate_visits` — deterministic work
+   units (candidate-source loop iterations), never wall clock —
+   asserted by two permanent witnesses: the settled ladder
+   (near-linear in population; the base's population² visits were
+   the RED) and the pair law (sleepers × (pushers + awake + woken +
+   slept), the boundary Astra's own action names — "count pairs …
+   before replacing broad phase").
+5. **THE COST DOC TRUTHED.** The module's Cost section claimed the
+   quadratic work "runs only when a wake fires" — false for the wake
+   scan (the finding's doc-truth half). It now states the awake-set
+   law, the fast path, and the pair contract.
+
+**Measured (Astra's probe verbatim, release rlib, this pod, medians
+of three 512-step trials):** settled-ladder p50 base → fixed:
+1,190 → 290 ns (n=32), 4,330 → 510 (64), 14,280 → 1,006 (128),
+49,440 → 1,925 (256), 183,900 → 3,812 (512), 724,300 → 8,017
+(1024) — ~2.05× per doubling after (near-linear, the O(population)
+phase loops), 90× at 1024. **Every fingerprint byte-identical across
+the fix** (all six ladder fingerprints equal base trial-for-trial;
+the probe's decoded-oracle continuation `identical=yes` at every
+size; the full engine-core debug suite green — no behavior witness
+moved).
+
+**RED-first:** the ladder witnesses are pinned at `dda9b622` —
+`the_settled_ladders_wake_work_stays_near_linear_in_population`
+(population 16: 256 candidate visits — 16²) and
+`the_wake_scan_pays_only_the_awake_pair_candidates` (1920 visits
+against the 40 × 8 pair law) failing, the original-scan oracle
+passing (the guard, not the RED). The fix landed at `c5286089`
+closing both green. Evidence:
+`~/.local/state/opencode/spineperf-evidence/` (red-at-f30aeea0.log,
+base-ladder-stdout.log, fixed-ladder-stdout.log, the probe and both
+raw CSVs).
+
+---
 
 ## Engineering charter
 
