@@ -147,15 +147,28 @@
 //! ## Cost (the census discipline, honestly)
 //!
 //! Per step the module is O(awake·(statics + bodies + pushers)) for
-//! detection and O(contacts·iterations) for the solve, plus an
-//! O(bodies²) island closure that runs only when a wake fires or a
-//! body first reaches the sleep delay. All scratch is retained
-//! (cleared and refilled in place — after the first step nothing
-//! allocates; the engine-animation crowd-tick precedent). The static
-//! walk is the collision core's own below-grid-gate linear
-//! discipline; the spatially-indexed dynamics rung is recorded for
-//! the first scene whose populations make the linear walk measurable
-//! (the same gate law the static broad phase rode).
+//! detection and O(contacts·iterations) for the solve. The wake
+//! pre-pass is O(bodies) — one linear awake-source rebuild — plus
+//! O(sleepers·(pushers + awake)) genuine candidate pairs, and a
+//! settled world with no pusher pays no pair work at all (the
+//! ordered awake-source set; the finding-6 fix — the original
+//! per-sleeper scan over every body was sleepers × population even
+//! with nothing awake). The island closure is O(component × bodies)
+//! and runs only when a wake fires or a body first reaches the
+//! sleep delay. The sleeper × awake pair work is the contract until
+//! a broad phase replaces it (the recorded next rung, gated on a
+//! scene whose populations make the pair count measurable). All
+//! scratch is retained (cleared and refilled in place — after the
+//! first step nothing allocates; the engine-animation crowd-tick
+//! precedent). The static walk is the collision core's own
+//! below-grid-gate linear discipline; the spatially-indexed
+//! dynamics rung is recorded for the first scene whose populations
+//! make the linear walk measurable (the same gate law the static
+//! broad phase rode).
+//!
+//! The per-step wake work is observable in deterministic units
+//! through [`DynamicsReport::wake_candidate_visits`] — the
+//! population-ladder witnesses read it (never wall clock).
 //!
 //! The engine-slice play session is the consumer (the behavior
 //! seam's R4-1c leg): the authored crate becomes one dynamic prism
@@ -556,6 +569,11 @@ pub struct DynamicsWorld {
     /// membership queue (cleared and refilled in place).
     island_marks: Vec<bool>,
     island_queue: Vec<u32>,
+    /// The wake pre-pass's ordered awake-source set (indices in id
+    /// order — the only bodies a sleeping body can be woken by
+    /// besides the pushers; cleared and refilled in place each
+    /// pass, the retained-scratch discipline).
+    wake_sources: Vec<u32>,
 }
 
 impl DynamicsWorld {
@@ -570,6 +588,7 @@ impl DynamicsWorld {
             contacts: Vec::new(),
             island_marks: Vec::new(),
             island_queue: Vec::new(),
+            wake_sources: Vec::new(),
         }
     }
 
@@ -742,18 +761,58 @@ impl DynamicsWorld {
     /// normal speed at or beyond [`WAKE_SPEED`] wakes the body's
     /// whole island (the band-adjacency closure over all bodies).
     /// The wake applies immediately — the woken participate in this
-    /// tick's contact set. Returns the bodies woken and the count of
-    /// candidate-source loop iterations paid (the
+    /// tick's contact set. The awake sources ride the ordered
+    /// [`Self::wake_sources`] set (id order, one linear rebuild) —
+    /// a sleeping body can only be woken by a pusher or an AWAKE
+    /// body, so the candidate set is the awake bodies, never the
+    /// whole population: the original per-sleeper scan over every
+    /// body was sleepers × population of pure skip work with a
+    /// settled world (Astra's finding 6 quadratic ladder), and a
+    /// settled world with no pusher pays no pair work at all.
+    ///
+    /// The set is decision-equal to the original live scan by
+    /// construction, in two steps. (1) The scan order cannot change
+    /// a wake decision: the decision is an existential — "some
+    /// candidate triggers" — and the loop's break only short-
+    /// circuits the same disjunction. (2) The only candidates the
+    /// live scan could evaluate beyond the prebuilt set are bodies
+    /// woken earlier in the same pass, and those are provably
+    /// redundant: a wake source must be band-adjacent to its
+    /// sleeper, band-adjacency is symmetric
+    /// ([`prism_contact`]'s gates are order-symmetric in its two
+    /// boxes), and the island flood closes over band-adjacency
+    /// regardless of sleep — so any sleeper a just-woken body could
+    /// reach is already flooded awake in that body's own wake event
+    /// and never reaches the scan. The oracle witness pins this
+    /// equivalence against the original algorithm, body for body.
+    ///
+    /// Returns the bodies woken and the count of candidate-source
+    /// loop iterations paid (the
     /// [`DynamicsReport::wake_candidate_visits`] instrument).
     fn wake_pass(&mut self, pushers: &[KinematicPusher]) -> (usize, usize) {
         let Self {
             bodies,
             island_marks,
             island_queue,
+            wake_sources,
             ..
         } = self;
         island_marks.iter_mut().for_each(|m| *m = false);
         island_queue.clear();
+        // The ordered awake-source set, rebuilt in one linear scan
+        // (id order — the fixed-order walk's guarantee).
+        wake_sources.clear();
+        for (index, body) in bodies.iter().enumerate() {
+            if !body.asleep() {
+                wake_sources.push(index as u32);
+            }
+        }
+        // The no-source fast path: with no pusher and no awake body
+        // nothing can wake a sleeper — the settled world's step pays
+        // no pair work at all.
+        if pushers.is_empty() && wake_sources.is_empty() {
+            return (0, 0);
+        }
         let mut woken = 0;
         let mut candidate_visits = 0;
         for sleeper in 0..bodies.len() {
@@ -777,11 +836,12 @@ impl DynamicsWorld {
                 }
             }
             if !wake {
-                'awake: for other in 0..bodies.len() {
+                // The sleeper is asleep, so it never sits in the
+                // awake-source set — every entry is a genuine
+                // candidate, in id order.
+                'awake: for other in wake_sources.iter() {
                     candidate_visits += 1;
-                    if other == sleeper || bodies[other].asleep() {
-                        continue;
-                    }
+                    let other = *other as usize;
                     let (o_min, o_max) = bodies[other].bounds();
                     if let Some((axis, sign, _)) = prism_contact(s_min, s_max, o_min, o_max) {
                         let v_n = sign as f32
@@ -2766,11 +2826,17 @@ mod tests {
         world.step(&room(), &[], DT);
         let contacts_capacity = world.contacts.capacity();
         let marks_capacity = world.island_marks.capacity();
+        let sources_capacity = world.wake_sources.capacity();
         for _ in 0..1000 {
             world.step(&room(), &[], DT);
         }
         assert_eq!(world.contacts.capacity(), contacts_capacity);
         assert_eq!(world.island_marks.capacity(), marks_capacity);
+        assert_eq!(
+            world.wake_sources.capacity(),
+            sources_capacity,
+            "the awake-source set is retained scratch too"
+        );
         assert!(
             contacts_capacity <= 64,
             "the retained scratch is bounded by the population (got {contacts_capacity})"
@@ -2822,7 +2888,7 @@ mod tests {
     /// the only way in to an asleep body HOLDING authored velocity
     /// (a legitimate decoded state; the corpus's own doctoring
     /// discipline).
-    fn asleep_on_the_wire(mut world: DynamicsWorld) -> DynamicsWorld {
+    fn asleep_on_the_wire(world: DynamicsWorld) -> DynamicsWorld {
         let mut encoder = Encoder::new();
         world.encode(&mut encoder);
         let mut bytes = encoder.into_bytes();
