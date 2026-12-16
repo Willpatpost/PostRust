@@ -5357,12 +5357,13 @@ the scan was sleepers × population of pure skip iterations —
    scan (the finding's doc-truth half). It now states the awake-set
    law, the fast path, and the pair contract.
 
-**Measured (Astra's probe verbatim, release rlib, this pod, medians
-of three 512-step trials):** settled-ladder p50 base → fixed:
-1,190 → 290 ns (n=32), 4,330 → 510 (64), 14,280 → 1,006 (128),
-49,440 → 1,925 (256), 183,900 → 3,812 (512), 724,300 → 8,017
+**Measured (Astra's probe verbatim, release rlib, this pod; per size the
+median of the three trials' printed p50s, quoted from the retained
+logs):** settled-ladder p50 base → fixed:
+1,168 → 268 ns (n=32), 4,192 → 493 (64), 14,285 → 1,006 (128),
+49,436 → 1,924 (256), 183,896 → 3,813 (512), 723,968 → 8,010
 (1024) — ~2.05× per doubling after (near-linear, the O(population)
-phase loops), 90× at 1024. **Every fingerprint byte-identical across
+phase loops), 90.4× at 1024. **Every fingerprint byte-identical across
 the fix** (all six ladder fingerprints equal base trial-for-trial;
 the probe's decoded-oracle continuation `identical=yes` at every
 size; the full engine-core debug suite green — no behavior witness
