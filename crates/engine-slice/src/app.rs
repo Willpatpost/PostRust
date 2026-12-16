@@ -76,6 +76,12 @@ mod outliner;
 // with the flow it drives (the glTF importer is the flow's
 // admission gate), so the E10 headless composition carries none of
 // it.
+// NAV-3 (§8 Phase 3): the editor viewport's navigation state —
+// the orbit/pan/zoom/frame-selected camera and its focus-ownership
+// routing. Presentation-gated with the viewport it navigates and
+// the edit machine whose pick follows the camera.
+#[cfg(feature = "presentation")]
+mod nav;
 #[cfg(all(test, feature = "presentation"))]
 mod sample;
 #[cfg(feature = "presentation")]

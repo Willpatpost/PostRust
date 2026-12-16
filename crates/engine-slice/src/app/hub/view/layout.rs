@@ -227,7 +227,10 @@ impl Layout {
         Rect::new(self.canvas.w - width - MARGIN, top, width, height)
     }
 
-    pub(super) fn inspector_field(self, axis: usize) -> Rect {
+    /// NAV-3: module-tree visibility — the run loop's battery
+    /// presses this field to begin an inspector entry (the F-key
+    /// ownership witness).
+    pub(in crate::app::hub) fn inspector_field(self, axis: usize) -> Rect {
         let panel = self.inspector();
         let (top, step, height) = if self.compact_editor() {
             (46.0, 18.0, 16.0)
