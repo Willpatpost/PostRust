@@ -665,7 +665,7 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
         .register_asset(AssetKind::StaticMesh, distinct_bytes.clone())
         .unwrap()
         .reference;
-    service.attach_asset(shared).unwrap();
+    service.attach_asset(service.object().id, shared).unwrap();
     let pallet = service
         .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
         .unwrap();
@@ -896,12 +896,12 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
         // THE AUTHORED DOCUMENT: both objects, their translations,
         // and their references stand (captured by value — the undo
         // and edit legs below take the service mutably).
-        let pallet_translation = service
+        let (pallet_id, pallet_translation) = service
             .document()
             .objects()
             .iter()
             .find(|object| object.name == "Pallet")
-            .map(|object| (object.translation, object.assets.len()))
+            .map(|object| (object.id, (object.translation, object.assets.len())))
             .expect("the recovered document carries the second object");
         assert_eq!(pallet_translation, ([3.0, 4.0, -5.0], 2));
         let (crate_id, crate_translation) = service
@@ -912,17 +912,40 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
             .map(|object| (object.id, object.translation))
             .expect("the recovered document carries the first object");
         assert_eq!(crate_translation, [1.25, 0.0, -1.5]);
-        // REPLAY AND UNDO A RETAINED EDIT (the presentation shape's
-        // journaled undo — the headless shape's recovery carries the
-        // same history; the undo step itself is the interactive
-        // surface).
+        // REPLAY AND UNDO THE RETAINED HISTORY (the presentation
+        // shape's journaled undo — the headless shape's recovery
+        // carries the same history; the undo step itself is the
+        // interactive surface). P0-EDITOR-2 (the whole-document
+        // walk): the recovered history serves EVERY object's
+        // transitions in revision order — the newest here is the
+        // PALLET's create (its undo removes the pallet), and the
+        // crate's retained move below it follows (reachable across
+        // the structural boundary, never skipped — the base tree's
+        // first-object projection offered the move across a create
+        // it could not see, dropping the pallet's own history).
         #[cfg(feature = "presentation")]
         {
-            let before = service.object_with(crate_id).unwrap().translation;
             let outcome = service.undo().unwrap();
             assert!(
                 outcome.applied,
                 "a retained edit is undoable after the cross-process recovery"
+            );
+            assert_eq!(
+                outcome.object,
+                Some(pallet_id),
+                "the newest recovered step is the pallet's create"
+            );
+            assert!(
+                service.object_with(pallet_id).is_none(),
+                "the create's undo removed the pallet"
+            );
+            let before = service.object_with(crate_id).unwrap().translation;
+            let outcome = service.undo().unwrap();
+            assert!(outcome.applied);
+            assert_eq!(
+                outcome.object,
+                Some(crate_id),
+                "the crate's retained move follows in revision order"
             );
             let undone = service.object_with(crate_id).unwrap().translation;
             assert_ne!(before, undone, "the undo changed the translation");
@@ -931,6 +954,11 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
                 service.object_with(crate_id).unwrap().translation,
                 before,
                 "the redo restored the retained value"
+            );
+            service.redo().unwrap();
+            assert!(
+                service.object_with(pallet_id).is_some(),
+                "the redo re-applied the create"
             );
         }
         // A NEW EDIT on the recovered project.
@@ -982,7 +1010,9 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
         )
         .unwrap()
         .reference;
-    service.attach_asset(shared_ref).unwrap();
+    service
+        .attach_asset(service.object().id, shared_ref)
+        .unwrap();
     service
         .apply_edit(engine_slice::app::EditOp::MoveObject {
             id: 1,

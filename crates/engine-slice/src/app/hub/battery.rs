@@ -4696,7 +4696,11 @@ pub(super) mod tests {
         ));
         hub.text(&format!("{}", p0e2_pending_triple(group)[0]));
         hub.commit_inspector_entry();
-        assert!(hub.error.is_none(), "the Enter gesture accepted: {:?}", hub.error);
+        assert!(
+            hub.error.is_none(),
+            "the Enter gesture accepted: {:?}",
+            hub.error
+        );
         let Screen::Project(state) = &hub.screen else {
             panic!("the project stays open");
         };
@@ -4708,7 +4712,10 @@ pub(super) mod tests {
     /// saw is the value the reopened document must carry).
     fn p0e2_reopened_triple(project: &Path, id: u64, group: TransformGroup) -> [f32; 3] {
         let service = crate::app::ProjectService::open(project).unwrap();
-        let object = service.object_with(id).expect("the reopened object").clone();
+        let object = service
+            .object_with(id)
+            .expect("the reopened object")
+            .clone();
         service.close().unwrap();
         match group {
             TransformGroup::Translation => object.translation,
@@ -4812,9 +4819,15 @@ pub(super) mod tests {
             );
             // The machine (holding object 2) follows the recomputed
             // local, its translation clean — the reparent is durable
-            // at commit.
+            // at commit. The history depth counts the whole session:
+            // the create, the pending translation's move op, and the
+            // reparent's ONE atomic record.
             assert_eq!(state.edit.translation(), [1.5, 0.0, 0.0]);
-            assert_eq!(state.undo_depth(), 1, "the reparent minted its ONE atomic record");
+            assert_eq!(
+                state.undo_depth(),
+                3,
+                "create + move + the reparent's ONE record"
+            );
         }
         // The record's before-half is the VISIBLE local: the undo
         // restores the pending pose exactly, never the durable spawn.
@@ -4959,7 +4972,6 @@ pub(super) mod tests {
         ));
         hub.text("2");
         hub.commit_inspector_entry();
-        assert!(hub.error.is_none(), "{:?}", hub.error);
         {
             let Screen::Project(state) = &hub.screen else {
                 panic!("the project stays open");
@@ -4970,6 +4982,13 @@ pub(super) mod tests {
                 state.edit.gizmo_frame(),
                 gizmo::GizmoFrame::World,
                 "the reparent's ancestry change revalidated the frame"
+            );
+            assert!(
+                hub.error
+                    .as_deref()
+                    .is_some_and(|text| text.contains("the world frame holds")),
+                "the successful reparent surfaces the frame fallback's explanation: {:?}",
+                hub.error
             );
         }
         hub.close_project().unwrap();
@@ -5103,7 +5122,11 @@ pub(super) mod tests {
                 let press = pointer_pixel([0.0, 0.5, 0.0]);
                 state.step_edit(&edit_frame(press, true, false), MENU_SIZE, MENU_SIZE);
                 state.step_edit(&edit_frame(press, false, true), MENU_SIZE, MENU_SIZE);
-                assert_eq!(state.edit.held(), 1, "{name}: the pick retargeted the machine");
+                assert_eq!(
+                    state.edit.held(),
+                    1,
+                    "{name}: the pick retargeted the machine"
+                );
                 assert!(
                     state.edit.dirty(),
                     "{name}: the pending edit survived the in-frame retarget"
@@ -5182,18 +5205,30 @@ pub(super) mod tests {
                 let Screen::Project(state) = &hub.screen else {
                     panic!("the project stays open");
                 };
-                assert_eq!(state.edit.held(), 3, "{name}: the duplicate selected the copy");
+                assert_eq!(
+                    state.edit.held(),
+                    3,
+                    "{name}: the duplicate selected the copy"
+                );
                 assert!(
                     state.edit.dirty(),
                     "{name}: the source's pending edit survived the duplicate"
                 );
-                // The copy spawns beside the source's VISIBLE local
-                // (its pending translation) — the DUPLICATE_SPAWN_OFFSET
-                // diagonal on every axis.
+                // The copy spawns beside the source's VISIBLE
+                // translation — pending when the translation group
+                // holds the pending edit, the durable spawn point
+                // otherwise (a pending rotation or scale does not
+                // move the spawn; the DUPLICATE_SPAWN_OFFSET diagonal
+                // rides the translation alone).
+                let spawn = if matches!(group, TransformGroup::Translation) {
+                    [1.5 + 0.75, 0.0, 0.75]
+                } else {
+                    [-2.5 + 0.75, 0.0, 0.75]
+                };
                 assert_eq!(
                     state.service.object_with(3).unwrap().translation,
-                    [1.5 + 0.75, 0.0, 0.75],
-                    "{name}: the copy spawned beside the source's visible pose"
+                    spawn,
+                    "{name}: the copy spawned beside the source's visible translation"
                 );
             }
             hub.apply(Action::Save);
@@ -5254,7 +5289,10 @@ pub(super) mod tests {
             let Screen::Project(state) = &hub.screen else {
                 panic!("the project stays open");
             };
-            assert!(!state.edit.dirty(), "the removed object's pending edit died with it");
+            assert!(
+                !state.edit.dirty(),
+                "the removed object's pending edit died with it"
+            );
         }
         hub.apply(Action::Save);
         hub.close_project().unwrap();
@@ -5302,8 +5340,11 @@ pub(super) mod tests {
             let Screen::Project(state) = &hub.screen else {
                 panic!("the project stays open");
             };
-            assert_eq!(p0e2_journal_head(&project), head_before,
-                "the same-parent set appended nothing (the identity no-op)");
+            assert_eq!(
+                p0e2_journal_head(&project),
+                head_before,
+                "the same-parent set appended nothing (the identity no-op)"
+            );
             assert_eq!(
                 state.edit.rotation(),
                 [0.75, 0.0, 0.0],
@@ -5480,6 +5521,149 @@ pub(super) mod tests {
             "the commit-failure window rolled the candidate back (the durable truth)"
         );
         service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0-EDITOR-2 finding 4 — the import misattachment,
+    /// the Astra probe `editor_probe_import_selected`): the import
+    /// attaches the mesh to the SELECTION — object 2 selected, the
+    /// mesh lands on object 2 and the composition places it at the
+    /// selected object's pose (at the base tree `attach_asset`
+    /// hardcoded the document's first object, so the mesh landed on
+    /// object 1 while the selected object stayed unmeshed). The
+    /// nothing-selected control keeps the M5 law: the fresh
+    /// project's import attaches to the first object.
+    #[test]
+    fn p0e2_g4_the_import_attaches_to_the_selection() {
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Import Target");
+        hub.apply(Action::CreateObject);
+        assert!(matches!(
+            hub.project_press(None, Some(1), None, false),
+            ProjectPress::Hud
+        ));
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.held(), 2);
+            assert_eq!(state.outliner.selected(), Some(2));
+        }
+        import_through_the_hub(&mut hub, &write_triangle(&root, "triangle.glb"));
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let program = state.composed_program().expect("the import composed");
+            assert_eq!(
+                program.mesh.vertices.len() - viewport::ROOM_VERTICES,
+                3,
+                "the fixture's triangle placed"
+            );
+            assert_eq!(
+                state.composition.placed,
+                vec![(2, [-2.5, 0.0, 0.0])],
+                "the mesh placed at the SELECTED object's own pose"
+            );
+        }
+        hub.close_project().unwrap();
+        let service = crate::app::ProjectService::open(&project).unwrap();
+        let counts = [1, 2].map(|id| service.object_with(id).unwrap().assets.len());
+        service.close().unwrap();
+        assert_eq!(
+            counts,
+            [0, 1],
+            "the import targeted the SELECTED object (never the hardcoded first)"
+        );
+
+        // The nothing-selected control (the M5 law unchanged): a
+        // fresh project's import attaches to the document's first
+        // object.
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Import Default");
+        import_through_the_hub(&mut hub, &write_triangle(&root, "triangle.glb"));
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let _ = state.composed_program().expect("the import composed");
+            assert_eq!(
+                state.composition.placed,
+                vec![(1, [0.0, 0.0, 0.0])],
+                "the nothing-selected import targeted the first object (the D2 view's own)"
+            );
+        }
+        hub.close_project().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// WITNESS (P0-EDITOR-2 finding 5 — the invisible dynamic body,
+    /// the Astra probe `editor_probe_visible_play_body`): a
+    /// multi-object scene's dynamic session body stays VISIBLE —
+    /// the meshed first object's placement never suppresses the
+    /// BODY's fallback box (at the base tree the box's condition
+    /// was the FIRST object's `crate_gizmo`, so an unmeshed second
+    /// object playing beside a meshed first rendered nothing at
+    /// all: zero world vertices). The body's box renders at the
+    /// solver's pose while the meshed object's placement holds at
+    /// its own (no static box for it — its mesh renders from the
+    /// attached scene).
+    #[test]
+    fn p0e2_g5_the_dynamic_body_stays_visible_beside_a_meshed_object() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Visible Body");
+        import_through_the_hub(&mut hub, &write_triangle(&root, "triangle.glb"));
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let _ = state.composed_program().expect("the import composed");
+            assert_eq!(
+                state.composition.placed,
+                vec![(1, [0.0, 0.0, 0.0])],
+                "the nothing-selected import placed the mesh on the first object"
+            );
+        }
+        hub.apply(Action::CreateObject);
+        let pose = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.held(), 2);
+            assert!(
+                state.service.object_with(2).unwrap().assets.is_empty(),
+                "the dynamic body is the unmeshed second object"
+            );
+            state.current_translation(2).unwrap()
+        };
+        hub.apply(Action::Play);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            let play = state.play.as_ref().unwrap();
+            assert_eq!(
+                play.crate_translation(),
+                pose,
+                "the session derived from the held object's visible pose"
+            );
+            let mut world = Vec::new();
+            push_play_crate(&mut world, state, play);
+            assert_eq!(
+                world.len(),
+                36,
+                "the unmeshed dynamic body renders its box (never invisible)"
+            );
+            assert_eq!(
+                world,
+                viewport::crate_world_vertices(pose),
+                "the body's box renders at the solver's pose — and nothing else \
+                 (the meshed object's placement holds, no static box for it)"
+            );
+        }
+        hub.apply(Action::Stop);
+        hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 }

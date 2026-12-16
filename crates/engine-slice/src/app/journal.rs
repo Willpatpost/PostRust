@@ -75,7 +75,7 @@
 
 use engine_persist::SqliteMedium;
 
-use super::ops::SceneOp;
+use super::ops::{OP_HISTORY_DEPTH, SceneOp};
 use super::scene::triples_bit_identical;
 use super::scene::walk_scene_window;
 #[cfg(test)]
@@ -109,152 +109,175 @@ impl JournalUndo {
     /// canonically in the scene module, cross-checked against this
     /// module's op-stack depth cap by the test below), each
     /// revision decoded by ITS OWN domain tag (v1 object / v2
-    /// document — R2-D0 §5.6), diffed into consecutive before/after
-    /// pairs, newest retained up to the depth cap. The empty history
-    /// for a chain the walk cannot start (a store `load` did not
-    /// just validate) is the honest default — see the module doc's
-    /// bound.
+    /// document — R2-D0 §5.6). The empty history for a chain the
+    /// walk cannot start (a store `load` did not just validate) is
+    /// the honest default — see the module doc's bound.
+    ///
+    /// P0-EDITOR-2 (the owner's C law — recover eligible
+    /// multi-object edits in ACTUAL REVISION ORDER by stable ID):
+    /// the walk diffs WHOLE documents — consecutive revisions pair
+    /// per OBJECT (ascending stable id, the per-object fields in
+    /// the fixed translation→rotation→scale order, a changed parent
+    /// edge as the COMBINED Reparent op carrying its local), so an
+    /// edit to ANY object recovers as its own step, never the base
+    /// tree's first-object projection that silently dropped every
+    /// other object's history and offered an older unrelated undo
+    /// across a newer invisible edit. A STRUCTURAL transition — an
+    /// object present on one side of a pair and absent on the other
+    /// — recovers as its OWN op exactly as the in-session stack
+    /// mints it (`SceneOp::Create` carrying the newer side's whole
+    /// recorded value, `SceneOp::Remove` the older side's): nothing
+    /// representable is skipped, and history flows across creates
+    /// and removals (the pre-P0E2 walk's first-object projection
+    /// offered older moves across a create it could not see — the
+    /// directive's forbidden shape — while losing every non-first
+    /// object's history; the whole-document walk keeps the
+    /// reachability AND makes every transition it crosses
+    /// representable). The genuinely unrepresentable class — a
+    /// record the walk cannot read or decode — ENDS the recoverable
+    /// prefix (the module doc's honest bound, unchanged). The
+    /// pairing direction is the walk's own (newest→oldest), so the
+    /// minted order reverses into the OLDEST-first tail — a served
+    /// pair pops newest-first, the op-stack's own walk order, and
+    /// the ops of one revision stay grouped in revision order. The
+    /// tail retains the newest [`OP_HISTORY_DEPTH`] OPS (the
+    /// bounded-recovery law: the stack's own oldest-eviction, on
+    /// the op count the combined offer actually serves — a
+    /// multi-object revision can mint several ops, and the eviction
+    /// is per-op exactly the stack's).
     pub(super) fn recover_on(medium: &mut SqliteMedium) -> Self {
-        let mut contents = Vec::new();
-        {
-            // The walk's stop reason is the honest bound (an
-            // unreadable record or an exhausted budget ends the
-            // recoverable prefix — the same semantics the inline
-            // walk held); the pairing below consumes the readable
-            // prefix.
-            let window = walk_scene_window(medium);
-            // Retain only the continuous lifetime of each current target.
-            // An empty revision is a hard boundary even after restoration.
-            for (index, document) in window.documents.iter().enumerate() {
-                let Some(object) = document.objects().first() else {
-                    break;
-                };
-                // The recovery window is depth bounded. Probe only the
-                // candidate ID, never enumerate the rest of a large scene.
-                let present = window.documents[..index].iter().all(|newer| {
-                    newer
-                        .objects()
-                        .binary_search_by_key(&object.id, |item| item.id)
-                        .is_ok()
-                });
-                contents.push((
-                    object.id,
-                    object.translation,
-                    object.rotation,
-                    object.scale,
-                    object.parent,
-                    present,
-                ));
-            }
-        }
-        // The walk collected NEWEST-first (head→parent); the tail
-        // holds OLDEST-first, so a served pair pops newest-first —
-        // the op-stack's own walk order. Consecutive contents pair
-        // into the before/after record. RECORDED CHOICE (M5, both
-        // M5 lanes flagged the defect this closes): a pair whose
-        // recorded fields are ALL UNCHANGED is skipped — it is not
-        // an undoable edit. Through the landed append paths such a
-        // pair is exactly the ASSET-ONLY transition (an
-        // `attach_asset` revision: the same transform, parent, and
-        // reference set except a new reference). A PARENT-CHANGED
-        // revision is different (the owner's 2026-12-15 reparenting
-        // ruling, requirement 3): the walk serves it as the COMBINED
-        // Reparent op — the recorded parent refs and local triples
-        // from the SAME revision pair, restored together, never a
-        // phantom translation-only step that would leave the wrong
-        // parent installed (see the pairing below). The pre-fix walk
-        // diffed translations only and
-        // minted a PHANTOM pair for it — an undo step that
-        // "restores" an already-current translation, consuming
-        // history while the journal's own no-op rule would append
-        // nothing for it. The rejected alternative: accept the
-        // no-op step deliberately (it "succeeds" as a silent
-        // no-op) — rejected because a step that cannot restore
-        // anything is a lie offered as history. The skip keeps
-        // every REAL pair honest: a pair still spans true chain
-        // neighbors (the surviving before/after are adjacent in
-        // value space — the state between them really existed), and
-        // the depth cap counts PAIRS, with an asset-only revision
-        // able to consume one of the walk's cap+1 reads (bounded,
-        // never unbounded — the same shape a non-scene record
-        // interleaved in the chain already had).
+        let window = walk_scene_window(medium);
+        // The walk collected NEWEST-first (head→parent); the pairing
+        // walks the same direction over consecutive (newer, older)
+        // neighbors, minting NEWEST-first; the reversal below turns
+        // the collection into the OLDEST-first tail.
         //
-        // GIZMO-2 (the Phase-2 charter's one-op law — the
-        // SUPERSESSION of the step-2 recorded choice "a
-        // transform-only revision is not an undoable move"): the
-        // rotation and scale revisions the transform gestures now
-        // author recover as their OWN pairs — the Rotate and Scale
-        // ops the stack mints in-session, the same recovery the
-        // reparent landing gave parent edges. A revision pair that
-        // changed SEVERAL fields at once (the save gesture persists
-        // the whole working transform as ONE revision) decomposes
-        // into per-field ops in the FIXED ORDER translation,
-        // rotation, scale (oldest-first in the tail): undo pops
-        // scale, then rotation, then translation — each op restores
-        // exactly the field it recorded (the fields are independent;
-        // no derivation couples them the way a reparent's local
-        // couples its parent, so the per-field steps are each
-        // complete and honest where the reparent's split would not
-        // have been).
-        contents.reverse();
-        let mut tail = Vec::with_capacity(contents.len());
-        for pair in contents.windows(2) {
-            // (D3, the structural-operations landing) A pair spans
-            // true chain neighbors only when it is the SAME object:
-            // a structural boundary (a create, a removal, a
-            // delete-to-empty, a reorder of the first object) changes
-            // which object the walk's first-object projection names,
-            // and pairing across it would mint a PHANTOM translation
-            // step for an object that never moved. Structural undo
-            // is D3 presentation (the restore primitive); the
-            // transform history pairs only an object with itself.
-            //
-            // (Phase 1, slices d+e — the owner's reparenting
-            // ruling, requirement 3's full form) A pair whose PARENT
-            // EDGE changed is a reparent revision: its local triple
-            // changed BY the world-preservation arithmetic, and
-            // pairing it as a translation-only move would restore
-            // the local while leaving the WRONG parent installed.
-            // The recovery serves the COMBINED op instead — the
-            // recorded parent refs and local triples from the SAME
-            // revision pair, restored together (bit-for-bit, never
-            // recomputed).
-            if !pair[0].5 || pair[0].0 != pair[1].0 {
-                continue;
-            }
-            if pair[0].4 != pair[1].4 {
-                tail.push(SceneOp::Reparent {
-                    object: pair[1].0,
-                    parent_before: pair[0].4,
-                    parent_after: pair[1].4,
-                    local_before: pair[0].1,
-                    local_after: pair[1].1,
-                });
-                continue;
-            }
-            if !triples_bit_identical(&pair[0].1, &pair[1].1) {
-                tail.push(SceneOp::Move {
-                    object: pair[1].0,
-                    before: pair[0].1,
-                    after: pair[1].1,
-                });
-            }
-            if !triples_bit_identical(&pair[0].2, &pair[1].2) {
-                tail.push(SceneOp::Rotate {
-                    object: pair[1].0,
-                    before: pair[0].2,
-                    after: pair[1].2,
-                });
-            }
-            if !triples_bit_identical(&pair[0].3, &pair[1].3) {
-                tail.push(SceneOp::Scale {
-                    object: pair[1].0,
-                    before: pair[0].3,
-                    after: pair[1].3,
-                });
+        // RECORDED CHOICE (M5, retained through the P0-EDITOR-2
+        // rewrite): a pair whose recorded fields are ALL UNCHANGED
+        // mints nothing — it is not an undoable edit (the asset-only
+        // transition's own law; the fields are compared BIT-EXACT,
+        // the #226 seam — a signed-zero flip is a real revision).
+        // A PARENT-CHANGED object is different (the owner's
+        // 2026-12-15 reparenting ruling, requirement 3): it recovers
+        // as the COMBINED Reparent op — the recorded parent refs and
+        // local triples from the SAME revision pair, restored
+        // together, never a phantom translation-only step that
+        // would leave the wrong parent installed. The GIZMO-2
+        // per-field decomposition (a revision that changed SEVERAL
+        // fields — the save gesture persists the whole working
+        // transform as ONE revision) stays the fixed order
+        // translation, rotation, scale per object: undo pops scale,
+        // then rotation, then translation — each op restores exactly
+        // the field it recorded.
+        let mut recovered: Vec<SceneOp> = Vec::new();
+        for pair in window.documents.windows(2) {
+            let newer = pair[0].objects();
+            let older = pair[1].objects();
+            // The merge walk over the two id-sorted collections, in
+            // ascending stable-id order (the canonical per-revision
+            // op order): an id present on BOTH sides takes the value
+            // diff; an id present on the NEWER side alone is the
+            // transition's CREATE (the op carries the newer side's
+            // whole recorded value — the exact object the in-session
+            // stack's Create op records); an id present on the OLDER
+            // side alone is the transition's REMOVE (the older
+            // side's whole value — what a restore needs).
+            let mut newer_at = 0;
+            let mut older_at = 0;
+            loop {
+                match (newer.get(newer_at), older.get(older_at)) {
+                    (Some(newer_object), Some(older_object)) => {
+                        match newer_object.id.cmp(&older_object.id) {
+                            std::cmp::Ordering::Equal => {
+                                if older_object.parent != newer_object.parent {
+                                    recovered.push(SceneOp::Reparent {
+                                        object: newer_object.id,
+                                        parent_before: older_object.parent,
+                                        parent_after: newer_object.parent,
+                                        local_before: older_object.translation,
+                                        local_after: newer_object.translation,
+                                    });
+                                } else {
+                                    if !triples_bit_identical(
+                                        &older_object.translation,
+                                        &newer_object.translation,
+                                    ) {
+                                        recovered.push(SceneOp::Move {
+                                            object: newer_object.id,
+                                            before: older_object.translation,
+                                            after: newer_object.translation,
+                                        });
+                                    }
+                                    if !triples_bit_identical(
+                                        &older_object.rotation,
+                                        &newer_object.rotation,
+                                    ) {
+                                        recovered.push(SceneOp::Rotate {
+                                            object: newer_object.id,
+                                            before: older_object.rotation,
+                                            after: newer_object.rotation,
+                                        });
+                                    }
+                                    if !triples_bit_identical(
+                                        &older_object.scale,
+                                        &newer_object.scale,
+                                    ) {
+                                        recovered.push(SceneOp::Scale {
+                                            object: newer_object.id,
+                                            before: older_object.scale,
+                                            after: newer_object.scale,
+                                        });
+                                    }
+                                }
+                                newer_at += 1;
+                                older_at += 1;
+                            }
+                            // The object the NEWER revision holds and
+                            // the older does not: the transition
+                            // CREATED it — its own reversible op.
+                            std::cmp::Ordering::Less => {
+                                recovered.push(SceneOp::Create {
+                                    object: newer_object.clone(),
+                                });
+                                newer_at += 1;
+                            }
+                            // The object the older revision holds and
+                            // the newer does not: the transition
+                            // REMOVED it — its own reversible op.
+                            std::cmp::Ordering::Greater => {
+                                recovered.push(SceneOp::Remove {
+                                    object: older_object.clone(),
+                                });
+                                older_at += 1;
+                            }
+                        }
+                    }
+                    (None, None) => break,
+                    (Some(newer_object), None) => {
+                        recovered.push(SceneOp::Create {
+                            object: newer_object.clone(),
+                        });
+                        newer_at += 1;
+                    }
+                    (None, Some(older_object)) => {
+                        recovered.push(SceneOp::Remove {
+                            object: older_object.clone(),
+                        });
+                        older_at += 1;
+                    }
+                }
             }
         }
-        Self { tail }
+        recovered.reverse();
+        // The bounded-recovery law (priority 3): at most the depth
+        // cap's worth of OPS — the NEWEST retained, the oldest
+        // evicted, the stack's own eviction semantics on the op
+        // count the combined offer actually serves.
+        if recovered.len() > OP_HISTORY_DEPTH {
+            let excess = recovered.len() - OP_HISTORY_DEPTH;
+            recovered.drain(..excess);
+        }
+        Self { tail: recovered }
     }
 
     /// Whether the journal's tail still offers an undo step below
@@ -297,8 +320,8 @@ mod tests {
 
     use super::super::ProjectService;
     use super::super::ops::OP_HISTORY_DEPTH;
-    use super::super::scene::AssetKind;
     use super::super::scene::MAX_HISTORY_WALK_RECORDS;
+    use super::super::scene::{AssetKind, SceneObject};
     use engine_core::Encoder;
     use engine_persist::{AppendOutcome, CanonicalMedium, RevisionRecord};
 
@@ -599,7 +622,9 @@ mod tests {
             .register_asset(AssetKind::StaticMesh, encoder.into_bytes())
             .unwrap()
             .reference;
-        project.attach_asset(reference).unwrap();
+        project
+            .attach_asset(project.object().id, reference)
+            .unwrap();
         project.close().unwrap();
         let project = reopened(&single);
         let history = JournalUndo::recover(&project);
@@ -630,7 +655,9 @@ mod tests {
             .register_asset(AssetKind::StaticMesh, encoder.into_bytes())
             .unwrap()
             .reference;
-        project.attach_asset(reference).unwrap();
+        project
+            .attach_asset(project.object().id, reference)
+            .unwrap();
         let first = [1.25, 0.0, -1.5];
         let second = [2.5, 0.0, -1.5];
         moved(&mut project, first);
@@ -894,8 +921,8 @@ mod tests {
         let mut history = JournalUndo::recover(&project);
         assert_eq!(
             history.depth(),
-            3,
-            "the two moves and the child's reparent each recover their own step"
+            4,
+            "the two moves, the child's reparent, and the create each recover their own step"
         );
         assert_eq!(
             history.take_tail(),
@@ -908,6 +935,15 @@ mod tests {
         );
         assert_eq!(
             history.take_tail(),
+            SceneOp::Move {
+                object: project.object().id,
+                before: born,
+                after: first,
+            },
+            "the middle recovered pair is the first move (the revision above the reparent)"
+        );
+        assert_eq!(
+            history.take_tail(),
             SceneOp::Reparent {
                 object: child,
                 parent_before: None,
@@ -915,18 +951,20 @@ mod tests {
                 local_before: [1.0, 0.0, 0.0],
                 local_after: [1.0, 0.0, 0.0],
             },
-            "the child's reparent recovers as the COMBINED op (the \
-             first-object projection never saw it)"
+            "the next recovered revision is the child's reparent — the COMBINED op \
+             the first-object projection never saw"
         );
         assert_eq!(
             history.take_tail(),
-            SceneOp::Move {
-                object: project.object().id,
-                before: born,
-                after: first,
+            SceneOp::Create {
+                object: SceneObject {
+                    id: child,
+                    name: "Pallet".to_owned(),
+                    translation: [1.0, 0.0, 0.0],
+                    ..SceneObject::default()
+                },
             },
-            "the first move's pair spans the parent revision honestly — the \
-             translation the chain held before it is the born one"
+            "the oldest recoverable revision is the create (its own structural op)"
         );
         assert!(!history.has_tail(), "the tail drained exactly");
         // The parent value is durable (the append was real; the
@@ -959,9 +997,7 @@ mod tests {
         // The interleaved chain: a first-object move, a
         // second-object move, another first-object move.
         moved(&mut project, [1.0, 0.0, 0.0]);
-        project
-            .move_object(second, [6.0, 0.0, 0.0])
-            .unwrap();
+        project.move_object(second, [6.0, 0.0, 0.0]).unwrap();
         moved(&mut project, [2.0, 0.0, 0.0]);
         project.close().unwrap();
 
@@ -969,12 +1005,13 @@ mod tests {
         let mut history = JournalUndo::recover(&project);
         assert_eq!(
             history.depth(),
-            3,
-            "every object's edits recovered (the create below them is the structural bound)"
+            4,
+            "every object's edits recovered, the create below them included (its own \
+             structural op)"
         );
         // Newest-first serving in REVISION ORDER: the second
         // first-object move, the second-object move, the first
-        // first-object move.
+        // first-object move, the create.
         assert_eq!(
             history.take_tail(),
             SceneOp::Move {
@@ -1000,24 +1037,38 @@ mod tests {
                 before: born,
                 after: [1.0, 0.0, 0.0],
             },
-            "the oldest recoverable revision is the first move (above the create)"
+            "the older recoverable revision is the first move (above the create)"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Create {
+                object: SceneObject {
+                    id: second,
+                    name: "Pallet".to_owned(),
+                    translation: [5.0, 0.0, 0.0],
+                    ..SceneObject::default()
+                },
+            },
+            "the oldest recoverable revision is the create itself (its own structural op)"
         );
         assert!(!history.has_tail(), "the tail drained exactly");
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// WITNESS (P0-EDITOR-2 C — the honest bound): an
-    /// UNREPRESENTABLE transition (an object added or removed
-    /// between chain neighbors — a structural edit) ENDS the
-    /// recoverable prefix — the walk never silently skips it to
-    /// offer an older, unrelated undo across it. The chain below
-    /// holds a first-object move BENEATH the create; at the base
-    /// tree the structural skip offered BOTH moves (the deeper one
-    /// across the create it cannot represent), so the recovered
-    /// depth read 2 where the honest prefix holds 1.
+    /// WITNESS (P0-EDITOR-2 C — structural transitions recover as
+    /// their OWN ops, and history flows across them): a create
+    /// between two first-object moves recovers as the reversible
+    /// `SceneOp::Create` carrying the minted value (its undo REMOVES
+    /// the object, its redo restores it verbatim — exactly the
+    /// in-session stack's own op), and the moves on BOTH sides of it
+    /// stay reachable — nothing is skipped, never the base tree's
+    /// first-object projection offering an older move across a
+    /// create it could not see (the directive's forbidden shape)
+    /// while a whole-document walk that STOPPED at the boundary
+    /// would lose the older move entirely.
     #[test]
-    fn p0e2_an_unrepresentable_transition_ends_the_recoverable_prefix() {
+    fn p0e2_structural_transitions_recover_as_their_own_ops() {
         let root = scratch_root();
         let dir = root.join("project");
         let mut project = ProjectService::create(&dir).unwrap();
@@ -1025,7 +1076,7 @@ mod tests {
         // A move BENEATH the structural boundary, then the create,
         // then a move above it.
         moved(&mut project, [5.0, 0.0, 0.0]);
-        project
+        let second = project
             .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
             .unwrap();
         moved(&mut project, [1.0, 0.0, 0.0]);
@@ -1035,8 +1086,8 @@ mod tests {
         let mut history = JournalUndo::recover(&project);
         assert_eq!(
             history.depth(),
-            1,
-            "the structural create ends the recoverable prefix (the deeper move is never offered across it)"
+            3,
+            "the two moves and the create each recover their own step"
         );
         assert_eq!(
             history.take_tail(),
@@ -1045,7 +1096,29 @@ mod tests {
                 before: [5.0, 0.0, 0.0],
                 after: [1.0, 0.0, 0.0],
             },
-            "the single offered pair spans the states above the create (both really existed)"
+            "the newest revision is the move above the create"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Create {
+                object: SceneObject {
+                    id: second,
+                    name: "Pallet".to_owned(),
+                    translation: [1.0, 0.0, 0.0],
+                    ..SceneObject::default()
+                },
+            },
+            "the create recovers as its own reversible op (the minted value verbatim)"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Move {
+                object: first,
+                before: [0.0, 0.0, 0.0],
+                after: [5.0, 0.0, 0.0],
+            },
+            "the move BELOW the create stays reachable (history flows across the \
+             structural boundary — nothing skipped)"
         );
         assert!(!history.has_tail(), "the tail drained exactly");
         project.close().unwrap();

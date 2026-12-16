@@ -355,7 +355,10 @@ fn the_service_never_saves_a_revision_the_reopen_refuses() {
         kind: AssetKind::StaticMesh,
         hash: Hash::from_bytes(&4096u64.to_be_bytes().repeat(4)).unwrap(),
     };
-    let refusal = service.attach_asset(over).unwrap_err().to_string();
+    let refusal = service
+        .attach_asset(service.object().id, over)
+        .unwrap_err()
+        .to_string();
     assert!(
         refusal.contains("asset-reference count 4097")
             && refusal.contains("exceeds its maximum 4096"),
@@ -1022,7 +1025,7 @@ fn the_empty_scene_is_explicit_at_every_door() {
         .register_asset(AssetKind::StaticMesh, bytes)
         .unwrap()
         .reference;
-    let attach = reopened.attach_asset(reference).unwrap_err();
+    let attach = reopened.attach_asset(1, reference).unwrap_err();
     assert_eq!(
         attach,
         ServiceError::Refusal(
@@ -1322,12 +1325,14 @@ fn a_stale_structural_edit_refuses() {
     remove_scratch_root(&root);
 }
 
-/// D3, the walk-boundary witness: a structural revision is a
-/// revision boundary for the translation history — the recovery
-/// walk's pair-diff pairs an object only with ITSELF, so a
+/// D3 + P0-EDITOR-2, the walk-boundary witness: a structural
+/// revision is a revision boundary for the TRANSLATION history —
+/// the recovery walk pairs an object only with ITSELF, so a
 /// removal that changes which object the walk's first-object
 /// projection names mints no PHANTOM translation step for an
-/// object that never moved.
+/// object that never moved (the whole-document walk recovers the
+/// create and the removal as their OWN structural ops instead —
+/// the surviving object's translation never enters the history).
 #[cfg(feature = "presentation")]
 #[test]
 fn a_structural_boundary_mints_no_phantom_translation_step() {
@@ -1342,15 +1347,38 @@ fn a_structural_boundary_mints_no_phantom_translation_step() {
     // the second object — which never moved.
     service.remove_object(1).unwrap();
     service.close().unwrap();
-    let reopened = ProjectService::open(&dir).unwrap();
+    let mut reopened = ProjectService::open(&dir).unwrap();
+    let mut structural = 0;
+    while reopened.can_undo() {
+        let step = reopened.undo().unwrap();
+        assert!(step.applied);
+        assert!(
+            step.translation.is_none(),
+            "no translation step spans the structural boundary: the surviving \
+             object never moved"
+        );
+        assert!(
+            step.rotation.is_none() && step.scale.is_none(),
+            "no transform step spans the structural boundary"
+        );
+        structural += 1;
+    }
     assert_eq!(
-        reopened.undo_depth(),
-        0,
-        "no translation step spans the structural boundary: the surviving object never moved"
+        structural, 2,
+        "the create and the removal each recovered as their OWN structural op"
+    );
+    // The drained walk's end state (the LIFO walk restored the
+    // removal's inverse, then undid the create): the first object
+    // is back at its recorded value, and the pallet's create is
+    // undone — the object it minted is gone.
+    assert!(
+        reopened.object_with(2).is_none(),
+        "the create's undo removed the pallet (the structural walk's own end state)"
     );
     assert_eq!(
-        reopened.object_with(2).unwrap().translation,
-        [5.0, 0.0, 0.0]
+        reopened.object_with(1).unwrap().translation,
+        [0.0, 0.0, 0.0],
+        "the removal's inverse restored the first object at its recorded value"
     );
     reopened.close().unwrap();
     remove_scratch_root(&root);
@@ -2088,7 +2116,7 @@ fn archive_joint_acceptance_fixtures() {
         .reference;
     // Object 1 carries the shared reference; a real move records
     // a distinct translation.
-    service.attach_asset(shared).unwrap();
+    service.attach_asset(service.object().id, shared).unwrap();
     service
         .apply_edit(EditOp::MoveObject {
             id: 1,
@@ -3105,29 +3133,50 @@ fn parent_value_edits_follow_the_no_op_law_and_leave_history_honest() {
     assert_eq!(detached_reopened.object_with(child).unwrap().parent, None);
     detached_reopened.close().unwrap();
 
-    // History honesty (the #211 lesson, the recorded choice): a
-    // parent change is not a translation move — no undo pair
-    // in-session, and the reopened walk offers no phantom step.
+    // History honesty (the #211 lesson, carried through
+    // P0-EDITOR-2's whole-document walk): the parent edits recover
+    // as the COMBINED Reparent ops — the recorded parent ref and
+    // local triple restore together, never a phantom
+    // translation-only pair (and never invisible: the base tree's
+    // first-object projection dropped a non-first object's parent
+    // edits entirely, so this chain recovered nothing).
     #[cfg(feature = "presentation")]
     {
         let mut service = ProjectService::open(&dir).unwrap();
         assert_eq!(
             service.undo_depth(),
-            0,
-            "the parent edits minted no translation pair"
+            3,
+            "the attach, the detach, and the create each recover as their own op"
         );
+        // Newest first: the detach's inverse restores the parent
+        // edge and the local together, bit-exactly.
+        let step = service.undo().unwrap();
+        assert_eq!(step.object, Some(child));
+        assert_eq!(
+            service.object_with(child).unwrap().parent,
+            Some(root_id),
+            "the detach's inverse restored the parent edge"
+        );
+        assert_eq!(
+            service.object_with(child).unwrap().translation,
+            [1.0, 0.0, 0.0],
+            "the recorded local restored verbatim"
+        );
+        // An in-session parent edit mints no pair (the hub's record
+        // seam owns the in-session op — and the same-parent set
+        // here is the identity no-op besides).
         service.set_object_parent(child, Some(root_id)).unwrap();
         assert_eq!(
             service.undo_depth(),
-            0,
-            "an in-session parent edit mints no pair either"
+            2,
+            "the in-session parent edit minted no pair"
         );
         service.close().unwrap();
         let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(
             reopened.undo_depth(),
-            0,
-            "the reopened walk offers no phantom step for the parent edits"
+            4,
+            "the reopened walk serves the parent edits and the undo's own inverse append"
         );
         assert_eq!(reopened.object_with(child).unwrap().parent, Some(root_id));
         reopened.close().unwrap();
@@ -3925,46 +3974,70 @@ fn p0e2_c_multi_object_history_recovers_in_revision_order() {
         .unwrap();
     service.move_object(first, [2.0, 0.0, 0.0]).unwrap();
     assert!(
-        service.set_object_parent(second, Some(first)).unwrap().changed
+        service
+            .set_object_parent(second, Some(first))
+            .unwrap()
+            .changed
     );
     service.close().unwrap();
 
+    #[cfg_attr(
+        not(feature = "presentation"),
+        expect(
+            unused_mut,
+            reason = "the undo walk below is the presentation composition's alone"
+        )
+    )]
     let mut service = ProjectService::open(&dir).unwrap();
-    assert_eq!(
-        service.undo_depth(),
-        2,
-        "both eligible revisions recovered (the move and the reparent)"
-    );
-    // The FIRST undo is the NEWEST revision — the child's reparent,
-    // restored parent + local together, bit-exactly.
-    let step = service.undo().unwrap();
-    assert!(step.applied);
-    assert_eq!(
-        step.object,
-        Some(second),
-        "the newest revision is the child's reparent (never an older move across it)"
-    );
-    assert_eq!(service.object_with(second).unwrap().parent, None);
-    assert_eq!(
-        service.object_with(second).unwrap().translation,
-        [3.0, 0.0, 0.0],
-        "the reparent's inverse restored the recorded local bit-exactly"
-    );
-    assert_eq!(
-        service.object_with(first).unwrap().translation,
-        [2.0, 0.0, 0.0],
-        "the older move is untouched by the reparent's undo"
-    );
-    // The SECOND undo is the first object's move.
-    let step = service.undo().unwrap();
-    assert!(step.applied);
-    assert_eq!(step.object, Some(first));
-    assert_eq!(
-        service.object_with(first).unwrap().translation,
-        [0.0, 0.0, 0.0],
-        "the move's inverse restored the born translation"
-    );
-    assert!(!service.can_undo(), "the recovered history drained exactly");
+    // The recovery + undo walk is the presentation composition's
+    // history surface (the headless service battery runs the same
+    // open without it).
+    #[cfg(feature = "presentation")]
+    {
+        assert_eq!(
+            service.undo_depth(),
+            3,
+            "the move, the reparent, and the create each recover (their own steps)"
+        ); // The FIRST undo is the NEWEST revision — the child's reparent,
+        // restored parent + local together, bit-exactly.
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(
+            step.object,
+            Some(second),
+            "the newest revision is the child's reparent (never an older move across it)"
+        );
+        assert_eq!(service.object_with(second).unwrap().parent, None);
+        assert_eq!(
+            service.object_with(second).unwrap().translation,
+            [3.0, 0.0, 0.0],
+            "the reparent's inverse restored the recorded local bit-exactly"
+        );
+        assert_eq!(
+            service.object_with(first).unwrap().translation,
+            [2.0, 0.0, 0.0],
+            "the older move is untouched by the reparent's undo"
+        );
+        // The SECOND undo is the first object's move.
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(step.object, Some(first));
+        assert_eq!(
+            service.object_with(first).unwrap().translation,
+            [0.0, 0.0, 0.0],
+            "the move's inverse restored the born translation"
+        );
+        // The THIRD undo is the create itself — its own structural op
+        // (the undo REMOVES the minted object).
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(step.object, Some(second));
+        assert!(
+            service.object_with(second).is_none(),
+            "the create's inverse removed the minted object"
+        );
+        assert!(!service.can_undo(), "the recovered history drained exactly");
+    }
     service.close().unwrap();
     remove_scratch_root(&root);
 }

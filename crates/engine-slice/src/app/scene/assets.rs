@@ -803,19 +803,38 @@ impl ProjectService {
     /// EMPTY scene refuses at the door by name (P2-2: the edit
     /// channel addresses one HELD object, and the emptied document
     /// holds none — never the compatibility view's stand-in).
-    pub fn attach_asset(&mut self, reference: AssetRef) -> ServiceResult<()> {
+    ///
+    /// P0-EDITOR-2 (the owner's finding 4 — the import
+    /// misattachment): the op takes its TARGET object explicitly —
+    /// the selection the import gesture names, never a hardcoded
+    /// first object (the D1 wrong-object class on the import path:
+    /// importing with object 2 selected attached the mesh to
+    /// object 1 at the base tree). An unknown id refuses typed
+    /// exactly as every value op's does.
+    pub fn attach_asset(&mut self, object: u64, reference: AssetRef) -> ServiceResult<()> {
         self.ensure_writable()?;
         // (P2-2) The empty scene is EXPLICIT at this door: the
         // refusal names the empty scene itself, never a fabricated
         // born default the view would hand out and then refuse as
         // unknown (the review's indistinguishability: an emptied
         // scene read as a born crate that then was not there).
-        let Some(mut object) = self.document().objects().first().cloned() else {
-            return Err(ServiceError::Refusal(
-                "the empty scene holds no object to reference assets on — create an \
-                 object first"
-                    .to_owned(),
-            ));
+        let Some(mut object) = self
+            .document()
+            .objects()
+            .iter()
+            .find(|held| held.id == object)
+            .cloned()
+        else {
+            if self.document().objects().is_empty() {
+                return Err(ServiceError::Refusal(
+                    "the empty scene holds no object to reference assets on — create an \
+                     object first"
+                        .to_owned(),
+                ));
+            }
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {object}"
+            )));
         };
         if let Some(existing) = object
             .assets
@@ -1458,8 +1477,8 @@ mod tests {
             "one file per identity, the old file preserved"
         );
 
-        project.attach_asset(first).unwrap();
-        project.attach_asset(second).unwrap();
+        project.attach_asset(project.object().id, first).unwrap();
+        project.attach_asset(project.object().id, second).unwrap();
         project.close().unwrap();
 
         let reopened = ProjectService::open(&dir).unwrap();
@@ -1498,7 +1517,9 @@ mod tests {
             .register_asset(AssetKind::StaticMesh, bytes.clone())
             .unwrap()
             .reference;
-        project.attach_asset(reference).unwrap();
+        project
+            .attach_asset(project.object().id, reference)
+            .unwrap();
         project.close().unwrap();
 
         let mut project = ProjectService::open(&dir).unwrap();
@@ -1564,7 +1585,9 @@ mod tests {
             .register_asset(AssetKind::StaticMesh, bytes.clone())
             .unwrap()
             .reference;
-        project.attach_asset(reference).unwrap();
+        project
+            .attach_asset(project.object().id, reference)
+            .unwrap();
         project.close().unwrap();
 
         // The missing asset: the file is gone, the project reopens
@@ -1655,7 +1678,9 @@ mod tests {
             after_register, before,
             "registering a MiB asset adds no journal or store growth"
         );
-        project.attach_asset(reference).unwrap();
+        project
+            .attach_asset(project.object().id, reference)
+            .unwrap();
         project.close().unwrap();
         let after_large = (size(&dir.join("journal.t1")), size(&dir.join("store.db")));
 
@@ -1680,7 +1705,8 @@ mod tests {
             twin_after_register, twin_before,
             "registering a KiB asset adds no journal or store growth"
         );
-        twin.attach_asset(small_reference).unwrap();
+        twin.attach_asset(twin.object().id, small_reference)
+            .unwrap();
         twin.close().unwrap();
         let after_small = (
             size(&twin_dir.join("journal.t1")),
@@ -1791,7 +1817,9 @@ mod tests {
         assert_eq!(store_entries(&dir), vec![reference.hash.hex()]);
 
         // The acknowledged reference resolves end to end.
-        project.attach_asset(reference).unwrap();
+        project
+            .attach_asset(project.object().id, reference)
+            .unwrap();
         project.close().unwrap();
         let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(reopened.asset_references(), &[reference]);
@@ -2354,7 +2382,9 @@ mod tests {
             .register_asset(AssetKind::StaticMesh, bytes.clone())
             .unwrap();
         let reference = registered.reference;
-        project.attach_asset(reference).unwrap();
+        project
+            .attach_asset(project.object().id, reference)
+            .unwrap();
         let document_before = project.load_document().unwrap();
         let path = dir.join(ASSET_DIR).join(reference.hash.hex());
 
