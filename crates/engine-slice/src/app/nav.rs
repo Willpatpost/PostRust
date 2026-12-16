@@ -152,9 +152,7 @@ impl NavCamera {
     /// exact inverse of the aim's own derivation.
     fn place(&mut self, yaw: f32, pitch: f32, distance: f32) {
         let forward = camera_forward(yaw, pitch, 0.0);
-        for axis in 0..3 {
-            self.eye[axis] = self.target[axis] - forward[axis] * distance;
-        }
+        self.eye = std::array::from_fn(|axis| self.target[axis] - forward[axis] * distance);
     }
 
     /// ORBITS: the world follows the hand. A rightward drag rotates
@@ -292,23 +290,12 @@ pub(in crate::app) struct NavGates {
 
 /// The editor's navigation state: the camera, the live gesture, and
 /// the per-frame decision outputs the router drains.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(in crate::app) struct EditorNav {
     camera: NavCamera,
     gesture: Option<NavGesture>,
     moved: bool,
     refusal: Option<&'static str>,
-}
-
-impl Default for EditorNav {
-    fn default() -> Self {
-        Self {
-            camera: NavCamera::default(),
-            gesture: None,
-            moved: false,
-            refusal: None,
-        }
-    }
 }
 
 /// The frame-selected refusal's correction path: nothing is
@@ -492,15 +479,18 @@ impl EditorNav {
                 keymod,
                 repeat: false,
                 ..
-            } => {
-                if self.gesture.is_none() && Self::frame_free(gates, *keymod) {
-                    match gates.selected_bounds {
-                        Some((min, max)) => {
-                            self.camera.frame(min, max);
-                            self.moved = true;
-                        }
-                        None => self.refusal = Some(FRAME_SELECTS_NOTHING),
+            }
+                // A live gesture owns input (F waits for its
+                // release); a failed guard falls to the catch-all
+                // below exactly as the refused branch did.
+                if self.gesture.is_none() && Self::frame_free(gates, *keymod) =>
+            {
+                match gates.selected_bounds {
+                    Some((min, max)) => {
+                        self.camera.frame(min, max);
+                        self.moved = true;
                     }
+                    None => self.refusal = Some(FRAME_SELECTS_NOTHING),
                 }
             }
             _ => {}
@@ -864,10 +854,7 @@ mod tests {
             "a non-viewport focus owner does not start a gesture"
         );
         assert!(f_refused(&gates), "a non-viewport owner owns the keyboard");
-        assert!(
-            wheel_refused(&gates) == false,
-            "the wheel claims no interaction"
-        );
+        assert!(!wheel_refused(&gates), "the wheel claims no interaction");
         // A live text entry owns the KEYBOARD alone: F types into it
         // (the entry's own flow), while the pointer channels stay
         // free beside it.

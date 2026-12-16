@@ -38,22 +38,13 @@ const FRAME_RATE: u32 = 60;
 /// independent-cameras law's structural half). A project (re)open
 /// resets the camera to the layout default (every project starts
 /// framed at the authored view).
+#[derive(Default)]
 struct NavRouter {
     editor_input: EditorInput,
     nav: EditorNav,
     /// The project-screen transition tracker (the reset-on-open
     /// rule's own state — see [`Self::observe_screen`]).
     was_project: bool,
-}
-
-impl Default for NavRouter {
-    fn default() -> Self {
-        Self {
-            editor_input: EditorInput::default(),
-            nav: EditorNav::default(),
-            was_project: false,
-        }
-    }
 }
 
 impl NavRouter {
