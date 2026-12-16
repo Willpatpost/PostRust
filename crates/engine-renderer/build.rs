@@ -7,7 +7,15 @@
 //! moved to engine-wgslc too — the emitter is byte-identical to the
 //! pinned naga 29.0.4 spv-out for the whole corpus (the E6-4 digest
 //! ledger + the permanent byte-equality leg of tests/wgslc_spv_oracle
-//! pin it at every head), so the build's emitted bytes did not move.
+//! pin it at every head). The DEBUG-profile build's emitted bytes did
+//! not move (the pins' origin); the RELEASE profile's bytes DID move
+//! at this landing — the former naga path emitted nameless .spv there
+//! (Cargo's release build-override compiles the build script without
+//! debug assertions, so naga's WriterFlags::DEBUG was off), a
+//! pre-existing cross-profile divergence the switch ELIMINATES: the
+//! head equals the pins in both profiles (the difference is debug
+//! names, semantically inert — the release battery and the lavapipe
+//! legs stay green).
 //! naga remains a DEV-dependency of this crate only, as the oracle's
 //! reference emitter and the spv-in re-parse of the orientation and
 //! invariance witnesses; its removal from the dev graph is E6-5's

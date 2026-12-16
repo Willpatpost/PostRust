@@ -548,12 +548,23 @@ fn main() {
         //
         // The LIVE naga comparison runs only under cfg!(debug_assertions):
         // naga's spv-out carries WriterFlags::DEBUG exactly when naga
-        // itself is debug-compiled, and the BUILD path always uses a
-        // debug-compiled build script (Cargo's default) — so the
-        // release-profile naga dev-dependency emits a DIFFERENT
-        // (nameless) module than the build's reference. The recorded
-        // pin digests carry the byte contract in BOTH profiles; the
-        // structural comparison below is name-independent by design.
+        // itself is debug-compiled, so the release-profile naga
+        // dev-dependency emits a nameless module that cannot be
+        // byte-compared. The build script's own compilation profile
+        // follows Cargo's build-override: DEBUG-profile builds compile
+        // it with debug assertions (the pins' origin), but RELEASE-profile
+        // builds compile it WITHOUT them — which is why the FORMER naga
+        // build path never matched these pins in release (it emitted
+        // nameless .spv there, a pre-existing cross-profile divergence
+        // in the embedded bytes). The E6-4 switch MOVED the release
+        // profile's embedded bytes from those nameless emissions to the
+        // pinned bytes — the head now equals the pins in BOTH profiles,
+        // eliminating the divergence (contract-strengthening; the debug
+        // profile's bytes never moved, and the release battery + the
+        // lavapipe legs stay green — the difference is debug names,
+        // semantically inert). The recorded pin digests carry the byte
+        // contract in BOTH profiles; the structural comparison below is
+        // name-independent by design.
         #[cfg(debug_assertions)]
         if first != reference_bytes {
             failures += 1;
