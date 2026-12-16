@@ -150,19 +150,28 @@ empty) per tree before ANY leg.
   - `git diff --stat 8f4cb3d9..<candidate> -- crates/engine-renderer/src/
     crates/engine-slice/src/corner_demo.rs crates/engine-slice/src/census/
     crates/engine-slice/src/main.rs` → **empty at the base pair
-    `8f4cb3d9..f30aeea0`; at the E6-5 candidate the delta is THREE
-    FILES, all comment- or `cfg(test)`-confined** (measured
+    `8f4cb3d9..f30aeea0`; at the E6-5 candidate the delta is FIVE
+    FILES — three comment- or `cfg(test)`-confined, two carrying
+    #292's disjoint runtime sampler fix** (measured
     `git diff --numstat 8f4cb3d9..<candidate>`:
     `engine-renderer/src/lib.rs` +2/−1 and `src/shadows.rs` +3/−1 —
-    comment truths naming the emitter; and `src/vulkan.rs` +15/−54 —
+    comment truths naming the emitter; `src/vulkan.rs` +15/−54 —
     the two orientation/invariance
     witnesses' `naga` re-parse preludes removed inside `#[cfg(test)]`
-    mods; ZERO production-code bytes move). Verify it yourself with
-    the same command plus `--stat`, and read the hunks: every hunk in
-    the three files is a comment line or sits inside a `mod` gated
-    `#[cfg(test)]`. The rendered bytes are byte-for-byte the pinned
-    emissions on both trees (the L-A preflight proves it before any
-    capture runs).
+    mods; and #292's runtime fix — `src/textures.rs` +142/−25 and
+    `src/vulkan/ffi/types.rs` +5, the lazy sampler-creation repair +
+    its `cfg(test)`-confined usages, PRODUCTION code but zero
+    shader-path contact: the emitted `.spv` are a pure function of
+    the shader sources and the emitter, both untouched by #292, and
+    the E6-5 re-freeze battery re-proved it — the synced head's 20
+    build outputs carry the pin digests exactly, the in-tree
+    recorded-digest oracle 20/20 failures=0, layout_pins
+    byte-identical). Verify it yourself with the same command plus
+    `--stat`, and read the hunks: the three E6-5 files' hunks are
+    comment lines or sit inside a `mod` gated `#[cfg(test)]`; the
+    two #292 files are runtime texture/sampler creation (the
+    emissions cannot move through them — L-A re-proves it live
+    before any capture runs).
   - The rendered-byte delta is therefore EXACTLY the emitter switch
     (`engine-renderer/build.rs` + `engine-wgslc`'s spv backend) and E6-5's
     naga retirement (dev-deps/lock/test-oracle arms — no embedded byte
