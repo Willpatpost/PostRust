@@ -21,7 +21,8 @@ use preview::{play_submission, push_play_crate};
 use std::io;
 
 use super::ProjectService;
-use super::edit::{self, EditMachine, EditOutcome};
+use super::edit::{self, EditCommit, EditMachine, EditOutcome};
+use super::gizmo::{self, GizmoMode, SnapConfig};
 use super::gltf;
 use super::inspector::{self, AXIS_NAMES, Inspector, TransformGroup};
 use super::outliner::{Outliner, row_id};
@@ -251,19 +252,41 @@ impl ProjectScreen {
     fn accept_edit_outcome(&mut self, outcome: &EditOutcome) {
         if !outcome.commits.is_empty() {
             let id = self.edit.held();
-            for (before, after) in &outcome.commits {
-                if let Err(error) = self.service.record_completed_edit(id, *before, *after) {
+            // One typed record per completed gesture (the Reparent
+            // record's shape): the commit's KIND rides the gesture —
+            // a translation gesture records through the Move seam,
+            // a rotation gesture the Rotate seam, a scale gesture
+            // the Scale seam.
+            let mut translation_gesture = false;
+            for commit in &outcome.commits {
+                let recorded = match commit {
+                    EditCommit::Move { before, after } => {
+                        translation_gesture = true;
+                        self.service.record_completed_edit(id, *before, *after)
+                    }
+                    EditCommit::Rotate { before, after } => {
+                        self.service.record_completed_rotation(id, *before, *after)
+                    }
+                    EditCommit::Scale { before, after } => {
+                        self.service.record_completed_scale(id, *before, *after)
+                    }
+                };
+                if let Err(error) = recorded {
                     self.refusal = Some(error.to_string());
                 }
             }
-            // M5 + the pr283 review's MEDIUM-1: a committed edit of
-            // the composition's ANCHOR (the first object — the
-            // pinned M2/M4 recompose law) or of ANY mesh-bearing
-            // object moves a placed mesh's pose — the next hub frame
-            // re-attaches the composition at the commit (the
-            // per-object placement the arc promises, never the
-            // single-object legacy alone).
-            if self.moves_a_placed_pose(id) {
+            // M5 + the pr283 review's MEDIUM-1: a committed
+            // translation gesture of the composition's ANCHOR (the
+            // first object — the pinned M2/M4 recompose law) or of
+            // ANY mesh-bearing object moves a placed mesh's pose —
+            // the next hub frame re-attaches the composition at the
+            // commit (the per-object placement the arc promises,
+            // never the single-object legacy alone). A rotation or
+            // scale gesture sets no staleness: the placed
+            // composition places meshes at TRANSLATION only today
+            // (the recorded boundary — composing rotation/scale into
+            // the placement is the TRS escalation's subject).
+            if translation_gesture && self.moves_a_placed_pose(id) {
                 self.composition.stale = true;
             }
         }
@@ -329,6 +352,46 @@ impl ProjectScreen {
             }
         }
         false
+    }
+
+    /// Whether every ancestor of `id` contributes TRANSLATION ONLY
+    /// — the gizmo LOCAL frame's validity boundary (GIZMO-2, the
+    /// standing TRS escalation's fail-closed half): a rotated or
+    /// non-uniformly/negatively scaled ancestor changes the local
+    /// axes' world directions through the deferred composition
+    /// (non-uniform scale, negative scale, shear, non-invertible
+    /// parents — the Phase-1 ruling's explicit deferral), so the
+    /// local frame refuses while any ancestor fails the check. The
+    /// comparisons are the equality form BY DESIGN: a zero rotation
+    /// of either sign IS no rotation (−0.0 radians), and a uniform
+    /// positive scale (s0 == s1 == s2 > 0 — the point-reflecting
+    /// negative uniform scale is the deferred negative-scale
+    /// semantics' own subject) is the only scale that preserves
+    /// every axis direction. The walk rides the same parent edges
+    /// and partition-point lookups the chain-sum composes through,
+    /// bounded by the count ceiling (the forest law), at the EVENT
+    /// rate only (the L key).
+    fn ancestors_translation_only(&self, id: u64) -> bool {
+        let objects = self.service.objects();
+        let object_at = |id: u64| {
+            let at = objects.partition_point(|object| object.id < id);
+            objects.get(at).filter(|object| object.id == id)
+        };
+        let mut next = object_at(id).and_then(|object| object.parent);
+        for _ in 0..objects.len() {
+            let Some(parent) = next.and_then(object_at) else {
+                break;
+            };
+            if parent.rotation != [0.0; 3] {
+                return false;
+            }
+            let scale = parent.scale;
+            if !(scale[0] == scale[1] && scale[1] == scale[2] && scale[0] > 0.0) {
+                return false;
+            }
+            next = parent.parent;
+        }
+        true
     }
 
     /// The document's first object's id — the M5 placed-mesh
@@ -412,9 +475,11 @@ impl ProjectScreen {
                 Some(object) => {
                     // The undo-of-a-delete: the restored object
                     // returns, selected in both places.
-                    let translation = object.translation;
+                    let (translation, rotation, scale) =
+                        (object.translation, object.rotation, object.scale);
                     self.outliner.select(id);
-                    self.edit.select_object(id, translation);
+                    self.edit
+                        .select_object(id, translation, rotation, scale);
                 }
                 None => {
                     // The undo-of-a-mint: the minted object is gone —
@@ -423,7 +488,12 @@ impl ProjectScreen {
                     // (the MEDIUM-2 honesty).
                     self.outliner.displace();
                     match self.service.objects().first() {
-                        Some(first) => self.edit.retarget(first.id, first.translation),
+                        Some(first) => self.edit.retarget(
+                            first.id,
+                            first.translation,
+                            first.rotation,
+                            first.scale,
+                        ),
                         None => self.edit.ground(),
                     }
                 }
@@ -435,6 +505,20 @@ impl ProjectScreen {
             .is_some_and(|id| self.moves_a_placed_pose(id))
         {
             self.composition.stale = true;
+        }
+        // GIZMO-2: the per-field machine restores — a Rotate step
+        // restores the working rotation when it names the held
+        // object, a Scale step the working scale (a step restores
+        // exactly the field its op recorded; the durable revision
+        // the service applied is already the machine's new saved
+        // value, so no staleness and no dirty residue follow).
+        if let Some(rotation) = outcome.rotation
+            && outcome.object == Some(self.edit.held())
+        {
+            self.edit.restore_rotation(rotation);
+        }
+        if let Some(scale) = outcome.scale && outcome.object == Some(self.edit.held()) {
+            self.edit.restore_scale(scale);
         }
         true
     }
@@ -541,12 +625,53 @@ impl ProjectScreen {
                 }
             }
             TransformGroup::Rotation | TransformGroup::Scale => {
-                // The step-2 groups: the SELECTED object's durable
-                // triple with the one axis replaced, committed
-                // through the service's value op (the service's
-                // no-op law handles the equal-value commit — nothing
-                // appends; the composition needs no staleness: it
-                // embeds only the translation today).
+                // GIZMO-2 (the working-triple unification): the HELD
+                // object's numeric rotation/scale commits ride the
+                // M3 working-edit flow — the restore seam writes the
+                // working triple, ONE record mints, nothing is
+                // durable until the save gesture (exactly the flow
+                // the translation group always had; the stable-ID
+                // unification's own shape — whichever object the
+                // selection names is the working surface for EVERY
+                // group). Every OTHER selection keeps the durable
+                // value-op route (the service's own no-op law owns
+                // the equal-value commit, and the accepted change
+                // mints its own record — the non-held translation
+                // commit's own law on the new triples). No
+                // composition staleness either way: the placed
+                // composition places meshes at TRANSLATION only
+                // today (the recorded boundary — composing
+                // rotation/scale into the placement is the TRS
+                // escalation's subject).
+                if id == self.edit.held() {
+                    let before = if group == TransformGroup::Rotation {
+                        self.edit.rotation()
+                    } else {
+                        self.edit.scale()
+                    };
+                    let mut after = before;
+                    after[axis] = value;
+                    // (The bit-exact move law, the #226 seam) A typed
+                    // −0.0 over a +0.0 axis is a REAL edit — the wire
+                    // bits differ — so it commits and records like
+                    // any edit.
+                    if triples_bit_identical(&before, &after) {
+                        return;
+                    }
+                    if group == TransformGroup::Rotation {
+                        self.edit.restore_rotation(after);
+                        if let Err(error) = self.service.record_completed_rotation(id, before, after)
+                        {
+                            self.refusal = Some(error.to_string());
+                        }
+                    } else {
+                        self.edit.restore_scale(after);
+                        if let Err(error) = self.service.record_completed_scale(id, before, after) {
+                            self.refusal = Some(error.to_string());
+                        }
+                    }
+                    return;
+                }
                 let Some(mut object) = self.service.object_with(id).cloned() else {
                     self.refusal = Some(format!("the scene has no object with ID {id}"));
                     return;
@@ -583,7 +708,14 @@ impl ProjectScreen {
             TransformGroup::Translation => {
                 object.map(|object| object.translation).unwrap_or([0.0; 3])
             }
+            // GIZMO-2: the held object's rotation and scale read the
+            // WORKING triples while selected (live through a ring or
+            // scale gesture — the value a commit writes is the value
+            // the field shows); every other selection reads the
+            // durable triple.
+            TransformGroup::Rotation if id == self.edit.held() => self.edit.rotation(),
             TransformGroup::Rotation => object.map(|object| object.rotation).unwrap_or([0.0; 3]),
+            TransformGroup::Scale if id == self.edit.held() => self.edit.scale(),
             TransformGroup::Scale => object.map(|object| object.scale).unwrap_or([1.0; 3]),
         }
     }
@@ -608,6 +740,11 @@ struct Hub {
     keyboard_focus: Option<FocusTarget>,
     hovered: Option<FocusTarget>,
     browse_requested: bool,
+    /// GIZMO-2: the momentary Shift state (the snap toggle's
+    /// modifier — the router tracks the Shift keys' edges and the
+    /// hub re-syncs the machine's effective configuration on a
+    /// change).
+    shift_held: bool,
     quit: bool,
 }
 
@@ -623,6 +760,7 @@ impl Hub {
             keyboard_focus: None,
             hovered: None,
             browse_requested: false,
+            shift_held: false,
             quit: false,
         };
         hub.update_preferences(PreferencesStore::load);
@@ -792,6 +930,121 @@ impl Hub {
         }
     }
 
+    /// GIZMO-2: sets the gizmo mode (the W/E/R keys' decision
+    /// half). Refused while a gesture is in flight — the
+    /// interaction in progress owns the working transform (the
+    /// never-fight law's key half; the error line names the
+    /// correction path, exactly the structural gestures' own
+    /// refusal shape).
+    fn set_gizmo_mode(&mut self, mode: GizmoMode) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if state.edit.drag_in_flight() {
+            self.error = Some("Release or cancel the gesture before switching tools.".to_owned());
+            return;
+        }
+        state.edit.set_gizmo_mode(mode);
+        self.error = None;
+    }
+
+    /// GIZMO-2: toggles the gizmo frame between the world axes (the
+    /// current behavior) and the selected object's LOCAL axes (the
+    /// L key's decision half). THE STANDING TRS ESCALATION'S
+    /// FAIL-CLOSED BOUNDARY: the local frame under an ancestor that
+    /// rotates or scales cannot be derived without the deferred
+    /// semantics (non-uniform scale, negative scale, shear,
+    /// non-invertible parents — the Phase-1 ruling's explicit
+    /// deferral, escalated with this landing), so the LOCAL frame
+    /// REFUSES while any ancestor contributes anything but
+    /// translation: the error line names the escalation and the
+    /// world frame holds (never a silently wrong frame). A
+    /// mid-gesture toggle refuses on the never-fight law (the
+    /// gesture owns the working transform — and its frozen frame).
+    fn toggle_gizmo_frame(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if state.edit.drag_in_flight() {
+            self.error =
+                Some("Release or cancel the gesture before switching frames.".to_owned());
+            return;
+        }
+        if state.edit.gizmo_frame() == gizmo::GizmoFrame::Local {
+            state.edit.set_gizmo_frame(gizmo::GizmoFrame::World);
+            self.error = None;
+            return;
+        }
+        let held = state.edit.held();
+        if !state.edit.grounded() && !state.ancestors_translation_only(held) {
+            self.error = Some(
+                "The local frame under a rotated or scaled ancestor needs the deferred TRS \
+                 semantics (escalated to the owner) — the world frame holds."
+                    .to_owned(),
+            );
+            return;
+        }
+        state.edit.set_gizmo_frame(gizmo::GizmoFrame::Local);
+        self.error = None;
+    }
+
+    /// GIZMO-2: cycles the current gizmo mode's snap step (the
+    /// Comma/Period keys' decision half) through the mode's
+    /// deterministic ladder — the OFF rung included — persisting
+    /// the choice through the preferences store (the per-user
+    /// configuration surface) and syncing the machine's effective
+    /// configuration. A mid-gesture cycle refuses on the
+    /// never-fight law (the snap the gesture started with is the
+    /// snap it ends with).
+    fn cycle_gizmo_snap(&mut self, up: bool) {
+        let Screen::Project(state) = &self.screen else {
+            return;
+        };
+        if state.edit.drag_in_flight() {
+            self.error =
+                Some("Release or cancel the gesture before changing snapping.".to_owned());
+            return;
+        }
+        let mode = state.edit.gizmo_mode();
+        let current = match mode {
+            GizmoMode::Translate => self.preferences.snap_translation(),
+            GizmoMode::Rotate => self.preferences.snap_rotation(),
+            GizmoMode::Scale => self.preferences.snap_scale(),
+        };
+        let next = super::preferences::next_snap_step(mode, current, up);
+        if self.update_preferences(|store| store.set_snap_step(mode, next)) {
+            self.error = None;
+        }
+        self.sync_gizmo_snap();
+    }
+
+    /// GIZMO-2: syncs the machine's effective snap configuration
+    /// from the persisted preferences and the momentary Shift
+    /// toggle (called at project open, preference changes, and
+    /// Shift edges — the machine never reads the store itself).
+    fn sync_gizmo_snap(&mut self) {
+        let snap = SnapConfig {
+            translation: self.preferences.snap_translation(),
+            rotation_degrees: self.preferences.snap_rotation(),
+            scale: self.preferences.snap_scale(),
+            invert: self.shift_held,
+        };
+        if let Screen::Project(state) = &mut self.screen {
+            state.edit.set_snap(snap);
+        }
+    }
+
+    /// GIZMO-2: records the momentary Shift state (the snap
+    /// toggle's modifier — Shift held during a drag inverts the
+    /// configured snap for that drag, live) and re-syncs the
+    /// machine's configuration when it changes.
+    fn set_shift_held(&mut self, held: bool) {
+        if self.shift_held != held {
+            self.shift_held = held;
+            self.sync_gizmo_snap();
+        }
+    }
+
     /// Phase 1 (a): creates one object through the editor — the New
     /// Object gesture. The object names itself by the id the mint
     /// will carry (the outliner's label and the save format's
@@ -821,11 +1074,16 @@ impl Hub {
         {
             Ok(minted) => {
                 state.outliner.select(minted);
-                state.edit.select_object(minted, translation);
-                if let Some(object) = state.service.object_with(minted)
-                    && let Err(error) = state.service.record_created(object.clone())
-                {
-                    state.refusal = Some(error.to_string());
+                if let Some(object) = state.service.object_with(minted) {
+                    state.edit.select_object(
+                        minted,
+                        object.translation,
+                        object.rotation,
+                        object.scale,
+                    );
+                    if let Err(error) = state.service.record_created(object.clone()) {
+                        state.refusal = Some(error.to_string());
+                    }
                 }
                 self.error = None;
             }
@@ -874,11 +1132,16 @@ impl Hub {
         match state.service.duplicate_object(id, translation) {
             Ok(minted) => {
                 state.outliner.select(minted);
-                state.edit.select_object(minted, translation);
-                if let Some(object) = state.service.object_with(minted)
-                    && let Err(error) = state.service.record_created(object.clone())
-                {
-                    state.refusal = Some(error.to_string());
+                if let Some(object) = state.service.object_with(minted) {
+                    state.edit.select_object(
+                        minted,
+                        object.translation,
+                        object.rotation,
+                        object.scale,
+                    );
+                    if let Err(error) = state.service.record_created(object.clone()) {
+                        state.refusal = Some(error.to_string());
+                    }
                 }
                 state.composition.stale = true;
                 self.error = None;
@@ -914,7 +1177,12 @@ impl Hub {
                 state.outliner.displace();
                 match state.service.objects().first() {
                     Some(first) => {
-                        state.edit.retarget(first.id, first.translation);
+                        state.edit.retarget(
+                            first.id,
+                            first.translation,
+                            first.rotation,
+                            first.scale,
+                        );
                     }
                     // The pr283 review's MEDIUM-2: delete-to-empty
                     // GROUNDS the machine (never the removed id —
@@ -1038,6 +1306,31 @@ impl Hub {
         if let Some(action) = action {
             return KeyRoute::Action(action);
         }
+        // GIZMO-2: the project screen's transform-tool keys — W/E/R
+        // (the gizmo modes), L (the world/local frame), and
+        // Comma/Period (the current mode's snap-step ladder, down
+        // and up). PLAIN keys, never shortcuts (Ctrl+W and friends
+        // stay the platform's), no repeats, and never while a play
+        // session owns the screen (the never-fight contract's play
+        // half — the play surface owns the keyboard); an active
+        // inspector entry or the live import form already returned
+        // above (their own key halves — a W typed into a field is a
+        // draft character, never a mode change).
+        if !shortcut
+            && !repeat
+            && let Screen::Project(state) = &self.screen
+            && state.play.is_none()
+        {
+            match key {
+                Keycode::W => return KeyRoute::GizmoTranslate,
+                Keycode::E => return KeyRoute::GizmoRotate,
+                Keycode::R => return KeyRoute::GizmoScale,
+                Keycode::L => return KeyRoute::GizmoFrame,
+                Keycode::Comma => return KeyRoute::GizmoSnapStep(false),
+                Keycode::Period => return KeyRoute::GizmoSnapStep(true),
+                _ => {}
+            }
+        }
         // M3: the project screen's undo/redo — Ctrl+Z / Ctrl+Y, the
         // authoring convention. The screen's own methods refuse
         // while a drag is in flight (the interaction in progress
@@ -1140,6 +1433,11 @@ impl Hub {
                     self.error = Some(error);
                 }
             }
+            KeyRoute::GizmoTranslate => self.set_gizmo_mode(gizmo::GizmoMode::Translate),
+            KeyRoute::GizmoRotate => self.set_gizmo_mode(gizmo::GizmoMode::Rotate),
+            KeyRoute::GizmoScale => self.set_gizmo_mode(gizmo::GizmoMode::Scale),
+            KeyRoute::GizmoFrame => self.toggle_gizmo_frame(),
+            KeyRoute::GizmoSnapStep(up) => self.cycle_gizmo_snap(up),
             KeyRoute::Entry | KeyRoute::ImportEntry | KeyRoute::None => {}
         }
     }
@@ -1389,7 +1687,12 @@ impl Hub {
             };
             state.outliner.select(id);
             if let Some(object) = state.service.object_with(id) {
-                state.edit.select_object(id, object.translation);
+                state.edit.select_object(
+                    id,
+                    object.translation,
+                    object.rotation,
+                    object.scale,
+                );
             }
             self.error = None;
             return ProjectPress::Hud;
@@ -1451,6 +1754,17 @@ enum KeyRoute {
     Undo,
     /// Ctrl+Y: one redo step on the project screen.
     Redo,
+    /// GIZMO-2 — W: the translate gizmo mode.
+    GizmoTranslate,
+    /// GIZMO-2 — E: the rotate gizmo mode.
+    GizmoRotate,
+    /// GIZMO-2 — R: the scale gizmo mode.
+    GizmoScale,
+    /// GIZMO-2 — L: the world/local frame toggle.
+    GizmoFrame,
+    /// GIZMO-2 — Comma/Period: cycle the current gizmo mode's snap
+    /// step (down/up the mode's ladder, the OFF rung included).
+    GizmoSnapStep(bool),
     /// The active inspector entry consumed the key (a draft edit):
     /// button shortcuts and undo/redo are SUSPENDED — the
     /// never-fight contract's key half.

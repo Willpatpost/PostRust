@@ -200,9 +200,26 @@ impl EditorInput {
                 ) && !keymod
                     .intersects(KeyModifiers::LALTMOD | KeyModifiers::RALTMOD);
                 let shifted = keymod.intersects(KeyModifiers::LSHIFTMOD | KeyModifiers::RSHIFTMOD);
+                // GIZMO-2: the momentary Shift state feeds the snap
+                // toggle (Shift held during a drag inverts the
+                // configured snap, live); the hub re-syncs the
+                // machine only on a change.
+                hub.set_shift_held(shifted);
                 let route = hub.keyboard_route(geometry.layout(), *key, shortcut, shifted, *repeat);
                 hub.drive_key(route, input, clipboard_text);
                 self.redraw = true;
+            }
+            Event::KeyUp {
+                keycode: Some(key),
+                ..
+            } => {
+                // GIZMO-2: a Shift release drops the momentary
+                // toggle (every other release is inert here — the
+                // shell's own key state is the run loop's business).
+                if matches!(key, engine_shell::Keycode::LShift | engine_shell::Keycode::RShift) {
+                    hub.set_shift_held(false);
+                    self.redraw = true;
+                }
             }
             Event::TextInput { text, .. } => {
                 hub.text(text);
@@ -234,6 +251,10 @@ impl EditorInput {
             } => {
                 hub.pressed = None;
                 hub.hovered = None;
+                // GIZMO-2: focus loss releases the keys (the
+                // momentary Shift toggle included — a stale toggle
+                // must never outlive the window's ownership).
+                hub.set_shift_held(false);
                 if let Screen::Project(state) = &mut hub.screen {
                     state.inspector.end();
                     if let Some(play) = state.play.as_mut() {
@@ -281,7 +302,7 @@ impl EditorInput {
                     self.redraw = true;
                     self.outcome.commits.clear();
                 }
-                self.moved |= std::mem::take(&mut self.outcome.translation_moved);
+                self.moved |= std::mem::take(&mut self.outcome.transform_moved);
                 for drive in self.outcome.drives.drain(..) {
                     match drive {
                         edit::InteractionDrive::Begin => {
@@ -1275,10 +1296,13 @@ mod tests {
             &mut hub,
             key(Keycode::E, KeyModifiers::empty()),
         );
-        // The press on the Y ring (the camera-side 45° point) and the
-        // motion a quarter-turn along it to the ring's +X point.
-        let ring_press = pointer_pixel([1.0253, 0.5, 1.0253]);
-        let ring_target = pointer_pixel([1.45, 0.5, 0.0]);
+        // The press on the Y ring's camera-side mid-segment point
+        // (52.5° — the middle of a beam, clear of the segment
+        // boundaries the pixel round trip could straddle) and the
+        // motion a quarter-turn along it to the 7.5° mid-segment
+        // point.
+        let ring_press = pointer_pixel([0.8828, 0.5, 1.1504]);
+        let ring_target = pointer_pixel([1.4377, 0.5, 0.1894]);
         batch.begin(&mut hub);
         for event in [
             router_down(ring_press[0], ring_press[1]),
@@ -1290,24 +1314,49 @@ mod tests {
         let Screen::Project(state) = &hub.screen else {
             panic!("the project must remain open");
         };
-        let object = state.service.object_with(1).expect("the born crate");
+        // The GIZMO-2 unified flow: the completed gesture is WORKING
+        // state (the machine's rotation triple — the value the save
+        // gesture persists), exactly as a translation drag always
+        // was; the journal's durable object still holds the born
+        // rotation until that save.
+        let rotation = state.edit.rotation();
         assert_eq!(
-            object.rotation[0].to_bits(),
+            state.service.object_with(1).expect("the born crate").rotation,
+            [0.0, 0.0, 0.0],
+            "nothing is durable before the save gesture"
+        );
+        assert_eq!(
+            rotation[0].to_bits(),
             0.0f32.to_bits(),
             "the ring gesture never touches the X component"
         );
         assert_eq!(
-            object.rotation[2].to_bits(),
+            rotation[2].to_bits(),
             0.0f32.to_bits(),
             "the ring gesture never touches the Z component"
         );
         assert!(
-            (object.rotation[1] + std::f32::consts::FRAC_PI_4).abs() < 0.05,
-            "the Y component turned by the dragged quarter-turn: {:?}",
-            object.rotation
+            (rotation[1] + std::f32::consts::FRAC_PI_4).abs() < 0.05,
+            "the Y component turned by the dragged quarter-turn: {rotation:?}"
         );
         assert_eq!(state.undo_depth(), 1, "one op per completed gesture");
         assert!(!state.edit.drag_in_flight(), "the release ended the gesture");
+        assert!(state.edit.dirty(), "the committed gesture set the dirty flag");
+        let working_rotation = state.edit.rotation();
+        let undo_depth = state.undo_depth();
+        // The save persists the working rotation as ONE durable
+        // revision (the working-triple unification's save half).
+        hub.apply(Action::Save);
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert_eq!(
+            state.service.object_with(1).expect("the born crate").rotation[1],
+            working_rotation[1],
+            "the save persisted the gesture's rotation"
+        );
+        assert!(!state.edit.dirty(), "the save cleared the dirty flag");
+        assert_eq!(state.undo_depth(), undo_depth, "the save minted no second op");
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1818,13 +1867,27 @@ mod tests {
             &mut hub,
             key(Keycode::Return, KeyModifiers::empty()),
         );
-        // THE OWNER'S ASSERTS: object 2 changed; object 1
-        // byte-unchanged.
-        assert_eq!(
-            scale_of(&hub, 2).map(f32::to_bits),
-            [2.5, 4.0, 5.0].map(f32::to_bits),
-            "the selected object's scale changed"
-        );
+        // THE OWNER'S ASSERTS (GIZMO-2's unified flow: the row press
+        // made object 2 the machine's HELD selection, so the numeric
+        // commit rides the working-edit flow): object 2's WORKING
+        // scale changed; the journal's durable value holds until the
+        // save; object 1 byte-unchanged everywhere.
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.scale().map(f32::to_bits),
+                [2.5, 4.0, 5.0].map(f32::to_bits),
+                "the selected object's working scale changed"
+            );
+            assert_eq!(
+                scale_of(&hub, 2).map(f32::to_bits),
+                [3.0, 4.0, 5.0].map(f32::to_bits),
+                "nothing is durable before the save gesture"
+            );
+            assert!(state.edit.dirty(), "the committed scale honestly reads unsaved");
+        }
         assert_eq!(
             scale_of(&hub, 1).map(f32::to_bits),
             [1.0, 1.0, 1.0].map(f32::to_bits),
@@ -1858,18 +1921,16 @@ mod tests {
     }
 
     /// WITNESS (Phase 1, slice b — the audited transform-commit
-    /// matrix's missing cell, through the LIVE router): the
-    /// rotation and scale groups on the MACHINE-HELD object — the
-    /// FIRST object, selected through its own row (the unification
-    /// makes the held selection the machine's target, so the
-    /// step-2 groups' durable-immediate route now serves the held
-    /// object exactly as it served every other selection). Each
-    /// edit bites the SELECTED object's durable triple ALONE: the
-    /// second object byte-unchanged, the target's OTHER transform
-    /// groups byte-unchanged (the isolation matrix the D1 lesson
-    /// demands), the value durable immediately (no working state
-    /// for the step-2 groups — the dirty flag honestly stays clear),
-    /// and the reopen holds it.
+    /// matrix's missing cell, through the LIVE router; GIZMO-2
+    /// truthed to the unified flow): the rotation and scale groups
+    /// on the MACHINE-HELD object — the FIRST object, selected
+    /// through its own row. Each edit bites the held object's
+    /// WORKING triple ALONE (the M3 working-edit flow the
+    /// translation group always had — one record per commit,
+    /// nothing durable until the save): the second object
+    /// byte-unchanged, the target's OTHER transform groups
+    /// byte-unchanged (the isolation matrix the D1 lesson demands),
+    /// and the SAVED value survives the reopen.
     #[test]
     fn the_rotation_and_scale_groups_edit_the_held_object_in_isolation() {
         use crate::app::ProjectService;
@@ -1966,19 +2027,24 @@ mod tests {
                 panic!("the project stays open");
             };
             assert_eq!(
-                object(&hub, 1).rotation.map(f32::to_bits),
+                state.edit.rotation().map(f32::to_bits),
                 [0.0, 1.5, 0.0].map(f32::to_bits),
-                "the held object's rotation changed"
+                "the held object's working rotation changed"
             );
             assert_eq!(
-                object(&hub, 1).translation.map(f32::to_bits),
+                state.edit.translation().map(f32::to_bits),
                 [0.0; 3].map(f32::to_bits),
-                "the isolation matrix: the translation is byte-unchanged"
+                "the isolation matrix: the working translation is byte-unchanged"
             );
             assert_eq!(
-                object(&hub, 1).scale.map(f32::to_bits),
+                state.edit.scale().map(f32::to_bits),
                 [1.0, 1.0, 1.0].map(f32::to_bits),
-                "the isolation matrix: the scale is byte-unchanged"
+                "the isolation matrix: the working scale is byte-unchanged"
+            );
+            assert_eq!(
+                object(&hub, 1).rotation.map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "nothing is durable before the save gesture"
             );
             assert_eq!(
                 object(&hub, 2).rotation.map(f32::to_bits),
@@ -1986,8 +2052,13 @@ mod tests {
                 "the second object is byte-unchanged"
             );
             assert!(
-                !state.edit.dirty(),
-                "the step-2 groups hold no working state (the value is durable)"
+                state.edit.dirty(),
+                "the committed rotation honestly reads unsaved"
+            );
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the numeric rotation commit mints ONE record"
             );
         }
         assert!(hub.error.is_none(), "{:?}", hub.error);
@@ -2032,27 +2103,41 @@ mod tests {
             key(Keycode::Return, KeyModifiers::empty()),
         );
         {
-            let Screen::Project(_) = &hub.screen else {
+            let Screen::Project(state) = &hub.screen else {
                 panic!("the project stays open");
             };
             assert_eq!(
-                object(&hub, 1).scale.map(f32::to_bits),
+                state.edit.scale().map(f32::to_bits),
                 [1.0, 1.0, 2.5].map(f32::to_bits),
-                "the held object's scale changed"
+                "the held object's working scale changed"
             );
             assert_eq!(
-                object(&hub, 1).rotation.map(f32::to_bits),
+                state.edit.rotation().map(f32::to_bits),
                 [0.0, 1.5, 0.0].map(f32::to_bits),
-                "the isolation matrix: the rotation survived byte-identically"
+                "the isolation matrix: the working rotation survived byte-identically"
             );
             assert_eq!(
                 object(&hub, 2).scale.map(f32::to_bits),
                 [1.0, 1.0, 1.0].map(f32::to_bits),
                 "the second object is byte-unchanged"
             );
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the numeric scale commit mints its own record"
+            );
         }
         assert!(hub.error.is_none(), "{:?}", hub.error);
-        // The reopen holds both edits exactly.
+        // The save persists the whole working transform, and the
+        // reopen holds both edits exactly.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::S, KeyModifiers::empty()),
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
         hub.close_project().unwrap();
         let service = ProjectService::open(&project).unwrap();
         let held = service.object_with(1).unwrap();
@@ -2176,19 +2261,42 @@ mod tests {
             &mut hub,
             key(Keycode::Return, KeyModifiers::empty()),
         );
-        assert_eq!(
-            rotation_of(&hub, 2).map(f32::to_bits),
-            [0.75, 0.0, 0.0].map(f32::to_bits),
-            "the selected object's rotation changed"
-        );
+        // (GIZMO-2's unified flow: the row press made object 2 the
+        // HELD selection, so the numeric commit rides the
+        // working-edit flow — the working rotation changes, the
+        // journal's durable value holds until the save below.)
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.rotation().map(f32::to_bits),
+                [0.75, 0.0, 0.0].map(f32::to_bits),
+                "the selected object's working rotation changed"
+            );
+            assert_eq!(
+                rotation_of(&hub, 2).map(f32::to_bits),
+                [90.0, 0.0, 0.0].map(f32::to_bits),
+                "nothing is durable before the save gesture"
+            );
+            assert!(state.edit.dirty(), "the committed rotation honestly reads unsaved");
+        }
         assert_eq!(
             rotation_of(&hub, 1).map(f32::to_bits),
             [45.0, 0.0, 0.0].map(f32::to_bits),
             "the first object's rotation is byte-unchanged"
         );
         assert!(hub.error.is_none(), "{:?}", hub.error);
-        // The value op is durable the moment it commits (the step-2
-        // law) — the reopen carries the CORRECT mutation.
+        // The save persists the working rotation — the reopen
+        // carries the CORRECT mutation.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::S, KeyModifiers::empty()),
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
         hub.close_project().unwrap();
         let service = ProjectService::open(&project).unwrap();
         assert_eq!(

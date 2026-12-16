@@ -162,15 +162,23 @@ pub struct EditOutcome {
 }
 
 /// The receipt for one undo/redo step. `applied` is false when the
-/// requested direction had no history; `durability` is the accepted
-/// append when the step journaled (a step that restores an already
-/// durable value honestly appends nothing).
+/// requested direction had no history; `translation`, `rotation`,
+/// and `scale` carry the step's restored/re-applied triple when the
+/// op recorded one (a step restores exactly the field its op
+/// recorded — the hub's machine-absorb seam reads the field it
+/// names); `durability` is the accepted append when the step
+/// journaled (a step that restores an already durable value
+/// honestly appends nothing).
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistoryOutcome {
     /// The target of the applied operation, including recovered moves.
     pub object: Option<u64>,
     pub applied: bool,
     pub translation: Option<[f32; 3]>,
+    /// The restored/re-applied rotation triple (a Rotate op's step).
+    pub rotation: Option<[f32; 3]>,
+    /// The restored/re-applied scale triple (a Scale op's step).
+    pub scale: Option<[f32; 3]>,
     pub durability: Option<AppendOutcome>,
 }
 

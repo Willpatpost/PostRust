@@ -58,6 +58,8 @@ mod edit;
 #[cfg(feature = "presentation")]
 pub mod gltf;
 #[cfg(feature = "presentation")]
+mod gizmo;
+#[cfg(feature = "presentation")]
 mod hub;
 #[cfg(feature = "presentation")]
 mod inspector;

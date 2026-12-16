@@ -143,7 +143,12 @@ impl Hub {
                 // the room form the loop deduplicates against its
                 // live attach).
                 let born = project.object();
-                let edit = EditMachine::new(born.id, born.translation);
+                let edit = EditMachine::new(
+                    born.id,
+                    born.translation,
+                    born.rotation,
+                    born.scale,
+                );
                 self.screen = Screen::Project(Box::new(ProjectScreen {
                     service: project,
                     edit,
@@ -158,6 +163,10 @@ impl Hub {
                         stale: true,
                     },
                 }));
+                // GIZMO-2: the machine's effective snap configuration
+                // loads from the persisted preferences at open (the
+                // machine is born with the OFF defaults).
+                self.sync_gizmo_snap();
             }
             Err(error) => {
                 self.error = Some(error.to_string());
@@ -191,13 +200,22 @@ impl Hub {
                 Some("the empty scene holds no object to save — create an object first".to_owned());
             return;
         }
-        // The save gesture writes the HELD object's working
-        // translation (the stable-ID unification: whichever object
+        // The save gesture writes the HELD object's whole WORKING
+        // transform (the stable-ID unification: whichever object
         // the author last selected is the working surface the Save
-        // gesture persists).
+        // gesture persists — the translation, rotation, and scale
+        // triples together as ONE journal revision, the
+        // working-triple unification's save half; the history
+        // entries were minted when the gestures completed, so this
+        // path never mints a second one).
         let id = state.edit.held();
         let translation = state.edit.translation();
-        match state.service.save_working_translation(id, translation) {
+        let rotation = state.edit.rotation();
+        let scale = state.edit.scale();
+        match state
+            .service
+            .save_working_transform(id, translation, rotation, scale)
+        {
             Ok(_) => {
                 state.edit.mark_saved();
                 self.error = None;

@@ -385,47 +385,103 @@ impl ProjectService {
     /// suppressed; the set_object_definition precedent). A value
     /// equal to the no-rotation default BY BITS drops the section
     /// from the successor's bytes — a real revision, exactly as a
-    /// sign-only flip is (the #226 law on the new triples). A
-    /// rotation change is not a translation move and records no
-    /// undo pair (the step-1 recorded choice for non-translation
-    /// value edits; the journal's translation pair-diff skips the
-    /// revision — no phantom step, the #211 lesson).
+    /// sign-only flip is (the #226 law on the new triples).
+    /// GIZMO-2 (the Phase-2 charter's one-op law, the Move op's
+    /// precedent on the new triple): an ACCEPTED, changed rotation
+    /// revision mints the ONE reversible Rotate record — the
+    /// numeric rotation commit on a selection the edit machine does
+    /// not hold routes through here (the durable value-op half of
+    /// the hub's documented split); the HELD object's numeric
+    /// commits and the ring gestures mint through
+    /// [`Self::record_completed_rotation`] as working state instead,
+    /// exactly as translation always has. The undo/redo application
+    /// drives the non-recording inner path (never a double mint).
     pub fn set_object_rotation(
         &mut self,
         id: u64,
         rotation: [f32; 3],
     ) -> ServiceResult<SaveOutcome> {
+        self.set_object_rotation_inner(id, rotation, true)
+    }
+
+    /// The rotation value op's inner path: `record` mints the
+    /// reversible record on an accepted, changed revision (the
+    /// presentation composition alone); the undo/redo application
+    /// passes `false`.
+    fn set_object_rotation_inner(
+        &mut self,
+        id: u64,
+        rotation: [f32; 3],
+        record: bool,
+    ) -> ServiceResult<SaveOutcome> {
+        #[cfg(not(feature = "presentation"))]
+        let _ = record;
         self.ensure_writable()?;
         let Some(mut object) = self.settable_object(id) else {
             return Err(ServiceError::Refusal(format!(
                 "the scene has no object with ID {id}"
             )));
         };
+        let before = object.rotation;
         object.rotation = rotation;
         let edited = self.document.with_object(object).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
-        self.save_document(&edited)
+        let outcome = self.save_document(&edited)?;
+        #[cfg(feature = "presentation")]
+        if record && outcome.changed {
+            self.ops.commit(SceneOp::Rotate {
+                object: id,
+                before,
+                after: rotation,
+            });
+        }
+        Ok(outcome)
     }
 
     /// The schema ladder, step 2: sets one object's scale — its
     /// per-axis triple. The same law [`Self::set_object_rotation`]
     /// rides (the D2 value seam, the one field-integrity gate, the
-    /// bit-exact no-op law, the v1-upgrade law, no translation undo
-    /// pair); a value equal to the identity default BY BITS drops
-    /// the scale section from the successor's bytes.
+    /// bit-exact no-op law, the v1-upgrade law, the GIZMO-2 one-op
+    /// minting on an accepted change); a value equal to the
+    /// identity default BY BITS drops the scale section from the
+    /// successor's bytes.
     pub fn set_object_scale(&mut self, id: u64, scale: [f32; 3]) -> ServiceResult<SaveOutcome> {
+        self.set_object_scale_inner(id, scale, true)
+    }
+
+    /// The scale value op's inner path (the rotation twin: `record`
+    /// mints the reversible record on an accepted, changed
+    /// revision; the undo/redo application passes `false`).
+    fn set_object_scale_inner(
+        &mut self,
+        id: u64,
+        scale: [f32; 3],
+        record: bool,
+    ) -> ServiceResult<SaveOutcome> {
+        #[cfg(not(feature = "presentation"))]
+        let _ = record;
         self.ensure_writable()?;
         let Some(mut object) = self.settable_object(id) else {
             return Err(ServiceError::Refusal(format!(
                 "the scene has no object with ID {id}"
             )));
         };
+        let before = object.scale;
         object.scale = scale;
         let edited = self.document.with_object(object).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
-        self.save_document(&edited)
+        let outcome = self.save_document(&edited)?;
+        #[cfg(feature = "presentation")]
+        if record && outcome.changed {
+            self.ops.commit(SceneOp::Scale {
+                object: id,
+                before,
+                after: scale,
+            });
+        }
+        Ok(outcome)
     }
 
     /// The schema ladder, step 3 + the owner's 2026-12-15 REPARENTING
@@ -666,17 +722,100 @@ impl ProjectService {
         Ok(())
     }
 
-    /// Saves a working translation without minting a second history
-    /// entry — the hub's Save gesture. The history entry was minted
-    /// by [`Self::record_completed_edit`] when the gesture completed.
+    /// Records a completed working ROTATION in the undo history
+    /// without touching the durable document (GIZMO-2 — the ring
+    /// gesture's and the held object's numeric rotation commit's
+    /// record seam; [`Self::record_completed_edit`]'s own law on the
+    /// Euler triple: one op per completed gesture, exact bits,
+    /// nothing durable until the save gesture).
     #[cfg(feature = "presentation")]
-    pub(crate) fn save_working_translation(
+    pub(crate) fn record_completed_rotation(
+        &mut self,
+        object: u64,
+        before: [f32; 3],
+        after: [f32; 3],
+    ) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        if !triples_bit_identical(&before, &after) {
+            self.ops.commit(SceneOp::Rotate {
+                object,
+                before,
+                after,
+            });
+        }
+        Ok(())
+    }
+
+    /// Records a completed working SCALE in the undo history without
+    /// touching the durable document (GIZMO-2 — the scale shaft
+    /// gesture's and the held object's numeric scale commit's record
+    /// seam; [`Self::record_completed_edit`]'s own law on the scale
+    /// triple).
+    #[cfg(feature = "presentation")]
+    pub(crate) fn record_completed_scale(
+        &mut self,
+        object: u64,
+        before: [f32; 3],
+        after: [f32; 3],
+    ) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        if !triples_bit_identical(&before, &after) {
+            self.ops.commit(SceneOp::Scale {
+                object,
+                before,
+                after,
+            });
+        }
+        Ok(())
+    }
+
+    /// Saves the held object's whole WORKING transform — the
+    /// translation, rotation, and scale triples together as ONE
+    /// journal revision (GIZMO-2: the working-triple unification's
+    /// save half; the translation-only form it replaces persisted
+    /// one field while the other two had no working state). The
+    /// history entries were minted by the record seams when the
+    /// gestures completed — this path NEVER mints (no double entry:
+    /// the `apply_edit_inner` translation precedent's own law,
+    /// extended to the triple). The FA-24 no-op law rides the
+    /// BYTE-LEVEL document identity (`same_encoding` — the
+    /// section-drop law included: a candidate whose encoding
+    /// already matches the head-stored value appends nothing),
+    /// preceded by the write gate and the whole-triple finiteness
+    /// admission.
+    #[cfg(feature = "presentation")]
+    pub(crate) fn save_working_transform(
         &mut self,
         id: u64,
         translation: [f32; 3],
+        rotation: [f32; 3],
+        scale: [f32; 3],
     ) -> ServiceResult<Option<AppendOutcome>> {
-        self.apply_edit_inner(EditOp::MoveObject { id, translation }, false)
-            .map(|outcome| outcome.durability)
+        self.ensure_writable()?;
+        if !translation
+            .iter()
+            .chain(rotation.iter())
+            .chain(scale.iter())
+            .all(|value| value.is_finite())
+        {
+            return Err("transform values must be finite".into());
+        }
+        let Some(mut object) = self.settable_object(id) else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        object.translation = translation;
+        object.rotation = rotation;
+        object.scale = scale;
+        let edited = self.document.with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        if self.head_stores_document && edited.same_encoding(&self.document) {
+            return Ok(None);
+        }
+        let outcome = self.append_document(&edited)?;
+        Self::require_accepted(outcome).map(Some)
     }
 
     /// The offerable undo depth (in-session stack + recovered tail).
@@ -734,6 +873,8 @@ impl ProjectService {
                 object: None,
                 applied: false,
                 translation: None,
+                rotation: None,
+                scale: None,
                 durability: None,
             });
         };
@@ -754,8 +895,20 @@ impl ProjectService {
                 SceneOp::Move { before, .. } => Some(before),
                 SceneOp::Reparent { local_before, .. } => Some(local_before),
                 // A structural step names no translation (the hub
-                // refreshes the machine from the restored object).
-                SceneOp::Create { .. } | SceneOp::Remove { .. } => None,
+                // refreshes the machine from the restored object);
+                // the rotation and scale steps name their own
+                // triples below (a step restores exactly the field
+                // its op recorded).
+                SceneOp::Rotate { .. } | SceneOp::Scale { .. } | SceneOp::Create { .. }
+                | SceneOp::Remove { .. } => None,
+            },
+            rotation: match op {
+                SceneOp::Rotate { before, .. } => Some(before),
+                _ => None,
+            },
+            scale: match op {
+                SceneOp::Scale { before, .. } => Some(before),
+                _ => None,
             },
             durability,
         })
@@ -772,6 +925,8 @@ impl ProjectService {
                 object: None,
                 applied: false,
                 translation: None,
+                rotation: None,
+                scale: None,
                 durability: None,
             });
         };
@@ -785,7 +940,16 @@ impl ProjectService {
             translation: match op {
                 SceneOp::Move { after, .. } => Some(after),
                 SceneOp::Reparent { local_after, .. } => Some(local_after),
-                SceneOp::Create { .. } | SceneOp::Remove { .. } => None,
+                SceneOp::Rotate { .. } | SceneOp::Scale { .. } | SceneOp::Create { .. }
+                | SceneOp::Remove { .. } => None,
+            },
+            rotation: match op {
+                SceneOp::Rotate { after, .. } => Some(after),
+                _ => None,
+            },
+            scale: match op {
+                SceneOp::Scale { after, .. } => Some(after),
+                _ => None,
             },
             durability,
         })
@@ -793,7 +957,9 @@ impl ProjectService {
 
     /// One history step's INVERSE application (the ruling's
     /// requirement 2): a Move op's before-value re-commits through
-    /// the edit channel; a Reparent op's RECORDED parent ref and
+    /// the edit channel; a Rotate/Scale op's recorded before triple
+    /// re-applies through the non-recording value-op inner path
+    /// (never a double mint); a Reparent op's RECORDED parent ref and
     /// local triple restore VERBATIM through the atomic restore op —
     /// never recomputed; a structural mint's inverse REMOVES the
     /// minted object (the inner path — no history forgetting: the
@@ -813,6 +979,12 @@ impl ProjectService {
                     false,
                 )
                 .map(|outcome| outcome.durability),
+            SceneOp::Rotate { object, before, .. } => self
+                .set_object_rotation_inner(*object, *before, false)
+                .map(|_| None),
+            SceneOp::Scale { object, before, .. } => self
+                .set_object_scale_inner(*object, *before, false)
+                .map(|_| None),
             SceneOp::Reparent {
                 object,
                 parent_before,
@@ -827,10 +999,12 @@ impl ProjectService {
     }
 
     /// One history step's FORWARD application: a Move op's
-    /// after-value re-commits; a Reparent op's recorded forward pair
-    /// re-applies verbatim; a mint's forward RESTORES the recorded
-    /// value verbatim; a removal's forward removes again (the LIFO
-    /// order guarantees the in-use refusal cannot fire).
+    /// after-value re-commits; a Rotate/Scale op's recorded forward
+    /// triple re-applies through the non-recording inner path; a
+    /// Reparent op's recorded forward pair re-applies verbatim; a
+    /// mint's forward RESTORES the recorded value verbatim; a
+    /// removal's forward removes again (the LIFO order guarantees
+    /// the in-use refusal cannot fire).
     #[cfg(feature = "presentation")]
     fn apply_history_forward(&mut self, op: &SceneOp) -> ServiceResult<Option<AppendOutcome>> {
         match op {
@@ -843,6 +1017,12 @@ impl ProjectService {
                     false,
                 )
                 .map(|outcome| outcome.durability),
+            SceneOp::Rotate { object, after, .. } => self
+                .set_object_rotation_inner(*object, *after, false)
+                .map(|_| None),
+            SceneOp::Scale { object, after, .. } => self
+                .set_object_scale_inner(*object, *after, false)
+                .map(|_| None),
             SceneOp::Reparent {
                 object,
                 parent_after,

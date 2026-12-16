@@ -4,23 +4,72 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use super::gizmo::GizmoMode;
+
 const FILE_NAME: &str = "preferences.bin";
 const LOCK_NAME: &str = "preferences.lock";
 const TEMP_NAME: &str = "preferences.tmp";
-const HEADER: &[u8] = b"postrust/editor-preferences/\x01";
+/// The v1 wire header (the pre-GIZMO-2 format: the directory, the
+/// encoding tag, and the recents alone). Files carrying it still
+/// decode — the snap steps read as their defaults (the ladder's
+/// OFF rungs) — and every save rewrites the v2 form below.
+const HEADER_V1: &[u8] = b"postrust/editor-preferences/\x01";
+/// The v2 wire header (GIZMO-2): the v1 fields followed by the
+/// three snap steps (little-endian f32: the translation grid in
+/// world units, the rotation step in DEGREES — the human-authored
+/// preference unit; the machine converts — and the scale step).
+const HEADER_V2: &[u8] = b"postrust/editor-preferences/\x02";
 const MAX_RECENT: usize = 12;
 const MAX_PATH_BYTES: usize = 64 * 1024;
-const MAX_FILE_BYTES: usize = HEADER.len() + 2 + (MAX_RECENT + 1) * (4 + MAX_PATH_BYTES);
+const MAX_FILE_BYTES: usize = HEADER_V2.len() + 2 + (MAX_RECENT + 1) * (4 + MAX_PATH_BYTES) + 12;
 
 #[cfg(unix)]
 const NATIVE_ENCODING: u8 = b'U';
 #[cfg(windows)]
 const NATIVE_ENCODING: u8 = b'W';
 
-#[derive(Debug, Default, PartialEq, Eq)]
+/// The gizmo snap ladders (GIZMO-2 — the Comma/Period keys' steps):
+/// each mode's DETERMINISTIC step sequence, the OFF rung (0.0)
+/// first, exact f32 constants. The translation grid is measured in
+/// world units along the constraint; the rotation step in DEGREES
+/// (the quantization consumes radians — the conversion is one
+/// exact multiply); the scale step in factor units.
+pub const TRANSLATION_SNAP_LADDER: [f32; 7] = [0.0, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0];
+pub const ROTATION_SNAP_LADDER: [f32; 7] = [0.0, 5.0, 10.0, 15.0, 30.0, 45.0, 90.0];
+pub const SCALE_SNAP_LADDER: [f32; 5] = [0.0, 0.125, 0.25, 0.5, 1.0];
+
+/// The mode's ladder's next rung from `current` (the Comma/Period
+/// cycle): a bit-equal rung matches by index (a foreign value — a
+/// hand-edited file — reads as the OFF rung; Period climbs to the
+/// ladder's first step, Comma wraps to its top), and the cycle
+/// wraps circularly. Deterministic: exact constants, no arithmetic.
+pub fn next_snap_step(mode: GizmoMode, current: f32, up: bool) -> f32 {
+    let ladder: &[f32] = match mode {
+        GizmoMode::Translate => &TRANSLATION_SNAP_LADDER,
+        GizmoMode::Rotate => &ROTATION_SNAP_LADDER,
+        GizmoMode::Scale => &SCALE_SNAP_LADDER,
+    };
+    let index = ladder
+        .iter()
+        .position(|step| step.to_bits() == current.to_bits())
+        .unwrap_or(0);
+    let next = if up {
+        index + 1
+    } else {
+        index + ladder.len() - 1
+    } % ladder.len();
+    ladder[next]
+}
+
+#[derive(Debug, Default, PartialEq)]
 pub struct Preferences {
     project_directory: Option<PathBuf>,
     recent_projects: Vec<PathBuf>,
+    /// GIZMO-2: the gizmo snap steps (0.0 = the mode's snap is off
+    /// — the default, matching the pre-Phase-2 raw drags).
+    snap_translation: f32,
+    snap_rotation_degrees: f32,
+    snap_scale: f32,
 }
 
 impl Preferences {
@@ -32,6 +81,21 @@ impl Preferences {
     /// Roots in most-recent-first order. A root may have since moved or disappeared.
     pub fn recent_projects(&self) -> &[PathBuf] {
         &self.recent_projects
+    }
+
+    /// The translation snap step (world units; 0 = off).
+    pub fn snap_translation(&self) -> f32 {
+        self.snap_translation
+    }
+
+    /// The rotation snap step (degrees; 0 = off).
+    pub fn snap_rotation(&self) -> f32 {
+        self.snap_rotation_degrees
+    }
+
+    /// The scale snap step (factor units; 0 = off).
+    pub fn snap_scale(&self) -> f32 {
+        self.snap_scale
     }
 }
 
@@ -85,6 +149,18 @@ impl PreferencesStore {
             preferences.recent_projects.retain(|path| path != &root);
             preferences.recent_projects.insert(0, root);
             preferences.recent_projects.truncate(MAX_RECENT);
+        })
+    }
+
+    /// GIZMO-2: sets one mode's snap step (the Comma/Period cycle's
+    /// persistence — the ladder's own rungs are the only values the
+    /// cycle writes; the store refuses nothing here, the caller's
+    /// ladder owns the values).
+    pub fn set_snap_step(&self, mode: GizmoMode, step: f32) -> io::Result<Preferences> {
+        self.update(|preferences| match mode {
+            GizmoMode::Translate => preferences.snap_translation = step,
+            GizmoMode::Rotate => preferences.snap_rotation_degrees = step,
+            GizmoMode::Scale => preferences.snap_scale = step,
         })
     }
 
@@ -173,13 +249,21 @@ fn canonical_directory(path: &Path) -> io::Result<PathBuf> {
 // Wire format: versioned header, native encoding tag, optional directory,
 // then a one-byte recent count followed by that many paths. A path is a
 // little-endian u32 byte count and its native bytes. Zero denotes absence.
+// The v2 form appends the three snap steps (little-endian f32).
 fn encode(preferences: &Preferences) -> io::Result<Vec<u8>> {
-    let mut bytes = HEADER.to_vec();
+    let mut bytes = HEADER_V2.to_vec();
     bytes.push(NATIVE_ENCODING);
     write_path(&mut bytes, preferences.project_directory.as_deref())?;
     bytes.push(preferences.recent_projects.len() as u8);
     for path in &preferences.recent_projects {
         write_path(&mut bytes, Some(path))?;
+    }
+    for step in [
+        preferences.snap_translation,
+        preferences.snap_rotation_degrees,
+        preferences.snap_scale,
+    ] {
+        bytes.extend_from_slice(&step.to_le_bytes());
     }
     Ok(bytes)
 }
@@ -198,9 +282,18 @@ fn write_path(output: &mut Vec<u8>, path: Option<&Path>) -> io::Result<()> {
 }
 
 fn decode(bytes: &[u8]) -> io::Result<Preferences> {
-    let mut remaining = bytes
-        .strip_prefix(HEADER)
-        .ok_or_else(|| invalid_data("unsupported editor preferences file version"))?;
+    // The versioned header: v2 carries the snap steps; v1 (the
+    // pre-GIZMO-2 form) still decodes with the steps at their
+    // defaults (the ladder's OFF rungs) — backward compatible, and
+    // the next save upgrades the file.
+    let (remaining, version) = if let Some(rest) = bytes.strip_prefix(HEADER_V2) {
+        (rest, 2)
+    } else if let Some(rest) = bytes.strip_prefix(HEADER_V1) {
+        (rest, 1)
+    } else {
+        return Err(invalid_data("unsupported editor preferences file version"));
+    };
+    let mut remaining = remaining;
     if take(&mut remaining, 1)?[0] != NATIVE_ENCODING {
         return Err(invalid_data(
             "editor preferences use a foreign path encoding",
@@ -220,12 +313,36 @@ fn decode(bytes: &[u8]) -> io::Result<Preferences> {
         }
         recent_projects.push(path);
     }
+    let (snap_translation, snap_rotation_degrees, snap_scale) = if version == 2 {
+        let step = |remaining: &mut &[u8]| {
+            let mut raw = [0; 4];
+            raw.copy_from_slice(take(remaining, 4)?);
+            let step = f32::from_le_bytes(raw);
+            // The admission: a stored step is finite and non-negative
+            // (the ladder's own domain — a negative or non-finite step
+            // is corruption, refused typed).
+            if !step.is_finite() || step < 0.0 {
+                return Err(invalid_data("invalid editor snap step"));
+            }
+            Ok(step)
+        };
+        (
+            step(&mut remaining)?,
+            step(&mut remaining)?,
+            step(&mut remaining)?,
+        )
+    } else {
+        (0.0, 0.0, 0.0)
+    };
     if !remaining.is_empty() {
         return Err(invalid_data("unexpected bytes after editor preferences"));
     }
     Ok(Preferences {
         project_directory,
         recent_projects,
+        snap_translation,
+        snap_rotation_degrees,
+        snap_scale,
     })
 }
 
@@ -358,6 +475,7 @@ mod tests {
         let settings = Preferences {
             project_directory: Some(root.clone()),
             recent_projects: vec![root],
+            ..Default::default()
         };
         assert_eq!(decode(&encode(&settings).unwrap()).unwrap(), settings);
     }
