@@ -1,14 +1,23 @@
 # D2-F-24 — the production restore-limits inventory, measured proposal, and implementation plan
 
-**Status: PROPOSED — awaiting the owner's ratification. NO enforcement has landed.**
+**Status: RATIFIED WITH AMENDMENTS (the owner directive of 2026-12-18, §3 —
+choice (b); the full text preserved at
+`~/.local/state/opencode/owner-directive-2026-12-18.txt`). NO enforcement
+has landed yet:** this document and its control-plane entries now carry the
+ratified forms; the L1+L2 enforcement lane is AUTHORIZED FOLLOWING THIS
+DOCUMENT'S LANDING (Stage 2 — one writer with the checkpoint-anchor probe G,
+per the directive's coordination rule on shared files). Every amendment is
+marked **[RATIFIED-AMENDED]** below; anything not so marked stands as
+proposed-and-accepted. Any future checkpoint format evolution stays
+EXPLICIT — a versioned contract, never a silent widening.
+
 This document is the charter's whole deliverable (the 2026-12-15 standing ruling:
 "explicit production restore limits are the selected policy; authorize the
 restore-path inventory, measured limit proposal and implementation plan; bring the
 proposed numerical limits and compatibility evidence back for ratification before
 enforcement"). Nothing in this PR changes a single byte of behavior — the tree is
-docs-only. Every enforcement item below is a PROPOSAL the owner ratifies or amends;
-the ratification gate is explicit and the follow-up lane carries this document's
-§4 as its brief.
+docs-only. The ratification gate has been MET for the forms below; the enforcement
+follows as its own reviewed lane.
 
 **Provenance.** Tree `ed5588b1` (worktree `/home/coder/PostRust-d2f24`, branch
 `ee/restore-limits-inventory`), rustc 1.99.1, `CARGO_TARGET_DIR=/tmp/opencode/target-d2f24`,
@@ -163,29 +172,60 @@ Nothing here lands without the owner's ratification of the numbers.
 
 ### L1 — the play dynamics snapshot's byte-length admission
 
-**Proposed: refuse input longer than 124 bytes at both play-restore doors,
-typed, BEFORE decode.**
+**RATIFIED (amended): refuse input longer than 124 bytes at both play-restore
+doors, typed, BEFORE decode.** The owner's amendments (directive §3.L1):
+
+- **[RATIFIED-AMENDED] The two-body test conflict, resolved:** the current
+  two-body witness crafts an over-budget snapshot (two bodies = 181 wire
+  bytes) and expects `MultipleBodies` — under the ceiling it refuses
+  `OverBudget` FIRST at the public boundary. The ruling: **the byte ceiling
+  takes precedence at the public boundary**; the specific multiple-body
+  validation is **preserved directly at the admission layer**
+  (`admitted_restored_state` over a constructed multi-body world — the arm
+  keeps its exact-variant teeth without the wire round-trip); the public
+  refusal is **independently proven session-unchanged** (the SessionWitness
+  battery extended to the over-budget class); and **the diagnostic change is
+  documented** (below, §5). Every existing safety assertion is preserved.
 
 - Rationale: the one-crate session's snapshot is a deterministic 124-byte value
   (measured constant across 150 ticks; the wire arithmetic closes exactly). Any
   longer input is not this session's `/1` form — the decode would refuse it
   anyway (trailing/count), but only after walking the bytes; the limit makes the
   affordability decision the boundary's own, fail-closed and fail-FAST.
+  **[RATIFIED-AMENDED] Shorter malformed inputs stay with the existing
+  validation** — the ceiling never short-circuits a length a legitimate form
+  could carry.
 - What it protects: the seam's decode transients are bounded by the wire's
   count-vs-remaining law (≤ input length) — the limit adds the boundary's
   explicit contract "this door restores exactly this form," so a future wire
   accident cannot silently widen it.
-- Trade recorded: the exact value (124) vs a headroom value (e.g. 4 KiB). The
-  exact value is recommended: wire evolution is version-gated by design (a `/2`
-  is a new contract with its own explicit migration, `dynamics.rs:1088-1095`),
-  so headroom buys nothing and blurs the contract. The owner may prefer headroom
-  for tooling freedom; recorded as the alternative.
+- Trade RECORDED AND RESOLVED BY THE OWNER: the exact value (124) over a
+  headroom value — the exact form is ratified; wire evolution stays
+  version-gated by design (a `/2` is a new contract with its own explicit
+  migration, `dynamics.rs:1088-1095`).
 
 ### L2 — the checkpoint file's boundary-consistent byte bound
 
-**Proposed: at `restore_checkpoint`, refuse a checkpoint file whose byte length
-exceeds `342 + 26·boundary` — typed, before the blob read.**
+**RATIFIED (amended): at `restore_checkpoint`, refuse a checkpoint file whose
+byte length exceeds `342 + 26·boundary` — typed, before the blob read.** The
+owner's amendments (directive §3.L2):
 
+- **[RATIFIED-AMENDED] Checked arithmetic + typed overflow refusal:** the
+  closed form `342 + 26·boundary` is computed with checked arithmetic and an
+  overflow refusal of its own (a boundary tick near u64::MAX cannot wrap the
+  budget into an accepting value).
+- **[RATIFIED-AMENDED] A BOUNDED FILE READ before full allocation — and the
+  noted DEFECT:** `seek_anchor` (`replay_checkpoint.rs:303-306`) currently
+  reads the WHOLE file into memory before `restore_checkpoint` sees a single
+  byte — an unbounded read on the seek path. The enforcement stage lands the
+  bounded read (the file's size is known from metadata before any read; the
+  ceiling is decided from `342 + 26·boundary` FIRST, and only an in-budget
+  file is read). Recorded here as the defect the ratification requires the
+  enforcement lane to close.
+- **[RATIFIED-AMENDED] The test obligations:** the exact limit, one byte over,
+  the overflow arm, truncation, and a valid earlier package — each a RED-first
+  witness.
+- Cadence 30 and retention 5 KEPT (the measured choices stand).
 - Rationale: the restored session's counters must equal the boundary (the
   `Counters` refusal, `replay_checkpoint.rs:388-396`) and the trace cannot exceed
   the executed ticks (the driver's accounting gate, `player.rs:1257-1264`), so a
@@ -194,21 +234,25 @@ exceeds `342 + 26·boundary` — typed, before the blob read.**
   at boundaries 90..210). Today the only budget is the wire's 4 GiB
   `MAX_BYTE_LEN` (`play.rs:907`).
 - What it protects: fail-fast affordability at the file door (a padded or
-  foreign blob refuses before any walk), and the package's growth story stays
-  what the DECISIONS entry measured (retention 5 × linear-per-file).
-- Trade recorded: an equality form (`== 342 + 26·boundary`) would additionally
-  refuse a trace-off checkpoint (record policy `false`) — no production recorder
-  writes one (the recorder's sessions construct with `record_trace: true`,
-  `player.rs:752`), but the wire admits the shape; the `≤` form is proposed to
-  keep every wire-valid checkpoint restorable. The owner may prefer `==` as a
-  stricter package contract; recorded as the alternative.
+  foreign blob refuses before any walk or any full-file allocation), and the
+  package's growth story stays what the DECISIONS entry measured (retention 5 ×
+  linear-per-file).
+- Trade RECORDED AND RESOLVED BY THE OWNER: the `≤` form over `==` — the `≤`
+  form is ratified (a trace-off checkpoint, wire-valid but never produced,
+  stays restorable).
 
 ### L3 — the session crossings' world-section budget (the v2 anchor's numbers)
 
-**Proposed: when a crossing restores session-snapshot bytes it did not author
-through the v2 world codec, it passes
-`SectionDecodeLimits::for_config(<its own authored WorldConfig>)` — for the
-demo's `V1_FORMAT`: 1,000 identities / 67,760 B reserve — never `WIRE_MAXIMUM`.**
+**RATIFIED (amended): when a crossing restores session-snapshot bytes it did
+not author through the v2 world codec, it passes
+`SectionDecodeLimits::for_config(<its own authored WorldConfig>)` — never
+`WIRE_MAXIMUM`.** The owner's amendments (directive §3.L3): **entry-point
+prevalidation on the same bytes** (the crossing validates the world section
+under its budget before the spine restore consumes it); **the 67,760 B figure
+is configuration-specific** (the demo's `V1_FORMAT` derivation — each
+crossing's budget derives from ITS authored config); **v1 behavior stays
+intact** (the fixed 1,000-record walk needs no limits type — the CA-02
+record).
 
 - Rationale: this is the register's own standing note ("composition boundaries
   must remember `restore_with_limits`; make limits mandatory at the crossing
@@ -236,7 +280,7 @@ demo's `V1_FORMAT`: 1,000 identities / 67,760 B reserve — never `WIRE_MAXIMUM`
   honors CA-02 (the budget decision stays at the entry), needs no engine-core
   API change, and the cost is one bounded re-walk of the smallest section.
 
-### L4 — NO flat byte cap on the session snapshot container (explicitly rejected)
+### L4 — NO flat byte cap on the session snapshot container (explicitly rejected — CONFIRMED by the owner)
 
 - Rationale: the legitimate session snapshot grows LINEARLY with campaign
   history (~700 B/tick measured; 1,146,985 B at 1,500 ticks) and the sanctioned
@@ -245,26 +289,22 @@ demo's `V1_FORMAT`: 1,000 identities / 67,760 B reserve — never `WIRE_MAXIMUM`
   D2-F-25's "keep the bound until evidence warrants" ruling warns against. The
   affordability that IS owed at the container: the spine's structural
   remaining-bytes bounds (§2.2 — transients ≤ ~input) and L3's world-section
-  budget. Recorded as a rejection with reasons, so the follow-up lane cannot
-  "discover" it as an omission.
+  budget. **The owner CONFIRMED the rejection (directive §3.L4): retain
+  compaction and the structural budgets.**
 
-### L5 — keep the ruled document numbers (no change)
+### L5/L6 — keep the ruled document and package numbers (no change; a follow-up inventory duty)
 
 P4's numbers stand: 64 MiB reserve, 2^16 objects, 2^16 definitions, 2^20 asset
 union, 4,096 scene assets, 256 B names. Measured headroom: the 1,000-object
-document's wire is 115,435 B — 0.17% of the reserve. The inventory records them
-as the pattern; no ratification question is owed beyond confirmation.
-
-### L6 — keep the package bounds (no change, recorded)
-
-Checkpoint cadence 30 / retention 5 / the report's contiguous-ascending tick
-rows / the path-escape + no-symlink guard / the typed out-of-range seek
-refusal — all measured and pinned by the existing batteries (probe4's verdict
-lines are the live demonstration). The one recorded observation: the checkpoint
-directory LISTING is unbounded in file count (a hostile package with many
-`checkpoint-*.bin` files lists them all) — the work stays O(listing) and only
-the nearest boundary's file is READ; noted for the follow-up lane's judgment,
-no number proposed.
+document's wire is 115,435 B — 0.17% of the reserve. The package bounds stand
+(cadence 30, retention 5, the contiguous-ascending tick rows, the path-escape +
+no-symlink guard, the typed out-of-range seek refusal). **[RATIFIED-AMENDED]
+The owner's added duty (directive §3.L5/L6): inventory the FULL-REPORT reads,
+the ASSET reads, and the CHECKPOINT-DIRECTORY growth separately — measured
+proposals BEFORE any new numerical restrictions land on those surfaces.** The
+§P5/P2 observations above (the report's per-row reads, the asset digest reads,
+the unbounded checkpoint-dir listing) are that inventory's starting
+material; it is deliberately NOT folded into this document's numbers.
 
 ---
 
@@ -272,50 +312,76 @@ no number proposed.
 
 | Limit | Seam (where it lands) | Typed refusal | Witnesses (RED-first) | Compatibility evidence |
 | --- | --- | --- | --- | --- |
-| L1 | `play.rs:842` `restore_dynamics_state` head + `play.rs:906` the checkpoint door's blob read | `RestoreDynamicsError::OverBudget { len, max }` (new variant; additive to the enum, `Error::source` arm `None`) | (1) RED: a 125+ B input refuses `OverBudget` BEFORE decode (assert the decode-side error class never fires); (2) the at-limit 124 B valid snapshot restores (SessionWitness identical); (3) the existing 3 D3 witnesses + play battery stay green | Every legitimate snapshot is exactly 124 B (probe1, 151 samples); the physics_replay mid-course round-trip battery re-run green; enum addition is additive (existing exact-variant assertions unaffected — they assert the refusing variant) |
-| L2 | `replay_checkpoint.rs:330` `restore_checkpoint` head (before `read_domain`) | `CheckpointRefusal::OverBudget { file, len, max }` (new variant; schema-class, exit-code family unchanged) | (1) RED: a padded checkpoint file (342+26·T+1) refuses typed; (2) all five retained package files restore (the `≤` form); (3) `seek`/`verify_seek` black-box verdicts byte-identical on the canonical package | The recorder's five files match `342+26·T` exactly (probe4); the replay batteries re-run green (baseline: 26/0 — fixture 5, seek 9, transfer 12) |
-| L3 | The v2-anchor crossing door (the future landing; today: `crossing/snapshot.rs:37` stays v1) — pre-validate via `NpcWorldSectionV2::restore_with_limits(dec, &SectionDecodeLimits::for_config(config))` before `Spine::<…>::restore` | The existing `SaveError::Limit` (section/kind/value/max) — no new type | (1) RED: a wire-valid over-budget section (config-budget +1 column) refuses at the crossing; (2) the authored workload's own snapshot restores; (3) the budget-battery gates in `npc_world_save.rs` already pin the five pre-reservation gates (the at/below-budget arms) | Measured: for_config(V1) 67,760 B ≥ active ledger 48,576 B (margin 19,184 B); every existing v1 crossing unchanged (v1 needs no limits — the CA-02 record); the world_config_boundary round-trip battery re-run green |
-| L4 | — (rejected; recorded) | — | — | — |
-| L5 | — (ruled; stands) | — | — | probe3's populations all round-trip under the standing limits |
-| L6 | — (ruled; stands) | — | — | probe4's verdicts; the existing package batteries |
+| L1 (RATIFIED-AMENDED) | `play.rs:842` `restore_dynamics_state` head + `play.rs:906` the checkpoint door's blob read — BEFORE decode; shorter malformed inputs stay with the existing validation | `RestoreDynamicsError::OverBudget { len, max }` (new variant; additive to the enum, `Error::source` arm `None`) | (1) RED: a 125+ B input refuses `OverBudget` BEFORE decode (assert the decode-side error class never fires); (2) the at-limit 124 B valid snapshot restores (SessionWitness identical); (3) **[RATIFIED-AMENDED] the two-body witness re-pointed at the admission layer** (a constructed multi-body world through `admitted_restored_state`, the exact `MultipleBodies` variant preserved) + the public two-body snapshot (181 B) refusing `OverBudget` w/ **the public refusal independently proven session-unchanged**; (4) the existing 3 D3 witnesses + play battery stay green — every existing safety assertion preserved | Every legitimate snapshot is exactly 124 B (probe1, 151 samples); the physics_replay mid-course round-trip battery re-run green; enum addition is additive (existing exact-variant assertions unaffected — they assert the refusing variant); the accepted set is UNCHANGED (the 181 B two-body input was already decode-refused — only its diagnostic class changes, documented in §5) |
+| L2 (RATIFIED-AMENDED) | `replay_checkpoint.rs:330` `restore_checkpoint` head (before `read_domain`) + **the bounded file read in `seek_anchor`** (decide the ceiling from `342 + 26·boundary` w/ checked arithmetic + typed overflow BEFORE any full-file read — today `seek_anchor` reads the whole file first, the noted defect) | `CheckpointRefusal::OverBudget { file, len, max }` (new variant; schema-class, exit-code family unchanged) + the overflow arm of the closed form | **[RATIFIED-AMENDED] the full matrix:** (1) the exact limit (a checkpoint at exactly `342+26·T` restores); (2) one byte over refuses typed; (3) the overflow arm (a boundary tick that would wrap the closed form refuses typed, never accepts); (4) truncation refuses (the existing decode arms); (5) a valid earlier package restores; (6) `seek`/`verify_seek` black-box verdicts byte-identical on the canonical package | The recorder's five files match `342+26·T` exactly (probe4); the replay batteries re-run green (baseline: 26/0 — fixture 5, seek 9, transfer 12); cadence 30 / retention 5 unchanged |
+| L3 (RATIFIED-AMENDED) | The v2-anchor crossing door (the future landing; today: `crossing/snapshot.rs:37` stays v1) — **entry-point prevalidation on the same bytes**: `NpcWorldSectionV2::restore_with_limits(dec, &SectionDecodeLimits::for_config(config))` before `Spine::<…>::restore`; the budget is CONFIGURATION-SPECIFIC (each crossing's own authored config; the 67,760 B figure is the demo's `V1_FORMAT` derivation); v1 intact | The existing `SaveError::Limit` (section/kind/value/max) — no new type | (1) RED: a wire-valid over-budget section (config-budget +1 column) refuses at the crossing; (2) the authored workload's own snapshot restores; (3) the budget-battery gates in `npc_world_save.rs` already pin the five pre-reservation gates (the at/below-budget arms) | Measured: for_config(V1) 67,760 B ≥ active ledger 48,576 B (margin 19,184 B); every existing v1 crossing unchanged (v1 needs no limits — the CA-02 record); the world_config_boundary round-trip battery re-run green |
+| L4 | — (rejected; CONFIRMED — retain compaction + the structural budgets) | — | — | — |
+| L5/L6 | — (ruled; stands) + **the follow-up inventory duty: the full-report reads, the asset reads, the checkpoint-dir growth — measured proposals before new numbers** | — | — | probe3's populations all round-trip under the standing limits; probe4's verdicts; the existing package batteries |
 
-Sequencing: L1+L2 are one small lane (engine-slice only, both doors are
-#278/#279 surfaces, the witnesses ride the existing batteries); L3 binds the
-v2-anchor landing (its own brief, engine-core untouched per option (a)); L5/L6
-need no lane. Every landing re-measures with this document's probe commands
-(the probes are retained in the evidence directory) and updates §2.3's table.
+**Stage 2's scope (the enforcement lane, AUTHORIZED following this document's
+landing — the directive's §3 closing):** L1+L2 as one engine-slice lane, RED-first,
+under the directive's coordination rule **one writer with PROBE G** (the
+checkpoint anchor-integrity hole: a changed anchor — yaw 0→1 — reports `Match`
+at seek 90 and first-diverging 91; the requirement: verify the CONTINUATION
+STATE at the anchor incl. every execution-affecting field; a changed anchor is
+REJECTED or reported divergent AT 90; fingerprints/valid packages preserved;
+**any format change — a versioned integrity scheme or verified reconstruction —
+goes BACK TO THE OWNER BEFORE IMPLEMENTATION**). G's reproduction lives in the
+codex probe patch (`~/.local/state/opencode/codex-probes-f30aeea0.patch`).
+Future checkpoint format evolution stays EXPLICIT (versioned, never silent).
+
+Sequencing: L1+L2+G are one lane on the shared `replay_checkpoint.rs`/`play.rs`
+surfaces (the one-writer rule); L3 binds the v2-anchor landing (its own brief,
+engine-core untouched per the entry-point-prevalidation routing); the L5/L6
+follow-up inventory is its own measured-proposal document before any numbers.
+Every landing re-measures with this document's probe commands (the probes are
+retained in the evidence directory) and updates §2.3's table.
 
 ---
 
 ## 5. The measured compatibility argument
 
-For each proposed limit, the set of existing valid saves/restores that must stay
+For each ratified limit, the set of existing valid saves/restores that must stay
 valid is exactly the measured baseline:
 
 1. **L1 (124 B):** every legitimate play snapshot IS 124 bytes — the limit
    refuses nothing any production path writes (probe1: constant across 151
    sampled ticks; the recorder's `dynamics_state()` is the same encoding). The
    over-limit inputs it refuses are precisely the inputs the decode already
-   refused (trailing bytes / count-vs-remaining) — the observable difference is
-   the refusal's speed and type, not the accepted set.
+   refused (trailing bytes / count-vs-remaining) — the accepted set is
+   UNCHANGED. **[RATIFIED-AMENDED] The one diagnostic change, documented:** the
+   public two-body witness's crafted snapshot (181 wire bytes) previously
+   surfaced `MultipleBodies` from the admission walk; under the ceiling it
+   surfaces `OverBudget` at the public boundary FIRST — same refusal either
+   way (the input was never accepted), different typed class. The
+   `MultipleBodies` validation itself is PRESERVED at the admission layer (a
+   constructed multi-body world, the exact variant asserted), so the invariant
+   keeps its teeth; only the public door's first-firing arm changes, per the
+   owner's precedence ruling.
 2. **L2 (342+26·boundary):** the recorder's five retained files match the bound
    exactly (probe4); a trace-off checkpoint (wire-valid, never produced) stays
    restorable under the `≤` form. The seek/verify verdicts on the canonical
    package are byte-identical before/after (the verdict surfaces are pinned by
-   the black-box batteries).
+   the black-box batteries). The bounded file read changes NO accepted input —
+   it only refuses (and never allocates) earlier on the seek path.
 3. **L3 (for_config):** the authored workload's sections measure 48,576 B
    ledger against the 67,760 B budget — every section a legitimate
    V1_FORMAT-configured composition writes is inside the budget by construction
    (the closed-form worst case IS the budget's derivation). The v1 crossings
    (all of today's production) are untouched.
 4. **L4/L5/L6:** no change to any ruled number; the batteries that pin them ran
-   green at this tree (§2.3's baseline).
+   green at this tree (§2.3's baseline). The follow-up inventory duty (the
+   report/asset reads, the checkpoint-dir growth) produces measured proposals
+   BEFORE any new number — nothing there changes by this ratification.
 
 The one behavioral surface an implementer must watch: the two new enum variants
 (L1/L2) are additive, but any consumer matching exhaustively without a wildcard
 recompiles — within this workspace that is the batteries themselves, which
 assert exact variants and are updated in the same lane (no test weakened: the
-existing assertions keep their variants verbatim, the new witnesses add theirs).
+existing assertions keep their variants verbatim — the L1 two-body witness's
+re-pointing is the owner-directed resolution above, preserving the exact
+`MultipleBodies` assertion at the admission layer while the public arm gains
+its own exact `OverBudget` witness; the new witnesses add theirs).
 
 ---
 
