@@ -56,9 +56,9 @@ mod edit;
 // the import flow is the module's consumer — the hub wiring lands
 // with m5c, so the surface publishes here.
 #[cfg(feature = "presentation")]
-pub mod gltf;
-#[cfg(feature = "presentation")]
 mod gizmo;
+#[cfg(feature = "presentation")]
+pub mod gltf;
 #[cfg(feature = "presentation")]
 mod hub;
 #[cfg(feature = "presentation")]

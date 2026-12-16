@@ -478,8 +478,7 @@ impl ProjectScreen {
                     let (translation, rotation, scale) =
                         (object.translation, object.rotation, object.scale);
                     self.outliner.select(id);
-                    self.edit
-                        .select_object(id, translation, rotation, scale);
+                    self.edit.select_object(id, translation, rotation, scale);
                 }
                 None => {
                     // The undo-of-a-mint: the minted object is gone —
@@ -517,7 +516,9 @@ impl ProjectScreen {
         {
             self.edit.restore_rotation(rotation);
         }
-        if let Some(scale) = outcome.scale && outcome.object == Some(self.edit.held()) {
+        if let Some(scale) = outcome.scale
+            && outcome.object == Some(self.edit.held())
+        {
             self.edit.restore_scale(scale);
         }
         true
@@ -660,7 +661,8 @@ impl ProjectScreen {
                     }
                     if group == TransformGroup::Rotation {
                         self.edit.restore_rotation(after);
-                        if let Err(error) = self.service.record_completed_rotation(id, before, after)
+                        if let Err(error) =
+                            self.service.record_completed_rotation(id, before, after)
                         {
                             self.refusal = Some(error.to_string());
                         }
@@ -966,8 +968,7 @@ impl Hub {
             return;
         };
         if state.edit.drag_in_flight() {
-            self.error =
-                Some("Release or cancel the gesture before switching frames.".to_owned());
+            self.error = Some("Release or cancel the gesture before switching frames.".to_owned());
             return;
         }
         if state.edit.gizmo_frame() == gizmo::GizmoFrame::Local {
@@ -1001,8 +1002,7 @@ impl Hub {
             return;
         };
         if state.edit.drag_in_flight() {
-            self.error =
-                Some("Release or cancel the gesture before changing snapping.".to_owned());
+            self.error = Some("Release or cancel the gesture before changing snapping.".to_owned());
             return;
         }
         let mode = state.edit.gizmo_mode();
@@ -1687,12 +1687,9 @@ impl Hub {
             };
             state.outliner.select(id);
             if let Some(object) = state.service.object_with(id) {
-                state.edit.select_object(
-                    id,
-                    object.translation,
-                    object.rotation,
-                    object.scale,
-                );
+                state
+                    .edit
+                    .select_object(id, object.translation, object.rotation, object.scale);
             }
             self.error = None;
             return ProjectPress::Hud;

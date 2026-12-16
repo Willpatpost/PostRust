@@ -115,11 +115,7 @@ pub(super) struct SnapConfig {
 impl SnapConfig {
     /// The translation grid step in effect (0 = no snap).
     pub fn translation_step(&self) -> f32 {
-        if self.invert {
-            0.0
-        } else {
-            self.translation
-        }
+        if self.invert { 0.0 } else { self.translation }
     }
 
     /// The rotation step in effect, in RADIANS (0 = no snap).
@@ -133,11 +129,7 @@ impl SnapConfig {
 
     /// The scale step in effect (0 = no snap).
     pub fn scale_step(&self) -> f32 {
-        if self.invert {
-            0.0
-        } else {
-            self.scale
-        }
+        if self.invert { 0.0 } else { self.scale }
     }
 }
 
@@ -181,11 +173,8 @@ const RING_HALF: f32 = 0.05;
 /// `i` carries `AXIS_COLORS[i]`; the dragged handle brightens by the
 /// fixed multiplier, clamped at 1 — a deterministic constant, never
 /// a time-varying effect).
-pub(super) const AXIS_COLORS: [[f32; 3]; 3] = [
-    [0.91, 0.33, 0.33],
-    [0.38, 0.85, 0.44],
-    [0.36, 0.55, 0.95],
-];
+pub(super) const AXIS_COLORS: [[f32; 3]; 3] =
+    [[0.91, 0.33, 0.33], [0.38, 0.85, 0.44], [0.36, 0.55, 0.95]];
 /// The dragged handle's brightness multiplier.
 const ACTIVE_BRIGHTEN: f32 = 1.35;
 
@@ -249,11 +238,7 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 fn scale3(vector: [f32; 3], factor: f32) -> [f32; 3] {
-    [
-        vector[0] * factor,
-        vector[1] * factor,
-        vector[2] * factor,
-    ]
+    [vector[0] * factor, vector[1] * factor, vector[2] * factor]
 }
 
 /// One thin box's pick shape: a center, a frame of three axes (unit
@@ -325,7 +310,10 @@ fn ring_segment_box(
     // midpoint (e1 ⊥ e2, both unit — the pairs are unit without any
     // normalization on the path).
     let (middle_sin, middle_cos) = engine_core::sin_cos(middle);
-    let tangent = add(scale3(basis[e1], -middle_sin), scale3(basis[e2], middle_cos));
+    let tangent = add(
+        scale3(basis[e1], -middle_sin),
+        scale3(basis[e2], middle_cos),
+    );
     let radial = add(scale3(basis[e1], middle_cos), scale3(basis[e2], middle_sin));
     let chord = sub(end, start);
     HandleBox {
@@ -396,7 +384,10 @@ pub(super) fn pick_handle(
         GizmoMode::Rotate => {
             for axis in 0..3 {
                 for segment in 0..RING_SEGMENTS {
-                    consider(HandleId::Ring(axis), ring_segment_box(basis, pivot, axis, segment));
+                    consider(
+                        HandleId::Ring(axis),
+                        ring_segment_box(basis, pivot, axis, segment),
+                    );
                 }
             }
         }
@@ -447,7 +438,10 @@ pub(super) fn push_gizmo(
         GizmoMode::Rotate => {
             for axis in 0..3 {
                 for segment in 0..RING_SEGMENTS {
-                    emit(HandleId::Ring(axis), ring_segment_box(basis, pivot, axis, segment));
+                    emit(
+                        HandleId::Ring(axis),
+                        ring_segment_box(basis, pivot, axis, segment),
+                    );
                 }
             }
         }
@@ -464,7 +458,9 @@ pub(super) fn push_gizmo(
 /// color names its NORMAL, the axis it turns off).
 fn handle_axis(handle: &HandleId) -> usize {
     match handle {
-        HandleId::Axis(axis) | HandleId::Plane(axis) | HandleId::Ring(axis)
+        HandleId::Axis(axis)
+        | HandleId::Plane(axis)
+        | HandleId::Ring(axis)
         | HandleId::ScaleAxis(axis) => *axis,
     }
 }
@@ -495,18 +491,12 @@ pub(super) fn vertex_count(mode: GizmoMode) -> usize {
 fn push_oriented_box(vertices: &mut Vec<SceneVertex>, handle: &HandleBox, color: [f32; 3]) {
     let corner = |signs: [f32; 3]| {
         let mut point = handle.center;
-        for axis in 0..3 {
-            point = add(point, scale3(handle.axes[axis], handle.halves[axis] * signs[axis]));
+        for (axis, sign) in signs.iter().enumerate() {
+            point = add(point, scale3(handle.axes[axis], handle.halves[axis] * sign));
         }
         point
     };
-    let shade = |mult: f32| {
-        [
-            color[0] * mult,
-            color[1] * mult,
-            color[2] * mult,
-        ]
-    };
+    let shade = |mult: f32| [color[0] * mult, color[1] * mult, color[2] * mult];
     let face = |vertices: &mut Vec<SceneVertex>, quad: [[f32; 3]; 4], color: [f32; 3]| {
         for point in [quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]] {
             vertices.push(SceneVertex {
@@ -785,7 +775,11 @@ mod tests {
         let pivot = born_pivot();
         // The Y ring's camera-side 45° point (radius 1.45 in the XZ
         // plane through the pivot).
-        let point = [RING_RADIUS * std::f32::consts::FRAC_1_SQRT_2, 0.5, RING_RADIUS * std::f32::consts::FRAC_1_SQRT_2];
+        let point = [
+            RING_RADIUS * std::f32::consts::FRAC_1_SQRT_2,
+            0.5,
+            RING_RADIUS * std::f32::consts::FRAC_1_SQRT_2,
+        ];
         let (origin, direction) = ray_toward([5.0, 4.0, 7.0], point);
         assert_eq!(
             pick_handle(origin, direction, GizmoMode::Rotate, &basis, pivot),
@@ -808,7 +802,11 @@ mod tests {
         for mode in [GizmoMode::Translate, GizmoMode::Rotate, GizmoMode::Scale] {
             let mut first = Vec::new();
             push_gizmo(&mut first, mode, &basis, pivot, None);
-            assert_eq!(first.len(), vertex_count(mode), "the census matches the emission");
+            assert_eq!(
+                first.len(),
+                vertex_count(mode),
+                "the census matches the emission"
+            );
             let mut second = Vec::new();
             push_gizmo(&mut second, mode, &basis, pivot, None);
             assert_eq!(
@@ -820,9 +818,9 @@ mod tests {
             // the pivot (the geometry's own bound).
             let extent = SHAFT_END.max(RING_RADIUS + RING_HALF) + SHAFT_HALF;
             for vertex in &first {
-                for axis in 0..3 {
+                for (component, pivot_axis) in vertex.pos.iter().zip(pivot) {
                     assert!(
-                        (vertex.pos[axis] - pivot[axis]).abs() <= extent + 1e-3,
+                        (component - pivot_axis).abs() <= extent + 1e-3,
                         "the handle geometry stays within its extent"
                     );
                 }
@@ -831,7 +829,13 @@ mod tests {
         // The active handle brightens exactly the dragged box (the
         // same count, one box's color off the palette).
         let mut active = Vec::new();
-        push_gizmo(&mut active, GizmoMode::Translate, &basis, pivot, Some(HandleId::Axis(0)));
+        push_gizmo(
+            &mut active,
+            GizmoMode::Translate,
+            &basis,
+            pivot,
+            Some(HandleId::Axis(0)),
+        );
         assert_eq!(active.len(), vertex_count(GizmoMode::Translate));
         let mut plain = Vec::new();
         push_gizmo(&mut plain, GizmoMode::Translate, &basis, pivot, None);
@@ -893,8 +897,14 @@ mod tests {
         assert_eq!(wrap_angle(0.0).to_bits(), 0.0f32.to_bits());
         assert!((wrap_angle(std::f32::consts::PI) - std::f32::consts::PI).abs() < 1e-6);
         assert!((wrap_angle(-std::f32::consts::PI) - std::f32::consts::PI).abs() < 1e-6);
-        assert!((wrap_angle(3.0 * std::f32::consts::FRAC_PI_2) + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
-        assert!((wrap_angle(-3.0 * std::f32::consts::FRAC_PI_2) - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!(
+            (wrap_angle(3.0 * std::f32::consts::FRAC_PI_2) + std::f32::consts::FRAC_PI_2).abs()
+                < 1e-6
+        );
+        assert!(
+            (wrap_angle(-3.0 * std::f32::consts::FRAC_PI_2) - std::f32::consts::FRAC_PI_2).abs()
+                < 1e-6
+        );
     }
 
     /// The axis coordinate and the plane point (the drag anchor
@@ -913,21 +923,34 @@ mod tests {
         let (origin, direction) = ray_toward([5.0, 4.0, 7.0], [1.2, 0.5, 0.0]);
         let coordinate =
             axis_coordinate(origin, direction, pivot, basis[0]).expect("the ray meets the axis");
-        assert!((coordinate - 1.2).abs() < 0.01, "the coordinate lands on the press");
+        assert!(
+            (coordinate - 1.2).abs() < 0.01,
+            "the coordinate lands on the press"
+        );
         // A ray parallel to the axis refuses.
-        assert_eq!(axis_coordinate([0.0, 5.0, 0.0], [1.0, 0.0, 0.0], pivot, basis[0]), None);
+        assert_eq!(
+            axis_coordinate([0.0, 5.0, 0.0], [1.0, 0.0, 0.0], pivot, basis[0]),
+            None
+        );
         // The plane through the pivot normal to Y (the ground form's
         // own shape): a downward ray meets it at the pivot's XZ.
-        let point =
-            plane_point([0.0, 5.0, 0.0], [0.0, -1.0, 0.0], pivot, basis[1]).expect("the ray meets the plane");
+        let point = plane_point([0.0, 5.0, 0.0], [0.0, -1.0, 0.0], pivot, basis[1])
+            .expect("the ray meets the plane");
         assert_eq!(point[1], 0.5);
         // A ray parallel to the plane refuses.
-        assert_eq!(plane_point([0.0, 5.0, 0.0], [1.0, 0.0, 0.0], pivot, basis[1]), None);
+        assert_eq!(
+            plane_point([0.0, 5.0, 0.0], [1.0, 0.0, 0.0], pivot, basis[1]),
+            None
+        );
         // The ring angle: a ray at the ring's 45° point recovers the
         // angle (within the recorded atan2 residual's own precision).
         let (origin, direction) = ray_toward(
             [5.0, 4.0, 7.0],
-            [RING_RADIUS * std::f32::consts::FRAC_1_SQRT_2, 0.5, RING_RADIUS * std::f32::consts::FRAC_1_SQRT_2],
+            [
+                RING_RADIUS * std::f32::consts::FRAC_1_SQRT_2,
+                0.5,
+                RING_RADIUS * std::f32::consts::FRAC_1_SQRT_2,
+            ],
         );
         let angle = ring_angle(origin, direction, pivot, basis[0], basis[2])
             .expect("the ray meets the ring plane");

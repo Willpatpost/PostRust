@@ -393,7 +393,7 @@ impl ProjectService {
     /// not hold routes through here (the durable value-op half of
     /// the hub's documented split); the HELD object's numeric
     /// commits and the ring gestures mint through
-    /// [`Self::record_completed_rotation`] as working state instead,
+    /// `record_completed_rotation` as working state instead,
     /// exactly as translation always has. The undo/redo application
     /// drives the non-recording inner path (never a double mint).
     pub fn set_object_rotation(
@@ -422,6 +422,7 @@ impl ProjectService {
                 "the scene has no object with ID {id}"
             )));
         };
+        #[cfg(feature = "presentation")]
         let before = object.rotation;
         object.rotation = rotation;
         let edited = self.document.with_object(object).map_err(|error| {
@@ -467,6 +468,7 @@ impl ProjectService {
                 "the scene has no object with ID {id}"
             )));
         };
+        #[cfg(feature = "presentation")]
         let before = object.scale;
         object.scale = scale;
         let edited = self.document.with_object(object).map_err(|error| {
@@ -899,7 +901,9 @@ impl ProjectService {
                 // the rotation and scale steps name their own
                 // triples below (a step restores exactly the field
                 // its op recorded).
-                SceneOp::Rotate { .. } | SceneOp::Scale { .. } | SceneOp::Create { .. }
+                SceneOp::Rotate { .. }
+                | SceneOp::Scale { .. }
+                | SceneOp::Create { .. }
                 | SceneOp::Remove { .. } => None,
             },
             rotation: match op {
@@ -940,7 +944,9 @@ impl ProjectService {
             translation: match op {
                 SceneOp::Move { after, .. } => Some(after),
                 SceneOp::Reparent { local_after, .. } => Some(local_after),
-                SceneOp::Rotate { .. } | SceneOp::Scale { .. } | SceneOp::Create { .. }
+                SceneOp::Rotate { .. }
+                | SceneOp::Scale { .. }
+                | SceneOp::Create { .. }
                 | SceneOp::Remove { .. } => None,
             },
             rotation: match op {

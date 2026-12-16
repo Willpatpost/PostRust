@@ -480,6 +480,81 @@ mod tests {
         assert_eq!(decode(&encode(&settings).unwrap()).unwrap(), settings);
     }
 
+    /// GIZMO-2: the snap steps round-trip through the v2 wire form,
+    /// a v1 file (the pre-Phase-2 bytes) decodes with the OFF
+    /// defaults and upgrades to v2 on the next write, the ladder
+    /// cycle is deterministic (including the wraps and the foreign
+    /// value's OFF reading), the store persists a cycled step, and
+    /// a corrupt step refuses typed without replacing the file.
+    #[test]
+    fn the_snap_steps_round_trip_upgrade_and_refuse_corruption() {
+        let scratch = Scratch::new("snap");
+        let store = scratch.store();
+        // The v2 round trip.
+        let stepped = Preferences {
+            project_directory: None,
+            recent_projects: Vec::new(),
+            snap_translation: 0.5,
+            snap_rotation_degrees: 15.0,
+            snap_scale: 0.25,
+        };
+        assert_eq!(decode(&encode(&stepped).unwrap()).unwrap(), stepped);
+        // The v1 form decodes with the OFF defaults (backward
+        // compatible): the pre-GIZMO-2 bytes a user already carries.
+        let v1_bytes = {
+            let mut bytes = HEADER_V1.to_vec();
+            bytes.push(NATIVE_ENCODING);
+            write_path(&mut bytes, None).unwrap();
+            bytes.push(0);
+            bytes
+        };
+        assert_eq!(
+            decode(&v1_bytes).unwrap(),
+            Preferences {
+                project_directory: None,
+                recent_projects: Vec::new(),
+                snap_translation: 0.0,
+                snap_rotation_degrees: 0.0,
+                snap_scale: 0.0,
+            }
+        );
+        // The store persists a cycled step and upgrades the file:
+        // the reload carries it, and the bytes now carry the v2
+        // header.
+        let current = store.set_snap_step(GizmoMode::Translate, 0.5).unwrap();
+        assert_eq!(current.snap_translation(), 0.5);
+        assert_eq!(scratch.store().load().unwrap().snap_translation(), 0.5);
+        let raw = fs::read(store.directory.join(FILE_NAME)).unwrap();
+        assert!(raw.starts_with(HEADER_V2), "the save upgraded the v1 form");
+        // The ladder cycle: OFF climbs to the first rung, the top
+        // wraps to OFF, Comma from OFF wraps to the top, and a
+        // foreign value (a hand-edited file) reads as OFF.
+        assert_eq!(next_snap_step(GizmoMode::Translate, 0.0, true), 0.125);
+        assert_eq!(next_snap_step(GizmoMode::Translate, 4.0, true), 0.0);
+        assert_eq!(next_snap_step(GizmoMode::Translate, 0.0, false), 4.0);
+        assert_eq!(next_snap_step(GizmoMode::Translate, 0.3, true), 0.125);
+        assert_eq!(next_snap_step(GizmoMode::Rotate, 0.0, true), 5.0);
+        assert_eq!(next_snap_step(GizmoMode::Scale, 0.0, true), 0.125);
+        // A corrupt step refuses typed (NaN and negative), the file
+        // untouched.
+        fs::create_dir_all(&store.directory).unwrap();
+        let path = store.directory.join(FILE_NAME);
+        let corrupt = {
+            let mut bytes = encode(&stepped).unwrap();
+            let steps_at = bytes.len() - 12;
+            bytes[steps_at..steps_at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+            bytes
+        };
+        fs::write(&path, &corrupt).unwrap();
+        assert_eq!(store.load().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(fs::read(&path).unwrap(), corrupt);
+        let mut negative = encode(&stepped).unwrap();
+        let steps_at = negative.len() - 12;
+        negative[steps_at + 4..steps_at + 8].copy_from_slice(&(-1.0f32).to_le_bytes());
+        fs::write(&path, &negative).unwrap();
+        assert_eq!(store.load().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
     #[test]
     fn recent_projects_are_bounded_deduplicated_and_removable_after_disappearance() {
         let scratch = Scratch::new("recent");

@@ -143,12 +143,7 @@ impl Hub {
                 // the room form the loop deduplicates against its
                 // live attach).
                 let born = project.object();
-                let edit = EditMachine::new(
-                    born.id,
-                    born.translation,
-                    born.rotation,
-                    born.scale,
-                );
+                let edit = EditMachine::new(born.id, born.translation, born.rotation, born.scale);
                 self.screen = Screen::Project(Box::new(ProjectScreen {
                     service: project,
                     edit,
