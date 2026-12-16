@@ -900,7 +900,8 @@ n=$(printf '%s\n' "$listed" | grep -c .)
 # (E6-2's lease item, tracked since #282's review): 30/0/6 MEASURED at
 # 51e6e861. The literals must stay present + aligned in the workflow.
 # (E6-3, 2026-12-17) The emitter battery: 30 -> 39 passed, 6 -> 7 result lines.
-for lit in 'WGLSC COUNT MISMATCH: $passed != 39' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 7'; do
+# (E6-4 lease, 2026-12-17) The hash-order witness: 39 -> 40.
+for lit in 'WGLSC COUNT MISMATCH: $passed != 40' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 7'; do
   if grep -qF "$lit" "$wf"; then note "the wgslc census literal present: $lit"
   else failed "the wgslc census literal ABSENT from the workflow: $lit"; fi
 done
@@ -1206,7 +1207,10 @@ if [ -n "$census_default" ] && [ -n "$census_presentation" ] && [ -n "$census_lo
   # (E-5 final removal, 2026-12-13) cfg-if SURVIVES the build tree via
   # half->naga while leaving the default tree (measured 43/4): the
   # build-deps delta gains cfg-if — 39.
-  [ "$census_delta_build" -eq 39 ] && note "builddeps − default = $census_delta_build (the build tree incl. the four naga-reached proc-macro crates + cfg-if via half->naga — the depelim E-4 composed delta post-ash-removal, see the reconciliation note above)" || failed "builddeps − default = $census_delta_build (want 39 — the build-tree decomposition moved without reconciliation)"
+  # (e6-4 lease, 2026-12-17) naga retired from the build graph: the delta 39 -> 8
+# (the build tree now the small engine-wgslc/std-only graph — the four
+# naga-reached proc-macro crates + cfg-if left WITH naga; see dep-census.sh).
+[ "$census_delta_build" -eq 8 ] && note "builddeps − default = $census_delta_build (the std-only build graph post-naga-retirement, see the reconciliation note above)" || failed "builddeps − default = $census_delta_build (want 8 — the build-tree decomposition moved without reconciliation)"
   [ "$census_lock" -ge "$census_builddeps" ] && note "lock ($census_lock) carries every target's resolution (≥ builddeps $census_builddeps)" || failed "lock ($census_lock) < builddeps ($census_builddeps) — the lock is a superset of any host graph by construction"
 else
   failed "census pin literals incomplete (default='$census_default' presentation='$census_presentation' local='$census_local' builddeps='$census_builddeps' lock='$census_lock')"

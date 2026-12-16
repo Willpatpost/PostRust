@@ -504,6 +504,19 @@ pub struct Module {
     pub entry_points: Vec<EntryPoint>,
     pub bindings: Vec<Binding>,
     pub texture_sampler_pairs: Vec<TextureSamplerPair>,
+    /// The type-resolution replay: every point at which the WGSL front
+    /// end's counterpart (naga 29.0.4's `ensure_type_exists`) inserts a
+    /// type into its arena, as our `TypeId`s, in source order. The
+    /// E6-4 emitter derives naga's type-arena order from this sequence
+    /// (first occurrence wins; types never referenced by a handle are
+    /// dropped, mirroring naga's post-lowering compaction).
+    ///
+    /// Recorded by the type checker at every resolved source type: a
+    /// templated composite (`vecN<T>`, `matCxR<T>`, `texture_2d<T>`)
+    /// records its scalar first and then the composite, an array
+    /// records its element first and then the array, and an inferred
+    /// local (`var x = init`) records its resolved type once.
+    pub type_events: Vec<TypeId>,
 }
 
 impl Module {

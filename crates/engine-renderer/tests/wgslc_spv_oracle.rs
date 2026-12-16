@@ -19,8 +19,19 @@
 //!    "validator must pass" gate would be wrong: the emitted module
 //!    must have the SAME validation outcome as naga's emission.
 //!
+//! E6-4 adds THE BYTE-EQUALITY LEG (the qualification's contract, at
+//! every head since the build.rs switch): the emitter's bytes must be
+//! BYTE-IDENTICAL to naga 29.0.4's build-path emission for the same
+//! source (the live comparison, through the same pinned dev-dependency
+//! the orientation witnesses use) AND to the recorded digest pins
+//! captured from the former naga-emitted build outputs at main
+//! `f16d55d3` (the E6-4 ledger — no pin adjustment is ever valid: a
+//! divergence is a defect on one side or the other, never a "fix" to
+//! the pin). naga leaves the dev graph at E6-5; the digest pins then
+//! carry the contract alone.
+//!
 //! The report is printed to stdout; the landing captures it as an
-//! `e6-3-*.txt` artifact. Exit status is the gate.
+//! `e6-3-*.txt` / `e6-4-*.txt` artifact. Exit status is the gate.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -413,6 +424,98 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
+/// The E6-4 digest pins: the SHA-256 of every corpus module's
+/// `.spv`, captured from the naga-emitted build outputs at main
+/// `f16d55d3` (the last naga-path build before the E6-4 switch; the
+/// four ported shaders' digests cross-check the E6-0 ledger). The
+/// build now emits through engine-wgslc — byte-identical by the E6-4
+/// qualification — and these pins hold that identity at every head.
+/// A digest move is legitimate ONLY from a measured actual with a
+/// rationale on a reviewed lane (a corpus source change moves its
+/// module's pin); it is NEVER a way to make a divergence pass.
+const PIN_DIGESTS: &[(&str, &str)] = &[
+    (
+        "scene.vert.wgsl",
+        "085f540a39871a0004483e75bc3e5710ae0d2fb0c072c789540b5025dacf0369",
+    ),
+    (
+        "scene.frag.wgsl",
+        "1711642c397abcf2778eb88366938caf60ca0ab68722f5de501d8b700019823f",
+    ),
+    (
+        "overlay.vert.wgsl",
+        "5cd8db5945fe24d3f6e63f39e716a0f86bfca9a8c5bcccbfc9751fe7e4ca0788",
+    ),
+    (
+        "overlay.frag.wgsl",
+        "d88befbce7b700e001a84942c4f5a46e3f26d162486ff5a1523e60231cb39347",
+    ),
+    (
+        "overlay_atlas.wgsl",
+        "f2809b6c10af819edfbc1241f7859558db1628980e4c9fd094a1099f885a54d3",
+    ),
+    (
+        "particle.wgsl",
+        "0b7561977e6316c2b999a32e2db6816853284480ab34f9cec0496bf87e3ad887",
+    ),
+    (
+        "sky.wgsl",
+        "8a4d23dfb42bb143351569c0cc9e7e3e4edb2f56fe70fa325811028a40330d08",
+    ),
+    (
+        "bloom.wgsl",
+        "24228ea26c785da4ec5feff2562b8eacb6afe2b285902a10fd992dd11ad38a8b",
+    ),
+    (
+        "ground_reflect.wgsl",
+        "acd0e5df9a7278934fb0b094ee80ff3e413e8d358ff0f3866ac7cf4f832375e5",
+    ),
+    (
+        "variants/lit_scene.wgsl",
+        "f239c86e89cf0ebcde2412ea9178294996cca5f65adcddaca2d9e626e0e859f6",
+    ),
+    (
+        "variants/instanced_proxy.wgsl",
+        "5687170d1579771cfda79ce89c00e6a601dc5f83dff4f0746f6511d8d29c64aa",
+    ),
+    (
+        "variants/shadow_depth.wgsl",
+        "455a9625ef15ceeec02d5cd3ebfa73f8a99ca894b4512f3b7248c77350e097a0",
+    ),
+    (
+        "variants/lit_scene_shadowed.wgsl",
+        "124dc6b765ebbc1edcadbbc945b01ea6570f986bfe5ce82d3b1a634c18492778",
+    ),
+    (
+        "variants/post.wgsl",
+        "e358c2091316fc5d6dc2c422611811786106b1b178cab74908480e897a194723",
+    ),
+    (
+        "variants/post_srgb.wgsl",
+        "b4cc991cd91d6a66b117ab1638832548846f00ce3486010306f22a11538f2ff0",
+    ),
+    (
+        "variants/instanced_proxy_skinned.wgsl",
+        "c227b4a9d42d43ca9138938a9568ee4e7f747bbdeeadddf4e148ecd8a75ee10a",
+    ),
+    (
+        "variants/instanced_proxy_skinned_shadowed.wgsl",
+        "f22f5910f5c1f63610197c6e345b17c55269e92719fe432af9c08d235a1e2c45",
+    ),
+    (
+        "variants/instanced_proxy_shadowed.wgsl",
+        "cac42a80d9ed3f7b7b6d5e2d95b0f150b7eedfe1e193d56f99e9490afde21703",
+    ),
+    (
+        "variants/shadow_depth_skinned.wgsl",
+        "9ccf4af303ed3b6c70bacddf3ff239497df03063223d6979e3b373898ab450e0",
+    ),
+    (
+        "variants/shadow_depth_instanced.wgsl",
+        "ca98e1bab380f8b0741853398ae3a8a09212de08bb8482641259583f7270d9e6",
+    ),
+];
+
 fn main() {
     let mut failures = 0usize;
     let mut entry_total = 0usize;
@@ -438,6 +541,55 @@ fn main() {
             continue;
         }
         let reference_bytes = naga_reference(source);
+        // THE E6-4 BYTE-EQUALITY CONTRACT: our emission must equal
+        // naga's build-path emission byte for byte, and both must
+        // carry the recorded pin digest. A divergence here is a
+        // defect on one side or the other — never a pin adjustment.
+        //
+        // The LIVE naga comparison runs only under cfg!(debug_assertions):
+        // naga's spv-out carries WriterFlags::DEBUG exactly when naga
+        // itself is debug-compiled, so the release-profile naga
+        // dev-dependency emits a nameless module that cannot be
+        // byte-compared. The build script's own compilation profile
+        // follows Cargo's build-override: DEBUG-profile builds compile
+        // it with debug assertions (the pins' origin), but RELEASE-profile
+        // builds compile it WITHOUT them — which is why the FORMER naga
+        // build path never matched these pins in release (it emitted
+        // nameless .spv there, a pre-existing cross-profile divergence
+        // in the embedded bytes). The E6-4 switch MOVED the release
+        // profile's embedded bytes from those nameless emissions to the
+        // pinned bytes — the head now equals the pins in BOTH profiles,
+        // eliminating the divergence (contract-strengthening; the debug
+        // profile's bytes never moved, and the release battery + the
+        // lavapipe legs stay green — the difference is debug names,
+        // semantically inert). The recorded pin digests carry the byte
+        // contract in BOTH profiles; the structural comparison below is
+        // name-independent by design.
+        #[cfg(debug_assertions)]
+        if first != reference_bytes {
+            failures += 1;
+            println!(
+                "FAIL {label}: BYTE DIVERGENCE from naga's emission (ours {} bytes, naga {} bytes)",
+                first.len(),
+                reference_bytes.len()
+            );
+            continue;
+        }
+        let digest = hex(&engine_core::sha256::digest(&first));
+        let expected = PIN_DIGESTS.iter().find(|(pin_label, _)| pin_label == label);
+        match expected {
+            Some((_, pin)) if *pin == digest => {}
+            Some((_, pin)) => {
+                failures += 1;
+                println!("FAIL {label}: digest {digest} != recorded pin {pin}");
+                continue;
+            }
+            None => {
+                failures += 1;
+                println!("FAIL {label}: no recorded pin digest for this module");
+                continue;
+            }
+        }
         let our_spv = parse_spv(&first);
         let reference_spv = parse_spv(&reference_bytes);
         let mut problems = compare_modules(label, &our_spv, &reference_spv);
@@ -461,7 +613,7 @@ fn main() {
         global_total += our_spv.global_variables.len();
         if problems.is_empty() {
             println!(
-                "AGREE {label}: bytes={} sha256={} entry_points={} globals={} validation={}",
+                "AGREE {label}: bytes={} sha256={} entry_points={} globals={} validation={} [byte-identical to naga + pin]",
                 first.len(),
                 hex(&engine_core::sha256::digest(&first)),
                 our_spv.entry_points.len(),
