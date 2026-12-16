@@ -1710,6 +1710,44 @@ pub(crate) fn mip_chain_staged_bytes(
     )
 }
 
+/// The asset-class sampler create-info — the policy's pure
+/// construction table (the pool's two arms are its only consumers;
+/// the in-source witness pins the LOD contract every device sample
+/// rides). The construction is MANUAL (the L2b law — the setter chain
+/// the ash builder ran derives NOTHING, verified at the ash
+/// definitions source).
+fn asset_sampler_info(
+    policy: AssetSamplerPolicy,
+    address: types::SamplerAddressMode,
+) -> types::SamplerCreateInfo {
+    match policy {
+        // Single-level views: the lod/compare/anisotropy zeros are the
+        // contract, not an omission — a [0, 0] LOD clamp samples
+        // exactly the one level these roles upload.
+        AssetSamplerPolicy::Nearest => types::SamplerCreateInfo {
+            mag_filter: types::Filter::NEAREST,
+            min_filter: types::Filter::NEAREST,
+            mipmap_mode: types::SamplerMipmapMode::NEAREST,
+            address_mode_u: address,
+            address_mode_v: address,
+            address_mode_w: address,
+            border_color: types::BorderColor::FLOAT_OPAQUE_WHITE,
+            ..Default::default()
+        },
+        // LINEAR/LINEAR/MIPMAP_LINEAR over the offline chain.
+        AssetSamplerPolicy::Trilinear => types::SamplerCreateInfo {
+            mag_filter: types::Filter::LINEAR,
+            min_filter: types::Filter::LINEAR,
+            mipmap_mode: types::SamplerMipmapMode::LINEAR,
+            address_mode_u: address,
+            address_mode_v: address,
+            address_mode_w: address,
+            border_color: types::BorderColor::FLOAT_OPAQUE_WHITE,
+            ..Default::default()
+        },
+    }
+}
+
 /// The scene's sampler pool (G5: the ASSET SAMPLER POLICY's serving
 /// surface). One immutable NEAREST sampler is created with the pool
 /// (a solid white border lets solid rectangles use the same shader,
@@ -1732,21 +1770,7 @@ impl SamplerPool {
         ctx: &VulkanContext,
         address: types::SamplerAddressMode,
     ) -> Result<Self, RendererError> {
-        // The create-info construction is MANUAL (the L2b law — the
-        // setter chain the ash builder ran derives NOTHING, verified at
-        // the ash definitions source; the fields the chain left at
-        // their defaults — the lod/compare/anisotropy scalars — ride
-        // exactly those zeros through the transcription's Default).
-        let info = types::SamplerCreateInfo {
-            mag_filter: types::Filter::NEAREST,
-            min_filter: types::Filter::NEAREST,
-            mipmap_mode: types::SamplerMipmapMode::NEAREST,
-            address_mode_u: address,
-            address_mode_v: address,
-            address_mode_w: address,
-            border_color: types::BorderColor::FLOAT_OPAQUE_WHITE,
-            ..Default::default()
-        };
+        let info = asset_sampler_info(AssetSamplerPolicy::Nearest, address);
         // one live device owns this sampler until descriptor teardown.
         let nearest = ctx
             .ffi_device()
@@ -1774,16 +1798,7 @@ impl SamplerPool {
             AssetSamplerPolicy::Nearest => Ok(self.nearest),
             AssetSamplerPolicy::Trilinear => {
                 if self.trilinear == types::Sampler::null() {
-                    let info = types::SamplerCreateInfo {
-                        mag_filter: types::Filter::LINEAR,
-                        min_filter: types::Filter::LINEAR,
-                        mipmap_mode: types::SamplerMipmapMode::LINEAR,
-                        address_mode_u: self.address,
-                        address_mode_v: self.address,
-                        address_mode_w: self.address,
-                        border_color: types::BorderColor::FLOAT_OPAQUE_WHITE,
-                        ..Default::default()
-                    };
+                    let info = asset_sampler_info(AssetSamplerPolicy::Trilinear, self.address);
                     // one live device owns this sampler until
                     // descriptor teardown (destroyed with the pool).
                     self.trilinear = ctx
@@ -1807,5 +1822,94 @@ impl SamplerPool {
             .destroy_sampler(std::mem::take(&mut self.nearest));
         ctx.ffi_device()
             .destroy_sampler(std::mem::take(&mut self.trilinear));
+    }
+}
+
+#[cfg(test)]
+mod sampler_lod {
+    use super::*;
+
+    /// Astra finding 7 — the trilinear maxLOD clamp. The WorldMaterial
+    /// pipeline plans the FULL offline chain ([`plan_texture_upload`]:
+    /// mip_levels = 1 + ilog2(max axis), boxed down to 1×1), and the
+    /// Vulkan sampler contract makes `maxLod` the clamp on the
+    /// computed LOD: "using a maxLod of zero would cause magnification
+    /// to always be performed, and the magFilter to always be used"
+    /// (VkSamplerCreateInfo). A trilinear sampler that leaves maxLod at
+    /// the transcription Default's 0.0 uploads a chain it can never
+    /// select — every sample clamps back to mip 0. The registry's
+    /// no-clamp sentinel is the bound this full-chain pipeline asks
+    /// for: a chain boxed down to 1×1 tops out at its own last level,
+    /// so nothing beyond it exists to clamp to.
+    #[test]
+    fn trilinear_max_lod_permits_the_offline_chain() {
+        let info = asset_sampler_info(
+            AssetSamplerPolicy::Trilinear,
+            types::SamplerAddressMode::REPEAT,
+        );
+        assert_eq!(
+            info.max_lod,
+            types::VK_LOD_CLAMP_NONE,
+            "the offline chain's levels must be selectable: a 0.0 maxLod \
+             clamps every sample back to mip 0 (VkSamplerCreateInfo: 'a \
+             maxLod of zero would cause magnification to always be \
+             performed')"
+        );
+        assert_eq!(
+            info.min_lod, 0.0,
+            "selection starts at the authored base level"
+        );
+        // The ffi newtypes carry no Debug (the transcription's law), so
+        // the enum-field pins ride `assert!` with the field named in
+        // the message.
+        assert!(
+            info.mag_filter == types::Filter::LINEAR,
+            "trilinear magnification filter is LINEAR"
+        );
+        assert!(
+            info.min_filter == types::Filter::LINEAR,
+            "trilinear minification filter is LINEAR"
+        );
+        assert!(
+            info.mipmap_mode == types::SamplerMipmapMode::LINEAR,
+            "trilinear mipmap mode is MIPMAP_LINEAR (the third leg)"
+        );
+        assert!(
+            info.address_mode_u == types::SamplerAddressMode::REPEAT
+                && info.address_mode_v == types::SamplerAddressMode::REPEAT
+                && info.address_mode_w == types::SamplerAddressMode::REPEAT,
+            "the pool's address mode rides all three axes"
+        );
+        // The sentinel genuinely covers the chains this pipeline mints:
+        // even a 4096² world material tops out at level 12.
+        let plan = plan_texture_upload(TextureRole::WorldMaterial, (4096, 4096));
+        assert_eq!(plan.mip_levels, 13);
+        assert!(
+            types::VK_LOD_CLAMP_NONE >= (plan.mip_levels - 1) as f32,
+            "the no-clamp sentinel sits above every plannable chain top"
+        );
+    }
+
+    /// The nearest grandfather keeps its zeros (the D-G5-1 pin): a
+    /// single-level view is exactly what a [0, 0] LOD clamp samples,
+    /// so the fix must not move this arm.
+    #[test]
+    fn nearest_sampler_keeps_its_single_level_zeros() {
+        let info = asset_sampler_info(
+            AssetSamplerPolicy::Nearest,
+            types::SamplerAddressMode::CLAMP_TO_BORDER,
+        );
+        assert_eq!(info.max_lod, 0.0);
+        assert_eq!(info.min_lod, 0.0);
+        assert!(
+            info.mag_filter == types::Filter::NEAREST
+                && info.min_filter == types::Filter::NEAREST
+                && info.mipmap_mode == types::SamplerMipmapMode::NEAREST,
+            "the nearest arm stays NEAREST/NEAREST/NEAREST"
+        );
+        assert!(
+            info.address_mode_u == types::SamplerAddressMode::CLAMP_TO_BORDER,
+            "the pool's address mode rides the axes"
+        );
     }
 }

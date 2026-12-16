@@ -4458,6 +4458,11 @@ impl Default for PipelineLayoutCreateInfo {
     }
 }
 
+/// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml
+/// constant `VK_LOD_CLAMP_NONE` — the sentinel `maxLod` value meaning
+/// "clamp the maximum LOD value not at all" (registry value 1000.0F).
+pub const VK_LOD_CLAMP_NONE: f32 = 1000.0;
+
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml struct name="VkSamplerCreateInfo".
 /// Layout: size 80, align 8 (C ABI: member order above, natural
 /// alignment, tail padding to max member alignment; pointer width 8).
