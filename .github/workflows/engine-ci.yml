@@ -1721,11 +1721,14 @@ jobs:
           # (replay2, 2026-12-16) The checkpoint-restore
           # accounting witnesses +3 (platform-uniform): MEASURED
           # 797/2/25 at 877132b7; Darwin composes 723 -> 726.
-          expected=797
+          # (d2f24 stage-2, 2026-12-18) The F3 dense-identity
+          # admission witness +1 (platform-uniform): MEASURED
+          # 798/2/25 at 0950c269; Darwin composes 726 -> 727.
+          expected=798
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=726
+            expected=727
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
@@ -3059,14 +3062,18 @@ jobs:
           # synced head) with the workflow's own awk incl. the --doc
           # leg; Windows composes 1003 -> 1022; the heavy sum
           # 1370 -> 1389.
-          expected=1026
+          # (d2f24 stage-2, 2026-12-18) The restore-limits
+          # enforcement witnesses +4 (L1/L2/G/F3, platform-uniform,
+          # zero cfg gates): MEASURED 1030/53/63 at 0950c269; Windows
+          # composes 1022 -> 1026; the heavy sum 1389 -> 1393.
+          expected=1030
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): 1026 - 7 + 3 = 1022. Linux is the canonical count,
+          # only): 1030 - 7 + 3 = 1026. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3078,7 +3085,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1022 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1026 ;;
           esac
           expected_ignored=53
           expected_results=63
