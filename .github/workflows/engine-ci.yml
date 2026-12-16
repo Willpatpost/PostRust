@@ -267,12 +267,14 @@ jobs:
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-wgslc.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-wgslc.log)
           results=$(grep -o 'test result:' tests-wgslc.log | wc -l)
-          echo "wgslc corpus: $passed passed, $ignored ignored, $results test-result lines (expected 39 / 0 / 7)"
+          echo "wgslc corpus: $passed passed, $ignored ignored, $results test-result lines (expected 40 / 0 / 7)"
+          # (E6-4 lease, 2026-12-17) The hash-order unit test +1: 39 -> 40
+          # (result lines hold at 7; MEASURED at d77bdd7f).
           # (E6-3, 2026-12-17) The emitter's tests +9 / +1 result line:
           # MEASURED 39/0/7 at 5e4a7ecd (the deterministic SPIR-V
           # emitter's battery: compile-twice digests, the validity
           # oracle arms, the refusals).
-          [ "$passed" -eq 39 ] || { echo "WGLSC COUNT MISMATCH: $passed != 39"; exit 1; }
+          [ "$passed" -eq 40 ] || { echo "WGLSC COUNT MISMATCH: $passed != 40"; exit 1; }
           [ "$ignored" -eq 0 ] || { echo "WGLSC IGNORED MISMATCH: $ignored != 0"; exit 1; }
           [ "$results" -eq 7 ] || { echo "WGLSC RESULT-LINE MISMATCH: $results != 7"; exit 1; }
       - name: Build

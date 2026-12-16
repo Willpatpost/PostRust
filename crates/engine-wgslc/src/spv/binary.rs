@@ -7,12 +7,14 @@
 
 pub(super) const MAGIC: u32 = 0x0723_0203;
 pub(super) const VERSION_1_0: u32 = 0x0001_0000;
-pub(super) const GENERATOR: u32 = 0;
+/// naga's build-path generator id (naga `back/spv/layout.rs`).
+pub(super) const GENERATOR: u32 = 28;
 pub(super) const SCHEMA: u32 = 0;
 
 // Opcodes (SPIR-V 1.0).
 pub(super) const OP_NAME: u32 = 5;
 pub(super) const OP_MEMBER_NAME: u32 = 6;
+pub(super) const OP_EXTENSION: u32 = 10;
 pub(super) const OP_EXT_INST_IMPORT: u32 = 11;
 pub(super) const OP_EXT_INST: u32 = 12;
 pub(super) const OP_MEMORY_MODEL: u32 = 14;
@@ -36,6 +38,7 @@ pub(super) const OP_TYPE_FUNCTION: u32 = 33;
 pub(super) const OP_CONSTANT_TRUE: u32 = 41;
 pub(super) const OP_CONSTANT_FALSE: u32 = 42;
 pub(super) const OP_CONSTANT: u32 = 43;
+pub(super) const OP_CONSTANT_COMPOSITE: u32 = 44;
 pub(super) const OP_CONSTANT_NULL: u32 = 46;
 pub(super) const OP_FUNCTION: u32 = 54;
 pub(super) const OP_FUNCTION_PARAMETER: u32 = 55;
@@ -55,6 +58,7 @@ pub(super) const OP_SAMPLED_IMAGE: u32 = 86;
 pub(super) const OP_IMAGE_SAMPLE_IMPLICIT_LOD: u32 = 87;
 pub(super) const OP_IMAGE_SAMPLE_EXPLICIT_LOD: u32 = 88;
 pub(super) const OP_IMAGE_SAMPLE_DREF_IMPLICIT_LOD: u32 = 89;
+pub(super) const OP_IMAGE_SAMPLE_DREF_EXPLICIT_LOD: u32 = 90;
 pub(super) const OP_IMAGE_FETCH: u32 = 95;
 pub(super) const OP_IMAGE_QUERY_SIZE_LOD: u32 = 103;
 pub(super) const OP_CONVERT_F_TO_U: u32 = 109;
@@ -70,20 +74,21 @@ pub(super) const OP_I_SUB: u32 = 130;
 pub(super) const OP_F_SUB: u32 = 131;
 pub(super) const OP_I_MUL: u32 = 132;
 pub(super) const OP_F_MUL: u32 = 133;
-pub(super) const OP_U_DIV: u32 = 134;
-pub(super) const OP_S_DIV: u32 = 135;
 pub(super) const OP_F_DIV: u32 = 136;
-pub(super) const OP_U_MOD: u32 = 137;
-pub(super) const OP_S_REM: u32 = 138;
+pub(super) const OP_F_REM: u32 = 141;
 pub(super) const OP_VECTOR_TIMES_SCALAR: u32 = 142;
 pub(super) const OP_MATRIX_TIMES_SCALAR: u32 = 143;
 pub(super) const OP_VECTOR_TIMES_MATRIX: u32 = 144;
 pub(super) const OP_MATRIX_TIMES_VECTOR: u32 = 145;
 pub(super) const OP_MATRIX_TIMES_MATRIX: u32 = 146;
 pub(super) const OP_DOT: u32 = 148;
+pub(super) const OP_ALL: u32 = 155;
+pub(super) const OP_COPY_OBJECT: u32 = 166;
 pub(super) const OP_LOGICAL_EQUAL: u32 = 164;
 pub(super) const OP_LOGICAL_NOT_EQUAL: u32 = 165;
 pub(super) const OP_LOGICAL_NOT: u32 = 168;
+pub(super) const OP_LOGICAL_AND: u32 = 166;
+pub(super) const OP_LOGICAL_OR: u32 = 167;
 pub(super) const OP_SELECT: u32 = 169;
 pub(super) const OP_I_EQUAL: u32 = 170;
 pub(super) const OP_I_NOT_EQUAL: u32 = 171;
@@ -108,7 +113,6 @@ pub(super) const OP_BITWISE_OR: u32 = 197;
 pub(super) const OP_BITWISE_XOR: u32 = 198;
 pub(super) const OP_BITWISE_AND: u32 = 199;
 pub(super) const OP_NOT: u32 = 200;
-pub(super) const OP_PHI: u32 = 245;
 pub(super) const OP_LOOP_MERGE: u32 = 246;
 pub(super) const OP_SELECTION_MERGE: u32 = 247;
 pub(super) const OP_LABEL: u32 = 248;
@@ -117,7 +121,6 @@ pub(super) const OP_BRANCH_CONDITIONAL: u32 = 250;
 pub(super) const OP_RETURN: u32 = 253;
 pub(super) const OP_RETURN_VALUE: u32 = 254;
 pub(super) const OP_KILL: u32 = 252;
-pub(super) const OP_UNREACHABLE: u32 = 255;
 
 // Capability / execution / memory enums.
 pub(super) const CAPABILITY_SHADER: u32 = 1;
@@ -146,7 +149,6 @@ pub(super) const DECORATION_COL_MAJOR: u32 = 5;
 pub(super) const DECORATION_ARRAY_STRIDE: u32 = 6;
 pub(super) const DECORATION_MATRIX_STRIDE: u32 = 7;
 pub(super) const DECORATION_BUILTIN: u32 = 11;
-pub(super) const DECORATION_FLAT: u32 = 14;
 pub(super) const DECORATION_INVARIANT: u32 = 18;
 pub(super) const DECORATION_NON_WRITABLE: u32 = 24;
 pub(super) const DECORATION_LOCATION: u32 = 30;
@@ -156,6 +158,7 @@ pub(super) const DECORATION_OFFSET: u32 = 35;
 
 // BuiltIns.
 pub(super) const BUILTIN_POSITION: u32 = 0;
+pub(super) const BUILTIN_FRAG_COORD: u32 = 15;
 pub(super) const BUILTIN_VERTEX_INDEX: u32 = 42;
 
 // Image operands.

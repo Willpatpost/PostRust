@@ -28,6 +28,7 @@ pub(crate) fn check(file: &str, source: &str, ast: AstModule) -> Result<Module, 
             entry_points: Vec::new(),
             bindings: Vec::new(),
             texture_sampler_pairs: Vec::new(),
+            type_events: Vec::new(),
         },
         struct_ids: Vec::new(),
         struct_asts: Vec::new(),
@@ -83,6 +84,14 @@ impl<'a> Checker<'a> {
             }
         }
 
+        // Pass 0: the type-resolution replay, in source order. Every
+        // resolution below is idempotent (interning dedups by shape),
+        // so this pass only fixes the EVENT ORDER; the later passes
+        // re-resolve the same types and their duplicate events are
+        // no-ops. Errors are ignored here and surface with proper
+        // diagnostics from the later passes.
+        self.replay_type_events(&ast)?;
+
         // Pass 2: declarations in source order. Structs were reserved
         // above; globals and function signatures land here.
         for decl in ast.decls {
@@ -105,6 +114,162 @@ impl<'a> Checker<'a> {
         self.build_bindings()?;
         self.module.texture_sampler_pairs = std::mem::take(&mut self.pairs);
         Ok(std::mem::take(&mut self.module))
+    }
+
+    /// Pass 0: replay naga's type-arena insertion sequence in source
+    /// order (see `Module::type_events`). Every `resolve_type` call is
+    /// idempotent (shape interning), so this pass only fixes the event
+    /// order; the later passes' own resolutions push duplicate events
+    /// that are no-ops. Errors are dropped here — the later passes
+    /// re-report them with their proper diagnostics.
+    fn replay_type_events(&mut self, ast: &AstModule) -> Result<(), CompileError> {
+        for decl in &ast.decls {
+            match decl {
+                AstDecl::Struct(struct_ast) => {
+                    for member in &struct_ast.members {
+                        let _ = self.resolve_type(&member.ty);
+                    }
+                    // The struct itself enters the arena after its
+                    // members' types.
+                    if let Some((_, id)) = self
+                        .struct_ids
+                        .iter()
+                        .find(|(name, _)| *name == struct_ast.name)
+                    {
+                        self.module.type_events.push(*id);
+                    }
+                }
+                AstDecl::Global(global) => {
+                    let _ = self.resolve_type(&global.ty);
+                }
+                AstDecl::Function(function) => {
+                    for param in &function.params {
+                        let _ = self.resolve_type(&param.ty);
+                    }
+                    if let Some(return_type) = &function.return_type {
+                        let _ = self.resolve_type(return_type);
+                    }
+                    self.replay_stmts(&function.body);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn replay_stmts(&mut self, stmts: &[AstStmt]) {
+        for stmt in stmts {
+            self.replay_stmt(stmt);
+        }
+    }
+
+    fn replay_stmt(&mut self, stmt: &AstStmt) {
+        match stmt {
+            AstStmt::Let { ty, init, .. } => {
+                if let Some(ty) = ty {
+                    let _ = self.resolve_type(ty);
+                }
+                self.replay_expr(init);
+            }
+            AstStmt::Var { ty, init, .. } => {
+                if let Some(ty) = ty {
+                    let _ = self.resolve_type(ty);
+                } else if let Some(init) = init {
+                    // An inferred `var` registers its resolved type
+                    // with the typifier; for a literal initializer the
+                    // type is the concretized scalar.
+                    if let Some(scalar) = literal_inferred_scalar(init) {
+                        self.module.type_events.push(scalar.type_id());
+                    }
+                }
+                if let Some(init) = init {
+                    self.replay_expr(init);
+                }
+            }
+            AstStmt::Assign { target, value, .. } => {
+                self.replay_expr(target);
+                self.replay_expr(value);
+            }
+            AstStmt::Call { expr, .. } => self.replay_expr(expr),
+            AstStmt::If {
+                condition,
+                accept,
+                reject,
+                ..
+            } => {
+                self.replay_expr(condition);
+                self.replay_stmts(accept);
+                if let Some(reject) = reject {
+                    self.replay_stmts(reject);
+                }
+            }
+            AstStmt::Loop { body, .. } => self.replay_stmts(body),
+            AstStmt::While {
+                condition, body, ..
+            } => {
+                self.replay_expr(condition);
+                self.replay_stmts(body);
+            }
+            AstStmt::For {
+                init,
+                condition,
+                continuing,
+                body,
+                ..
+            } => {
+                if let Some(init) = init {
+                    self.replay_stmt(init);
+                }
+                if let Some(condition) = condition {
+                    self.replay_expr(condition);
+                }
+                self.replay_stmts(body);
+                if let Some(continuing) = continuing {
+                    self.replay_stmt(continuing);
+                }
+            }
+            AstStmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.replay_expr(value);
+                }
+            }
+            AstStmt::Discard { .. } => {}
+            AstStmt::Block { body, .. } => self.replay_stmts(body),
+        }
+    }
+
+    fn replay_expr(&mut self, expr: &AstExpr) {
+        match &expr.kind {
+            AstExprKind::Int { .. } | AstExprKind::Float(_) | AstExprKind::Bool(_) => {}
+            AstExprKind::Ident(_) => {}
+            AstExprKind::Unary { expr, .. } => self.replay_expr(expr),
+            AstExprKind::Binary { op, left, right } => {
+                self.replay_expr(left);
+                self.replay_expr(right);
+                // A short-circuit `&&`/`||` lowers through a synthesized
+                // boolean temporary in naga's front end, which registers
+                // the `bool` type at this point.
+                if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+                    self.module.type_events.push(crate::ir::BOOL_TYPE);
+                }
+            }
+            AstExprKind::Call {
+                type_args, args, ..
+            } => {
+                // An explicitly typed constructor resolves its type
+                // expression before its arguments are lowered.
+                if let Some(type_args) = type_args {
+                    let _ = self.resolve_type(type_args);
+                }
+                for arg in args {
+                    self.replay_expr(arg);
+                }
+            }
+            AstExprKind::Index { base, index } => {
+                self.replay_expr(base);
+                self.replay_expr(index);
+            }
+            AstExprKind::Member { base, .. } => self.replay_expr(base),
+        }
     }
 
     fn error_at(
@@ -154,13 +319,22 @@ impl<'a> Checker<'a> {
 
     fn resolve_type(&mut self, ast: &AstType) -> Result<TypeId, CompileError> {
         match ast {
-            AstType::Scalar(scalar, _) => Ok(scalar_type(*scalar).type_id()),
+            AstType::Scalar(scalar, _) => {
+                let id = scalar_type(*scalar).type_id();
+                self.module.type_events.push(id);
+                Ok(id)
+            }
             AstType::Vector { size, scalar, span } => {
                 let scalar = scalar_type(*scalar);
                 let size = VectorSize::from_components(*size).ok_or_else(|| {
                     self.error_at(*span, rule::TYPE_MISMATCH, "invalid vector size")
                 })?;
-                Ok(self.intern_type(Type::Vector { size, scalar }))
+                // The replay order: the scalar template argument resolves
+                // before the composite (naga's `tl.scalar_ty`).
+                self.module.type_events.push(scalar.type_id());
+                let id = self.intern_type(Type::Vector { size, scalar });
+                self.module.type_events.push(id);
+                Ok(id)
             }
             AstType::Matrix {
                 columns,
@@ -182,11 +356,14 @@ impl<'a> Checker<'a> {
                 let rows = VectorSize::from_components(*rows).ok_or_else(|| {
                     self.error_at(*span, rule::TYPE_MISMATCH, "invalid matrix row count")
                 })?;
-                Ok(self.intern_type(Type::Matrix {
+                self.module.type_events.push(scalar.type_id());
+                let id = self.intern_type(Type::Matrix {
                     columns,
                     rows,
                     scalar,
-                }))
+                });
+                self.module.type_events.push(id);
+                Ok(id)
             }
             AstType::Array {
                 element,
@@ -195,16 +372,24 @@ impl<'a> Checker<'a> {
             } => {
                 let element = self.resolve_type(element)?;
                 match count {
-                    Some(count) if *count > 0 => Ok(self.intern_type(Type::Array {
-                        element,
-                        count: *count,
-                    })),
+                    Some(count) if *count > 0 => {
+                        let id = self.intern_type(Type::Array {
+                            element,
+                            count: *count,
+                        });
+                        self.module.type_events.push(id);
+                        Ok(id)
+                    }
                     Some(_) => Err(self.error_at(
                         *span,
                         rule::PARSE_ARRAY_COUNT,
                         "an array count must be positive",
                     )),
-                    None => Ok(self.intern_type(Type::RuntimeArray { element })),
+                    None => {
+                        let id = self.intern_type(Type::RuntimeArray { element });
+                        self.module.type_events.push(id);
+                        Ok(id)
+                    }
                 }
             }
             AstType::Texture2D { scalar, span } => {
@@ -216,11 +401,28 @@ impl<'a> Checker<'a> {
                         "a sampled texture's element type must be numeric",
                     ));
                 }
-                Ok(self.intern_type(Type::Texture2D { sample_type }))
+                self.module.type_events.push(sample_type.type_id());
+                let id = self.intern_type(Type::Texture2D { sample_type });
+                self.module.type_events.push(id);
+                Ok(id)
             }
-            AstType::TextureDepth2D(_) => Ok(self.intern_type(Type::TextureDepth2D)),
-            AstType::Sampler(_) => Ok(self.intern_type(Type::Sampler)),
-            AstType::SamplerComparison(_) => Ok(self.intern_type(Type::SamplerComparison)),
+            AstType::TextureDepth2D(_) => {
+                let id = self.intern_type(Type::TextureDepth2D);
+                self.module.type_events.push(id);
+                Ok(id)
+            }
+            AstType::Sampler(_) => {
+                let id = self.intern_type(Type::Sampler);
+                self.module.type_events.push(id);
+                Ok(id)
+            }
+            AstType::SamplerComparison(_) => {
+                let id = self.intern_type(Type::SamplerComparison);
+                self.module.type_events.push(id);
+                Ok(id)
+            }
+            // A named type resolves to an existing arena entry: no new
+            // insertion, so no replay event.
             AstType::Named(name, span) => self.struct_id(name).ok_or_else(|| {
                 self.error_at(
                     *span,
@@ -902,6 +1104,20 @@ fn scalar_type(scalar: AstScalar) -> ScalarType {
         AstScalar::I32 => ScalarType::I32,
         AstScalar::U32 => ScalarType::U32,
         AstScalar::F32 => ScalarType::F32,
+    }
+}
+
+/// The concretized scalar type of a literal initializer: an inferred
+/// `var depth = 1.0;` registers `f32`, `var i = 0;` registers `i32`.
+fn literal_inferred_scalar(expr: &AstExpr) -> Option<ScalarType> {
+    match &expr.kind {
+        AstExprKind::Float(_) => Some(ScalarType::F32),
+        AstExprKind::Int { kind, .. } => Some(match kind {
+            IntKind::Abstract | IntKind::I32 => ScalarType::I32,
+            IntKind::U32 => ScalarType::U32,
+        }),
+        AstExprKind::Bool(_) => Some(ScalarType::Bool),
+        _ => None,
     }
 }
 
