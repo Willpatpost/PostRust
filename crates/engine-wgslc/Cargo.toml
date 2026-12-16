@@ -3,7 +3,7 @@ name = "engine-wgslc"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "PostRust — the deterministic WGSL frontend (lexer, parser, type checker) for the renderer's measured shader corpus"
+description = "PostRust — the deterministic WGSL compiler core (lexer, parser, type checker, layout, SPIR-V emitter)"
 license.workspace = true
 
 # (depelim E-6, phase E6-1) ZERO dependencies, permanently: the
