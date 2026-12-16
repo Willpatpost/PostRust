@@ -1626,6 +1626,80 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// GIZMO-2 WITNESS (the g5 FocusLost contract on a GIZMO
+    /// gesture, through the live router): focus loss mid-gesture —
+    /// before the release — cancels the constrained drag cleanly
+    /// (the shell's Cancel marker at its ordered position), the
+    /// working translation returns to the EXACT pre-gesture bits,
+    /// no undo entry mints, and the next press begins a fresh
+    /// gesture — the same clean-cancel contract the free drag
+    /// always held, extended per-handle.
+    #[test]
+    fn focus_loss_before_release_cancels_the_gizmo_gesture_cleanly() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Focus").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        // Select the born crate, then begin the shaft gesture.
+        let center = pointer_pixel([0.0, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        for event in [button(true, center), button(false, center)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let shaft = pointer_pixel([1.2, 0.5, 0.0]);
+        let target = pointer_pixel([1.7, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        for event in [
+            router_down(shaft[0], shaft[1]),
+            router_motion(target[0], target[1]),
+            router_focus_lost(),
+            router_up(target[0], target[1]),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project must remain open");
+            };
+            assert!(
+                !state.edit.drag_in_flight(),
+                "the focus loss ended the gesture"
+            );
+            assert_eq!(
+                state.edit.translation().map(f32::to_bits),
+                [0.0f32; 3].map(f32::to_bits),
+                "the cancel restored the exact pre-gesture bits"
+            );
+            assert_eq!(state.undo_depth(), 0, "a cancelled gesture mints no op");
+            assert!(!state.edit.dirty(), "a cancelled gesture is never dirty");
+        }
+        assert_eq!(input.poll().pending_interaction, None);
+        // The next press begins a fresh gesture (the clean-cancel
+        // contract's re-arm half).
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            router_down(shaft[0], shaft[1]),
+        );
+        assert!(
+            match &hub.screen {
+                Screen::Project(state) => state.edit.drag_in_flight(),
+                _ => false,
+            },
+            "a fresh gesture begins after the cancellation"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn recovered_undo_and_redo_keep_their_target_across_save() {
         use crate::app::ProjectService;
