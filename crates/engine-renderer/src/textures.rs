@@ -1734,7 +1734,19 @@ fn asset_sampler_info(
             border_color: types::BorderColor::FLOAT_OPAQUE_WHITE,
             ..Default::default()
         },
-        // LINEAR/LINEAR/MIPMAP_LINEAR over the offline chain.
+        // LINEAR/LINEAR/MIPMAP_LINEAR over the offline chain. maxLod is
+        // the clamp on the computed LOD (VkSamplerCreateInfo: "To avoid
+        // clamping the maximum value, set maxLod to the constant
+        // VK_LOD_CLAMP_NONE"), so it must NOT ride the Default's 0.0 —
+        // a zero maxLod "would cause magnification to always be
+        // performed", stranding the chain the WorldMaterial pipeline
+        // uploads. The registry sentinel is the bound this pipeline
+        // asks for: [`plan_texture_upload`] mints the FULL chain boxed
+        // down to 1×1, so a level past the chain's top does not exist
+        // to clamp to — every plannable extent (and any mixed-extent
+        // texture sharing this sampler under the binding) tops out at
+        // its own last level. minLod stays 0.0: selection starts at
+        // the authored base level.
         AssetSamplerPolicy::Trilinear => types::SamplerCreateInfo {
             mag_filter: types::Filter::LINEAR,
             min_filter: types::Filter::LINEAR,
@@ -1743,6 +1755,7 @@ fn asset_sampler_info(
             address_mode_v: address,
             address_mode_w: address,
             border_color: types::BorderColor::FLOAT_OPAQUE_WHITE,
+            max_lod: types::VK_LOD_CLAMP_NONE,
             ..Default::default()
         },
     }
