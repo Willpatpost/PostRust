@@ -4,7 +4,7 @@
 final gate). Written at the E6-5 lane head (`ee/depelim-e6`, base main `f30aeea0`
 — PR #290's merge, the E6-4 byte-equality qualification). Every file:line below
 was verified at `f30aeea0`; the cited files are byte-unchanged
-`f16d55d3..f30aeea0` (§2.1's delta audit — the line numbers hold on both trees
+`8f4cb3d9..f30aeea0` (§2.1's delta audit — the line numbers hold on both trees
 of the pair). Companion records: `docs/depelim-e6-brief.md` §6 (the brief's
 gate clause), the E-6 sections of `FUTURE-SCRIPTING-AND-DEPS.md`, and the DE-4
 precedent (`~/.local/state/opencode/wave-e5-evidence/depelim-e5-de4-rig-plan-draft.md`
@@ -127,7 +127,15 @@ empty) per tree before ANY leg.
 
 ### 2.1 The paired trees and THE PROFILE LAW
 
-- **Reference tree**: `f16d55d3e1a7bccfe125ee88c843e73c91fcdbfe` (main at the
+- **Reference tree**: `8f4cb3d915421ee942f9dd7b8f786ff4d5a7d7dc` (main at the
+  (the owner's revision (a): the immediate pre-#290 main parent — still
+  naga-emitting, and the closest clean ancestor: no unrelated
+  editor-lane changes ride the comparison. The PIN_DIGESTS table was
+  CAPTURED at `f16d55d3` — an equally naga-emitting tree with a
+  byte-identical shader path (no shader/build.rs/engine-wgslc movement
+  between them; #281..#289 touched neither) — so the L-A preflight
+  below verifies the equality LIVE on your rig rather than trusting
+  this note.)
   #286 merge — the LAST naga-emitting build path: build.rs already parses
   through engine-wgslc's frontend + layout calculator, but **naga 29.0.4
   writes the `.spv`**).
@@ -136,15 +144,15 @@ empty) per tree before ANY leg.
   never rebased before the evidence lands).
 - **The inter-tree delta, audited** (run on the candidate; commands + exit
   statuses retained):
-  - `git diff --stat f16d55d3..<candidate> -- crates/engine-renderer/shaders/`
+  - `git diff --stat 8f4cb3d9..<candidate> -- crates/engine-renderer/shaders/`
     → **empty** (the WGSL sources are byte-identical; verified for
-    `f16d55d3..f30aeea0` while writing this dossier).
-  - `git diff --stat f16d55d3..<candidate> -- crates/engine-renderer/src/
+    `8f4cb3d9..f30aeea0` while writing this dossier).
+  - `git diff --stat 8f4cb3d9..<candidate> -- crates/engine-renderer/src/
     crates/engine-slice/src/corner_demo.rs crates/engine-slice/src/census/
     crates/engine-slice/src/main.rs` → **empty at the base pair
-    `f16d55d3..f30aeea0`; at the E6-5 candidate the delta is THREE
+    `8f4cb3d9..f30aeea0`; at the E6-5 candidate the delta is THREE
     FILES, all comment- or `cfg(test)`-confined** (measured
-    `git diff --numstat f16d55d3..<candidate>`:
+    `git diff --numstat 8f4cb3d9..<candidate>`:
     `engine-renderer/src/lib.rs` +2/−1 and `src/shadows.rs` +3/−1 —
     comment truths naming the emitter; and `src/vulkan.rs` +15/−54 —
     the two orientation/invariance
@@ -182,9 +190,9 @@ empty) per tree before ANY leg.
 
 ```powershell
 git fetch origin
-git worktree add ..\PostRust-e65-reference --detach f16d55d3e1a7bccfe125ee88c843e73c91fcdbfe
+git worktree add ..\PostRust-e65-reference --detach 8f4cb3d915421ee942f9dd7b8f786ff4d5a7d7dc
 cd ..\PostRust-e65-reference
-git rev-parse HEAD          # MUST read f16d55d3e1a7bccfe125ee88c843e73c91fcdbfe
+git rev-parse HEAD          # MUST read 8f4cb3d915421ee942f9dd7b8f786ff4d5a7d7dc
 git status --porcelain      # MUST be empty
 cargo build -p engine-slice # DEBUG (§2.1); record the exit code
 ```
@@ -322,16 +330,48 @@ required): the plain corner and the single-flag routes (`--corner`,
 `--corner --shadows`, `--corner --sky`, `--corner --post`) each with
 `--validation on --capture-frames 61,301`; same digest-equality gate.
 
-## 3. The four WGSL ports' visual verification (L-C)
+## 3. The ports' visual verification (L-C) — TWO SEPARATE QUALIFICATIONS
+(the owner's revision (b); the compiler qualification of §2 is complete
+without this section — this section qualifies the PORTS, i.e. the E6-0
+WGSL rewrites of the four legacy GLSL shaders)
 
-The E6-0 ports (`scene.vert/scene.frag/overlay.vert/overlay.frag` →
-`crates/engine-renderer/shaders/*.wgsl`, landed at `63824f57`; the four pins
-in §2.2's table) are exercised by these routes. The E6-0 standard was
-pixel-identical lavapipe renders; **here the owner's GPU is the arbiter** —
-each battery must be GREEN on both trees AND its printed pixel-count rows
-IDENTICAL across trees (the counts are the batteries' own deterministic
-output; equal counts = pixel-exact on the rig). All commands run under §1.2's
-environment, serially, DEBUG profile, identically on both trees.
+**The comparison pair for the PORTS is NOT §2's compiler pair.** The
+ports compare the PRE-PORT GLSL tree `eda8bb1d` (the last tree whose
+scene/overlay pipelines compile the GLSL sources) against the
+POST-PORT tree `9df501ac` (#280's merge — the WGSL sources, same
+naga on both sides), with equivalent inputs, under §1.2's
+environment, serially, DEBUG profile, identically on both trees. The
+E6-0 standard was pixel-identical lavapipe renders; **here the
+owner's GPU is the arbiter** — each battery must be GREEN on both
+trees AND its printed pixel-count rows IDENTICAL across trees — and
+EQUAL REGIONAL COUNTS ALONE CANNOT PROVE PIXEL IDENTITY (the owner's
+revision (c)): §2.4's exact frame-digest equality is the identity
+proof, the batteries' counts are corroboration only. Record and
+investigate every discrepancy — NEVER adjust a pin to make one
+pass.
+
+**THE EVIDENCE GAP, NAMED (the owner's directive: supply the fixture
+or escalate — this is the escalation, on the record)**: the runtime
+overlay draws through `overlay_atlas.spv` at BOTH stages (one module,
+two entry points — `build.rs`'s atlas comment), and
+`render_glyph_atlas` loads the ATLAS pipeline, never the legacy
+`overlay.vert/overlay.frag.spv` pair; a workspace grep confirms NO
+production consumer of those two modules (their only references are
+the `cfg(test)` orientation/invariance witnesses). The legacy overlay
+pair's qualification therefore rests on: (i) the byte pins — both
+modules byte-identical to naga's emissions (§2's L-A, the compiler
+proof, which does NOT depend on a consumer); (ii) the E6-0-era
+lavapipe pixel evidence (#280's CI legs); and (iii) THIS NAMED GAP —
+no current route draws the legacy overlay pair on a physical GPU.
+**The scene pair has full physical coverage** (the scene pipeline
+consumes `scene.vert/scene.frag.spv` — `pipelines.rs:1526` — and the
+corner/orientation/scene-separation routes draw it). Closing the
+overlay gap requires a focused test-only fixture that builds both
+legacy pipelines and draws with them — a commission for a future
+lane, isolated and identical across the comparison trees; it is NOT
+silently assumed away here. If you (the owner) require the fixture
+before sign-off, mark the verdict line accordingly; the scene pair
+and the compiler proof stand on their own either way.
 
 **C1 — render_orientation** (scene.vert/frag through the region + demo-scene
 geometry; overlay.vert/frag through the glyph chain — the orientation pixel
@@ -437,7 +477,7 @@ containing:
   power/clock, the `VK_IMPLICIT_LAYER_PATH` override + the resolved layer
   list (§1.2's commands, output retained).
 - **The signed-off verdict line**, e.g.:
-  `E65 PIXEL-IDENTITY VERDICT: PASS — reference f16d55d3 vs candidate <sha>; L-A..L-D green; all capture digests equal (f61/f301/f601 × B1/B2 + B3's f61/f301); validation 0/0 on every leg; signed off <owner>, <ISO timestamp>.`
+  `E65 PIXEL-IDENTITY VERDICT: PASS — reference 8f4cb3d9 vs candidate <sha>; L-A..L-D green; all capture digests equal (f61/f301/f601 × B1/B2 + B3's f61/f301); validation 0/0 on every leg; signed off <owner>, <ISO timestamp>.`
 
 It lands in the control-plane evidence directory
 `~/.local/state/opencode/wave-e6-evidence/e65-qualification/` (the wave's
@@ -448,6 +488,22 @@ record" shape — status, the legs' outcomes, the archive hash), the
 `PROGRAM-REGISTER.md` E-6 row's closure, and the `DECISIONS.md` entry
 recording the sign-off. **No merge executes before that verdict line
 exists.**
+
+## 5A. THE FREEZE LAW (the owner's revision (d) — once the rig session is SCHEDULED)
+
+1. Settle main (no open PRs touching the engine); sync #291 onto the
+   settled head; verify the review verdict (APPROVE/closure), green
+   CI, and CLEAN merge state.
+2. **FREEZE THE EXACT PAIR**: the reference SHA (§2.1) and the
+   candidate SHA (§2.3's recorded head) are then FROZEN through the
+   rig session and the merge decision. Record both SHAs in the
+   evidence archive BEFORE the first capture command runs.
+3. **Either SHA changes → STOP + requalify**: any push to either tree
+   after the freeze invalidates the session; the protocol restarts
+   from §1 with the new pair. The urgent correctness repairs on
+   DISJOINT files are NOT held behind the rig session (the owner's
+   ruling) — but any such landing on the candidate tree re-freezes it
+   at its new head and the session re-runs §2.3's record step.
 
 ## 6. Scope note — and the absolute rule
 
