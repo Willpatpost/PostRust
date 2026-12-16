@@ -13,7 +13,7 @@
 #
 # The dependency shape is the DOCUMENTED headless composition
 # (crates/engine-slice/Cargo.toml, DECISION-E10): default-features =
-# false compiles no SDL/Vulkan/naga and no SQLite — the sustained-load
+# false compiles no SDL/Vulkan and no SQLite — the sustained-load
 # cell machinery is pure CPU. The committed Cargo.lock pins the
 # resolution so the runner's `--offline` build is reproducible from
 # the local registry cache.

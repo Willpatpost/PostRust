@@ -143,10 +143,11 @@ empty) per tree before ANY leg.
     crates/engine-slice/src/corner_demo.rs crates/engine-slice/src/census/
     crates/engine-slice/src/main.rs` → **empty at the base pair
     `f16d55d3..f30aeea0`; at the E6-5 candidate the delta is THREE
-    FILES, all comment- or `cfg(test)`-confined** (measured at the
-    dossier's head: `engine-renderer/src/lib.rs` +3/−1 and
-    `src/shadows.rs` +4/−2 — comment truths naming the emitter; and
-    `src/vulkan.rs` +20/−56 — the two orientation/invariance
+    FILES, all comment- or `cfg(test)`-confined** (measured
+    `git diff --numstat f16d55d3..<candidate>`:
+    `engine-renderer/src/lib.rs` +2/−1 and `src/shadows.rs` +3/−1 —
+    comment truths naming the emitter; and `src/vulkan.rs` +15/−54 —
+    the two orientation/invariance
     witnesses' `naga` re-parse preludes removed inside `#[cfg(test)]`
     mods; ZERO production-code bytes move). Verify it yourself with
     the same command plus `--stat`, and read the hunks: every hunk in
@@ -252,7 +253,7 @@ cargo build -p engine-slice # DEBUG; record the exit code
 cargo test -p engine-renderer --test wgslc_spv_oracle -- --nocapture
 ```
 
-Gate: exit 0; `SPV ORACLE SUMMARY: modules=20 … failures=0` with an AGREE row
+Gate: exit 0; `SPV ORACLE SUMMARY: modules=20 … failures=0` with a `PIN <label>:` row
 for every module (the `[byte-identical to naga + pin]` form at `f30aeea0`;
 the E6-5 recorded-digest form keeps the per-module agreement row — the
 live-naga arms retire with the dependency, the digest pins stay, per the

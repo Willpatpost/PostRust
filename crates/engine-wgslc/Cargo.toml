@@ -10,9 +10,9 @@ license.workspace = true
 # compiler core is hand-rolled (the E-6 charter's law — naga leaves
 # by being replaced, not by adopting a successor). Since E6-4 the
 # frontend AND the byte-identical SPIR-V emitter are the build path
-# of engine-renderer; naga's last graph role is that crate's
-# dev-side oracle, and the E6-5 removal is the only step that
-# changes it.
+# of engine-renderer. naga is gone entirely since E6-5 (the
+# byte-identity proof retired its last graph role — the dev-side
+# oracle); no successor dependency takes its place.
 
 [lints]
 workspace = true
