@@ -505,6 +505,45 @@ exists.**
    ruling) — but any such landing on the candidate tree re-freezes it
    at its new head and the session re-runs §2.3's record step.
 
+## 5B. The Astra host findings (the cross-GPU + validation-layer conditions;
+measured at `f30aeea0` on this rig's two GPUs — the owner's own hardware)
+
+The pre-session analysis (the Astra report, `~/.local/state/opencode/
+astra-analysis-report.md` §5 — POST-#290 evidence, so a POST-side
+corner baseline; the directive's compiler reference REMAINS
+`8f4cb3d9`, this section does not change §2's pair) found four
+conditions the session MUST carry:
+
+1. **CROSS-GPU PIXEL IDENTITY DOES NOT HOLD** — 29,437/921,600 pixels
+   differ at request 301 (88 by >2, max 77 code values) between the
+   RTX 5070 Ti and the integrated Radeon at the SAME tree. **The rig
+   protocol therefore NEVER adopts cross-device pixel equality as a
+   criterion**: the dossier's comparisons are SAME-RIG, PAIRED-TREE
+   (§2's reference/candidate on ONE device); any second-device
+   baseline is separately reviewed per device (the simulation
+   digests ARE cross-GPU identical — behavior 2580761500374851303,
+   rain 12064708168540010966, ripple 17398483115975794813 —
+   determinism holds; the pixels are the GPU's own rasterization).
+2. **The capture path is sound for frame export**: the instrumented
+   export (a raw byte write at the existing digest location ONLY)
+   reproduced the clean release's three RTX frame digests exactly.
+3. **THE VALIDATION-LAYER CONDITION — the session MUST use the
+   process-local isolation**: this host's normal-loader validation
+   runs EXIT 1 (the Epic Online Services overlay JSON is missing) on
+   BOTH GPUs. The documented workaround: an EMPTY
+   `VK_IMPLICIT_LAYER_PATH` directory (process-local layer
+   isolation) + the explicit Khronos validation layer — yielding 0
+   validation errors. Apply it to EVERY capture command in §2.4/§3
+   (prefix the environment: an empty implicit-layer dir + the
+   Khronos layer path), or repair the host's overlay JSON first —
+   and the original failure still matters for distribution
+   (record it in the evidence archive either way).
+4. **The provenance caveat for the session runner**: verify the
+   PRINTED revision line, not just the git SHA — a reused cargo
+   target across moved checkouts stamps "unknown" (build.rs embeds
+   the manifest dir; a fresh target stamps correctly). Record the
+   printed revision for both trees in the evidence archive.
+
 ## 6. Scope note — and the absolute rule
 
 - **Correctness only.** No perf claim rides this gate; timings, if captured
