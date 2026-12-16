@@ -173,6 +173,17 @@ impl JournalUndo {
         for pair in window.documents.windows(2) {
             let newer = pair[0].objects();
             let older = pair[1].objects();
+            // The per-revision op group, minted in the merge walk's
+            // canonical order (ascending stable id; per object the
+            // fixed translation→rotation→scale order, the parent
+            // edge as the combined Reparent, the structural ops at
+            // their merge position) — the group is appended
+            // REVERSED below so the global reversal restores it:
+            // the tail holds each revision's ops in the canonical
+            // order, and the serving pops read them backwards
+            // (undo pops scale, then rotation, then translation —
+            // the recorded GIZMO-2 law, the base tree's own order).
+            let mut pair_ops: Vec<SceneOp> = Vec::new();
             // The merge walk over the two id-sorted collections, in
             // ascending stable-id order (the canonical per-revision
             // op order): an id present on BOTH sides takes the value
@@ -190,7 +201,7 @@ impl JournalUndo {
                         match newer_object.id.cmp(&older_object.id) {
                             std::cmp::Ordering::Equal => {
                                 if older_object.parent != newer_object.parent {
-                                    recovered.push(SceneOp::Reparent {
+                                    pair_ops.push(SceneOp::Reparent {
                                         object: newer_object.id,
                                         parent_before: older_object.parent,
                                         parent_after: newer_object.parent,
@@ -202,7 +213,7 @@ impl JournalUndo {
                                         &older_object.translation,
                                         &newer_object.translation,
                                     ) {
-                                        recovered.push(SceneOp::Move {
+                                        pair_ops.push(SceneOp::Move {
                                             object: newer_object.id,
                                             before: older_object.translation,
                                             after: newer_object.translation,
@@ -212,7 +223,7 @@ impl JournalUndo {
                                         &older_object.rotation,
                                         &newer_object.rotation,
                                     ) {
-                                        recovered.push(SceneOp::Rotate {
+                                        pair_ops.push(SceneOp::Rotate {
                                             object: newer_object.id,
                                             before: older_object.rotation,
                                             after: newer_object.rotation,
@@ -222,7 +233,7 @@ impl JournalUndo {
                                         &older_object.scale,
                                         &newer_object.scale,
                                     ) {
-                                        recovered.push(SceneOp::Scale {
+                                        pair_ops.push(SceneOp::Scale {
                                             object: newer_object.id,
                                             before: older_object.scale,
                                             after: newer_object.scale,
@@ -236,7 +247,7 @@ impl JournalUndo {
                             // the older does not: the transition
                             // CREATED it — its own reversible op.
                             std::cmp::Ordering::Less => {
-                                recovered.push(SceneOp::Create {
+                                pair_ops.push(SceneOp::Create {
                                     object: newer_object.clone(),
                                 });
                                 newer_at += 1;
@@ -245,7 +256,7 @@ impl JournalUndo {
                             // the newer does not: the transition
                             // REMOVED it — its own reversible op.
                             std::cmp::Ordering::Greater => {
-                                recovered.push(SceneOp::Remove {
+                                pair_ops.push(SceneOp::Remove {
                                     object: older_object.clone(),
                                 });
                                 older_at += 1;
@@ -254,19 +265,20 @@ impl JournalUndo {
                     }
                     (None, None) => break,
                     (Some(newer_object), None) => {
-                        recovered.push(SceneOp::Create {
+                        pair_ops.push(SceneOp::Create {
                             object: newer_object.clone(),
                         });
                         newer_at += 1;
                     }
                     (None, Some(older_object)) => {
-                        recovered.push(SceneOp::Remove {
+                        pair_ops.push(SceneOp::Remove {
                             object: older_object.clone(),
                         });
                         older_at += 1;
                     }
                 }
             }
+            recovered.extend(pair_ops.iter().rev().cloned());
         }
         recovered.reverse();
         // The bounded-recovery law (priority 3): at most the depth

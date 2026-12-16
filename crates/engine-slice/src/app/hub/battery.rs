@@ -5243,40 +5243,47 @@ pub(super) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// WITNESS (the audit's DELETE leg): a SURVIVOR's pending edit
-    /// survives another object's deletion (the delete retargets the
-    /// machine without touching the stash), and the DELETED object's
-    /// own pending edit dies with it honestly — the dirty indicator
-    /// clears (nothing pending remains) and the reopened document
-    /// holds no trace of the removed object.
+    /// WITNESS (the audit's DELETE leg, every transform group): a
+    /// SURVIVOR's pending edit of EVERY group survives another
+    /// object's deletion (the delete retargets the machine without
+    /// touching the stash), and the DELETED object's own pending
+    /// edit dies with it honestly — the dirty indicator clears
+    /// (nothing pending remains), and the reopened document holds
+    /// no trace of the removed object.
     #[test]
     fn p0e2_delete_keeps_survivors_pending_and_drops_the_removed_objects_own() {
         let root = scratch_root();
-        // The survivor: object 2's pending edit outlives object 3's
-        // deletion.
-        let (project, mut hub) = p0e2_fresh_project(&root, "Delete Survivor");
-        hub.apply(Action::CreateObject);
-        p0e2_enter_pending(&mut hub, TransformGroup::Translation);
-        hub.apply(Action::CreateObject);
-        hub.apply(Action::DeleteObject);
-        assert!(hub.error.is_none(), "{:?}", hub.error);
-        {
-            let Screen::Project(state) = &hub.screen else {
-                panic!("the project stays open");
-            };
-            assert!(
-                state.edit.dirty(),
-                "the survivor's pending edit outlives the deletion"
+        for (name, group) in [
+            ("delete-translation", TransformGroup::Translation),
+            ("delete-rotation", TransformGroup::Rotation),
+            ("delete-scale", TransformGroup::Scale),
+        ] {
+            // The survivor: object 2's pending edit outlives object
+            // 3's deletion.
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, group);
+            hub.apply(Action::CreateObject);
+            hub.apply(Action::DeleteObject);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the survivor's pending edit outlives the deletion"
+                );
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            hub.close_project().unwrap();
+            assert_eq!(
+                p0e2_reopened_triple(&project, 2, group),
+                p0e2_pending_triple(group),
+                "{name}: the survivor reopens at the pending value"
             );
         }
-        hub.apply(Action::Save);
-        assert!(hub.error.is_none(), "{:?}", hub.error);
-        hub.close_project().unwrap();
-        assert_eq!(
-            p0e2_reopened_triple(&project, 2, TransformGroup::Translation),
-            [1.5, 0.0, 0.0],
-            "the survivor reopens at its pending value"
-        );
         // The deleted object's own pending edit dies with it —
         // honestly (nothing pending remains, the dirty indicator
         // clears, and the reopened document holds no object 2).
@@ -5305,64 +5312,71 @@ pub(super) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// WITNESS (the audit's SAME-PARENT NO-OP leg): a pending
-    /// ROTATION survives the same-parent no-op set — the identity
-    /// no-op appends nothing and touches no working state, so the
-    /// dirty indicator keeps telling the truth about the un-flushed
-    /// rotation (at the base tree the no-op arm refreshed the
-    /// machine from the durable object and marked everything saved,
-    /// clearing the dirty flag over a still-pending edit).
+    /// WITNESS (the audit's SAME-PARENT NO-OP leg, every transform
+    /// group): a pending edit of EVERY group survives the
+    /// same-parent no-op set — the identity no-op appends nothing
+    /// and touches no working state, so the dirty indicator keeps
+    /// telling the truth about the un-flushed edit (at the base tree
+    /// the no-op arm refreshed the machine from the durable object
+    /// and marked everything saved, clearing the dirty flag over a
+    /// still-pending edit).
     #[test]
     fn p0e2_the_same_parent_no_op_preserves_pending_edits() {
         let root = scratch_root();
-        let (project, mut hub) = p0e2_fresh_project(&root, "No-op Parent");
-        hub.apply(Action::CreateObject);
-        // Object 2 parents to object 1 first (a real, durable
-        // reparent on a clean object), THEN the rotation goes
-        // pending, THEN the same-parent set repeats.
-        assert!(matches!(
-            hub.project_press(None, None, None, true),
-            ProjectPress::BeginEntry
-        ));
-        hub.text("1");
-        hub.commit_inspector_entry();
-        assert!(hub.error.is_none(), "{:?}", hub.error);
-        p0e2_enter_pending(&mut hub, TransformGroup::Rotation);
-        let head_before = p0e2_journal_head(&project);
-        assert!(matches!(
-            hub.project_press(None, None, None, true),
-            ProjectPress::BeginEntry
-        ));
-        hub.text("1");
-        hub.commit_inspector_entry();
-        assert!(hub.error.is_none(), "{:?}", hub.error);
-        {
-            let Screen::Project(state) = &hub.screen else {
-                panic!("the project stays open");
-            };
+        for (name, group) in [
+            ("no-op-translation", TransformGroup::Translation),
+            ("no-op-rotation", TransformGroup::Rotation),
+            ("no-op-scale", TransformGroup::Scale),
+        ] {
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            // Object 2 parents to object 1 first (a real, durable
+            // reparent on a clean object), THEN the group's edit goes
+            // pending, THEN the same-parent set repeats.
+            assert!(matches!(
+                hub.project_press(None, None, None, true),
+                ProjectPress::BeginEntry
+            ));
+            hub.text("1");
+            hub.commit_inspector_entry();
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            p0e2_enter_pending(&mut hub, group);
+            let head_before = p0e2_journal_head(&project);
+            assert!(matches!(
+                hub.project_press(None, None, None, true),
+                ProjectPress::BeginEntry
+            ));
+            hub.text("1");
+            hub.commit_inspector_entry();
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert_eq!(
+                    p0e2_journal_head(&project),
+                    head_before,
+                    "{name}: the same-parent set appended nothing (the identity no-op)"
+                );
+                assert_eq!(
+                    state.transform_values(group),
+                    p0e2_pending_triple(group),
+                    "{name}: the pending edit survived the no-op set"
+                );
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the dirty indicator stays honest over the still-pending edit"
+                );
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            hub.close_project().unwrap();
             assert_eq!(
-                p0e2_journal_head(&project),
-                head_before,
-                "the same-parent set appended nothing (the identity no-op)"
-            );
-            assert_eq!(
-                state.edit.rotation(),
-                [0.75, 0.0, 0.0],
-                "the pending rotation survived the no-op set"
-            );
-            assert!(
-                state.edit.dirty(),
-                "the dirty indicator stays honest over the still-pending rotation"
+                p0e2_reopened_triple(&project, 2, group),
+                p0e2_pending_triple(group),
+                "{name}: object 2 reopens at its pending value"
             );
         }
-        hub.apply(Action::Save);
-        assert!(hub.error.is_none(), "{:?}", hub.error);
-        hub.close_project().unwrap();
-        assert_eq!(
-            p0e2_reopened_triple(&project, 2, TransformGroup::Rotation),
-            [0.75, 0.0, 0.0],
-            "object 2 reopens at its pending rotation"
-        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -5379,6 +5393,7 @@ pub(super) mod tests {
         hub.apply(Action::CreateObject);
         p0e2_enter_pending(&mut hub, TransformGroup::Translation);
         p0e2_enter_pending(&mut hub, TransformGroup::Rotation);
+        p0e2_enter_pending(&mut hub, TransformGroup::Scale);
         // Select object 1 — both pending edits stash by stable ID.
         assert!(matches!(
             hub.project_press(None, Some(0), None, false),
@@ -5390,9 +5405,26 @@ pub(super) mod tests {
             };
             assert!(state.edit.dirty(), "both pending edits stashed");
         }
-        // The UNDO pops the rotation (the newest op): the stash's
-        // rotation reverts to the recorded before-value while the
-        // pending translation survives it.
+        // The UNDO pops the SCALE (the newest op): the stash's scale
+        // reverts to the recorded before-value while the pending
+        // translation and rotation survive it.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open")
+            };
+            assert!(state.undo(), "the scale's undo applied");
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.edit.dirty(),
+                "the pending translation and rotation survived the scale's undo"
+            );
+        }
+        // The next UNDO pops the rotation: the stash's rotation
+        // reverts while the pending translation survives.
         {
             let Screen::Project(state) = &mut hub.screen else {
                 panic!("the project stays open")
@@ -5425,10 +5457,15 @@ pub(super) mod tests {
                 [0.0, 0.0, 0.0],
                 "the stash's rotation reverted with the undo"
             );
+            assert_eq!(
+                state.transform_values(TransformGroup::Scale),
+                [1.0, 1.0, 1.0],
+                "the stash's scale reverted with the undo"
+            );
         }
-        // The REDO re-applies the rotation through the journal
-        // (durable) — the stash follows, the translation still
-        // pending.
+        // The REDO re-applies the rotation then the scale through
+        // the journal (durable) — the stash follows, the translation
+        // still pending.
         {
             let Screen::Project(state) = &mut hub.screen else {
                 panic!("the project stays open")
@@ -5438,6 +5475,13 @@ pub(super) mod tests {
                 state.service.object_with(2).unwrap().rotation,
                 [0.75, 0.0, 0.0],
                 "the redo re-applied the rotation through the journal (durable)"
+            );
+            assert!(state.edit.dirty(), "the translation is still pending");
+            assert!(state.redo(), "the scale's redo applied");
+            assert_eq!(
+                state.service.object_with(2).unwrap().scale,
+                [2.5, 1.0, 1.0],
+                "the redo re-applied the scale through the journal (durable)"
             );
             assert!(state.edit.dirty(), "the translation is still pending");
         }
@@ -5454,73 +5498,90 @@ pub(super) mod tests {
             [0.75, 0.0, 0.0],
             "the redo'd rotation reached the reopened document"
         );
+        assert_eq!(
+            p0e2_reopened_triple(&project, 2, TransformGroup::Scale),
+            [2.5, 1.0, 1.0],
+            "the redo'd scale reached the reopened document"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// WITNESS (the audit's FAILED-SAVE leg): a refused save
-    /// preserves the pending edits — the real sqlite commit-failure
-    /// fault closes the service's write channel (the uncertain
-    /// outcome's own protection), the hub's Save gesture surfaces
-    /// the typed error, and the pending stash survives the refusal
-    /// (the dirty indicator stays honest; nothing was silently
-    /// dropped as if saved).
+    /// WITNESS (the audit's FAILED-SAVE leg, every transform
+    /// group): a refused save preserves the pending edits — the
+    /// real sqlite commit-failure fault closes the service's write
+    /// channel (the uncertain outcome's own protection), the hub's
+    /// Save gesture surfaces the typed error, and the pending stash
+    /// survives the refusal (the dirty indicator stays honest;
+    /// nothing was silently dropped as if saved).
     #[test]
     fn p0e2_a_failed_save_preserves_the_pending_edits() {
         let root = scratch_root();
-        let (project, mut hub) = p0e2_fresh_project(&root, "Failed Save");
-        hub.apply(Action::CreateObject);
-        p0e2_enter_pending(&mut hub, TransformGroup::Translation);
-        assert!(matches!(
-            hub.project_press(None, Some(0), None, false),
-            ProjectPress::Hud
-        ));
-        {
-            let Screen::Project(state) = &hub.screen else {
-                panic!("the project stays open");
-            };
-            assert!(state.edit.dirty());
-        }
-        // The real commit-failure fault: the service's next append
-        // reports Unknown and closes the channel until reopen (the
-        // stale/uncertain write protections' own shape).
-        {
-            let Screen::Project(state) = &mut hub.screen else {
-                panic!("the project stays open");
-            };
-            state
-                .service
-                .enter_uncertain_commit_for_test()
-                .expect("the fault armed");
-            assert!(state.service.recovery_required());
-        }
-        hub.apply(Action::Save);
-        assert!(
-            hub.error.is_some(),
-            "the failed save surfaced its typed error"
-        );
-        {
-            let Screen::Project(state) = &hub.screen else {
-                panic!("the project stays open");
-            };
+        for (name, group) in [
+            ("failed-translation", TransformGroup::Translation),
+            ("failed-rotation", TransformGroup::Rotation),
+            ("failed-scale", TransformGroup::Scale),
+        ] {
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, group);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(state.edit.dirty());
+            }
+            // The real commit-failure fault: the service's next append
+            // reports Unknown and closes the channel until reopen (the
+            // stale/uncertain write protections' own shape).
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("the project stays open");
+                };
+                state
+                    .service
+                    .enter_uncertain_commit_for_test()
+                    .expect("the fault armed");
+                assert!(state.service.recovery_required());
+            }
+            hub.apply(Action::Save);
             assert!(
-                state.edit.dirty(),
-                "the pending edit survived the failed save (never dropped as if saved)"
+                hub.error.is_some(),
+                "{name}: the failed save surfaced its typed error"
             );
-            assert!(state.service.recovery_required());
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the pending edit survived the failed save (never dropped as \
+                     if saved)"
+                );
+                assert!(state.service.recovery_required());
+            }
+            // Reopen is the correction path the error names: the fault
+            // rolled the candidate back, so the durable truth is the
+            // pre-save value (the machine's stash dies at close — the
+            // dirty warning was the protection).
+            hub.close_project().unwrap();
+            let service = crate::app::ProjectService::recover_from_interruption(&project).unwrap();
+            assert!(!service.recovery_required());
+            // The rolled-back durable truth: the pre-edit spawn on
+            // every field (the pending edit was never written, and
+            // the other groups were never edited).
+            assert_eq!(
+                service.object_with(2).unwrap().translation,
+                [-2.5, 0.0, 0.0],
+                "{name}: the commit-failure window rolled the candidate back"
+            );
+            assert_eq!(service.object_with(2).unwrap().rotation, [0.0, 0.0, 0.0]);
+            assert_eq!(service.object_with(2).unwrap().scale, [1.0, 1.0, 1.0]);
+            service.close().unwrap();
         }
-        // Reopen is the correction path the error names: the fault
-        // rolled the candidate back, so the durable truth is the
-        // pre-save value (the machine's stash dies at close — the
-        // dirty warning was the protection).
-        hub.close_project().unwrap();
-        let service = crate::app::ProjectService::recover_from_interruption(&project).unwrap();
-        assert!(!service.recovery_required());
-        assert_eq!(
-            service.object_with(2).unwrap().translation,
-            [-2.5, 0.0, 0.0],
-            "the commit-failure window rolled the candidate back (the durable truth)"
-        );
-        service.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 

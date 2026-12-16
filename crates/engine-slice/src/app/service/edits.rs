@@ -553,7 +553,7 @@ impl ProjectService {
     /// re-derived for the reparented object AND EVERY DESCENDANT —
     /// the whole subtree the parent edge moves — and compared
     /// against the old VISIBLE world: a cancellation error beyond
-    /// [`REPARENT_WORLD_TOLERANCE`] on any axis of any member, or a
+    /// `REPARENT_WORLD_TOLERANCE` on any axis of any member, or a
     /// member whose world cannot compose, refuses the op TYPED
     /// before mutation (extreme finite coordinates can produce
     /// MATERIAL displacement through f32 cancellation — a child at

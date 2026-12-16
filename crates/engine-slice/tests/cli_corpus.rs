@@ -895,7 +895,9 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
         );
         // THE AUTHORED DOCUMENT: both objects, their translations,
         // and their references stand (captured by value — the undo
-        // and edit legs below take the service mutably).
+        // and edit legs below take the service mutably; the pallet's
+        // id is the presentation composition's undo leg's alone).
+        #[cfg_attr(not(feature = "presentation"), allow(unused_variables))]
         let (pallet_id, pallet_translation) = service
             .document()
             .objects()
