@@ -235,8 +235,9 @@ expected_local=0
 # (e6-4 lease, 2026-12-17) naga retired from [build-dependencies] (dev-only
 # until E6-5): the build-tree shape drops 43 -> 12 (MEASURED at d77bdd7f).
 expected_builddeps=12
-# (e6-4 lease, 2026-12-17) two glsl-in-only transitives leave the lock: 52 -> 50.
-expected_lock=50
+# (e6-5 lease, 2026-12-17) NAGA ITSELF LEAVES the lock (the arc's
+# final removal; the transitives follow): 50 -> 18 (MEASURED at 439c6aa0).
+expected_lock=18
 
 echo "dependency census (depelim E-4):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"
