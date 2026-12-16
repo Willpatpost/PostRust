@@ -820,6 +820,49 @@ impl ProjectService {
         Self::require_accepted(outcome).map(Some)
     }
 
+    /// TEST-ONLY (the P0-EDITOR-2 audit's failed-save leg): arms the
+    /// REAL sqlite commit-failure fault on one append attempt
+    /// through a second medium handle — the same fault-seam
+    /// discipline `append_document_for_test` records (the service
+    /// battery) — and absorbs the resulting `Unknown` exactly as
+    /// the production append path absorbs it: the write channel
+    /// closes until reopen and the recovery obligation sets. The
+    /// hub's next Save gesture then refuses typed through the same
+    /// door every production append takes (the uncertain write
+    /// protection, driven end-to-end).
+    #[cfg(test)]
+    pub(crate) fn enter_uncertain_commit_for_test(&mut self) -> ServiceResult<()> {
+        use engine_persist::{
+            SqliteFaultAction, SqliteFaultControl, SqliteFaultPoint, SqliteMedium,
+            SqliteMediumConfig,
+        };
+        let fault = SqliteFaultControl::new()
+            .arm(SqliteFaultPoint::CommitFailure, SqliteFaultAction::InjectError);
+        let mut medium = SqliteMedium::open_with(
+            self.root().join("store.db"),
+            &SqliteMediumConfig::default(),
+            Some(fault),
+        )
+        .map_err(|error| ServiceError::Refusal(format!("open project database: {error}")))?;
+        let outcome =
+            crate::app::scene::save_document(&mut medium, &self.document, self.runtime.spine.clock().as_u64())
+                .map_err(ServiceError::Refusal)?;
+        match outcome {
+            AppendOutcome::Accepted { .. } => Err(ServiceError::Refusal(
+                "the fault seam did not fire".to_owned(),
+            )),
+            AppendOutcome::Unknown { .. } => {
+                self.recovery_required = true;
+                self.write_refusal = Some(outcome);
+                self.head_stores_document = false;
+                Ok(())
+            }
+            other => Err(ServiceError::Refusal(format!(
+                "the fault seam produced an unexpected outcome: {other:?}"
+            ))),
+        }
+    }
+
     /// The offerable undo depth (in-session stack + recovered tail).
     #[cfg(feature = "presentation")]
     pub fn undo_depth(&self) -> usize {

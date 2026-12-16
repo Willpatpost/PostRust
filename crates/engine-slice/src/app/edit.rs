@@ -2704,4 +2704,69 @@ mod tests {
             "the cancel restored the pre-drag bits exactly"
         );
     }
+
+    /// WITNESS (F — the owner's sixth probe, the codex probe
+    /// `local_review_snap_zero`): a snapped scale gesture never
+    /// zeroes an axis or flips its sign — the FINAL SNAPPED RESULT
+    /// is the checked value (the ratio guard alone misses the snap
+    /// rounding onto the zero rung), and a gesture that would
+    /// produce one HOLDS the last valid scale (the working triple
+    /// unchanged, no commit, no dirty flag — the gesture stays live
+    /// and resumes when the pointer recovers). At the base tree the
+    /// scale-1.0 drag from the shaft coordinate 1.2 to 0.35 landed
+    /// the working scale at `[0, 1, 1]` — a zero scale authored
+    /// through a gesture.
+    #[test]
+    fn p0e2_f_a_snapped_scale_gesture_holds_the_last_valid_scale_at_zero() {
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        machine.set_snap(super::gizmo::SnapConfig {
+            translation: 0.0,
+            rotation_degrees: 0.0,
+            scale: 1.0,
+            invert: false,
+        });
+        machine.set_gizmo_mode(super::gizmo::GizmoMode::Scale);
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        // The shaft press at the coordinate 1.2, the drag to 0.35:
+        // the factor 0.2916… snaps onto the zero rung of the 1.0
+        // ladder — the gesture must HOLD the last valid scale.
+        let shaft = pixel_of([1.2, 0.5, 0.0]);
+        let target = pixel_of([0.35, 0.5, 0.0]);
+        machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        assert!(machine.drag.is_some(), "the shaft press began the scale gesture");
+        machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            machine.scale()[0] > 0.0,
+            "the snapped gesture held the last valid scale (never zero): {:?}",
+            machine.scale()
+        );
+        assert_eq!(
+            machine.scale()[0].to_bits(),
+            1.0f32.to_bits(),
+            "the held scale is the pre-gesture value (the motion applied nothing)"
+        );
+        // The release commits NOTHING (the gesture produced no
+        // change — a held gesture is not an edit), and the working
+        // triple stays clean.
+        let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            outcome.commits.is_empty(),
+            "the held gesture committed no scale op"
+        );
+        assert!(!machine.dirty(), "the held gesture left no dirty flag");
+        // The positive control: a drag whose snapped result lands on
+        // a REAL rung still applies (the guard refuses exactly the
+        // zero and sign-flip shapes, never the ladder itself).
+        let doubled = pixel_of([2.4, 0.5, 0.0]);
+        machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        assert!(machine.drag.is_some());
+        machine.frame(&motion(pointer(doubled)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(
+            machine.scale()[0].to_bits(),
+            2.0f32.to_bits(),
+            "the doubled drag landed on the 2.0 rung of the ladder"
+        );
+    }
 }

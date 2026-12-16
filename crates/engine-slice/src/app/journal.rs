@@ -857,20 +857,22 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// WITNESS (the ladder's step 3 — the parent-only append is
-    /// not an undoable move, the asset/transform-only transitions'
-    /// own recorded choice): a parent revision — the SAME
-    /// translation, a NEW parent edge — offers NO undo step (the
-    /// pair-diff diffs translations; a parent-only revision changes
-    /// none), and the REAL moves around it pair HONESTLY across
+    /// WITNESS (P0-EDITOR-2 C — the parent-edge recovery for EVERY
+    /// object, superseding the step-3 recorded choice the
+    /// first-object projection enforced): a parent revision on ANY
+    /// object — the child's reparent, invisible to the base tree's
+    /// first-object projection — recovers as the COMBINED Reparent
+    /// op (the recorded parent refs and local triples from the SAME
+    /// revision pair, restored together, never a phantom
+    /// translation-only step that would leave the wrong parent
+    /// installed), and the REAL moves around it pair HONESTLY across
     /// it: the first move's before-value is the translation the
-    /// chain really held before it, unchanged by the parent
-    /// revisions between (no phantom step, the #211 lesson). The
-    /// parent value itself is durable (the append was a real
-    /// revision; only its undoability is refused — the structural
-    /// undo of a parented removal is D3's restore primitive).
+    /// chain really held before it, unchanged by the parent revision
+    /// between (no phantom step, the #211 lesson). The structural
+    /// create BELOW the reparent ends the recoverable prefix — the
+    /// born-state pair beneath it is never offered across it.
     #[test]
-    fn a_parent_only_append_is_not_an_undoable_move() {
+    fn a_reparent_of_any_object_recovers_as_the_combined_op() {
         let root = scratch_root();
         let dir = root.join("project");
         let mut project = ProjectService::create(&dir).unwrap();
@@ -879,9 +881,8 @@ mod tests {
         let child = project
             .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
             .unwrap();
-        // The parent-only revision between real moves: the child
-        // parents to the first object — the walk's first-object
-        // translation is unchanged by it.
+        // The child's parent revision between real moves: the
+        // first-object translation is unchanged by it.
         assert!(project.set_object_parent(child, Some(id)).unwrap().changed);
         let first = [1.25, 0.0, -1.5];
         let second = [2.5, 0.0, -1.5];
@@ -893,8 +894,8 @@ mod tests {
         let mut history = JournalUndo::recover(&project);
         assert_eq!(
             history.depth(),
-            2,
-            "two journaled moves recover; the parent-only revision between them does not"
+            3,
+            "the two moves and the child's reparent each recover their own step"
         );
         assert_eq!(
             history.take_tail(),
@@ -907,18 +908,146 @@ mod tests {
         );
         assert_eq!(
             history.take_tail(),
+            SceneOp::Reparent {
+                object: child,
+                parent_before: None,
+                parent_after: Some(id),
+                local_before: [1.0, 0.0, 0.0],
+                local_after: [1.0, 0.0, 0.0],
+            },
+            "the child's reparent recovers as the COMBINED op (the \
+             first-object projection never saw it)"
+        );
+        assert_eq!(
+            history.take_tail(),
             SceneOp::Move {
                 object: project.object().id,
                 before: born,
                 after: first,
             },
-            "the first move's pair spans the parent-only revision honestly — the \
+            "the first move's pair spans the parent revision honestly — the \
              translation the chain held before it is the born one"
         );
         assert!(!history.has_tail(), "the tail drained exactly");
-        // The parent value is durable (the append was real; only its
-        // undoability is refused).
+        // The parent value is durable (the append was real; the
+        // recovery now serves its undoability).
         assert_eq!(project.object_with(child).unwrap().parent, Some(id));
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0-EDITOR-2 C — the recovery walk diffs WHOLE
+    /// documents): edits to EVERY object recover as their own undo
+    /// steps in ACTUAL REVISION ORDER — the serving order follows
+    /// the journal's revisions (the two first-object moves bracket
+    /// the second object's move exactly as they were authored), never
+    /// a first-object projection that silently drops every other
+    /// object's history. At the base tree the walk projected each
+    /// revision onto `objects().first()` alone, so this chain
+    /// recovered only the two first-object moves (depth 2 where 3
+    /// belong).
+    #[test]
+    fn p0e2_edits_to_every_object_recover_in_revision_order() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let first = project.object().id;
+        let born = project.object().translation;
+        let second = project
+            .create_object("Pallet".to_owned(), [5.0, 0.0, 0.0])
+            .unwrap();
+        // The interleaved chain: a first-object move, a
+        // second-object move, another first-object move.
+        moved(&mut project, [1.0, 0.0, 0.0]);
+        project
+            .move_object(second, [6.0, 0.0, 0.0])
+            .unwrap();
+        moved(&mut project, [2.0, 0.0, 0.0]);
+        project.close().unwrap();
+
+        let project = reopened(&dir);
+        let mut history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            3,
+            "every object's edits recovered (the create below them is the structural bound)"
+        );
+        // Newest-first serving in REVISION ORDER: the second
+        // first-object move, the second-object move, the first
+        // first-object move.
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Move {
+                object: first,
+                before: [1.0, 0.0, 0.0],
+                after: [2.0, 0.0, 0.0],
+            },
+            "the newest revision is the second first-object move"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Move {
+                object: second,
+                before: [5.0, 0.0, 0.0],
+                after: [6.0, 0.0, 0.0],
+            },
+            "the middle revision is the second object's own move (never dropped)"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Move {
+                object: first,
+                before: born,
+                after: [1.0, 0.0, 0.0],
+            },
+            "the oldest recoverable revision is the first move (above the create)"
+        );
+        assert!(!history.has_tail(), "the tail drained exactly");
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0-EDITOR-2 C — the honest bound): an
+    /// UNREPRESENTABLE transition (an object added or removed
+    /// between chain neighbors — a structural edit) ENDS the
+    /// recoverable prefix — the walk never silently skips it to
+    /// offer an older, unrelated undo across it. The chain below
+    /// holds a first-object move BENEATH the create; at the base
+    /// tree the structural skip offered BOTH moves (the deeper one
+    /// across the create it cannot represent), so the recovered
+    /// depth read 2 where the honest prefix holds 1.
+    #[test]
+    fn p0e2_an_unrepresentable_transition_ends_the_recoverable_prefix() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let first = project.object().id;
+        // A move BENEATH the structural boundary, then the create,
+        // then a move above it.
+        moved(&mut project, [5.0, 0.0, 0.0]);
+        project
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        moved(&mut project, [1.0, 0.0, 0.0]);
+        project.close().unwrap();
+
+        let project = reopened(&dir);
+        let mut history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            1,
+            "the structural create ends the recoverable prefix (the deeper move is never offered across it)"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Move {
+                object: first,
+                before: [5.0, 0.0, 0.0],
+                after: [1.0, 0.0, 0.0],
+            },
+            "the single offered pair spans the states above the create (both really existed)"
+        );
+        assert!(!history.has_tail(), "the tail drained exactly");
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

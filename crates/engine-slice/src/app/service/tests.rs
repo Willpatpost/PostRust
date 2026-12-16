@@ -3902,3 +3902,148 @@ fn author1_d_the_reparent_world_preservation_boundary_is_measured() {
     service.close().unwrap();
     remove_scratch_root(&root);
 }
+
+/// WITNESS (C — the owner's third case, the codex probe
+/// `local_review_nonfirst_reopen`): the journal recovery diffs WHOLE
+/// documents — a non-first object's edits recover as their own undo
+/// steps in ACTUAL REVISION ORDER, so the newest revision (the
+/// child's reparent) is the FIRST undo offered, never an older
+/// first-object move silently served across it; the reparent's
+/// inverse restores the parent edge and the local together,
+/// bit-exactly. At the base tree the walk projected every revision
+/// onto the first object alone, so the child's reparent was
+/// invisible and the first undo moved object 1 back while object 2
+/// stayed attached (its world silently displaced).
+#[test]
+fn p0e2_c_multi_object_history_recovers_in_revision_order() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let first = service.object().id;
+    let second = service
+        .create_object("Child".to_owned(), [3.0, 0.0, 0.0])
+        .unwrap();
+    service.move_object(first, [2.0, 0.0, 0.0]).unwrap();
+    assert!(
+        service.set_object_parent(second, Some(first)).unwrap().changed
+    );
+    service.close().unwrap();
+
+    let mut service = ProjectService::open(&dir).unwrap();
+    assert_eq!(
+        service.undo_depth(),
+        2,
+        "both eligible revisions recovered (the move and the reparent)"
+    );
+    // The FIRST undo is the NEWEST revision — the child's reparent,
+    // restored parent + local together, bit-exactly.
+    let step = service.undo().unwrap();
+    assert!(step.applied);
+    assert_eq!(
+        step.object,
+        Some(second),
+        "the newest revision is the child's reparent (never an older move across it)"
+    );
+    assert_eq!(service.object_with(second).unwrap().parent, None);
+    assert_eq!(
+        service.object_with(second).unwrap().translation,
+        [3.0, 0.0, 0.0],
+        "the reparent's inverse restored the recorded local bit-exactly"
+    );
+    assert_eq!(
+        service.object_with(first).unwrap().translation,
+        [2.0, 0.0, 0.0],
+        "the older move is untouched by the reparent's undo"
+    );
+    // The SECOND undo is the first object's move.
+    let step = service.undo().unwrap();
+    assert!(step.applied);
+    assert_eq!(step.object, Some(first));
+    assert_eq!(
+        service.object_with(first).unwrap().translation,
+        [0.0, 0.0, 0.0],
+        "the move's inverse restored the born translation"
+    );
+    assert!(!service.can_undo(), "the recovered history drained exactly");
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (D — the owner's fourth case, the codex probe
+/// `local_review_descendant_world`): the reparent's
+/// world-preservation tolerance covers the ENTIRE affected subtree —/// a descendant whose composed world cannot be preserved within the
+/// 1e-3 per-axis tolerance refuses the op ATOMICALLY (nothing
+/// installed, descendant locals untouched), never the silent
+/// catastrophic displacement the base tree produced (the child at
+/// local X = 1 under a subtree rooted at X = 0 reparented under
+/// X = 1e8 SNAPPED to 0 — a 1.0 world error through the f32 chain
+/// sum). The room-scale control preserves the subtree exactly.
+#[test]
+fn p0e2_d_a_reparent_preserves_the_whole_subtree_within_the_tolerance() {
+    use crate::app::scene::composed_world_translation;
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let top = service
+        .create_object("Far".to_owned(), [100_000_000.0, 0.0, 0.0])
+        .unwrap();
+    let middle = service
+        .create_object("Middle".to_owned(), [0.0, 0.0, 0.0])
+        .unwrap();
+    let leaf = service
+        .create_object("Leaf".to_owned(), [1.0, 0.0, 0.0])
+        .unwrap();
+    service.set_object_parent(leaf, Some(middle)).unwrap();
+    let before = composed_world_translation(service.objects(), leaf).unwrap();
+    assert_eq!(before, [1.0, 0.0, 0.0]);
+
+    // The subtree's root reparents under the far parent: the f32
+    // chain cannot preserve the LEAF's world within 1e-3 — the op
+    // REFUSES atomically, naming the subtree displacement.
+    let refusal = service
+        .set_object_parent(middle, Some(top))
+        .expect_err("the subtree's displacement exceeds the tolerance");
+    assert!(
+        refusal.to_string().contains("tolerance"),
+        "the refusal names the tolerance boundary: {refusal}"
+    );
+    assert_eq!(
+        service.object_with(middle).unwrap().parent,
+        None,
+        "the refused op installed nothing"
+    );
+    assert_eq!(
+        service.object_with(middle).unwrap().translation,
+        [0.0, 0.0, 0.0],
+        "the refused op installed NEITHER field"
+    );
+    assert_eq!(
+        service.object_with(leaf).unwrap().translation,
+        [1.0, 0.0, 0.0],
+        "the descendant local is untouched"
+    );
+    let after = composed_world_translation(service.objects(), leaf).unwrap();
+    assert!(
+        (after[0] - before[0]).abs() <= 1e-3,
+        "the refusal preserved the subtree's composed worlds: {after:?}"
+    );
+
+    // The room-scale control: the same reparent under a near parent
+    // preserves the WHOLE subtree within the tolerance.
+    let near = service
+        .create_object("Near".to_owned(), [10.0, 0.0, 0.0])
+        .unwrap();
+    service.set_object_parent(middle, Some(near)).unwrap();
+    let after = composed_world_translation(service.objects(), leaf).unwrap();
+    assert!(
+        (after[0] - before[0]).abs() <= 1e-3,
+        "the room-scale reparent preserved the leaf's world: {after:?}"
+    );
+    assert_eq!(
+        service.object_with(leaf).unwrap().translation,
+        [1.0, 0.0, 0.0],
+        "the accepted reparent kept the descendant local verbatim"
+    );
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
