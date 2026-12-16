@@ -232,8 +232,11 @@ lock_count=$(count_externals "$tmp/lock-names.txt")
 expected_default=4
 expected_presentation=4
 expected_local=0
-expected_builddeps=43
-expected_lock=52
+# (e6-4 lease, 2026-12-17) naga retired from [build-dependencies] (dev-only
+# until E6-5): the build-tree shape drops 43 -> 12 (MEASURED at d77bdd7f).
+expected_builddeps=12
+# (e6-4 lease, 2026-12-17) two glsl-in-only transitives leave the lock: 52 -> 50.
+expected_lock=50
 
 echo "dependency census (depelim E-4):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"
