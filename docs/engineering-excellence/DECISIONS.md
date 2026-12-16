@@ -5186,7 +5186,7 @@ The owner's standing ruling (2026-12-15): explicit production restore limits
 are the SELECTED policy; the inventory, the measured proposal, and the
 implementation plan come back for RATIFICATION before any enforcement. This
 record is that deliverable's control-plane entry; the full document — the
-six-path inventory (play dynamics restore, play/checkpoint restore, session-snapshot
+six-path inventory (play dynamics restore, replay checkpoints, session-snapshot
 crossings, the editor document's ruled anchor, the replay/report package, asset
 admission), the measured implicit-limit tables, the proposal L1–L6 with every
 trade recorded, the implementation plan (seams, typed refusals, RED-first

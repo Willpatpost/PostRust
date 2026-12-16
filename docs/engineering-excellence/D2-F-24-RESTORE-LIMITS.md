@@ -215,9 +215,11 @@ owner's amendments (directive §3.L2):
   overflow refusal of its own (a boundary tick near u64::MAX cannot wrap the
   budget into an accepting value).
 - **[RATIFIED-AMENDED] A BOUNDED FILE READ before full allocation — and the
-  noted DEFECT:** `seek_anchor` (`replay_checkpoint.rs:303-306`) currently
+  noted DEFECT:** `seek_anchor` (the whole-file read at
+  `replay_checkpoint.rs:317`) currently
   reads the WHOLE file into memory before `restore_checkpoint` sees a single
-  byte — an unbounded read on the seek path. The enforcement stage lands the
+  byte — an unbounded read on the seek path (the whole-file read's site:
+  `replay_checkpoint.rs:317`). The enforcement stage lands the
   bounded read (the file's size is known from metadata before any read; the
   ceiling is decided from `342 + 26·boundary` FIRST, and only an in-budget
   file is read). Recorded here as the defect the ratification requires the
@@ -298,13 +300,16 @@ P4's numbers stand: 64 MiB reserve, 2^16 objects, 2^16 definitions, 2^20 asset
 union, 4,096 scene assets, 256 B names. Measured headroom: the 1,000-object
 document's wire is 115,435 B — 0.17% of the reserve. The package bounds stand
 (cadence 30, retention 5, the contiguous-ascending tick rows, the path-escape +
-no-symlink guard, the typed out-of-range seek refusal). **[RATIFIED-AMENDED]
-The owner's added duty (directive §3.L5/L6): inventory the FULL-REPORT reads,
+no-symlink guard, the typed out-of-range seek refusal). **[RATIFIED-AMENDED] The owner's added duty (directive §3.L5/L6): inventory the FULL-REPORT reads,
 the ASSET reads, and the CHECKPOINT-DIRECTORY growth separately — measured
 proposals BEFORE any new numerical restrictions land on those surfaces.** The
-§P5/P2 observations above (the report's per-row reads, the asset digest reads,
-the unbounded checkpoint-dir listing) are that inventory's starting
-material; it is deliberately NOT folded into this document's numbers.
+starting material is the observations §1 P5 already records (the report's
+per-tick-row reads and the asset digest reads, each verified by a package
+verdict) and the observation §1 P2 records (the checkpoint directory listing
+enumerating every `checkpoint-*.bin` file — unbounded in file count, with only
+the nearest boundary's file then read); the unbounded-listing detail is carried
+into the Stage-2 inventory's own section rather than folded into this
+document's numbers.
 
 ---
 
