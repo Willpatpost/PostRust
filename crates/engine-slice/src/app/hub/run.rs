@@ -11,15 +11,275 @@ use engine_renderer::{
     Renderer, SceneProgram,
 };
 use engine_shell::{
-    DriverPreference, Event, InputSnapshot, Keycode, ShellApp, ShellConfig, pace_until,
+    DriverPreference, Event, InputSnapshot, InputState, KeyModifiers, Keycode, MouseButton,
+    ShellApp, ShellConfig, pace_until,
 };
 
+use crate::app::edit;
+use crate::app::nav::{EditorNav, NavCamera, NavGates};
+
+use super::composition::{object_references, read_placed_mesh};
 use super::view::{HubView, Layout, MENU_SIZE};
 use super::viewport;
-use super::{Hub, PreferencesStore, Screen, play_submission, push_play_crate};
+use super::{Hub, PreferencesStore, ProjectScreen, Screen, play_submission, push_play_crate};
 use editor_input::{EditorInput, Geometry};
 
 const FRAME_RATE: u32 = 60;
+
+/// The run loop's input composition (NAV-3): the editor input
+/// router and the viewport's navigation state machine in one
+/// frame-scoped owner, so the battery drives EXACTLY the
+/// composition the window loop drives. The navigation state lives
+/// HERE — never inside the play session, never inside the project
+/// screen — which is the authoring-preservation law by construction:
+/// play, pause, and stop cannot touch what they cannot reach, and
+/// the playing frames read the SESSION camera alone
+/// ([`play_submission`] takes no camera argument — the
+/// independent-cameras law's structural half). A project (re)open
+/// resets the camera to the layout default (every project starts
+/// framed at the authored view).
+#[derive(Default)]
+struct NavRouter {
+    editor_input: EditorInput,
+    nav: EditorNav,
+    /// The project-screen transition tracker (the reset-on-open
+    /// rule's own state — see [`Self::observe_screen`]).
+    was_project: bool,
+}
+
+impl NavRouter {
+    /// One frame's input batch begins (the editor router's own
+    /// begin, unchanged).
+    fn begin(&mut self, hub: &mut Hub) {
+        self.editor_input.begin(hub);
+    }
+
+    /// Marks a redraw (the loop's scale-change observation — the
+    /// editor router's own flag through the wrapper).
+    fn note_redraw(&mut self) {
+        self.editor_input.redraw = true;
+    }
+
+    /// The editor router's redraw flag.
+    fn redraw(&self) -> bool {
+        self.editor_input.redraw
+    }
+
+    /// The editor router's working-translation movement flag.
+    fn translation_moved(&self) -> bool {
+        self.editor_input.moved
+    }
+
+    /// Takes the navigation decision's refusal, if the last
+    /// gesture's correction path should surface.
+    fn take_nav_refusal(&mut self) -> Option<&'static str> {
+        self.nav.take_refusal()
+    }
+
+    /// The loop's per-frame screen observation: the project-screen
+    /// TRANSITION resets the navigation camera (every project
+    /// starts framed at the layout view — a close followed by a
+    /// reopen included; staying on the project screen through play,
+    /// pause, and stop never fires it, which is the
+    /// authoring-preservation law's other half).
+    fn observe_screen(&mut self, hub: &Hub) {
+        let project = matches!(hub.screen, Screen::Project(_));
+        if project && !self.was_project {
+            self.nav.reset();
+        }
+        self.was_project = project;
+    }
+
+    /// The current navigation camera (the submission renders through
+    /// it; the default is the layout camera, bit-identical).
+    fn nav_camera(&self) -> NavCamera {
+        self.nav.camera()
+    }
+
+    /// One event at the run loop's closure position — the NAV-3
+    /// composition: the navigation decision FIRST (the camera moves
+    /// at the event's own position), the camera push to the edit
+    /// machine at that same position (the pick follows the
+    /// navigated pose exactly as rendering does, event-ordered),
+    /// then the editor router's own routing unchanged. The push
+    /// rides every event the machine could pick through; a
+    /// navigation gesture's pointer ownership rides beside it, so
+    /// the machine's press refuses while a gesture is live (the
+    /// never-fight contract's navigation half).
+    fn route(
+        &mut self,
+        event: &Event,
+        input: &mut InputState,
+        geometry: Geometry,
+        hub: &mut Hub,
+        clipboard_text: &impl Fn() -> Result<String, String>,
+        picker_open: bool,
+    ) -> Geometry {
+        self.nav.observe(
+            event,
+            &Self::gates(event, input, geometry, hub, picker_open),
+        );
+        if let Screen::Project(state) = &mut hub.screen {
+            state
+                .edit
+                .set_view_camera(self.nav.camera(), self.nav.gesture_active());
+        }
+        self.editor_input
+            .route_event(event, input, geometry, hub, clipboard_text, picker_open)
+    }
+
+    /// The never-fight summary for one event: the hub's channel
+    /// states read out where the router sits, the press's chrome
+    /// hit-test, the effective viewport ownership (the live owner,
+    /// or the owner the editor router's per-event re-assert
+    /// establishes after a focus reset — the re-assert runs inside
+    /// `route_event` below, so a press at this position is judged by
+    /// what it establishes, the same effective-owner rule the edit
+    /// drag applies), and the frame-selected bounds for a fresh F
+    /// press alone.
+    fn gates(
+        event: &Event,
+        input: &InputState,
+        geometry: Geometry,
+        hub: &Hub,
+        picker_open: bool,
+    ) -> NavGates {
+        let project = matches!(hub.screen, Screen::Project(_));
+        let (play_live, import_live, entry_live, drag_in_flight) = match &hub.screen {
+            Screen::Project(state) => (
+                state.play.is_some(),
+                state.import.is_some(),
+                state.inspector.is_active(),
+                state.edit.drag_in_flight(),
+            ),
+            _ => (false, false, false, false),
+        };
+        let viewport_owned = input.focus_owner() == Some(edit::VIEWPORT)
+            || (input.focus_owner().is_none() && project && !picker_open);
+        // The chrome hit-test for the POINTER gestures the router
+        // feeds: the middle press at its press position, the WHEEL at
+        // its own cursor position (the pr288 MEDIUM — the wheel is
+        // pointer input over chrome like any press; a panel's region
+        // owns it).
+        let over_chrome = match event {
+            Event::MouseButtonDown {
+                mouse_btn: MouseButton::Middle,
+                x,
+                y,
+                ..
+            } => geometry.layout().chrome_at(hub, geometry.logical, [*x, *y]),
+            Event::MouseWheel {
+                mouse_x, mouse_y, ..
+            } => geometry
+                .layout()
+                .chrome_at(hub, geometry.logical, [*mouse_x, *mouse_y]),
+            _ => false,
+        };
+        let picker_live = picker_open || hub.browse_requested;
+        // The frame-eligible PREFILTER (the pr288 LOW-2): the bounds
+        // derivation runs only for a fresh F the channel summary
+        // already reads as eligible — the plain-key check plus the
+        // free channels; the DECISION stays nav.rs's `frame_free`
+        // (which alone adds the live-gesture bit the router cannot
+        // see — a prefilter-passing F under a live gesture computes
+        // bounds and refuses, the documented residual waste).
+        let frame_eligible = project
+            && !play_live
+            && !import_live
+            && !entry_live
+            && !drag_in_flight
+            && !picker_live
+            && !keymod_holds_shortcuts(event);
+        let selected_bounds = if let Event::KeyDown {
+            keycode: Some(Keycode::F),
+            repeat: false,
+            ..
+        } = event
+            && frame_eligible
+        {
+            match &hub.screen {
+                Screen::Project(state) => selected_world_bounds(state),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        NavGates {
+            project_screen: project,
+            play_live,
+            import_live,
+            entry_live,
+            drag_in_flight,
+            picker_live,
+            over_chrome,
+            viewport_owned,
+            shift_held: input.is_held(Keycode::LShift) || input.is_held(Keycode::RShift),
+            extent: geometry.extent,
+            selected_bounds,
+        }
+    }
+}
+
+/// Whether a key event carries a shortcut modifier (the
+/// frame-eligible prefilter's plain-key check — the same modifier
+/// set nav.rs's `frame_free` refuses).
+fn keymod_holds_shortcuts(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::KeyDown { keymod, .. } if keymod.intersects(
+            KeyModifiers::LCTRLMOD
+                | KeyModifiers::RCTRLMOD
+                | KeyModifiers::LGUIMOD
+                | KeyModifiers::RGUIMOD
+                | KeyModifiers::LALTMOD
+                | KeyModifiers::RALTMOD
+                | KeyModifiers::LSHIFTMOD
+                | KeyModifiers::RSHIFTMOD,
+        )
+    )
+}
+
+/// The frame-selected target's world bounds — the PICK-BOUNDS law:
+/// what the frame shows is what the pick selects. A mesh-placed
+/// object (its placement holding at its current pose — the
+/// box-suppression condition the editing frame itself consults)
+/// frames its MESH's world AABB, the visible extent the placement
+/// renders (the composition's own bounds law: mesh bounds + the
+/// placement translation); every other object frames its crate box
+/// (the pick's own slab target). A refused mesh read falls back to
+/// the box (the frame still serves the visible extent); `None` for
+/// no selection or a stale id (the refusal names the correction
+/// path).
+fn selected_world_bounds(state: &ProjectScreen) -> Option<([f32; 3], [f32; 3])> {
+    let id = state.outliner.selected()?;
+    let translation = state.current_translation(id)?;
+    let objects = state.service.objects();
+    let held = state.edit.held();
+    let working = state.edit.translation();
+    if !state.placement_holds(id, translation) {
+        return viewport::object_world_box(objects, held, working, id);
+    }
+    let object = objects.iter().find(|object| object.id == id)?;
+    let mut bounds: Option<([f32; 3], [f32; 3])> = None;
+    for reference in &object_references(&state.service, object) {
+        let Ok(mesh) = read_placed_mesh(&state.service, reference) else {
+            continue;
+        };
+        let min = std::array::from_fn(|axis| mesh.bounds.min[axis] + translation[axis]);
+        let max = std::array::from_fn(|axis| mesh.bounds.max[axis] + translation[axis]);
+        bounds = Some(match bounds {
+            None => (min, max),
+            Some((mut low, mut high)) => {
+                for axis in 0..3 {
+                    low[axis] = low[axis].min(min[axis]);
+                    high[axis] = high[axis].max(max[axis]);
+                }
+                (low, high)
+            }
+        });
+    }
+    bounds.or_else(|| viewport::object_world_box(objects, held, working, id))
+}
 
 /// Opens the desktop hub and closes the active campaign before returning.
 pub fn run_hub() -> Result<(), String> {
@@ -110,14 +370,14 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         logical: app.window_size(),
         content_scale: read_content_scale(),
     };
-    let mut editor_input = EditorInput::default();
+    let mut router = NavRouter::default();
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(FRAME_RATE));
     let mut picker: Option<Receiver<engine_shell::dialog::PathSelection>> = None;
     let mut quit_requested = false;
     while !hub.quit {
         let target = Instant::now() + frame_interval;
         let frame_start = Instant::now();
-        editor_input.begin(hub);
+        router.begin(hub);
         let browse_open = picker.is_some();
         app.frame_into_with_events(&mut snapshot, |event, input| {
             if matches!(
@@ -125,21 +385,19 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 Event::Display { .. } | Event::Window { .. } | Event::Unknown { .. }
             ) {
                 let content_scale = read_content_scale();
-                editor_input.redraw |= content_scale != geometry.content_scale;
-                geometry.content_scale = content_scale;
+                if content_scale != geometry.content_scale {
+                    router.note_redraw();
+                    geometry.content_scale = content_scale;
+                }
             }
             if event.get_window_id() == Some(window) && !hub.quit && !input.quit_requested() {
                 // The focus-owner re-assert rides every event through
-                // route_event, picker or not; only the router half is
-                // gated while a native dialog owns input.
-                geometry = editor_input.route_event(
-                    event,
-                    input,
-                    geometry,
-                    hub,
-                    &clipboard_text,
-                    browse_open,
-                );
+                // route (the editor router's own head), picker or not;
+                // only the router half is gated while a native dialog
+                // owns input. NAV-3: the navigation decision and the
+                // camera push ride the same event position FIRST —
+                // see `NavRouter::route`.
+                geometry = router.route(event, input, geometry, hub, &clipboard_text, browse_open);
             }
         });
         quit_requested |= snapshot.quit_requested;
@@ -173,6 +431,15 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             picker = Some(app.show_path_dialog(kind, directory));
             continue;
         }
+        // NAV-3: the screen observation resets the navigation camera
+        // at every project (re)open (see `NavRouter::observe_screen`),
+        // and the navigation decisions' refusals surface in the hub's
+        // error line — the same place every other editor refusal
+        // surfaces (the frame-selected correction path).
+        router.observe_screen(hub);
+        if let Some(text) = router.take_nav_refusal() {
+            hub.error = Some(text.to_owned());
+        }
         let wants_text = hub.path_focused() || hub.inspector_active();
         match (wants_text, text_input.is_active(app.window())) {
             (true, false) => text_input.start(app.window()),
@@ -186,12 +453,12 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             content_scale: read_content_scale(),
         };
         let redraw = picker_finished
-            || editor_input.redraw
+            || router.redraw()
             || view.extent != extent
             || live_geometry != geometry;
         geometry = live_geometry;
         let layout = geometry.layout();
-        let translation_moved = editor_input.moved;
+        let translation_moved = router.translation_moved();
         let project_screen = matches!(hub.screen, Screen::Project(_));
         let playing = hub.playing();
         let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
@@ -324,7 +591,13 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             play_submission(aspect, extent, &play_world, &view.vertices, play)
         } else if project_screen {
             let aspect = extent.0 as f32 / extent.1 as f32;
-            viewport::project_submission(aspect, extent, &crate_vertices, &view.vertices)
+            viewport::project_submission(
+                router.nav_camera(),
+                aspect,
+                extent,
+                &crate_vertices,
+                &view.vertices,
+            )
         } else {
             FrameSubmission {
                 camera: FrameCamera {
@@ -360,3 +633,735 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
 /// The playing frame's player-proxy color — the demos' own
 /// player-proxy convention (`player_demo`'s third-person body box).
 const PLAYER_PROXY_COLOR: [f32; 3] = [0.20, 0.80, 0.35];
+
+#[cfg(test)]
+mod tests {
+    use super::editor_input::Geometry;
+    use super::*;
+    use crate::app::hub::battery::tests::{pointer_pixel, scratch_root, test_hub};
+    use crate::app::hub::{Action, ProjectChoice};
+    use crate::app::nav::NavCamera;
+    use crate::app::viewport;
+    use engine_shell::{KeyModifiers, MouseButton, MouseState, MouseWheelDirection};
+
+    /// The battery's window: the launch extent (renderer pixels ==
+    /// SDL points — the router's own test precedent).
+    const EXTENT: (u32, u32) = MENU_SIZE;
+
+    const LAUNCH: Geometry = Geometry {
+        extent: (780, 460),
+        logical: (780, 460),
+        content_scale: 1.0,
+    };
+
+    /// One run-loop frame's closure shape, through the NAV ROUTER:
+    /// the shell processes the event into `input`, then the router
+    /// takes it — the navigation decision and the camera push at
+    /// the event's position, then the editor router — exactly the
+    /// composition `run_window`'s closure drives.
+    fn pump(
+        router: &mut NavRouter,
+        input: &mut InputState,
+        geometry: &mut Geometry,
+        hub: &mut Hub,
+        event: Event,
+    ) {
+        input.process(&event);
+        *geometry = router.route(&event, input, *geometry, hub, &|| Ok(String::new()), false);
+    }
+
+    /// One frame's post-batch step (the loop's own order): the
+    /// screen transition's navigation reset and the refusal
+    /// surfacing.
+    fn frame_end(router: &mut NavRouter, hub: &mut Hub) {
+        router.observe_screen(hub);
+        if let Some(text) = router.take_nav_refusal() {
+            hub.error = Some(text.to_owned());
+        }
+    }
+
+    /// A hub with a project open, the router and shell state the
+    /// loop holds, and the viewport owning focus (the project
+    /// screen's re-asserted owner).
+    fn editor() -> (std::path::PathBuf, Hub, NavRouter, InputState, Geometry) {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut router = NavRouter::default();
+        let mut input = InputState::new();
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        // The loop's baseline: the real `run_window` holds its router
+        // from the FIRST frame (the Home screen), so the
+        // project-open transition the helper just made through the
+        // hub has already been observed by the time events route.
+        // Establishing `was_project` here joins the loop mid-session
+        // exactly as a frame at the open would have left it —
+        // without this, the helper's first `frame_end` would see a
+        // spurious transition and reset the camera the fixture is
+        // about to navigate.
+        router.observe_screen(&hub);
+        (root, hub, router, input, LAUNCH)
+    }
+
+    fn middle(down: bool) -> Event {
+        if down {
+            Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Middle,
+                clicks: 1,
+                x: 390.0,
+                y: 230.0,
+            }
+        } else {
+            Event::MouseButtonUp {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Middle,
+                clicks: 1,
+                x: 390.0,
+                y: 230.0,
+            }
+        }
+    }
+
+    fn motion(dx: f32, dy: f32) -> Event {
+        Event::MouseMotion {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            mousestate: MouseState::from_sdl_state(0),
+            x: 390.0,
+            y: 230.0,
+            xrel: dx,
+            yrel: dy,
+        }
+    }
+
+    fn wheel(y: f32) -> Event {
+        wheel_at(y, [390.0, 230.0])
+    }
+
+    fn wheel_at(y: f32, point: [f32; 2]) -> Event {
+        Event::MouseWheel {
+            timestamp: 0,
+            window_id: 1,
+            which: 0,
+            x: 0.0,
+            y,
+            direction: MouseWheelDirection::Normal,
+            mouse_x: point[0],
+            mouse_y: point[1],
+            integer_x: 0,
+            integer_y: 0,
+        }
+    }
+
+    fn key_f() -> Event {
+        Event::KeyDown {
+            timestamp: 0,
+            window_id: 1,
+            keycode: Some(Keycode::F),
+            scancode: None,
+            keymod: KeyModifiers::empty(),
+            repeat: false,
+            which: 0,
+            raw: 0,
+        }
+    }
+
+    /// One triple's raw bits — the bit-identity assertions' own
+    /// read (arrays carry no `to_bits`).
+    fn bits(triple: [f32; 3]) -> [u32; 3] {
+        triple.map(f32::to_bits)
+    }
+
+    fn text(text: &str) -> Event {
+        Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        }
+    }
+
+    fn left(down: bool, point: [f32; 2]) -> Event {
+        if down {
+            Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x: point[0],
+                y: point[1],
+            }
+        } else {
+            Event::MouseButtonUp {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x: point[0],
+                y: point[1],
+            }
+        }
+    }
+
+    /// A world point's renderer pixel through a NAVIGATED camera —
+    /// the battery's `pointer_pixel` generalized over the pose (the
+    /// same column-major clip product, inverted to pixels).
+    fn pointer_pixel_for(camera: NavCamera, point: [f32; 3]) -> [f32; 2] {
+        let extent = MENU_SIZE;
+        let aspect = extent.0 as f32 / extent.1 as f32;
+        let view_proj = viewport::view_projection_for(&camera, aspect);
+        let mut clip = [0.0f32; 4];
+        for row in 0..4 {
+            clip[row] = view_proj[0][row] * point[0]
+                + view_proj[1][row] * point[1]
+                + view_proj[2][row] * point[2]
+                + view_proj[3][row];
+        }
+        [
+            (clip[0] / clip[3] + 1.0) * 0.5 * extent.0 as f32,
+            (1.0 - clip[1] / clip[3]) * 0.5 * extent.1 as f32,
+        ]
+    }
+
+    /// The un-navigated router's camera is the layout camera,
+    /// bit-for-bit — every pre-NAV-3 camera witness holds through
+    /// the router's own composition.
+    #[test]
+    fn the_router_is_born_at_the_layout_camera() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        // A frame with an idle event batch changes nothing.
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            motion(0.0, 0.0),
+        );
+        frame_end(&mut router, &mut hub);
+        let camera = router.nav_camera();
+        assert_eq!(bits(camera.eye()), bits(viewport::EDITOR_EYE));
+        assert_eq!(bits(camera.target()), bits(viewport::EDITOR_TARGET));
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// ORBIT through the live router: the world follows the hand
+    /// (the eye moves, the target never does), and the camera the
+    /// frame SUBMITS is the navigated one — the submission's
+    /// view-projection rides the router's pose.
+    #[test]
+    fn orbit_follows_the_hand_through_the_run_loop_router() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        let target = router.nav_camera().target();
+        for event in [middle(true), motion(200.0, 0.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        frame_end(&mut router, &mut hub);
+        let camera = router.nav_camera();
+        assert_ne!(
+            bits(camera.eye()),
+            bits(viewport::EDITOR_EYE),
+            "the orbit moved the eye"
+        );
+        assert_eq!(camera.target(), target, "the orbit held the target");
+        let aspect = EXTENT.0 as f32 / EXTENT.1 as f32;
+        assert_ne!(
+            viewport::view_projection_for(&camera, aspect),
+            viewport::editor_view_projection(aspect),
+            "the submission's view-projection follows the navigated pose"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// THE PICK FOLLOWS THE NAVIGATED CAMERA: after a quarter-turn
+    /// orbit, a press at the crate's NEW screen position (derived
+    /// through the navigated camera's own projection) selects and
+    /// drags it — the click lands where the author sees the crate.
+    #[test]
+    fn the_pick_follows_the_navigated_camera() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        for event in [middle(true), motion(200.0, 0.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        let camera = router.nav_camera();
+        // The fixture's precondition: the orbit genuinely moved the
+        // camera (the witness's own teeth — a pick that ignored the
+        // camera would pass vacuously against an unmoved pose).
+        assert_ne!(
+            bits(camera.eye()),
+            bits(viewport::EDITOR_EYE),
+            "the fixture navigated before pressing"
+        );
+        // Where the crate's center lands under the navigated pose.
+        let crate_point = pointer_pixel_for(camera, [0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray_for(&camera, crate_point, EXTENT);
+        assert!(
+            viewport::ray_hits_crate(origin, direction, [0.0, 0.0, 0.0]),
+            "the fixture's press aims at the crate under the navigated camera"
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            left(true, crate_point),
+        );
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert!(state.edit.selected(), "the press selected the crate");
+        assert!(state.edit.drag_in_flight(), "the press armed the drag");
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            left(false, crate_point),
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A left press during a live orbit refuses the drag — the
+    /// navigation gesture owns the pointer (the never-fight
+    /// contract's navigation half), and no undo entry mints.
+    #[test]
+    fn a_left_press_during_a_live_orbit_refuses_the_drag() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            middle(true),
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            left(true, crate_point),
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            motion(60.0, 0.0),
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            left(false, crate_point),
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            middle(false),
+        );
+        frame_end(&mut router, &mut hub);
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert!(
+            !state.edit.drag_in_flight(),
+            "the press during the orbit never armed a drag"
+        );
+        assert_eq!(state.undo_depth(), 0, "no undo entry minted");
+        assert!(
+            bits(router.nav_camera().eye()) != bits(viewport::EDITOR_EYE),
+            "the orbit itself kept moving the camera"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Navigation refuses while a crate drag is in flight — the
+    /// gesture in progress owns the pointer — and resumes after the
+    /// release.
+    #[test]
+    fn navigation_refuses_while_the_crate_drag_is_in_flight() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            left(true, crate_point),
+        );
+        assert!(
+            matches!(&hub.screen, Screen::Project(state) if state.edit.drag_in_flight()),
+            "the fixture armed the drag"
+        );
+        for event in [middle(true), motion(200.0, 0.0), middle(false), wheel(1.0)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the drag in flight owns the pointer"
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            left(false, crate_point),
+        );
+        for event in [middle(true), motion(200.0, 0.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_ne!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the release returned the pointer; the orbit resumed"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// F is the KEYBOARD's to give: while an inspector entry is
+    /// live the F types into the draft and never frames — and the
+    /// wheel (the pointer's channel) still zooms beside it.
+    #[test]
+    fn f_types_into_a_live_entry_and_never_frames() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        // Select the crate, then begin an entry on the translation
+        // group's X field (the panel's own press flow).
+        let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            left(true, crate_point),
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            left(false, crate_point),
+        );
+        let field = geometry.layout().inspector_field(0).center();
+        for event in [left(true, field), left(false, field)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert!(
+            matches!(&hub.screen, Screen::Project(state) if state.inspector.is_active()),
+            "the field press began the entry"
+        );
+        for event in [key_f(), text("F")] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert_eq!(state.inspector.draft(), "F", "the entry received the F");
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the entry owned the keyboard; nothing framed"
+        );
+        pump(&mut router, &mut input, &mut geometry, &mut hub, wheel(1.0));
+        assert_ne!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the wheel is the pointer's channel — it zooms beside the entry"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// FRAME-SELECTED through the router: F with a selection frames
+    /// the selected object's pick bounds (the crate box's center),
+    /// and F with nothing selected surfaces the correction path in
+    /// the hub's error line.
+    #[test]
+    fn frame_selected_frames_the_selection_and_refuses_without_one() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        // Nothing selected: the machine holds the first object but
+        // the outliner's slot is empty until a selection names one.
+        pump(&mut router, &mut input, &mut geometry, &mut hub, key_f());
+        frame_end(&mut router, &mut hub);
+        assert_eq!(
+            router.nav_camera().target(),
+            viewport::EDITOR_TARGET,
+            "nothing framed without a selection"
+        );
+        assert_eq!(
+            hub.error.as_deref(),
+            Some("Select an object to frame it."),
+            "the correction path surfaces in the error line"
+        );
+        // The error line holds until the next hub gesture clears it
+        // (the hub's own convention — a successful frame is not a
+        // hub action); the fixture clears it as that gesture would.
+        hub.error = None;
+        // Select the crate, then frame: the target centers on the
+        // crate box's center ([0, 0.5, 0] at the born translation).
+        let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
+        for event in [left(true, crate_point), left(false, crate_point), key_f()] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        frame_end(&mut router, &mut hub);
+        assert_eq!(
+            router.nav_camera().target(),
+            [0.0, 0.5, 0.0],
+            "the frame centered the crate box"
+        );
+        assert_ne!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the frame re-placed the eye at the framing distance"
+        );
+        assert!(hub.error.is_none(), "the framed press cleared nothing");
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// THE AUTHORING-STATE PRESERVATION WITNESS (the charter's
+    /// Phase-3 preservation shape): the navigated camera, the
+    /// selection, and the working translation survive play, pause,
+    /// a paused step, and stop BIT-IDENTICALLY — and while the
+    /// session is live (running or paused) the play surface owns
+    /// input: the orbit refuses.
+    #[test]
+    fn the_authoring_state_survives_play_pause_step_and_stop() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        // Select the crate and orbit past the layout pose.
+        let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
+        for event in [left(true, crate_point), left(false, crate_point)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        for event in [middle(true), motion(120.0, 30.0), wheel(1.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        let navigated = router.nav_camera();
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        let selected = state.outliner.selected();
+        let working = state.edit.translation();
+        assert!(selected.is_some(), "the fixture selected the crate");
+        assert_ne!(
+            bits(navigated.eye()),
+            bits(viewport::EDITOR_EYE),
+            "the fixture navigated past the layout pose"
+        );
+        // Play: the session derives from the working translation;
+        // the play surface owns input while it lives.
+        hub.apply(Action::Play);
+        assert!(hub.playing());
+        for event in [
+            middle(true),
+            motion(200.0, 0.0),
+            middle(false),
+            wheel(-1.0),
+            key_f(),
+        ] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(navigated.eye()),
+            "the running session owns input; the camera holds"
+        );
+        // Pause (the session still owns input — not the editor), one
+        // paused step, then stop: the authored state returns exactly.
+        hub.apply(Action::Pause);
+        for event in [middle(true), motion(200.0, 0.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(navigated.eye()),
+            "the paused session still owns input"
+        );
+        hub.apply(Action::Step);
+        hub.apply(Action::Stop);
+        let Screen::Project(state) = &hub.screen else {
+            panic!("stop returns the project screen");
+        };
+        assert_eq!(
+            state.outliner.selected(),
+            selected,
+            "the selection survived the session"
+        );
+        assert_eq!(
+            state.edit.translation(),
+            working,
+            "the working translation survived the session"
+        );
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(navigated.eye()),
+            "the navigated camera survived the session bit-identically"
+        );
+        // The editor surface resumes: the orbit works again.
+        for event in [middle(true), motion(60.0, 0.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_ne!(
+            bits(router.nav_camera().eye()),
+            bits(navigated.eye()),
+            "the stop returned the pointer; the orbit resumed"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The reset-on-open rule through the loop's own screen
+    /// observation: closing and reopening the project returns the
+    /// layout camera.
+    #[test]
+    fn closing_and_reopening_a_project_resets_the_camera() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        for event in [middle(true), motion(200.0, 0.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        frame_end(&mut router, &mut hub);
+        assert_ne!(bits(router.nav_camera().eye()), bits(viewport::EDITOR_EYE));
+        hub.apply(Action::Close);
+        frame_end(&mut router, &mut hub);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Second").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        frame_end(&mut router, &mut hub);
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the reopened project starts at the layout camera"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// PR-288 MEDIUM, RED-first: the wheel is POINTER input — a
+    /// panel's region owns it over the viewport (DECISIONS
+    /// #NAV3-PHASE-3 ruling 4: "a panel's region owns all pointer
+    /// input over it, the wheel included"). A wheel over the
+    /// outliner panel must refuse; the same wheel over the viewport
+    /// zooms.
+    #[test]
+    fn the_wheel_refuses_over_chrome_through_the_router() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        let outliner = geometry.layout().outliner().center();
+        assert!(
+            geometry
+                .layout()
+                .chrome_at(&hub, geometry.logical, outliner),
+            "the fixture's wheel point is over the outliner panel"
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            wheel_at(1.0, outliner),
+        );
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the outliner's region owns the wheel over it — the scene does not zoom"
+        );
+        pump(&mut router, &mut input, &mut geometry, &mut hub, wheel(1.0));
+        assert_ne!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the same wheel over the viewport zooms"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// PR-288 LOW-1, RED-first: a live gesture ENDS when another
+    /// surface takes the pointer — an orbit in flight when the play
+    /// session starts holds the camera from the session's first
+    /// frame (the play surface owns input for the session's whole
+    /// life, not for gesture STARTS alone), and the gesture does
+    /// not resurrect after the stop (a fresh press re-arms it).
+    #[test]
+    fn a_live_orbit_ends_when_the_play_session_takes_the_pointer() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            middle(true),
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            motion(60.0, 0.0),
+        );
+        let orbiting = router.nav_camera();
+        assert_ne!(
+            bits(orbiting.eye()),
+            bits(viewport::EDITOR_EYE),
+            "the fixture's orbit is live"
+        );
+        // The session takes the pointer (the Play press is a chrome
+        // press routed through the hub's button path, not the nav
+        // machine): from the session's first frame the camera holds.
+        hub.apply(Action::Play);
+        assert!(hub.playing());
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            motion(200.0, 0.0),
+        );
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(orbiting.eye()),
+            "the live session owns the pointer; the orbit's motion holds"
+        );
+        hub.apply(Action::Stop);
+        // The gesture was CANCELLED at the takeover, not suspended:
+        // motion after the stop does not resurrect it, but a fresh
+        // press re-arms navigation exactly as before.
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            motion(200.0, 0.0),
+        );
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(orbiting.eye()),
+            "the cancelled gesture does not resurrect after the stop"
+        );
+        for event in [middle(true), motion(60.0, 0.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_ne!(
+            bits(router.nav_camera().eye()),
+            bits(orbiting.eye()),
+            "a fresh press re-arms navigation after the stop"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

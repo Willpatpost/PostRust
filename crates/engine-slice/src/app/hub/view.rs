@@ -341,6 +341,12 @@ impl HubView {
                 for (index, (heading, instruction)) in [
                     ("Create", "Choose New Project and name a new folder."),
                     ("Reopen", "Use the original folder or Recent Projects."),
+                    (
+                        "Navigate",
+                        // NAV-3: the Phase-3 gesture map — the same
+                        // bindings the router's decisions own.
+                        "Middle-drag orbits, Shift+middle pans, the wheel zooms, F frames the selection.",
+                    ),
                     ("Finish", "Close Project returns to the hub."),
                 ]
                 .into_iter()

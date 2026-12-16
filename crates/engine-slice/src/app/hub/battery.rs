@@ -1604,6 +1604,7 @@ pub(super) mod tests {
         // (field-for-field — the same day-preset light, the same
         // off passes; `SceneFrame` carries non-PartialEq layers).
         let editor = viewport::project_submission(
+            crate::app::nav::NavCamera::default(),
             MENU_SIZE.0 as f32 / MENU_SIZE.1 as f32,
             MENU_SIZE,
             &[],
