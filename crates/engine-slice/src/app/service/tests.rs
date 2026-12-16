@@ -4042,9 +4042,124 @@ fn p0e2_c_multi_object_history_recovers_in_revision_order() {
     remove_scratch_root(&root);
 }
 
+/// WITNESS (P0-EDITOR-2 PHASE 2 — the owner's item-4 authorized
+/// shape: reject newly authored zero scale through all editing
+/// paths): every scale EDIT door refuses a zero axis typed (the
+/// value op and the inspector's numeric commit — the gesture path
+/// already holds at zero, the F landing), while an EXISTING save
+/// that carries a zero scale still OPENS unchanged and repairs
+/// through the same door (the decode and the raw-save doors stay
+/// permissive — the repair is a nonzero value).
+#[cfg(feature = "presentation")]
+#[test]
+fn p0e2_trs_newly_authored_zero_scale_refuses_at_every_edit_door() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    // The value-op door: every zero-axis shape refuses typed,
+    // nothing appended.
+    let refusal = service.set_object_scale(id, [0.0, 1.0, 1.0]).unwrap_err();
+    assert!(
+        refusal.to_string().contains("cannot be zero"),
+        "the value op names the singular rule: {refusal}"
+    );
+    let refusal = service.set_object_scale(id, [2.0, 0.0, 2.0]).unwrap_err();
+    assert!(refusal.to_string().contains("cannot be zero"));
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [1.0, 1.0, 1.0],
+        "the refused edits installed nothing"
+    );
+    // The value-op door's control: the nonzero repair through the
+    // same door is accepted (the door refuses exactly the zero
+    // axis, never the scale itself).
+    service.set_object_scale(id, [2.0, 3.0, 4.0]).unwrap();
+    // An EXISTING save that carries a zero scale still OPENS
+    // unchanged and repairs through the same door (the decode and
+    // the raw-save doors stay permissive — the repair is a nonzero
+    // value).
+    let zero = {
+        let mut object = service.object_with(id).unwrap().clone();
+        object.scale = [0.0, 1.0, 1.0];
+        object
+    };
+    let edited = service.document().with_object(zero).unwrap();
+    service.save_document(&edited).unwrap();
+    service.close().unwrap();
+    let mut reopened = ProjectService::open(&dir).unwrap();
+    assert_eq!(
+        reopened.object_with(id).unwrap().scale,
+        [0.0, 1.0, 1.0],
+        "the existing zero-scale save opens unchanged (the decode stays permissive)"
+    );
+    reopened
+        .set_object_scale(id, [1.0, 1.0, 1.0])
+        .unwrap()
+        .changed
+        .then_some(())
+        .expect("the repair through the same door is accepted");
+    reopened.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (P0-EDITOR-2 PHASE 2 — the inverse-unavailable
+/// refusal): a SINGULAR new parent chain (a zero scale axis up it)
+/// makes the world-preserving local underivable — the reparent
+/// refuses typed BEFORE any arithmetic (nothing installed), and the
+/// repaired parent (a nonzero scale through the edit door) accepts
+/// the same reparent.
+#[cfg(feature = "presentation")]
+#[test]
+fn p0e2_trs_a_singular_parent_chain_refuses_the_reparent() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let parent = service.object().id;
+    let child = service
+        .create_object("Child".to_owned(), [1.0, 0.0, 0.0])
+        .unwrap();
+    // The singular parent: a raw-saved zero scale axis (the edit
+    // doors refuse authoring it — the raw save door is the
+    // existing-save form).
+    let singular = {
+        let mut object = service.object_with(parent).unwrap().clone();
+        object.scale = [1.0, 0.0, 1.0];
+        object
+    };
+    let edited = service.document().with_object(singular).unwrap();
+    service.save_document(&edited).unwrap();
+    let refusal = service
+        .set_object_parent(child, Some(parent))
+        .expect_err("the singular parent chain refuses the reparent");
+    assert!(
+        refusal.to_string().contains("singular"),
+        "the refusal names the inverse-unavailable rule: {refusal}"
+    );
+    assert_eq!(
+        service.object_with(child).unwrap().parent,
+        None,
+        "the refused op installed nothing"
+    );
+    assert_eq!(
+        service.object_with(child).unwrap().translation,
+        [1.0, 0.0, 0.0],
+        "the refused op installed NEITHER field"
+    );
+    // The repair: a nonzero scale through the edit door, then the
+    // same reparent accepts (the world preserved within the
+    // tolerance — the chain is translation-contributing again).
+    service.set_object_scale(parent, [1.0, 1.0, 1.0]).unwrap();
+    service.set_object_parent(child, Some(parent)).unwrap();
+    assert_eq!(service.object_with(child).unwrap().parent, Some(parent));
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
+
 /// WITNESS (D — the owner's fourth case, the codex probe
 /// `local_review_descendant_world`): the reparent's
-/// world-preservation tolerance covers the ENTIRE affected subtree —/// a descendant whose composed world cannot be preserved within the
+/// world-preservation tolerance covers the ENTIRE affected subtree —
+/// a descendant whose composed world cannot be preserved within the
 /// 1e-3 per-axis tolerance refuses the op ATOMICALLY (nothing
 /// installed, descendant locals untouched), never the silent
 /// catastrophic displacement the base tree produced (the child at

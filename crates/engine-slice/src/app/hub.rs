@@ -797,6 +797,23 @@ impl ProjectScreen {
                             self.refusal = Some(error.to_string());
                         }
                     } else {
+                        // P0-EDITOR-2 PHASE 2 (the owner's item-4
+                        // authorized shape — reject newly authored
+                        // zero scale through all editing paths): a
+                        // zero scale axis is the SINGULAR transform
+                        // (the inverse-unavailable case every
+                        // composed operation refuses on); the
+                        // numeric door refuses it typed, the working
+                        // state untouched (the last valid value
+                        // holds — the repair is a nonzero value).
+                        if value == 0.0 {
+                            self.refusal = Some(
+                                "a scale axis cannot be zero (the transform would be \
+                                 singular) — set a nonzero value"
+                                    .to_owned(),
+                            );
+                            return;
+                        }
                         self.edit.restore_scale(after);
                         if let Err(error) = self.service.record_completed_scale(id, before, after) {
                             self.refusal = Some(error.to_string());

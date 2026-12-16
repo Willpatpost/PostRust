@@ -5575,7 +5575,131 @@ findings set, not this lane's amended scope); the warmed play frame's
 ~1 allocation per tick (Astra's `editor_probe_warmed_play_allocations`)
 is the performance lane's territory.
 
+## P0-EDITOR-2-PHASE-2 — the staged TRS (the owner's item-4 authorized shape; lane-recorded on `ee/p0-authored-work`, stage 1)
+
+**The scope.** The owner's item 4, choose (a) with compatibility
+safeguards: world = parent_world × local (column vectors, the
+existing column-major convention); local = T × R × S with the
+existing Euler convention Ry × Rx × Rz; the determinant-sign
+winding; zero-scale refusal at edit; inverse-unavailable refusal;
+the rotation/scale/shear/near-singularity tolerances MEASURED and
+PROPOSED for ratification BEFORE enforcement; the atan2/input-math
+audit; the cross-platform determinism proofs; the deep/wide cost
+measurements; the placement-vs-collision boundary report.
+
+**Stage 1 (this landing — the composition core + the authorized
+refusals):**
+
+1. **THE COMPOSITION CORE** (`scene.rs`):
+   `local_transform_matrix` (T × R × S — the rotation through the
+   ONE tested `camera_rotation` seam, bit-portable via
+   engine-core's `sin_cos`; the per-axis scale on the rotation's
+   basis columns; the translation in the fourth column) and
+   `composed_world_transform_over` (world = parent_world × local,
+   ROOT-FIRST — the matrix-product definition's own fixed order,
+   one multiply per chain link, the forest law bounding the chain).
+   **THE TRANSLATION-ONLY BIT-PRESERVATION (the owner's own
+   compatibility safeguard):** while every contributor up the chain
+   is translation-only (no rotation, the identity scale), the
+   composed pose IS the existing child-first chain-sum — the matrix
+   is BUILT FROM it, bit-identical (the matrix product's root-first
+   adds are a different arithmetic class and would move deep
+   chains' bits; the disclosed arithmetic change stages exactly at
+   the first rotation or scale contributor). Witnessed bit-exact on
+   a 4-deep chain; the rotated-ancestor witness pins the matrix
+   path's own arithmetic (a quarter-yaw parent maps the child's
+   local +Z onto world +X — the chain-sum's raw sum superseded
+   there).
+2. **THE DETERMINANT-SIGN WINDING** (`composed_winding_sign`): the
+   closed form — det(world) = the product of the chain's per-axis
+   scale signs (every Euler rotation is proper), nested reflections
+   composing by multiplication, `0` naming the singular transform.
+   CONSUMED NOW by the inverse-unavailable refusal; the renderer's
+   winding/normals stage consumes it next (the mirrored-winding
+   rule's ready seam).
+3. **THE INVERSE-UNAVAILABLE REFUSAL**: a SINGULAR new parent chain
+   (a zero scale axis up it) refuses the reparent typed BEFORE any
+   arithmetic — the world-preserving local is underivable.
+4. **THE ZERO-SCALE EDIT REFUSAL** (the owner's explicit item):
+   every scale EDIT door refuses a zero axis typed (the service
+   value op, the inspector's numeric door — the gesture door
+   already held at zero in the F landing); an EXISTING save that
+   carries a zero scale still opens unchanged and repairs through
+   the same door (the decode and raw-save doors stay permissive).
+5. **THE MEASURED TOLERANCE PROPOSALS (PROPOSED for the owner's
+   ratification — NEVER enforced at this stage)**, from the
+   measurement battery (`p0e2_trs_the_measured_tolerance_proposals_
+   and_compose_costs`, the 30°-step rotation grid × every axis, the
+   analytic-inverse round trip, the nested rotated-scale shear
+   residual, the scale-product sweep, 256-sample medians):
+   - **Rotation/composition round trip** (world = parent × local
+     then the analytic inverse back — the reparent's own
+     arithmetic): max error **1.91e-6** → PROPOSED bound 1e-4
+     (a ~50× margin).
+   - **Shear** (the composed linear part's orthogonality residual
+     under nested rotated non-uniform scales — the
+     decompose-ability boundary): max **2.31e-7** → PROPOSED bound
+     1e-5.
+   - **Near-singularity** (the analytic inverse's reconstruction
+     error vs the scale product): < 3.1e-5 for products ≥ 7.8e-3,
+     degrading below ~5e-4 products → PROPOSED determinant floor
+     1e-2 (refuse the inverse below it), pending ratification.
+   - **Compose costs** (the matrix path, medians): ~1.8 µs at depth
+     1, ~107 µs at depth 64 — LINEAR in depth (bounded; the
+     translation-only fast path remains the chain-sum's own cost).
+     No superlinear behavior measured.
+6. **THE ATAN2/INPUT-MATH AUDIT** (the input math reaching authored
+   bytes): the ring gesture's angle recovery (`gizmo::ring_angle`)
+   uses the HOST `atan2` — the ONE recorded residual on the
+   authored-rotation path (already documented in the gizmo module:
+   cross-platform ring bits are stable only where the host calls
+   agree, the same class as the pointer ray's host `tan` and
+   `waypoint_orientation`'s `atan2`/`hypot`; the snap quantization
+   itself is libm-free by construction). The OTHER input-math
+   surfaces reaching authored bytes (the numeric fields' parse, the
+   drag anchor arithmetic, the chain-sum, the snap) are pure f32 /
+   libm-free. **The mitigation proposal (for the owner's
+   ratification, NOT implemented at this stage):** a hand-rolled
+   bit-portable `atan2` in engine-core (the `sin_cos` precedent —
+   deterministic-across-platforms by construction, a documented
+   accuracy budget) would close the residual class; the
+   correctly-rounded-vs-deterministic trade is the owner's call.
+7. **THE CROSS-PLATFORM DETERMINISM PROOFS** (the strategy the
+   renderer stage will complete): the TRS path's arithmetic is
+   fixed-order pure f32 (no libm beyond `sin_cos`, itself pinned
+   bit-portable by engine-core's witnesses); the translation-only
+   fast path preserves the chain-sum's exact bits (witnessed); the
+   winding sign is exact sign arithmetic. The remaining
+   platform-variance surface is the recorded atan2/tan residual
+   class (item 6) — the renderer stage's byte-comparison proofs
+   (the fixed-input-sequence discipline the replay batteries
+   already use) cover the rest.
+8. **THE PLACEMENT-VS-COLLISION BOUNDARY REPORT** (the owner's
+   explicit question): the editor PLACES art (the composed
+   per-object placement at the composed world pose — translation
+   only today, the recorded boundary this staging begins to lift);
+   the RUNTIME simulates ONE crate (the play session's single
+   dynamic body — `PlaySession`'s one-body solver, the player's
+   mirror colliding the body's box). The boundary today: placed
+   meshes are VISUAL (no runtime collision contribution — the
+   session's world holds the one body); the dynamic body's box is
+   its visible representation (finding 5's per-object law). The
+   TRS staging does not change the one-body contract — broader
+   physics remains subject to the existing real-scene requirement
+   (the owner's standing ruling). When the renderer stage composes
+   rotation/scale into placements, the collision question (boxes vs
+   transformed meshes) returns to the owner with measurements.
+
+**Stage 2 (the named next steps, NOT landed here):** the renderer's
+winding/normals consumption (the determinant-sign seam is ready);
+the matrix recompute in the reparent (world-pose preservation under
+rotated/scaled parents, the shear refusal at the PROPOSED
+tolerance); the Local-frame relaxation (the composed basis under
+rotated ancestors — the E-boundary's escalation resolves when the
+composed basis lands); the bit-portable atan2 (item 6's proposal).
+
 ## Engineering charter
+
 
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
