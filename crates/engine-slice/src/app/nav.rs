@@ -412,7 +412,33 @@ impl EditorNav {
     /// motion drives the live gesture's camera op; the wheel zooms
     /// when the wheel channel is free; a fresh plain F frames the
     /// selected object's bounds or refuses with the correction path.
+    /// The channels a LIVE gesture needs to keep the pointer: the
+    /// same takeover set a gesture START refuses (play, import,
+    /// picker, a crate drag) — a gesture that began legitimately
+    /// ENDS at the first event under a taken channel (the play
+    /// surface owns input for the session's whole life, not for
+    /// gesture STARTS alone). Chrome and focus ownership do NOT
+    /// cancel mid-gesture: the gesture holds its own start
+    /// conditions (the release-over-chrome law — a world drag
+    /// releases over a panel), and a keyboard entry never owned the
+    /// pointer channels.
+    fn gesture_channels(gates: &NavGates) -> bool {
+        gates.project_screen
+            && !gates.play_live
+            && !gates.import_live
+            && !gates.drag_in_flight
+            && !gates.picker_live
+    }
+
     pub(in crate::app) fn observe(&mut self, event: &Event, gates: &NavGates) {
+        // The takeover cancel rides every event's head: a live
+        // gesture whose channel was taken ends BEFORE this event's
+        // motion applies — the camera holds from the takeover's
+        // first frame, and the gesture never resurrects (a fresh
+        // press re-arms it).
+        if self.gesture.is_some() && !Self::gesture_channels(gates) {
+            self.gesture = None;
+        }
         match event {
             Event::Window {
                 win_event: WindowEvent::FocusLost | WindowEvent::Minimized,

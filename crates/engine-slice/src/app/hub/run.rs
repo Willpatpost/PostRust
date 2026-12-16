@@ -11,8 +11,8 @@ use engine_renderer::{
     Renderer, SceneProgram,
 };
 use engine_shell::{
-    DriverPreference, Event, InputSnapshot, InputState, Keycode, MouseButton, ShellApp,
-    ShellConfig, pace_until,
+    DriverPreference, Event, InputSnapshot, InputState, KeyModifiers, Keycode, MouseButton,
+    ShellApp, ShellConfig, pace_until,
 };
 
 use crate::app::edit;
@@ -156,22 +156,46 @@ impl NavRouter {
         };
         let viewport_owned = input.focus_owner() == Some(edit::VIEWPORT)
             || (input.focus_owner().is_none() && project && !picker_open);
-        let over_chrome = if let Event::MouseButtonDown {
-            mouse_btn: MouseButton::Middle,
-            x,
-            y,
-            ..
-        } = event
-        {
-            geometry.layout().chrome_at(hub, geometry.logical, [*x, *y])
-        } else {
-            false
+        // The chrome hit-test for the POINTER gestures the router
+        // feeds: the middle press at its press position, the WHEEL at
+        // its own cursor position (the pr288 MEDIUM — the wheel is
+        // pointer input over chrome like any press; a panel's region
+        // owns it).
+        let over_chrome = match event {
+            Event::MouseButtonDown {
+                mouse_btn: MouseButton::Middle,
+                x,
+                y,
+                ..
+            } => geometry.layout().chrome_at(hub, geometry.logical, [*x, *y]),
+            Event::MouseWheel {
+                mouse_x, mouse_y, ..
+            } => geometry
+                .layout()
+                .chrome_at(hub, geometry.logical, [*mouse_x, *mouse_y]),
+            _ => false,
         };
+        let picker_live = picker_open || hub.browse_requested;
+        // The frame-eligible PREFILTER (the pr288 LOW-2): the bounds
+        // derivation runs only for a fresh F the channel summary
+        // already reads as eligible — the plain-key check plus the
+        // free channels; the DECISION stays nav.rs's `frame_free`
+        // (which alone adds the live-gesture bit the router cannot
+        // see — a prefilter-passing F under a live gesture computes
+        // bounds and refuses, the documented residual waste).
+        let frame_eligible = project
+            && !play_live
+            && !import_live
+            && !entry_live
+            && !drag_in_flight
+            && !picker_live
+            && !keymod_holds_shortcuts(event);
         let selected_bounds = if let Event::KeyDown {
             keycode: Some(Keycode::F),
             repeat: false,
             ..
         } = event
+            && frame_eligible
         {
             match &hub.screen {
                 Screen::Project(state) => selected_world_bounds(state),
@@ -186,7 +210,7 @@ impl NavRouter {
             import_live,
             entry_live,
             drag_in_flight,
-            picker_live: picker_open || hub.browse_requested,
+            picker_live,
             over_chrome,
             viewport_owned,
             shift_held: input.is_held(Keycode::LShift) || input.is_held(Keycode::RShift),
@@ -194,6 +218,25 @@ impl NavRouter {
             selected_bounds,
         }
     }
+}
+
+/// Whether a key event carries a shortcut modifier (the
+/// frame-eligible prefilter's plain-key check — the same modifier
+/// set nav.rs's `frame_free` refuses).
+fn keymod_holds_shortcuts(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::KeyDown { keymod, .. } if keymod.intersects(
+            KeyModifiers::LCTRLMOD
+                | KeyModifiers::RCTRLMOD
+                | KeyModifiers::LGUIMOD
+                | KeyModifiers::RGUIMOD
+                | KeyModifiers::LALTMOD
+                | KeyModifiers::RALTMOD
+                | KeyModifiers::LSHIFTMOD
+                | KeyModifiers::RSHIFTMOD,
+        )
+    )
 }
 
 /// The frame-selected target's world bounds — the PICK-BOUNDS law:
@@ -1221,10 +1264,18 @@ mod tests {
         let (root, mut hub, mut router, mut input, mut geometry) = editor();
         let outliner = geometry.layout().outliner().center();
         assert!(
-            geometry.layout().chrome_at(&hub, geometry.logical, outliner),
+            geometry
+                .layout()
+                .chrome_at(&hub, geometry.logical, outliner),
             "the fixture's wheel point is over the outliner panel"
         );
-        pump(&mut router, &mut input, &mut geometry, &mut hub, wheel_at(1.0, outliner));
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            wheel_at(1.0, outliner),
+        );
         assert_eq!(
             bits(router.nav_camera().eye()),
             bits(viewport::EDITOR_EYE),
@@ -1249,8 +1300,20 @@ mod tests {
     #[test]
     fn a_live_orbit_ends_when_the_play_session_takes_the_pointer() {
         let (root, mut hub, mut router, mut input, mut geometry) = editor();
-        pump(&mut router, &mut input, &mut geometry, &mut hub, middle(true));
-        pump(&mut router, &mut input, &mut geometry, &mut hub, motion(60.0, 0.0));
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            middle(true),
+        );
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            motion(60.0, 0.0),
+        );
         let orbiting = router.nav_camera();
         assert_ne!(
             bits(orbiting.eye()),
@@ -1262,7 +1325,13 @@ mod tests {
         // machine): from the session's first frame the camera holds.
         hub.apply(Action::Play);
         assert!(hub.playing());
-        pump(&mut router, &mut input, &mut geometry, &mut hub, motion(200.0, 0.0));
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            motion(200.0, 0.0),
+        );
         assert_eq!(
             bits(router.nav_camera().eye()),
             bits(orbiting.eye()),
@@ -1272,7 +1341,13 @@ mod tests {
         // The gesture was CANCELLED at the takeover, not suspended:
         // motion after the stop does not resurrect it, but a fresh
         // press re-arms navigation exactly as before.
-        pump(&mut router, &mut input, &mut geometry, &mut hub, motion(200.0, 0.0));
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            motion(200.0, 0.0),
+        );
         assert_eq!(
             bits(router.nav_camera().eye()),
             bits(orbiting.eye()),
