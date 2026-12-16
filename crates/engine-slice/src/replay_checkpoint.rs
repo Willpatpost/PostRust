@@ -1529,76 +1529,136 @@ mod tests {
         );
     }
 
-    /// Doctors the driver STATE's yaw (the look state's first word
-    /// past the two position/velocity blocks — the codex probe's
-    /// exact offset): a decodable, internally consistent checkpoint
-    /// whose LOOK STATE disagrees with the report's own script —
-    /// G's shape (the digests are look-blind, so the pre-G anchor
-    /// validation passed it and the divergence only surfaced at the
-    /// first replayed tick).
-    fn doctor_state_yaw(bytes: &[u8]) -> Vec<u8> {
-        let mut doctored = bytes.to_vec();
-        let at = wire_offsets(bytes).driver_start + 43 + 24;
-        let original = f32::from_le_bytes(doctored[at..at + 4].try_into().unwrap());
-        doctored[at..at + 4].copy_from_slice(&(original + 1.0).to_le_bytes());
-        doctored
-    }
-
     /// G (the owner's 2026-12-18 directive): an exact-boundary seek
-    /// whose checkpoint carries a doctored LOOK STATE — yaw shifted
-    /// by one radian, everything else honest — must report the
-    /// divergence AT the boundary, in the `driver-look` domain,
-    /// never a silent `Match`. At the pre-fix tree the anchor
+    /// whose checkpoint carries a doctored CONTINUATION STATE must
+    /// report the divergence AT the boundary, in the `driver-look`
+    /// domain, never a silent `Match`. At the pre-fix tree the anchor
     /// validation compared only the (look-blind) trace and dynamics
     /// digests, so this shape reported `match` at 90 and
     /// first-diverging 91 (the codex probe's reproduction, retained
     /// at `codex-probes-f30aeea0.patch`).
+    ///
+    /// THE PER-FIELD DOCTOR SWEEP (the review round's LOW fold, the
+    /// directed stronger option): every field the anchor validation
+    /// compares is witnessed DOCTORED in its own arm — all six are
+    /// STORED on the checkpoint wire (none derived), so each is
+    /// doctorable at its source offset (the driver section's fixed
+    /// order: domain 39, version 4, the state 34 [position 12,
+    /// velocity 12, yaw 4, pitch 4, on-ground 1, camera 1], the
+    /// previous state 34, the hold flag, the pending-look pair, the
+    /// pending-jump flag, then the counters).
     #[test]
-    fn a_doctored_anchor_look_reports_the_boundary_tick_in_the_look_domain() {
+    fn a_doctored_anchor_continuation_field_reports_the_boundary_tick_in_the_look_domain() {
         let root = fresh_dir("finding-g-look");
         crate::replay_report::record_canonical_package(&root)
             .expect("the canonical package records");
         let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
-        std::fs::write(checkpoint_path(&root, 90), doctor_state_yaw(&good)).unwrap();
+        let offsets = wire_offsets(&good);
+        let yaw_at = offsets.driver_start + 43 + 24;
+        let pitch_at = offsets.driver_start + 43 + 28;
+        let hold_at = offsets.driver_start + 111;
+        let pending_look_yaw_at = offsets.driver_start + 112;
+        let pending_look_pitch_at = offsets.driver_start + 116;
+        let pending_jump_at = offsets.driver_start + 120;
 
-        let verdict = verify_seek(&root, 90).expect("the package reads");
-        match &verdict {
-            SeekVerdict::Execution {
-                first_tick,
-                trace,
-                dynamics,
-                look,
-            } => {
-                assert_eq!(
-                    *first_tick, 90,
-                    "the divergence is AT the anchor's boundary"
-                );
-                assert!(
-                    trace.is_none(),
-                    "the trace digest still matches (look-blind)"
-                );
-                assert!(dynamics.is_none(), "the dynamics digest still matches");
-                assert!(look.is_some(), "the look domain carries the divergence");
+        let add_one = |at: usize| {
+            move |bytes: &[u8]| {
+                let mut doctored = bytes.to_vec();
+                let original = f32::from_le_bytes(doctored[at..at + 4].try_into().unwrap());
+                doctored[at..at + 4].copy_from_slice(&(original + 1.0).to_le_bytes());
+                doctored
             }
-            other => panic!(
-                "the doctored look reports the boundary in the look domain (got {:?})",
-                other.output_lines()
+        };
+        let set_word = |at: usize| {
+            move |bytes: &[u8]| {
+                let mut doctored = bytes.to_vec();
+                doctored[at..at + 4].copy_from_slice(&1.0f32.to_le_bytes());
+                doctored
+            }
+        };
+        let set_flag = |at: usize, value: u8| {
+            move |bytes: &[u8]| {
+                let mut doctored = bytes.to_vec();
+                doctored[at] = value;
+                doctored
+            }
+        };
+        /// One field-doctor: byte surgery at a fixed offset.
+        type Doctor = Box<dyn Fn(&[u8]) -> Vec<u8>>;
+        let doctors: Vec<(&str, Doctor)> = vec![
+            (
+                "the state's yaw (the codex probe's shape)",
+                Box::new(add_one(yaw_at)),
             ),
-        }
-        assert_eq!(verdict.exit_code(), 6);
-        let lines = verdict.output_lines();
-        assert!(
-            lines.contains(&"divergence-domains driver-look".to_owned()),
-            "the domains line names the look domain: {lines:?}"
-        );
+            (
+                "the state's pitch (still inside the clamp, decodable)",
+                Box::new(add_one(pitch_at)),
+            ),
+            (
+                "the pending-look yaw word",
+                Box::new(set_word(pending_look_yaw_at)),
+            ),
+            (
+                "the pending-look pitch word",
+                Box::new(set_word(pending_look_pitch_at)),
+            ),
+            (
+                "the pending-jump flag",
+                Box::new(set_flag(pending_jump_at, 1)),
+            ),
+            (
+                "the pose-hold flag (the honest hold at a recorder boundary is SET)",
+                Box::new(set_flag(hold_at, 0)),
+            ),
+        ];
 
-        // The forward half of the same defect: a seek PAST the
-        // doctored anchor reports the SAME boundary divergence — the
-        // anchor validation runs before any replay on every seek, so
-        // the corrupt anchor is reported AT 90 on the forward path
-        // too (the pre-G tree's only signal was the first replayed
-        // tick, 91 — the anchor check now precedes and names it at
-        // the boundary).
+        for (label, doctor) in doctors {
+            std::fs::write(checkpoint_path(&root, 90), doctor(&good)).unwrap();
+            let verdict = verify_seek(&root, 90).expect("the package reads");
+            match &verdict {
+                SeekVerdict::Execution {
+                    first_tick,
+                    trace,
+                    dynamics,
+                    look,
+                } => {
+                    assert_eq!(
+                        *first_tick, 90,
+                        "{label}: the divergence is AT the anchor's boundary"
+                    );
+                    assert!(trace.is_none(), "{label}: the trace digest still matches");
+                    assert!(
+                        dynamics.is_none(),
+                        "{label}: the dynamics digest still matches"
+                    );
+                    assert!(
+                        look.is_some(),
+                        "{label}: the look domain carries the divergence"
+                    );
+                }
+                other => panic!(
+                    "{label}: the doctored field reports the boundary in the look domain \
+                     (got {:?})",
+                    other.output_lines()
+                ),
+            }
+            assert_eq!(verdict.exit_code(), 6, "{label}: the execution exit code");
+            let lines = verdict.output_lines();
+            assert!(
+                lines.contains(&"divergence-domains driver-look".to_owned()),
+                "{label}: the domains line names the look domain: {lines:?}"
+            );
+        }
+
+        // The forward half of the yaw shape (the codex probe's own
+        // signal): a seek PAST the doctored anchor reports the SAME
+        // boundary divergence — the anchor validation runs before
+        // any replay on every seek, so the corrupt anchor is reported
+        // AT 90 on the forward path too (the pre-G tree's only signal
+        // was the first replayed tick, 91 — the anchor check now
+        // precedes and names it at the boundary).
+        let yaw_doctor = add_one(yaw_at);
+        std::fs::write(checkpoint_path(&root, 90), yaw_doctor(&good)).unwrap();
         let verdict = verify_seek(&root, 91).expect("the package reads");
         match &verdict {
             SeekVerdict::Execution {
@@ -1618,6 +1678,16 @@ mod tests {
                 other.output_lines()
             ),
         }
+
+        // The honest file restored: the package verifies again.
+        std::fs::write(checkpoint_path(&root, 90), &good).unwrap();
+        let verdict = verify_seek(&root, 90).expect("the package reads");
+        assert_eq!(
+            verdict.exit_code(),
+            0,
+            "the honest anchor verifies: {:?}",
+            verdict.output_lines()
+        );
     }
 
     /// L2 (the owner's ratified ceiling): the checkpoint file's byte

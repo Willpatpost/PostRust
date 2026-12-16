@@ -5263,11 +5263,15 @@ the one-writer lane, RED-first, NO format change anywhere):**
   continuation at a boundary is derived from the report's OWN segment table
   through the exact `step_player` look application (factored as
   `engine_core::scripted_look_state` — the honest-anchor equality on every
-  boundary is the no-drift pin), and a doctored anchor (yaw, pitch, pending
-  inputs, pose hold) reports divergent AT the boundary in the new
-  `driver-look` `SeekVerdict::Execution` domain — never a silent `Match`. The
-  RED at the pre-lane base: the codex probe's shape reproduced
-  (`red-g-at-base-d5295106.log` — Match at 90, first-diverging 91).
+  boundary is the no-drift pin), and a doctored anchor reports divergent AT
+  the boundary in the new `driver-look` `SeekVerdict::Execution` domain —
+  never a silent `Match`. The witness covers EVERY compared field through
+  the per-field doctor sweep (the state's yaw and pitch, the two
+  pending-look words, the pending-jump flag, the pose hold — all six stored
+  on the wire, each doctored in its own arm, each asserting the boundary
+  divergence in the look domain). The RED at the pre-lane base: the codex
+  probe's shape reproduced (`red-g-at-base-d5295106.log` — Match at 90,
+  first-diverging 91).
 - **FINDING 3** — the dense-identity admission gates in
   `DynamicsWorld::decode`: `bodies[i].id == i` (per body) and
   `next_id == bodies.len()` (the counter), refusing typed as the house
