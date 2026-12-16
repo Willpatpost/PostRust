@@ -886,6 +886,79 @@ mod tests {
         assert!(!outcome.translation_moved);
     }
 
+    /// GIZMO-2 WITNESS (g1 the forms + g2 the constraint, the
+    /// Phase-2 design's handle geometry): with the crate SELECTED, a
+    /// press on the translation gizmo's +X SHAFT — the deterministic
+    /// handle geometry the design authors (a shaft along the world
+    /// +X axis from the box-form pivot [0, 0.5, 0], spanning x ∈
+    /// [0.45, 1.95] with a 0.045 half-thickness) — begins an
+    /// AXIS-CONSTRAINED drag: the gesture moves the working
+    /// translation ONLY on X (Y and Z hold their exact pre-gesture
+    /// bits — the constraint law), and the release commits exactly
+    /// ONE op. At the pre-Phase-2 base the press ray meets no object
+    /// box (the shaft floats where no geometry picks), so the
+    /// selection DISPLACES instead: RED there.
+    #[test]
+    fn a_press_on_the_translate_x_shaft_drags_along_x_alone() {
+        let mut machine = super::EditMachine::new(1, [0.0; 3]);
+        // Select the crate first (a click on its center — a click is
+        // not an edit).
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        assert!(machine.selected(), "the click selected the crate");
+        assert!(!machine.dirty());
+        // The press on the shaft's mid-span (the deterministic
+        // handle point, clear of the crate's own box).
+        let shaft = pixel_of([1.2, 0.5, 0.0]);
+        let outcome = machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        assert!(machine.selected(), "the shaft press keeps the selection");
+        assert!(machine.drag.is_some(), "the shaft press begins the constrained drag");
+        assert_eq!(outcome.drives, vec![super::InteractionDrive::Begin]);
+        // Motion further along +X (in world): the translation follows
+        // on X alone — Y and Z hold their exact bits (the constraint
+        // law: the handle named at the press owns the gesture).
+        let target = pixel_of([1.7, 0.5, 0.0]);
+        machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        let translation = machine.translation();
+        assert_eq!(
+            translation[1].to_bits(),
+            0.0f32.to_bits(),
+            "the constrained axis Y holds its exact bits"
+        );
+        assert_eq!(
+            translation[2].to_bits(),
+            0.0f32.to_bits(),
+            "the constrained axis Z holds its exact bits"
+        );
+        assert!(
+            (translation[0] - 0.5).abs() < 0.05,
+            "X moved by the drag's span along the shaft: {translation:?}"
+        );
+        // The release commits exactly ONE op (the one-op-per-
+        // completed-gesture law).
+        let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(outcome.drives, vec![super::InteractionDrive::End]);
+        assert_eq!(outcome.commits.len(), 1, "one op per completed gesture");
+        assert!(machine.dirty(), "the committed gesture set the dirty flag");
+        // The exact-cancellation law, per-handle: Esc mid-gesture
+        // restores the exact pre-gesture bits on every axis.
+        let mut cancelled = super::EditMachine::new(1, [0.0; 3]);
+        cancelled.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        cancelled.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        cancelled.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        cancelled.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        let outcome = cancelled.frame(&esc_cancel(), EXTENT, EXTENT, &crate_scene());
+        assert!(outcome.drives.is_empty(), "the cancel clears the frame's drives");
+        assert!(cancelled.drag.is_none(), "the cancel ends the gesture");
+        assert_eq!(
+            cancelled.translation().map(f32::to_bits),
+            [0.0f32; 3].map(f32::to_bits),
+            "the cancel restores the exact pre-gesture bits"
+        );
+        assert!(!cancelled.dirty(), "a cancelled gesture is never dirty");
+    }
+
     /// WITNESS 3 (cancellation): Esc mid-drag and focus loss mid-drag
     /// both return the crate to the EXACT pre-drag transform (bit
     /// for bit), leave NO dirty flag, and a fresh drag can begin

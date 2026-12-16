@@ -750,6 +750,52 @@ mod tests {
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+    /// WITNESS (GIZMO-2, the Phase-2 design's decision 2 — the
+    /// journal-recovery extension the reparent landing's own
+    /// pattern): a rotation or scale revision the journal holds
+    /// recovers as its OWN undo pair across restart, exactly as a
+    /// translation move or a reparent does — the transform gesture's
+    /// one-op-per-completed-gesture law survives the restart. At the
+    /// pre-Phase-2 base the walk SKIPS transform-only revisions (the
+    /// step-2 recorded choice), so this witness is RED there: the
+    /// recovered depth reads 0 where the two pairs belong.
+    #[test]
+    fn transform_revisions_recover_their_undo_pairs_across_restart() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let id = project.object().id;
+        assert!(
+            project
+                .set_object_rotation(id, [90.0, 0.0, 0.0])
+                .unwrap()
+                .changed
+        );
+        assert!(
+            project
+                .set_object_scale(id, [2.0, 2.0, 2.0])
+                .unwrap()
+                .changed
+        );
+        project.close().unwrap();
+
+        let project = reopened(&dir);
+        let mut history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            2,
+            "the rotation and the scale revision each recover their own pair"
+        );
+        // (The pair-kind asserts — Rotate/Scale with their exact
+        // before/after triples — land with the SceneOp extension the
+        // implementation commit carries; the RED commit pins the
+        // recovery-depth defect alone, through the seams the base
+        // already holds.)
+        let _ = &mut history;
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// WITNESS (the ladder's step 3 — the parent-only append is
     /// not an undoable move, the asset/transform-only transitions'
     /// own recorded choice): a parent revision — the SAME

@@ -1239,6 +1239,79 @@ mod tests {
         assert!(!one.drag);
         assert_eq!(one.pending, None);
     }
+    /// GIZMO-2 WITNESS (g1 the rotation form, through the live
+    /// router): the E key arms the ROTATE gizmo, and a press on the
+    /// Y RING — the deterministic ring geometry the design authors
+    /// (the circle of radius 1.45 in the XZ plane through the
+    /// box-form pivot [0, 0.5, 0]) — drags a rotation gesture: the
+    /// pointer's motion along the ring turns the object's Euler Y
+    /// component (X and Z hold their exact bits), the release
+    /// commits exactly ONE undo op, and the journal's document value
+    /// carries the gesture's result. At the pre-Phase-2 base the E
+    /// key routes nowhere and the ring press meets no pickable
+    /// geometry: RED there.
+    #[test]
+    fn the_rotate_ring_gesture_turns_the_euler_component_through_the_router() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        // Select the born crate (a click on its center).
+        let center = pointer_pixel([0.0, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        for event in [button(true, center), button(false, center)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        // Arm the rotate gizmo.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::E, KeyModifiers::empty()),
+        );
+        // The press on the Y ring (the camera-side 45° point) and the
+        // motion a quarter-turn along it to the ring's +X point.
+        let ring_press = pointer_pixel([1.0253, 0.5, 1.0253]);
+        let ring_target = pointer_pixel([1.45, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        for event in [
+            router_down(ring_press[0], ring_press[1]),
+            router_motion(ring_target[0], ring_target[1]),
+            router_up(ring_target[0], ring_target[1]),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        let object = state.service.object_with(1).expect("the born crate");
+        assert_eq!(
+            object.rotation[0].to_bits(),
+            0.0f32.to_bits(),
+            "the ring gesture never touches the X component"
+        );
+        assert_eq!(
+            object.rotation[2].to_bits(),
+            0.0f32.to_bits(),
+            "the ring gesture never touches the Z component"
+        );
+        assert!(
+            (object.rotation[1] + std::f32::consts::FRAC_PI_4).abs() < 0.05,
+            "the Y component turned by the dragged quarter-turn: {:?}",
+            object.rotation
+        );
+        assert_eq!(state.undo_depth(), 1, "one op per completed gesture");
+        assert!(!state.edit.drag_in_flight(), "the release ended the gesture");
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn recovered_undo_and_redo_keep_their_target_across_save() {
         use crate::app::ProjectService;
