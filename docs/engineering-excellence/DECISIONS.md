@@ -5262,7 +5262,11 @@ trilinear in name only.
    binding (admitted today by the CPU boundary) would under-serve a longer
    chain or over-serve a shorter one. The sentinel is correct for every
    plannable extent under the one sampler (the witness pins even 4096²'s
-   13-level chain tops out below it).
+   13-level chain tops out below it). NOTE — this deliberately diverges
+   from the finding's own proposed closure (Street-plan.md:44: "an
+   explicit upper bound consistent with the resident view", i.e. a
+   view-count-derived `maxLod`): the shared-sampler and full-chain
+   reasoning above is why.
 2. **THE NEAREST GRANDFATHER'S ZEROS STAY.** A single-level view is
    exactly what a `[0, 0]` LOD clamp samples — the D-G5-1 pin — so the
    fix moves the trilinear arm alone (witnessed).
