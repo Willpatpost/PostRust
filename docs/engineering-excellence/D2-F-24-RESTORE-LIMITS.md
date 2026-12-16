@@ -53,7 +53,7 @@ the already-ruled anchor the others are measured against.
 | Inputs | One content object: the session-snapshot container (domain + length-prefixed spine blob + length-prefixed director blob), read hash-verified from the medium |
 | Admission seams | The container's shared single interpretation (`read_snapshot_container`); the spine's §5.2 integrity gates (`engine-core/src/spine/codec.rs:121-386`: dense allocation, conservation, frontier, clock coherence, ledger-count, counter bounds); the world section — today always the **v1** `NpcSaveWorld` walk (fixed 1,000-record interpretation, `npc_world_save.rs:196-210`: a 56,000-byte-nominal CONSTANT transient, reserved fallibly `try_reserve` → typed `Overflow`, needing no limits type by the CA-02 decision); the director's section-local gates (`region.rs:1495-1685`: center/state/entry counts pinned to REGION_COUNT=8 / NPC_COUNT=1000, position bounds, lane disjointness, frontier rule, finite-f64) |
 | Failure modes TODAY | All typed (`SaveError`/`TransitionError::…`/`AnchorError`); the walk ceilings (2^20 descent, 2^20 discovery) refuse typed |
-| The open seam (this charter's subject) | The **v2** codec `NpcWorldSectionV2` — designed with `SectionDecodeLimits` (`restore_with_limits`, `for_config`, `npc_world_save.rs:514-570`) — has **zero production consumers** today (recorded at `npc_world_save.rs:436-439`); its plain entry decodes under `WIRE_MAXIMUM` (`max_reserve_bytes = u64::MAX`, the register's own F-24/CD-14 item). When the v2 anchor lands at a crossing, the budget decision is owed there |
+| The open seam (this charter's subject) | The **v2** codec `NpcWorldSectionV2` — designed with `SectionDecodeLimits` (the type + `WIRE_MAXIMUM` at `npc_world_save.rs:514-570`; `for_config` at `:592`; `restore_with_limits` at `:904`) — has **zero production consumers** today (recorded at `npc_world_save.rs:436-439`); its plain entry decodes under `WIRE_MAXIMUM` (`max_reserve_bytes = u64::MAX`, the register's own F-24/CD-14 item). When the v2 anchor lands at a crossing, the budget decision is owed there |
 
 ### P4 — the editor document save/open (the ruled v2 anchor — the pattern, not a gap)
 
@@ -141,7 +141,7 @@ CARGO_TARGET_DIR=/tmp/opencode/target-d2f24 CARGO_BUILD_JOBS=4 \
 | replay `report.txt` (210 ticks canonical) | 13,540 B, 229 lines, 210 tick rows → **64.5 B/row** | probe4 |
 | npc v2 section (1,000-identity workload, active/dormant) | active **44,880 B wire / 48,576 B reservation ledger**; dormant 35,130 / 38,592 | probe2 |
 | `SectionDecodeLimits::for_config(V1_FORMAT)` | **1,000 identities / 67,760 B reserve** → margin 19,184 B over the active ledger | probe2 |
-| session snapshot container | **198,354 B** at 150 headless ticks (spine 197,858 B; director + framing 496 B) | probe2 |
+| session snapshot container | **198,354 B** at 150 headless ticks (spine blob 197,866 B — the 197,858 B spine save + its 8 B length prefix; director blob + container framing 488 B) | probe2 |
 | session snapshot growth | 198,354 → 517,747 → 1,146,985 B at 150/600/1500 ticks → **~700 B/tick, linear**; dormancy does not shrink it (only `spine-history/2` compaction does) | probe2b |
 | editor document wire | 51 B (empty) → 681 B (6 obj) → 11,626 B (100 obj) → **115,435 B (1,000 obj)** ≈ 115 B/object; round-trip identity asserted at every population | probe3 |
 | largest standing session-class artifact in the control plane | 4,260,269 B (the #252 review's sustained-load digest cell `a120bb3d2feb62ba`) — the review record, not re-derived here | review-pr252 (state.md) |
@@ -213,7 +213,8 @@ demo's `V1_FORMAT`: 1,000 identities / 67,760 B reserve — never `WIRE_MAXIMUM`
 - Rationale: this is the register's own standing note ("composition boundaries
   must remember `restore_with_limits`; make limits mandatory at the crossing
   once the v2 anchor lands"). The mechanism is DESIGNED and tested
-  (`npc_world_save.rs:514-570`, the budget-battery gates); what is owed is the
+  (`npc_world_save.rs:514-570` the type + `WIRE_MAXIMUM`, `for_config` at `:592`,
+  `restore_with_limits` at `:904`; the budget-battery gates); what is owed is the
   numbers at the crossing. Measured: the active 1,000-identity section's ledger
   charge is 48,576 B — the budget covers it with 19,184 B margin, and every
   over-budget input refuses typed BEFORE any reservation.
