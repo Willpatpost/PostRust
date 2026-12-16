@@ -4742,6 +4742,88 @@ durable at commit).
 
 ---
 
+## NAV3-PHASE-3 — the §8 editor-navigation rulings (2026-12-17, at `693fd5e7`/`317dadbd` on `ee/nav-editor-navigation`)
+
+**The scope.** The §8 Phase-3 lane (the owner's 2026-12-14 directive):
+orbit/pan/zoom/frame-selected; the editor-vs-runtime cameras independent;
+consistent keyboard and mouse focus ownership; authoring state preserved
+through play, pause, and stop.
+
+**The rulings (lane-level, within the charter's granted scope; the
+escalation bar was not crossed — no owner gate required):**
+
+1. **NAVIGATION IS VIEW STATE, NOT AUTHORED STATE.** The camera never
+   mints an undo entry, never journals, never dirties the document, never
+   persists to the project — orbiting is not an edit. The alternative
+   (navigation as journaled ops) was rejected: undo is for authored data;
+   a view change is not data, and journaling it would spend save bytes,
+   history depth, and determinism guarantees on nothing the wire owns.
+2. **The state lives in the run loop's `NavRouter`** — never inside the
+   play session, never inside `ProjectScreen` — so play/pause/stop cannot
+   touch what they cannot reach (preservation BY CONSTRUCTION, witnessed
+   bit-identically across the session lifecycle), and the playing frames
+   read the session camera alone (`play_submission` takes no camera
+   argument — independence BY CONSTRUCTION). A project (re)open RESETS
+   to the layout camera: every project starts framed at the authored
+   view; the camera is not part of the authored scene and reopen
+   determinism does not extend to it.
+3. **The gesture map** (one map, documented in the Guides screen):
+   middle-drag orbits, Shift+middle pans, the wheel zooms, F frames the
+   selection. Orbit and pan follow THE WORLD-FOLLOWS-THE-HAND semantics
+   (the same grab law the crate drag has — the point under the cursor
+   stays under the cursor), the turntable pitch clamped at ±89°.
+4. **The focus-ownership law is CHANNEL-BASED** (consistent with the
+   never-fight contract): the keyboard gesture (F) refuses while any
+   text entry owns the keyboard (a live inspector entry, the import
+   form — F types into the draft), while a play session is live
+   (running OR paused — the play surface owns input for the session's
+   whole life), or while a drag is in flight; the pointer gestures
+   (middle-drag, wheel) refuse while a pointer interaction is in flight
+   (a crate drag), while a surface owns the pointer (play, the import
+   modal, the native picker, chrome — a panel's region owns all pointer
+   input over it, the wheel included), or — for the gesture START —
+   while the viewport does not effectively own focus. A live text entry
+   does NOT own the pointer's middle button or wheel (typing F while an
+   entry is live types F; orbiting beside a live entry orbits). Window
+   focus loss and minimization cancel a live gesture.
+5. **The pick follows the camera at the event's position** — the run
+   loop pushes the navigation camera into the edit machine per event
+   (before the editor router routes it), so the machine's press casts
+   through exactly the pose the author saw at that gesture, event-
+   ordered; the machine refuses a left press while a navigation
+   gesture owns the pointer. The alternative (threading the camera
+   through `editor_input.rs`) was rejected — it would have spent an
+   edit in the GIZMO-2-primary file for what a per-event push delivers
+   without touching it.
+6. **The frame-selected bounds are the PICK BOUNDS** — what the frame
+   shows is what the pick selects: the mesh-placed object frames its
+   mesh's world AABB (the composition's own bounds law), the
+   box-rendered object its crate box; a refused mesh read falls back to
+   the box. Residual (recorded): a GROUP frames its own box, not its
+   subtree's union — subtree-aware framing waits for the Phase-2 gizmo
+   visibility work that will own per-object extents; nothing selected
+   refuses with the correction path in the hub's error line.
+7. **Determinism posture:** the camera math rides the same bit-portable
+   `sin_cos` basis the camera paths always used, with the recorded
+   host-libm residuals this camera already carried at the fixed pose
+   (`atan2`/`hypot`, the shared `tan` half-fov) plus `sqrt` (the orbit
+   distance) and `powf` (the zoom ratio) — view state only: the save,
+   fingerprint, and replay surfaces never read these bits; same-platform
+   runs are bit-stable and the witnesses pin computed values. The
+   pan/frame aim-preservation holds to the re-derivation's ulp (the
+   f32 round-trip residual, sub-visible at any zoom) — bit-exact aim
+   preservation would require a spherical state form that cannot be
+   born bit-identical to the layout camera, which every pre-NAV-3
+   camera witness pins.
+
+**RED-first:** the arc is pinned at `693fd5e7` — the complete surface
+with the four camera operations stubbed as the no-op seam (the base's
+exact behavior: navigation does not move the editor camera), 14
+witnesses failing / 5 passing (the decision and refusal witnesses —
+the gates live, the camera holds). The operations landed at `317dadbd`
+closing the arc green. Evidence:
+`~/.local/state/opencode/nav3-evidence/red-at-noop-seam.txt`.
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
