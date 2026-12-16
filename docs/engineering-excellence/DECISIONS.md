@@ -5180,6 +5180,122 @@ closing the arc green. Evidence:
 
 ---
 
+## D2-F-24 — the production restore-limits inventory + measured proposal (RATIFIED WITH AMENDMENTS 2026-12-18, the owner directive §3 — choice (b); enforcement authorized following the docs landing)
+
+The owner's standing ruling (2026-12-15): explicit production restore limits
+are the SELECTED policy; the inventory, the measured proposal, and the
+implementation plan come back for RATIFICATION before any enforcement. This
+record is that deliverable's control-plane entry; the full document — the
+six-path inventory (play dynamics restore, replay checkpoints, session-snapshot
+crossings, the editor document's ruled anchor, the replay/report package, asset
+admission), the measured implicit-limit tables, the proposal L1–L6 with every
+trade recorded, the implementation plan (seams, typed refusals, RED-first
+witnesses, compatibility evidence), and the evidence index — is
+[`D2-F-24-RESTORE-LIMITS.md`](D2-F-24-RESTORE-LIMITS.md), delivered docs-only
+on `ee/restore-limits-inventory` (the original delivery at tree `ed5588b1`;
+zero behavior change at the docs stage).
+
+**THE RATIFICATION (the owner directive of 2026-12-18, §3 — the full text at
+`~/.local/state/opencode/owner-directive-2026-12-18.txt`):** L1 — the 124-byte
+maximum at BOTH restore doors BEFORE decoding, shorter malformed inputs staying
+with the existing validation, and the two-body test conflict RESOLVED (the byte
+ceiling takes precedence at the public boundary; the specific multiple-body
+validation preserved directly at the admission layer; the public refusal
+independently proven session-unchanged; the diagnostic change documented; every
+existing safety assertion preserved). L2 — the `342 + 26 × boundary-tick`
+maximum with CHECKED ARITHMETIC, a typed overflow refusal, and a BOUNDED FILE
+READ before full allocation (seek_anchor's whole-file read being the noted
+defect), with the exact / one-over / overflow / truncation / valid-earlier test
+obligations; cadence 30 and retention 5 kept. L3 — `for_config` at the future
+v2 crossings with ENTRY-POINT PREVALIDATION on the same bytes, the 67,760-byte
+figure CONFIGURATION-SPECIFIC, v1 intact. L4 — the flat session-snapshot cap
+rejected (compaction and the structural budgets retained). L5/L6 — the document
+and package limits kept, with the full-report reads, asset reads, and
+checkpoint-directory growth inventoried SEPARATELY under measured proposals
+before any new numbers. Correct the docs, run the normal review + CI, and the
+L1+L2 ENFORCEMENT is AUTHORIZED FOLLOWING THE DOCS LANDING; future checkpoint
+format evolution stays explicit.
+
+The measured headline (commands + logs in the document's §6): the play
+snapshot is a deterministic 124 B; the replay checkpoint is `342 + 26·tick`
+exactly, retained at 5; the session snapshot grows ~700 B/tick linearly
+(compaction `/2` is the sanctioned control — a flat container cap is REJECTED
+with reasons, L4); the npc v2 section's authored-budget margin is 19,184 B
+(48,576 ledger vs `for_config(V1)` 67,760); the document anchor stands (64 MiB
+reserve vs 115,435 B at 1,000 objects).
+
+**Stage 2 (the enforcement lane, post-landing):** L1+L2 RED-first on the
+engine-slice surfaces, ONE WRITER with the directive's PROBE G (the checkpoint
+anchor-integrity hole — a changed anchor reporting Match at the boundary; the
+continuation state incl. every execution-affecting field verified at the
+anchor; a changed anchor rejected or reported divergent AT the boundary;
+fingerprints and valid packages preserved; ANY format change — a versioned
+integrity scheme or verified reconstruction — BACK TO THE OWNER BEFORE
+IMPLEMENTATION). L3 binds the v2-anchor crossing landing. The L5/L6 follow-up
+inventory is its own measured-proposal document before any numbers.
+
+---
+
+## SAMPLER-LOD — the trilinear maxLOD fix (2026-12-18, at `34e73604` on `ee/sampler-lod`; Astra finding 7)
+
+**The defect.** The trilinear sampler's create-info left `maxLod` at the
+ffi transcription Default's `0.0`
+(`engine-renderer/src/vulkan/ffi/types.rs`, `SamplerCreateInfo::default`).
+The Vulkan sampler contract makes `maxLod` the clamp on the computed LOD:
+"using a maxLod of zero would cause magnification to always be performed,
+and the magFilter to always be used" (VkSamplerCreateInfo). So the
+WorldMaterial pipeline uploaded the full offline chain
+(`plan_texture_upload`: `1 + ilog2(max axis)` levels, boxed down to 1×1)
+that the sampler could never select — every sample clamped back to mip 0,
+trilinear in name only.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **THE BOUND IS `VK_LOD_CLAMP_NONE`, NOT A VIEW-COUNT-DERIVED CEILING.**
+   The registry sentinel (1000.0F) is the bound this pipeline's
+   mipmapping actually produces: the planner mints the FULL chain down to
+   1×1, so a level past a chain's top does not exist to clamp to — the
+   chain's own extent is the ceiling, and the sentinel merely stops the
+   artificial clamp before it. The rejected alternative (a
+   `mip_levels`-derived `maxLod` from the first asset's plan) would bake
+   ONE texture's count into the SHARED immutable sampler: a mixed-extent
+   binding (admitted today by the CPU boundary) would under-serve a longer
+   chain or over-serve a shorter one. The sentinel is correct for every
+   plannable extent under the one sampler (the witness pins even 4096²'s
+   13-level chain tops out below it). NOTE — this deliberately diverges
+   from the finding's own proposed closure (Street-plan.md:44: "an
+   explicit upper bound consistent with the resident view", i.e. a
+   view-count-derived `maxLod`): the shared-sampler and full-chain
+   reasoning above is why.
+2. **THE NEAREST GRANDFATHER'S ZEROS STAY.** A single-level view is
+   exactly what a `[0, 0]` LOD clamp samples — the D-G5-1 pin — so the
+   fix moves the trilinear arm alone (witnessed).
+3. **ZERO CURRENT-CONTENT CHANGE, BY CONSTRUCTION.** The trilinear
+   sampler is created lazily at the first `Trilinear` request, and every
+   shipped route plans the procedural set (`ProceduralSceneAlbedo` →
+   Nearest) first — every WorldMaterial role in the tree is inside
+   `#[cfg(test)]` fixtures. No capture/digest pin can move through this
+   landing; the change bites exactly when a world material enters a
+   scene, and then it is the CORRECT mip selection (no other visual
+   change exists to make — the filters were already
+   LINEAR/LINEAR/MIPMAP_LINEAR).
+4. **THE RENDERED-MIP WITNESS REMAINS THE OWNER'S G01 RIG.** The
+   source-level witness (RED-first at `f30aeea0`:
+   `trilinear_max_lod_permits_the_offline_chain`, 1 failing/1 passing)
+   pins the create-info contract the device sampling rides, but no
+   existing test route renders a trilinear-sampled texture (the device
+   batteries are CI/pod-lavapipe-gated and none attaches a WorldMaterial
+   scene; this pod has no Vulkan device), so actual far-level selection
+   is not yet executed anywhere. The Street plan's G01 item (color-coded
+   mips, a receding checkerboard, mixed extents) is the named carrier —
+   deliberately not improvised here: it needs new device-routed content
+   and a workflow leg, both outside this lane's disjoint-files lease.
+
+**The evidence.** RED `ab6bfa4d` (1 failing/1 passing at `f30aeea0`,
+`samplerlod-evidence/red-at-f30aeea0.log`); fix `34e73604`; gates at the
+head (fmt, clippy ×3, renderer debug+release, count/docs, both doc legs)
+in the PR body.
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
