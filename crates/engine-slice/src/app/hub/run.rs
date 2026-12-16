@@ -19,6 +19,7 @@ use crate::app::edit;
 use crate::app::nav::{EditorNav, NavCamera, NavGates};
 
 use super::composition::{object_references, read_placed_mesh};
+use super::gizmo;
 use super::view::{HubView, Layout, MENU_SIZE};
 use super::viewport;
 use super::{Hub, PreferencesStore, ProjectScreen, Screen, play_submission, push_play_crate};
@@ -458,7 +459,10 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             || live_geometry != geometry;
         geometry = live_geometry;
         let layout = geometry.layout();
-        let translation_moved = router.translation_moved();
+        // (GIZMO-2's compose: the flag now covers the whole working
+        // transform — the router's own accessor, its shape final,
+        // keeps its name.)
+        let transform_moved = router.translation_moved();
         let project_screen = matches!(hub.screen, Screen::Project(_));
         let playing = hub.playing();
         let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
@@ -499,14 +503,14 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 hub.error = Some(error);
             }
         }
-        if redraw || translation_moved || playing {
+        if redraw || transform_moved || playing {
             view.build(layout, hub);
             // M4: the readout is LIVE while playing — the tick
             // counter, the player state, and the dynamic crate's box
             // change as ticks execute, so playing frames always
             // rebuild the HUD and the play world below.
         }
-        if redraw || translation_moved {
+        if redraw || transform_moved {
             // The EDITING frame's world layer re-emits EVERY
             // authored object's box — the multi-object visible
             // representation (Phase 1's authoring arc): one
@@ -548,6 +552,29 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     selected,
                     &holds,
                 );
+                // GIZMO-2: the selected object's gizmo renders on the
+                // world layer beside its box — the visible, pickable
+                // handle form for the current mode and frame (the
+                // machine's working rotation drives the LOCAL
+                // frame's basis, live through a rotation gesture —
+                // the frame's own visible feedback). Hidden while a
+                // play session or the import form owns the screen
+                // (the never-fight halves) and on the grounded
+                // machine (nothing is selected to carry a gizmo).
+                if state.play.is_none()
+                    && state.import.is_none()
+                    && state.edit.selected()
+                    && !state.edit.grounded()
+                    && let Some(world) = state.current_translation(state.edit.held())
+                {
+                    gizmo::push_gizmo(
+                        &mut crate_vertices,
+                        state.edit.gizmo_mode(),
+                        &state.edit.gizmo_basis(),
+                        gizmo::gizmo_pivot(world),
+                        state.edit.drag_handle(),
+                    );
+                }
             } else {
                 crate_vertices.clear();
             }

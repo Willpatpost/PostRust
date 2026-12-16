@@ -200,9 +200,28 @@ impl EditorInput {
                 ) && !keymod
                     .intersects(KeyModifiers::LALTMOD | KeyModifiers::RALTMOD);
                 let shifted = keymod.intersects(KeyModifiers::LSHIFTMOD | KeyModifiers::RSHIFTMOD);
+                // GIZMO-2: the momentary Shift state feeds the snap
+                // toggle (Shift held during a drag inverts the
+                // configured snap, live); the hub re-syncs the
+                // machine only on a change.
+                hub.set_shift_held(shifted);
                 let route = hub.keyboard_route(geometry.layout(), *key, shortcut, shifted, *repeat);
                 hub.drive_key(route, input, clipboard_text);
                 self.redraw = true;
+            }
+            Event::KeyUp {
+                keycode: Some(key), ..
+            } => {
+                // GIZMO-2: a Shift release drops the momentary
+                // toggle (every other release is inert here — the
+                // shell's own key state is the run loop's business).
+                if matches!(
+                    key,
+                    engine_shell::Keycode::LShift | engine_shell::Keycode::RShift
+                ) {
+                    hub.set_shift_held(false);
+                    self.redraw = true;
+                }
             }
             Event::TextInput { text, .. } => {
                 hub.text(text);
@@ -234,6 +253,10 @@ impl EditorInput {
             } => {
                 hub.pressed = None;
                 hub.hovered = None;
+                // GIZMO-2: focus loss releases the keys (the
+                // momentary Shift toggle included — a stale toggle
+                // must never outlive the window's ownership).
+                hub.set_shift_held(false);
                 if let Screen::Project(state) = &mut hub.screen {
                     state.inspector.end();
                     if let Some(play) = state.play.as_mut() {
@@ -281,7 +304,7 @@ impl EditorInput {
                     self.redraw = true;
                     self.outcome.commits.clear();
                 }
-                self.moved |= std::mem::take(&mut self.outcome.translation_moved);
+                self.moved |= std::mem::take(&mut self.outcome.transform_moved);
                 for drive in self.outcome.drives.drain(..) {
                     match drive {
                         edit::InteractionDrive::Begin => {
@@ -301,6 +324,7 @@ impl EditorInput {
 mod tests {
     use super::super::viewport;
     use super::*;
+    use crate::app::gizmo;
     use crate::app::hub::KeyRoute;
     use crate::app::hub::ProjectChoice;
     use crate::app::hub::battery::tests::{pointer_pixel, scratch_root, test_hub};
@@ -1239,6 +1263,443 @@ mod tests {
         assert!(!one.drag);
         assert_eq!(one.pending, None);
     }
+    /// GIZMO-2 WITNESS (g1 the rotation form, through the live
+    /// router): the E key arms the ROTATE gizmo, and a press on the
+    /// Y RING — the deterministic ring geometry the design authors
+    /// (the circle of radius 1.45 in the XZ plane through the
+    /// box-form pivot [0, 0.5, 0]) — drags a rotation gesture: the
+    /// pointer's motion along the ring turns the object's Euler Y
+    /// component (X and Z hold their exact bits), the release
+    /// commits exactly ONE undo op, and the journal's document value
+    /// carries the gesture's result. At the pre-Phase-2 base the E
+    /// key routes nowhere and the ring press meets no pickable
+    /// geometry: RED there.
+    #[test]
+    fn the_rotate_ring_gesture_turns_the_euler_component_through_the_router() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Workshop").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        // Select the born crate (a click on its center).
+        let center = pointer_pixel([0.0, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        for event in [button(true, center), button(false, center)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        // Arm the rotate gizmo.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::E, KeyModifiers::empty()),
+        );
+        // The press on the Y ring's camera-side mid-segment point
+        // (52.5° — the middle of a beam, clear of the segment
+        // boundaries the pixel round trip could straddle) and the
+        // motion a quarter-turn along it to the 7.5° mid-segment
+        // point.
+        let ring_press = pointer_pixel([0.8828, 0.5, 1.1504]);
+        let ring_target = pointer_pixel([1.4377, 0.5, 0.1894]);
+        batch.begin(&mut hub);
+        for event in [
+            router_down(ring_press[0], ring_press[1]),
+            router_motion(ring_target[0], ring_target[1]),
+            router_up(ring_target[0], ring_target[1]),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        // The GIZMO-2 unified flow: the completed gesture is WORKING
+        // state (the machine's rotation triple — the value the save
+        // gesture persists), exactly as a translation drag always
+        // was; the journal's durable object still holds the born
+        // rotation until that save.
+        let rotation = state.edit.rotation();
+        assert_eq!(
+            state
+                .service
+                .object_with(1)
+                .expect("the born crate")
+                .rotation,
+            [0.0, 0.0, 0.0],
+            "nothing is durable before the save gesture"
+        );
+        assert_eq!(
+            rotation[0].to_bits(),
+            0.0f32.to_bits(),
+            "the ring gesture never touches the X component"
+        );
+        assert_eq!(
+            rotation[2].to_bits(),
+            0.0f32.to_bits(),
+            "the ring gesture never touches the Z component"
+        );
+        assert!(
+            (rotation[1] + std::f32::consts::FRAC_PI_4).abs() < 0.05,
+            "the Y component turned by the dragged quarter-turn: {rotation:?}"
+        );
+        assert_eq!(state.undo_depth(), 1, "one op per completed gesture");
+        assert!(
+            !state.edit.drag_in_flight(),
+            "the release ended the gesture"
+        );
+        assert!(
+            state.edit.dirty(),
+            "the committed gesture set the dirty flag"
+        );
+        let working_rotation = state.edit.rotation();
+        let undo_depth = state.undo_depth();
+        // The save persists the working rotation as ONE durable
+        // revision (the working-triple unification's save half).
+        hub.apply(Action::Save);
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project must remain open");
+        };
+        assert_eq!(
+            state
+                .service
+                .object_with(1)
+                .expect("the born crate")
+                .rotation[1],
+            working_rotation[1],
+            "the save persisted the gesture's rotation"
+        );
+        assert!(!state.edit.dirty(), "the save cleared the dirty flag");
+        assert_eq!(
+            state.undo_depth(),
+            undo_depth,
+            "the save minted no second op"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// GIZMO-2 WITNESS (the tool keys + the never-fight refusals,
+    /// through the live router): W/E/R arm the gizmo modes, L
+    /// toggles the frame (the born crate's clean ancestor chain
+    /// allows Local and back), Comma/Period cycle the current
+    /// mode's snap step through its ladder — persisting the choice
+    /// through the preferences store (a reloaded hub carries it) —
+    /// and the tool keys REFUSE while a gesture is in flight (the
+    /// error line names the correction path; the armed state
+    /// holds), with the Esc cancel returning the working transform.
+    #[test]
+    fn the_transform_tool_keys_arm_refuse_and_persist_through_the_router() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Tools").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        // Select the born crate.
+        let center = pointer_pixel([0.0, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        for event in [button(true, center), button(false, center)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let mode = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.edit.gizmo_mode(),
+            _ => panic!("the project stays open"),
+        };
+        let frame = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.edit.gizmo_frame(),
+            _ => panic!("the project stays open"),
+        };
+        // The mode keys.
+        for (keycode, expected) in [
+            (Keycode::E, gizmo::GizmoMode::Rotate),
+            (Keycode::R, gizmo::GizmoMode::Scale),
+            (Keycode::W, gizmo::GizmoMode::Translate),
+        ] {
+            dispatch(
+                &mut batch,
+                &mut input,
+                &mut geometry,
+                &mut hub,
+                key(keycode, KeyModifiers::empty()),
+            );
+            assert_eq!(mode(&hub), expected, "the tool key armed its mode");
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+        }
+        // The frame toggle: the born crate's chain is translation
+        // only, so Local arms and returns.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::L, KeyModifiers::empty()),
+        );
+        assert_eq!(frame(&hub), gizmo::GizmoFrame::Local);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::L, KeyModifiers::empty()),
+        );
+        assert_eq!(frame(&hub), gizmo::GizmoFrame::World);
+        // The snap ladder: Period climbs from OFF through the rungs,
+        // Comma steps back down, and the choice PERSISTS.
+        for expected in [0.125, 0.25, 0.5] {
+            dispatch(
+                &mut batch,
+                &mut input,
+                &mut geometry,
+                &mut hub,
+                key(Keycode::Period, KeyModifiers::empty()),
+            );
+            assert_eq!(hub.preferences.snap_translation(), expected);
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Comma, KeyModifiers::empty()),
+        );
+        assert_eq!(hub.preferences.snap_translation(), 0.25);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The mid-gesture refusal: a shaft press holds the working
+        // transform, and every tool key refuses while it flies.
+        let shaft = pointer_pixel([1.2, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            router_down(shaft[0], shaft[1]),
+        );
+        assert!(
+            match &hub.screen {
+                Screen::Project(state) => state.edit.drag_in_flight(),
+                _ => false,
+            },
+            "the shaft press began the gesture"
+        );
+        for keycode in [Keycode::E, Keycode::L, Keycode::Comma] {
+            dispatch(
+                &mut batch,
+                &mut input,
+                &mut geometry,
+                &mut hub,
+                key(keycode, KeyModifiers::empty()),
+            );
+            assert!(
+                hub.error.is_some(),
+                "the tool key refused while the gesture flies"
+            );
+        }
+        assert_eq!(mode(&hub), gizmo::GizmoMode::Translate, "the mode held");
+        // The Esc cancel ends the gesture cleanly (the exact-bits
+        // law) and the tool keys work again.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            router_escape(),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::E, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            mode(&hub),
+            gizmo::GizmoMode::Rotate,
+            "the post-cancel key armed"
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The persisted snap survives a fresh hub over the same
+        // preferences directory (the per-user configuration surface).
+        hub.close_project().unwrap();
+        let reloaded = test_hub(&root);
+        assert_eq!(
+            reloaded.preferences.snap_translation(),
+            0.25,
+            "the cycled step persisted"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// GIZMO-2 WITNESS (the standing TRS escalation's fail-closed
+    /// boundary, through the live router): the LOCAL frame REFUSES
+    /// while any ancestor of the held object contributes rotation
+    /// or non-uniform/negative scale — the error line names the
+    /// escalation, the world frame holds — and the clean chain
+    /// (the ancestor's rotation returned to zero) arms it again.
+    #[test]
+    fn the_local_frame_refuses_under_a_rotated_ancestor() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Framed").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let pallet = state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            state.service.set_object_parent(pallet, Some(1)).unwrap();
+            state
+                .service
+                .set_object_rotation(1, [90.0, 0.0, 0.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        // Select the CHILD through its row (the held object whose
+        // ancestor carries the rotation).
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::L, KeyModifiers::empty()),
+        );
+        assert!(
+            hub.error
+                .as_deref()
+                .is_some_and(|error| error.contains("deferred TRS semantics")),
+            "the refusal names the escalation: {:?}",
+            hub.error
+        );
+        assert_eq!(
+            match &hub.screen {
+                Screen::Project(state) => state.edit.gizmo_frame(),
+                _ => panic!("the project stays open"),
+            },
+            gizmo::GizmoFrame::World,
+            "the world frame holds (fail-closed, never a wrong frame)"
+        );
+        // The ancestor's rotation returns to zero: the local frame
+        // arms (the boundary is honest, not sticky).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state
+                .service
+                .set_object_rotation(1, [0.0, 0.0, 0.0])
+                .unwrap();
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::L, KeyModifiers::empty()),
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert_eq!(
+            match &hub.screen {
+                Screen::Project(state) => state.edit.gizmo_frame(),
+                _ => panic!("the project stays open"),
+            },
+            gizmo::GizmoFrame::Local,
+            "the clean chain arms the local frame"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// GIZMO-2 WITNESS (the g5 FocusLost contract on a GIZMO
+    /// gesture, through the live router): focus loss mid-gesture —
+    /// before the release — cancels the constrained drag cleanly
+    /// (the shell's Cancel marker at its ordered position), the
+    /// working translation returns to the EXACT pre-gesture bits,
+    /// no undo entry mints, and the next press begins a fresh
+    /// gesture — the same clean-cancel contract the free drag
+    /// always held, extended per-handle.
+    #[test]
+    fn focus_loss_before_release_cancels_the_gizmo_gesture_cleanly() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Focus").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        // Select the born crate, then begin the shaft gesture.
+        let center = pointer_pixel([0.0, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        for event in [button(true, center), button(false, center)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        let shaft = pointer_pixel([1.2, 0.5, 0.0]);
+        let target = pointer_pixel([1.7, 0.5, 0.0]);
+        batch.begin(&mut hub);
+        for event in [
+            router_down(shaft[0], shaft[1]),
+            router_motion(target[0], target[1]),
+            router_focus_lost(),
+            router_up(target[0], target[1]),
+        ] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project must remain open");
+            };
+            assert!(
+                !state.edit.drag_in_flight(),
+                "the focus loss ended the gesture"
+            );
+            assert_eq!(
+                state.edit.translation().map(f32::to_bits),
+                [0.0f32; 3].map(f32::to_bits),
+                "the cancel restored the exact pre-gesture bits"
+            );
+            assert_eq!(state.undo_depth(), 0, "a cancelled gesture mints no op");
+            assert!(!state.edit.dirty(), "a cancelled gesture is never dirty");
+        }
+        assert_eq!(input.poll().pending_interaction, None);
+        // The next press begins a fresh gesture (the clean-cancel
+        // contract's re-arm half).
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            router_down(shaft[0], shaft[1]),
+        );
+        assert!(
+            match &hub.screen {
+                Screen::Project(state) => state.edit.drag_in_flight(),
+                _ => false,
+            },
+            "a fresh gesture begins after the cancellation"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn recovered_undo_and_redo_keep_their_target_across_save() {
         use crate::app::ProjectService;
@@ -1745,13 +2206,30 @@ mod tests {
             &mut hub,
             key(Keycode::Return, KeyModifiers::empty()),
         );
-        // THE OWNER'S ASSERTS: object 2 changed; object 1
-        // byte-unchanged.
-        assert_eq!(
-            scale_of(&hub, 2).map(f32::to_bits),
-            [2.5, 4.0, 5.0].map(f32::to_bits),
-            "the selected object's scale changed"
-        );
+        // THE OWNER'S ASSERTS (GIZMO-2's unified flow: the row press
+        // made object 2 the machine's HELD selection, so the numeric
+        // commit rides the working-edit flow): object 2's WORKING
+        // scale changed; the journal's durable value holds until the
+        // save; object 1 byte-unchanged everywhere.
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.scale().map(f32::to_bits),
+                [2.5, 4.0, 5.0].map(f32::to_bits),
+                "the selected object's working scale changed"
+            );
+            assert_eq!(
+                scale_of(&hub, 2).map(f32::to_bits),
+                [3.0, 4.0, 5.0].map(f32::to_bits),
+                "nothing is durable before the save gesture"
+            );
+            assert!(
+                state.edit.dirty(),
+                "the committed scale honestly reads unsaved"
+            );
+        }
         assert_eq!(
             scale_of(&hub, 1).map(f32::to_bits),
             [1.0, 1.0, 1.0].map(f32::to_bits),
@@ -1785,18 +2263,16 @@ mod tests {
     }
 
     /// WITNESS (Phase 1, slice b — the audited transform-commit
-    /// matrix's missing cell, through the LIVE router): the
-    /// rotation and scale groups on the MACHINE-HELD object — the
-    /// FIRST object, selected through its own row (the unification
-    /// makes the held selection the machine's target, so the
-    /// step-2 groups' durable-immediate route now serves the held
-    /// object exactly as it served every other selection). Each
-    /// edit bites the SELECTED object's durable triple ALONE: the
-    /// second object byte-unchanged, the target's OTHER transform
-    /// groups byte-unchanged (the isolation matrix the D1 lesson
-    /// demands), the value durable immediately (no working state
-    /// for the step-2 groups — the dirty flag honestly stays clear),
-    /// and the reopen holds it.
+    /// matrix's missing cell, through the LIVE router; GIZMO-2
+    /// truthed to the unified flow): the rotation and scale groups
+    /// on the MACHINE-HELD object — the FIRST object, selected
+    /// through its own row. Each edit bites the held object's
+    /// WORKING triple ALONE (the M3 working-edit flow the
+    /// translation group always had — one record per commit,
+    /// nothing durable until the save): the second object
+    /// byte-unchanged, the target's OTHER transform groups
+    /// byte-unchanged (the isolation matrix the D1 lesson demands),
+    /// and the SAVED value survives the reopen.
     #[test]
     fn the_rotation_and_scale_groups_edit_the_held_object_in_isolation() {
         use crate::app::ProjectService;
@@ -1893,19 +2369,24 @@ mod tests {
                 panic!("the project stays open");
             };
             assert_eq!(
-                object(&hub, 1).rotation.map(f32::to_bits),
+                state.edit.rotation().map(f32::to_bits),
                 [0.0, 1.5, 0.0].map(f32::to_bits),
-                "the held object's rotation changed"
+                "the held object's working rotation changed"
             );
             assert_eq!(
-                object(&hub, 1).translation.map(f32::to_bits),
+                state.edit.translation().map(f32::to_bits),
                 [0.0; 3].map(f32::to_bits),
-                "the isolation matrix: the translation is byte-unchanged"
+                "the isolation matrix: the working translation is byte-unchanged"
             );
             assert_eq!(
-                object(&hub, 1).scale.map(f32::to_bits),
+                state.edit.scale().map(f32::to_bits),
                 [1.0, 1.0, 1.0].map(f32::to_bits),
-                "the isolation matrix: the scale is byte-unchanged"
+                "the isolation matrix: the working scale is byte-unchanged"
+            );
+            assert_eq!(
+                object(&hub, 1).rotation.map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "nothing is durable before the save gesture"
             );
             assert_eq!(
                 object(&hub, 2).rotation.map(f32::to_bits),
@@ -1913,8 +2394,13 @@ mod tests {
                 "the second object is byte-unchanged"
             );
             assert!(
-                !state.edit.dirty(),
-                "the step-2 groups hold no working state (the value is durable)"
+                state.edit.dirty(),
+                "the committed rotation honestly reads unsaved"
+            );
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the numeric rotation commit mints ONE record"
             );
         }
         assert!(hub.error.is_none(), "{:?}", hub.error);
@@ -1959,27 +2445,41 @@ mod tests {
             key(Keycode::Return, KeyModifiers::empty()),
         );
         {
-            let Screen::Project(_) = &hub.screen else {
+            let Screen::Project(state) = &hub.screen else {
                 panic!("the project stays open");
             };
             assert_eq!(
-                object(&hub, 1).scale.map(f32::to_bits),
+                state.edit.scale().map(f32::to_bits),
                 [1.0, 1.0, 2.5].map(f32::to_bits),
-                "the held object's scale changed"
+                "the held object's working scale changed"
             );
             assert_eq!(
-                object(&hub, 1).rotation.map(f32::to_bits),
+                state.edit.rotation().map(f32::to_bits),
                 [0.0, 1.5, 0.0].map(f32::to_bits),
-                "the isolation matrix: the rotation survived byte-identically"
+                "the isolation matrix: the working rotation survived byte-identically"
             );
             assert_eq!(
                 object(&hub, 2).scale.map(f32::to_bits),
                 [1.0, 1.0, 1.0].map(f32::to_bits),
                 "the second object is byte-unchanged"
             );
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the numeric scale commit mints its own record"
+            );
         }
         assert!(hub.error.is_none(), "{:?}", hub.error);
-        // The reopen holds both edits exactly.
+        // The save persists the whole working transform, and the
+        // reopen holds both edits exactly.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::S, KeyModifiers::empty()),
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
         hub.close_project().unwrap();
         let service = ProjectService::open(&project).unwrap();
         let held = service.object_with(1).unwrap();
@@ -2103,19 +2603,45 @@ mod tests {
             &mut hub,
             key(Keycode::Return, KeyModifiers::empty()),
         );
-        assert_eq!(
-            rotation_of(&hub, 2).map(f32::to_bits),
-            [0.75, 0.0, 0.0].map(f32::to_bits),
-            "the selected object's rotation changed"
-        );
+        // (GIZMO-2's unified flow: the row press made object 2 the
+        // HELD selection, so the numeric commit rides the
+        // working-edit flow — the working rotation changes, the
+        // journal's durable value holds until the save below.)
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.rotation().map(f32::to_bits),
+                [0.75, 0.0, 0.0].map(f32::to_bits),
+                "the selected object's working rotation changed"
+            );
+            assert_eq!(
+                rotation_of(&hub, 2).map(f32::to_bits),
+                [90.0, 0.0, 0.0].map(f32::to_bits),
+                "nothing is durable before the save gesture"
+            );
+            assert!(
+                state.edit.dirty(),
+                "the committed rotation honestly reads unsaved"
+            );
+        }
         assert_eq!(
             rotation_of(&hub, 1).map(f32::to_bits),
             [45.0, 0.0, 0.0].map(f32::to_bits),
             "the first object's rotation is byte-unchanged"
         );
         assert!(hub.error.is_none(), "{:?}", hub.error);
-        // The value op is durable the moment it commits (the step-2
-        // law) — the reopen carries the CORRECT mutation.
+        // The save persists the working rotation — the reopen
+        // carries the CORRECT mutation.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::S, KeyModifiers::empty()),
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
         hub.close_project().unwrap();
         let service = ProjectService::open(&project).unwrap();
         assert_eq!(

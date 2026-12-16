@@ -658,7 +658,7 @@ fn repeated_saves_of_an_unchanged_document_append_nothing() {
 /// reproduced): the equality no-op in `apply_edit_inner` fired
 /// on translation equality ALONE, so on a v1 head a same-value
 /// edit through `move_object` (the CLI's route) or the hub's
-/// save gesture (`save_working_translation`) appended nothing —
+/// save gesture (`save_working_transform`) appended nothing —
 /// the v1→v2 upgrade never landed. The no-op now requires the
 /// head to already store the document: on a v1 head the
 /// equal-value edit appends the REQUIRED upgrade revision (the
@@ -744,7 +744,7 @@ fn the_first_v1_upgrade_lands_through_the_edit_paths() {
     }
 
     // The hub's save gesture (the presentation route): the same
-    // v1 shape through save_working_translation.
+    // v1 shape through save_working_transform.
     #[cfg(feature = "presentation")]
     {
         let dir = root.join("hub-route");
@@ -755,7 +755,7 @@ fn the_first_v1_upgrade_lands_through_the_edit_paths() {
         let v1_head = audit.head().unwrap();
         drop(audit);
         let durability = service
-            .save_working_translation(id, [1.25, 0.0, -1.5])
+            .save_working_transform(id, [1.25, 0.0, -1.5], [0.0; 3], [1.0; 3])
             .unwrap();
         assert!(
             matches!(durability, Some(AppendOutcome::Accepted { .. })),
@@ -767,7 +767,7 @@ fn the_first_v1_upgrade_lands_through_the_edit_paths() {
         // The stored value now no-ops the gesture.
         assert_eq!(
             service
-                .save_working_translation(id, [1.25, 0.0, -1.5])
+                .save_working_transform(id, [1.25, 0.0, -1.5], [0.0; 3], [1.0; 3])
                 .unwrap(),
             None,
             "the hub's unchanged save after the upgrade appends nothing"
@@ -2644,8 +2644,12 @@ fn unknown_outcomes_are_real_sqlite_commit_windows() {
         #[cfg(feature = "presentation")]
         {
             assert_eq!(
-                service
-                    .save_working_translation(service.object().id, born.objects()[0].translation,),
+                service.save_working_transform(
+                    service.object().id,
+                    born.objects()[0].translation,
+                    born.objects()[0].rotation,
+                    born.objects()[0].scale,
+                ),
                 Err(ServiceError::Durability(outcome.clone())),
                 "the hub's save gesture cannot clear dirty after Unknown"
             );
@@ -2782,31 +2786,33 @@ fn transform_value_edits_follow_the_no_op_law_and_leave_history_honest() {
     );
     defaulted_reopened.close().unwrap();
 
-    // History honesty (the #211 lesson): a transform change is
-    // not a translation move — no undo pair in-session, and the
-    // reopened walk offers no phantom step (the surface is the
-    // presentation composition's; the headless build carries
-    // the same journal).
+    // History honesty (GIZMO-2 — the one-op law on the value-op
+    // doors): an ACCEPTED, changed transform revision mints its OWN
+    // reversible pair in-session (the same op the gesture's working
+    // commit mints — no phantom translation step for it), and the
+    // reopened walk recovers the same pair (the journal-recovery
+    // extension, the reparent landing's own pattern).
     #[cfg(feature = "presentation")]
     {
         let mut service = ProjectService::open(&dir).unwrap();
         assert_eq!(
             service.undo_depth(),
-            0,
-            "the transform edits minted no translation pair"
+            3,
+            "the walk recovers the chain's three transform pairs (rot 90, scale 2, \
+             rot back to the default)"
         );
         service.set_object_scale(id, [3.0, 3.0, 3.0]).unwrap();
         assert_eq!(
             service.undo_depth(),
-            0,
-            "an in-session transform edit mints no pair either"
+            4,
+            "an accepted transform change mints its own pair in-session"
         );
         service.close().unwrap();
         let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(
             reopened.undo_depth(),
-            0,
-            "the reopened walk offers no phantom step for the transform edits"
+            4,
+            "the reopened walk recovers all four transform pairs"
         );
         assert_eq!(reopened.object_with(id).unwrap().scale, [3.0, 3.0, 3.0]);
         reopened.close().unwrap();

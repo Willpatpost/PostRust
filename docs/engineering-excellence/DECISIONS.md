@@ -4656,6 +4656,112 @@ Commands, exit statuses, and tree SHAs: the PR body.
 ---
 
 ---
+## GIZMO2-PHASE-2 — the §8 transform tooling rulings (lane-recorded 2026-12-17, at the GIZMO-2 lane head; the TRS escalation ITEM 4 presented for the owner's ruling)
+
+**The scope.** The Phase-2 charter (the owner's §8 directive list)
+landed the gizmo forms, axis constraints and plane manipulation, the
+configurable snapping battery, the local/world frames, the
+one-op-per-completed-gesture law, and the exact cancellation +
+FocusLost contract. The lane's design (the durable record:
+`~/.local/state/opencode/author1-evidence/GIZMO2-DESIGN.md`) and its
+recorded decisions:
+
+1. **THE WORKING TRIPLE** — the edit machine holds the selected
+   object's rotation and scale beside its translation as WORKING
+   state (the M3 working-edit flow unified over all three inspector
+   groups): a gizmo gesture and a numeric commit on the HELD object
+   write working state and mint ONE record each; the SAVE gesture
+   persists all three triples as ONE journal revision
+   (`save_working_transform`, byte-level no-op law, no double mint);
+   numeric commits on a selection the machine does not hold keep the
+   durable value-op route (the value op mints its own record on the
+   accepted change — `apply_edit`'s translation precedent on the new
+   triples). This SUPERSEDES the step-2 recorded choice that
+   rotation/scale numeric commits were durable-immediate with no undo
+   pair (the same unification Phase 1 made for translation; the
+   changed-law witnesses rewritten assertion-by-assertion).
+2. **THE OPS** — `SceneOp::Rotate`/`SceneOp::Scale` (object + exact
+   before/after triple) join Move; the journal recovery walk's
+   collected tuple extends to the rotation/scale triples and pairs
+   per-field in the FIXED order translation, rotation, scale (a
+   mixed save pair decomposes oldest-first; undo pops scale, then
+   rotation, then translation — each op restores exactly the field it
+   recorded, the fields are independent where a reparent's local is
+   not). This SUPERSEDES the step-2 recorded choice "a
+   transform-only revision is not an undoable move" (the same
+   supersession the reparent landing made for parent-only
+   revisions); the witness rewrote to the new law with its honest
+   pairing coverage preserved.
+3. **THE FORMS + CONSTRAINTS** — one mode at a time (W translate:
+   three axis shafts + three plane slabs; E rotate: three rings; R
+   scale: three axis shafts — the modes' handle sets disjoint, the
+   pick nearest-entry with the lower canonical index on ties); the
+   handle named at the press owns the gesture; every drag derives
+   from the press's frozen anchor (basis, pivot, anchor value —
+   never accumulated); the motion follows the HANDLE's direction
+   (the parent-space delta is the basis column scaled by the
+   along-handle distance — a local-frame drag moves the object along
+   its rotated axis); the FREE ground-plane drag (the object's own
+   box) keeps the M2 raw mapping, unconstrained and unsnapped by
+   design; Esc/FocusLost (the shell's Cancel marker) restores the
+   EXACT pre-gesture bits on every triple and mints nothing; a scale
+   gesture never crosses zero (the ratio refuses non-positive
+   factors — the inspector's numeric fields remain the negative-scale
+   door).
+4. **THE STANDING TRS ESCALATION (PRESENTED FOR THE OWNER'S
+   RULING)** — the LOCAL frame is the object's OWN Euler rotation
+   basis (`camera_rotation(yaw=y, pitch=x, roll=z)` through
+   engine-core's bit-portable `sin_cos` — the one definition);
+   translation/scale handles align to it, exact while every ANCESTOR
+   contributes translation only (the chain-sum law). The frame under
+   a rotated or non-uniformly/negatively scaled ancestor CANNOT be
+   derived without the Phase-1 ruling's deferred semantics
+   (non-uniform scale, negative scale, shear, non-invertible
+   parents), so the boundary is FAIL-CLOSED: the L gesture REFUSES
+   with the error line naming the escalation and the world frame
+   holds (bit-exact ancestor checks: zero rotation of either sign,
+   uniform positive scale; the walk at the event rate only). THE
+   QUESTION FOR THE OWNER: whether Phase 3 composes the full TRS
+   matrix through rotated/scaled ancestors for the gizmo frame, the
+   object boxes' render/pick, and the placed-mesh composition (the
+   renderer consumes no rotation/scale today — the placed meshes and
+   the object boxes are translation-only, the recorded boundary),
+   and with what semantics for the deferred classes. The lane
+   implements NONE of the deferred semantics.
+5. **THE SNAPPING BATTERY** — libm-free quantization
+   (`snap_to_step`: the saturating f32→i64 cast on the
+   magnitude-biased quotient — round-half-away-from-zero, fully
+   specified, NaN never laundered); the translation grid is absolute
+   multiples along the constraint, the rotation step quantizes the
+   DELTA (relative), the scale step is the absolute factor ladder;
+   snapping applies to HANDLE gestures only (the free drag stays
+   raw); the steps persist in Preferences (wire format v2; v1 files
+   decode with the OFF defaults — backward compatible), cycled
+   in-session by Comma/Period through deterministic ladders with the
+   OFF rung, and Shift held during a drag momentarily inverts the
+   configured snap.
+6. **THE GESTURE-OWNERSHIP COORDINATION (NAV-3)** — the gizmo
+   gestures ride the existing never-fight law unchanged (the
+   machine's Begin/End drives arm the shell's pending slot; the
+   structural gestures, play, import, save, and undo/redo refuse
+   while a gesture flies; FocusLost cancels cleanly through the
+   shell's Cancel marker); the tool keys are plain non-shortcut
+   project-screen keys (W/E/R/L/Comma/Period — disjoint from NAV-3's
+   Middle/Shift+Middle/wheel/F); the shared files (hub.rs,
+   editor_input.rs) stayed primary this lane (NAV-3 routes its
+   run.rs wrapper; the run.rs hunks here are the gizmo emission
+   alone).
+7. **Ring drags edit the EULER COMPONENTS** (the exact component
+   arithmetic — deterministic, cancellable, undoable; the ring
+   geometry shows the component's own axis, exact for single-axis
+   rotations; full axis-angle/quaternion gizmos belong to the TRS
+   composition ruling above, not to this landing).
+8. **One recorded residual on the gizmo path** — the ring drag's
+   angle recovery uses the host `atan2`, the same recorded residual
+   class the pointer ray's `tan` and `waypoint_orientation`'s
+   `atan2`/`hypot` already document (cross-platform ring bits are
+   stable only where the host calls agree, exactly as the pick
+   ray's are).
 
 ## AUTHOR1-PHASE-1 — the §8 multi-object authoring rulings (owner-ratified 2026-12-15T23:45Z, at `c7d56e56`)
 
