@@ -1,42 +1,51 @@
-//! The M2 interactive durable edit: the selection / ground-plane
+//! The M2/M3/Phase-2 interactive durable edit: the selection /
 //! drag / cancellation / dirty state machine (EDITOR-ROADMAP M2
-//! stage C).
+//! stage C, extended at §8 Phase 2).
 //!
 //! WHAT THIS MODULE OWNS: the edit machine that turns
 //! [`InputSnapshot`] values — the m2b shell input extensions — into
 //! scene-edit decisions for the editor's authored objects (the
-//! HELD object's working translation — see the machine's own doc
-//! for the Phase-1 stable-ID retargeting). Pure CPU: no window, no
-//! renderer, no wall clock; the same frame step runs inside the
-//! hub's loop and inside the battery below. The camera math it
-//! consumes (pointer→ray, ground-plane intersection, the
-//! multi-object pick) lives in [`super::viewport`] beside the
-//! camera that authors it; this module is the DECISION layer.
+//! HELD object's WORKING TRANSFORM — the translation, rotation, and
+//! scale triples, the Phase-2 working-triple unification; see the
+//! machine's own doc for the Phase-1 stable-ID retargeting). Pure
+//! CPU: no window, no renderer, no wall clock; the same frame step
+//! runs inside the hub's loop and inside the battery below. The
+//! camera math it consumes (pointer→ray, ground-plane intersection,
+//! the multi-object pick) lives in [`super::viewport`], and the
+//! gizmo handle geometry, pick, drag math, and snapping live in
+//! [`super::gizmo`] — this module is the DECISION layer.
 //!
-//! THE GIZMO FORM (the recorded M2 choice, flagged for the owner's
-//! morning review): a GROUND-PLANE TRANSLATION drag. With the crate
-//! selected, button-held + pointer motion maps to a world XZ delta
-//! through the camera — the screen-space pointer ray intersects the
-//! floor's walking surface (y = 0, the crate's base plane; its
-//! bottom-centre pivot makes the base the translation), and the
-//! crate's translation follows `pre-drag + (ground now − ground at
-//! press)` so the grabbed point stays under the cursor. The drag
-//! derives from the ANCHOR every frame (never accumulated), so the
-//! same pointer path yields bit-identical translations and
-//! cancellation restores the EXACT pre-drag bits. The mapping is
-//! NOT bounded to the room footprint — the save path
-//! ([`super::ProjectService::move_object`]) validates finiteness and
-//! nothing else, and this stage adds no silent validation; the one
-//! guard the machine keeps is that the authored translation stays
-//! FINITE (an unclamped pointer can overflow the pinhole
-//! arithmetic; a non-finite drag result holds the last finite
-//! translation rather than authoring state no store could hold).
-//! A pointer ray that never meets the ground (above the horizon —
-//! looking level or up) holds the crate in place: the drag stays
-//! live and resumes when the pointer dips below the horizon again.
-//! M3's inspector extends this form exactly as planned (numeric
-//! transform fields beside the gizmo); no speculative 3-axis
-//! handle widget (the engineering-priorities law, priority 8).
+//! THE GIZMO FORMS (Phase 2, the owner's §8 directive — superseding
+//! the M2-era recorded choice of "no speculative 3-axis handle",
+//! which held while no transform gesture existed beyond the ground
+//! drag): the machine carries ONE gizmo mode (translate, rotate,
+//! scale — the W/E/R keys) and ONE frame (world, local — the L key).
+//! A press that hits a gizmo HANDLE (see [`super::gizmo`] for the
+//! geometry and the pick) begins a CONSTRAINED gesture owned by
+//! that handle: an axis shaft drags the translation along its frame
+//! axis, a plane slab drags it in its plane, a ring adds the
+//! pointer's in-plane angle to the Euler component it names, a
+//! scale shaft multiplies the axis's factor by the distance ratio.
+//! Every constrained drag derives from the press's ANCHOR each frame
+//! (never accumulated — the same pointer path yields bit-identical
+//! results) and the configured snap quantizes it
+//! ([`super::gizmo::snap_to_step`] — libm-free). The GROUND-PLANE
+//! drag remains as the FREE form: pressing the object's own box
+//! maps pointer motion to a world XZ delta exactly as M2 authored
+//! it (unconstrained and unsnapped by design — the free form).
+//! THE MAPPING IS NOT BOUNDED to the room footprint — the save path
+//! ([`super::ProjectService`]) validates finiteness and nothing
+//! else; the one guard the machine keeps is that the authored
+//! transform stays FINITE (an unclamped pointer can overflow the
+//! pinhole arithmetic; a non-finite drag result holds the last
+//! finite transform rather than authoring state no store could
+//! hold). A drag whose ray degenerates (parallel to its constraint,
+//! past the horizon, at the pivot) HOLDS the working transform —
+//! the gesture stays live and resumes when the pointer recovers.
+//! A scale gesture never crosses zero: the ratio refuses non-positive
+//! factors (the inspector's numeric fields remain the negative-scale
+//! door; the deferred negative-scale SEMANTICS are the standing TRS
+//! escalation's subject, never silently implemented here).
 //!
 //! THE M2B CONSUMPTION (the never-fight contract): the machine
 //! mints the viewport's [`FocusOwner`] identity and emits
@@ -48,58 +57,62 @@
 //! frame, so the latency is one frame); the CANCEL edge
 //! (`InputSnapshot::cancelled` — a fresh Esc press, focus loss,
 //! minimization, or a displacing ownership transfer) returns the
-//! crate to the exact pre-drag transform and leaves NO dirty flag,
-//! and a fresh drag can begin immediately after (m2b's
-//! clean-cancel contract).
+//! held object to the EXACT pre-gesture transform bits (all three
+//! triples) and leaves NO dirty flag, and a fresh drag can begin
+//! immediately after (m2b's clean-cancel contract).
 //!
 //! THE M3 EXTENSIONS (EDITOR-ROADMAP M3): the dirty flag now
-//! DERIVES from the working translation against the last-saved one
-//! (undo/redo can restore the saved state, and the flag must never
-//! lie about unsaved changes — a stale dirty after an undo that
-//! returned to the saved translation would be exactly that lie);
-//! a committed drag reports its (before, after) pair through
-//! [`EditOutcome::commits`] so the hub mints the ONE undo entry per
-//! completed drag (a cancelled drag reports none — the op-stack
-//! rides the commit, never the cancel); the outliner's row click
-//! retargets the machine to the row's object ([`EditMachine::select_object`],
+//! DERIVES from the working transform against the last-saved one
+//! (all three triples — the Phase-2 unification; undo/redo can
+//! restore the saved state, and the flag must never lie about
+//! unsaved changes); a committed gesture reports its (before,
+//! after) pair through [`EditOutcome::commits`] so the hub mints
+//! the ONE undo entry per completed gesture — the pair's KIND rides
+//! the gesture (a translation gesture mints a Move pair, a rotation
+//! gesture a Rotate pair, a scale gesture a Scale pair — the
+//! Reparent record's own shape, exact bits both directions); a
+//! cancelled gesture reports none (the op-stack rides the commit,
+//! never the cancel); the outliner's row click retargets the
+//! machine to the row's object ([`EditMachine::select_object`],
 //! the sync ruling — selecting in either place selects in both, and
-//! the selected object becomes the working-translation surface);
-//! and undo/redo/numeric commits write the working translation
-//! through [`EditMachine::restore`], refusing while a drag is in
-//! flight ([`EditMachine::drag_in_flight`]) — the interaction in
-//! progress owns the working state. The pointer half of the
-//! never-fight contract lives in the hub's loop: a press over an
-//! interactive HUD surface (button, outliner row, inspector field
-//! or panel) is consumed by the HUD and dropped from the machine's
-//! view of the frame's snapshot; the summary band stays
-//! non-interactive so the crate behind it remains directly
-//! draggable (the m2c form); releases are never suppressed — a
-//! drag's button-up commits wherever the pointer is. The ordered
-//! [`InputEdge`] stream carries the press/motion/release sequence
-//! (and its cancellation position) exactly as SDL delivered it, so
-//! a gesture's outcome does not depend on how polls partition it.
+//! the selected object becomes the working-transform surface); and
+//! undo/redo/numeric commits write the working triples through
+//! [`EditMachine::restore`]/[`EditMachine::restore_rotation`]/[`EditMachine::restore_scale`],
+//! refusing while a drag is in flight ([`EditMachine::drag_in_flight`])
+//! — the interaction in progress owns the working state. The
+//! pointer half of the never-fight contract lives in the hub's
+//! loop: a press over an interactive HUD surface (button, outliner
+//! row, inspector field or panel) is consumed by the HUD and
+//! dropped from the machine's view of the frame's snapshot; the
+//! summary band stays non-interactive so the crate behind it
+//! remains directly draggable (the m2c form); releases are never
+//! suppressed — a drag's button-up commits wherever the pointer is.
+//! The ordered [`InputEdge`] stream carries the press/motion/release
+//! sequence (and its cancellation position) exactly as SDL delivered
+//! it, so a gesture's outcome does not depend on how polls
+//! partition it.
 //!
 //! THE DIRTY FLAG is authored state, never time: it compares the
-//! working translation against the translation at the last save
-//! ([`EditMachine::mark_saved`]). A committed drag or numeric edit
-//! that lands off the saved value sets it; the hub's save clears
-//! it; a cancelled drag never leaves the saved value (the cancel
-//! restores the exact pre-drag bits); and an undo or redo that
-//! returns the working translation to the saved value clears it —
-//! a reopened project starts clean. Every one of these
-//! "did the value change" decisions — the dirty flag, the frame's
-//! `translation_moved`, and the commit condition that gates the
-//! undo entry — is BIT-EXACT ([`triples_bit_identical`], the
-//! save paths' own law): `f32 ==` equates −0.0 and +0.0, but the
-//! wire writes `to_bits()`, so a signed-zero flip is a real edit
-//! (the save bytes differ) and must read as moved/dirty — never an
-//! equality a stale save or a missing undo entry could hide
-//! behind.
+//! working transform against the transform at the last save
+//! ([`EditMachine::mark_saved`]). A committed gesture or numeric
+//! edit that lands off the saved value sets it; the hub's save
+//! clears it; a cancelled gesture never leaves the saved value (the
+//! cancel restores the exact pre-gesture bits); and an undo or redo
+//! that returns the working transform to the saved one clears it —
+//! a reopened project starts clean. Every one of these "did the
+//! value change" decisions — the dirty flag, the frame's
+//! `transform_moved`, and the commit condition that gates the undo
+//! entry — is BIT-EXACT ([`triples_bit_identical`], the save paths'
+//! own law): `f32 ==` equates −0.0 and +0.0, but the wire writes
+//! `to_bits()`, so a signed-zero flip is a real edit (the save
+//! bytes differ) and must read as moved/dirty — never an equality a
+//! stale save or a missing undo entry could hide behind.
 
 #[cfg(test)]
 use engine_shell::InputSnapshot;
 use engine_shell::{FocusOwner, InputEdge, MouseButton};
 
+use super::gizmo::{self, GizmoFrame, GizmoMode, HandleId, SnapConfig};
 use super::scene::{SceneObject, triples_bit_identical};
 use super::viewport;
 
@@ -126,34 +139,104 @@ pub(super) enum InteractionDrive {
 }
 
 /// One frame's decisions: the ordered interaction drives, whether
-/// the working translation moved (the hub rebuilds the world-layer
-/// crate and the view when it did), and — M3 — the ops the
-/// COMMITTED drags mint: each completed gesture's (before, after)
-/// pair, in event order. A cancelled drag creates NO undo entry
-/// (the owner's M3 ruling — the op-stack rides the commit, never
-/// the cancel).
+/// the working transform moved (the hub rebuilds the world layer
+/// and the view when it did — any of the three triples), and — M3
+/// — the ops the COMMITTED gestures mint: each completed gesture's
+/// typed (before, after) pair, in event order. A cancelled gesture
+/// creates NO undo entry (the owner's M3 ruling — the op-stack
+/// rides the commit, never the cancel).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct EditOutcome {
     /// The shell interaction transitions this frame, in order. A
     /// frame can contain several (press/release/press), so the hub
     /// replays them in order rather than collapsing to one.
     pub drives: Vec<InteractionDrive>,
-    pub translation_moved: bool,
-    /// Every completed drag's (before, after) pair, in order — one
-    /// undo entry per completed gesture that MOVED, even when
-    /// several complete inside one poll. A press/release with no
-    /// motion records none (a click is not an edit).
-    pub commits: Vec<([f32; 3], [f32; 3])>,
+    pub transform_moved: bool,
+    /// Every completed gesture's typed (before, after) pair, in
+    /// order — one undo entry per completed gesture that MOVED,
+    /// even when several complete inside one poll. A press/release
+    /// with no motion records none (a click is not an edit).
+    pub commits: Vec<EditCommit>,
 }
 
-/// One ground-plane drag in flight.
+/// One completed gesture's reversible pair — the op the hub mints
+/// through the service's record seams (the Reparent record's own
+/// shape: exact bits both directions, never recomputed). The KIND
+/// rides the gesture: a translation gesture (the free ground drag,
+/// an axis shaft, a plane slab) mints a Move pair; a ring gesture
+/// mints a Rotate pair; a scale shaft mints a Scale pair.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum EditCommit {
+    Move { before: [f32; 3], after: [f32; 3] },
+    Rotate { before: [f32; 3], after: [f32; 3] },
+    Scale { before: [f32; 3], after: [f32; 3] },
+}
+
+/// One drag in flight — the FREE ground-plane form or one of the
+/// gizmo's CONSTRAINED forms. Everything the gesture needs derives
+/// from values FROZEN at the press (the pre-gesture transform bits,
+/// the frame basis, the pivot, the anchor): the motion re-derives
+/// the working transform from the anchor every frame (never
+/// accumulated), so the same pointer path yields bit-identical
+/// results and a cancel restores the exact pre-gesture bits on
+/// every triple.
 #[derive(Clone)]
 struct Drag {
-    /// The transform a cancel must restore bit-exactly.
-    pre_drag: [f32; 3],
-    /// The walking-surface point under the press — the anchor every
-    /// frame's translation derives from (never accumulated).
-    anchor: [f32; 3],
+    /// The transform a cancel must restore bit-exactly (all three
+    /// triples — the exact-cancellation law's per-gesture form).
+    pre_translation: [f32; 3],
+    pre_rotation: [f32; 3],
+    pre_scale: [f32; 3],
+    /// The gesture's form (the handle named at the press, or the
+    /// free ground drag the object's own box began).
+    kind: DragKind,
+    /// The gizmo frame basis frozen at the press (a rotation
+    /// gesture rotates the working transform — the frame it drags
+    /// in must not move under it mid-gesture).
+    basis: [[f32; 3]; 3],
+    /// The gizmo pivot frozen at the press (the composed world
+    /// pose's box-form center at the gesture's start).
+    pivot: [f32; 3],
+    /// The press-derived anchor (the ground point, the axis
+    /// coordinate, the plane point, the ring angle, or the scale
+    /// ratio's denominator).
+    anchor: Anchor,
+}
+
+/// A drag's form.
+#[derive(Clone, Copy, PartialEq)]
+enum DragKind {
+    /// The M2 free form: the ground-plane drag the object's own box
+    /// begins (unconstrained, unsnapped by design).
+    Free,
+    /// A translation shaft along the frame axis.
+    Axis(usize),
+    /// A translation plane slab normal to the frame axis (it drags
+    /// the other two).
+    Plane(usize),
+    /// A rotation ring around the frame axis (it drags that Euler
+    /// component).
+    Ring(usize),
+    /// A scale shaft along the frame axis.
+    ScaleAxis(usize),
+}
+
+/// A drag's press-derived anchor.
+#[derive(Clone, Copy)]
+enum Anchor {
+    /// The walking-surface point under the press (the free form).
+    Ground([f32; 3]),
+    /// The pointer ray's coordinate along the constraint axis at
+    /// the press.
+    AxisT(f32),
+    /// The pointer ray's meeting with the constraint plane at the
+    /// press.
+    PlanePoint([f32; 3]),
+    /// The pointer ray's in-plane angle at the press.
+    Angle(f32),
+    /// The pointer ray's coordinate along the scale axis at the
+    /// press (the ratio's denominator).
+    ScaleT(f32),
 }
 
 /// The selection / drag / cancellation / dirty state machine for
@@ -181,43 +264,116 @@ struct Drag {
 /// the outliner slot alone and the retarget waits for the next
 /// edge (the documented divergence — the gesture completes on the
 /// object it started).
+/// THE WORKING TRIPLE (Phase 2 — the M3 working-edit flow unified
+/// over all three inspector groups): the machine holds the held
+/// object's rotation and scale beside its translation, loaded from
+/// the durable value at every retarget; the gizmo's rotation and
+/// scale gestures and the inspector's numeric rotation/scale
+/// commits on the HELD object write them as working state (the
+/// gesture's op mints at completion; the SAVE gesture persists all
+/// three triples as one revision — exactly the flow translation
+/// always had). Numeric commits on a selection the machine does
+/// not hold route through the service's durable value ops (there
+/// is no working state to hold for that object) — the hub's own
+/// documented split.
 #[derive(Clone)]
 pub(super) struct EditMachine {
     held: u64,
     translation: [f32; 3],
-    /// The translation at the last save (M3): the dirty flag derives
-    /// from working-vs-saved — an undo or redo that returns the
-    /// working translation to the saved one honestly clears it, and
-    /// a committed edit that lands back on the saved value honestly
-    /// never sets it (see the module doc's M3 paragraph).
-    saved: [f32; 3],
+    rotation: [f32; 3],
+    scale: [f32; 3],
+    /// The transform at the last save (M3): the dirty flag derives
+    /// from working-vs-saved across ALL THREE triples — an undo or
+    /// redo that returns the working transform to the saved one
+    /// honestly clears it, and a committed edit that lands back on
+    /// the saved value honestly never sets it (see the module doc's
+    /// M3 paragraph).
+    saved_translation: [f32; 3],
+    saved_rotation: [f32; 3],
+    saved_scale: [f32; 3],
     selected: bool,
+    /// The gizmo mode and frame (the W/E/R and L keys' state — the
+    /// hub writes them through the setters; a drag freezes its own
+    /// basis at the press, so a mid-gesture mode or frame change
+    /// cannot corrupt the in-flight gesture's math).
+    gizmo_mode: GizmoMode,
+    gizmo_frame: GizmoFrame,
+    /// The snap configuration in effect (the hub syncs it from the
+    /// persisted preferences and the momentary Shift toggle).
+    snap: SnapConfig,
     drag: Option<Drag>,
     /// Whether a FocusLost marker has been replayed in the current
     /// frame/probe. Presses after it use the hub's post-poll owner
     /// (the partition-independent answer for a press after a reset).
     focus_reset_seen: bool,
+    /// The VIEW camera the pick casts through (NAV-3): the run
+    /// loop's router pushes the navigation camera here AT EACH
+    /// EVENT'S POSITION, so the pick follows the navigated pose
+    /// exactly as rendering does — event-ordered, exactly the
+    /// camera the frame the author saw at that gesture. Born at the
+    /// layout camera (bit-identical to the fixed camera this
+    /// machine always picked through), so an un-navigated press
+    /// behaves exactly as before.
+    camera: crate::app::nav::NavCamera,
+    /// Whether a pointer NAVIGATION gesture owns the pointer (NAV-3):
+    /// while an orbit/pan is live, a left press refuses exactly as a
+    /// press during a drag does — the gesture in progress owns the
+    /// pointer until its release or a focus-loss cancel (the
+    /// never-fight contract's navigation half, pushed by the router
+    /// beside the camera).
+    nav_pointer: bool,
 }
 
 impl EditMachine {
     /// The editor state for a freshly opened project: the working
-    /// translation IS the durable one — clean, nothing selected, no
+    /// transform IS the durable one — clean, nothing selected, no
     /// drag in flight. `id` is the document's first object (the D2
     /// compatibility view's target; the machine retargets from
-    /// there as the author selects).
-    pub(super) fn new(id: u64, translation: [f32; 3]) -> Self {
+    /// there as the author selects), carrying its durable rotation
+    /// and scale beside its translation.
+    pub(super) fn new(id: u64, translation: [f32; 3], rotation: [f32; 3], scale: [f32; 3]) -> Self {
         Self {
             held: id,
             translation,
-            saved: translation,
+            rotation,
+            scale,
+            saved_translation: translation,
+            saved_rotation: rotation,
+            saved_scale: scale,
             selected: false,
+            gizmo_mode: GizmoMode::Translate,
+            gizmo_frame: GizmoFrame::World,
+            snap: SnapConfig {
+                translation: 0.0,
+                rotation_degrees: 0.0,
+                scale: 0.0,
+                invert: false,
+            },
             drag: None,
             focus_reset_seen: false,
+            camera: crate::app::nav::NavCamera::default(),
+            nav_pointer: false,
         }
     }
 
-    /// The object whose working translation the machine holds —
-    /// the drag's target and the save gesture's id (the stable-ID
+    /// The VIEW camera the pick casts through (NAV-3): the router
+    /// pushes the navigation camera — and whether a pointer
+    /// navigation gesture owns the pointer — at each event's
+    /// position, before the event routes into the machine. The born
+    /// default is the layout camera, so a machine the router never
+    /// reaches (the battery's direct frames) picks exactly as it
+    /// always did.
+    pub(super) fn set_view_camera(
+        &mut self,
+        camera: crate::app::nav::NavCamera,
+        nav_pointer: bool,
+    ) {
+        self.camera = camera;
+        self.nav_pointer = nav_pointer;
+    }
+
+    /// The object whose working transform the machine holds —
+    /// the gestures' target and the save gesture's id (the stable-ID e86fe34d (gizmo2 g1+g2 core: the transform gizmos land — the gizmo module (the three forms' geometry, the nearest-hit oriented-slab pick, the anchor-derived constrained drag math, the libm-free snap quantization), the machine's working-TRIPLE unification (rotation/scale join translation as working state; typed EditCommit pairs per gesture kind; exact per-triple cancellation), SceneOp::Rotate/Scale + the record seams + the journal-walk recovery extension (the reparent pattern; the step-2 transform-only skip superseded), the save as ONE whole-transform revision, the W/E/R/L/Comma/Period key routes, the preferences v2 (backward-compatible), the status line, the run-loop emission. The changed-law witnesses rewritten assertion-by-assertion (the unified numeric flow). app:: lib 343/0/3 at the head (baseline 332/0/3))
     /// unification's machine half).
     pub(super) fn held(&self) -> u64 {
         self.held
@@ -234,7 +390,11 @@ impl EditMachine {
     pub(super) fn ground(&mut self) {
         self.held = HELD_NONE;
         self.translation = [0.0; 3];
-        self.saved = [0.0; 3];
+        self.rotation = [0.0; 3];
+        self.scale = [1.0; 3];
+        self.saved_translation = [0.0; 3];
+        self.saved_rotation = [0.0; 3];
+        self.saved_scale = [1.0; 3];
         self.selected = false;
         self.drag = None;
     }
@@ -254,13 +414,23 @@ impl EditMachine {
     /// so the retarget refuses mid-drag (the never-fight contract:
     /// the caller's slot-only selection survives and the next edge
     /// retargets).
-    pub(super) fn retarget(&mut self, id: u64, durable: [f32; 3]) {
+    pub(super) fn retarget(
+        &mut self,
+        id: u64,
+        translation: [f32; 3],
+        rotation: [f32; 3],
+        scale: [f32; 3],
+    ) {
         if id == self.held || self.drag.is_some() {
             return;
         }
         self.held = id;
-        self.translation = durable;
-        self.saved = durable;
+        self.translation = translation;
+        self.rotation = rotation;
+        self.scale = scale;
+        self.saved_translation = translation;
+        self.saved_rotation = rotation;
+        self.saved_scale = scale;
         self.selected = false;
     }
 
@@ -270,8 +440,14 @@ impl EditMachine {
     /// the row's object becomes the working-translation surface,
     /// loaded from its durable value, clean). Selecting the held
     /// object arms authoring exactly as the M3 row press did.
-    pub(super) fn select_object(&mut self, id: u64, durable: [f32; 3]) {
-        self.retarget(id, durable);
+    pub(super) fn select_object(
+        &mut self,
+        id: u64,
+        translation: [f32; 3],
+        rotation: [f32; 3],
+        scale: [f32; 3],
+    ) {
+        self.retarget(id, translation, rotation, scale);
         self.selected = true;
     }
 
@@ -290,26 +466,101 @@ impl EditMachine {
 
     /// The WORKING authored translation — what the crate renders at
     /// on the world layer and what the hub's save writes through
-    /// `ProjectService::move_object`.
+    /// the service's transform save.
     pub(super) fn translation(&self) -> [f32; 3] {
         self.translation
     }
 
-    /// The dirty flag: a committed edit the save has not written.
-    /// M3 derives it from the working translation against the
-    /// last-saved one (authored state, never time): a committed
-    /// drag or numeric edit that moves off the saved value sets it,
-    /// the save clears it, a cancelled drag never leaves the saved
-    /// value, and an undo/redo that RESTORES the saved translation
-    /// clears it — the flag can never lie about unsaved changes.
-    pub(super) fn dirty(&self) -> bool {
-        !triples_bit_identical(&self.translation, &self.saved)
+    /// The WORKING authored rotation (the Euler radians triple) —
+    /// the rotation gizmo's and the inspector's numeric rotation
+    /// commits' working surface for the held object.
+    pub(super) fn rotation(&self) -> [f32; 3] {
+        self.rotation
     }
 
-    /// The hub's save succeeded: the working translation became
+    /// The WORKING authored scale — the scale gizmo's and the
+    /// inspector's numeric scale commits' working surface for the
+    /// held object.
+    pub(super) fn scale(&self) -> [f32; 3] {
+        self.scale
+    }
+
+    /// The gizmo mode (the W/E/R keys' state — see [`GizmoMode`]).
+    pub(super) fn gizmo_mode(&self) -> GizmoMode {
+        self.gizmo_mode
+    }
+
+    /// Sets the gizmo mode. The hub refuses the change while a
+    /// gesture is in flight (the gesture owns the working
+    /// transform); the in-flight drag's own frozen kind is immune
+    /// either way (the defense in depth the never-fight law
+    /// expects).
+    pub(super) fn set_gizmo_mode(&mut self, mode: GizmoMode) {
+        if self.drag.is_none() {
+            self.gizmo_mode = mode;
+        }
+    }
+
+    /// The gizmo frame (the L key's state — see [`GizmoFrame`]).
+    pub(super) fn gizmo_frame(&self) -> GizmoFrame {
+        self.gizmo_frame
+    }
+
+    /// Sets the gizmo frame (the hub's ancestor check gates the
+    /// LOCAL frame — the standing TRS escalation's fail-closed
+    /// boundary; this seam trusts the hub's ruling).
+    pub(super) fn set_gizmo_frame(&mut self, frame: GizmoFrame) {
+        self.gizmo_frame = frame;
+    }
+
+    /// The emission basis the run loop's gizmo render consumes (the
+    /// working rotation's frame basis — live through a rotation
+    /// gesture, exactly the local frame's visible feedback).
+    pub(super) fn gizmo_basis(&self) -> [[f32; 3]; 3] {
+        gizmo::frame_basis(self.rotation, self.gizmo_frame)
+    }
+
+    /// The drag in flight's handle, if a gizmo gesture is live (the
+    /// emission's active-handle highlight; `None` for the free form
+    /// and no gesture).
+    pub(super) fn drag_handle(&self) -> Option<HandleId> {
+        let drag = self.drag.as_ref()?;
+        match drag.kind {
+            DragKind::Free => None,
+            DragKind::Axis(axis) => Some(HandleId::Axis(axis)),
+            DragKind::Plane(normal) => Some(HandleId::Plane(normal)),
+            DragKind::Ring(axis) => Some(HandleId::Ring(axis)),
+            DragKind::ScaleAxis(axis) => Some(HandleId::ScaleAxis(axis)),
+        }
+    }
+
+    /// Sets the snap configuration in effect (the hub syncs it from
+    /// the persisted preferences and the momentary Shift toggle —
+    /// the machine never reads the store itself).
+    pub(super) fn set_snap(&mut self, snap: SnapConfig) {
+        self.snap = snap;
+    }
+
+    /// The dirty flag: a committed edit the save has not written.
+    /// M3 derives it from the working transform against the
+    /// last-saved one (authored state, never time), across ALL
+    /// THREE triples: a committed gesture or numeric edit that
+    /// moves off the saved value sets it, the save clears it, a
+    /// cancelled gesture never leaves the saved value, and an
+    /// undo/redo that RESTORES the saved transform clears it — the
+    /// flag can never lie about unsaved changes.
+    pub(super) fn dirty(&self) -> bool {
+        !triples_bit_identical(&self.translation, &self.saved_translation)
+            || !triples_bit_identical(&self.rotation, &self.saved_rotation)
+            || !triples_bit_identical(&self.scale, &self.saved_scale)
+    }
+
+    /// The hub's save succeeded: the working transform became
     /// durable, so the dirty flag clears.
     pub(super) fn mark_saved(&mut self) {
-        self.saved = self.translation;
+        self.saved_translation = self.translation;
+        self.saved_rotation = self.rotation;
+        self.saved_scale = self.scale;
     }
 
     /// Whether the crate is selected (the viewport's pick state —
@@ -320,11 +571,12 @@ impl EditMachine {
         self.selected
     }
 
-    /// Whether a drag is in flight — the working translation's
-    /// current owner. Undo, redo, and the inspector's numeric
-    /// commit refuse while a drag holds it (the never-fight
-    /// contract's state half: the interaction in progress owns the
-    /// working translation until it commits or cancels).
+    /// Whether a drag is in flight — the working transform's
+    /// current owner. Undo, redo, the gizmo mode/frame keys, and
+    /// the inspector's numeric commits refuse while a drag holds it
+    /// (the never-fight contract's state half: the interaction in
+    /// progress owns the working transform until it commits or
+    /// cancels).
     pub(super) fn drag_in_flight(&self) -> bool {
         self.drag.is_some()
     }
@@ -332,11 +584,25 @@ impl EditMachine {
     /// Restores the working translation — the undo/redo application
     /// and the inspector's numeric commit both write through here,
     /// so every committed mutation of the working state routes
-    /// through ONE seam (the m2c finiteness discipline: the callers
-    /// author only finite values a store could hold). Callers must
-    /// first refuse while a drag is in flight ([`Self::drag_in_flight`]).
+    /// through ONE seam per triple (the m2c finiteness discipline:
+    /// the callers author only finite values a store could hold).
+    /// Callers must first refuse while a drag is in flight
+    /// ([`Self::drag_in_flight`]).
     pub(super) fn restore(&mut self, translation: [f32; 3]) {
         self.translation = translation;
+    }
+
+    /// Restores the working rotation — the Rotate op's undo/redo
+    /// application and the inspector's numeric rotation commit (the
+    /// translation seam's own law, per triple).
+    pub(super) fn restore_rotation(&mut self, rotation: [f32; 3]) {
+        self.rotation = rotation;
+    }
+
+    /// Restores the working scale — the Scale op's undo/redo
+    /// application and the inspector's numeric scale commit.
+    pub(super) fn restore_scale(&mut self, scale: [f32; 3]) {
+        self.scale = scale;
     }
 
     /// Steps the machine one frame. The ordered [`InputEdge`]
@@ -360,7 +626,7 @@ impl EditMachine {
     ) -> EditOutcome {
         let mut outcome = EditOutcome {
             drives: Vec::new(),
-            translation_moved: false,
+            transform_moved: false,
             commits: Vec::new(),
         };
         if snapshot.input_edges.is_empty() {
@@ -474,12 +740,15 @@ impl EditMachine {
         }
     }
 
-    /// One positioned press: the camera-ray pick over the document
-    /// selects (the NEAREST object's box wins — the multi-object
-    /// pick), retargeting the machine to the picked object's
-    /// durable translation when it names a new one, and under the
-    /// supplied focus owner begins the drag (the never-fight
-    /// contract's state half). The owner is the one recorded at the
+    /// One positioned press: the GIZMO pick first (a handle hit
+    /// begins that handle's constrained gesture — the machine holds
+    /// and selects an object, the viewport owns focus, and the
+    /// handle geometry for the current mode and frame is pickable),
+    /// then the camera-ray pick over the document (the NEAREST
+    /// object's box wins — the multi-object pick), retargeting the
+    /// machine to the picked object's durable transform when it
+    /// names a new one, and under the supplied focus owner begins
+    /// the FREE ground drag. The owner is the one recorded at the
     /// press's event position, or the hub's post-poll owner when the
     /// press follows a same-poll focus reset (the partition-independent
     /// answer — a later poll would carry that re-established owner).
@@ -498,31 +767,69 @@ impl EditMachine {
         if self.drag.is_some() {
             return;
         }
+        // NAV-3: a live pointer navigation gesture owns the pointer —
+        // the press refuses exactly as a press during a drag does
+        // (the never-fight contract's navigation half).
+        if self.nav_pointer {
+            return;
+        }
         let Some(pixel) = pointer_pixels(position, extent, logical) else {
             return;
         };
-        let (origin, direction) = viewport::pointer_ray(pixel, extent);
+        let (origin, direction) = viewport::pointer_ray_for(&self.camera, pixel, extent);
+        // The gizmo pick: the handles render for the SELECTED held
+        // object, so a press that meets one begins that handle's
+        // gesture INSTEAD of the object pick (the handle named at
+        // the press owns the gesture — the constrained forms'
+        // never-fight shape; the press never re-picks the object
+        // under the gizmo).
+        if self.selected
+            && !self.grounded()
+            && focus_owner == Some(VIEWPORT)
+            && let Some(pivot_world) = crate::app::scene::composed_world_translation_with(
+                objects,
+                self.held,
+                Some((self.held, self.translation)),
+            )
+        {
+            let pivot = gizmo::gizmo_pivot(pivot_world);
+            if let Some(handle) = gizmo::pick_handle(
+                origin,
+                direction,
+                self.gizmo_mode,
+                &gizmo::frame_basis(self.rotation, self.gizmo_frame),
+                pivot,
+            ) {
+                self.begin_handle_drag(handle, origin, direction, pivot, outcome);
+                return;
+            }
+        }
         if let Some(id) =
             viewport::pick_object(objects, self.held, self.translation, origin, direction)
         {
             // The pick retargets the machine to the picked object
-            // (its durable translation, clean) before the drag
-            // arms — the working translation the drag mutates is
+            // (its durable transform, clean) before the drag
+            // arms — the working transform the drag mutates is
             // the picked object's own.
             if let Some(durable) = objects
                 .iter()
                 .find(|object| object.id == id)
-                .map(|object| object.translation)
+                .map(|object| (object.translation, object.rotation, object.scale))
             {
-                self.retarget(id, durable);
+                self.retarget(id, durable.0, durable.1, durable.2);
             }
             self.selected = true;
             if focus_owner == Some(VIEWPORT)
                 && let Some(anchor) = viewport::ground_point(origin, direction)
             {
                 self.drag = Some(Drag {
-                    pre_drag: self.translation,
-                    anchor,
+                    pre_translation: self.translation,
+                    pre_rotation: self.rotation,
+                    pre_scale: self.scale,
+                    kind: DragKind::Free,
+                    basis: gizmo::frame_basis(self.rotation, GizmoFrame::World),
+                    pivot: [0.0; 3],
+                    anchor: Anchor::Ground(anchor),
                 });
                 outcome.drives.push(InteractionDrive::Begin);
             }
@@ -531,9 +838,78 @@ impl EditMachine {
         }
     }
 
-    /// One positioned motion: re-derives the translation from the
-    /// drag's anchor (never accumulated), holding the last finite
-    /// translation when the ray misses the ground or overflows.
+    /// Begins a gizmo handle's constrained gesture: the drag freezes
+    /// the pre-gesture transform bits, the frame basis, the pivot
+    /// (the composed world pose's box-form center), and the
+    /// press-derived anchor. A press whose anchor derivation
+    /// degenerates (a ray parallel to its constraint, a ring met too
+    /// close to its pivot, a scale axis anchored at its pivot)
+    /// begins nothing — the press is consumed, the working state
+    /// untouched, exactly the hold semantics a motion would take.
+    fn begin_handle_drag(
+        &mut self,
+        handle: HandleId,
+        origin: [f32; 3],
+        direction: [f32; 3],
+        pivot: [f32; 3],
+        outcome: &mut EditOutcome,
+    ) {
+        let basis = gizmo::frame_basis(self.rotation, self.gizmo_frame);
+        let (kind, anchor) = match handle {
+            HandleId::Axis(axis) => {
+                let Some(coordinate) =
+                    gizmo::axis_coordinate(origin, direction, pivot, basis[axis])
+                else {
+                    return;
+                };
+                (DragKind::Axis(axis), Anchor::AxisT(coordinate))
+            }
+            HandleId::Plane(normal) => {
+                let Some(point) = gizmo::plane_point(origin, direction, pivot, basis[normal])
+                else {
+                    return;
+                };
+                (DragKind::Plane(normal), Anchor::PlanePoint(point))
+            }
+            HandleId::Ring(axis) => {
+                let (e1, e2) = gizmo::other_axes(axis);
+                let Some(angle) = gizmo::ring_angle(origin, direction, pivot, basis[e1], basis[e2])
+                else {
+                    return;
+                };
+                (DragKind::Ring(axis), Anchor::Angle(angle))
+            }
+            HandleId::ScaleAxis(axis) => {
+                let Some(coordinate) =
+                    gizmo::axis_coordinate(origin, direction, pivot, basis[axis])
+                else {
+                    return;
+                };
+                // The ratio's denominator must be a real forward
+                // coordinate (a pivot-anchored press has no ratio).
+                if coordinate <= 1e-6 {
+                    return;
+                }
+                (DragKind::ScaleAxis(axis), Anchor::ScaleT(coordinate))
+            }
+        };
+        self.drag = Some(Drag {
+            pre_translation: self.translation,
+            pre_rotation: self.rotation,
+            pre_scale: self.scale,
+            kind,
+            basis,
+            pivot,
+            anchor,
+        });
+        outcome.drives.push(InteractionDrive::Begin);
+    }
+
+    /// One positioned motion: re-derives the working transform from
+    /// the drag's frozen anchor (never accumulated), holding the
+    /// last finite transform when the ray's derivation degenerates
+    /// (past the horizon, parallel to the constraint, at the pivot)
+    /// or the result overflows.
     fn drag_motion(
         &mut self,
         position: (f32, f32),
@@ -544,54 +920,243 @@ impl EditMachine {
         let Some(drag) = self.drag.as_ref() else {
             return;
         };
-        let pre_drag = drag.pre_drag;
-        let anchor = drag.anchor;
+        let pre_translation = drag.pre_translation;
+        let pre_rotation = drag.pre_rotation;
+        let pre_scale = drag.pre_scale;
+        let basis = drag.basis;
+        let pivot = drag.pivot;
         let Some(pixel) = pointer_pixels(position, extent, logical) else {
             return;
         };
-        let (origin, direction) = viewport::pointer_ray(pixel, extent);
-        if let Some(point) = viewport::ground_point(origin, direction) {
-            let candidate = [
-                pre_drag[0] + (point[0] - anchor[0]),
-                pre_drag[1],
-                pre_drag[2] + (point[2] - anchor[2]),
-            ];
-            if candidate.iter().all(|coordinate| coordinate.is_finite())
-                && !triples_bit_identical(&self.translation, &candidate)
-            {
-                self.translation = candidate;
-                outcome.translation_moved = true;
+        let (origin, direction) = viewport::pointer_ray_for(&self.camera, pixel, extent);
+        match drag.kind {
+            DragKind::Free => {
+                let Anchor::Ground(anchor) = drag.anchor else {
+                    return;
+                };
+                if let Some(point) = viewport::ground_point(origin, direction) {
+                    let candidate = [
+                        pre_translation[0] + (point[0] - anchor[0]),
+                        pre_translation[1],
+                        pre_translation[2] + (point[2] - anchor[2]),
+                    ];
+                    self.apply_translation_candidate(candidate, outcome);
+                }
+            }
+            DragKind::Axis(axis) => {
+                let Anchor::AxisT(anchor_t) = drag.anchor else {
+                    return;
+                };
+                let Some(now) = gizmo::axis_coordinate(origin, direction, pivot, basis[axis])
+                else {
+                    return;
+                };
+                // The along-handle coordinate of the pre-gesture pose
+                // (the projection the grid measures multiples of —
+                // the world-frame form is the pre-gesture axis
+                // component itself, the frame's own generalization).
+                let along = dot3(pre_translation, basis[axis]);
+                let snapped =
+                    gizmo::snap_to_step(along + (now - anchor_t), self.snap.translation_step());
+                let distance = snapped - along;
+                // The motion follows the HANDLE's direction (the
+                // parent-space delta is the basis column scaled by
+                // the along-handle distance — a local-frame drag
+                // moves the object along its own rotated axis, never
+                // along the parent axis the handle's INDEX names).
+                // The zero-coefficient skip keeps the untouched
+                // components' bits EXACT in the world frame (the
+                // identity basis carries exact 0.0/1.0 entries; a
+                // multiply-add through a 0.0 could flip a −0.0).
+                let mut candidate = pre_translation;
+                for component in 0..3 {
+                    let coefficient = basis[axis][component];
+                    if coefficient != 0.0 {
+                        candidate[component] = pre_translation[component] + coefficient * distance;
+                    }
+                }
+                self.apply_translation_candidate(candidate, outcome);
+            }
+            DragKind::Plane(normal) => {
+                let Anchor::PlanePoint(anchor_point) = drag.anchor else {
+                    return;
+                };
+                let Some(point) = gizmo::plane_point(origin, direction, pivot, basis[normal])
+                else {
+                    return;
+                };
+                let delta = [
+                    point[0] - anchor_point[0],
+                    point[1] - anchor_point[1],
+                    point[2] - anchor_point[2],
+                ];
+                let (a, b) = gizmo::other_axes(normal);
+                // The two in-plane coordinates of the pre-gesture
+                // pose, each carrying its own grid snap (the world
+                // frame's two moved components; the local frame's
+                // coordinates along the plane's own basis).
+                let mut movements = [[0.0f32; 3]; 2];
+                for (slot, in_plane) in [a, b].into_iter().enumerate() {
+                    let coordinate = dot3(pre_translation, basis[in_plane]);
+                    let snapped = gizmo::snap_to_step(
+                        coordinate + dot3(delta, basis[in_plane]),
+                        self.snap.translation_step(),
+                    );
+                    let distance = snapped - coordinate;
+                    for component in 0..3 {
+                        let coefficient = basis[in_plane][component];
+                        if coefficient != 0.0 {
+                            movements[slot][component] = coefficient * distance;
+                        }
+                    }
+                }
+                // The reconstruction: the two in-plane movements
+                // compose onto the pose (the zero-coefficient skips
+                // keep the world frame's normal axis bit-exact).
+                let mut candidate = pre_translation;
+                for component in 0..3 {
+                    let movement = movements[0][component] + movements[1][component];
+                    if movement != 0.0 {
+                        candidate[component] = pre_translation[component] + movement;
+                    }
+                }
+                self.apply_translation_candidate(candidate, outcome);
+            }
+            DragKind::Ring(axis) => {
+                let Anchor::Angle(anchor_angle) = drag.anchor else {
+                    return;
+                };
+                let (e1, e2) = gizmo::other_axes(axis);
+                let Some(angle) = gizmo::ring_angle(origin, direction, pivot, basis[e1], basis[e2])
+                else {
+                    return;
+                };
+                let delta = gizmo::snap_to_step(
+                    gizmo::wrap_angle(angle - anchor_angle),
+                    self.snap.rotation_step(),
+                );
+                let mut candidate = pre_rotation;
+                candidate[axis] = pre_rotation[axis] + delta;
+                self.apply_rotation_candidate(candidate, outcome);
+            }
+            DragKind::ScaleAxis(axis) => {
+                let Anchor::ScaleT(anchor_t) = drag.anchor else {
+                    return;
+                };
+                let Some(now) = gizmo::axis_coordinate(origin, direction, pivot, basis[axis])
+                else {
+                    return;
+                };
+                // The ratio never crosses zero (a non-positive factor
+                // holds the working scale — the inspector's numeric
+                // fields remain the negative-scale door; the deferred
+                // negative-scale SEMANTICS are the standing TRS
+                // escalation's subject).
+                let factor = now / anchor_t;
+                if !factor.is_finite() || factor <= 0.0 {
+                    return;
+                }
+                let mut candidate = pre_scale;
+                candidate[axis] =
+                    gizmo::snap_to_step(pre_scale[axis] * factor, self.snap.scale_step());
+                self.apply_scale_candidate(candidate, outcome);
             }
         }
     }
 
+    /// Applies a translation candidate (the m2c finiteness law: a
+    /// non-finite result holds the last finite transform; a
+    /// bit-identical result moves nothing — no spurious moved flag).
+    fn apply_translation_candidate(&mut self, candidate: [f32; 3], outcome: &mut EditOutcome) {
+        if candidate.iter().all(|coordinate| coordinate.is_finite())
+            && !triples_bit_identical(&self.translation, &candidate)
+        {
+            self.translation = candidate;
+            outcome.transform_moved = true;
+        }
+    }
+
+    /// Applies a rotation candidate (the translation seam's own
+    /// law, per triple).
+    fn apply_rotation_candidate(&mut self, candidate: [f32; 3], outcome: &mut EditOutcome) {
+        if candidate.iter().all(|coordinate| coordinate.is_finite())
+            && !triples_bit_identical(&self.rotation, &candidate)
+        {
+            self.rotation = candidate;
+            outcome.transform_moved = true;
+        }
+    }
+
+    /// Applies a scale candidate (the translation seam's own law,
+    /// per triple).
+    fn apply_scale_candidate(&mut self, candidate: [f32; 3], outcome: &mut EditOutcome) {
+        if candidate.iter().all(|coordinate| coordinate.is_finite())
+            && !triples_bit_identical(&self.scale, &candidate)
+        {
+            self.scale = candidate;
+            outcome.transform_moved = true;
+        }
+    }
+
     /// One positioned release: commits the drag at the CURRENT
-    /// translation (the release position is never applied — the
-    /// pre-FA-18 release arm's exact semantics) and records one
-    /// (before, after) edit iff the gesture moved. A release with no
-    /// drag is a no-op (a click after a cancel, a foreign button).
+    /// working transform (the release position is never applied —
+    /// the pre-FA-18 release arm's exact semantics) and records one
+    /// typed (before, after) edit for the gesture's KIND iff the
+    /// gesture moved that triple. A release with no drag is a no-op
+    /// (a click after a cancel, a foreign button).
     fn release(&mut self, outcome: &mut EditOutcome) {
         if let Some(drag) = self.drag.take() {
-            let after = self.translation;
-            if !triples_bit_identical(&after, &drag.pre_drag) {
-                outcome.commits.push((drag.pre_drag, after));
+            match drag.kind {
+                DragKind::Free | DragKind::Axis(_) | DragKind::Plane(_) => {
+                    if !triples_bit_identical(&self.translation, &drag.pre_translation) {
+                        outcome.commits.push(EditCommit::Move {
+                            before: drag.pre_translation,
+                            after: self.translation,
+                        });
+                    }
+                }
+                DragKind::Ring(_) => {
+                    if !triples_bit_identical(&self.rotation, &drag.pre_rotation) {
+                        outcome.commits.push(EditCommit::Rotate {
+                            before: drag.pre_rotation,
+                            after: self.rotation,
+                        });
+                    }
+                }
+                DragKind::ScaleAxis(_) => {
+                    if !triples_bit_identical(&self.scale, &drag.pre_scale) {
+                        outcome.commits.push(EditCommit::Scale {
+                            before: drag.pre_scale,
+                            after: self.scale,
+                        });
+                    }
+                }
             }
             outcome.drives.push(InteractionDrive::End);
         }
     }
 
-    /// The cancel edge: restore the exact pre-drag bits and clear
-    /// the frame's pending drives (the shell's pending interaction
-    /// was already cleared at the event that raised the edge — a
-    /// begin replayed after this point would be a phantom). Completed
-    /// commits earlier in the same ordered stream stay committed:
-    /// they are edits the user finished before the cancel.
+    /// The cancel edge: restore the exact pre-gesture bits (all
+    /// three triples) and clear the frame's pending drives (the
+    /// shell's pending interaction was already cleared at the event
+    /// that raised the edge — a begin replayed after this point
+    /// would be a phantom). Completed commits earlier in the same
+    /// ordered stream stay committed: they are edits the user
+    /// finished before the cancel.
     fn cancel_frame(&mut self, outcome: &mut EditOutcome) {
-        if let Some(drag) = self.drag.take()
-            && !triples_bit_identical(&self.translation, &drag.pre_drag)
-        {
-            self.translation = drag.pre_drag;
-            outcome.translation_moved = true;
+        if let Some(drag) = self.drag.take() {
+            if !triples_bit_identical(&self.translation, &drag.pre_translation) {
+                self.translation = drag.pre_translation;
+                outcome.transform_moved = true;
+            }
+            if !triples_bit_identical(&self.rotation, &drag.pre_rotation) {
+                self.rotation = drag.pre_rotation;
+                outcome.transform_moved = true;
+            }
+            if !triples_bit_identical(&self.scale, &drag.pre_scale) {
+                self.scale = drag.pre_scale;
+                outcome.transform_moved = true;
+            }
         }
         outcome.drives.clear();
     }
@@ -613,6 +1178,14 @@ fn pointer_pixels(
         position.0 * extent.0 as f32 / logical.0 as f32,
         position.1 * extent.1 as f32 / logical.1 as f32,
     ])
+}
+
+/// The dot product (the drag math's own projection helper — the
+/// gizmo module's private twin, restated here so the machine's
+/// gesture arithmetic never reaches across the module boundary for
+/// a three-term sum).
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 #[cfg(test)]
@@ -743,7 +1316,7 @@ mod tests {
     /// later press displaces it.
     #[test]
     fn a_press_selects_the_crate_and_survives_frames_until_displaced() {
-        let mut machine = super::EditMachine::new(1, [0.0; 3]);
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         // A press on the wall top (the m2a pick battery's own miss
         // point): selects nothing.
         machine.frame(
@@ -800,7 +1373,7 @@ mod tests {
     /// from the anchor (A→B→C ≡ A→C: no accumulated drift).
     #[test]
     fn a_drag_moves_the_crate_on_the_ground_plane_without_drift() {
-        let mut machine = super::EditMachine::new(1, [0.0; 3]);
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         let press_pixel = pixel_of([0.0, 0.5, 0.0]);
         machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT, &crate_scene());
         // The layout's framed walkthrough edit as the drag target:
@@ -810,7 +1383,7 @@ mod tests {
             viewport::ground_point(origin, direction).expect("the press aims below the horizon");
         let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
         let moved = machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
-        assert!(moved.translation_moved, "pointer motion moves the crate");
+        assert!(moved.transform_moved, "pointer motion moves the crate");
         let expected = expected_translation([0.0; 3], press_pixel, target);
         assert_eq!(machine.translation(), expected);
         for (axis, walk) in machine.translation().iter().zip([1.25, 0.0, -1.5]) {
@@ -828,7 +1401,7 @@ mod tests {
         assert_eq!(vertices.len(), starter.len());
         assert_ne!(vertices, starter, "the crate rides the world layer moved");
         // No drift: A→B→C lands on the same bits as A→C.
-        let mut staged = super::EditMachine::new(1, [0.0; 3]);
+        let mut staged = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         staged.frame(&press(pointer(press_pixel)), EXTENT, EXTENT, &crate_scene());
         let middle = pixel_of([anchor[0] + 0.6, 0.0, anchor[2] - 0.7]);
         staged.frame(&motion(pointer(middle)), EXTENT, EXTENT, &crate_scene());
@@ -843,7 +1416,440 @@ mod tests {
         assert_eq!(outcome.drives, vec![super::InteractionDrive::End]);
         assert!(machine.drag.is_none());
         assert!(machine.dirty(), "a completed drag sets the dirty flag");
-        assert!(!outcome.translation_moved);
+        assert!(!outcome.transform_moved);
+    }
+
+    /// GIZMO-2 WITNESS (g1 the forms + g2 the constraint, the
+    /// Phase-2 design's handle geometry): with the crate SELECTED, a
+    /// press on the translation gizmo's +X SHAFT — the deterministic
+    /// handle geometry the design authors (a shaft along the world
+    /// +X axis from the box-form pivot [0, 0.5, 0], spanning x ∈
+    /// [0.45, 1.95] with a 0.045 half-thickness) — begins an
+    /// AXIS-CONSTRAINED drag: the gesture moves the working
+    /// translation ONLY on X (Y and Z hold their exact pre-gesture
+    /// bits — the constraint law), and the release commits exactly
+    /// ONE op. At the pre-Phase-2 base the press ray meets no object
+    /// box (the shaft floats where no geometry picks), so the
+    /// selection DISPLACES instead: RED there.
+    #[test]
+    fn a_press_on_the_translate_x_shaft_drags_along_x_alone() {
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        // Select the crate first (a click on its center — a click is
+        // not an edit).
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        assert!(machine.selected(), "the click selected the crate");
+        assert!(!machine.dirty());
+        // The press on the shaft's mid-span (the deterministic
+        // handle point, clear of the crate's own box).
+        let shaft = pixel_of([1.2, 0.5, 0.0]);
+        let outcome = machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        assert!(machine.selected(), "the shaft press keeps the selection");
+        assert!(
+            machine.drag.is_some(),
+            "the shaft press begins the constrained drag"
+        );
+        assert_eq!(outcome.drives, vec![super::InteractionDrive::Begin]);
+        // Motion further along +X (in world): the translation follows
+        // on X alone — Y and Z hold their exact bits (the constraint
+        // law: the handle named at the press owns the gesture).
+        let target = pixel_of([1.7, 0.5, 0.0]);
+        machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        let translation = machine.translation();
+        assert_eq!(
+            translation[1].to_bits(),
+            0.0f32.to_bits(),
+            "the constrained axis Y holds its exact bits"
+        );
+        assert_eq!(
+            translation[2].to_bits(),
+            0.0f32.to_bits(),
+            "the constrained axis Z holds its exact bits"
+        );
+        assert!(
+            (translation[0] - 0.5).abs() < 0.05,
+            "X moved by the drag's span along the shaft: {translation:?}"
+        );
+        // The release commits exactly ONE op (the one-op-per-
+        // completed-gesture law).
+        let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(outcome.drives, vec![super::InteractionDrive::End]);
+        assert_eq!(outcome.commits.len(), 1, "one op per completed gesture");
+        assert!(machine.dirty(), "the committed gesture set the dirty flag");
+        // The exact-cancellation law, per-handle: Esc mid-gesture
+        // restores the exact pre-gesture bits on every axis.
+        let mut cancelled = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        cancelled.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        cancelled.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        cancelled.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        cancelled.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        let outcome = cancelled.frame(&esc_cancel(), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            outcome.drives.is_empty(),
+            "the cancel clears the frame's drives"
+        );
+        assert!(cancelled.drag.is_none(), "the cancel ends the gesture");
+        assert_eq!(
+            cancelled.translation().map(f32::to_bits),
+            [0.0f32; 3].map(f32::to_bits),
+            "the cancel restores the exact pre-gesture bits"
+        );
+        assert!(!cancelled.dirty(), "a cancelled gesture is never dirty");
+    }
+
+    /// GIZMO-2 WITNESS (the rotation form, machine half): with the
+    /// crate selected and the ROTATE mode armed, a press on the Y
+    /// RING begins a rotation gesture — the pointer's motion along
+    /// the ring adds its wrapped in-plane angle delta to the Euler
+    /// Y component (X and Z hold their exact bits), the release
+    /// commits exactly ONE Rotate op, and the exact-cancellation
+    /// law restores the pre-gesture bits on every triple.
+    #[test]
+    fn a_press_on_the_y_ring_rotates_the_euler_component() {
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.set_gizmo_mode(super::gizmo::GizmoMode::Rotate);
+        // The press at the ring's camera-side mid-segment point
+        // (52.5°) and the motion a quarter-turn along it (7.5°).
+        let ring_press = pixel_of([0.8828, 0.5, 1.1504]);
+        let ring_target = pixel_of([1.4377, 0.5, 0.1894]);
+        let outcome = machine.frame(&press(pointer(ring_press)), EXTENT, EXTENT, &crate_scene());
+        assert!(machine.selected(), "the ring press keeps the selection");
+        assert!(
+            machine.drag.is_some(),
+            "the ring press begins the rotation gesture"
+        );
+        assert_eq!(outcome.drives, vec![super::InteractionDrive::Begin]);
+        machine.frame(
+            &motion(pointer(ring_target)),
+            EXTENT,
+            EXTENT,
+            &crate_scene(),
+        );
+        let rotation = machine.rotation();
+        assert_eq!(
+            rotation[0].to_bits(),
+            0.0f32.to_bits(),
+            "the ring gesture never touches the X component"
+        );
+        assert_eq!(
+            rotation[2].to_bits(),
+            0.0f32.to_bits(),
+            "the ring gesture never touches the Z component"
+        );
+        assert!(
+            (rotation[1] + std::f32::consts::FRAC_PI_4).abs() < 0.05,
+            "the Y component turned by the dragged quarter-turn: {rotation:?}"
+        );
+        let outcome = machine.frame(
+            &release(pointer(ring_target)),
+            EXTENT,
+            EXTENT,
+            &crate_scene(),
+        );
+        assert_eq!(outcome.drives, vec![super::InteractionDrive::End]);
+        assert_eq!(outcome.commits.len(), 1, "one op per completed gesture");
+        assert!(matches!(
+            outcome.commits[0],
+            super::EditCommit::Rotate {
+                before: [0.0, 0.0, 0.0],
+                ..
+            }
+        ));
+        assert!(machine.dirty(), "the committed gesture set the dirty flag");
+        // The exact-cancellation law on the rotation gesture.
+        let mut cancelled = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        cancelled.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        cancelled.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        cancelled.set_gizmo_mode(super::gizmo::GizmoMode::Rotate);
+        cancelled.frame(&press(pointer(ring_press)), EXTENT, EXTENT, &crate_scene());
+        cancelled.frame(
+            &motion(pointer(ring_target)),
+            EXTENT,
+            EXTENT,
+            &crate_scene(),
+        );
+        let outcome = cancelled.frame(&esc_cancel(), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            outcome.commits.is_empty(),
+            "a cancelled gesture mints no op"
+        );
+        assert_eq!(
+            cancelled.rotation().map(f32::to_bits),
+            [0.0f32; 3].map(f32::to_bits),
+            "the cancel restores the exact pre-gesture rotation bits"
+        );
+        assert!(!cancelled.dirty(), "a cancelled gesture is never dirty");
+    }
+
+    /// GIZMO-2 WITNESS (the scale form + the ratio law): with the
+    /// crate selected and the SCALE mode armed, a press on the X
+    /// SHAFT begins a scale gesture — the pointer's motion along
+    /// the shaft multiplies the axis's factor by the distance ratio
+    /// (the other two components hold their exact bits), the
+    /// release commits exactly ONE Scale op, and a ratio that would
+    /// cross zero HOLDS (the gesture never authors a negative scale
+    /// — the inspector's numeric fields remain that door).
+    #[test]
+    fn a_scale_shaft_gesture_multiplies_the_axis_factor_alone() {
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.set_gizmo_mode(super::gizmo::GizmoMode::Scale);
+        let shaft = pixel_of([1.2, 0.5, 0.0]);
+        let target = pixel_of([1.7, 0.5, 0.0]);
+        machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            machine.drag.is_some(),
+            "the scale shaft press begins the gesture"
+        );
+        machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        let scale = machine.scale();
+        assert_eq!(
+            scale[1].to_bits(),
+            1.0f32.to_bits(),
+            "the scale gesture never touches the Y factor"
+        );
+        assert_eq!(
+            scale[2].to_bits(),
+            1.0f32.to_bits(),
+            "the scale gesture never touches the Z factor"
+        );
+        assert!(
+            (scale[0] - 1.7 / 1.2).abs() < 0.05,
+            "the X factor multiplied by the distance ratio: {scale:?}"
+        );
+        let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(outcome.commits.len(), 1, "one op per completed gesture");
+        assert!(matches!(
+            outcome.commits[0],
+            super::EditCommit::Scale {
+                before: [1.0, 1.0, 1.0],
+                ..
+            }
+        ));
+        // A motion that would carry the ratio past the pivot HOLDS
+        // the working scale (never a negative factor from a drag).
+        let mut held = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        held.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        held.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        held.set_gizmo_mode(super::gizmo::GizmoMode::Scale);
+        held.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        // The pointer swings past the pivot to the shaft's mirror
+        // side (a negative along-axis coordinate — a negative
+        // ratio).
+        held.frame(
+            &motion(pointer(pixel_of([-1.2, 0.5, 0.0]))),
+            EXTENT,
+            EXTENT,
+            &crate_scene(),
+        );
+        assert_eq!(
+            held.scale().map(f32::to_bits),
+            [1.0f32; 3].map(f32::to_bits),
+            "a non-positive ratio holds the working scale"
+        );
+    }
+
+    /// GIZMO-2 WITNESS (the plane form): with the crate selected,
+    /// a press on the XY PLANE SLAB (the slab normal to Z, spanning
+    /// the corner between the X and Y shafts) begins a TWO-AXIS
+    /// gesture — the pointer's motion in the plane moves the
+    /// translation on X and Y alone (Z holds its exact bits), and
+    /// the release commits exactly ONE Move op.
+    #[test]
+    fn a_plane_slab_gesture_moves_two_axes_alone() {
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        let slab = pixel_of([0.8, 1.3, 0.0]);
+        let target = pixel_of([1.3, 1.8, 0.0]);
+        machine.frame(&press(pointer(slab)), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            machine.drag.is_some(),
+            "the plane slab press begins the gesture"
+        );
+        machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        let translation = machine.translation();
+        assert_eq!(
+            translation[2].to_bits(),
+            0.0f32.to_bits(),
+            "the plane's normal axis Z holds its exact bits"
+        );
+        assert!(
+            (translation[0] - 0.5).abs() < 0.05 && (translation[1] - 0.5).abs() < 0.05,
+            "X and Y moved by the in-plane drag: {translation:?}"
+        );
+        let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(outcome.commits.len(), 1, "one op per completed gesture");
+        assert!(matches!(outcome.commits[0], super::EditCommit::Move { .. }));
+    }
+
+    /// GIZMO-2 WITNESS (the snap battery, machine half): the
+    /// configured step quantizes the constrained drag EXACTLY onto
+    /// the ladder — the translation grid lands the axis drag on
+    /// exact multiples of the step, the rotation step quantizes the
+    /// ring's delta onto exact degree multiples, the scale step
+    /// lands the factor on its ladder — while the DEFAULT
+    /// configuration (the ladder's OFF rungs) keeps the raw mapping
+    /// (the pre-Phase-2 drags' own behavior, byte-for-byte).
+    #[test]
+    fn the_configured_snap_lands_the_constrained_drags_on_the_ladder() {
+        // The translation grid: 0.5 m. The same shaft drag that
+        // lands off-multiple raw (the pixel round trip's own
+        // residue) lands EXACTLY on a multiple snapped.
+        let shaft = pixel_of([1.2, 0.5, 0.0]);
+        let target = pixel_of([1.7, 0.5, 0.0]);
+        let mut raw = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        let mut snapped = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        snapped.set_snap(super::gizmo::SnapConfig {
+            translation: 0.5,
+            rotation_degrees: 0.0,
+            scale: 0.0,
+            invert: false,
+        });
+        for machine in [&mut raw, &mut snapped] {
+            let center = pixel_of([0.0, 0.5, 0.0]);
+            machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+            machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+            machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+            machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        }
+        let raw_x = raw.translation()[0];
+        let snapped_x = snapped.translation()[0];
+        assert!(
+            raw_x != snapped_x,
+            "the raw drag carries the round trip's own residue ({raw_x}); the snapped one does not"
+        );
+        assert_eq!(
+            snapped_x / 0.5,
+            (snapped_x / 0.5).round(),
+            "the snapped drag lands on an exact grid multiple: {snapped_x}"
+        );
+        // The momentary invert (Shift held): the configured snap
+        // turns OFF for the drag — the raw mapping returns.
+        let mut inverted = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        inverted.set_snap(super::gizmo::SnapConfig {
+            translation: 0.5,
+            rotation_degrees: 0.0,
+            scale: 0.0,
+            invert: true,
+        });
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        inverted.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        inverted.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        inverted.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        inverted.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(
+            inverted.translation()[0].to_bits(),
+            raw_x.to_bits(),
+            "the inverted snap reproduces the raw mapping's exact bits"
+        );
+        // The rotation step (15°): the ring's quarter-turn delta
+        // quantizes onto exact degree multiples.
+        let ring_press = pixel_of([0.8828, 0.5, 1.1504]);
+        let ring_target = pixel_of([1.4377, 0.5, 0.1894]);
+        let mut rotated = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        rotated.set_snap(super::gizmo::SnapConfig {
+            translation: 0.0,
+            rotation_degrees: 15.0,
+            scale: 0.0,
+            invert: false,
+        });
+        rotated.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        rotated.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        rotated.set_gizmo_mode(super::gizmo::GizmoMode::Rotate);
+        rotated.frame(&press(pointer(ring_press)), EXTENT, EXTENT, &crate_scene());
+        rotated.frame(
+            &motion(pointer(ring_target)),
+            EXTENT,
+            EXTENT,
+            &crate_scene(),
+        );
+        let step = 15.0f32.to_radians();
+        assert_eq!(
+            rotated.rotation()[1] / step,
+            (rotated.rotation()[1] / step).round(),
+            "the ring delta quantized onto an exact 15° multiple: {:?}",
+            rotated.rotation()
+        );
+        assert!(
+            (rotated.rotation()[1] + std::f32::consts::FRAC_PI_4).abs() < 1e-3,
+            "the quarter turn landed on the −45° multiple"
+        );
+        // The scale ladder (0.25): the factor lands on its rung.
+        let mut scaled = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        scaled.set_snap(super::gizmo::SnapConfig {
+            translation: 0.0,
+            rotation_degrees: 0.0,
+            scale: 0.25,
+            invert: false,
+        });
+        scaled.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        scaled.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        scaled.set_gizmo_mode(super::gizmo::GizmoMode::Scale);
+        scaled.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        scaled.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(
+            scaled.scale()[0] / 0.25,
+            (scaled.scale()[0] / 0.25).round(),
+            "the scale factor landed on an exact ladder rung: {:?}",
+            scaled.scale()
+        );
+    }
+
+    /// GIZMO-2 WITNESS (the LOCAL frame, machine half): a yawed
+    /// object's local X shaft points along world −Z, and the drag
+    /// MOVES the object along the HANDLE's direction (the rotated
+    /// axis — the parent-space delta is the basis column scaled by
+    /// the along-handle distance), never along the parent axis the
+    /// handle's index names; the other components hold their bits.
+    #[test]
+    fn a_local_frame_drag_moves_the_object_along_its_rotated_axis() {
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        // A quarter yaw: the local X basis column is world −Z.
+        machine.restore_rotation([0.0, std::f32::consts::FRAC_PI_2, 0.0]);
+        machine.set_gizmo_frame(super::gizmo::GizmoFrame::Local);
+        let center = pixel_of([0.0, 0.5, 0.0]);
+        machine.frame(&press(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(pointer(center)), EXTENT, EXTENT, &crate_scene());
+        // The local X shaft occupies pivot + (world −Z)·[0.45, 1.95]:
+        // the press 1.2 m along it, the motion 0.5 m further.
+        let shaft = pixel_of([0.0, 0.5, -1.2]);
+        let target = pixel_of([0.0, 0.5, -1.7]);
+        machine.frame(&press(pointer(shaft)), EXTENT, EXTENT, &crate_scene());
+        assert!(
+            machine.drag.is_some(),
+            "the local shaft press begins the gesture"
+        );
+        machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        let translation = machine.translation();
+        // The perpendicular components carry the basis computation's
+        // own ulp noise (a yawed basis column's X entry is f32
+        // cos(π/2) ≈ −4e-8, never an authored zero): the motion is
+        // exact along the handle to f32 precision — the world
+        // frame's bit-exact skips are the identity basis's own
+        // property, not the local frame's.
+        assert!(
+            translation[0].abs() < 1e-5,
+            "the local X drag writes only ulp noise to the parent X component: {translation:?}"
+        );
+        assert_eq!(
+            translation[1].to_bits(),
+            0.0f32.to_bits(),
+            "Y (the yaw column's authored zero) holds its exact bits"
+        );
+        assert!(
+            (translation[2] + 0.5).abs() < 0.05,
+            "the object moved along the handle's world direction (−Z): {translation:?}"
+        );
+        let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
+        assert_eq!(outcome.commits.len(), 1, "one op per completed gesture");
     }
 
     /// WITNESS 3 (cancellation): Esc mid-drag and focus loss mid-drag
@@ -858,7 +1864,7 @@ mod tests {
             // restart-check shape): the cancel must restore THOSE
             // exact bits, not the layout's starter pose.
             let pre = [1.25, 0.0, -1.5];
-            let mut machine = super::EditMachine::new(1, pre);
+            let mut machine = super::EditMachine::new(1, pre, [0.0; 3], [1.0; 3]);
             // The press aims at the MOVED crate's center (local
             // center + the authored translation) — the pick follows
             // the object, not the layout's starter pose.
@@ -902,14 +1908,14 @@ mod tests {
     /// transform from any of those states.
     #[test]
     fn beyond_viewport_pointer_coordinates_keep_the_drag_total() {
-        let mut machine = super::EditMachine::new(1, [0.0; 3]);
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         let press_pixel = pixel_of([0.0, 0.5, 0.0]);
         machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT, &crate_scene());
         // Out of the window, below the horizon: the honest mapping
         // continues (the drag rides the pointer outside the window).
         let outside = machine.frame(&motion((-40.0, 1000.0)), EXTENT, EXTENT, &crate_scene());
         assert!(
-            outside.translation_moved,
+            outside.transform_moved,
             "the drag continues beyond the viewport"
         );
         assert!(machine.translation().iter().all(|value| value.is_finite()));
@@ -918,7 +1924,7 @@ mod tests {
         // the crate holds — no jump, no corruption.
         let held = machine.frame(&motion((390.0, -50.0)), EXTENT, EXTENT, &crate_scene());
         assert!(
-            !held.translation_moved,
+            !held.transform_moved,
             "an above-horizon ray holds the crate"
         );
         assert_eq!(
@@ -932,7 +1938,7 @@ mod tests {
         // no store could hold.
         let guarded = machine.frame(&motion((3.0e38, 300.0)), EXTENT, EXTENT, &crate_scene());
         assert!(
-            !guarded.translation_moved,
+            !guarded.transform_moved,
             "a non-finite drag result is held, not authored"
         );
         assert!(machine.translation().iter().all(|value| value.is_finite()));
@@ -957,7 +1963,7 @@ mod tests {
             viewport::ground_point(origin, direction).expect("the press aims below the horizon");
         let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
         // A cancelled drag never sets it.
-        let mut machine = super::EditMachine::new(1, [0.0; 3]);
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT, &crate_scene());
         machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
         machine.frame(&esc_cancel(), EXTENT, EXTENT, &crate_scene());
@@ -1008,22 +2014,25 @@ mod tests {
         let anchor =
             viewport::ground_point(origin, direction).expect("the press aims below the horizon");
         let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        let mut machine = super::EditMachine::new(1, [0.0; 3]);
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         // Motion-only frames (the press, the drag in flight) report
         // none.
         machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT, &crate_scene());
         let moved = machine.frame(&motion(pointer(target)), EXTENT, EXTENT, &crate_scene());
-        assert!(moved.translation_moved);
+        assert!(moved.transform_moved);
         assert!(moved.commits.is_empty(), "a motion frame mints no op");
         // The release commits: the op's before is the pre-drag
         // translation, and the machine now sits at the after.
         let committed = machine.frame(&release(pointer(target)), EXTENT, EXTENT, &crate_scene());
         assert_eq!(committed.drives, vec![super::InteractionDrive::End]);
-        let (before, after) = committed
+        let super::EditCommit::Move { before, after } = committed
             .commits
             .first()
             .copied()
-            .expect("a completed drag reports its pre-drag translation");
+            .expect("a completed drag reports its pre-drag translation")
+        else {
+            panic!("a translation drag's op is a Move pair");
+        };
         assert_eq!(
             before, [0.0; 3],
             "the op's before-value is the pre-drag pose"
@@ -1102,7 +2111,7 @@ mod tests {
         let anchor =
             viewport::ground_point(origin, direction).expect("the press aims below the horizon");
         let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
-        let mut machine = super::EditMachine::new(1, [0.0; 3]);
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         // A committed edit that returns to the saved translation
         // (drag away, save, drag home) leaves the flag clean: the
         // working state IS the durable state.
@@ -1202,8 +2211,8 @@ mod tests {
                 &crate_scene(),
             );
         };
-        let mut first = super::EditMachine::new(1, [0.0; 3]);
-        let mut second = super::EditMachine::new(1, [0.0; 3]);
+        let mut first = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        let mut second = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         drive_all(&mut first);
         drive_all(&mut second);
         assert_eq!(
@@ -1227,7 +2236,7 @@ mod tests {
     #[test]
     fn the_drag_begins_only_when_the_viewport_owns_focus() {
         for owner in [None, Some(PATH_FIELD)] {
-            let mut machine = super::EditMachine::new(1, [0.0; 3]);
+            let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
             let snapshot = InputSnapshot {
                 pointer_position: Some(pointer(pixel_of([0.0, 0.5, 0.0]))),
                 focus_owner: owner,
@@ -1255,7 +2264,7 @@ mod tests {
     fn hidpi_points_drive_the_same_world_ray() {
         let press_pixel = pixel_of([0.0, 0.5, 0.0]);
         let target_pixel = pixel_of([1.25, 0.0, -1.5]);
-        let mut hidpi = super::EditMachine::new(1, [0.0; 3]);
+        let mut hidpi = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         // The same POINTS (the logical-size pixels), against the
         // doubled renderer extent: the machine converts through
         // the extent/logical ratio before building the ray.
@@ -1277,7 +2286,7 @@ mod tests {
             EXTENT,
             &crate_scene(),
         );
-        let mut uniform = super::EditMachine::new(1, [0.0; 3]);
+        let mut uniform = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         uniform.frame(&press(pointer(press_pixel)), EXTENT, EXTENT, &crate_scene());
         uniform.frame(
             &motion(pointer(target_pixel)),
@@ -1383,11 +2392,11 @@ mod tests {
         bool,
         bool,
         bool,
-        Vec<([f32; 3], [f32; 3])>,
+        Vec<super::EditCommit>,
         Vec<super::InteractionDrive>,
     ) {
-        let mut machine = super::EditMachine::new(1, [0.0; 3]);
-        let mut commits = Vec::new();
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        let mut commits = Vec::<super::EditCommit>::new();
         let mut drives = Vec::new();
         for edges in groups {
             let outcome = machine.frame(
@@ -1431,7 +2440,16 @@ mod tests {
         // The one completed gesture is one edit (the release
         // position never entered the translation).
         assert_eq!(one.4.len(), 1, "one completed gesture, one edit");
-        assert_eq!(one.4[0].0, [0.0; 3], "the op's before is the pre-drag pose");
+        assert!(
+            matches!(
+                one.4[0],
+                super::EditCommit::Move {
+                    before: [0.0, 0.0, 0.0],
+                    ..
+                }
+            ),
+            "the op's before is the pre-drag pose"
+        );
         let expected = expected_translation([0.0; 3], pixel_of([0.0, 0.5, 0.0]), second);
         assert_eq!(one.0, expected.map(f32::to_bits));
         assert_ne!(
@@ -1455,7 +2473,7 @@ mod tests {
     #[test]
     fn fa18_a_press_and_release_in_one_snapshot_clears_the_drag() {
         let press_pixel = pixel_of([0.0, 0.5, 0.0]);
-        let mut machine = super::EditMachine::new(1, [0.0; 3]);
+        let mut machine = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         let outcome = machine.frame(
             &edges_frame(
                 vec![edge_press(press_pixel), edge_release(press_pixel)],
@@ -1566,14 +2584,14 @@ mod tests {
             focus_owner: Some(PATH_FIELD),
         };
         let edges = vec![press, release];
-        let mut one = super::EditMachine::new(1, [0.0; 3]);
+        let mut one = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         let one_outcome = one.frame(
             &edges_frame(edges.clone(), Some(PATH_FIELD), false),
             EXTENT,
             EXTENT,
             &crate_scene(),
         );
-        let mut split = super::EditMachine::new(1, [0.0; 3]);
+        let mut split = super::EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
         split.frame(
             &edges_frame(vec![edges[0]], Some(PATH_FIELD), false),
             EXTENT,
@@ -1617,7 +2635,7 @@ mod tests {
             minus_zero == plus_zero,
             "the premise: f32 == equates the signed zeros (the defect's own arithmetic)"
         );
-        let mut machine = super::EditMachine::new(1, plus_zero);
+        let mut machine = super::EditMachine::new(1, plus_zero, [0.0; 3], [1.0; 3]);
         assert!(!machine.dirty(), "the fresh machine is clean");
         machine.restore(minus_zero);
         assert!(
@@ -1638,8 +2656,13 @@ mod tests {
         machine.translation = plus_zero;
         machine.mark_saved();
         machine.drag = Some(super::Drag {
-            pre_drag: plus_zero,
-            anchor: [0.0; 3],
+            pre_translation: plus_zero,
+            pre_rotation: [0.0; 3],
+            pre_scale: [1.0; 3],
+            kind: super::DragKind::Free,
+            basis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            pivot: [0.0; 3],
+            anchor: super::Anchor::Ground([0.0; 3]),
         });
         machine.translation = minus_zero;
         let committed = machine.frame(
@@ -1657,17 +2680,22 @@ mod tests {
             machine.dirty(),
             "and the flag agrees: the working bits are off the saved ones"
         );
-        // The cancel arm's translation_moved: cancelling a drag
+        // The cancel arm's transform_moved: cancelling a drag
         // whose working pose differs from the pre-drag pose only in
         // a zero's sign reports the frame MOVED.
         machine.drag = Some(super::Drag {
-            pre_drag: minus_zero,
-            anchor: [0.0; 3],
+            pre_translation: minus_zero,
+            pre_rotation: [0.0; 3],
+            pre_scale: [1.0; 3],
+            kind: super::DragKind::Free,
+            basis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            pivot: [0.0; 3],
+            anchor: super::Anchor::Ground([0.0; 3]),
         });
         machine.translation = plus_zero;
         let cancelled = machine.frame(&esc_cancel(), EXTENT, EXTENT, &crate_scene());
         assert!(
-            cancelled.translation_moved,
+            cancelled.transform_moved,
             "the cancel restored flipped bits — the frame moved"
         );
         assert_eq!(

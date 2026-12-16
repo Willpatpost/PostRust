@@ -82,7 +82,11 @@ pub use engine_core::diag::{Diagnostics, Level};
 /// and therefore lands as a coordinated shell-API event, never as a
 /// routine dependency bump.
 pub use sdl3::keyboard::{Keycode, Mod as KeyModifiers};
-pub use sdl3::mouse::{MouseButton, MouseState};
+// NAV-3: the wheel-direction enum rides the mouse re-exports — the
+// editor navigation lane reads it off `Event::MouseWheel` (the
+// flipped-direction devices invert the zoom's notches), the same
+// stability coupling as the button enum beside it.
+pub use sdl3::mouse::{MouseButton, MouseState, MouseWheelDirection};
 // E2 (project review): the event types pass through the same
 // stability coupling as the two enums above — consumers of the
 // shell's public input API (the slice's window-presentation tests)

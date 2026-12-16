@@ -6,10 +6,13 @@
 //! clock — the same discipline as [`super::edit`]. The record's
 //! shape is the owner's 2026-12-01 evening ruling (one op names its
 //! object and before/after values), carried at Phase 1 as the
-//! two-variant enum the editing surface mints (the Move op — the
-//! owner's M3 "one op type" ruling for drags and numeric commits —
-//! and the Reparent op — the 2026-12-15 Phase-1 ruling's atomic
-//! parent+local record) — the shape the M4 journal-as-undo adapter
+//! value/structural ops the editing surface mints (the Move op — the
+//! owner's M3 "one op type" ruling for drags and numeric commits;
+//! the Reparent op — the 2026-12-15 Phase-1 ruling's atomic
+//! parent+local record), and extended at GIZMO-2 with the Rotate and
+//! Scale ops (the Phase-2 charter's one-op-per-completed-gesture law
+//! on the two transform triples the gizmos now gesture — the Move
+//! op's own shape) — the shape the M4 journal-as-undo adapter
 //! ([`super::journal`]) consumes: the stack MINTS the ops, the
 //! adapter journals each undo/redo as an inverse/forward
 //! transaction and recovers the restart-surviving history back
@@ -69,6 +72,27 @@ pub(super) enum SceneOp {
         /// The field's value after the edit — what redo re-applies.
         after: [f32; 3],
     },
+    /// One object's whole rotation change (GIZMO-2 — the rotation
+    /// gesture's and the numeric rotation commit's ONE op type, the
+    /// Move op's own law on the Euler triple: exact bits both
+    /// directions, restored verbatim, never recomposed).
+    Rotate {
+        object: u64,
+        /// The Euler radians triple before the edit.
+        before: [f32; 3],
+        /// The Euler radians triple after the edit.
+        after: [f32; 3],
+    },
+    /// One object's whole scale change (GIZMO-2 — the scale
+    /// gesture's and the numeric scale commit's ONE op type, the
+    /// Move op's own law on the scale triple).
+    Scale {
+        object: u64,
+        /// The scale triple before the edit.
+        before: [f32; 3],
+        /// The scale triple after the edit.
+        after: [f32; 3],
+    },
     /// A structural mint (Phase 1, slice e — the create and the
     /// duplicate): the minted object's WHOLE recorded value — the
     /// undo REMOVES the object (the never-reuse watermark keeps the
@@ -105,7 +129,10 @@ impl SceneOp {
     /// The op's target object (the history walk's identity).
     pub(super) fn object(&self) -> u64 {
         match self {
-            Self::Move { object, .. } | Self::Reparent { object, .. } => *object,
+            Self::Move { object, .. }
+            | Self::Rotate { object, .. }
+            | Self::Scale { object, .. }
+            | Self::Reparent { object, .. } => *object,
             Self::Create { object } | Self::Remove { object } => object.id,
         }
     }

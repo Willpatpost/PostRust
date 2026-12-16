@@ -169,7 +169,10 @@ impl Layout {
         self.canvas.w < 640.0 || self.canvas.h < 400.0
     }
 
-    pub(super) fn outliner(self) -> Rect {
+    /// NAV-3 (the pr288 MEDIUM's witness): the outliner panel's rect
+    /// — module-tree visibility for the run loop's battery (the
+    /// chrome-over-wheel fixture point).
+    pub(in crate::app::hub) fn outliner(self) -> Rect {
         if self.compact_editor() {
             let inspector = self.inspector();
             Rect::new(inspector.x, 110.0, inspector.w, 42.0)
@@ -227,7 +230,10 @@ impl Layout {
         Rect::new(self.canvas.w - width - MARGIN, top, width, height)
     }
 
-    pub(super) fn inspector_field(self, axis: usize) -> Rect {
+    /// NAV-3: module-tree visibility — the run loop's battery
+    /// presses this field to begin an inspector entry (the F-key
+    /// ownership witness).
+    pub(in crate::app::hub) fn inspector_field(self, axis: usize) -> Rect {
         let panel = self.inspector();
         let (top, step, height) = if self.compact_editor() {
             (46.0, 18.0, 16.0)

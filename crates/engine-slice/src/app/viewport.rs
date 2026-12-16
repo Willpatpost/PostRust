@@ -147,10 +147,14 @@ const _: () = assert!(ROOM_MATERIALS.len() == PASS_FAMILY_MATERIAL_COUNT);
 
 /// The layout's editor camera: the eye, the look-at target, and
 /// the vertical field of view that frame both the starter crate
-/// and the M2 restart check at [1.25, 0, -1.5].
-const EDITOR_EYE: [f32; 3] = [5.0, 4.0, 7.0];
-const EDITOR_TARGET: [f32; 3] = [0.0, 0.5, 0.0];
-const EDITOR_VERTICAL_FOV_DEGREES: f32 = 50.0;
+/// and the M2 restart check at [1.25, 0, -1.5]. NAV-3: the eye and
+/// target are the [`crate::app::nav::NavCamera`]'s DEFAULT pose
+/// (an un-navigated frame renders and picks through exactly these
+/// bits), and the vertical FOV feeds the pan and frame ops' shared
+/// half-fov — hence the module-tree visibility.
+pub(in crate::app) const EDITOR_EYE: [f32; 3] = [5.0, 4.0, 7.0];
+pub(in crate::app) const EDITOR_TARGET: [f32; 3] = [0.0, 0.5, 0.0];
+pub(in crate::app) const EDITOR_VERTICAL_FOV_DEGREES: f32 = 50.0;
 /// The projection's depth range: the room's world diagonal is
 /// ~15 m, so a 100 m far plane leaves ample headroom without
 /// spending depth precision.
@@ -365,6 +369,22 @@ fn object_world_translation(
     crate::app::scene::composed_world_translation_with(objects, id, Some((held, working)))
 }
 
+/// One authored object's world BOX — the crate-local bounds at the
+/// object's composed world translation (the box rendering and
+/// picking already use): the frame-selected target's PICK BOUNDS
+/// (NAV-3 — what the frame shows is what the pick selects; a
+/// mesh-placed object's visible extent is its mesh's world AABB
+/// instead, which the router derives beside this). `None` for an
+/// id the document does not hold.
+pub(in crate::app) fn object_world_box(
+    objects: &[SceneObject],
+    held: u64,
+    working: [f32; 3],
+    id: u64,
+) -> Option<([f32; 3], [f32; 3])> {
+    object_world_translation(objects, held, working, id).map(crate_world_bounds)
+}
+
 /// Every authored object's world-layer box — the multi-object
 /// editing frame's visible representation (Phase 1, slices a/c):
 /// one 36-vertex crate box per object, in the document's canonical
@@ -472,29 +492,42 @@ pub(super) fn pick_object(
     best.map(|(_, id)| id)
 }
 
-/// The world-space pick ray through a renderer PIXEL — the inverse
-/// of the editor camera's projection, built from the SAME basis
-/// and half-FOV the projection authors (never re-derived
-/// differently in two places): the pixel lands in the authored
-/// y-UP NDC (the space [`editor_view_projection`] writes before
-/// the shader boundary's single Y flip), the view-space direction
-/// factors come from the projection's own focal identity
-/// (`x_view = ndc_x · aspect · tan(fov/2)`, `y_view =
-/// ndc_y · tan(fov/2)` at unit depth), and the world direction is
-/// that view vector through the camera's rotation basis —
-/// [`crate::math::camera_right`], the rotation's up column, and
-/// [`crate::math::camera_forward`]. `extent` must be nonzero (the
-/// callers guard it); the ray is UNNORMALIZED (the pick's slab
-/// test and the plane intersection are scale-invariant in the
-/// direction's magnitude). Deterministic: the same pixel yields
-/// the same ray bits. The rotation basis is bit-portable
+/// The world-space pick ray through a renderer PIXEL under a
+/// NAVIGATED editor camera — the inverse of that camera's
+/// projection, built from the SAME basis and half-FOV the
+/// projection authors (never re-derived differently in two places):
+/// the pixel lands in the authored y-UP NDC (the space
+/// [`view_projection_for`] writes before the shader boundary's
+/// single Y flip), the view-space direction factors come from the
+/// projection's own focal identity (`x_view = ndc_x · aspect ·
+/// tan(fov/2)`, `y_view = ndc_y · tan(fov/2)` at unit depth), and
+/// the world direction is that view vector through the camera's
+/// rotation basis — [`crate::math::camera_right`], the rotation's
+/// up column, and [`crate::math::camera_forward`]. `extent` must be
+/// nonzero (the callers guard it); the ray is UNNORMALIZED (the
+/// pick's slab test and the plane intersection are scale-invariant
+/// in the direction's magnitude). Deterministic: the same pixel
+/// yields the same ray bits. The rotation basis is bit-portable
 /// (engine-core's `sin_cos` through `math::camera_rotation`); the
 /// half-FOV `tan` and `waypoint_orientation`'s `atan2`/`hypot`
 /// remain host libm (LLVM lowers `f32::hypot` to libm `hypotf`) —
 /// the recorded residual, so cross-platform ray bits are stable only
 /// where all three host calls agree.
-pub(super) fn pointer_ray(pixel: [f32; 2], extent: (u32, u32)) -> ([f32; 3], [f32; 3]) {
-    let offset = std::array::from_fn(|axis| EDITOR_TARGET[axis] - EDITOR_EYE[axis]);
+///
+/// NAV-3: the edit machine casts through the camera the router
+/// pushes per event, so the pick follows the navigated pose exactly
+/// as rendering does; the default camera's ray is bit-identical to
+/// the fixed camera this module always authored (the fixture form
+/// [`pointer_ray`] below pins that identity by delegation, not by
+/// re-derivation).
+pub(in crate::app) fn pointer_ray_for(
+    camera: &crate::app::nav::NavCamera,
+    pixel: [f32; 2],
+    extent: (u32, u32),
+) -> ([f32; 3], [f32; 3]) {
+    let eye = camera.eye();
+    let target = camera.target();
+    let offset = std::array::from_fn(|axis| target[axis] - eye[axis]);
     let (yaw, pitch) = waypoint_orientation(offset);
     let right = crate::math::camera_right(yaw, pitch, 0.0);
     let forward = crate::math::camera_forward(yaw, pitch, 0.0);
@@ -519,7 +552,16 @@ pub(super) fn pointer_ray(pixel: [f32; 2], extent: (u32, u32)) -> ([f32; 3], [f3
         direction[axis] =
             ndc_x * aspect * half * right[axis] + ndc_y * half * up[axis] + forward[axis];
     }
-    (EDITOR_EYE, direction)
+    (eye, direction)
+}
+
+/// The fixed-camera fixture form: the layout camera's pick ray —
+/// the batteries' and the machine's born pose, delegated to
+/// [`pointer_ray_for`] so the default is the SAME derivation, never
+/// a second one.
+#[cfg(test)]
+pub(super) fn pointer_ray(pixel: [f32; 2], extent: (u32, u32)) -> ([f32; 3], [f32; 3]) {
+    pointer_ray_for(&crate::app::nav::NavCamera::default(), pixel, extent)
 }
 
 /// Where a ray meets the floor's WALKING SURFACE — the y = 0 plane
@@ -545,13 +587,18 @@ pub(super) fn ground_point(origin: [f32; 3], direction: [f32; 3]) -> Option<[f32
     ])
 }
 
-/// The editor camera's view-projection for a window aspect — the
-/// layout's pose through the shared Stage-2 numeric helpers, with
-/// the aim orientation from `corner_demo::waypoint_orientation`
-/// (the one tested place the offset-to-yaw/pitch derivation lives:
-/// the two paths share the conversion, never re-derive it).
-pub(super) fn editor_view_projection(aspect: f32) -> Mat4 {
-    let offset = std::array::from_fn(|axis| EDITOR_TARGET[axis] - EDITOR_EYE[axis]);
+/// The editor camera's view-projection for a window aspect under a
+/// NAVIGATED pose — the aim orientation from
+/// `corner_demo::waypoint_orientation` (the one tested place the
+/// offset-to-yaw/pitch derivation lives: the pick and the
+/// projection share the conversion, never re-derive it).
+pub(in crate::app) fn view_projection_for(
+    camera: &crate::app::nav::NavCamera,
+    aspect: f32,
+) -> Mat4 {
+    let eye = camera.eye();
+    let target = camera.target();
+    let offset = std::array::from_fn(|axis| target[axis] - eye[axis]);
     let (yaw, pitch) = waypoint_orientation(offset);
     mul(
         &perspective(
@@ -560,8 +607,16 @@ pub(super) fn editor_view_projection(aspect: f32) -> Mat4 {
             EDITOR_NEAR,
             EDITOR_FAR,
         ),
-        &camera_view(EDITOR_EYE, yaw, pitch, 0.0),
+        &camera_view(eye, yaw, pitch, 0.0),
     )
+}
+
+/// The layout camera's view-projection — the fixture form the
+/// camera batteries pin, delegated to [`view_projection_for`] so
+/// the default is the SAME derivation, never a second one.
+#[cfg(test)]
+pub(super) fn editor_view_projection(aspect: f32) -> Mat4 {
+    view_projection_for(&crate::app::nav::NavCamera::default(), aspect)
 }
 
 /// The editor viewport's light: the lit pipeline's own DAY PRESET
@@ -576,14 +631,17 @@ pub(super) fn editor_light() -> LightParams {
 }
 
 /// One project-screen frame — the M3 submission shape: the
-/// layout's editor camera, the crate on the world layer, the hub's
-/// HUD, and the room's DRY lit scene half (the day-preset light
-/// ONLY — no shadows, no population, no sky, no post, no wet; the
-/// layout's wet/rain comparisons are later milestones' content).
-/// The corner route's own one-tested-place discipline
-/// (`corner_submission`): the hub's project screen and the battery
-/// below share this builder, never re-deriving the frame shape.
+/// NAVIGATED editor camera (NAV-3 — the run loop's `NavRouter`
+/// pose; the default is the layout camera, bit-identical), the
+/// objects on the world layer, the hub's HUD, and the room's DRY
+/// lit scene half (the day-preset light ONLY — no shadows, no
+/// population, no sky, no post, no wet; the layout's wet/rain
+/// comparisons are later milestones' content). The corner route's
+/// own one-tested-place discipline (`corner_submission`): the
+/// hub's project screen and the battery below share this builder,
+/// never re-deriving the frame shape.
 pub(super) fn project_submission<'a>(
+    camera: crate::app::nav::NavCamera,
     aspect: f32,
     extent: (u32, u32),
     world: &'a [SceneVertex],
@@ -591,8 +649,8 @@ pub(super) fn project_submission<'a>(
 ) -> FrameSubmission<'a> {
     FrameSubmission {
         camera: FrameCamera {
-            view_proj: editor_view_projection(aspect),
-            eye: EDITOR_EYE,
+            view_proj: view_projection_for(&camera, aspect),
+            eye: camera.eye(),
         },
         output: OutputTarget {
             window_size: extent,
@@ -923,7 +981,13 @@ mod tests {
         let extent = (780, 460);
         let aspect = 780.0 / 460.0;
         let world = crate_world_vertices(RESTART_TRANSLATION);
-        let submission = project_submission(aspect, extent, &world, &[]);
+        let submission = project_submission(
+            crate::app::nav::NavCamera::default(),
+            aspect,
+            extent,
+            &world,
+            &[],
+        );
         assert_eq!(submission.camera.eye, EDITOR_EYE);
         assert_eq!(submission.camera.view_proj, editor_view_projection(aspect));
         assert_eq!(submission.output.window_size, extent);
@@ -1027,7 +1091,13 @@ mod tests {
         let extent = (780, 460);
         let aspect = 780.0 / 460.0;
         let world = crate_world_vertices(RESTART_TRANSLATION);
-        let submission = project_submission(aspect, extent, &world, &[]);
+        let submission = project_submission(
+            crate::app::nav::NavCamera::default(),
+            aspect,
+            extent,
+            &world,
+            &[],
+        );
         assert_eq!(
             submission.layers.world.len(),
             BOX_VERTICES,

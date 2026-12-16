@@ -8,6 +8,8 @@ use std::fmt::{Arguments, Write};
 use engine_renderer::overlay::{AtlasText, OverlayVertex, push_rect_px};
 use engine_shell::Keycode;
 
+use crate::app::gizmo;
+
 use crate::app::inspector::{AXIS_NAMES, TransformGroup};
 use crate::app::outliner::{OutlinerRow, forest_rows};
 use crate::app::play::{PlayPhase, PlaySession};
@@ -341,6 +343,12 @@ impl HubView {
                 for (index, (heading, instruction)) in [
                     ("Create", "Choose New Project and name a new folder."),
                     ("Reopen", "Use the original folder or Recent Projects."),
+                    (
+                        "Navigate",
+                        // NAV-3: the Phase-3 gesture map — the same
+                        // bindings the router's decisions own.
+                        "Middle-drag orbits, Shift+middle pans, the wheel zooms, F frames the selection.",
+                    ),
                     ("Finish", "Close Project returns to the hub."),
                 ]
                 .into_iter()
@@ -726,17 +734,53 @@ impl HubView {
                 MUTED,
             );
         } else {
-            // The status line names the machine's HELD object and
-            // its working pose (the stable-ID unification's readout:
-            // whichever object the selection last named).
+            // The status line names the machine's HELD object, its
+            // working pose (the stable-ID unification's readout),
+            // and the GIZMO-2 transform-tool state: the mode, the
+            // frame, and the current mode's snap step (the keys'
+            // own documentation — W/E/R, L, Comma/Period). The whole
+            // line composes into the warmed `scratch` buffer (the
+            // overlay build's zero-allocation law — no `format!`
+            // intermediates).
             let [x, y, z] = state.edit.translation();
+            let mode = match state.edit.gizmo_mode() {
+                gizmo::GizmoMode::Translate => "Translate",
+                gizmo::GizmoMode::Rotate => "Rotate",
+                gizmo::GizmoMode::Scale => "Scale",
+            };
+            let frame = match state.edit.gizmo_frame() {
+                gizmo::GizmoFrame::World => "World",
+                gizmo::GizmoFrame::Local => "Local",
+            };
+            let snap = match state.edit.gizmo_mode() {
+                gizmo::GizmoMode::Translate => hub.preferences.snap_translation(),
+                gizmo::GizmoMode::Rotate => hub.preferences.snap_rotation(),
+                gizmo::GizmoMode::Scale => hub.preferences.snap_scale(),
+            };
+            // The overlay font is ASCII-only — the degree sign
+            // would render as "?" (the review's presentation LOW):
+            // spell the rotation step's unit.
+            let unit = if state.edit.gizmo_mode() == gizmo::GizmoMode::Rotate {
+                " deg"
+            } else {
+                ""
+            };
             scratch.clear();
-            write!(
-                scratch,
-                "Object {}  X {x:.2}  Y {y:.2}  Z {z:.2}",
-                state.edit.held()
-            )
-            .unwrap();
+            if snap > 0.0 {
+                write!(
+                    scratch,
+                    "Object {}  X {x:.2}  Y {y:.2}  Z {z:.2}  |  {mode} · {frame}  |  Snap {snap}{unit}",
+                    state.edit.held()
+                )
+                .unwrap();
+            } else {
+                write!(
+                    scratch,
+                    "Object {}  X {x:.2}  Y {y:.2}  Z {z:.2}  |  {mode} · {frame}  |  Snap off",
+                    state.edit.held()
+                )
+                .unwrap();
+            }
             self.line(layout, content, 1.0, &scratch, MUTED);
         }
         self.readout = scratch;

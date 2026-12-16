@@ -1604,6 +1604,7 @@ pub(super) mod tests {
         // (field-for-field — the same day-preset light, the same
         // off passes; `SceneFrame` carries non-PartialEq layers).
         let editor = viewport::project_submission(
+            crate::app::nav::NavCamera::default(),
             MENU_SIZE.0 as f32 / MENU_SIZE.1 as f32,
             MENU_SIZE,
             &[],
@@ -3568,11 +3569,19 @@ pub(super) mod tests {
     /// state: the dirty flag — the translation's own derivation —
     /// never lies about it), the reopened project carries the
     /// rotation bit-exactly (save/reopen equality), the same-value
-    /// commit appends nothing (the service's own no-op law), a
-    /// signed-zero rotation is a REAL revision (the #226 law on the
+    /// commit appends nothing (the bit-exact no-op law), a
+    /// signed-zero rotation is a REAL edit (the #226 law on the
     /// new triples), and the group switch mid-entry discards the
     /// draft (the click-away rule). The Move group's flow is
     /// unchanged (the m3 batteries' own witnesses).
+    ///
+    /// GIZMO-2 (the working-triple unification): the SELECTED —
+    /// held — object's rotation and scale commits ride the M3
+    /// WORKING-EDIT flow exactly as the translation group's always
+    /// have: the commit writes the machine's working triple and
+    /// mints ONE record, nothing is durable until the save gesture,
+    /// and the reopen carries the SAVED bits (the witness saves
+    /// before closing).
     #[test]
     fn the_inspector_edits_rotation_and_scale_through_the_service_seam() {
         let root = scratch_root();
@@ -3628,18 +3637,23 @@ pub(super) mod tests {
             };
             assert!(!state.inspector.is_active(), "the commit ended the entry");
             assert_eq!(
-                state.service.object().rotation,
+                state.edit.rotation(),
                 [1.5, 0.0, 0.0],
-                "the rotation committed through the service's value op"
+                "the rotation committed to the working triple"
+            );
+            assert_eq!(
+                state.service.object().rotation,
+                [0.0, 0.0, 0.0],
+                "nothing is durable before the save gesture"
             );
             assert!(
-                !state.edit.dirty(),
-                "the transform commit never lies about the dirty flag — the value is durable"
+                state.edit.dirty(),
+                "the committed working rotation honestly reads unsaved"
             );
             assert_eq!(
                 state.service.in_session_undo_depth(),
-                0,
-                "a transform edit mints no translation pair"
+                1,
+                "the numeric rotation commit mints ONE record — the same op the ring gesture mints"
             );
         }
         // The group switch mid-entry discards the draft (the
@@ -3664,7 +3678,7 @@ pub(super) mod tests {
             assert!(!state.inspector.is_active(), "the switch ended the entry");
             assert_eq!(state.inspector.group(), TransformGroup::Scale);
             assert_eq!(
-                state.service.object().scale,
+                state.edit.scale(),
                 [1.0, 1.0, 1.0],
                 "the discarded draft committed nothing"
             );
@@ -3684,9 +3698,14 @@ pub(super) mod tests {
                 panic!("the commit left the project screen");
             };
             assert_eq!(
-                state.service.object().scale,
+                state.edit.scale(),
                 [1.0, 2.0, 1.0],
-                "the scale committed through the service's value op"
+                "the scale committed to the working triple"
+            );
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the numeric scale commit mints its own record"
             );
         }
         // The same-value commit appends nothing (the service's own
@@ -3721,10 +3740,27 @@ pub(super) mod tests {
                 panic!("the commit left the project screen");
             };
             assert_eq!(
-                state.service.object().rotation.map(f32::to_bits),
+                state.edit.rotation().map(f32::to_bits),
                 [1.5, -0.0, 0.0].map(f32::to_bits),
                 "the signed-zero rotation committed as its own bits"
             );
+        }
+        // The save gesture persists the whole working transform as
+        // ONE durable revision (the working-triple unification's
+        // save half) — the reopen below carries these bits.
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the save left the project screen");
+            };
+            assert!(!state.edit.dirty(), "the save cleared the dirty flag");
+            assert_eq!(
+                state.service.object().rotation.map(f32::to_bits),
+                [1.5, -0.0, 0.0].map(f32::to_bits),
+                "the save persisted the working rotation's bits"
+            );
+            assert_eq!(state.service.object().scale, [1.0, 2.0, 1.0]);
         }
         // Close (not Quit) so the session's crossing lock releases
         // before the relaunch opens the same project — the battery's
