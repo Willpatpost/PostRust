@@ -1542,27 +1542,13 @@ mod orientation {
     const SCENE_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv"));
     const OVERLAY_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/overlay.frag.spv"));
 
-    /// Re-parses a build-emitted SPIR-V module through the pinned
-    /// naga, WITHOUT the front end's own coordinate re-adjustment
-    /// (naga's spv-in `Options::adjust_coordinate_space` defaults to
-    /// true and would fold the flip away — the pin must observe the
-    /// emitted words exactly as the GPU receives them).
-    fn parse_emitted(bytes: &[u8], name: &str) -> naga::Module {
-        let options = naga::front::spv::Options {
-            adjust_coordinate_space: false,
-            ..Default::default()
-        };
-        naga::front::spv::parse_u8_slice(bytes, &options).unwrap_or_else(|error| {
-            panic!("the build-emitted {name} re-parses through naga: {error:?}")
-        })
-    }
-
     /// The orientation pin's REPRESENTATION-ROBUST form (the batch-3
     /// review's corrective item 4): checks the EMITTED WORDS' dataflow
     /// directly — an access chain into the Position builtin's Y
     /// component (index 1), loaded, negated, and stored back — instead
-    /// of a naga-round-trip whose expression arrangement depends on
-    /// how a particular naga build reconstructs the module. The
+    /// of a re-parse through an external frontend whose expression
+    /// arrangement depends on how a particular build reconstructs the
+    /// module (the pre-E6-5 form). The
     /// emitted shader carries the adjustment whenever this dataflow
     /// exists, however the instructions are ordered or numbered; the
     /// former structural matcher failed on equivalent-but-differently-
@@ -1664,26 +1650,21 @@ mod orientation {
     /// epilogue — the OpFNegate on `gl_Position.y`), and the emitted
     /// fragment shaders carry none. This is the single authoritative
     /// Vulkan Y-axis conversion the corrected `perspective()` relies
-    /// on: if a future naga/toolchain change stops emitting the
-    /// adjustment, the world flips upside down again and THIS pin
-    /// fails — the exact failure mode that caused the owner-reported
+    /// on (the E6-4 emitter reproduces it byte-identically — the
+    /// digest pins hold that): if a future emitter change stops
+    /// emitting the adjustment, the world flips upside down again
+    /// and THIS pin fails — the exact failure mode that caused the owner-reported
     /// defect (the projection used to compensate with its own second
     /// flip).
     #[test]
     fn emitted_vertex_shaders_carry_the_position_y_adjustment() {
-        // Well-formedness prelude: the emitted bytes re-parse through
-        // the pinned naga (the raw matcher below checks the semantics;
-        // this keeps the re-parse property the pin always had).
-        let _ = parse_emitted(SCENE_VERT_SPV, "scene.vert.spv");
-        let _ = parse_emitted(OVERLAY_VERT_SPV, "overlay.vert.spv");
-        let _ = parse_emitted(SCENE_FRAG_SPV, "scene.frag.spv");
-        let _ = parse_emitted(OVERLAY_FRAG_SPV, "overlay.frag.spv");
         // The semantic pin, representation-robust (the raw dataflow on
         // the emitted words — profile- and arrangement-independent).
         assert!(
             spv_negates_position_y(SCENE_VERT_SPV),
-            "the emitted scene.vert.spv must negate gl_Position.y (the naga \
-             ADJUST_COORDINATE_SPACE epilogue) — its absence flips the world"
+            "the emitted scene.vert.spv must negate gl_Position.y (the \
+             coordinate-space epilogue — engine-wgslc's emitter, byte-\
+             identical to the former naga's since E6-4) — its absence flips the world"
         );
         assert!(
             spv_negates_position_y(OVERLAY_VERT_SPV),
@@ -1711,13 +1692,14 @@ mod position_invariance {
     //! separately compiled pipelines — the ordinary lit scene, the
     //! shadowed lit scene, and the wet ground's EQUAL re-draw —
     //! carry the SPIR-V `Invariant` decoration on their position
-    //! outputs, emitted by the SAME pinned naga (29.0.4) that
-    //! build.rs compiles them with. Equal inputs and operation
+    //! outputs, emitted by build.rs's compiler (engine-wgslc since
+    //! E6-4, byte-identical to the former pinned naga 29.0.4 — the
+    //! digest pins in tests/wgslc_spv_oracle.rs hold that identity). Equal inputs and operation
     //! order do not establish bit-identical clip positions across
     //! separately compiled pipelines (the Vulkan invariance rules);
     //! the decoration is what constrains the driver, and this pin
-    //! is what observes it — if a future naga/toolchain change
-    //! stops emitting `Invariant` for `@invariant`, the wet
+    //! is what observes it — if a future emitter change stops
+    //! emitting `Invariant` for `@invariant`, the wet
     //! ground's EQUAL depth test loses its portability guarantee
     //! and THIS test fails.
     const LIT_SCENE_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv"));
@@ -1734,20 +1716,6 @@ mod position_invariance {
     const INSTANCED_PROXY_SPV: &[u8] =
         include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv"));
     const SKY_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sky.spv"));
-
-    /// Re-parses a build-emitted SPIR-V module through the pinned
-    /// naga (the orientation pin's own prelude — well-formedness of
-    /// the exact bytes the GPU receives, without the front end's
-    /// coordinate re-adjustment folding anything away).
-    fn parse_emitted(bytes: &[u8], name: &str) -> naga::Module {
-        let options = naga::front::spv::Options {
-            adjust_coordinate_space: false,
-            ..Default::default()
-        };
-        naga::front::spv::parse_u8_slice(bytes, &options).unwrap_or_else(|error| {
-            panic!("the build-emitted {name} re-parses through naga: {error:?}")
-        })
-    }
 
     /// The emitted words as (opcode, operands) pairs in stream
     /// order; `None` on a malformed stream (not a valid module).
@@ -1852,13 +1820,6 @@ mod position_invariance {
 
     #[test]
     fn wet_equal_pipelines_mark_the_position_output_invariant() {
-        // Well-formedness prelude: the emitted bytes re-parse through
-        // the pinned naga before the raw matcher checks their words.
-        let _ = parse_emitted(LIT_SCENE_SPV, "lit_scene.spv");
-        let _ = parse_emitted(LIT_SCENE_SHADOWED_SPV, "lit_scene_shadowed.spv");
-        let _ = parse_emitted(GROUND_REFLECT_SPV, "ground_reflect.spv");
-        let _ = parse_emitted(INSTANCED_PROXY_SPV, "instanced_proxy.spv");
-        let _ = parse_emitted(SKY_SPV, "sky.spv");
         // The semantic pin, one per EQUAL-contract pipeline.
         assert!(
             marks_a_position_output_invariant(LIT_SCENE_SPV),

@@ -363,6 +363,42 @@ impl<'a> Writer<'a> {
     /// usage roots naga's compaction keeps (struct members, global
     /// variables, function signatures, `var` locals, compose expressions,
     /// short-circuit temporaries, entry io variables).
+    ///
+    /// # The compaction-equivalence argument (the #290 review's tracked
+    /// item, recorded at E6-5)
+    ///
+    /// naga's `compact(module, KeepUnused::Yes)` roots its usage filter
+    /// at: all named types, every global variable, every function (and
+    /// thus every local/argument/result type and every expression's
+    /// type handle), every non-abstract named constant, and the special
+    /// types — then reaches through struct members and array bases.
+    /// THIS filter roots at the same declaration-reachable surface
+    /// minus three classes that cannot occur in a corpus our frontend
+    /// accepts:
+    ///
+    /// - **unreferenced global variables** — naga's `KeepUnused::Yes`
+    ///   marks all globals used regardless of reference; this filter
+    ///   marks every `module.globals` entry the same way, so the
+    ///   classes coincide by construction (the corpus's globals are
+    ///   all bound resources or push-constant blocks);
+    /// - **unreachable functions** — the same `KeepUnused::Yes`
+    ///   symmetry: naga keeps every function, and this emitter emits
+    ///   every entry of `module.functions` in order regardless of
+    ///   call reachability;
+    /// - **named module constants** — the corpus carries none (E6-4's
+    ///   measured fact), and the frontend has no module-scope `const`
+    ///   declaration form to introduce one.
+    ///
+    /// The equivalence held for the whole corpus at E6-4 (the
+    /// arena-order check matched naga 20/20, and the emitted bytes are
+    /// pinned). **The re-qualification protocol when the corpus
+    /// grows**: a new WGSL shape lands only with its frontend tests,
+    /// and the emitted module's digest pin moves ONLY from a measured
+    /// actual on that reviewed lane — the recorded-digest oracle
+    /// (`engine-renderer/tests/wgslc_spv_oracle.rs`) fails loudly on
+    /// any divergence, so a new shape that exercises one of the three
+    /// classes above (or any other compaction asymmetry) surfaces as a
+    /// pin failure at review time, never as silent drift.
     fn build_arena(&mut self) {
         let mut seen = vec![false; self.module.types.len()];
         let mut order: Vec<TypeId> = Vec::new();

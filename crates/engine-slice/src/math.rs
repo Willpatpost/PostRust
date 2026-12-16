@@ -35,7 +35,8 @@ pub fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
 /// GLSL/WebGPU convention the shaders are written in), with depth
 /// mapped to [0, 1] for `LESS` depth comparison. Vulkan's y-DOWN NDC
 /// conversion happens exactly ONCE, at the shader boundary: the
-/// build-time naga compilation emits the ADJUST_COORDINATE_SPACE
+/// build-time shader compilation (engine-wgslc since E6-4, byte-
+/// identical to the former pinned naga's) emits the ADJUST_COORDINATE_SPACE
 /// epilogue (an OpFNegate on `gl_Position.y` — pinned by
 /// engine-renderer's
 /// `emitted_vertex_shaders_carry_the_position_y_adjustment`). This
@@ -424,7 +425,8 @@ mod tests {
     /// The chain modeled here is the one the GPU executes:
     /// `view_proj = perspective · view` (the mvp push constant), the
     /// w-divide, and the compiler-generated shader-boundary Y flip —
-    /// naga's ADJUST_COORDINATE_SPACE epilogue, an OpFNegate on
+    /// the coordinate epilogue (engine-wgslc's emitter, byte-identical
+    /// to the former naga's since E6-4), an OpFNegate on
     /// `gl_Position.y` whose presence in the build-emitted SPIR-V is
     /// pinned by engine-renderer's
     /// `emitted_vertex_shaders_carry_the_position_y_adjustment`. The

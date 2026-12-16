@@ -1343,7 +1343,9 @@ pub fn is_shadowed(point: [f32; 3], cascade: &ShadowCascade, boxes: &[SceneBox])
 /// surface from the light — the lit faces), which is why the map
 /// oracle casts from this side while the shadow-TESTING oracle
 /// (receiver → light) casts the other way. The texel center's NDC
-/// carries the shader-boundary Y flip — the naga epilogue negates
+/// carries the shader-boundary Y flip — the coordinate epilogue (the
+/// emitter's, byte-identical to the former pinned naga's since E6-4)
+/// negates
 /// `gl_Position.y`, so framebuffer row j carries NDC y = −((j +
 /// 0.5)·2/n − 1).
 pub fn texel_ray_origin(cascade: &ShadowCascade, x: u32, y: u32, extent: u32) -> [f32; 3] {
