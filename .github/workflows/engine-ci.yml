@@ -1726,14 +1726,17 @@ jobs:
           # (replay2, 2026-12-16) The checkpoint-restore
           # accounting witnesses +3 (platform-uniform): MEASURED
           # 797/2/25 at 877132b7; Darwin composes 723 -> 726.
-          # (d2f24 stage-2, 2026-12-18) The F3 dense-identity
-          # admission witness +1 (platform-uniform): MEASURED
-          # 798/2/25 at 0950c269; Darwin composes 726 -> 727.
-          expected=798
+          # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The
+          # COMPOSED core-shard pin: spineperf's 800 (their finding-6
+          # +3 on 797, MEASURED at 3e6dbf79) + this lane's F3
+          # dense-identity admission witness +1 (MEASURED at
+          # 0950c269) = 801/2/25; Darwin composes 729 -> 730.
+          expected=801
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=727
+            expected=730
+          fi
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;

@@ -508,10 +508,12 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2172
-# (d2f24 stage-2 sync, 2026-12-18) The COMPOSED pin: the stage-2 core
-# shard's +1 (F3, MEASURED at 0950c269) composed with #292's renderer
-# shard +2 (MEASURED at acb6be55 on main): 798 + 935 + 439 = 2172.
+aggregate_passed=2175
+# (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
+# pin, named per the accepted precedent: the lane's F3 core-shard +1
+# (MEASURED at 0950c269) composed onto spineperf's 800 (their +3,
+# MEASURED at 3e6dbf79) + persist 935 + renderer 439 (samplerlod's
+# +2, MEASURED at acb6be55) = 801 + 935 + 439 = 2175.
 # (replay2, 2026-12-16) The core shard's +3: 797 + 935 + 437 = 2169 (MEASURED at 877132b7).
 # (p0play round-2, 2026-12-16) The core shard's +5: 794 + 935 + 437 = 2166 (MEASURED at 768bc1d5).
 # (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
@@ -592,8 +594,9 @@ else
 fi
 mac_pins=0
 
-# (d2f24 stage-2, 2026-12-18) The F3 witness: Darwin 726 -> 727.
-for lit in 'expected=727' 'expected_ignored=1' 'expected_results=18'; do
+# (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
+# Darwin pin: spineperf's 729 + the lane's F3 +1 = 730.
+for lit in 'expected=730' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 718/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
