@@ -295,13 +295,65 @@ fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
         246, // OpLoopMerge
         250, // OpBranchConditional
         249, // OpBranch
-        245, // OpPhi (short-circuit)
-        168, // OpLogicalNot
+        168, // OpLogicalNot (the `||` condition negation and `!a`)
         169, // OpSelect
         253, // OpReturn
     ] {
         assert!(has_opcode(&bytes, opcode), "missing opcode {opcode}");
     }
+    assert!(
+        has_short_circuit_temporary(&bytes),
+        "the short-circuit lowering's boolean temporary (an unnamed function-\
+         local bool variable stored by both If arms and loaded as the result)"
+    );
+}
+
+/// naga's short-circuit shape: `&&`/`||` lower to an unnamed boolean
+/// local, an `If` storing it in both arms, and a load of it as the
+/// value. The E6-3 emitter used `OpPhi`; the naga-identical shape is the
+/// store/load pair this checks for.
+fn has_short_circuit_temporary(bytes: &[u8]) -> bool {
+    let instructions = instructions(bytes);
+    // Function-class pointers to bool: OpTypePointer(32) [id, 7, bool_ty].
+    let bool_types: Vec<u32> = instructions
+        .iter()
+        .filter(|(opcode, operands)| {
+            *opcode == 20 && operands.len() == 1 // OpTypeBool
+        })
+        .map(|(_, operands)| operands[0])
+        .collect();
+    let bool_pointers: Vec<u32> = instructions
+        .iter()
+        .filter(|(opcode, operands)| {
+            *opcode == 32
+                && operands.len() == 3
+                && operands[1] == 7
+                && bool_types.contains(&operands[2])
+        })
+        .map(|(_, operands)| operands[0])
+        .collect();
+    // Local OpVariables of those pointers, with no OpName (unnamed).
+    let named = named_ids(bytes);
+    for (opcode, operands) in &instructions {
+        if *opcode != 59 || operands.len() < 3 || operands[2] != 7 {
+            continue;
+        }
+        let variable = operands[1];
+        if !bool_pointers.contains(&operands[0]) || named.iter().any(|(id, _)| *id == variable) {
+            continue;
+        }
+        let stores = instructions
+            .iter()
+            .filter(|(op, operands)| *op == 62 && operands.len() == 2 && operands[0] == variable)
+            .count();
+        let loads = instructions
+            .iter()
+            .any(|(op, operands)| *op == 61 && operands.len() == 3 && operands[2] == variable);
+        if stores == 2 && loads {
+            return true;
+        }
+    }
+    false
 }
 
 #[test]

@@ -66,20 +66,16 @@ engine-animation = { path = "../engine-animation" }
 # brief §5, the campaign's second elimination).
 
 [build-dependencies]
-# (depelim E-6, phase E6-2) The hand-rolled WGSL frontend + memory-
-# layout calculator. build.rs parses each composed variant with it and
-# derives layout_pins.rs from its typed IR; the cross-validation oracle
-# consumes the same crate through the dev-dependency below. naga stays
-# for the SPIR-V emission until its E6-5 removal.
+# (depelim E-6, phase E6-4) The hand-rolled WGSL toolchain: the E6-1
+# frontend, the E6-2 memory-layout calculator, and the E6-4-qualified
+# SPIR-V emitter — byte-identical to the pinned naga 29.0.4's spv-out
+# for the corpus (the E6-4 digest ledger + the oracle's byte-equality
+# leg hold the proof at every head). build.rs parses and emits every
+# shader through it. naga RETIRED from the build path here (its last
+# build-graph role); it remains a dev-dependency below as the oracle's
+# reference emitter and the spv-in re-parse of the orientation and
+# invariance witnesses, until the E6-5 removal.
 engine-wgslc = { path = "../engine-wgslc" }
-# Minimal GLSL-to-SPIR-V path (T-05): pure-Rust compilation at build time —
-# no external shader tools on any platform (dev pod, CI runners, the lead's
-# rig). The permanent shader-toolchain decision remains deferred.
-# Pinned to 29.0.4: naga 30.0.1's glsl-in frontend does not compile against its
-# own ir module (apply_default_interpolation missing) — observed 2026-10-19.
-# wgsl-in added for the Cycle 6-A atlas shaders (the probed finding: glsl-in
-# cannot express sampled textures on this version).
-naga = { version = "=29.0.4", features = ["glsl-in", "spv-out", "wgsl-in"] }
 
 [dev-dependencies]
 # The frontend is exercised by its own crate tests; the cross-validation

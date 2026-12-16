@@ -1,11 +1,18 @@
-//! WGSL shader build path: the hand-rolled engine-wgslc frontend and
-//! layout calculator plus naga's SPIR-V emission, all at build time —
-//! no external shader tools on the dev pod, CI runners, or the lead's
-//! rig. The four legacy GLSL scene/overlay pairs were ported to WGSL at
-//! E6-0 (depelim E-6, docs/depelim-e6-brief.md §1), so naga's GLSL
-//! front end has ZERO consumers; naga remains here only for the SPIR-V
-//! writer until the E6-5 removal. The permanent shader-toolchain
-//! decision remains deferred.
+//! WGSL shader build path: the hand-rolled engine-wgslc frontend,
+//! layout calculator, and SPIR-V emitter, all at build time — no
+//! external shader tools on the dev pod, CI runners, or the lead's
+//! rig. The four legacy GLSL scene/overlay pairs were ported to WGSL
+//! at E6-0 and naga's GLSL front end lost its last consumer; at E6-4
+//! (depelim E-6, docs/depelim-e6-brief.md §5) the SPIR-V emission
+//! moved to engine-wgslc too — the emitter is byte-identical to the
+//! pinned naga 29.0.4 spv-out for the whole corpus (the E6-4 digest
+//! ledger + the permanent byte-equality leg of tests/wgslc_spv_oracle
+//! pin it at every head), so the build's emitted bytes did not move.
+//! naga remains a DEV-dependency of this crate only, as the oracle's
+//! reference emitter and the spv-in re-parse of the orientation and
+//! invariance witnesses; its removal from the dev graph is E6-5's
+//! (with the owner's physical pixel-identity rig gate before any
+//! merge). The permanent shader-toolchain decision remains deferred.
 //!
 //! P4 S5 — shader build-time composition (design §6.3): the pinned
 //! naga's wgsl-in has no include/preprocessor facility, so the nine
@@ -17,7 +24,7 @@
 //! dependencies). The composed byte stream is, by construction, the
 //! exact stream the pre-S5 monolithic sources held (the migration
 //! verified every variant round-trips byte-identically), so the
-//! emitted SPIR-V is byte-identical through the same pinned naga.
+//! emitted SPIR-V is byte-identical through the same emitter.
 //! Static specialization is untouched: the emitted module set and
 //! every `out_name` are unchanged (pipeline assembly never knows), one
 //! specialized .spv per variant, zero runtime branching. Every
@@ -29,15 +36,16 @@
 //! variants, the host-mirrored uniform structs (FrameParams plain and
 //! shadowed, MaterialParams, LightMatrix, PostParams) have their
 //! layouts resolved through engine-wgslc's typed IR and E6-2 layout
-//! calculator — member offsets and sizes from our uniform-class rules,
-//! not from naga's layout table. The pins are cross-checked for
-//! agreement across EVERY variant consumer before
-//! `OUT_DIR/layout_pins.rs` is emitted; `vulkan::shader_layout_pins`
-//! includes that file and the Rust mirrors assert against it, so a
-//! layout drift between the Rust packing and the WGSL consumption
-//! fails the build on whichever side moved. The E6-2 acceptance keeps
-//! the generated file byte-identical to the former naga-derived
-//! reference, including its historical header text.
+//! calculator — member offsets and sizes from our uniform-class rules.
+//! The pins are cross-checked for agreement across EVERY variant
+//! consumer before `OUT_DIR/layout_pins.rs` is emitted; the E6-2
+//! acceptance kept the generated file byte-identical to the former
+//! naga-derived reference, including its historical header text, and
+//! the E6-4 switch does not move it (the emitter consumes the same
+//! calculator). `vulkan::shader_layout_pins` includes that file and
+//! the Rust mirrors assert against it, so a layout drift between the
+//! Rust packing and the WGSL consumption fails the build on whichever
+//! side moved.
 
 use std::env;
 use std::fs;
@@ -48,13 +56,13 @@ use engine_wgslc::layout::{self, LayoutClass};
 
 fn main() {
     // The four legacy GLSL scene/overlay pairs — ported to WGSL at E6-0
-    // (depelim E-6, docs/depelim-e6-brief.md §1). The compile_shader
-    // calls became compile_wgsl: naga's GLSL front end now has ZERO
-    // consumers (the removal itself is E6-5's; naga stays until then).
-    // The emitted .spv bytes move BY DESIGN (a different front end
-    // through the same pinned naga) — the digest ledger records the
-    // move; the coordinate baseline the ports rely on is written in the
-    // port files' comments.
+    // (depelim E-6, docs/depelim-e6-brief.md §1), the compile_shader
+    // calls became compile_wgsl, and at E6-4 the SPIR-V emission moved
+    // to engine-wgslc (byte-identical to the pinned naga's spv-out —
+    // the E6-4 digest ledger + the oracle's byte-equality leg). naga's
+    // remaining role in this crate is dev-side only (the oracle and the
+    // spv-in witnesses); the removal itself is E6-5's. The coordinate
+    // baseline the ports rely on is written in the port files' comments.
     compile_wgsl("scene.vert.wgsl", "scene.vert.spv");
     compile_wgsl("scene.frag.wgsl", "scene.frag.spv");
     compile_wgsl("overlay.vert.wgsl", "overlay.vert.spv");
@@ -161,50 +169,20 @@ fn main() {
     pins.finish(&PathBuf::from(env::var("OUT_DIR").unwrap()));
 }
 
-/// The WGSL compile pipeline (Cycle 6-A): parse + validate + emit ONE
-/// SPIR-V module containing every entry point in the source. Same
-/// pinned naga, same pure-Rust discipline as the GLSL path.
+/// The WGSL compile pipeline (E6-4): parse + emit ONE SPIR-V module
+/// containing every entry point in the source, through the hand-rolled
+/// engine-wgslc (the E6-4-qualified emitter — byte-identical to the
+/// pinned naga's spv-out for the corpus; the oracle's byte-equality leg
+/// holds the proof at every head). The combined image-sampler binding
+/// alias (group 0 binding 1 → descriptor 0) is implemented inside the
+/// emitter, matching the renderer's descriptor contract.
 fn compile_wgsl_source(label: &str, source: &str, out_name: &str) {
-    let module = naga::front::wgsl::parse_str(source)
-        .unwrap_or_else(|error| panic!("WGSL parse {label}: {}", error));
-    let info = naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::all(),
-    )
-    .validate(&module)
-    .unwrap_or_else(|error| panic!("WGSL validation {label}: {error:?}"));
-    // WGSL requires distinct bindings. Vulkan permits separate OpTypeImage
-    // and OpTypeSampler variables to alias the same combined descriptor.
-    let mut options = naga::back::spv::Options {
-        fake_missing_bindings: false,
-        ..Default::default()
-    };
-    // Binding map: the 6-B descriptor foundation is reused as-is.
-    // Binding 5 (the Era-2 skinning pose storage buffer) passes
-    // through unchanged — the same binding number in SPIR-V.
-    for binding in [0, 1, 2, 3, 4, 5] {
-        options.binding_map.insert(
-            naga::ResourceBinding { group: 0, binding },
-            naga::back::spv::BindingInfo {
-                // Texture + sampler share descriptor 0. The two uniform
-                // blocks must retain their distinct SPIR-V decorations.
-                // Binding 4 (the 6-F shadow map, a texture_depth_2d read
-                // with textureLoad) keeps its own descriptor.
-                // Binding 5 (the 2-B pose storage buffer) keeps its own
-                // descriptor (the Era-2 skinning convention).
-                binding: if binding == 1 { 0 } else { binding },
-                ..Default::default()
-            },
-        );
-    }
-    let words = naga::back::spv::write_vec(&module, &info, &options, None)
-        .unwrap_or_else(|error| panic!("SPIR-V generation {label}: {error:?}"));
+    let module = engine_wgslc::parse_with_name(label, source)
+        .unwrap_or_else(|error| panic!("WGSL compile {label}: {error}"));
+    let bytes = engine_wgslc::emit(&module, source)
+        .unwrap_or_else(|error| panic!("SPIR-V emission {label}: {error}"));
 
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join(out_name);
-    let mut bytes = Vec::with_capacity(words.len() * 4);
-    for word in &words {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
     fs::write(&out, bytes).unwrap_or_else(|error| panic!("write {out:?}: {error}"));
 }
 
@@ -239,9 +217,10 @@ fn compile_wgsl_composed(variant: &'static str, out_name: &str, pins: &mut Layou
         .unwrap_or_else(|error| panic!("dump composed {variant}: {error}"));
     let source =
         std::str::from_utf8(&bytes).unwrap_or_else(|error| panic!("compose {variant}: {error}"));
-    // The pin recording parses the composed source with engine-wgslc
-    // (the compile pipeline below parses again with naga for SPIR-V) —
-    // build-time cost only, and it keeps naga's compile path unchanged.
+    // The pin recording parses the composed source with engine-wgslc;
+    // the compile below parses the same text again for the emission —
+    // build-time cost only, and the two see byte-equal inputs by
+    // construction (the composed dump above is the exact stream).
     let module = engine_wgslc::parse_with_name(&format!("variants/{variant}"), source)
         .unwrap_or_else(|error| panic!("WGSL parse variants/{variant}: {error}"));
     pins.record(variant, &module);
