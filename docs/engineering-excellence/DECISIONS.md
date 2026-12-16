@@ -5180,6 +5180,62 @@ closing the arc green. Evidence:
 
 ---
 
+## D2-F-24 — the production restore-limits inventory + measured proposal (RATIFIED WITH AMENDMENTS 2026-12-18, the owner directive §3 — choice (b); enforcement authorized following the docs landing)
+
+The owner's standing ruling (2026-12-15): explicit production restore limits
+are the SELECTED policy; the inventory, the measured proposal, and the
+implementation plan come back for RATIFICATION before any enforcement. This
+record is that deliverable's control-plane entry; the full document — the
+six-path inventory (play dynamics restore, replay checkpoints, session-snapshot
+crossings, the editor document's ruled anchor, the replay/report package, asset
+admission), the measured implicit-limit tables, the proposal L1–L6 with every
+trade recorded, the implementation plan (seams, typed refusals, RED-first
+witnesses, compatibility evidence), and the evidence index — is
+[`D2-F-24-RESTORE-LIMITS.md`](D2-F-24-RESTORE-LIMITS.md), delivered docs-only
+on `ee/restore-limits-inventory` (the original delivery at tree `ed5588b1`;
+zero behavior change at the docs stage).
+
+**THE RATIFICATION (the owner directive of 2026-12-18, §3 — the full text at
+`~/.local/state/opencode/owner-directive-2026-12-18.txt`):** L1 — the 124-byte
+maximum at BOTH restore doors BEFORE decoding, shorter malformed inputs staying
+with the existing validation, and the two-body test conflict RESOLVED (the byte
+ceiling takes precedence at the public boundary; the specific multiple-body
+validation preserved directly at the admission layer; the public refusal
+independently proven session-unchanged; the diagnostic change documented; every
+existing safety assertion preserved). L2 — the `342 + 26 × boundary-tick`
+maximum with CHECKED ARITHMETIC, a typed overflow refusal, and a BOUNDED FILE
+READ before full allocation (seek_anchor's whole-file read being the noted
+defect), with the exact / one-over / overflow / truncation / valid-earlier test
+obligations; cadence 30 and retention 5 kept. L3 — `for_config` at the future
+v2 crossings with ENTRY-POINT PREVALIDATION on the same bytes, the 67,760-byte
+figure CONFIGURATION-SPECIFIC, v1 intact. L4 — the flat session-snapshot cap
+rejected (compaction and the structural budgets retained). L5/L6 — the document
+and package limits kept, with the full-report reads, asset reads, and
+checkpoint-directory growth inventoried SEPARATELY under measured proposals
+before any new numbers. Correct the docs, run the normal review + CI, and the
+L1+L2 ENFORCEMENT is AUTHORIZED FOLLOWING THE DOCS LANDING; future checkpoint
+format evolution stays explicit.
+
+The measured headline (commands + logs in the document's §6): the play
+snapshot is a deterministic 124 B; the replay checkpoint is `342 + 26·tick`
+exactly, retained at 5; the session snapshot grows ~700 B/tick linearly
+(compaction `/2` is the sanctioned control — a flat container cap is REJECTED
+with reasons, L4); the npc v2 section's authored-budget margin is 19,184 B
+(48,576 ledger vs `for_config(V1)` 67,760); the document anchor stands (64 MiB
+reserve vs 115,435 B at 1,000 objects).
+
+**Stage 2 (the enforcement lane, post-landing):** L1+L2 RED-first on the
+engine-slice surfaces, ONE WRITER with the directive's PROBE G (the checkpoint
+anchor-integrity hole — a changed anchor reporting Match at the boundary; the
+continuation state incl. every execution-affecting field verified at the
+anchor; a changed anchor rejected or reported divergent AT the boundary;
+fingerprints and valid packages preserved; ANY format change — a versioned
+integrity scheme or verified reconstruction — BACK TO THE OWNER BEFORE
+IMPLEMENTATION). L3 binds the v2-anchor crossing landing. The L5/L6 follow-up
+inventory is its own measured-proposal document before any numbers.
+
+---
+
 ## SAMPLER-LOD — the trilinear maxLOD fix (2026-12-18, at `34e73604` on `ee/sampler-lod`; Astra finding 7)
 
 **The defect.** The trilinear sampler's create-info left `maxLod` at the
