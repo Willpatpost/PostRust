@@ -700,6 +700,10 @@ mod tests {
     }
 
     fn wheel(y: f32) -> Event {
+        wheel_at(y, [390.0, 230.0])
+    }
+
+    fn wheel_at(y: f32, point: [f32; 2]) -> Event {
         Event::MouseWheel {
             timestamp: 0,
             window_id: 1,
@@ -707,8 +711,8 @@ mod tests {
             x: 0.0,
             y,
             direction: MouseWheelDirection::Normal,
-            mouse_x: 390.0,
-            mouse_y: 230.0,
+            mouse_x: point[0],
+            mouse_y: point[1],
             integer_x: 0,
             integer_y: 0,
         }
@@ -1201,6 +1205,86 @@ mod tests {
             bits(router.nav_camera().eye()),
             bits(viewport::EDITOR_EYE),
             "the reopened project starts at the layout camera"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// PR-288 MEDIUM, RED-first: the wheel is POINTER input — a
+    /// panel's region owns it over the viewport (DECISIONS
+    /// #NAV3-PHASE-3 ruling 4: "a panel's region owns all pointer
+    /// input over it, the wheel included"). A wheel over the
+    /// outliner panel must refuse; the same wheel over the viewport
+    /// zooms.
+    #[test]
+    fn the_wheel_refuses_over_chrome_through_the_router() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        let outliner = geometry.layout().outliner().center();
+        assert!(
+            geometry.layout().chrome_at(&hub, geometry.logical, outliner),
+            "the fixture's wheel point is over the outliner panel"
+        );
+        pump(&mut router, &mut input, &mut geometry, &mut hub, wheel_at(1.0, outliner));
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the outliner's region owns the wheel over it — the scene does not zoom"
+        );
+        pump(&mut router, &mut input, &mut geometry, &mut hub, wheel(1.0));
+        assert_ne!(
+            bits(router.nav_camera().eye()),
+            bits(viewport::EDITOR_EYE),
+            "the same wheel over the viewport zooms"
+        );
+        hub.close_project().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// PR-288 LOW-1, RED-first: a live gesture ENDS when another
+    /// surface takes the pointer — an orbit in flight when the play
+    /// session starts holds the camera from the session's first
+    /// frame (the play surface owns input for the session's whole
+    /// life, not for gesture STARTS alone), and the gesture does
+    /// not resurrect after the stop (a fresh press re-arms it).
+    #[test]
+    fn a_live_orbit_ends_when_the_play_session_takes_the_pointer() {
+        let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        pump(&mut router, &mut input, &mut geometry, &mut hub, middle(true));
+        pump(&mut router, &mut input, &mut geometry, &mut hub, motion(60.0, 0.0));
+        let orbiting = router.nav_camera();
+        assert_ne!(
+            bits(orbiting.eye()),
+            bits(viewport::EDITOR_EYE),
+            "the fixture's orbit is live"
+        );
+        // The session takes the pointer (the Play press is a chrome
+        // press routed through the hub's button path, not the nav
+        // machine): from the session's first frame the camera holds.
+        hub.apply(Action::Play);
+        assert!(hub.playing());
+        pump(&mut router, &mut input, &mut geometry, &mut hub, motion(200.0, 0.0));
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(orbiting.eye()),
+            "the live session owns the pointer; the orbit's motion holds"
+        );
+        hub.apply(Action::Stop);
+        // The gesture was CANCELLED at the takeover, not suspended:
+        // motion after the stop does not resurrect it, but a fresh
+        // press re-arms navigation exactly as before.
+        pump(&mut router, &mut input, &mut geometry, &mut hub, motion(200.0, 0.0));
+        assert_eq!(
+            bits(router.nav_camera().eye()),
+            bits(orbiting.eye()),
+            "the cancelled gesture does not resurrect after the stop"
+        );
+        for event in [middle(true), motion(60.0, 0.0), middle(false)] {
+            pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+        }
+        assert_ne!(
+            bits(router.nav_camera().eye()),
+            bits(orbiting.eye()),
+            "a fresh press re-arms navigation after the stop"
         );
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();
