@@ -1249,6 +1249,77 @@ impl SceneDocument {
         self.next_id
     }
 
+    /// Duplicates one held object — the structural copy operation
+    /// (Phase 1's authoring arc, slice a): the source's WHOLE value
+    /// — name (kept verbatim, the owner's 2026-12-15 ruling: stable
+    /// ids are the authoritative identity, no name mangling),
+    /// rotation, scale, parent edge (kept: the copy grows beside its
+    /// original under the same parent — a new LEAF of the admitted
+    /// forest, so the parent invariants hold by the same delta
+    /// reasoning `create`'s root mint rides), asset references, and
+    /// instance reference — copied onto a FRESH watermark-minted id,
+    /// placed at the CALLER's spawn `translation` (the editor's
+    /// beside-the-source policy, the same shape `create`'s
+    /// translation parameter carries). The admission is the mint's
+    /// own one rule set (the collection budgets at the seam where
+    /// the collection grows — the count and the TOTAL references
+    /// the copy adds; the field rules run on the placed values, the
+    /// one shared predicate), and the full document admission
+    /// re-runs at the append gate (FA-05's save-side law) before any
+    /// journal work.
+    pub fn duplicate(&mut self, id: u64, translation: [f32; 3]) -> Result<u64, SaveError> {
+        let at = self.objects.partition_point(|object| object.id < id);
+        let Some(source) = self.objects.get(at) else {
+            return Err(SaveError::Integrity("editor-scene/unknown-object"));
+        };
+        if source.id != id {
+            return Err(SaveError::Integrity("editor-scene/unknown-object"));
+        }
+        let mut copy = source.clone();
+        copy.translation = translation;
+        let total_object_references: u64 = self
+            .objects
+            .iter()
+            .map(|object| object.assets.len() as u64)
+            .sum::<u64>()
+            .checked_add(copy.assets.len() as u64)
+            .ok_or(SaveError::Overflow {
+                section: SCENE_DOCUMENT_DOMAIN,
+            })?;
+        let total_definition_references: u64 = self
+            .definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum();
+        admit_collection_budgets(
+            self.objects.len() as u64 + 1,
+            total_object_references,
+            self.definitions.len() as u64,
+            total_definition_references,
+            &DOCUMENT_DECODE_LIMITS,
+        )?;
+        admit_name(&copy.name)?;
+        admit_fields(
+            self.next_id,
+            &copy.name,
+            &copy.translation,
+            &copy.rotation,
+            &copy.scale,
+        )?;
+        admit_references(&copy.assets)?;
+        admit_instance(copy.definition, &self.definitions)?;
+        let minted = self.next_id;
+        self.next_id = self.next_id.checked_add(1).ok_or(SaveError::Overflow {
+            section: SCENE_DOCUMENT_DOMAIN,
+        })?;
+        // The minted id is above every held id (the watermark law),
+        // so the copy appends at the collection's END — the
+        // canonical ascending order by construction.
+        copy.id = minted;
+        self.objects.push(copy);
+        Ok(minted)
+    }
+
     /// Replaces one existing object with a validated value — the
     /// D2 service's value-producing edit seam (R2-D0 §2.2: the
     /// runtime never receives mutable access, so an edit returns a
@@ -2684,6 +2755,115 @@ mod tests {
         );
         // The refusal mutated nothing: still at the ceiling, the
         // watermark unmoved, and the value still round-trips.
+        assert_eq!(document.objects().len() as u64, MAX_DOCUMENT_OBJECTS);
+        assert_eq!(document.next_id(), MAX_DOCUMENT_OBJECTS + 1);
+        assert_eq!(
+            SceneDocument::decode(&document.encode(), &generous_limits()).unwrap(),
+            document,
+            "the at-ceiling document remains a legal payload"
+        );
+    }
+
+    /// WITNESS (Phase 1, slice a — the structural copy's value law):
+    /// `duplicate` copies the source's WHOLE value onto a fresh
+    /// watermark-minted id at the caller's spawn translation — the
+    /// name kept VERBATIM (the owner's 2026-12-15 ruling: stable ids
+    /// are the authoritative identity), the rotation, scale, parent
+    /// edge, references, and instance reference carried — and the
+    /// successor round-trips through its own encode (the full
+    /// admission the append gate runs). An unknown id refuses typed
+    /// having mutated nothing; the copy appends at the collection's
+    /// END (the watermark law's canonical order).
+    #[test]
+    fn duplicate_copies_the_whole_value_onto_a_fresh_id() {
+        let mut document = SceneDocument::from_v1_object(&SceneObject::default()).unwrap();
+        let source = SceneObject {
+            id: 1,
+            name: "Crate".to_owned(),
+            translation: [0.0; 3],
+            rotation: [0.5, 1.0, 1.5],
+            scale: [2.0, 1.0, 0.5],
+            parent: None,
+            assets: vec![mesh(distinct_hash(1))],
+            definition: None,
+        };
+        document = document.with_object(source.clone()).unwrap();
+        // A second root to parent the copy's source under: the copy
+        // keeps the parent edge (a new leaf of the same tree).
+        document
+            .create("Anchor".to_owned(), [3.0, 0.0, 0.0])
+            .unwrap();
+        let parented = SceneObject {
+            parent: Some(2),
+            ..source
+        };
+        document = document.with_object(parented.clone()).unwrap();
+        let minted = document
+            .duplicate(1, [1.75, 0.0, 0.75])
+            .expect("the duplicate admits");
+        assert_eq!(minted, 3, "the watermark minted the next id");
+        assert_eq!(document.next_id(), 4, "the watermark advanced");
+        let copy = document
+            .objects()
+            .iter()
+            .find(|object| object.id == minted)
+            .expect("the copy is held");
+        assert_eq!(copy.name, "Crate", "the name is kept verbatim (the ruling)");
+        assert_eq!(
+            copy.translation,
+            [1.75, 0.0, 0.75],
+            "the caller's spawn placement"
+        );
+        assert_eq!(copy.rotation, parented.rotation, "the rotation carried");
+        assert_eq!(copy.scale, parented.scale, "the scale carried");
+        assert_eq!(copy.parent, Some(2), "the parent edge carried (a new leaf)");
+        assert_eq!(copy.assets, parented.assets, "the references carried");
+        // The canonical order: the copy appends at the END (the
+        // minted id is above every held id).
+        assert_eq!(
+            document
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        // The successor round-trips through its own encode (the
+        // full admission the append gate runs re-verifies it).
+        assert_eq!(
+            SceneDocument::decode(&document.encode(), &DOCUMENT_DECODE_LIMITS).unwrap(),
+            document,
+            "the duplicated document is a legal payload"
+        );
+        // An unknown id refuses typed, having mutated nothing.
+        assert_eq!(
+            document.duplicate(9, [0.0; 3]).unwrap_err(),
+            SaveError::Integrity("editor-scene/unknown-object")
+        );
+        assert_eq!(document.objects().len(), 3, "the refusal mutated nothing");
+        assert_eq!(document.next_id(), 4, "the watermark unmoved");
+    }
+
+    /// WITNESS (Phase 1, slice a — the copy's budget law): the mint
+    /// that would push the collection past the object-count ceiling
+    /// — or the TOTAL references past the union charge the copy's
+    /// own assets add — refuses typed BEFORE any mutation, exactly
+    /// `create`'s own seam shape.
+    #[test]
+    fn duplicate_refuses_the_ceilings_before_any_mutation() {
+        let wire = object_count_ceiling_wire();
+        let mut document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
+            .expect("the production reserve admits the full object ceiling");
+        assert_eq!(
+            document.duplicate(1, [0.0; 3]).unwrap_err(),
+            SaveError::Limit {
+                section: SCENE_DOCUMENT_DOMAIN,
+                kind: "document object count",
+                value: MAX_DOCUMENT_OBJECTS + 1,
+                max: MAX_DOCUMENT_OBJECTS,
+            },
+            "the 65,537th object refuses typed (create's own seam shape)"
+        );
         assert_eq!(document.objects().len() as u64, MAX_DOCUMENT_OBJECTS);
         assert_eq!(document.next_id(), MAX_DOCUMENT_OBJECTS + 1);
         assert_eq!(

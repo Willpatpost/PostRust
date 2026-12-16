@@ -273,6 +273,7 @@ impl EditorInput {
                     focus,
                     geometry.extent,
                     geometry.logical,
+                    state.service.objects(),
                     &mut self.outcome,
                 );
                 if before != state.edit.selected() || !self.outcome.commits.is_empty() {
@@ -1629,6 +1630,8 @@ mod tests {
     /// numeric field's band at the launch size.
     const SIZE_POINT: [f32; 2] = [720.0, 152.0];
     const FIELD_X_POINT: [f32; 2] = [650.0, 180.0];
+    const FIELD_Y_POINT: [f32; 2] = [650.0, 208.0];
+    const FIELD_Z_POINT: [f32; 2] = [650.0, 236.0];
 
     /// WITNESS (P0 D1 — the owner's reproduction, through the LIVE
     /// router): two objects, select the SECOND, edit its scale —
@@ -1781,6 +1784,224 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// WITNESS (Phase 1, slice b — the audited transform-commit
+    /// matrix's missing cell, through the LIVE router): the
+    /// rotation and scale groups on the MACHINE-HELD object — the
+    /// FIRST object, selected through its own row (the unification
+    /// makes the held selection the machine's target, so the
+    /// step-2 groups' durable-immediate route now serves the held
+    /// object exactly as it served every other selection). Each
+    /// edit bites the SELECTED object's durable triple ALONE: the
+    /// second object byte-unchanged, the target's OTHER transform
+    /// groups byte-unchanged (the isolation matrix the D1 lesson
+    /// demands), the value durable immediately (no working state
+    /// for the step-2 groups — the dirty flag honestly stays clear),
+    /// and the reopen holds it.
+    #[test]
+    fn the_rotation_and_scale_groups_edit_the_held_object_in_isolation() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Held Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [4.0, 0.0, 2.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let object = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => state
+                .service
+                .object_with(id)
+                .expect("a held object")
+                .clone(),
+            _ => panic!("the project stays open"),
+        };
+        // Select the FIRST object through its row: the machine
+        // holds it (the born target), selected in both places.
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_POINT), button(false, ROW_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.outliner.selected(), Some(1));
+            assert!(
+                state.edit.selected(),
+                "the first object's row press arms the machine on it"
+            );
+        }
+        // The rotation group: the Y field seeds from the held
+        // object's durable rotation ("0"), the commit writes the
+        // held object's durable rotation alone.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, TURN_POINT),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, FIELD_Y_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.inspector.draft(),
+                "0",
+                "the rotation seed is the held object's durable rotation"
+            );
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("1.5"),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                object(&hub, 1).rotation.map(f32::to_bits),
+                [0.0, 1.5, 0.0].map(f32::to_bits),
+                "the held object's rotation changed"
+            );
+            assert_eq!(
+                object(&hub, 1).translation.map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the isolation matrix: the translation is byte-unchanged"
+            );
+            assert_eq!(
+                object(&hub, 1).scale.map(f32::to_bits),
+                [1.0, 1.0, 1.0].map(f32::to_bits),
+                "the isolation matrix: the scale is byte-unchanged"
+            );
+            assert_eq!(
+                object(&hub, 2).rotation.map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the second object is byte-unchanged"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "the step-2 groups hold no working state (the value is durable)"
+            );
+        }
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The scale group: the Z field seeds from the held object's
+        // durable scale ("1"), the commit writes it alone.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, SIZE_POINT),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            button(true, FIELD_Z_POINT),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.inspector.draft(),
+                "1",
+                "the scale seed is the held object's durable scale"
+            );
+        }
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            typed("2.5"),
+        );
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Return, KeyModifiers::empty()),
+        );
+        {
+            let Screen::Project(_) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                object(&hub, 1).scale.map(f32::to_bits),
+                [1.0, 1.0, 2.5].map(f32::to_bits),
+                "the held object's scale changed"
+            );
+            assert_eq!(
+                object(&hub, 1).rotation.map(f32::to_bits),
+                [0.0, 1.5, 0.0].map(f32::to_bits),
+                "the isolation matrix: the rotation survived byte-identically"
+            );
+            assert_eq!(
+                object(&hub, 2).scale.map(f32::to_bits),
+                [1.0, 1.0, 1.0].map(f32::to_bits),
+                "the second object is byte-unchanged"
+            );
+        }
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The reopen holds both edits exactly.
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        let held = service.object_with(1).unwrap();
+        assert_eq!(
+            held.rotation.map(f32::to_bits),
+            [0.0, 1.5, 0.0].map(f32::to_bits),
+            "the rotation survived the reopen"
+        );
+        assert_eq!(
+            held.scale.map(f32::to_bits),
+            [1.0, 1.0, 2.5].map(f32::to_bits),
+            "the scale survived the reopen"
+        );
+        assert_eq!(
+            service.object_with(2).unwrap().rotation.map(f32::to_bits),
+            [0.0; 3].map(f32::to_bits),
+            "the second object stayed byte-unchanged through the reopen"
+        );
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// WITNESS (P0 D1, the rotation group — the same wrong-object
     /// class through the LIVE router): the rotation field seeds from
     /// the SELECTED object's current rotation and commits on the
@@ -1911,17 +2132,19 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// WITNESS (P0 D1, the translation group — the working-state
-    /// half, through the LIVE router): a numeric translation edit on
-    /// a selected object the MACHINE does not hold (the crate-ray's
-    /// single pickable is the first object) seeds from the SELECTED
-    /// object's durable translation and commits through the
-    /// service's value op — the object's own value changes durably,
-    /// the machine's working translation (the first object's) is
-    /// untouched and NOT dirty, and the journaled inverse restores
-    /// the selected object alone.
+    /// WITNESS (P0 D1's Phase-1 unification — the translation group
+    /// through the LIVE router): a numeric translation edit on ANY
+    /// selected object — the machine RETARGETS to the selection (the
+    /// stable-ID unification superseding the D2 single-pickable
+    /// workaround) — seeds from the selected object's current pose
+    /// and commits through the ONE M3 working flow: the machine's
+    /// working translation is the selected object's, the value is
+    /// durable the moment the Save gesture runs, and the journaled
+    /// inverse restores the selected object alone (the first object
+    /// byte-unchanged throughout — the #277 audit's own core
+    /// invariant, preserved under the unified route).
     #[test]
-    fn the_translation_field_edits_the_selected_object_through_the_value_op() {
+    fn the_translation_field_edits_the_selected_object_through_the_working_flow() {
         use crate::app::ProjectService;
         let root = scratch_root();
         let project = root.join("Translation Workshop");
@@ -1956,8 +2179,15 @@ mod tests {
             }
             _ => panic!("the project stays open"),
         };
-        // Select the SECOND object: the machine stays unselected
-        // (its crate-ray cannot pick this row).
+        // Select the SECOND object: the Phase-1 stable-ID
+        // unification RETARGETS the machine to it (selected in both
+        // places, the working translation the selected object's
+        // durable pose, clean) — where the D2 law left the machine
+        // on the first object and routed the numeric commit through
+        // the durable-immediate value op, the unified machine takes
+        // the M3 working flow for EVERY selected object (one
+        // semantics: the value is durable the moment the Save
+        // gesture runs).
         batch.begin(&mut hub);
         for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
             dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
@@ -1966,11 +2196,19 @@ mod tests {
             let Screen::Project(state) = &hub.screen else {
                 panic!("the project stays open");
             };
-            assert!(!state.edit.selected(), "the machine holds no pick");
+            assert!(
+                state.edit.selected(),
+                "the row press retargeted and armed the machine on the selected object"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                [10.0, 0.0, 0.0],
+                "the machine holds the selected object's durable pose, clean"
+            );
         }
         // The Move group is the default; the X field seeds from the
-        // SELECTED object's durable translation ("10"), not the
-        // machine's working translation ("0" — the first object's).
+        // SELECTED object's current (working == durable) pose
+        // ("10"), not the first object's ("0").
         dispatch(
             &mut batch,
             &mut input,
@@ -1985,7 +2223,7 @@ mod tests {
             assert_eq!(
                 state.inspector.draft(),
                 "10",
-                "the seed is the SELECTED object's durable translation"
+                "the seed is the SELECTED object's current pose"
             );
         }
         dispatch(
@@ -2007,23 +2245,43 @@ mod tests {
                 panic!("the project stays open");
             };
             assert_eq!(
-                translation_of(&hub, 2).map(f32::to_bits),
-                [12.5, 0.0, 0.0].map(f32::to_bits),
-                "the selected object's translation changed"
-            );
-            assert_eq!(
                 state.edit.translation(),
-                [0.0; 3],
-                "the machine's working translation (the first object's) is untouched"
+                [12.5, 0.0, 0.0],
+                "the numeric commit wrote the machine's working pose (the selected object's)"
             );
             assert!(
-                !state.edit.dirty(),
-                "the machine's working state holds no edit"
+                state.edit.dirty(),
+                "the working pose is ahead of the durable one (the M3 flow)"
+            );
+            assert_eq!(
+                translation_of(&hub, 2).map(f32::to_bits),
+                [10.0, 0.0, 0.0].map(f32::to_bits),
+                "the selected object's durable translation waits for the Save gesture"
+            );
+            assert_eq!(
+                translation_of(&hub, 1).map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the first object is byte-unchanged"
             );
         }
         assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The Save gesture makes the selected object's working pose
+        // durable.
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::S, KeyModifiers::empty()),
+        );
+        assert_eq!(
+            translation_of(&hub, 2).map(f32::to_bits),
+            [12.5, 0.0, 0.0].map(f32::to_bits),
+            "the Save gesture made the selected object's pose durable"
+        );
         // The journaled inverse restores the SELECTED object alone —
-        // the machine never moved.
+        // the machine's working pose follows (the held object IS the
+        // selected one).
         dispatch(
             &mut batch,
             &mut input,
@@ -2042,8 +2300,21 @@ mod tests {
             );
             assert_eq!(
                 state.edit.translation(),
-                [0.0; 3],
-                "the undo left the machine's working translation alone"
+                [10.0, 0.0, 0.0],
+                "the undo restored the machine's working pose (the held object)"
+            );
+            // The flag's own law: it compares the working pose
+            // against the LAST SAVE GESTURE's (the m3/m4 demos pin
+            // this marker semantics), so an undo that returns PAST
+            // a mid-flight save point honestly reads dirty even
+            // though the journaled inverse made the restored value
+            // durable — the following Save is a no-op append. (The
+            // deeper "dirty tracks the journal head" question is a
+            // recorded residual for the Phase-1 undo slice, not
+            // this witness's to change.)
+            assert!(
+                state.edit.dirty(),
+                "the flag names the save-gesture boundary (the m3/m4 marker law)"
             );
         }
         // The reopen carries the honest post-undo state: the
@@ -2269,8 +2540,9 @@ mod tests {
         // The chain the design names: 2 grows from 1, then 3 from
         // 2 — each re-parent through the live router (row press,
         // parent field, typed id, Enter). A row press on a
-        // NON-first row selects that row's stable id and leaves
-        // the machine's pick alone (the crate-ray's own gesture).
+        // NON-first row selects that row's stable id AND retargets
+        // the machine to it (the Phase-1 stable-ID unification —
+        // the block below pins the retargeted pose).
         batch.begin(&mut hub);
         for (point, id, parent) in [(ROW_1_POINT, 2u64, 1u64), (ROW_2_POINT, 3, 2)] {
             for event in [button(true, point), button(false, point)] {
@@ -2312,9 +2584,23 @@ mod tests {
             let Screen::Project(state) = &hub.screen else {
                 panic!();
             };
+            // The Phase-1 stable-ID unification SUPERSEDES the D2
+            // pick law's row half: a non-first row press RETARGETS
+            // the machine to the row's object (selected in both
+            // places — the working-translation surface follows the
+            // selection), where the D2 law left the slot alone.
             assert!(
-                !state.edit.selected(),
-                "a non-first row press arms no machine pick"
+                state.edit.selected(),
+                "a non-first row press retargets and arms the machine on the row's object"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                state
+                    .service
+                    .object_with(3)
+                    .expect("the selected row's object")
+                    .translation,
+                "the machine holds the selected object's durable pose, clean"
             );
         }
         // The view renders the forest (every row's object lookup).
@@ -2496,5 +2782,835 @@ mod tests {
             .map_err(|error| error.to_string())
             .unwrap();
         medium.head().map_err(|error| error.to_string()).unwrap()
+    }
+
+    /// WITNESS (Phase 1, slice a — the structural gestures through
+    /// the LIVE router): the New key mints a named object at its
+    /// deterministic spawn point and SELECTS it in both places (the
+    /// outliner slot and the machine's held retarget — the stable-ID
+    /// unification); the Duplicate key copies the SELECTED object's
+    /// whole value — the name kept VERBATIM (the owner's
+    /// 2026-12-15 ruling: stable ids are the authoritative identity)
+    /// — to a beside-the-source spawn; the Delete key removes the
+    /// selected object, clears the selection, and retargets the
+    /// machine to the first remaining object; and the whole arc is
+    /// DURABLE — close and reopen hold the created state exactly.
+    #[test]
+    fn author1_a_structural_gestures_through_the_live_router() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Author Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let drive = |hub: &mut Hub,
+                     batch: &mut EditorInput,
+                     input: &mut InputState,
+                     geometry: &mut Geometry,
+                     code: Keycode| {
+            batch.begin(hub);
+            dispatch(
+                batch,
+                input,
+                geometry,
+                hub,
+                key(code, KeyModifiers::empty()),
+            );
+        };
+        let objects = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state
+                .service
+                .objects()
+                .iter()
+                .map(|object| (object.id, object.name.clone(), object.translation))
+                .collect::<Vec<_>>(),
+            _ => panic!("the project stays open"),
+        };
+        let selected = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.outliner.selected(),
+            _ => panic!("the project stays open"),
+        };
+        let working = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.edit.translation(),
+            _ => panic!("the project stays open"),
+        };
+        // The born project: one crate (id 1, "Crate", at the origin).
+        assert_eq!(objects(&hub), vec![(1, "Crate".to_owned(), [0.0; 3])]);
+        // NEW: mints object 2 — named by its id, spawned at the
+        // deterministic compass point id 2 names ([-2.5, 0, 0]),
+        // selected in BOTH places (the machine's working
+        // translation IS the spawn).
+        drive(&mut hub, &mut batch, &mut input, &mut geometry, Keycode::N);
+        assert_eq!(
+            objects(&hub),
+            vec![
+                (1, "Crate".to_owned(), [0.0; 3]),
+                (2, "Object 2".to_owned(), [-2.5, 0.0, 0.0]),
+            ],
+            "the New gesture minted the named object at its spawn point"
+        );
+        assert_eq!(selected(&hub), Some(2), "the new object is selected");
+        assert_eq!(
+            working(&hub),
+            [-2.5, 0.0, 0.0],
+            "the machine retargeted to the new object (the working pose is the spawn)"
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // DUPLICATE: copies the SELECTED object — the name kept
+        // verbatim, the transforms and references carried, the spawn
+        // a fixed diagonal BESIDE the source (distinctly pickable),
+        // one journaled revision.
+        drive(&mut hub, &mut batch, &mut input, &mut geometry, Keycode::D);
+        assert_eq!(
+            objects(&hub),
+            vec![
+                (1, "Crate".to_owned(), [0.0; 3]),
+                (2, "Object 2".to_owned(), [-2.5, 0.0, 0.0]),
+                (3, "Object 2".to_owned(), [-1.75, 0.0, 0.75]),
+            ],
+            "the Duplicate gesture copied the selected object's value beside it"
+        );
+        assert_eq!(selected(&hub), Some(3), "the copy is selected");
+        // DELETE: removes the selected copy, clears the selection,
+        // and retargets the machine to the first remaining object.
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Delete,
+        );
+        assert_eq!(
+            objects(&hub),
+            vec![
+                (1, "Crate".to_owned(), [0.0; 3]),
+                (2, "Object 2".to_owned(), [-2.5, 0.0, 0.0]),
+            ],
+            "the Delete gesture removed the selected object"
+        );
+        assert_eq!(selected(&hub), None, "the removal cleared the selection");
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The arc is DURABLE: close and reopen hold the created
+        // state exactly (the structural permanence witness — the
+        // charter's save/reopen teeth).
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            service
+                .objects()
+                .iter()
+                .map(|object| (object.id, object.name.clone(), object.translation))
+                .collect::<Vec<_>>(),
+            vec![
+                (1, "Crate".to_owned(), [0.0; 3]),
+                (2, "Object 2".to_owned(), [-2.5, 0.0, 0.0]),
+            ],
+            "the structural arc survived the close and reopen"
+        );
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (Phase 1, slice a — the delete refusals and the
+    /// delete-to-empty safety through the LIVE router): an object
+    /// another object PARENTS TO refuses the delete with the
+    /// detach-first correction path surfaced in the error line (the
+    /// wire's own in-use law — nothing removed); after the detach
+    /// the delete succeeds; and deleting the LAST object empties the
+    /// document DURABLY with the editor honestly inert — a viewport
+    /// press in the emptied room picks NOTHING (no phantom crate at
+    /// the origin, the delete-to-empty safety).
+    #[test]
+    fn author1_a_delete_refusals_and_the_emptied_document_are_honest() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Detach Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            let child = state
+                .service
+                .create_object("Child".to_owned(), [1.0, 0.0, 1.0])
+                .unwrap();
+            state.service.set_object_parent(child, Some(1)).unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        // Select the PARENT (row 0) through the live router, then
+        // drive Delete: the in-use refusal surfaces.
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_POINT), button(false, ROW_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Delete, KeyModifiers::empty()),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.service.objects().len(), 2, "nothing was removed");
+            assert!(
+                hub.error
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("detach the children first"),
+                "the in-use refusal names the correction path: {:?}",
+                hub.error
+            );
+        }
+        // Detach the child through the service, then the parent's
+        // delete succeeds — and deleting down to EMPTY leaves the
+        // editor honest: no object renders or picks. Each delete
+        // clears the selection, so each next delete begins with a
+        // fresh row-0 press (the forest re-derives: the remaining
+        // roots in id order).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state.service.set_object_parent(2, None).unwrap();
+        }
+        for _ in 0..2 {
+            batch.begin(&mut hub);
+            for event in [button(true, ROW_POINT), button(false, ROW_POINT)] {
+                dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+            }
+            batch.begin(&mut hub);
+            dispatch(
+                &mut batch,
+                &mut input,
+                &mut geometry,
+                &mut hub,
+                key(Keycode::Delete, KeyModifiers::empty()),
+            );
+        }
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.service.objects().is_empty(),
+                "the repeated deletes emptied the document"
+            );
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+        }
+        // The delete-to-empty safety: a viewport press at the born
+        // crate's old pixel picks NOTHING (the emptied document has
+        // no phantom pick target).
+        batch.begin(&mut hub);
+        input.set_focus_owner(Some(edit::VIEWPORT));
+        let phantom = pointer_pixel([0.0, 0.5, 0.0]);
+        for event in [button(true, phantom), button(false, phantom)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                !state.edit.selected(),
+                "the emptied room picks nothing — no phantom crate"
+            );
+            assert_eq!(state.outliner.selected(), None);
+        }
+        // The emptied state is DURABLE.
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert!(
+            service.objects().is_empty(),
+            "the emptied document survived the reopen"
+        );
+        service.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (Phase 1, slice d — the ruled hierarchy through the
+    /// LIVE router, the owner's 2026-12-15 Option-A ruling): the
+    /// parent/child composition is the translation chain-sum (a
+    /// child's box renders and picks at its COMPOSED world pose); a
+    /// reparent PRESERVES the object's world position (the local
+    /// recomputed, exact at room scale) and leaves DESCENDANT locals
+    /// untouched (their worlds carry through the preserved pose);
+    /// the same-parent set is the identity no-op (nothing appended);
+    /// the cycle-forming edge refuses typed with nothing installed;
+    /// the machine's working pose FOLLOWS the recomputed local of
+    /// the held object (clean — the reparent is durable at commit);
+    /// UNDO restores the recorded parent ref and local triple
+    /// BIT-FOR-BIT (never recomputed) and REDO re-applies them; and
+    /// the whole hierarchy is durable through the reopen — with the
+    /// recovery offering NO phantom translation undo for a reparent
+    /// revision (the journal's parent-skip safety, requirement 3).
+    #[test]
+    fn author1_d_hierarchy_reparents_preserve_world_and_undo_restores_exactly() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("Hierarchy Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the confirm opened the project");
+            };
+            state
+                .service
+                .create_object("Pallet".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            state
+                .service
+                .create_object("Box".to_owned(), [3.0, 0.0, 2.0])
+                .unwrap();
+        }
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let typed = |text: &str| Event::TextInput {
+            timestamp: 0,
+            window_id: 1,
+            text: text.to_owned(),
+        };
+        let object = |hub: &Hub, id: u64| match &hub.screen {
+            Screen::Project(state) => state
+                .service
+                .object_with(id)
+                .expect("a held object")
+                .clone(),
+            _ => panic!("the project stays open"),
+        };
+        let reparent = |hub: &mut Hub,
+                        batch: &mut EditorInput,
+                        input: &mut InputState,
+                        geometry: &mut Geometry,
+                        row: [f32; 2],
+                        parent: &str| {
+            batch.begin(hub);
+            for event in [button(true, row), button(false, row)] {
+                dispatch(batch, input, geometry, hub, event);
+            }
+            batch.begin(hub);
+            dispatch(batch, input, geometry, hub, button(true, PARENT_POINT));
+            dispatch(batch, input, geometry, hub, typed(parent));
+            dispatch(
+                batch,
+                input,
+                geometry,
+                hub,
+                key(Keycode::Return, KeyModifiers::empty()),
+            );
+        };
+        // ATTACH: object 3 (world [3, 0, 2]) parents to object 2
+        // (world [2, 0, 1]) — the world is PRESERVED (the local
+        // recomputes to the offset [1, 0, 1], exact at room scale),
+        // and the machine (holding object 3 through the row press)
+        // FOLLOWS the recomputed local, clean.
+        reparent(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            ROW_2_POINT,
+            "2",
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(object(&hub, 3).parent, Some(2), "the parent edge installed");
+            assert_eq!(
+                object(&hub, 3).translation.map(f32::to_bits),
+                [1.0, 0.0, 1.0].map(f32::to_bits),
+                "the local recomputed to the world-preserving offset"
+            );
+            assert_eq!(
+                state.edit.translation().map(f32::to_bits),
+                [1.0, 0.0, 1.0].map(f32::to_bits),
+                "the machine's working pose followed the recomputed local"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "the reparent is durable at commit (clean)"
+            );
+            assert_eq!(
+                state.undo_depth(),
+                1,
+                "the reparent minted its ONE atomic undo record"
+            );
+            // The composed world is preserved EXACTLY at room scale.
+            let world =
+                crate::app::scene::composed_world_translation(state.service.objects(), 3).unwrap();
+            assert_eq!(
+                world.map(f32::to_bits),
+                [3.0, 0.0, 2.0].map(f32::to_bits),
+                "the composed world position is preserved exactly"
+            );
+        }
+        // NESTED: object 2 parents to object 1 (the origin) — the
+        // local stays [2, 0, 1] (the parent chain above it is the
+        // zero origin), object 3's local is UNTOUCHED (its world
+        // carries through the preserved pose — requirement 5).
+        reparent(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            ROW_1_POINT,
+            "1",
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(object(&hub, 2).parent, Some(1));
+            assert_eq!(
+                object(&hub, 2).translation.map(f32::to_bits),
+                [2.0, 0.0, 1.0].map(f32::to_bits),
+                "the attach to the origin parent keeps the local (the world already held it)"
+            );
+            assert_eq!(
+                object(&hub, 3).translation.map(f32::to_bits),
+                [1.0, 0.0, 1.0].map(f32::to_bits),
+                "the DESCENDANT local is untouched (its world carries through)"
+            );
+            assert_eq!(
+                crate::app::scene::composed_world_translation(state.service.objects(), 3)
+                    .unwrap()
+                    .map(f32::to_bits),
+                [3.0, 0.0, 2.0].map(f32::to_bits),
+                "the descendant's composed world still holds"
+            );
+        }
+        // THE SAME-PARENT NO-OP: setting object 3's parent to 2
+        // again appends NOTHING (the identity law, requirement 4).
+        let head_before = journal_head(&project);
+        reparent(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            ROW_2_POINT,
+            "2",
+        );
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert_eq!(
+            journal_head(&project),
+            head_before,
+            "the same-parent set appended nothing (the identity no-op)"
+        );
+        // THE CYCLE-FORMING EDGE: parenting object 1 to its own
+        // descendant 3 would close the ring — refused typed, nothing
+        // installed.
+        reparent(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            ROW_POINT,
+            "3",
+        );
+        {
+            let Screen::Project(_) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                hub.error
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("parent-cycle"),
+                "the cycle refusal names the rule: {:?}",
+                hub.error
+            );
+            assert_eq!(
+                object(&hub, 1).parent,
+                None,
+                "the refused op installed nothing"
+            );
+            assert_eq!(
+                object(&hub, 1).translation.map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the refused op installed NEITHER field"
+            );
+        }
+        // UNDO (twice — the two real reparents, newest first):
+        // object 2's attach restores the RECORDED parent ref and
+        // local triple BIT-FOR-BIT (never recomputed); object 3's
+        // attach likewise.
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Z, KeyModifiers::LCTRLMOD),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                object(&hub, 2).parent,
+                None,
+                "the undo restored the parent ref"
+            );
+            assert_eq!(
+                object(&hub, 2).translation.map(f32::to_bits),
+                [2.0, 0.0, 1.0].map(f32::to_bits),
+                "the undo restored the recorded local triple verbatim"
+            );
+            assert_eq!(
+                state.edit.translation().map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the machine kept the held object's (1's — the cycle edge's row press \
+                 retargeted it) pose: the undone op named object 2"
+            );
+        }
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Z, KeyModifiers::LCTRLMOD),
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                object(&hub, 3).parent,
+                None,
+                "the undo restored the parent ref"
+            );
+            assert_eq!(
+                object(&hub, 3).translation.map(f32::to_bits),
+                [3.0, 0.0, 2.0].map(f32::to_bits),
+                "the undo restored object 3's ORIGINAL local (the pre-attach world) verbatim"
+            );
+            assert_eq!(
+                state.edit.translation().map(f32::to_bits),
+                [0.0; 3].map(f32::to_bits),
+                "the machine's held pose (object 1's) is untouched by object 3's restore"
+            );
+        }
+        // REDO: object 3's attach re-applies the recorded pair
+        // verbatim.
+        batch.begin(&mut hub);
+        dispatch(
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            key(Keycode::Y, KeyModifiers::LCTRLMOD),
+        );
+        {
+            let Screen::Project(_) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(object(&hub, 3).parent, Some(2));
+            assert_eq!(
+                object(&hub, 3).translation.map(f32::to_bits),
+                [1.0, 0.0, 1.0].map(f32::to_bits),
+                "the redo re-applied the recorded forward pair verbatim"
+            );
+        }
+        // DURABILITY + THE RECOVERY SAFETY (requirement 3): the
+        // hierarchy survives the reopen, and the recovery offers NO
+        // phantom translation undo for the reparented FIRST object
+        // (a fresh project whose first object's local changed ONLY
+        // by the attach arithmetic recovers an EMPTY tail — the
+        // walk's parent-skip).
+        hub.close_project().unwrap();
+        let reopened = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            reopened.object_with(3).unwrap().parent,
+            Some(2),
+            "the hierarchy survived the reopen"
+        );
+        assert_eq!(
+            reopened
+                .object_with(3)
+                .unwrap()
+                .translation
+                .map(f32::to_bits),
+            [1.0, 0.0, 1.0].map(f32::to_bits),
+            "the recomputed local survived the reopen"
+        );
+        assert_eq!(
+            reopened.undo_depth(),
+            0,
+            "the recovery offered no phantom translation undo for the reparent chain"
+        );
+        reopened.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (Phase 1, slice e — the structural undo/redo
+    /// orchestration through the LIVE router): the create's undo
+    /// REMOVES the minted object (the selection displaced, the
+    /// machine retargeted to the first remaining) and the redo
+    /// re-creates it VERBATIM at its original id; the duplicate's
+    /// undo removes the copy; the delete's undo RESTORES the
+    /// recorded value verbatim (the restored object returns
+    /// SELECTED) and the redo removes it again; the whole
+    /// structural chain is DURABLE (each inverse/forward appends a
+    /// revision — save, close, reopen hold the walked state); and
+    /// the journal recovery serves the FIRST-object reparent as the
+    /// COMBINED op (the recorded parent ref and local triple
+    /// restore TOGETHER — never the phantom translation-only undo
+    /// the ruling's requirement 3 forbids).
+    #[test]
+    fn author1_e_structural_undo_redo_and_the_reparent_recovery() {
+        use crate::app::ProjectService;
+        let root = scratch_root();
+        let project = root.join("History Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let mut batch = EditorInput::default();
+        let mut input = InputState::new();
+        let mut geometry = LAUNCH;
+        let drive = |hub: &mut Hub,
+                     batch: &mut EditorInput,
+                     input: &mut InputState,
+                     geometry: &mut Geometry,
+                     code: Keycode,
+                     modifiers: KeyModifiers| {
+            batch.begin(hub);
+            dispatch(batch, input, geometry, hub, key(code, modifiers));
+        };
+        let objects = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state
+                .service
+                .objects()
+                .iter()
+                .map(|object| (object.id, object.name.clone(), object.translation))
+                .collect::<Vec<_>>(),
+            _ => panic!("the project stays open"),
+        };
+        let selected = |hub: &Hub| match &hub.screen {
+            Screen::Project(state) => state.outliner.selected(),
+            _ => panic!("the project stays open"),
+        };
+        // CREATE → UNDO removes → REDO re-creates verbatim.
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::N,
+            KeyModifiers::empty(),
+        );
+        assert_eq!(objects(&hub).len(), 2, "the create minted object 2");
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Z,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(
+            objects(&hub).len(),
+            1,
+            "the create's undo removed the minted object"
+        );
+        assert_eq!(selected(&hub), None, "the removal displaced the selection");
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Y,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(
+            objects(&hub),
+            vec![
+                (1, "Crate".to_owned(), [0.0; 3]),
+                (2, "Object 2".to_owned(), [-2.5, 0.0, 0.0]),
+            ],
+            "the redo re-created the object VERBATIM at its original id"
+        );
+        // DUPLICATE → UNDO removes the copy.
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::D,
+            KeyModifiers::empty(),
+        );
+        assert_eq!(objects(&hub).len(), 3, "the duplicate minted the copy");
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Z,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(
+            objects(&hub).len(),
+            2,
+            "the duplicate's undo removed the copy"
+        );
+        // DELETE → UNDO restores verbatim (selected) → REDO removes.
+        // (The duplicate's undo displaced the selection — re-select
+        // object 2 through its row first.)
+        batch.begin(&mut hub);
+        for event in [button(true, ROW_1_POINT), button(false, ROW_1_POINT)] {
+            dispatch(&mut batch, &mut input, &mut geometry, &mut hub, event);
+        }
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Delete,
+            KeyModifiers::empty(),
+        );
+        assert_eq!(
+            objects(&hub).len(),
+            1,
+            "the delete removed the selected object"
+        );
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Z,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(
+            objects(&hub),
+            vec![
+                (1, "Crate".to_owned(), [0.0; 3]),
+                (2, "Object 2".to_owned(), [-2.5, 0.0, 0.0]),
+            ],
+            "the delete's undo restored the recorded value verbatim"
+        );
+        assert_eq!(
+            selected(&hub),
+            Some(2),
+            "the restored object returned selected"
+        );
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::Y,
+            KeyModifiers::LCTRLMOD,
+        );
+        assert_eq!(objects(&hub).len(), 1, "the redo removed it again");
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The walked state is DURABLE: save, close, reopen.
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::S,
+            KeyModifiers::empty(),
+        );
+        hub.close_project().unwrap();
+        let service = ProjectService::open(&project).unwrap();
+        assert_eq!(
+            service
+                .objects()
+                .iter()
+                .map(|object| (object.id, object.name.clone()))
+                .collect::<Vec<_>>(),
+            vec![(1, "Crate".to_owned())],
+            "the structural undo chain's final state survived the reopen"
+        );
+        service.close().unwrap();
+        // THE FIRST-OBJECT REPARENT RECOVERY (requirement 3's full
+        // form): a fresh project whose FIRST object reparented —
+        // reopen, and the recovery serves the COMBINED op.
+        let project2 = root.join("Recovery Workshop");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project2.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        drive(
+            &mut hub,
+            &mut batch,
+            &mut input,
+            &mut geometry,
+            Keycode::N,
+            KeyModifiers::empty(),
+        );
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let world = [0.0, 0.0, 0.0];
+            let parent_world = state
+                .service
+                .object_with(2)
+                .map(|object| object.translation)
+                .unwrap();
+            let local = [
+                world[0] - parent_world[0],
+                world[1] - parent_world[1],
+                world[2] - parent_world[2],
+            ];
+            state.service.set_object_parent(1, Some(2)).unwrap();
+            assert_eq!(
+                state
+                    .service
+                    .object_with(1)
+                    .unwrap()
+                    .translation
+                    .map(f32::to_bits),
+                local.map(f32::to_bits),
+                "the first object's attach recomputed its world-preserving local"
+            );
+        }
+        hub.close_project().unwrap();
+        let mut reopened = ProjectService::open(&project2).unwrap();
+        assert!(
+            reopened.undo_depth() >= 1,
+            "the first-object reparent recovered as history"
+        );
+        let outcome = reopened.undo().unwrap();
+        assert!(outcome.applied, "the recovered combined op served");
+        assert_eq!(
+            reopened.object_with(1).unwrap().parent,
+            None,
+            "the recovery restored the PARENT ref (never the phantom translation-only undo)"
+        );
+        assert_eq!(
+            reopened
+                .object_with(1)
+                .unwrap()
+                .translation
+                .map(f32::to_bits),
+            [0.0; 3].map(f32::to_bits),
+            "the recovery restored the local triple TOGETHER with the parent"
+        );
+        reopened.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

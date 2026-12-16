@@ -871,7 +871,9 @@ done
 # (p0play remediation, 2026-12-15) The non-advanceable-counters witness +1: g1 943 -> 944 / Win 939 -> 940; the heavy sum 1306 -> 1307.
 # (p0play round-2, 2026-12-16) The A1 horizon-rung witnesses: g1 944 -> 948 / Win 940 -> 944; the heavy sum 1307 -> 1311; shard-core 789 -> 794 (Darwin 718 -> 723, the aggregate 2161 -> 2166).
 # (replay2, 2026-12-16) The replay increment: g1 948 -> 970 / Win 944 -> 966 (slice lib +12, bins +1, replay_seek +9 joins g1); the heavy sum 1311 -> 1333; shard-core 794 -> 797 (Darwin 723 -> 726, the aggregate 2166 -> 2169); result lines 62 -> 63.
-[ "$heavy_sum_p" -eq 1333 ] && note "the three heavy-group passed pins sum to the current aggregate (1333)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1333"
+# (author1, 2026-12-16) The Phase-1 authoring arc: g1 970 -> 985 / Win 966 -> 981 (slice lib +15: the six slices' +13 + the remediation's +2); the heavy sum 1333 -> 1348.
+# (author1 round-2, 2026-12-16) The ancestor-arm witness +1: g1 985 -> 986 / Win 981 -> 982; the heavy sum 1348 -> 1349. The headless-sqlite battery rides the unpinned E10 leg (its +3 movement disclosed, no census home).
+[ "$heavy_sum_p" -eq 1349 ] && note "the three heavy-group passed pins sum to the current aggregate (1349)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1349"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
@@ -894,7 +896,8 @@ n=$(printf '%s\n' "$listed" | grep -c .)
 # (orchestrator pin, 2026-12-16) The wgslc leg joins the count census
 # (E6-2's lease item, tracked since #282's review): 30/0/6 MEASURED at
 # 51e6e861. The literals must stay present + aligned in the workflow.
-for lit in 'WGLSC COUNT MISMATCH: $passed != 30' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 6'; do
+# (E6-3, 2026-12-17) The emitter battery: 30 -> 39 passed, 6 -> 7 result lines.
+for lit in 'WGLSC COUNT MISMATCH: $passed != 39' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 7'; do
   if grep -qF "$lit" "$wf"; then note "the wgslc census literal present: $lit"
   else failed "the wgslc census literal ABSENT from the workflow: $lit"; fi
 done

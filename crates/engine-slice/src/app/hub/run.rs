@@ -240,30 +240,46 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             // rebuild the HUD and the play world below.
         }
         if redraw || translation_moved {
-            // The EDITING frame's crate re-emits at the edit machine's
-            // WORKING translation (m2a's per-frame authoring rule): a
-            // drag moves it live, a cancel restores it, a save keeps
-            // it. Rebuilds ride redraw OR a moved translation — a
-            // drag frame can carry no hub-mapped event at all (motion
-            // is pointer-position state, not a HubInput). The PLAYING
-            // frame never reads these bytes: it composes the
-            // session's dynamic crate box below, so the pushed crate
-            // renders where the solver put it. M5 (the crate-mesh
-            // replacement): while a placed composition holds at the
-            // working translation the layer EMPTIES, keeping the
-            // buffer warm (the imported mesh renders in the attached
-            // scene instead); the box returns as the live edit GIZMO
-            // while the working translation is ahead of the
-            // composition (the drag's visible, pickable target — the
-            // mesh re-attaches at the commit) and as the FALLBACK
-            // while no composition holds (the un-replaced crate-mesh
-            // path, or a refused compose).
-            if let Screen::Project(state) = &hub.screen
-                && state.crate_gizmo()
-            {
-                viewport::rebuild_crate_world_vertices(
+            // The EDITING frame's world layer re-emits EVERY
+            // authored object's box — the multi-object visible
+            // representation (Phase 1's authoring arc): one
+            // 36-vertex crate box per object at its current
+            // translation, the HELD object's at its WORKING pose
+            // (m2a's per-frame authoring rule: a drag moves it
+            // live, a cancel restores it, a save keeps it). The M5
+            // mesh-replacement law rides the composition's anchor:
+            // while a placed composition holds AT the first
+            // object's current translation, THAT object's box
+            // suppresses (its imported mesh renders in the attached
+            // scene instead); every other object's box always
+            // renders. Rebuilds ride redraw OR a moved translation
+            // — a drag frame can carry no hub-mapped event at all
+            // (motion is pointer-position state, not a HubInput).
+            // The PLAYING frame never reads these bytes: it composes
+            // the session's dynamic crate box below.
+            if let Screen::Project(state) = &hub.screen {
+                // The per-object box-suppression (the M5
+                // mesh-replacement law's Phase-1 form): an object's
+                // box hides while its placed mesh holds at its
+                // CURRENT pose; the selected object's box highlights
+                // (the chrome accent — the pick's visible
+                // representation).
+                let held = state.edit.held();
+                let working = state.edit.translation();
+                let selected = state.outliner.selected();
+                let objects = state.service.objects();
+                let holds = |id: u64| {
+                    state
+                        .current_translation(id)
+                        .is_some_and(|pose| state.placement_holds(id, pose))
+                };
+                viewport::rebuild_objects_world_vertices(
                     &mut crate_vertices,
-                    state.edit.translation(),
+                    objects,
+                    held,
+                    working,
+                    selected,
+                    &holds,
                 );
             } else {
                 crate_vertices.clear();

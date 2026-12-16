@@ -87,8 +87,9 @@ naga = { version = "=29.0.4", features = ["glsl-in", "spv-out", "wgsl-in"] }
 # to any new dependency graph.
 engine-wgslc = { path = "../engine-wgslc" }
 # Test-side re-parse of the build-emitted SPIR-V (the orientation
-# corrective's A4 pin): the SAME pinned naga, with the spv-in frontend.
-naga = { version = "=29.0.4", features = ["spv-in", "wgsl-in"] }
+# corrective's A4 pin) and the E6-3 oracle's reference emission: the
+# SAME pinned naga, with the spv-in and spv-out frontends/backends.
+naga = { version = "=29.0.4", features = ["spv-in", "spv-out", "wgsl-in"] }
 
 [target.'cfg(unix)'.dependencies]
 # The same console-build enabler engine-shell carries (Stage 1's
@@ -107,4 +108,9 @@ sdl3-sys = { version = "=0.7.2", default-features = false, features = ["sdl-unix
 [[test]]
 name = "wgslc_oracle"
 path = "tests/wgslc_oracle.rs"
+harness = false
+
+[[test]]
+name = "wgslc_spv_oracle"
+path = "tests/wgslc_spv_oracle.rs"
 harness = false

@@ -70,6 +70,7 @@ use engine_renderer::{
     PASS_FAMILY_MATERIAL_COUNT, SceneBounds, SceneDescription, SceneFrame, SceneMesh,
 };
 
+use crate::app::scene::SceneObject;
 use crate::corner_demo::waypoint_orientation;
 use crate::math::{Mat4, camera_view, mul, perspective};
 
@@ -165,7 +166,16 @@ const CRATE_LOCAL_MAX: [f32; 3] = [0.5, 1.0, 0.5];
 /// `crate-wood.png` until the crate's own lit-material milestone
 /// (the crate rides the UNLIT region pipeline by the owner's
 /// ruling — RegionStatics's route — so its color stays per-vertex).
-const CRATE_COLOR: [f32; 3] = [0.58, 0.42, 0.26];
+pub(super) const CRATE_COLOR: [f32; 3] = [0.58, 0.42, 0.26];
+/// The crate box's dimensions (the play composer's static boxes —
+/// the same footprint/height the editing frame's emitter rides).
+pub(super) const CRATE_FOOTPRINT: f32 = CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0];
+pub(super) const CRATE_HEIGHT: f32 = CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1];
+/// The SELECTED object's box color (Phase 1, slice c — the visible
+/// representation of the pick): the editor chrome's own accent, so
+/// the highlighted box and the outliner's selected row read as ONE
+/// selection state.
+const SELECTED_BOX_COLOR: [f32; 3] = [0.46, 0.90, 0.81];
 
 /// Emits one FULL box — all six faces, six vertices per face (the
 /// layout contract's full-face boxes: 4 × 36 = 144 lit vertices).
@@ -289,6 +299,38 @@ fn crate_world_bounds(translation: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     )
 }
 
+/// The ray's reachable span through one world box, clipped to
+/// t ≥ 0 (the forward half-line a pointer ray casts): the slab
+/// test's span form, `None` when the ray misses the box. An
+/// origin inside the box is a hit (the span starts at 0). The
+/// shared body behind [`ray_hits_crate`] and [`pick_object`] —
+/// one slab test, never re-derived in two places.
+fn slab_span(
+    origin: [f32; 3],
+    direction: [f32; 3],
+    min: [f32; 3],
+    max: [f32; 3],
+) -> Option<[f32; 2]> {
+    let mut span = [0.0f32, f32::INFINITY];
+    for axis in 0..3 {
+        let (o, d) = (origin[axis], direction[axis]);
+        if d == 0.0 {
+            if o < min[axis] || o > max[axis] {
+                return None;
+            }
+        } else {
+            let (near, far) = if d > 0.0 {
+                ((min[axis] - o) / d, (max[axis] - o) / d)
+            } else {
+                ((max[axis] - o) / d, (min[axis] - o) / d)
+            };
+            span[0] = span[0].max(near);
+            span[1] = span[1].min(far);
+        }
+    }
+    (span[0] <= span[1]).then_some(span)
+}
+
 /// The crate's 36-vertex world-layer box at its current authored
 /// translation — `push_box`'s own full-face emission (the R4
 /// whole-object authoring rule's 36-vert-box shape: an exact
@@ -306,6 +348,66 @@ pub(super) fn rebuild_crate_world_vertices(vertices: &mut Vec<SceneVertex>, tran
     push_box(vertices, translation, footprint, height, CRATE_COLOR);
 }
 
+/// One authored object's world box translation for RENDERING and
+/// PICKING: the COMPOSED world pose (Phase 1, slice d — the
+/// translation chain-sum up the parent chain), with the HELD
+/// object's WORKING local substituted for its durable one (the live
+/// gizmo pose — the box the eye sees, the whole subtree following).
+/// `None` for an id the document does not hold (a stale machine
+/// target after a structural edit renders and picks nowhere — the
+/// delete-to-empty safety).
+fn object_world_translation(
+    objects: &[SceneObject],
+    held: u64,
+    working: [f32; 3],
+    id: u64,
+) -> Option<[f32; 3]> {
+    crate::app::scene::composed_world_translation_with(objects, id, Some((held, working)))
+}
+
+/// Every authored object's world-layer box — the multi-object
+/// editing frame's visible representation (Phase 1, slices a/c):
+/// one 36-vertex crate box per object, in the document's canonical
+/// id order, at each object's current translation (the held
+/// object's at its WORKING pose — the drag's visible target), the
+/// SELECTED object's box in the chrome accent (the pick's visible
+/// representation — the highlighted box and the outliner's selected
+/// row read as one selection state). `suppress` names the objects
+/// whose boxes hide this frame (the M5 mesh-replacement law's
+/// per-object form: a placed composition renders the object's
+/// imported mesh INSTEAD of its box while the placement holds at
+/// the object's current pose — see `ProjectScreen::crate_gizmo`).
+/// Into the caller's WARMED buffer (cleared and refilled; capacity
+/// grows once for the largest collection a build has served — the
+/// crate emitter's own zero-allocation law, per object at
+/// authoring scales).
+pub(super) fn rebuild_objects_world_vertices(
+    vertices: &mut Vec<SceneVertex>,
+    objects: &[SceneObject],
+    held: u64,
+    working: [f32; 3],
+    selected: Option<u64>,
+    suppress: &dyn Fn(u64) -> bool,
+) {
+    vertices.clear();
+    vertices.reserve(objects.len() * 6 * QUAD_VERTICES as usize);
+    let footprint = CRATE_LOCAL_MAX[0] - CRATE_LOCAL_MIN[0];
+    let height = CRATE_LOCAL_MAX[1] - CRATE_LOCAL_MIN[1];
+    for object in objects {
+        if suppress(object.id) {
+            continue;
+        }
+        let translation = object_world_translation(objects, held, working, object.id)
+            .expect("the iterated object is held");
+        let color = if selected == Some(object.id) {
+            SELECTED_BOX_COLOR
+        } else {
+            CRATE_COLOR
+        };
+        push_box(vertices, translation, footprint, height, color);
+    }
+}
+
 #[cfg(test)]
 pub(super) fn crate_world_vertices(translation: [f32; 3]) -> Vec<SceneVertex> {
     let mut vertices = Vec::new();
@@ -313,34 +415,61 @@ pub(super) fn crate_world_vertices(translation: [f32; 3]) -> Vec<SceneVertex> {
     vertices
 }
 
+#[cfg(test)]
+/// The objects emitter's test view: one fresh Vec per call.
+pub(super) fn objects_world_vertices(
+    objects: &[SceneObject],
+    held: u64,
+    working: [f32; 3],
+    selected: Option<u64>,
+    suppress: &dyn Fn(u64) -> bool,
+) -> Vec<SceneVertex> {
+    let mut vertices = Vec::new();
+    rebuild_objects_world_vertices(&mut vertices, objects, held, working, selected, suppress);
+    vertices
+}
+
 /// Whether a finite pick ray from `origin` along `direction`
 /// reaches the crate's world box — the slab test over local bounds
 /// and translation (an origin inside the box is a hit: a drag
-/// starts on the crate). The M2 edit machine feeds it the pointer
-/// ray from [`pointer_ray`], so selection follows the authored
-/// translation exactly as rendering does.
+/// starts on the crate). The single-object pick's own battery form
+/// (the production pick is [`pick_object`]); the viewport battery
+/// drives it directly.
+#[cfg(test)]
 pub(super) fn ray_hits_crate(origin: [f32; 3], direction: [f32; 3], translation: [f32; 3]) -> bool {
     let (min, max) = crate_world_bounds(translation);
-    // The ray's reachable span, clipped to t ≥ 0 (the forward
-    // half-line a pointer ray casts).
-    let mut span = [0.0f32, f32::INFINITY];
-    for axis in 0..3 {
-        let (o, d) = (origin[axis], direction[axis]);
-        if d == 0.0 {
-            if o < min[axis] || o > max[axis] {
-                return false;
-            }
-        } else {
-            let (near, far) = if d > 0.0 {
-                ((min[axis] - o) / d, (max[axis] - o) / d)
-            } else {
-                ((max[axis] - o) / d, (min[axis] - o) / d)
-            };
-            span[0] = span[0].max(near);
-            span[1] = span[1].min(far);
+    slab_span(origin, direction, min, max).is_some()
+}
+
+/// The NEAREST authored object a finite pick ray reaches — the
+/// multi-object viewport pick (Phase 1, slice a): every object's
+/// world box (the HELD object's at its WORKING translation, the
+/// pose the viewport renders) slab-tested, the smallest ray-entry
+/// t winning (the object in front; an exact tie keeps the lower id
+/// — the canonical order, deterministic). `None` when the ray meets
+/// no box (a press elsewhere displaces) or the document is empty
+/// (the delete-to-empty state picks nothing).
+pub(super) fn pick_object(
+    objects: &[SceneObject],
+    held: u64,
+    working: [f32; 3],
+    origin: [f32; 3],
+    direction: [f32; 3],
+) -> Option<u64> {
+    let mut best: Option<(f32, u64)> = None;
+    for object in objects {
+        let Some(translation) = object_world_translation(objects, held, working, object.id) else {
+            continue;
+        };
+        let (min, max) = crate_world_bounds(translation);
+        let Some(span) = slab_span(origin, direction, min, max) else {
+            continue;
+        };
+        if best.is_none_or(|(entry, _)| span[0] < entry) {
+            best = Some((span[0], object.id));
         }
     }
-    span[0] <= span[1]
+    best.map(|(_, id)| id)
 }
 
 /// The world-space pick ray through a renderer PIXEL — the inverse
@@ -1202,5 +1331,234 @@ mod tests {
         );
         let projection_half = (EDITOR_VERTICAL_FOV_DEGREES.to_radians() / 2.0).tan();
         assert_eq!(projection[1][1], 1.0 / projection_half);
+    }
+
+    /// WITNESS (Phase 1, slice a — the multi-object visible
+    /// representation and pick): every authored object renders its
+    /// OWN 36-vertex box at its current translation (the held
+    /// object's at its WORKING pose — the live gizmo), the
+    /// suppressed object's box hides (the M5 mesh-replacement law),
+    /// and the pick is the NEAREST hit — the box in front wins, an
+    /// exact tie keeps the lower id (the canonical order), a miss
+    /// and the emptied document pick nothing.
+    #[test]
+    fn every_object_renders_its_own_box_and_the_pick_takes_the_nearest() {
+        let object = |id: u64, translation: [f32; 3]| SceneObject {
+            id,
+            translation,
+            ..SceneObject::default()
+        };
+        let bounds = |vertices: &[SceneVertex]| {
+            let mut min = [f32::MAX; 3];
+            let mut max = [f32::MIN; 3];
+            for vertex in vertices {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(vertex.pos[axis]);
+                    max[axis] = max[axis].max(vertex.pos[axis]);
+                }
+            }
+            (min, max)
+        };
+        let crate_bounds = |translation: [f32; 3]| {
+            (
+                std::array::from_fn(|axis| CRATE_LOCAL_MIN[axis] + translation[axis]),
+                std::array::from_fn(|axis| CRATE_LOCAL_MAX[axis] + translation[axis]),
+            )
+        };
+        let objects = [
+            object(1, [0.0; 3]),
+            object(2, [2.0, 0.0, 1.0]),
+            object(3, [-2.5, 0.0, 0.0]),
+        ];
+        // The emitter: three boxes in the document's canonical id
+        // order — the held object (1) at its WORKING pose, the
+        // others at their durable ones.
+        let working = [0.5, 0.0, 0.25];
+        let none = |_: u64| false;
+        let world = objects_world_vertices(&objects, 1, working, None, &none);
+        assert_eq!(world.len(), 3 * BOX_VERTICES, "one box per object");
+        for (index, translation) in [working, [2.0, 0.0, 1.0], [-2.5, 0.0, 0.0]]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(
+                bounds(&world[index * BOX_VERTICES..][..BOX_VERTICES]),
+                crate_bounds(translation),
+                "object slot {index} renders its own box at its current translation"
+            );
+        }
+        // The warm-retained rebuild is byte-identical to the fresh
+        // emission (the crate emitter's own law, per object).
+        let mut retained = Vec::new();
+        rebuild_objects_world_vertices(&mut retained, &objects, 1, working, None, &none);
+        assert_eq!(
+            engine_animation::pod::cast_slice::<SceneVertex, u8>(&retained),
+            engine_animation::pod::cast_slice::<SceneVertex, u8>(&world)
+        );
+        // Suppression hides exactly the named object's box (the M5
+        // mesh-replacement law's per-object form).
+        let suppress_second = |id: u64| id == 2;
+        let suppressed = objects_world_vertices(&objects, 1, working, None, &suppress_second);
+        assert_eq!(suppressed.len(), 2 * BOX_VERTICES, "one box hides");
+        assert_eq!(
+            bounds(&suppressed[..BOX_VERTICES]),
+            crate_bounds(working),
+            "the held object's box stays"
+        );
+        assert_eq!(
+            bounds(&suppressed[BOX_VERTICES..]),
+            crate_bounds([-2.5, 0.0, 0.0]),
+            "the later object's box stays"
+        );
+        // The pick: a ray through an object's box picks it; the held
+        // object picks at its WORKING pose (the ray through the
+        // working center hits, through the durable center misses); a
+        // miss and the emptied document pick nothing.
+        let toward = |point: [f32; 3]| std::array::from_fn(|axis| point[axis] - EDITOR_EYE[axis]);
+        assert_eq!(
+            pick_object(&objects, 1, [0.0; 3], EDITOR_EYE, toward([2.0, 0.5, 1.0])),
+            Some(2),
+            "a ray through object 2's box picks object 2"
+        );
+        assert_eq!(
+            pick_object(&objects, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            Some(1),
+            "a ray through the held object's durable center picks it"
+        );
+        // The held object picks at its WORKING pose: with the held
+        // box carried to a distant working translation, the ray
+        // through the durable center now misses (the pick follows
+        // the RENDERED pose — the live gizmo).
+        let distant = [3.0, 0.0, 3.0];
+        assert_eq!(
+            pick_object(&objects, 1, distant, EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            None,
+            "the held object picks at its WORKING pose — the durable center now misses"
+        );
+        assert_eq!(
+            pick_object(&objects, 1, distant, EDITOR_EYE, toward([3.0, 0.5, 3.0])),
+            Some(1),
+            "the ray through the working center hits"
+        );
+        assert_eq!(
+            pick_object(&objects, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 2.8, -4.1])),
+            None,
+            "a ray through no box picks nothing"
+        );
+        assert_eq!(
+            pick_object(&[], 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            None,
+            "the emptied document picks nothing"
+        );
+        // The NEAREST hit wins: a ray that passes through TWO boxes
+        // picks the one in front. The ray from the editor eye toward
+        // object 1's center also passes through a box placed on the
+        // ray closer to the eye — the nearer box (object 2 at
+        // [2.5, 1.75, 3.5], its center exactly on the ray's halfway
+        // point) wins.
+        let stacked = [object(1, [0.0; 3]), object(2, [2.5, 1.75, 3.5])];
+        assert_eq!(
+            pick_object(&stacked, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            Some(2),
+            "the nearer box on the ray wins the pick"
+        );
+        // An exact tie keeps the lower id — the canonical order,
+        // deterministic.
+        let tied = [object(1, [0.0; 3]), object(2, [0.0; 3])];
+        assert_eq!(
+            pick_object(&tied, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            Some(1),
+            "an exact tie keeps the lower id"
+        );
+    }
+
+    /// WITNESS (Phase 1, slice d — the composed hierarchy in the
+    /// viewport): a child's box renders and picks at its COMPOSED
+    /// world pose (the translation chain-sum), and the held
+    /// ancestor's WORKING local carries the whole subtree — the
+    /// child's composed box follows the drag live.
+    #[test]
+    fn hierarchy_children_render_and_pick_at_their_composed_pose() {
+        let object = |id: u64, translation: [f32; 3], parent: Option<u64>| SceneObject {
+            id,
+            translation,
+            parent,
+            ..SceneObject::default()
+        };
+        // The design's chain: 1 at [2, 0, 1] (root), 2 local
+        // [1, 0, 1] under 1 — 2's COMPOSED world is [3, 0, 2].
+        let chain = [
+            object(1, [2.0, 0.0, 1.0], None),
+            object(2, [1.0, 0.0, 1.0], Some(1)),
+        ];
+        let none = |_: u64| false;
+        let world = objects_world_vertices(&chain, 1, [2.0, 0.0, 1.0], None, &none);
+        assert_eq!(world.len(), 2 * BOX_VERTICES, "both boxes render");
+        let bounds = |vertices: &[SceneVertex]| {
+            let mut min = [f32::MAX; 3];
+            let mut max = [f32::MIN; 3];
+            for vertex in vertices {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(vertex.pos[axis]);
+                    max[axis] = max[axis].max(vertex.pos[axis]);
+                }
+            }
+            (min, max)
+        };
+        let crate_bounds = |translation: [f32; 3]| {
+            (
+                std::array::from_fn(|axis| CRATE_LOCAL_MIN[axis] + translation[axis]),
+                std::array::from_fn(|axis| CRATE_LOCAL_MAX[axis] + translation[axis]),
+            )
+        };
+        assert_eq!(
+            bounds(&world[..BOX_VERTICES]),
+            crate_bounds([2.0, 0.0, 1.0]),
+            "the parent's box renders at its own pose"
+        );
+        assert_eq!(
+            bounds(&world[BOX_VERTICES..]),
+            crate_bounds([3.0, 0.0, 2.0]),
+            "the child's box renders at its COMPOSED pose (the chain-sum)"
+        );
+        // The pick through the child's composed box picks the child.
+        let toward = |point: [f32; 3]| std::array::from_fn(|axis| point[axis] - EDITOR_EYE[axis]);
+        assert_eq!(
+            pick_object(
+                &chain,
+                1,
+                [2.0, 0.0, 1.0],
+                EDITOR_EYE,
+                toward([3.0, 0.5, 2.0])
+            ),
+            Some(2),
+            "a ray through the child's composed box picks the child"
+        );
+        // The held ancestor's WORKING local carries the subtree: the
+        // parent's working pose moves to [2.5, 0, 1] and the child's
+        // composed box follows to [3.5, 0, 2] — the drag's live
+        // subtree motion.
+        let dragging = objects_world_vertices(&chain, 1, [2.5, 0.0, 1.0], None, &none);
+        assert_eq!(
+            bounds(&dragging[..BOX_VERTICES]),
+            crate_bounds([2.5, 0.0, 1.0]),
+            "the held parent's box renders at its working pose"
+        );
+        assert_eq!(
+            bounds(&dragging[BOX_VERTICES..]),
+            crate_bounds([3.5, 0.0, 2.0]),
+            "the child's composed box follows the held ancestor's working pose"
+        );
+        assert_eq!(
+            pick_object(
+                &chain,
+                1,
+                [2.5, 0.0, 1.0],
+                EDITOR_EYE,
+                toward([3.5, 0.5, 2.0])
+            ),
+            Some(2),
+            "the pick follows the composed working pose"
+        );
     }
 }

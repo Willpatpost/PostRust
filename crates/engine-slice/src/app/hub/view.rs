@@ -133,6 +133,9 @@ const fn recent_row(
 
 const PROJECT_BUTTONS: &[Button] = &[
     button(Action::Save, Keycode::S, "Save", "S"),
+    button(Action::CreateObject, Keycode::N, "New", "N"),
+    button(Action::DuplicateObject, Keycode::D, "Duplicate", "D"),
+    button(Action::DeleteObject, Keycode::Delete, "Delete", "Del"),
     button(Action::Import, Keycode::I, "Import", "I"),
     button(Action::Play, Keycode::P, "Play", "P"),
     button(Action::Close, Keycode::C, "Close Project", "C"),
@@ -711,13 +714,27 @@ impl HubView {
         let content = Rect::new(20.0, status.y + 6.0, status.w - 40.0, status.h - 12.0);
         if error.is_some() {
             self.error(layout, content, error);
+        } else if state.edit.grounded() {
+            // The pr283 round-2 LOW: the emptied document's status
+            // line names the empty state — never the grounded
+            // machine's raw sentinel id.
+            self.line(
+                layout,
+                content,
+                1.0,
+                "The scene is empty — create an object to begin.",
+                MUTED,
+            );
         } else {
+            // The status line names the machine's HELD object and
+            // its working pose (the stable-ID unification's readout:
+            // whichever object the selection last named).
             let [x, y, z] = state.edit.translation();
             scratch.clear();
             write!(
                 scratch,
                 "Object {}  X {x:.2}  Y {y:.2}  Z {z:.2}",
-                state.service.object().id
+                state.edit.held()
             )
             .unwrap();
             self.line(layout, content, 1.0, &scratch, MUTED);
