@@ -1,9 +1,11 @@
 //! engine-wgslc — the deterministic WGSL frontend.
 //!
 //! Lexer, parser, and type checker for the renderer's measured WGSL
-//! subset (the 43-file shader corpus is the language definition). The
-//! output is the typed [`Module`] IR consumed by the E6-2 layout
-//! calculator and the E6-3 SPIR-V emitter.
+//! subset (the 43-file shader corpus is the language definition), the
+//! E6-2 memory-layout calculator, and the E6-3 deterministic SPIR-V
+//! emitter. The frontend's output is the typed [`Module`] IR; the
+//! emitter consumes it (and the layout calculator) to produce
+//! byte-identical SPIR-V for the same module and source.
 //!
 //! The crate is std-only and deterministic: source order is the
 //! construction order of every table, and no hash map participates in
@@ -16,10 +18,12 @@ pub mod ir;
 pub mod layout;
 mod lexer;
 mod parser;
+pub mod spv;
 mod typeck;
 
 pub use error::{CompileError, Span};
 pub use ir::Module;
+pub use spv::emit;
 
 /// Parses and type-checks one WGSL module, naming it `<memory>` in
 /// diagnostics.
