@@ -3079,14 +3079,21 @@ jobs:
           # battery's +2 rides the unpinned E10 leg): MEASURED
           # 1046/53/63 at 4e030692; Windows composes 1022 -> 1042;
           # the heavy sum 1389 -> 1409.
-          expected=1046
+          # (trs-stage-1, 2026-12-18) The TRS composition-core
+          # witnesses +8 (the bit-preservation fast path, the rotated
+          # ancestor, the two refusals, the zero-scale doors;
+          # platform-uniform, zero cfg gates; the sqlite battery's +5
+          # rides the unpinned E10 leg): MEASURED 1054/53/63 at
+          # 62938b1e; Windows composes 1042 -> 1050; the heavy sum
+          # 1409 -> 1417.
+          expected=1054
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): 1046 - 7 + 3 = 1042. Linux is the canonical count,
+          # only): 1054 - 7 + 3 = 1050. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3098,7 +3105,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1042 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1050 ;;
           esac
           expected_ignored=53
           expected_results=63
