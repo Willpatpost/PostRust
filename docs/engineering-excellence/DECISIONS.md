@@ -4655,6 +4655,41 @@ Commands, exit statuses, and tree SHAs: the PR body.
 
 ---
 
+## D2-F-24 — the production restore-limits inventory + measured proposal (PROPOSED 2026-12-16, at `ed5588b1`; awaiting the owner's ratification — NO enforcement has landed)
+
+The owner's standing ruling (2026-12-15): explicit production restore limits
+are the SELECTED policy; the inventory, the measured proposal, and the
+implementation plan come back for RATIFICATION before any enforcement. This
+record is that deliverable's control-plane entry; the full document — the
+six-path inventory (play dynamics restore, replay checkpoints, session-snapshot
+crossings, the editor document's ruled anchor, the replay/report package, asset
+admission), the measured implicit-limit tables, the proposal L1–L6 with every
+trade recorded, the implementation plan (seams, typed refusals, RED-first
+witnesses, compatibility evidence), and the evidence index — is
+[`D2-F-24-RESTORE-LIMITS.md`](D2-F-24-RESTORE-LIMITS.md), delivered docs-only
+on `ee/restore-limits-inventory` (tree `ed5588b1`; zero behavior change —
+the ratification gate is explicit).
+
+The measured headline (commands + logs in the document's §6): the play
+snapshot is a deterministic 124 B; the replay checkpoint is `342 + 26·tick`
+exactly, retained at 5; the session snapshot grows ~700 B/tick linearly
+(compaction `/2` is the sanctioned control — a flat container cap is REJECTED
+with reasons, L4); the npc v2 section's authored-budget margin is 19,184 B
+(48,576 ledger vs `for_config(V1)` 67,760); the document anchor stands (64 MiB
+reserve vs 115,435 B at 1,000 objects). The proposal: L1 a 124 B admission at
+both play-restore doors; L2 a boundary-consistent `≤ 342+26·boundary` file
+bound at the checkpoint door; L3 `for_config` budgets at the future v2-anchor
+crossings (never `WIRE_MAXIMUM`); L5/L6 keep the ruled document and package
+numbers.
+
+What the owner ratifies: the L1/L2 numbers and forms (the exact-vs-headroom
+and `≤`-vs-`==` trades are recorded in the document), and the L3 routing
+option ((a) the crossing's pre-validation walk — recommended, CA-02-honoring —
+vs (b) a limits-carrying spine entry). On ratification the follow-up lane
+executes the document's §4; until then nothing enforces anything.
+
+---
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
