@@ -5,7 +5,8 @@ use super::{EditOp, EditOutcome, ProjectService, SaveOutcome, ServiceError, Serv
 #[cfg(feature = "presentation")]
 use crate::app::ops::SceneOp;
 use crate::app::scene::{
-    AssetRef, SceneDefinition, SceneObject, composed_world_translation_over, triples_bit_identical,
+    AssetRef, SceneDefinition, SceneObject, composed_winding_sign, composed_world_translation_over,
+    triples_bit_identical,
 };
 #[cfg(feature = "presentation")]
 use engine_persist::AppendOutcome;
@@ -482,9 +483,19 @@ impl ProjectService {
         self.set_object_scale_inner(id, scale, true)
     }
 
-    /// The scale value op's inner path (the rotation twin: `record`
-    /// mints the reversible record on an accepted, changed
-    /// revision; the undo/redo application passes `false`).
+    /// The scale value op's inner path: `record` mints the
+    /// reversible record on an accepted, changed revision (the
+    /// presentation composition alone); the undo/redo application
+    /// passes `false`.
+    ///
+    /// P0-EDITOR-2 PHASE 2 (the owner's item-4 authorized shape —
+    /// reject newly authored zero scale through all editing
+    /// paths): a zero scale axis is the SINGULAR transform (the
+    /// inverse-unavailable case every composed operation refuses
+    /// on) — the EDIT doors refuse it typed. Existing saves that
+    /// carry a zero scale still OPEN unchanged (the decode and the
+    /// raw-save doors stay permissive — repair is setting a
+    /// nonzero value, which this door accepts).
     fn set_object_scale_inner(
         &mut self,
         id: u64,
@@ -493,6 +504,13 @@ impl ProjectService {
     ) -> ServiceResult<SaveOutcome> {
         #[cfg(not(feature = "presentation"))]
         let _ = record;
+        if scale.contains(&0.0) {
+            return Err(ServiceError::Refusal(
+                "a scale axis cannot be zero (the transform would be singular) — set a \
+                 nonzero value"
+                    .to_owned(),
+            ));
+        }
         self.ensure_writable()?;
         let Some(mut object) = self.settable_object(id) else {
             return Err(ServiceError::Refusal(format!(
@@ -595,6 +613,24 @@ impl ProjectService {
             return self.save_document(&edited);
         }
         let objects = self.document.objects();
+        // P0-EDITOR-2 PHASE 2 (the inverse-unavailable refusal, the
+        // owner's item-4 authorized shape): a SINGULAR new parent
+        // chain — a zero scale axis somewhere up it — makes the
+        // world-preserving local underivable (the parent world's
+        // inverse does not exist); the op refuses typed BEFORE any
+        // arithmetic. The translation-only chains never trip it
+        // (their winding sign is +1 by construction).
+        if let Some(new_parent) = parent
+            && composed_winding_sign(objects, new_parent, &|object| {
+                (object.translation, object.rotation, object.scale)
+            }) == Some(0)
+        {
+            return Err(ServiceError::Refusal(
+                "the parent's transform is singular (a zero scale axis up its \
+                 chain) — the world-preserving local cannot derive"
+                    .to_owned(),
+            ));
+        }
         // The visible-state local lookup (P0-EDITOR-2 B): a pending
         // local answers first, the durable document below — the
         // recompute addresses the pose the author sees.

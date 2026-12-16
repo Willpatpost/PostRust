@@ -298,6 +298,189 @@ pub(in crate::app) fn composed_world_translation_over(
     None
 }
 
+// ═══════════════ P0-EDITOR-2 PHASE 2 — the staged TRS (the owner's
+// item-4 authorized shape: world = parent_world × local, column
+// vectors, the existing column-major convention; local = T × R × S
+// with the existing Euler convention Ry × Rx × Rz; the
+// determinant-sign winding; the inverse-unavailable refusal; the
+// tolerances MEASURED and PROPOSED for ratification, never
+// enforced — see DECISIONS #P0-EDITOR-2-PHASE-2) ═══════════════
+
+/// Whether a triple IS the no-rotation default (the equality form
+/// BY DESIGN: a zero rotation of either sign is no rotation — the
+/// same form the local-frame boundary uses).
+fn rotation_is_identity(rotation: &[f32; 3]) -> bool {
+    rotation[0] == 0.0 && rotation[1] == 0.0 && rotation[2] == 0.0
+}
+
+/// Whether a scale triple IS the identity (the same equality form;
+/// a signed-zero scale axis equals its zero — the identity test is
+/// exact at 1.0).
+fn scale_is_identity(scale: &[f32; 3]) -> bool {
+    scale[0] == 1.0 && scale[1] == 1.0 && scale[2] == 1.0
+}
+
+/// One object's LOCAL transform matrix (the staged TRS):
+/// local = T × R × S — the rotation `camera_rotation(yaw = ry,
+/// pitch = rx, roll = rz)` (the ONE tested composition, the
+/// existing Euler convention Ry × Rx × Rz, bit-portable through
+/// engine-core's `sin_cos`), the per-axis scale multiplying the
+/// rotation's basis columns (the column-vector form), the
+/// translation riding the fourth column. Pure f32 arithmetic in a
+/// fixed order — deterministic on every platform, no libm beyond
+/// the rotation's own `sin_cos`.
+///
+/// STAGED (DECISIONS P0-EDITOR-2-PHASE-2): the renderer's
+/// winding/normals stage and the reparent's matrix-recompute stage
+/// consume this seam; the tolerance proposals and the measurement
+/// battery ride it today.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the staged TRS core: the renderer's winding stage and the \
+                  matrix-recompute stage consume it (DECISIONS P0-EDITOR-2-PHASE-2)"
+    )
+)]
+pub(in crate::app) fn local_transform_matrix(
+    translation: &[f32; 3],
+    rotation: &[f32; 3],
+    scale: &[f32; 3],
+) -> crate::math::Mat4 {
+    let rotation = crate::math::camera_rotation(rotation[1], rotation[0], rotation[2]);
+    let mut local = crate::math::identity();
+    for column in 0..3 {
+        for row in 0..3 {
+            local[column][row] = rotation[column][row] * scale[column];
+        }
+    }
+    local[3] = [translation[0], translation[1], translation[2], 1.0];
+    local
+}
+
+/// The composed WORLD transform (the staged TRS):
+/// world = parent_world × local, composed ROOT-FIRST up the parent
+/// chain (the matrix-product definition's own fixed order —
+/// deterministic, one multiply per chain link, the forest law
+/// bounding the chain at the object count). `effective` answers an
+/// object's EFFECTIVE (translation, rotation, scale) — the durable
+/// values, a working triple, a stashed pending one (the caller's
+/// view); the parent edges and ids ride the durable collection.
+///
+/// THE TRANSLATION-ONLY BIT-PRESERVATION (the owner's
+/// compatibility safeguard, item 4's own words): while every
+/// contributor up the chain is translation-only (no rotation, the
+/// identity scale) the composed POSE is the existing child-first
+/// chain-sum — the matrix built FROM it (bit-identical behavior;
+/// the matrix product's root-first adds are a different arithmetic
+/// class and would move deep chains' bits). The matrix path
+/// composes only when a rotation or scale contributor exists — the
+/// disclosed arithmetic change, staged exactly there.
+/// `None` for an id the collection does not hold (fail-closed, the
+/// chain-sum's own law).
+///
+/// STAGED (DECISIONS P0-EDITOR-2-PHASE-2): the renderer's
+/// winding stage and the reparent's matrix-recompute stage consume
+/// this seam; the measurement battery and the tolerance proposals
+/// ride it today.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the staged TRS core: the renderer's winding stage and the \
+                  matrix-recompute stage consume it (DECISIONS P0-EDITOR-2-PHASE-2)"
+    )
+)]
+pub(in crate::app) fn composed_world_transform_over(
+    objects: &[SceneObject],
+    id: u64,
+    effective: &impl Fn(&SceneObject) -> ([f32; 3], [f32; 3], [f32; 3]),
+) -> Option<crate::math::Mat4> {
+    let object_at = |id: u64| {
+        let at = objects.partition_point(|object| object.id < id);
+        objects.get(at).filter(|object| object.id == id)
+    };
+    // The chain, child-first (the forest law's count bound).
+    let mut chain = Vec::new();
+    let mut current = id;
+    for _ in 0..objects.len() {
+        let object = object_at(current)?;
+        chain.push(object);
+        match object.parent.and_then(object_at) {
+            Some(parent) => current = parent.id,
+            None => break,
+        }
+    }
+    // The bit-preservation fast path: a translation-only chain
+    // composes through the EXISTING chain-sum (the visible
+    // translation seam), the matrix built from its pose.
+    let translation_only = chain.iter().all(|object| {
+        let (translation, rotation, scale) = effective(object);
+        rotation_is_identity(&rotation) && scale_is_identity(&scale) && {
+            let _ = translation;
+            true
+        }
+    });
+    if translation_only {
+        let pose = composed_world_translation_over(objects, id, &|queried| {
+            object_at(queried).map(|object| effective(object).0)
+        })?;
+        let mut world = crate::math::identity();
+        world[3] = [pose[0], pose[1], pose[2], 1.0];
+        return Some(world);
+    }
+    // The matrix path: root-first composition (the mathematical
+    // definition's own order).
+    let mut world = crate::math::identity();
+    for object in chain.iter().rev() {
+        let (translation, rotation, scale) = effective(object);
+        let local = local_transform_matrix(&translation, &rotation, &scale);
+        world = crate::math::mul(&world, &local);
+    }
+    Some(world)
+}
+
+/// The composed world transform's WINDING SIGN (the staged TRS's
+/// determinant rule): the sign of det(world) = the product of the
+/// chain's per-axis scale signs (every Euler rotation is proper —
+/// det(R) = +1 — so only the scales sign the determinant; nested
+/// reflections compose by multiplication, the mirrored-winding
+/// rule the renderer's consumption will read). `0` names the
+/// SINGULAR transform (a zero scale axis somewhere up the chain —
+/// the inverse-unavailable case every editing door that needs the
+/// inverse refuses on). The closed form needs no matrix product:
+/// the sign is exact f32 sign arithmetic, deterministic on every
+/// platform.
+pub(in crate::app) fn composed_winding_sign(
+    objects: &[SceneObject],
+    id: u64,
+    effective: &impl Fn(&SceneObject) -> ([f32; 3], [f32; 3], [f32; 3]),
+) -> Option<i8> {
+    let object_at = |id: u64| {
+        let at = objects.partition_point(|object| object.id < id);
+        objects.get(at).filter(|object| object.id == id)
+    };
+    let mut current = id;
+    let mut sign = 1i8;
+    for _ in 0..objects.len() {
+        let object = object_at(current)?;
+        let (_, _, scale) = effective(object);
+        for axis in scale {
+            if !axis.is_finite() || axis == 0.0 {
+                return Some(0);
+            }
+            if axis < 0.0 {
+                sign = -sign;
+            }
+        }
+        match object.parent.and_then(object_at) {
+            Some(parent) => current = parent.id,
+            None => return Some(sign),
+        }
+    }
+    None
+}
+
 /// The composed world pose with ONE local substitution: the HELD
 /// object's WORKING local (the live gizmo pose — the drag moves the
 /// local, the composed world follows) replaces its durable one in
@@ -1614,6 +1797,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use super::SceneObject;
     use engine_core::Encoder;
     use engine_persist::CanonicalMedium;
     use engine_persist::{RevisionRecord, StoredObject};
@@ -2025,5 +2209,349 @@ mod tests {
             );
             fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    // ═══════════════ the P0-EDITOR-2 PHASE-2 battery (the staged
+    // TRS: the composition core's laws + the MEASURED tolerance
+    // proposals and compose costs — PROPOSED for ratification,
+    // never enforced here) ═══════════════
+
+    /// A chain fixture: `id_offset`'s objects, each parenting to
+    /// the previous (the root first), with the given triples.
+    fn trs_chain(triples: &[([f32; 3], [f32; 3], [f32; 3])]) -> Vec<SceneObject> {
+        triples
+            .iter()
+            .enumerate()
+            .map(|(index, (translation, rotation, scale))| SceneObject {
+                id: 1 + index as u64,
+                name: format!("Link {index}"),
+                translation: *translation,
+                rotation: *rotation,
+                scale: *scale,
+                parent: if index == 0 { None } else { Some(index as u64) },
+                ..SceneObject::default()
+            })
+            .collect()
+    }
+
+    /// The durable-effective closure (no working substitution).
+    fn trs_durable(object: &SceneObject) -> ([f32; 3], [f32; 3], [f32; 3]) {
+        (object.translation, object.rotation, object.scale)
+    }
+
+    /// WITNESS (the staged TRS core — the local matrix form):
+    /// local = T × R × S — the rotation's basis columns scaled by
+    /// their per-axis factors, the translation in the fourth
+    /// column, the affine bottom row.
+    #[test]
+    fn p0e2_trs_the_local_matrix_is_t_times_r_times_s() {
+        let translation = [1.0, 2.0, 3.0];
+        let rotation = [0.1, 0.2, 0.3];
+        let scale = [2.0, 3.0, 4.0];
+        let local = super::local_transform_matrix(&translation, &rotation, &scale);
+        let basis = crate::math::camera_rotation(rotation[1], rotation[0], rotation[2]);
+        for column in 0..3 {
+            for row in 0..3 {
+                assert_eq!(
+                    local[column][row].to_bits(),
+                    (basis[column][row] * scale[column]).to_bits(),
+                    "column {column} row {row}: the rotation column scaled by its axis"
+                );
+            }
+        }
+        assert_eq!(local[3], [1.0, 2.0, 3.0, 1.0]);
+        assert_eq!([local[0][3], local[1][3], local[2][3]], [0.0, 0.0, 0.0]);
+        assert_eq!(local[3][3], 1.0);
+    }
+
+    /// WITNESS (the staged TRS core — the owner's compatibility
+    /// safeguard): a TRANSLATION-ONLY chain composes through the
+    /// EXISTING child-first chain-sum — the world transform's
+    /// translation column is the chain-sum's pose BIT-EXACT (the
+    /// matrix product's root-first adds never touch a
+    /// translation-only chain's bits; the disclosed arithmetic
+    /// change stages exactly at the first rotation or scale
+    /// contributor).
+    #[test]
+    fn p0e2_trs_the_translation_only_chain_preserves_the_chain_sum_bits() {
+        let chain = trs_chain(&[
+            ([100.25, 0.0, -3.5], [0.0; 3], [1.0; 3]),
+            ([0.75, 1.5, 2.25], [0.0; 3], [1.0; 3]),
+            ([-4.5, 0.125, 0.5], [0.0; 3], [1.0; 3]),
+            ([1.0, -2.0, 3.0], [0.0; 3], [1.0; 3]),
+        ]);
+        let world =
+            super::composed_world_transform_over(&chain, 4, &trs_durable).expect("the chain holds");
+        let sum = super::composed_world_translation_over(&chain, 4, &|id| {
+            chain
+                .iter()
+                .find(|object| object.id == id)
+                .map(|object| object.translation)
+        })
+        .expect("the chain-sum holds");
+        assert_eq!(
+            [world[3][0], world[3][1], world[3][2]].map(f32::to_bits),
+            sum.map(f32::to_bits),
+            "the translation-only fast path preserves the chain-sum's exact bits"
+        );
+        for (column, world_column) in world.iter().enumerate().take(3) {
+            assert_eq!(
+                world_column[column], 1.0,
+                "the translation-only fast path keeps the identity linear part"
+            );
+        }
+    }
+
+    /// WITNESS (the staged TRS core — the matrix path): a ROTATED
+    /// ancestor composes the child's local through the rotation —
+    /// a quarter-yaw parent maps the child's local +Z offset onto
+    /// the world +X axis (the same quarter-turn fact the local-
+    /// frame drag witness pins), where the translation-only
+    /// chain-sum would have summed the raw local (the disclosed
+    /// arithmetic change, staged exactly here).
+    #[test]
+    fn p0e2_trs_a_rotated_ancestor_composes_through_the_matrix() {
+        let chain = trs_chain(&[
+            (
+                [1.0, 0.0, 0.0],
+                [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+                [1.0; 3],
+            ),
+            ([0.0, 0.0, 1.0], [0.0; 3], [1.0; 3]),
+        ]);
+        let world =
+            super::composed_world_transform_over(&chain, 2, &trs_durable).expect("the chain holds");
+        // R_y(π/2) maps the local [0, 0, 1] to the world [1, 0, 0]:
+        // the child's world pose is the parent's translation plus
+        // the rotated offset — [2, 0, 0], never the chain-sum's raw
+        // [1, 0, 1]. The perpendicular axes carry the bit-portable
+        // sin_cos's own ulp residue (cos(π/2) ≈ −4.4e-8 — the same
+        // residue the local-frame drag witness documents).
+        assert_eq!(world[3][0], 2.0);
+        assert!(world[3][1].abs() < 1e-6 && world[3][2].abs() < 1e-6);
+        let sum = super::composed_world_translation_over(&chain, 2, &|id| {
+            chain
+                .iter()
+                .find(|object| object.id == id)
+                .map(|object| object.translation)
+        })
+        .unwrap();
+        assert_eq!(
+            sum,
+            [1.0, 0.0, 1.0],
+            "the chain-sum's raw form (the superseded path)"
+        );
+    }
+
+    /// WITNESS (the staged TRS core — the determinant-sign winding
+    /// rule): the winding sign is the product of the chain's
+    /// per-axis scale signs — nested reflections compose by
+    /// multiplication, and a zero scale axis (the singular
+    /// transform) names `0` (the inverse-unavailable case the
+    /// editing doors refuse on).
+    #[test]
+    fn p0e2_trs_the_winding_sign_composes_nested_reflections() {
+        let chain = trs_chain(&[
+            ([0.0; 3], [0.0; 3], [-1.0, 1.0, 1.0]),
+            ([0.0; 3], [0.0; 3], [1.0, 1.0, 1.0]),
+            ([0.0; 3], [0.0; 3], [-1.0, -1.0, 1.0]),
+        ]);
+        // Three reflections up the chain (the root's one, the
+        // leaf's two): the winding composes by multiplication.
+        assert_eq!(
+            super::composed_winding_sign(&chain, 3, &trs_durable),
+            Some(-1),
+            "three reflections compose to a negative winding"
+        );
+        assert_eq!(
+            super::composed_winding_sign(&chain, 2, &trs_durable),
+            Some(-1),
+            "one reflection flips the winding"
+        );
+        let singular = trs_chain(&[
+            ([0.0; 3], [0.0; 3], [1.0; 3]),
+            ([0.0; 3], [0.0; 3], [1.0, 0.0, 1.0]),
+        ]);
+        assert_eq!(
+            super::composed_winding_sign(&singular, 2, &trs_durable),
+            Some(0),
+            "a zero scale axis names the singular (inverse-unavailable) transform"
+        );
+    }
+
+    /// MEASUREMENT (the staged TRS — the tolerance PROPOSALS and
+    /// the compose costs, PROPOSED for the owner's ratification,
+    /// never enforced here): the rotation-composition round trip
+    /// (world = parent × local, then the analytic inverse back —
+    /// the reparent's own arithmetic), the shear residual (the
+    /// composed linear part's orthogonality violation under nested
+    /// rotated scales — the decompose-ability boundary), the
+    /// near-singularity reconstruction error (the scale product
+    /// versus the inverse's accuracy), and the deep/wide compose
+    /// costs (the matrix path's per-compose cost in chain depth and
+    /// sibling width). The printed maxima are the PROPOSED bounds;
+    /// the assertions pin only that the measurements ran and stayed
+    /// finite (no enforcement).
+    #[test]
+    fn p0e2_trs_the_measured_tolerance_proposals_and_compose_costs() {
+        use std::time::Instant;
+        let grid = |steps: usize| -> Vec<f32> {
+            (0..steps)
+                .map(|step| (step as f32) * (std::f32::consts::PI / 6.0) - std::f32::consts::PI)
+                .collect()
+        };
+        // THE ROTATION ROUND TRIP: parent rotations over the
+        // 30°-step grid (every axis), a room-scale child local; the
+        // world composes, the analytic inverse (Rᵀ, 1/s, −t)
+        // returns it — the residual is the composition arithmetic's
+        // own error, the PROPOSED rotation/translation tolerance.
+        let mut round_trip_max = 0.0f32;
+        let mut shear_max = 0.0f32;
+        for yaw in grid(13) {
+            for pitch in grid(13) {
+                for roll in grid(13) {
+                    let parent = super::local_transform_matrix(
+                        &[10.0, -5.0, 3.0],
+                        &[pitch, yaw, roll],
+                        &[1.0; 3],
+                    );
+                    let child =
+                        super::local_transform_matrix(&[1.25, 0.5, -1.5], &[0.0; 3], &[1.0; 3]);
+                    let world = crate::math::mul(&parent, &child);
+                    // The analytic inverse of the parent (a proper
+                    // rotation + translation): Rᵀ, −Rᵀ·t.
+                    let mut inverse = crate::math::identity();
+                    for column in 0..3 {
+                        for row in 0..3 {
+                            inverse[column][row] = parent[row][column];
+                        }
+                    }
+                    for row in 0..3 {
+                        inverse[3][row] = -(parent[row][0] * parent[3][0]
+                            + parent[row][1] * parent[3][1]
+                            + parent[row][2] * parent[3][2]);
+                    }
+                    let recovered = crate::math::mul(&inverse, &world);
+                    for axis in 0..3 {
+                        let error = (recovered[3][axis] - child[3][axis]).abs();
+                        round_trip_max = round_trip_max.max(error);
+                    }
+                    // THE SHEAR RESIDUAL: nested rotated non-uniform
+                    // scales compose a linear part that is not a
+                    // pure R×S — the orthogonality violation between
+                    // its columns is the shear measure.
+                    let scaled_child = super::local_transform_matrix(
+                        &[0.0; 3],
+                        &[pitch, yaw, roll],
+                        &[2.0, 1.0, 0.5],
+                    );
+                    let sheared = crate::math::mul(&parent, &scaled_child);
+                    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                        // The inner product over the two columns'
+                        // paired rows (the affine w row contributes
+                        // zeros to both — the linear part's own
+                        // shape).
+                        let mut dot = 0.0;
+                        let mut na = 0.0;
+                        let mut nb = 0.0;
+                        for (ca, cb) in sheared[a].iter().zip(&sheared[b]) {
+                            dot += ca * cb;
+                            na += ca * ca;
+                            nb += cb * cb;
+                        }
+                        let cosine = dot / (na * nb).sqrt();
+                        shear_max = shear_max.max(cosine.abs());
+                    }
+                }
+            }
+        }
+        // THE NEAR-SINGULARITY RECONSTRUCTION: a child scale product
+        // approaching zero — the analytic inverse's reconstruction
+        // error against the exact local, measured per power of two
+        // (the PROPOSED near-singularity threshold is the product
+        // where the error passes 1e-3).
+        let mut near_singularity = Vec::new();
+        for power in 0..24 {
+            let factor = (0.5f32).powi(power);
+            let parent = super::local_transform_matrix(
+                &[1.0, 2.0, 3.0],
+                &[0.3, 0.4, 0.5],
+                &[factor, 1.0, 1.0],
+            );
+            let child = super::local_transform_matrix(&[0.5, 0.5, 0.5], &[0.0; 3], &[1.0; 3]);
+            let world = crate::math::mul(&parent, &child);
+            // The analytic inverse of T·R·S: (R S)⁻¹ = (1/s)·Rᵀ per
+            // axis; the reconstruction error is the translation
+            // residual.
+            let rotation = crate::math::camera_rotation(0.4, 0.3, 0.5);
+            let scale = [factor, 1.0, 1.0];
+            let mut inverse = crate::math::identity();
+            for column in 0..3 {
+                for row in 0..3 {
+                    inverse[column][row] = rotation[row][column] / scale[row];
+                }
+            }
+            let offset = [parent[3][0], parent[3][1], parent[3][2]];
+            let mut inverse_t = inverse;
+            for row in 0..3 {
+                let mut back = 0.0;
+                for column in 0..3 {
+                    back += inverse[column][row] * offset[column];
+                }
+                inverse_t[3][row] = -back;
+            }
+            let recovered = crate::math::mul(&inverse_t, &world);
+            let mut error = 0.0f32;
+            for axis in 0..3 {
+                error = error.max((recovered[3][axis] - child[3][axis]).abs());
+            }
+            near_singularity.push((factor, error));
+        }
+        // THE DEEP/WIDE COMPOSE COSTS: the matrix path's per-compose
+        // cost in chain depth (1..64) and the chain-sum's (the
+        // fast path), medians over 256 samples each.
+        let deep: Vec<usize> = vec![1, 4, 16, 64];
+        let mut costs = Vec::new();
+        for depth in deep {
+            let triples: Vec<([f32; 3], [f32; 3], [f32; 3])> = (0..depth)
+                .map(|index| {
+                    (
+                        [index as f32 * 0.25, 0.0, 0.0],
+                        if index == 0 {
+                            [0.0, 0.1, 0.0]
+                        } else {
+                            [0.0; 3]
+                        },
+                        [1.0; 3],
+                    )
+                })
+                .collect();
+            let chain = trs_chain(&triples);
+            let samples = 256;
+            let mut times = Vec::with_capacity(samples);
+            for _ in 0..samples {
+                let sample = Instant::now();
+                let _ = super::composed_world_transform_over(&chain, depth as u64, &trs_durable);
+                times.push(sample.elapsed().as_nanos() as f32);
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            costs.push((depth, times[samples / 2]));
+        }
+        println!(
+            "TRS PROPOSALS (PROPOSED for ratification, never enforced): \
+             rotation-round-trip max error = {round_trip_max:e}, \
+             shear orthogonality residual max = {shear_max:e}, \
+             near-singularity (scale product, reconstruction error) = {near_singularity:?}, \
+             deep compose medians_ns = {costs:?}"
+        );
+        assert!(
+            round_trip_max.is_finite() && round_trip_max < 1.0,
+            "the rotation round trip stayed bounded: {round_trip_max}"
+        );
+        assert!(
+            shear_max.is_finite() && shear_max < 1.0,
+            "the shear residual stayed bounded: {shear_max}"
+        );
+        assert!(costs.iter().all(|(_, cost)| cost.is_finite()));
     }
 }
