@@ -163,12 +163,10 @@ impl NavCamera {
     /// does); a downward drag raises the camera over the target (the
     /// grabbed point moves down). The aim pitch clamps at the pole.
     pub(in crate::app) fn orbit(&mut self, dx: f32, dy: f32) {
-        // RED SEAM (NAV-3): the operation lands in the NEXT commit —
-        // this commit pins the witnesses against the no-op seam
-        // (the base's exact behavior: navigation does not move the
-        // editor camera; every gesture decision, gate, and refusal
-        // is already live).
-        let _ = (dx, dy);
+        let (yaw, pitch) = self.aim();
+        let yaw = yaw + dx * ORBIT_RADIANS_PER_PIXEL;
+        let pitch = (pitch + dy * ORBIT_RADIANS_PER_PIXEL).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+        self.place(yaw, pitch, self.distance());
     }
 
     /// PANS: the camera translates screen-parallel with the world
@@ -180,12 +178,25 @@ impl NavCamera {
     /// world point under the cursor tracks the cursor's own pixels
     /// at the target's depth.
     pub(in crate::app) fn pan(&mut self, dx: f32, dy: f32, extent: (u32, u32)) {
-        // RED SEAM (NAV-3): the operation lands in the NEXT commit —
-        // this commit pins the witnesses against the no-op seam
-        // (the base's exact behavior: navigation does not move the
-        // editor camera; every gesture decision, gate, and refusal
-        // is already live).
-        let _ = (dx, dy, extent);
+        if extent.1 == 0 {
+            return;
+        }
+        let (yaw, pitch) = self.aim();
+        let right = camera_right(yaw, pitch, 0.0);
+        let rotation = camera_rotation(yaw, pitch, 0.0);
+        let up = [rotation[1][0], rotation[1][1], rotation[1][2]];
+        // The shared host-`tan` half-fov — `pointer_ray`'s own
+        // spelling, the same bits (see the projection/pick identity
+        // note there).
+        let half = (viewport::EDITOR_VERTICAL_FOV_DEGREES / 2.0)
+            .to_radians()
+            .tan();
+        let world_per_pixel = 2.0 * self.distance() * half / extent.1 as f32;
+        for axis in 0..3 {
+            let step = (-right[axis] * dx + up[axis] * dy) * world_per_pixel;
+            self.eye[axis] += step;
+            self.target[axis] += step;
+        }
     }
 
     /// ZOOMS: the orbit distance scales multiplicatively — wheel-up
@@ -195,12 +206,13 @@ impl NavCamera {
     /// the notches before they scale; zero and non-finite notches
     /// hold the camera.
     pub(in crate::app) fn zoom(&mut self, notches: f32) {
-        // RED SEAM (NAV-3): the operation lands in the NEXT commit —
-        // this commit pins the witnesses against the no-op seam
-        // (the base's exact behavior: navigation does not move the
-        // editor camera; every gesture decision, gate, and refusal
-        // is already live).
-        let _ = notches;
+        if !notches.is_finite() || notches == 0.0 {
+            return;
+        }
+        let (yaw, pitch) = self.aim();
+        let distance = (self.distance() * ZOOM_STEP_PER_NOTCH.powf(notches))
+            .clamp(MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE);
+        self.place(yaw, pitch, distance);
     }
 
     /// FRAMES `bounds`: the target moves to the bounds' center and
@@ -211,12 +223,23 @@ impl NavCamera {
     /// are the pick bounds (the router's `selected_world_bounds`
     /// derives them from the same visible extent the pick tests).
     pub(in crate::app) fn frame(&mut self, min: [f32; 3], max: [f32; 3]) {
-        // RED SEAM (NAV-3): the operation lands in the NEXT commit —
-        // this commit pins the witnesses against the no-op seam
-        // (the base's exact behavior: navigation does not move the
-        // editor camera; every gesture decision, gate, and refusal
-        // is already live).
-        let _ = (min, max);
+        let center = [
+            (min[0] + max[0]) * 0.5,
+            (min[1] + max[1]) * 0.5,
+            (min[2] + max[2]) * 0.5,
+        ];
+        let radius = (max[0] - min[0]).max(max[1] - min[1]).max(max[2] - min[2]) * 0.5;
+        let half = (viewport::EDITOR_VERTICAL_FOV_DEGREES / 2.0)
+            .to_radians()
+            .tan();
+        let distance = if radius > 0.0 && half > 0.0 {
+            (radius / half * FRAME_MARGIN).clamp(MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
+        } else {
+            MIN_ORBIT_DISTANCE
+        };
+        let (yaw, pitch) = self.aim();
+        self.target = center;
+        self.place(yaw, pitch, distance);
     }
 }
 
