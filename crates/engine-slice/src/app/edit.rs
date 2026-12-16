@@ -197,6 +197,22 @@ pub(super) struct EditMachine {
     /// frame/probe. Presses after it use the hub's post-poll owner
     /// (the partition-independent answer for a press after a reset).
     focus_reset_seen: bool,
+    /// The VIEW camera the pick casts through (NAV-3): the run
+    /// loop's router pushes the navigation camera here AT EACH
+    /// EVENT'S POSITION, so the pick follows the navigated pose
+    /// exactly as rendering does — event-ordered, exactly the
+    /// camera the frame the author saw at that gesture. Born at the
+    /// layout camera (bit-identical to the fixed camera this
+    /// machine always picked through), so an un-navigated press
+    /// behaves exactly as before.
+    camera: crate::app::nav::NavCamera,
+    /// Whether a pointer NAVIGATION gesture owns the pointer (NAV-3):
+    /// while an orbit/pan is live, a left press refuses exactly as a
+    /// press during a drag does — the gesture in progress owns the
+    /// pointer until its release or a focus-loss cancel (the
+    /// never-fight contract's navigation half, pushed by the router
+    /// beside the camera).
+    nav_pointer: bool,
 }
 
 impl EditMachine {
@@ -213,7 +229,25 @@ impl EditMachine {
             selected: false,
             drag: None,
             focus_reset_seen: false,
+            camera: crate::app::nav::NavCamera::default(),
+            nav_pointer: false,
         }
+    }
+
+    /// The VIEW camera the pick casts through (NAV-3): the router
+    /// pushes the navigation camera — and whether a pointer
+    /// navigation gesture owns the pointer — at each event's
+    /// position, before the event routes into the machine. The born
+    /// default is the layout camera, so a machine the router never
+    /// reaches (the battery's direct frames) picks exactly as it
+    /// always did.
+    pub(super) fn set_view_camera(
+        &mut self,
+        camera: crate::app::nav::NavCamera,
+        nav_pointer: bool,
+    ) {
+        self.camera = camera;
+        self.nav_pointer = nav_pointer;
     }
 
     /// The object whose working translation the machine holds —
@@ -498,10 +532,16 @@ impl EditMachine {
         if self.drag.is_some() {
             return;
         }
+        // NAV-3: a live pointer navigation gesture owns the pointer —
+        // the press refuses exactly as a press during a drag does
+        // (the never-fight contract's navigation half).
+        if self.nav_pointer {
+            return;
+        }
         let Some(pixel) = pointer_pixels(position, extent, logical) else {
             return;
         };
-        let (origin, direction) = viewport::pointer_ray(pixel, extent);
+        let (origin, direction) = viewport::pointer_ray_for(&self.camera, pixel, extent);
         if let Some(id) =
             viewport::pick_object(objects, self.held, self.translation, origin, direction)
         {
@@ -549,7 +589,7 @@ impl EditMachine {
         let Some(pixel) = pointer_pixels(position, extent, logical) else {
             return;
         };
-        let (origin, direction) = viewport::pointer_ray(pixel, extent);
+        let (origin, direction) = viewport::pointer_ray_for(&self.camera, pixel, extent);
         if let Some(point) = viewport::ground_point(origin, direction) {
             let candidate = [
                 pre_drag[0] + (point[0] - anchor[0]),

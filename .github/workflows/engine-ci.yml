@@ -3035,14 +3035,28 @@ jobs:
           # placed meshes): MEASURED 986/53/63 at a4d657e0 with the
           # workflow's own awk incl. the --doc leg; Windows composes
           # 981 -> 982; the heavy sum 1348 -> 1349.
-          expected=986
+          # (nav3, 2026-12-17) The Phase-3 navigation witnesses +19
+          # (10 nav unit + 9 run integration, platform-uniform,
+          # zero cfg gates; the sqlite leg unmoved — presentation-
+          # gated): MEASURED 1005/53/63 at 07e1654a (the CI actuals,
+          # the synced-head composition); Windows composes 982 ->
+          # 1001; the heavy sum 1349 -> 1368.
+          # (nav3 remediation, 2026-12-16) The pr288 review's two
+          # remediation witnesses (the chrome-wheel arm through the
+          # router + the mid-gesture takeover cancel; both in the
+          # run router battery, platform-uniform, zero cfg gates):
+          # MEASURED 1007/53/63 at b4d4e75a (the lane's run w/ the
+          # workflow command verbatim + awk; the doc leg the 63rd
+          # line); Windows composes 1001 -> 1003; the heavy sum
+          # 1368 -> 1370.
+          expected=1007
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): 986 - 7 + 3 = 982. Linux is the canonical count,
+          # only): 1007 - 7 + 3 = 1003. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3054,7 +3068,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=982 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1003 ;;
           esac
           expected_ignored=53
           expected_results=63
