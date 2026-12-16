@@ -5236,6 +5236,66 @@ inventory is its own measured-proposal document before any numbers.
 
 ---
 
+## SAMPLER-LOD — the trilinear maxLOD fix (2026-12-18, at `34e73604` on `ee/sampler-lod`; Astra finding 7)
+
+**The defect.** The trilinear sampler's create-info left `maxLod` at the
+ffi transcription Default's `0.0`
+(`engine-renderer/src/vulkan/ffi/types.rs`, `SamplerCreateInfo::default`).
+The Vulkan sampler contract makes `maxLod` the clamp on the computed LOD:
+"using a maxLod of zero would cause magnification to always be performed,
+and the magFilter to always be used" (VkSamplerCreateInfo). So the
+WorldMaterial pipeline uploaded the full offline chain
+(`plan_texture_upload`: `1 + ilog2(max axis)` levels, boxed down to 1×1)
+that the sampler could never select — every sample clamped back to mip 0,
+trilinear in name only.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **THE BOUND IS `VK_LOD_CLAMP_NONE`, NOT A VIEW-COUNT-DERIVED CEILING.**
+   The registry sentinel (1000.0F) is the bound this pipeline's
+   mipmapping actually produces: the planner mints the FULL chain down to
+   1×1, so a level past a chain's top does not exist to clamp to — the
+   chain's own extent is the ceiling, and the sentinel merely stops the
+   artificial clamp before it. The rejected alternative (a
+   `mip_levels`-derived `maxLod` from the first asset's plan) would bake
+   ONE texture's count into the SHARED immutable sampler: a mixed-extent
+   binding (admitted today by the CPU boundary) would under-serve a longer
+   chain or over-serve a shorter one. The sentinel is correct for every
+   plannable extent under the one sampler (the witness pins even 4096²'s
+   13-level chain tops out below it). NOTE — this deliberately diverges
+   from the finding's own proposed closure (Street-plan.md:44: "an
+   explicit upper bound consistent with the resident view", i.e. a
+   view-count-derived `maxLod`): the shared-sampler and full-chain
+   reasoning above is why.
+2. **THE NEAREST GRANDFATHER'S ZEROS STAY.** A single-level view is
+   exactly what a `[0, 0]` LOD clamp samples — the D-G5-1 pin — so the
+   fix moves the trilinear arm alone (witnessed).
+3. **ZERO CURRENT-CONTENT CHANGE, BY CONSTRUCTION.** The trilinear
+   sampler is created lazily at the first `Trilinear` request, and every
+   shipped route plans the procedural set (`ProceduralSceneAlbedo` →
+   Nearest) first — every WorldMaterial role in the tree is inside
+   `#[cfg(test)]` fixtures. No capture/digest pin can move through this
+   landing; the change bites exactly when a world material enters a
+   scene, and then it is the CORRECT mip selection (no other visual
+   change exists to make — the filters were already
+   LINEAR/LINEAR/MIPMAP_LINEAR).
+4. **THE RENDERED-MIP WITNESS REMAINS THE OWNER'S G01 RIG.** The
+   source-level witness (RED-first at `f30aeea0`:
+   `trilinear_max_lod_permits_the_offline_chain`, 1 failing/1 passing)
+   pins the create-info contract the device sampling rides, but no
+   existing test route renders a trilinear-sampled texture (the device
+   batteries are CI/pod-lavapipe-gated and none attaches a WorldMaterial
+   scene; this pod has no Vulkan device), so actual far-level selection
+   is not yet executed anywhere. The Street plan's G01 item (color-coded
+   mips, a receding checkerboard, mixed extents) is the named carrier —
+   deliberately not improvised here: it needs new device-routed content
+   and a workflow leg, both outside this lane's disjoint-files lease.
+
+**The evidence.** RED `ab6bfa4d` (1 failing/1 passing at `f30aeea0`,
+`samplerlod-evidence/red-at-f30aeea0.log`); fix `34e73604`; gates at the
+head (fmt, clippy ×3, renderer debug+release, count/docs, both doc legs)
+in the PR body.
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
