@@ -137,7 +137,14 @@ impl JournalUndo {
                         .binary_search_by_key(&object.id, |item| item.id)
                         .is_ok()
                 });
-                contents.push((object.id, object.translation, object.parent, present));
+                contents.push((
+                    object.id,
+                    object.translation,
+                    object.rotation,
+                    object.scale,
+                    object.parent,
+                    present,
+                ));
             }
         }
         // The walk collected NEWEST-first (head→parent); the tail
@@ -145,25 +152,18 @@ impl JournalUndo {
         // the op-stack's own walk order. Consecutive contents pair
         // into the before/after record. RECORDED CHOICE (M5, both
         // M5 lanes flagged the defect this closes): a pair whose
-        // translation is UNCHANGED is skipped — it is not an
-        // undoable move. Through the landed append paths such a
+        // recorded fields are ALL UNCHANGED is skipped — it is not
+        // an undoable edit. Through the landed append paths such a
         // pair is exactly the ASSET-ONLY transition (an
-        // `attach_asset` revision: the same translation, a new
-        // reference — `ProjectService::move_object` refuses translation
-        // no-ops and `attach_asset` saves only on a reference
-        // change, so a revision unchanged in both fields cannot
-        // exist), and the ladder's later value ops carry the same
-        // recorded choice for their own non-translation revisions:
-        // a TRANSFORM-ONLY revision (the step-2 seam: the same
-        // translation, a new rotation or scale) is not an undoable
-        // move. A PARENT-CHANGED revision is different (the
-        // owner's 2026-12-15 reparenting ruling, requirement 3):
-        // the walk serves it as the COMBINED Reparent op — the
-        // recorded parent refs and local triples from the SAME
-        // revision pair, restored together, never a phantom
-        // translation-only step that would leave the wrong parent
-        // installed (see the pairing below). The pre-fix walk diffed
-        // translations only and
+        // `attach_asset` revision: the same transform, parent, and
+        // reference set except a new reference). A PARENT-CHANGED
+        // revision is different (the owner's 2026-12-15 reparenting
+        // ruling, requirement 3): the walk serves it as the COMBINED
+        // Reparent op — the recorded parent refs and local triples
+        // from the SAME revision pair, restored together, never a
+        // phantom translation-only step that would leave the wrong
+        // parent installed (see the pairing below). The pre-fix walk
+        // diffed translations only and
         // minted a PHANTOM pair for it — an undo step that
         // "restores" an already-current translation, consuming
         // history while the journal's own no-op rule would append
@@ -173,13 +173,29 @@ impl JournalUndo {
         // anything is a lie offered as history. The skip keeps
         // every REAL pair honest: a pair still spans true chain
         // neighbors (the surviving before/after are adjacent in
-        // translation space — the state between them really
-        // existed), and the depth cap counts MOVES, with an
-        // asset-only/transform-only/parent-only revision able to
-        // consume one of the walk's
-        // cap+1 reads (bounded, never unbounded — the same shape
-        // a non-scene record interleaved in the chain already
-        // had).
+        // value space — the state between them really existed), and
+        // the depth cap counts PAIRS, with an asset-only revision
+        // able to consume one of the walk's cap+1 reads (bounded,
+        // never unbounded — the same shape a non-scene record
+        // interleaved in the chain already had).
+        //
+        // GIZMO-2 (the Phase-2 charter's one-op law — the
+        // SUPERSESSION of the step-2 recorded choice "a
+        // transform-only revision is not an undoable move"): the
+        // rotation and scale revisions the transform gestures now
+        // author recover as their OWN pairs — the Rotate and Scale
+        // ops the stack mints in-session, the same recovery the
+        // reparent landing gave parent edges. A revision pair that
+        // changed SEVERAL fields at once (the save gesture persists
+        // the whole working transform as ONE revision) decomposes
+        // into per-field ops in the FIXED ORDER translation,
+        // rotation, scale (oldest-first in the tail): undo pops
+        // scale, then rotation, then translation — each op restores
+        // exactly the field it recorded (the fields are independent;
+        // no derivation couples them the way a reparent's local
+        // couples its parent, so the per-field steps are each
+        // complete and honest where the reparent's split would not
+        // have been).
         contents.reverse();
         let mut tail = Vec::with_capacity(contents.len());
         for pair in contents.windows(2) {
@@ -191,7 +207,7 @@ impl JournalUndo {
             // and pairing across it would mint a PHANTOM translation
             // step for an object that never moved. Structural undo
             // is D3 presentation (the restore primitive); the
-            // translation history pairs only an object with itself.
+            // transform history pairs only an object with itself.
             //
             // (Phase 1, slices d+e — the owner's reparenting
             // ruling, requirement 3's full form) A pair whose PARENT
@@ -203,27 +219,40 @@ impl JournalUndo {
             // recorded parent refs and local triples from the SAME
             // revision pair, restored together (bit-for-bit, never
             // recomputed).
-            if !pair[0].3 || pair[0].0 != pair[1].0 {
+            if !pair[0].5 || pair[0].0 != pair[1].0 {
                 continue;
             }
-            if pair[0].2 != pair[1].2 {
+            if pair[0].4 != pair[1].4 {
                 tail.push(SceneOp::Reparent {
                     object: pair[1].0,
-                    parent_before: pair[0].2,
-                    parent_after: pair[1].2,
+                    parent_before: pair[0].4,
+                    parent_after: pair[1].4,
                     local_before: pair[0].1,
                     local_after: pair[1].1,
                 });
                 continue;
             }
-            if triples_bit_identical(&pair[0].1, &pair[1].1) {
-                continue;
+            if !triples_bit_identical(&pair[0].1, &pair[1].1) {
+                tail.push(SceneOp::Move {
+                    object: pair[1].0,
+                    before: pair[0].1,
+                    after: pair[1].1,
+                });
             }
-            tail.push(SceneOp::Move {
-                object: pair[1].0,
-                before: pair[0].1,
-                after: pair[1].1,
-            });
+            if !triples_bit_identical(&pair[0].2, &pair[1].2) {
+                tail.push(SceneOp::Rotate {
+                    object: pair[1].0,
+                    before: pair[0].2,
+                    after: pair[1].2,
+                });
+            }
+            if !triples_bit_identical(&pair[0].3, &pair[1].3) {
+                tail.push(SceneOp::Scale {
+                    object: pair[1].0,
+                    before: pair[0].3,
+                    after: pair[1].3,
+                });
+            }
         }
         Self { tail }
     }
@@ -679,19 +708,20 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// WITNESS (the ladder's step 2 — the transform-only append is
-    /// not an undoable move, the asset-only transition's own
-    /// recorded choice): a rotation or scale revision — the SAME
-    /// translation, a NEW transform value — offers NO undo step
-    /// (the pair-diff diffs translations; a transform-only revision
-    /// changes none), and the REAL moves around it pair HONESTLY
-    /// across it: the first move's before-value is the translation
-    /// the chain really held before it, unchanged by the transform
-    /// revisions between (no phantom step, the #211 lesson — an
-    /// in-session transform edit mints no pair either, pinned at
-    /// the service battery).
+    /// WITNESS (GIZMO-2 — the SUPERSESSION of the step-2 recorded
+    /// choice): a rotation or scale revision — the SAME
+    /// translation, a NEW transform value — recovers as its OWN
+    /// undo pair (the transform gesture's one-op law survives the
+    /// restart, exactly the recovery the reparent landing gave
+    /// parent edges), and the REAL moves around the transform
+    /// revisions pair HONESTLY across them: the first move's
+    /// before-value is the translation the chain really held
+    /// before it, unchanged by the transform revisions between (no
+    /// phantom translation step for them — the #211 lesson; the
+    /// pre-GIZMO-2 walk skipped the transform revisions outright,
+    /// pinned RED by the recovery witness above).
     #[test]
-    fn a_transform_only_append_is_not_an_undoable_move() {
+    fn a_transform_revision_recovers_as_its_own_pair_and_moves_pair_across_it() {
         let root = scratch_root();
         let dir = root.join("project");
         let mut project = ProjectService::create(&dir).unwrap();
@@ -720,13 +750,13 @@ mod tests {
         let mut history = JournalUndo::recover(&project);
         assert_eq!(
             history.depth(),
-            2,
-            "two journaled moves recover; the transform-only revisions between them do not"
+            4,
+            "the two transform revisions and the two moves each recover their own pair"
         );
         assert_eq!(
             history.take_tail(),
             SceneOp::Move {
-                object: project.object().id,
+                object: id,
                 before: first,
                 after: second,
             },
@@ -735,21 +765,98 @@ mod tests {
         assert_eq!(
             history.take_tail(),
             SceneOp::Move {
-                object: project.object().id,
+                object: id,
                 before: born,
                 after: first,
             },
             "the first move's pair spans the transform-only revisions honestly — the \
              translation the chain held before it is the born one"
         );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Scale {
+                object: id,
+                before: [1.0, 1.0, 1.0],
+                after: [2.0, 2.0, 2.0],
+            },
+            "the scale revision recovers its own pair"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Rotate {
+                object: id,
+                before: [0.0, 0.0, 0.0],
+                after: [90.0, 0.0, 0.0],
+            },
+            "the rotation revision recovers its own pair"
+        );
         assert!(!history.has_tail(), "the tail drained exactly");
         // The transform values are durable (the appends were real
-        // revisions; only their undoability is refused).
+        // revisions; the recovery now serves their undoability too).
         assert_eq!(project.object().rotation, [90.0, 0.0, 0.0]);
         assert_eq!(project.object().scale, [2.0, 2.0, 2.0]);
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+    /// WITNESS (GIZMO-2, the Phase-2 design's decision 2 — the
+    /// journal-recovery extension the reparent landing's own
+    /// pattern): a rotation or scale revision the journal holds
+    /// recovers as its OWN undo pair across restart, exactly as a
+    /// translation move or a reparent does — the transform gesture's
+    /// one-op-per-completed-gesture law survives the restart. At the
+    /// pre-Phase-2 base the walk SKIPS transform-only revisions (the
+    /// step-2 recorded choice), so this witness is RED there: the
+    /// recovered depth reads 0 where the two pairs belong.
+    #[test]
+    fn transform_revisions_recover_their_undo_pairs_across_restart() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let id = project.object().id;
+        assert!(
+            project
+                .set_object_rotation(id, [90.0, 0.0, 0.0])
+                .unwrap()
+                .changed
+        );
+        assert!(
+            project
+                .set_object_scale(id, [2.0, 2.0, 2.0])
+                .unwrap()
+                .changed
+        );
+        project.close().unwrap();
+
+        let project = reopened(&dir);
+        let mut history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            2,
+            "the rotation and the scale revision each recover their own pair"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Scale {
+                object: id,
+                before: [1.0, 1.0, 1.0],
+                after: [2.0, 2.0, 2.0],
+            },
+            "the newest recovered pair is the scale revision"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp::Rotate {
+                object: id,
+                before: [0.0, 0.0, 0.0],
+                after: [90.0, 0.0, 0.0],
+            },
+            "the older recovered pair is the rotation revision"
+        );
+        assert!(!history.has_tail(), "the tail drained exactly");
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// WITNESS (the ladder's step 3 — the parent-only append is
     /// not an undoable move, the asset/transform-only transitions'
     /// own recorded choice): a parent revision — the SAME

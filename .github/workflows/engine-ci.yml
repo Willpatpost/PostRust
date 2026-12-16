@@ -3049,14 +3049,22 @@ jobs:
           # workflow command verbatim + awk; the doc leg the 63rd
           # line); Windows composes 1001 -> 1003; the heavy sum
           # 1368 -> 1370.
-          expected=1007
+          # (gizmo2, 2026-12-17) The Phase-2 transform-tooling
+          # witnesses +19 composed on the #288-settled foundation
+          # (gizmo 7 + edit 6 + journal 1 + editor_input 4 +
+          # preferences 1, platform-uniform, zero cfg gates; the
+          # sqlite leg unmoved): MEASURED 1026/53/63 at 1c9c5a3c (the
+          # synced head) with the workflow's own awk incl. the --doc
+          # leg; Windows composes 1003 -> 1022; the heavy sum
+          # 1370 -> 1389.
+          expected=1026
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): 1007 - 7 + 3 = 1003. Linux is the canonical count,
+          # only): 1026 - 7 + 3 = 1022. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3068,7 +3076,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1003 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1022 ;;
           esac
           expected_ignored=53
           expected_results=63
