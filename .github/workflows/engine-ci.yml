@@ -3022,14 +3022,27 @@ jobs:
           # the #278-settled foundation) with the workflow's own awk
           # incl. the --doc leg; Windows composes 944 -> 966; the
           # heavy sum 1311 -> 1333; result lines 62 -> 63.
-          expected=970
+          # (author1, 2026-12-16) The Phase-1 multi-object editing
+          # witnesses +13 and the remediation witnesses +2 (the
+          # non-first mesh placement + the grounded empty-state
+          # machine; platform-uniform, zero cfg gates): MEASURED
+          # 985/53/63 at 79e81b58 (the remediated head, main
+          # 366e1920 composed) with the workflow's own awk incl.
+          # the --doc leg; Windows composes 966 -> 981; the heavy
+          # sum 1333 -> 1348.
+          # (author1 round-2, 2026-12-16) The ancestor-arm witness +1
+          # (the non-mesh ancestor's move replacing its descendants'
+          # placed meshes): MEASURED 986/53/63 at a4d657e0 with the
+          # workflow's own awk incl. the --doc leg; Windows composes
+          # 981 -> 982; the heavy sum 1348 -> 1349.
+          expected=986
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): 970 - 7 + 3 = 966. Linux is the canonical count,
+          # only): 986 - 7 + 3 = 982. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3041,7 +3054,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=966 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=982 ;;
           esac
           expected_ignored=53
           expected_results=63

@@ -366,13 +366,16 @@ impl Layout {
             Screen::Project(_) => {
                 let slot = match action {
                     Action::Save => 0,
-                    Action::Import => 1,
-                    Action::Play => 2,
-                    Action::Close => 3,
-                    _ => 4,
+                    Action::CreateObject => 1,
+                    Action::DuplicateObject => 2,
+                    Action::DeleteObject => 3,
+                    Action::Import => 4,
+                    Action::Play => 5,
+                    Action::Close => 6,
+                    _ => 7,
                 };
-                let weights = [70.0, 88.0, 70.0, 94.0, 70.0];
-                let factor = ((self.canvas.w - 2.0 * MARGIN).min(740.0) - 4.0 * GAP)
+                let weights = [64.0, 74.0, 102.0, 76.0, 82.0, 64.0, 98.0, 64.0];
+                let factor = ((self.canvas.w - 2.0 * MARGIN).min(740.0) - 7.0 * GAP)
                     / weights.iter().sum::<f32>();
                 let x = MARGIN + weights[..slot].iter().sum::<f32>() * factor + slot as f32 * GAP;
                 Rect::new(x, 60.0, weights[slot] * factor, 34.0)

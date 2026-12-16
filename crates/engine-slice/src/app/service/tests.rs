@@ -3760,3 +3760,139 @@ fn fa07_a_save_reanchors_at_zero_additional_record_reads() {
     service.close().unwrap();
     remove_scratch_root(&root);
 }
+
+/// WITNESS (Phase 1, slice d — the reparenting ruling's requirement
+/// 8, the MEASURED numerical boundary of the world-preserving
+/// recompute): at ROOM SCALE the round trip is EXACT (the composed
+/// world returns bit-identically — the chain-sum arithmetic stays
+/// on the f32 grid); at larger magnitudes the cancellation error of
+/// the re-association grows with the ulp of the chain's
+/// intermediates (MEASURED: a representative 1e6-scale chain with
+/// opposite-sign ancestors round-trips one ulp off, 0.03125), and
+/// the deterministic tolerance REFUSES the op typed — installing
+/// NOTHING — once that error crosses
+/// [`REPARENT_WORLD_TOLERANCE`]; the overflow arm (requirement 7)
+/// refuses a recompute that leaves the finite domain BEFORE any
+/// successor is built. The boundary the measurements pin: the
+/// tolerance admits every reparent whose chain arithmetic stays
+/// within the ~2^14 room-scale band (ulp/2 < 1e-3); beyond it the
+/// refusal names the boundary (the policy PROPOSED for the owner's
+/// ratification — the bound is on the ERROR, never on coordinates).
+#[test]
+fn author1_d_the_reparent_world_preservation_boundary_is_measured() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let parent = service
+        .create_object("Parent".to_owned(), [2.0, 0.0, 1.0])
+        .unwrap();
+    let child = service
+        .create_object("Child".to_owned(), [3.5, 0.0, 1.25])
+        .unwrap();
+
+    // ROOM SCALE: the attach preserves the world EXACTLY (the
+    // offset local recomputes on the grid, and the re-composed
+    // world returns bit-identically).
+    service.set_object_parent(child, Some(parent)).unwrap();
+    assert_eq!(
+        service
+            .object_with(child)
+            .unwrap()
+            .translation
+            .map(f32::to_bits),
+        [1.5, 0.0, 0.25].map(f32::to_bits),
+        "the local recomputed to the exact offset"
+    );
+    let world = crate::app::scene::composed_world_translation(service.objects(), child).unwrap();
+    assert_eq!(
+        world.map(f32::to_bits),
+        [3.5, 0.0, 1.25].map(f32::to_bits),
+        "the room-scale round trip is bit-exact"
+    );
+    // The detach round-trips back exactly (the world becomes the
+    // local again).
+    service.set_object_parent(child, None).unwrap();
+    assert_eq!(
+        service
+            .object_with(child)
+            .unwrap()
+            .translation
+            .map(f32::to_bits),
+        [3.5, 0.0, 1.25].map(f32::to_bits),
+        "the detach restores the world as the local, exactly"
+    );
+
+    // THE MEASURED CANCELLATION (the ruling's drift, quantified): a
+    // representative large-magnitude attach — opposite-sign
+    // coordinates at the 1e5–1e6 scale, where the local recompute
+    // (world − parent) leaves the f32 grid and the re-compose
+    // rounds a material distance off. The measured round trip is
+    // printed for the record; the service refuses the attach typed
+    // (the tolerance), installing NOTHING.
+    let far_moved = service
+        .create_object("Far Moved".to_owned(), [458_890.6, 0.0, 0.0])
+        .unwrap();
+    let far_anchor = service
+        .create_object("Far Anchor".to_owned(), [-424_124.5, 0.0, 0.0])
+        .unwrap();
+    let (world_old, anchor): (f32, f32) = (458_890.6, -424_124.5);
+    let round_trip = {
+        let local = world_old - anchor;
+        let world = local + anchor;
+        println!(
+            "measured cancellation: local {local:?} round-trip world {world:?} error {:?}",
+            (world - world_old).abs()
+        );
+        world
+    };
+    assert!(
+        (round_trip - world_old).abs() > super::edits::REPARENT_WORLD_TOLERANCE,
+        "the representative attach's cancellation is material (an f32 grid step at the 1e6 scale)"
+    );
+    let refusal = service
+        .set_object_parent(far_moved, Some(far_anchor))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("cannot preserve the world position"),
+        "the tolerance refusal names the boundary: {refusal}"
+    );
+    assert_eq!(
+        service.object_with(far_moved).unwrap().parent,
+        None,
+        "the refused op installed nothing (the parent)"
+    );
+    assert_eq!(
+        service
+            .object_with(far_moved)
+            .unwrap()
+            .translation
+            .map(f32::to_bits),
+        [458_890.6, 0.0, 0.0].map(f32::to_bits),
+        "the refused op installed nothing (the local)"
+    );
+
+    // THE OVERFLOW ARM (requirement 7): a recompute that leaves the
+    // finite domain refuses typed BEFORE any successor is built.
+    let huge_negative = service
+        .create_object("Huge Negative".to_owned(), [-3.0e38, 0.0, 0.0])
+        .unwrap();
+    let huge_child = service
+        .create_object("Huge Child".to_owned(), [3.0e38, 0.0, 0.0])
+        .unwrap();
+    let overflow = service
+        .set_object_parent(huge_child, Some(huge_negative))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        overflow.contains("non-finite"),
+        "the overflow arm refuses before mutation: {overflow}"
+    );
+    assert_eq!(
+        service.object_with(huge_child).unwrap().parent,
+        None,
+        "the overflow refusal installed nothing"
+    );
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}

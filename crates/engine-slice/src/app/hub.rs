@@ -31,6 +31,44 @@ use super::viewport;
 
 const RECENT_PAGE_SIZE: usize = 4;
 
+/// The structural gestures' shared surface refusal (Phase 1, slice
+/// a): the play session and the live import form own the screen
+/// (the never-fight halves — the editor panels are inert while
+/// either is live), and a drag in flight owns the working
+/// translation. `None` when the structural gesture may run.
+fn structural_edit_refusal(state: &ProjectScreen) -> Option<&'static str> {
+    if state.play.is_some() {
+        Some("Stop the play session before editing the scene.")
+    } else if state.import.is_some() {
+        Some("Finish or cancel the import before editing the scene.")
+    } else if state.edit.drag_in_flight() {
+        Some("Release or cancel the drag before editing the scene.")
+    } else {
+        None
+    }
+}
+
+/// A fresh object's spawn translation — the deterministic compass
+/// point its minted id names (Phase 1, slice a): `id % 4` picks one
+/// of four exact axis-aligned offsets on the walking surface, so
+/// consecutive creates land on DIFFERENT points (never an
+/// unpickable coincidence with the born crate at the origin or
+/// each other) and the arithmetic is exact f32 constants — no libm,
+/// no trig, the determinism law on a spawn position.
+fn spawn_translation(id: u64) -> [f32; 3] {
+    match id % 4 {
+        0 => [2.5, 0.0, 0.0],
+        1 => [0.0, 0.0, 2.5],
+        2 => [-2.5, 0.0, 0.0],
+        _ => [0.0, 0.0, -2.5],
+    }
+}
+
+/// A duplicate's spawn offset from its source: a fixed diagonal —
+/// exact f32 addition (the copy renders beside its source, its own
+/// pick target, never an unpickable coincidence).
+const DUPLICATE_SPAWN_OFFSET: [f32; 3] = [0.75, 0.0, 0.75];
+
 fn inspector_commit_result(save: super::SaveOutcome) -> super::ServiceResult<()> {
     match save.durability {
         None | Some(engine_persist::AppendOutcome::Accepted { .. }) => Ok(()),
@@ -77,6 +115,18 @@ enum Action {
     /// M5: cancel the live import form (Esc, or the form's own
     /// Cancel button).
     CancelImport,
+    /// Phase 1 (a): create one object — the New Object gesture
+    /// (the structural authoring opener; the object spawns at the
+    /// deterministic compass point its minted id names).
+    CreateObject,
+    /// Phase 1 (a): duplicate the SELECTED object — the structural
+    /// copy (the copy spawns beside its source, distinctly
+    /// pickable).
+    DuplicateObject,
+    /// Phase 1 (a): delete the SELECTED object — the structural
+    /// removal (an object another object parents to refuses, naming
+    /// the detach-first correction path).
+    DeleteObject,
     Quit,
 }
 
@@ -105,11 +155,16 @@ struct Composition {
     /// Expanded vertex count of the last successful placed preview, including the room.
     /// Its absence enables the crate box for an empty or refused preview.
     placed_vertices: Option<usize>,
-    /// Working translation at which the placed preview was built.
-    at: [f32; 3],
+    /// The per-object PLACED poses (Phase 1, slice c): the pose each
+    /// mesh-bearing object's references placed at, at the last
+    /// successful compose — the box-suppression law's per-object
+    /// form (an object's box hides while its placement holds AT its
+    /// CURRENT pose; the bit-exact comparison, the #226 seam).
+    placed: Vec<(u64, [f32; 3])>,
     /// Whether the authored state moved past the composition —
-    /// set at open, by the import action, and by every gesture
-    /// that moves the working translation (a committed edit, an
+    /// set at open, by the import action, by the structural
+    /// gestures (the references may change), and by every gesture
+    /// that moves a mesh-bearing object's pose (a committed edit, an
     /// undo/redo restore); cleared by the compose attempt itself
     /// (success, refusal, or the un-placed form — one surface, so
     /// a refusal surfaces ONCE per staleness, never per frame).
@@ -186,28 +241,119 @@ impl ProjectScreen {
         extent: (u32, u32),
         logical: (u32, u32),
     ) -> EditOutcome {
-        let outcome = self.edit.frame(snapshot, extent, logical);
+        let outcome = self
+            .edit
+            .frame(snapshot, extent, logical, self.service.objects());
         self.accept_edit_outcome(&outcome);
         outcome
     }
 
     fn accept_edit_outcome(&mut self, outcome: &EditOutcome) {
         if !outcome.commits.is_empty() {
-            let id = self.service.object().id;
+            let id = self.edit.held();
             for (before, after) in &outcome.commits {
                 if let Err(error) = self.service.record_completed_edit(id, *before, *after) {
                     self.refusal = Some(error.to_string());
                 }
             }
-            // M5: a committed edit moves the working translation
-            // past the placed composition — the next hub frame
-            // re-attaches the mesh at the commit (the crate-box
-            // gizmo covered the drag's live motion; see
-            // `crate_gizmo`).
-            self.composition.stale = true;
+            // M5 + the pr283 review's MEDIUM-1: a committed edit of
+            // the composition's ANCHOR (the first object — the
+            // pinned M2/M4 recompose law) or of ANY mesh-bearing
+            // object moves a placed mesh's pose — the next hub frame
+            // re-attaches the composition at the commit (the
+            // per-object placement the arc promises, never the
+            // single-object legacy alone).
+            if self.moves_a_placed_pose(id) {
+                self.composition.stale = true;
+            }
         }
-        let picked = self.edit.selected().then_some(self.service.object().id);
+        let picked = self.edit.selected().then_some(self.edit.held());
         self.outliner.sync_from_viewport(picked);
+    }
+
+    /// Whether an object is MESH-BEARING (the per-object placement
+    /// staleness gate, the pr283 review's MEDIUM-1): the object's
+    /// own asset section or its instantiated definition can place a
+    /// mesh, so a committed move of THIS object must re-compose —
+    /// every selected/moved object's mesh, not the first alone
+    /// (the single-object legacy the arc replaces).
+    fn mesh_bearing(&self, id: u64) -> bool {
+        self.service
+            .object_with(id)
+            .is_some_and(|object| !object.assets.is_empty() || object.definition.is_some())
+    }
+
+    /// Whether moving `id` can move a PLACED mesh (the pr283
+    /// round-2 predicate): the composition's ANCHOR (the first
+    /// object — the pinned M2/M4 recompose law), the object's OWN
+    /// mesh (its references or its instantiated definition), or any
+    /// MESH-BEARING DESCENDANT's composed pose (the chain-sum
+    /// carries the descendant's world through `id`'s local — the
+    /// reviewer's probe: a non-mesh ancestor's move froze its
+    /// descendant's placed mesh at the old pose).
+    fn moves_a_placed_pose(&self, id: u64) -> bool {
+        id == self.first_object_id() || self.mesh_bearing(id) || self.ancestor_of_mesh_bearing(id)
+    }
+
+    /// Whether `id` is an ANCESTOR of a mesh-bearing object — the
+    /// round-2 ancestor arm. For each mesh-bearing object, walk its
+    /// parent chain (the same edges the chain-sum composes through,
+    /// partition-point lookups, the forest law bounding each chain
+    /// at the count ceiling — O(mesh-bearing × depth × log n) at
+    /// the EVENT rate, never the render path). The rejected
+    /// alternative — stale on EVERY translation-carrying commit —
+    /// would recompose on assetless moves too (the anchor law's own
+    /// first-object behavior generalized); the walk keeps the
+    /// predicate semantically exact (stale exactly when a placed
+    /// descendant's composed pose can change), recorded in DECISIONS
+    /// #author1-phase-1.
+    fn ancestor_of_mesh_bearing(&self, id: u64) -> bool {
+        let objects = self.service.objects();
+        let object_at = |id: u64| {
+            let at = objects.partition_point(|object| object.id < id);
+            objects.get(at).filter(|object| object.id == id)
+        };
+        for object in objects {
+            if object.assets.is_empty() && object.definition.is_none() {
+                continue;
+            }
+            let mut next = object.parent;
+            for _ in 0..objects.len() {
+                let Some(parent) = next.and_then(object_at) else {
+                    break;
+                };
+                if parent.id == id {
+                    return true;
+                }
+                next = parent.parent;
+            }
+        }
+        false
+    }
+
+    /// The document's first object's id — the M5 placed-mesh
+    /// composition's anchor (the mesh placement's single-translation
+    /// form addresses the first object today; the D2 compatibility
+    /// view's own target). `u64::MAX` names no object (the emptied
+    /// document — nothing anchors).
+    fn first_object_id(&self) -> u64 {
+        self.service
+            .objects()
+            .first()
+            .map_or(u64::MAX, |object| object.id)
+    }
+
+    /// The first object's CURRENT COMPOSED world pose — its WORKING
+    /// local while the machine holds it (the live gizmo), its
+    /// durable local otherwise, summed up its parent chain (Phase
+    /// 1, slice d): the translation the M5 composition places meshes
+    /// at and the crate-gizmo law compares against.
+    fn first_translation(&self) -> [f32; 3] {
+        self.service
+            .objects()
+            .first()
+            .and_then(|object| self.current_translation(object.id))
+            .unwrap_or([0.0; 3])
     }
 
     /// The offerable undo depth — the op-stack's minted history
@@ -238,23 +384,59 @@ impl ProjectScreen {
             return false;
         }
         match self.service.undo() {
-            Ok(outcome) if outcome.applied => {
-                if outcome.object == Some(self.service.object().id) {
-                    self.edit
-                        .restore(outcome.translation.expect("an applied undo names the pose"));
-                }
-                // M5: the journaled inverse moved the working (and
-                // durable) translation — the placed mesh re-attaches
-                // at the restored pose.
-                self.composition.stale = true;
-                true
-            }
+            Ok(outcome) if outcome.applied => self.absorb_history_outcome(&outcome),
             Ok(_) => false,
             Err(error) => {
                 self.refusal = Some(error.to_string());
                 false
             }
         }
+    }
+
+    /// Absorbs one applied history step (Phase 1, slice e): a
+    /// translation-carrying step restores the machine's working pose
+    /// when it names the held object; a STRUCTURAL step (no
+    /// translation — a mint's removal or a removal's restore)
+    /// refreshes the selection and the machine from the document's
+    /// post-apply state (the restored object returns SELECTED; a
+    /// removed mint displaces and the machine retargets to the
+    /// first remaining object). The placed meshes re-attach when
+    /// the first object moved or the references changed.
+    fn absorb_history_outcome(&mut self, outcome: &super::HistoryOutcome) -> bool {
+        if let Some(pose) = outcome.translation {
+            if outcome.object == Some(self.edit.held()) {
+                self.edit.restore(pose);
+            }
+        } else if let Some(id) = outcome.object {
+            match self.service.object_with(id) {
+                Some(object) => {
+                    // The undo-of-a-delete: the restored object
+                    // returns, selected in both places.
+                    let translation = object.translation;
+                    self.outliner.select(id);
+                    self.edit.select_object(id, translation);
+                }
+                None => {
+                    // The undo-of-a-mint: the minted object is gone —
+                    // displace and retarget to the first remaining,
+                    // GROUNDING the machine on the emptied document
+                    // (the MEDIUM-2 honesty).
+                    self.outliner.displace();
+                    match self.service.objects().first() {
+                        Some(first) => self.edit.retarget(first.id, first.translation),
+                        None => self.edit.ground(),
+                    }
+                }
+            }
+            self.composition.stale = true;
+        }
+        if outcome
+            .object
+            .is_some_and(|id| self.moves_a_placed_pose(id))
+        {
+            self.composition.stale = true;
+        }
+        true
     }
 
     /// One redo step — the JOURNALED FORWARD transaction (M4): the
@@ -270,17 +452,7 @@ impl ProjectScreen {
             return false;
         }
         match self.service.redo() {
-            Ok(outcome) if outcome.applied => {
-                if outcome.object == Some(self.service.object().id) {
-                    self.edit
-                        .restore(outcome.translation.expect("an applied redo names the pose"));
-                }
-                // M5: the journaled forward transaction moved the
-                // working (and durable) translation — the placed
-                // mesh re-attaches at the re-applied pose.
-                self.composition.stale = true;
-                true
-            }
+            Ok(outcome) if outcome.applied => self.absorb_history_outcome(&outcome),
             Ok(_) => false,
             Err(error) => {
                 self.refusal = Some(error.to_string());
@@ -323,7 +495,7 @@ impl ProjectScreen {
             return;
         };
         match group {
-            TransformGroup::Translation if id == self.service.object().id => {
+            TransformGroup::Translation if id == self.edit.held() => {
                 let before = self.edit.translation();
                 let mut after = before;
                 after[axis] = value;
@@ -339,10 +511,14 @@ impl ProjectScreen {
                 if let Err(error) = self.service.record_completed_edit(id, before, after) {
                     self.refusal = Some(error.to_string());
                 }
-                // M5: the committed numeric edit moves the working
-                // translation past the placed composition (the same
-                // staleness a committed drag sets).
-                self.composition.stale = true;
+                // M5 + the pr283 review's MEDIUM-1: the committed
+                // numeric edit moves the working translation past
+                // the placed composition whenever the edited object
+                // is the composition's anchor or mesh-bearing (the
+                // same staleness a committed drag sets).
+                if self.moves_a_placed_pose(id) {
+                    self.composition.stale = true;
+                }
             }
             TransformGroup::Translation => {
                 // A selected object the MACHINE does not hold (its
@@ -391,20 +567,19 @@ impl ProjectScreen {
 
     /// The selected transform group's current triple — the value the
     /// inspector's fields display and seed an entry from: the
-    /// MACHINE object keeps the M3 WORKING translation while
-    /// selected (live through a drag); every other selection — and
-    /// every rotation/scale read, which holds no working state —
-    /// addresses the SELECTED object's DURABLE triple (the value a
-    /// commit writes is the value the field shows; the machine's
-    /// object is the fallback when nothing is selected, the panel's
-    /// hidden dead value).
+    /// MACHINE's HELD object keeps the M3 WORKING translation while
+    /// selected (live through a drag — the stable-ID unification:
+    /// whichever object the selection names is the working surface);
+    /// every other selection — and every rotation/scale read, which
+    /// holds no working state — addresses the SELECTED object's
+    /// DURABLE triple (the value a commit writes is the value the
+    /// field shows; the machine's held object is the fallback when
+    /// nothing is selected, the panel's hidden dead value).
     fn transform_values(&self, group: TransformGroup) -> [f32; 3] {
-        let id = self.outliner.selected().unwrap_or(self.service.object().id);
+        let id = self.outliner.selected().unwrap_or(self.edit.held());
         let object = self.service.object_with(id);
         match group {
-            TransformGroup::Translation if id == self.service.object().id => {
-                self.edit.translation()
-            }
+            TransformGroup::Translation if id == self.edit.held() => self.edit.translation(),
             TransformGroup::Translation => {
                 object.map(|object| object.translation).unwrap_or([0.0; 3])
             }
@@ -515,6 +690,9 @@ impl Hub {
                 self.confirm_import(MAX_PREVIEW_VERTICES)
             }
             (Screen::Project(_), Action::CancelImport) => self.cancel_import(),
+            (Screen::Project(_), Action::CreateObject) => self.create_object(),
+            (Screen::Project(_), Action::DuplicateObject) => self.duplicate_object(),
+            (Screen::Project(_), Action::DeleteObject) => self.delete_object(),
             (Screen::Home | Screen::Project(_), Action::Quit) => self.quit = true,
             _ => {}
         }
@@ -561,8 +739,22 @@ impl Hub {
             self.error = Some("Commit or cancel the entry before playing.".to_owned());
             return;
         }
+        // The pr283 review's MEDIUM-2: the emptied document names
+        // the empty scene itself (never a phantom crate rendered
+        // from a removed id).
+        if state.edit.grounded() {
+            self.error =
+                Some("the empty scene holds no object to play — create an object first".to_owned());
+            return;
+        }
         self.error = None;
-        state.play = Some(state.service.derive_play_instance(state.edit.translation()));
+        // The runtime derives from the HELD object's COMPOSED world
+        // pose (Phase 1, slice f — the room the author sees is the
+        // room that plays, hierarchy included).
+        let pose = state
+            .current_translation(state.edit.held())
+            .unwrap_or_else(|| state.edit.translation());
+        state.play = Some(state.service.derive_play_instance(pose));
     }
 
     /// M4: toggles the play pause (the movement clock's freeze —
@@ -597,6 +789,147 @@ impl Hub {
         if let Screen::Project(state) = &mut self.screen {
             state.play = None;
             self.error = None;
+        }
+    }
+
+    /// Phase 1 (a): creates one object through the editor — the New
+    /// Object gesture. The object names itself by the id the mint
+    /// will carry (the outliner's label and the save format's
+    /// identity agree from birth) and spawns at the deterministic
+    /// compass point that id names (exact f32 arithmetic, no libm —
+    /// the determinism law on a spawn position). The create SELECTS
+    /// the new object in both places (the outliner slot and the
+    /// machine retarget — the stable-ID unification), so the author
+    /// lands ready to transform it. Refused while a drag is in
+    /// flight (the gesture owns the working translation) or while
+    /// the play/import surfaces own the screen (the never-fight
+    /// halves); a typed refusal (the count ceiling) surfaces in the
+    /// error line having appended nothing.
+    fn create_object(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if let Some(error) = structural_edit_refusal(state) {
+            self.error = Some(error.to_owned());
+            return;
+        }
+        let id = state.service.next_object_id();
+        let translation = spawn_translation(id);
+        match state
+            .service
+            .create_object(format!("Object {id}"), translation)
+        {
+            Ok(minted) => {
+                state.outliner.select(minted);
+                state.edit.select_object(minted, translation);
+                if let Some(object) = state.service.object_with(minted)
+                    && let Err(error) = state.service.record_created(object.clone())
+                {
+                    state.refusal = Some(error.to_string());
+                }
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    /// Phase 1 (a): duplicates the SELECTED object — the structural
+    /// copy gesture. The copy carries the source's whole value (the
+    /// owner's 2026-12-15 ruling: the name stays verbatim, stable
+    /// ids are the authoritative identity) and spawns beside its
+    /// source (a fixed diagonal offset — exact f32 addition, so the
+    /// copy is VISIBLY distinct and pickable beside the original,
+    /// never an unpickable coincidence). The duplicate SELECTS the
+    /// copy (both places), and the placed-mesh composition goes
+    /// stale (the copy's references widen the union the composition
+    /// places).
+    fn duplicate_object(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if let Some(error) = structural_edit_refusal(state) {
+            self.error = Some(error.to_owned());
+            return;
+        }
+        let Some(id) = state.outliner.selected() else {
+            self.error = Some("Select an object to duplicate.".to_owned());
+            return;
+        };
+        // The copy spawns beside its source (a fixed diagonal offset
+        // — exact f32 addition, so the copy is VISIBLY distinct and
+        // pickable beside the original, never an unpickable
+        // coincidence), riding the structural op as ONE journaled
+        // revision (the same shape create's spawn translation
+        // carries).
+        let translation = state
+            .service
+            .object_with(id)
+            .map(|object| object.translation)
+            .unwrap_or([0.0; 3]);
+        let translation = [
+            translation[0] + DUPLICATE_SPAWN_OFFSET[0],
+            translation[1] + DUPLICATE_SPAWN_OFFSET[1],
+            translation[2] + DUPLICATE_SPAWN_OFFSET[2],
+        ];
+        match state.service.duplicate_object(id, translation) {
+            Ok(minted) => {
+                state.outliner.select(minted);
+                state.edit.select_object(minted, translation);
+                if let Some(object) = state.service.object_with(minted)
+                    && let Err(error) = state.service.record_created(object.clone())
+                {
+                    state.refusal = Some(error.to_string());
+                }
+                state.composition.stale = true;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    /// Phase 1 (a): deletes the SELECTED object — the structural
+    /// removal gesture. An object another object PARENTS TO refuses
+    /// (the wire's own in-use law — the error line names the
+    /// detach-first correction path); a successful removal clears
+    /// the selection and retargets the machine to the first
+    /// remaining object (clean, unselected — the next pick or row
+    /// press selects it), and the emptied document leaves the
+    /// machine inert: no object renders or picks, so delete-to-empty
+    /// is honest. The placed-mesh composition goes stale (the
+    /// removed object's references leave the union).
+    fn delete_object(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if let Some(error) = structural_edit_refusal(state) {
+            self.error = Some(error.to_owned());
+            return;
+        }
+        let Some(id) = state.outliner.selected() else {
+            self.error = Some("Select an object to delete.".to_owned());
+            return;
+        };
+        match state.service.remove_object(id) {
+            Ok(removed) => {
+                state.outliner.displace();
+                match state.service.objects().first() {
+                    Some(first) => {
+                        state.edit.retarget(first.id, first.translation);
+                    }
+                    // The pr283 review's MEDIUM-2: delete-to-empty
+                    // GROUNDS the machine (never the removed id —
+                    // the save/play gestures take the
+                    // empty-scene-explicit refusals, no phantom
+                    // crate).
+                    None => state.edit.ground(),
+                }
+                if let Err(error) = state.service.record_removed(removed) {
+                    state.refusal = Some(error.to_string());
+                }
+                state.composition.stale = true;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
         }
     }
 
@@ -865,6 +1198,10 @@ impl Hub {
                 return;
             };
             state.inspector.end();
+            // The op record's BEFORE half (the ruling's requirements
+            // 1+2): the parent ref and local triple as they stand —
+            // captured BEFORE the op applies.
+            let before = state.service.object_with(id).cloned();
             // The refused-append mapping (P0 D2): the value op carries
             // a refused or uncertain append as `Ok(SaveOutcome)` with
             // NON-ACCEPTED durability — checking only the `Err`
@@ -876,6 +1213,36 @@ impl Hub {
             let outcome = state.service.set_object_parent(id, parent);
             if let Err(error) = outcome.and_then(inspector_commit_result) {
                 state.refusal = Some(error.to_string());
+            } else if let Some(before) = before {
+                // The accepted op: mint the ONE atomic reversible
+                // record (before/after parent refs + EXACT
+                // before/after local triples — the 2026-12-15
+                // ruling's requirements 1+2) and refresh the
+                // machine's working pose when the edited object is
+                // the held one (the world-preserving recompute
+                // changed its LOCAL underneath the machine — the
+                // working surface follows the new local, clean: the
+                // reparent is durable the moment it commits).
+                let after = state.service.object_with(id).cloned();
+                if let Some(after) = after {
+                    if let Err(error) = state.service.record_reparent(
+                        id,
+                        before.parent,
+                        parent,
+                        before.translation,
+                        after.translation,
+                    ) {
+                        state.refusal = Some(error.to_string());
+                    }
+                    if id == state.edit.held() {
+                        state.edit.restore(after.translation);
+                        state.edit.mark_saved();
+                    }
+                }
+                // The reparent moved the object's composed WORLD
+                // pose's chain (and every descendant's) — the placed
+                // meshes re-place on the next compose.
+                state.composition.stale = true;
             }
             self.error = state.take_refusal();
             return;
@@ -1006,22 +1373,23 @@ impl Hub {
             return ProjectPress::BeginEntry;
         }
         // A row press selects the row's object in BOTH places (the
-        // sync ruling's panel half, the ladder's step 3): the
-        // row's STABLE ID through the derived forest order — the
-        // selection survives any reorder because the identity is
-        // the save format's own. The machine's arming follows the
-        // D2 pick law: the crate-ray's single pickable is the
-        // first object, so a press on THAT row arms the machine
-        // exactly as the M3 row press did; any other row selects
-        // the slot alone (the machine's pick stays the viewport's
-        // own gesture — D3 lifts the drag to arbitrary objects).
+        // sync ruling's panel half — the stable-ID unification, the
+        // Phase-1 lift): the row's STABLE ID through the derived
+        // forest order retargets the machine to that object (the
+        // working-translation surface loads from its durable value,
+        // clean — the drag, the numeric fields, and the save gesture
+        // all address the selected object from here). The selection
+        // identity is the save format's own, so it survives any
+        // reorder. A drag in flight owns the working translation:
+        // the slot selects alone and the retarget waits for the next
+        // edge (the machine's own never-fight law).
         if let Some(index) = row {
             let Some(id) = row_id(state.service.objects(), index) else {
                 return ProjectPress::Hud;
             };
             state.outliner.select(id);
-            if id == state.service.object().id {
-                state.edit.select(true);
+            if let Some(object) = state.service.object_with(id) {
+                state.edit.select_object(id, object.translation);
             }
             self.error = None;
             return ProjectPress::Hud;

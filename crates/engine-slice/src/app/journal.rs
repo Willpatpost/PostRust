@@ -75,7 +75,7 @@
 
 use engine_persist::SqliteMedium;
 
-use super::ops::{SceneField, SceneOp};
+use super::ops::SceneOp;
 use super::scene::triples_bit_identical;
 use super::scene::walk_scene_window;
 #[cfg(test)]
@@ -93,7 +93,7 @@ pub(super) struct JournalUndo {
 
 impl JournalUndo {
     pub(super) fn forget_object(&mut self, id: u64) {
-        self.tail.retain(|op| op.object != id);
+        self.tail.retain(|op| op.object() != id);
     }
 
     /// Test a fresh read against the production recovery routine.
@@ -137,7 +137,7 @@ impl JournalUndo {
                         .binary_search_by_key(&object.id, |item| item.id)
                         .is_ok()
                 });
-                contents.push((object.id, object.translation, present));
+                contents.push((object.id, object.translation, object.parent, present));
             }
         }
         // The walk collected NEWEST-first (head→parent); the tail
@@ -155,14 +155,14 @@ impl JournalUndo {
         // exist), and the ladder's later value ops carry the same
         // recorded choice for their own non-translation revisions:
         // a TRANSFORM-ONLY revision (the step-2 seam: the same
-        // translation, a new rotation or scale) and a PARENT-ONLY
-        // revision (the step-3 seam: the same translation, a new
-        // parent edge) are equally not undoable moves — the
-        // structural undo of a parented removal is D3's restore
-        // primitive, and an op-stack `SceneField::Parent` variant
-        // was considered and rejected (the recorded choice's own
-        // shape: the pair-diff stays translation-only, no phantom
-        // step class grows beside it). The pre-fix walk diffed
+        // translation, a new rotation or scale) is not an undoable
+        // move. A PARENT-CHANGED revision is different (the
+        // owner's 2026-12-15 reparenting ruling, requirement 3):
+        // the walk serves it as the COMBINED Reparent op — the
+        // recorded parent refs and local triples from the SAME
+        // revision pair, restored together, never a phantom
+        // translation-only step that would leave the wrong parent
+        // installed (see the pairing below). The pre-fix walk diffed
         // translations only and
         // minted a PHANTOM pair for it — an undo step that
         // "restores" an already-current translation, consuming
@@ -192,13 +192,35 @@ impl JournalUndo {
             // step for an object that never moved. Structural undo
             // is D3 presentation (the restore primitive); the
             // translation history pairs only an object with itself.
-            if !pair[0].2 || pair[0].0 != pair[1].0 || triples_bit_identical(&pair[0].1, &pair[1].1)
-            {
+            //
+            // (Phase 1, slices d+e — the owner's reparenting
+            // ruling, requirement 3's full form) A pair whose PARENT
+            // EDGE changed is a reparent revision: its local triple
+            // changed BY the world-preservation arithmetic, and
+            // pairing it as a translation-only move would restore
+            // the local while leaving the WRONG parent installed.
+            // The recovery serves the COMBINED op instead — the
+            // recorded parent refs and local triples from the SAME
+            // revision pair, restored together (bit-for-bit, never
+            // recomputed).
+            if !pair[0].3 || pair[0].0 != pair[1].0 {
                 continue;
             }
-            tail.push(SceneOp {
+            if pair[0].2 != pair[1].2 {
+                tail.push(SceneOp::Reparent {
+                    object: pair[1].0,
+                    parent_before: pair[0].2,
+                    parent_after: pair[1].2,
+                    local_before: pair[0].1,
+                    local_after: pair[1].1,
+                });
+                continue;
+            }
+            if triples_bit_identical(&pair[0].1, &pair[1].1) {
+                continue;
+            }
+            tail.push(SceneOp::Move {
                 object: pair[1].0,
-                field: SceneField::Translation,
                 before: pair[0].1,
                 after: pair[1].1,
             });
@@ -224,7 +246,7 @@ impl JournalUndo {
     /// only on success ([`Self::take_tail`]), so a refused append
     /// leaves the history unchanged.
     pub(super) fn next_tail(&self) -> Option<SceneOp> {
-        self.tail.last().copied()
+        self.tail.last().cloned()
     }
 
     /// Takes the peeked pair — the undo consumed it (it leaves for
@@ -379,28 +401,25 @@ mod tests {
         assert!(history.has_tail());
         // Newest-first: the third move's pair is the next step, and
         // the take consumes exactly the peeked pair.
-        let newest = SceneOp {
+        let newest = SceneOp::Move {
             object: project.object().id,
-            field: SceneField::Translation,
             before: second,
             after: third,
         };
-        assert_eq!(history.next_tail(), Some(newest));
+        assert_eq!(history.next_tail(), Some(newest.clone()));
         assert_eq!(history.take_tail(), newest);
         assert_eq!(
             history.take_tail(),
-            SceneOp {
+            SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: first,
                 after: second,
             }
         );
         assert_eq!(
             history.take_tail(),
-            SceneOp {
+            SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: born,
                 after: first,
             }
@@ -469,9 +488,8 @@ mod tests {
         }
         assert_eq!(
             deepest,
-            Some(SceneOp {
+            Some(SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: [2.0, 0.0, 0.0],
                 after: [3.0, 0.0, 0.0],
             }),
@@ -599,9 +617,8 @@ mod tests {
         );
         assert_eq!(
             history.next_tail(),
-            Some(SceneOp {
+            Some(SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: first,
                 after: second,
             }),
@@ -609,18 +626,16 @@ mod tests {
         );
         assert_eq!(
             history.take_tail(),
-            SceneOp {
+            SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: first,
                 after: second,
             }
         );
         assert_eq!(
             history.take_tail(),
-            SceneOp {
+            SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: born,
                 after: first,
             },
@@ -653,9 +668,8 @@ mod tests {
         );
         assert_eq!(
             history.next_tail(),
-            Some(SceneOp {
+            Some(SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: [0.0, 0.0, 0.0],
                 after: [-0.0, 0.0, 0.0],
             }),
@@ -711,9 +725,8 @@ mod tests {
         );
         assert_eq!(
             history.take_tail(),
-            SceneOp {
+            SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: first,
                 after: second,
             },
@@ -721,9 +734,8 @@ mod tests {
         );
         assert_eq!(
             history.take_tail(),
-            SceneOp {
+            SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: born,
                 after: first,
             },
@@ -779,9 +791,8 @@ mod tests {
         );
         assert_eq!(
             history.take_tail(),
-            SceneOp {
+            SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: first,
                 after: second,
             },
@@ -789,9 +800,8 @@ mod tests {
         );
         assert_eq!(
             history.take_tail(),
-            SceneOp {
+            SceneOp::Move {
                 object: project.object().id,
-                field: SceneField::Translation,
                 before: born,
                 after: first,
             },
