@@ -141,8 +141,19 @@ empty) per tree before ANY leg.
     `f16d55d3..f30aeea0` while writing this dossier).
   - `git diff --stat f16d55d3..<candidate> -- crates/engine-renderer/src/
     crates/engine-slice/src/corner_demo.rs crates/engine-slice/src/census/
-    crates/engine-slice/src/main.rs` → **empty** (the entire render + capture
-    path is byte-unchanged; verified for `f16d55d3..f30aeea0`).
+    crates/engine-slice/src/main.rs` → **empty at the base pair
+    `f16d55d3..f30aeea0`; at the E6-5 candidate the delta is THREE
+    FILES, all comment- or `cfg(test)`-confined** (measured at the
+    dossier's head: `engine-renderer/src/lib.rs` +3/−1 and
+    `src/shadows.rs` +4/−2 — comment truths naming the emitter; and
+    `src/vulkan.rs` +20/−56 — the two orientation/invariance
+    witnesses' `naga` re-parse preludes removed inside `#[cfg(test)]`
+    mods; ZERO production-code bytes move). Verify it yourself with
+    the same command plus `--stat`, and read the hunks: every hunk in
+    the three files is a comment line or sits inside a `mod` gated
+    `#[cfg(test)]`. The rendered bytes are byte-for-byte the pinned
+    emissions on both trees (the L-A preflight proves it before any
+    capture runs).
   - The rendered-byte delta is therefore EXACTLY the emitter switch
     (`engine-renderer/build.rs` + `engine-wgslc`'s spv backend) and E6-5's
     naga retirement (dev-deps/lock/test-oracle arms — no embedded byte
@@ -187,9 +198,15 @@ Get-ChildItem target\debug\build\engine-renderer-*\out\*.spv |
 
 Gate: **20 rows, every digest equal to the pin table below** (the table is
 `PIN_DIGESTS` in `wgslc_spv_oracle.rs` — :436-517 at `f30aeea0`, reproduced
-here because the reference tree does not carry it). The four ported shaders'
-rows cross-check the E6-0 ledger
-(`wave-e6-evidence/e6-0-head-spv-digests.txt`):
+here because the reference tree does not carry it). NOTE the label sweep:
+the table is keyed by the WGSL SOURCE label (`PIN_DIGESTS`'s form), while
+the PowerShell output names the `.spv` ARTIFACT — match on the DIGEST;
+the names differ by the extension swap (`scene.vert.wgsl` ↔
+`scene.vert.spv`; `variants/lit_scene.wgsl` ↔ `lit_scene.spv`). The four
+ported shaders' rows cross-check the E6-0 ledger — a POD-SIDE evidence
+copy (`wave-e6-evidence/e6-0-head-spv-digests.txt` on the development
+pod, not your rig; informational provenance only, the digests above are
+the operative table):
 
 ```
 085f540a39871a0004483e75bc3e5710ae0d2fb0c072c789540b5025dacf0369  scene.vert.wgsl   (E6-0 port)
@@ -221,7 +238,10 @@ retain every `capture digest` row, the exit summaries, and the exit codes).
 
 ```powershell
 cd <the E6-5 checkout>
-git rev-parse HEAD          # the PR head SHA — record it in the evidence table
+git rev-parse HEAD          # the candidate SHA — the dispatch message names
+                            # it explicitly; it MUST match, and you record it
+                            # in the evidence table (never proceed on a
+                            # mismatch)
 git status --porcelain      # MUST be empty
 cargo build -p engine-slice # DEBUG; record the exit code
 ```

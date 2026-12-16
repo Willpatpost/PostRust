@@ -23,7 +23,8 @@
 #   3. local-only (the headless local-only product shape):
 #      cargo tree -p engine-slice -e normal --prefix none \
 #        --no-default-features
-#   4. default incl. build-deps (the naga shader-compiler shape):
+#   4. default incl. build-deps (the shader-compiler build shape —
+#      engine-wgslc since E6-4; formerly naga):
 #      cargo tree -p engine-slice -e normal,build --prefix none
 #   5. Cargo.lock unique externals (every platform's resolution —
 #      the lock is the registry footprint of record).

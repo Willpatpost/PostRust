@@ -71,10 +71,9 @@ engine-animation = { path = "../engine-animation" }
 # SPIR-V emitter — byte-identical to the pinned naga 29.0.4's spv-out
 # for the corpus (the E6-4 digest ledger + the oracle's byte-equality
 # leg hold the proof at every head). build.rs parses and emits every
-# shader through it. naga RETIRED from the build path here (its last
-# build-graph role); it remains a dev-dependency below as the oracle's
-# reference emitter and the spv-in re-parse of the orientation and
-# invariance witnesses, until the E6-5 removal.
+# shader through it. naga RETIRED from the build path at E6-4 and from
+# the whole dependency graph at E6-5 (the dev-side oracle arms retired
+# or converted to the recorded-digest form — see [dev-dependencies]).
 engine-wgslc = { path = "../engine-wgslc" }
 
 [dev-dependencies]

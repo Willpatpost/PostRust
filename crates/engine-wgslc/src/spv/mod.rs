@@ -389,6 +389,24 @@ impl<'a> Writer<'a> {
     ///   measured fact), and the frontend has no module-scope `const`
     ///   declaration form to introduce one.
     ///
+    /// A **fourth class is UNPROVEN beyond the corpus and named as
+    /// such (the #291 review's MEDIUM)**: an unreferenced NAMED
+    /// struct — a struct declared and never used by any global,
+    /// signature, local, or expression. naga's compaction keeps every
+    /// named type (`KeepUnused::Yes` marks `ty.name.is_some()`, so the
+    /// struct, its OpTypeStruct, and its OpName all survive), while
+    /// THIS filter marks no root for it (a struct enters `arena` only
+    /// through a referencing root) — the emitted module would drop
+    /// the struct and its name. Empirically demonstrated by the
+    /// review's probe (`struct UnusedStruct {...}` used nowhere:
+    /// naga emits 2 OpTypeStruct + the name; ours emits 1, name
+    /// absent). The corpus cannot reach the class today (every
+    /// declared struct is referenced — measured by the 20/20 pin
+    /// equality), and the recorded-digest oracle fails loudly the
+    /// moment a corpus growth introduces one; closing the gap (a
+    /// `declaration_order`-style root walk) is a reviewed-lane
+    /// decision if a future corpus ever declares an unused struct.
+    ///
     /// The equivalence held for the whole corpus at E6-4 (the
     /// arena-order check matched naga 20/20, and the emitted bytes are
     /// pinned). **The re-qualification protocol when the corpus
