@@ -492,6 +492,43 @@ pub(in crate::app) fn composed_winding_sign(
     None
 }
 
+/// THE ONE POSE SOURCE (P0-EDITOR-2 stage 2 — the handoff's
+/// pending-poses gap): an object's composed world pose over the
+/// FULL visible state — the HELD object's working local, every
+/// STASHED pending local (the #295 stable-id stash, ascending id),
+/// the durable document below. Every visible-pose reader — the
+/// viewport's box draw and ray pick, the machine's gizmo pivot and
+/// object pick, the composition's current-translation seam, the
+/// Play derivation — addresses THIS rule (never the single-pair
+/// form, which left the drawn box and the pick at the durable pose
+/// while the gizmo and the Play body rode the pending one — the
+/// same object showing two different poses). Zero allocation: the
+/// pending entries arrive as a borrowed slice.
+#[cfg(feature = "presentation")]
+pub(in crate::app) fn composed_world_pose(
+    objects: &[SceneObject],
+    id: u64,
+    held: u64,
+    working: [f32; 3],
+    pending: &[crate::app::edit::PendingEntry],
+) -> Option<[f32; 3]> {
+    composed_world_translation_over(objects, id, &|queried| {
+        if queried == held {
+            return Some(working);
+        }
+        pending
+            .iter()
+            .find(|entry| entry.0 == queried)
+            .map(|entry| entry.1)
+            .or_else(|| {
+                objects
+                    .iter()
+                    .find(|object| object.id == queried)
+                    .map(|object| object.translation)
+            })
+    })
+}
+
 /// The composed world pose with ONE local substitution: the HELD
 /// object's WORKING local (the live gizmo pose — the drag moves the
 /// local, the composed world follows) replaces its durable one in

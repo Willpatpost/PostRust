@@ -4185,7 +4185,13 @@ pub(super) mod tests {
             let objects = state.service.objects();
             let holds_now = |id: u64| holds(state, id);
             viewport::rebuild_objects_world_vertices(
-                &mut world, objects, held, working, selected, &holds_now,
+                &mut world,
+                objects,
+                held,
+                working,
+                state.edit.pending_poses(),
+                selected,
+                &holds_now,
             );
             // One 36-vertex box renders: the pallet's hides (its
             // mesh renders instead), the first object's stays.
@@ -5846,6 +5852,7 @@ pub(super) mod tests {
                 state.service.objects(),
                 state.edit.held(),
                 state.edit.translation(),
+                state.edit.pending_poses(),
                 state.outliner.selected(),
                 &|_| false,
             );
@@ -5858,9 +5865,10 @@ pub(super) mod tests {
                 .map(|vertex| vertex.pos[0])
                 .fold(f32::MAX, f32::min);
             assert!(
-                box_min > -0.5 && box_x < 3.5,
-                "the drawn boxes live in the pending-posed region [0, 3] (object 1 at \
-                 the origin, object 2 at its pending 1.5) — min {box_min}, max {box_x}"
+                box_min >= -0.5 && box_x > 1.5,
+                "the drawn boxes live in the pending-posed region (object 1 at the \
+                 origin [−0.5, 0.5], object 2 at its pending 1.5 [1.0, 2.0]) — min \
+                 {box_min}, max {box_x}"
             );
             assert!(
                 !(-3.2..=-1.8).contains(&box_min) || vertices.is_empty(),
@@ -5874,13 +5882,16 @@ pub(super) mod tests {
             let Screen::Project(state) = &mut hub.screen else {
                 panic!("the project stays open");
             };
+            // The press aims INSIDE object 2's pending box but clear
+            // of object 1's own gizmo handles (below the X shaft's
+            // height and outside the ring's radius).
             state.step_edit(
-                &edit_frame(pointer_pixel([1.5, 0.5, 0.0]), true, false),
+                &edit_frame(pointer_pixel([1.5, 0.25, 0.0]), true, false),
                 MENU_SIZE,
                 MENU_SIZE,
             );
             state.step_edit(
-                &edit_frame(pointer_pixel([1.5, 0.5, 0.0]), false, true),
+                &edit_frame(pointer_pixel([1.5, 0.25, 0.0]), false, true),
                 MENU_SIZE,
                 MENU_SIZE,
             );
@@ -5974,6 +5985,7 @@ pub(super) mod tests {
                     state.service.objects(),
                     state.edit.held(),
                     state.edit.translation(),
+                    state.edit.pending_poses(),
                     state.outliner.selected(),
                     &|_| false,
                 );
@@ -6014,6 +6026,7 @@ pub(super) mod tests {
                     state.service.objects(),
                     state.edit.held(),
                     state.edit.translation(),
+                    state.edit.pending_poses(),
                     state.outliner.selected(),
                     &|_| false,
                 );
@@ -6129,6 +6142,7 @@ pub(super) mod tests {
                     state.service.objects(),
                     state.edit.held(),
                     state.edit.translation(),
+                    state.edit.pending_poses(),
                     state.outliner.selected(),
                     &|_| false,
                 )
