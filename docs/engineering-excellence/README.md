@@ -16,6 +16,7 @@ also preserves the historical setup and orchestration instructions.
 | Why does a subsystem work this way? | [Decisions and design contracts](DECISIONS.md) |
 | What did the owner authorize? | [Dated rulings](RULINGS.md) |
 | What could a non-destructive asset collector do, and what may it never touch? | [Asset GC design](DECISIONS.md#asset-gc--the-non-destructive-asset-inventory-and-retention-policy-design-2026-12-15) |
+| Where does the source → offline cook → runtime boundary stand, and what did the rendered mip fixture measure? | [G01 cook boundary](G01-COOK-BOUNDARY.md) and [its rulings](DECISIONS.md#g01-cook-boundary--the-sourceoffline-cookruntime-design--the-rendered-mip-fixture--the-one-shop-experiment-2026-12-17-lane-recorded-on-eeg01-cook-the-owners-ruling-6-choose-b) |
 | Which dependencies may change? | [Elimination order, census and Vulkan migration](FUTURE-SCRIPTING-AND-DEPS.md) |
 | How do we qualify a build? | [Portable distribution](ALPHA-PORTABLE.md) and [hardware checklist](ALPHA-PORTABLE.md#windows-and-gpu-checklist) |
 | How do I use the editor? | [Editor roadmap](../EDITOR-ROADMAP.md) and [user guides](../README.md) |
@@ -32,12 +33,18 @@ and [count self-test](../../scripts/ci-count-gate-selftest.sh) own CI counts.
 | engine-animation | None | None |
 | engine-wasm | None | None |
 | engine-persist | engine-core | None |
-| engine-renderer | engine-core, engine-animation | ash, sdl3, sdl3-sys on Unix |
+| engine-renderer | engine-core, engine-animation | sdl3, sdl3-sys on Unix |
 | engine-shell | engine-core | sdl3, sdl3-sys on Unix |
 | engine-slice | engine-core, engine-animation, engine-persist, optional engine-renderer and engine-shell | None |
 
-The renderer also uses naga for build and development. The direct
-declarations and the transitive registry census use different counting rules.
+The renderer's shader build uses the in-tree `engine-wgslc` compiler (its
+build-dependency); `naga` 29.0.4 remains a dev-side oracle only (the
+byte-identity reference until the E-6 removal). The direct declarations
+and the transitive registry census use different counting rules. The
+measured census at `7bc43b19` (2026-12-19): 4/4/0/12/50 — default /
+presentation / local-only / build-inclusive / Cargo.lock unique
+externals; the in-flight E-6 candidate (PR #291) measures 4/4/0/12/18
+([census and elimination order](FUTURE-SCRIPTING-AND-DEPS.md#census-baseline)).
 
 ## Verification
 

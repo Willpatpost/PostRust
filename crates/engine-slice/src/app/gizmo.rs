@@ -32,12 +32,16 @@
 //! the ring beams' frames are the closed-form arc tangent/radial
 //! pairs (unit by construction — no normalization on the path); the
 //! basis rides engine-core's bit-portable [`sin_cos`] through
-//! [`crate::math::camera_rotation`]. ONE recorded residual: the ring
-//! drag's angle recovery uses the host `atan2` — the same residual
-//! class [`super::viewport`]'s pointer ray (host `tan`) and
-//! `waypoint_orientation` (host `atan2`/`hypot`) already document;
-//! cross-platform ring bits are stable only where the host calls
-//! agree, exactly as the pick ray's are.
+//! [`crate::math::camera_rotation`], and the ring drag's angle
+//! recovery rides engine-core's bit-portable [`engine_core::atan2`]
+//! (the DEAUTH landing — the one recorded residual on the
+//! authored-rotation path, closed). The REMAINING host-libm
+//! residuals on the input-math chain — [`super::viewport`]'s
+//! pointer ray (the half-FOV `tan`, `waypoint_orientation`'s
+//! `atan2`/`hypot`) — are the recorded OPEN class
+//! [`super::input_math`]'s trace dispositions (they feed the
+//! projection and the pick together; the owner's closure call),
+//! measured by its cross-platform byte-comparison protocol.
 //!
 //! THE SNAP LAW: [`snap_to_step`] quantizes a value to multiples of
 //! a configured step with NO libm — the round is the saturating
@@ -627,11 +631,13 @@ pub(super) fn plane_point(
 /// The pointer ray's angle in the plane through `pivot` spanned by
 /// the orthonormal pair `(e1, e2)` (the ring drag's anchor math):
 /// the ray meets the plane, and the meeting point's offset from the
-/// pivot recovers its angle through the host `atan2` — THE ONE
-/// RECORDED RESIDUAL on this path (the same class the pointer ray's
-/// `tan` and `waypoint_orientation`'s `atan2`/`hypot` document).
-/// `None` when the ray misses the plane forward or meets it too
-/// close to the pivot for a stable angle (the drag holds).
+/// pivot recovers its angle through engine-core's bit-portable
+/// [`engine_core::atan2`] (the DEAUTH seam swap — the former host
+/// `atan2` residual, closed; the pick ray's own `tan`/`hypot`
+/// residuals are the OPEN class [`super::input_math`]'s trace
+/// dispositions). `None` when the ray misses the plane forward or
+/// meets it too close to the pivot for a stable angle (the drag
+/// holds).
 pub(super) fn ring_angle(
     origin: [f32; 3],
     direction: [f32; 3],
@@ -651,7 +657,7 @@ pub(super) fn ring_angle(
     if along * along + across * across < 1e-8 {
         return None;
     }
-    Some(across.atan2(along))
+    Some(engine_core::atan2(across, along))
 }
 
 /// Wraps a ring-drag delta into `(−π, π]` — both ends come from
@@ -943,7 +949,7 @@ mod tests {
             None
         );
         // The ring angle: a ray at the ring's 45° point recovers the
-        // angle (within the recorded atan2 residual's own precision).
+        // angle (within the bit-portable atan2 route's own precision).
         let (origin, direction) = ray_toward(
             [5.0, 4.0, 7.0],
             [

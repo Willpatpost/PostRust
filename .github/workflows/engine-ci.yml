@@ -835,6 +835,9 @@ jobs:
         shell: bash
         run: |
           SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_corner -- --ignored --nocapture
+          # (g01, 2026-12-19) The mip fixture's two device tests on
+          # the CI lavapipe legs (the render_corner shape).
+          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_mip_levels -- --ignored --nocapture
       # (Cycle 6-E, the merge-blocking equivalence gate) The N-vs-1
       # instanced-draw proof: the SAME population as N single-instance
       # draws vs ONE instanced draw per kind must produce byte-equal
@@ -1738,17 +1741,21 @@ jobs:
           # shards) repaired by adopting MAIN's step structure verbatim
           # w/ the composed values only: core 801 (spineperf's 800 +
           # the F3 +1), Darwin 730.
-          expected=801
-          expected_ignored=2
+          # (deauth combined repair, 2026-12-19) The atan2 battery
+          # +6 passed / +1 ignored platform-uniform (the exhaustive
+          # protocol leg #[ignore]d): MEASURED 807/3/25 Linux,
+          # 736/2/18 Darwin at 0e4dbb08.
+          expected=807
+          expected_ignored=3
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=730
+            expected=736
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
           # the true compose = 782 + FA-08's 7 = 789; core 789 + persist
           # 935 + renderer 455 = shard sum 2179.
-            expected_ignored=1
+            expected_ignored=2
             expected_results=18
           fi
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-core.log)
@@ -2544,7 +2551,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_skin_admission --test render_sky --test replay_fixture --test replay_seek --test replay_transfer --test sample_alpha --test session --test sim_determinism --test skin_admission --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_mip_levels --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_skin_admission --test render_sky --test replay_fixture --test replay_seek --test replay_transfer --test sample_alpha --test session --test sim_determinism --test skin_admission --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
           cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --doc 2>&1 | tee -a tests-heavy-g1.log
           # (the astra integration merge, 2026-11-29) +1 passed: the
           # pp_b1_backup backup-source refusal test (189c755,
@@ -3092,14 +3099,38 @@ jobs:
           # main 7a70d3d0 (the #293 landing's g1 1050): the composed
           # target 1059/53/63 (MEASURED at the repair head); Windows
           # composes 1046 -> 1055; the heavy sum 1413 -> 1422.
-          expected=1059
+          # (p0-pending-poses, 2026-12-19) The one-pose-source
+          # witnesses +2 (the repro + the matrix ancestor leg;
+          # platform-uniform, zero cfg gates): MEASURED 1061/53/63
+          # from the CI actuals at 3945475 (all three platforms
+          # uniform); Windows composes 1055 -> 1057; the heavy sum
+          # 1422 -> 1424.
+          # (r3 chain hop, 2026-12-19) The R02 arc composed onto
+          # post-#299 main 4c51f699: the nonfinite-admission +
+          # policy-byte witnesses +4 and the look-gate fold +2
+          # (platform-uniform, zero cfg gates) compose main's 1061
+          # -> 1067; Windows 1057 -> 1063; the heavy sum 1424 ->
+          # 1430. MEASURED at the synced head (the workflow's
+          # verbatim command + awk; the log retained).
+          # (p0-trs-remeasure, 2026-12-19) The corrected-battery
+          # witness +1 composed on post-#300 main: MEASURED
+          # 1068/53/63 at the final head e2e7fa86 (the workflow's
+          # verbatim command + awk, the log retained); Windows
+          # composes +1; the heavy sum 1430 -> 1431.
+          # (g01+deauth composition, 2026-12-19) BOTH the G01
+          # fixture's +5 AND the atan2 battery's +5 are PLATFORM-
+          # UNIFORM, composing post-#303 main's 1068 -> 1078 Linux;
+          # Windows 1064 + 10 = 1074 (the CI-measured Windows actual;
+          # the census prose's -7+3 holds: 1078-7+3=1074); the heavy
+          # sum 1431 -> 1441.
+          expected=1078
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): (trs-stage-1 repair) 1059 - 7 + 3 = 1055. Linux is the canonical count,
+          # only): (g01+deauth composition) 1078 - 7 + 3 = 1074. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3111,10 +3142,10 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1055 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1074 ;;
           esac
-          expected_ignored=53
-          expected_results=63
+          expected_ignored=55
+          expected_results=64
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           results=$(grep -o 'test result:' tests-heavy-g1.log | wc -l)

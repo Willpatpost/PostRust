@@ -4554,7 +4554,18 @@ through checkpoint-210 = 5,802 B; 21,210 B retained total against
 the report's 13,540 B); the worst seek replays 29 ticks (a cadence
 span minus one); seeks below the retained window anchor at the
 report's own tick-0 snapshot (the full-replay fallback — nothing is
-unreachable, only slower). Rejected: retaining every boundary
+unreachable, only slower). **[DOCS-RECON event-time annotation
+(2026-12-19, `7bc43b19`, PR #298):]** the 29-tick figure above holds
+only for seeks at or above the first retained boundary; on the
+canonical 210-tick fixture (boundaries {90, 120, 150, 180, 210} —
+{30, 60} pruned) the worst seek BELOW the window is 89: seeking tick
+89 anchors at the tick-0 snapshot and replays 89 ticks
+(`from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0; the
+in-window worst stays 29 — seek 119 anchors at checkpoint 90; both
+re-measured at `7bc43b19`, evidence
+`~/.local/state/opencode/docsrecon-evidence/replay-seek-89.log`).
+See [DOCS-RECON](#docs-recon--the-2026-12-19-documentation-reconciliation-m01).
+Rejected: retaining every boundary
 (retention ∝ run length — the unbounded-growth class) and a
 coarser cadence (a worse worst-case seek window for the same
 per-tick cost). The retention bound makes the package's checkpoint
@@ -5635,11 +5646,26 @@ refusals):**
    - **Rotation/composition round trip** (world = parent × local
      then the analytic inverse back — the reparent's own
      arithmetic): max error **1.91e-6** → PROPOSED bound 1e-4
-     (a ~50× margin).
+     (a ~50× margin). **[DOCS-RECON annotation (2026-12-19):]** the
+     battery's grid for this figure carries an identity-rotation
+     unit-scale child and the measured error reads only the
+     TRANSLATION column (`recovered[3][axis]`, scene.rs:2483-2485
+     at `7bc43b19`) — the figure is a TRANSLATION-COLUMN residual
+     (the rotation itself returns by the exact transpose, zero
+     rotation error by construction). Kept as the correctly-named
+     translation-recovery CONTROL; no rotation-error metric exists
+     in the battery.
    - **Shear** (the composed linear part's orthogonality residual
      under nested rotated non-uniform scales — the
      decompose-ability boundary): max **2.31e-7** → PROPOSED bound
-     1e-5.
+     1e-5. **[DOCS-RECON annotation (2026-12-19):]** the grid
+     composes a parent rotation at UNIT scale with a child rotation
+     under a DIAGONAL scale (scene.rs:2491-2512 at `7bc43b19`) —
+     its columns are orthogonal in exact arithmetic, so the figure
+     is an UNSHEARED CONTROL (the orthogonality meter's
+     floating-point noise floor), not a shear measurement; a true
+     shear case (a non-uniform scale OUTSIDE a rotation) is
+     unwitnessed in the battery.
    - **Near-singularity** (the analytic inverse's reconstruction
      error vs the scale product): < 3.1e-5 for products ≥ 7.8e-3,
      degrading below ~5e-4 products → PROPOSED determinant floor
@@ -5697,6 +5723,466 @@ rotated/scaled parents, the shear refusal at the PROPOSED
 tolerance); the Local-frame relaxation (the composed basis under
 rotated ancestors — the E-boundary's escalation resolves when the
 composed basis lands); the bit-portable atan2 (item 6's proposal).
+
+## DOCS-RECON — the 2026-12-19 documentation reconciliation (M01)
+
+**Status: DELIVERED — the M01 docs-only charter (the handoff report
+§4's M01 specifics); every number below re-measured by the lane at
+the stated tree, commands + exits in
+`~/.local/state/opencode/docsrecon-evidence/`. Corrections APPEND
+(event-time annotations at the site; the dated history is preserved
+verbatim — pre-e6-4 figures stay dated by tree).**
+
+1. **THE DEPENDENCY-CENSUS TRUTHS (production / build / dev
+   distinguished).** At main `7bc43b19`
+   (`bash scripts/dep-census.sh`, exit 0, all five green):
+   **4/4/0/12/50** — default (sqlite + presentation) 4, presentation
+   without sqlite 4, local-only 0, default including build-deps 12,
+   Cargo.lock unique externals 50. The composition, measured:
+   production is the SDL3 boundary (`bitflags`, `libc`, `sdl3`,
+   `sdl3-sys`); the build-inclusive shape adds the vendored-SDL C
+   toolchain (`cc`, `cmake`, `find-msvc-tools`, `pkg-config`,
+   `rpkg-config`, `sdl3-src`, `shlex`, `vcpkg`); the lock's
+   remaining 38 are dev-side — the 32-crate naga oracle chain
+   (engine-renderer's `[dev-dependencies]` only; `cargo tree -i
+   naga` names exactly that) and six SDL satellite source crates no
+   current resolution reaches (`cargo tree -i --target all` finds
+   no requirer). The E-6 candidate (#291, `ee/depelim-e6`) measures
+   **4/4/0/12/18** at both its handoff head `f6f0445f` and the
+   current head `f71314ed` (exit 0 each; the lock drops 50→18 —
+   exactly the 32-name naga chain leaves, comm-derived). Fixed
+   surfaces: the root README's crate graph + census paragraph, the
+   engineering index's crate table (the stale `ash` entry — retired
+   at E-5 `57fc375f` — removed; the stale "naga for build" claim
+   corrected to the in-tree `engine-wgslc` build + dev-only naga),
+   the register's determinism-pins census, the E-6 rows, and the
+   scoreboard chain (each appending the current figures; the dated
+   `4/4/0/43/52`/`7/7/0/45/55` records preserved).
+2. **THE 29-TICK WORST-SEEK CLAIM CORRECTED** (the
+   REPLAY-CHECKPOINTS Trade 2 annotation above): 29 holds only at
+   or above the first retained boundary; below the window the
+   canonical fixture's worst seek is 89 replayed ticks
+   (from-checkpoint 0). Measured at `7bc43b19` on a freshly recorded
+   canonical package (210 ticks, 5 checkpoints): seek 89 →
+   `from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0;
+   seek 119 → `from-checkpoint 90, replayed-ticks 29`, exit 0.
+3. **THE TRS MEASUREMENT DESCRIPTIONS RENAMED** (the
+   P0-EDITOR-2-PHASE-2 ruling-5 annotations above): the 1.91e-6
+   figure is a TRANSLATION-COLUMN residual (the grid's child is
+   identity-rotation unit-scale and the error reads
+   `recovered[3][axis]`); the 2.31e-7 figure is an UNSHEARED CONTROL
+   (parent-rotation-unit-scale × child-diagonal-scale — orthogonal
+   columns in exact arithmetic). Both grids KEPT as correctly-named
+   CONTROLS per the ruling; no scale-error or true-shear metric
+   exists in the battery and neither proposed tolerance is
+   enforced. **Residual disclosed:** the same mislabels live in the
+   battery's in-source comments (scene.rs:2451-2455,
+   :2487-2490) — a code-file touch OUTSIDE this docs-only charter,
+   named here for the owner's routing.
+4. **THE DRIFT-CHECK PROPOSAL** — [DRIFT-CHECK-PROPOSAL.md]
+   (DRIFT-CHECK-PROPOSAL.md): a reproducible register-vs-tree check
+   (design only, PROPOSED for the owner's ratification — no
+   enforcement lands without it; builds on the #293 G law's
+   validate-on-every-use shape). **Residual disclosed (the #298
+   review's LOW):** the proposal doc sits in NEITHER
+   `ci-docs-gate.sh`'s ENTRY_DOCS NOR `engine-ci.yml`'s pull_request
+   paths, so a future PR touching only it arrives with no required
+   checks (the #230/#264 no-checks class) — naming it here is this
+   lane's whole remedy (CI changes explicitly out); the ratification
+   lane adds it to both when it touches scripts/workflow anyway.
+5. **EXPLICITLY OUT (owner decisions, never this lane's):**
+   AGENTS.md's "six direct" statement vs the measured 4/12 (the
+   owner's reconciliation); CI changes; periodic automation; the
+   eight-file splitting (exclusion_tests.rs 9,919;
+   recovery_classification.rs 8,063; ancestry_witness.rs 7,509;
+   ffi/types.rs 6,257; ancestry_accounting.rs 6,230; journal.rs
+   6,188; hub/battery.rs 5,799; scene/document.rs 5,703 — 345
+   tracked src files, 414,014 physical lines; the 9th file is
+   4,652, below the bar).
+
+## P0-EDITOR-2-STAGE-2 — the TRS remeasure + the repair-undo options (the owner-decision package, lane-recorded on `ee/p0-trs-remeasure`)
+
+**Item 3 — the corrected measurements (choose-C remeasure).** Both
+original flaws confirmed and corrected: the "rotation" figure read
+the TRANSLATION column (retained as the translation-reconstruction
+CONTROL) and the "shear" grid was an UNSHEARED control (retained
+as the orthogonal-columns CONTROL). The corrected battery
+(`p0e2_s2_the_corrected_trs_decomposition_measurements`):
+- **The analytic shear control**: a parent scaled (2,1,1) × a child
+  rotated 45° about Z — the composed columns' absolute normalized
+  dot reads its constructed **0.6** (the original battery measured
+  2.31e-7 noise on a clean transform).
+- **The condition table (the determinant floor FALSIFIED
+  empirically)**: a well-conditioned uniform 0.2 scale (det 0.008,
+  condition 1) reconstructs to **3.8e-6** world error / **8.9e-8**
+  rotation error — the proposed 1e-2 determinant floor would
+  FALSELY REFUSE it; a badly-conditioned (1e-6, 1e6, 1) (det 1,
+  condition 1e12) breaks at **1.4e4** / **1.32** — the floor would
+  FALSELY ADMIT it. **The PROPOSED refusal semantics (for
+  ratification)**: refuse on the extracted scale's CONDITION
+  (max-axis/min-axis > ~1e6) or any non-finite axis — never on the
+  determinant; well-conditioned small scales stay admissible.
+- **The independent metrics**: the orientation error is the
+  recovered rotation MATRIX against the child's own (cell-max, no
+  Euler extraction, no atan2 — deterministic); the scale and world
+  errors per axis.
+- **The deep costs (p50/p99)**: the depth-1 p50 spans
+  **2.07–5.24 µs** across runs (the shallow-compose timing's own
+  variance — ranges quoted, the producing logs retained); the
+  deeper depths stable and LINEAR (~109 µs p50 at depth 64); the
+  p99/p50 ratio spans **1.10–3.11×**.
+- PRESERVED: the 1e-3 per-axis translation rule (#283's ratified
+  boundary) and the translation-only byte order (the
+  bit-preservation fast path).
+
+**Item 2 — the repair-undo options (RETURNED, never self-decided).**
+The repro (verified): a legacy zero-scale save repaired through
+`set_object_scale` mints `SceneOp::Scale{before: [0,1,1]}`; the
+undo re-enters the op-kind-agnostic zero door and refuses — the
+history stuck at the repair forever. **The two owner options**:
+1. **HISTORY-ONLY RESTORATION** (the handoff's preference if
+   authorized): the history route (`apply_history_inverse/forward`
+   + the journal walk) restores the recorded preimage verbatim
+   (including a zero axis); the value door refuses only NEW edits.
+   Undo returns the document to the repairable legacy state.
+2. **THE EXPLICIT REPAIR BOUNDARY**: the repair marks a visible
+   boundary the undo refuses to cross with an explicit outcome
+   (never a bare repeated refusal; the history before the boundary
+   preserved and inspectable).
+Both keep new zero-scale edits illegal (the standing door).
+---
+
+## R02-REPLAY-NAN-ANCHOR — the replay doors' nonfinite + anchor-policy rulings (2026-12-19, at `effbc385`/`9a1cf3be` on `ee/replay-nan-anchor`; the owner's handoff items 1+2, the TOCTOU review of item 3)
+
+**The defects.** (1) A report whose `snapshot: crate-translation`
+word carries nonfinite f32 bits (NaN `7fc00000`, ±inf) decodes — the
+word is eight lowercase hex characters — but the session it names
+cannot exist: `PlaySession::start`'s authored crate refuses the
+non-finite center at body admission
+(`DynamicBody::admit` → `BodyAdmissionError::NonFinite`), so in debug
+the spawn-form `debug_assert` fires and in release the invariant
+crate body is silently absent and `session_crate`'s `expect`
+panics at the first composed tick (`app/play.rs:298:10`, exit 101 —
+the handoff's demonstrated shape, reproduced at BOTH doors: the
+full verify's `PlaySession::start(report.snapshot)` and the seek
+path's tick-0 anchor, the same unguarded call). The refusal escaped
+the verdict contract entirely. (2) The seek anchor's
+continuation-state validation (G, the D2-F-24 Stage-2 record above)
+compared six fields but not the TRACE-RECORDING POLICY byte the
+checkpoint wire carries at the driver block's +145 (file offset 333
+on a boundary-90 file): corrupting ONLY that byte left the
+exact-boundary seek reporting `match` exit 0 (the boundary's own
+digests still matched; the policy touched nothing the comparison
+read) with the first divergence surfacing only at tick 91 — an
+incompatible recording policy is continuation-affecting state (a
+resumed recorder that stops appending trace entries diverges from
+the report's per-tick digests on the FIRST replayed tick) and must
+fail AT the anchor.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **THE NONFINITE ADMISSION LIVES AT THE PARSE BOTH DOORS SHARE.**
+   The gate is the strict report parse (`replay_report.rs`), not the
+   `PlaySession::start` signature: the seek verifier already runs
+   the full verify's admission sequence verbatim
+   (`load_and_admit`), so one gate closes both doors before any
+   session state exists — and the refusal class is the EXISTING
+   schema family (`Verdict::Schema`/`Malformed`, exit 3, the same
+   class a non-hex word already takes), so no verdict class, output
+   line shape, or exit code is added (valid packages carry finite
+   words only; the recorder writes the canonical translation's
+   bits). The constructor-signature alternative (a `Result`
+   return) was rejected: every other `PlaySession::start` caller
+   passes authored or fixture constants already admitted finite
+   (the editor's numeric door filters `is_finite` at parse; the
+   CLI's `--app move` likewise), so the reachable class is the
+   package door alone — a signature ripple through the hub, the
+   fixtures, and every battery would buy zero new coverage.
+2. **EVERY f32 WORD THE REPORT CARRIES TOWARD THE SIMULATION IS
+   GATED — THE SCRIPT'S LOOK PAIR INCLUDED.** The snapshot's three
+   axes and each segment's look-yaw/look-pitch refuse typed on any
+   nonfinite bit. The engine's own CORE-04 sanitation
+   (`finite_or_zero` at every look application seam — the pending
+   buffer, `step_player`, the presentation read) is retained for
+   the LIVE input path; a PACKAGE is a recorded artifact, and its
+   words are either a faithful record or a typed refusal — never a
+   laundered replay (on the canonical script a NaN look word is
+   behaviorally identical to the honest zero delta, so without the
+   gate a doctored script word would verify `match`; the digests
+   bind execution truthfully, but the owner's requirement is a
+   typed rejection of ALL nonfinite inputs before simulation, and
+   the gate satisfies it literally). Checkpoint-carried nonfinite
+   floats stay fail-closed WITHOUT new gates: a NaN player state
+   cannot satisfy the restore's state==last-trace-entry consistency
+   (`NaN != NaN`), a NaN pending/look word diverges bit-wise from
+   the expected continuation AT the anchor, and the dynamics
+   admission refuses non-finite body fields typed
+   (`BodyAdmissionError::NonFinite`).
+3. **THE TRACE POLICY JOINS `DriverContinuation` — THE G SHAPE,
+   FORMAT-FREE.** The comparison struct (never the wire) gains
+   `record_trace`; `continuation()` carries the driver's policy;
+   `expected_scripted_continuation` derives it ON (the recorder's
+   scripted path never disables per-tick recording — the driver
+   constructs trace-on and only the interactive loops turn it off,
+   `set_trace_recording`'s every caller enumerated); the anchor
+   comparison and the divergence payload (`t1`/`t0`) cover it. A
+   doctored policy byte reports `Execution` divergence AT the
+   boundary in the `driver-look` domain — the DIVERGENCE form, not
+   a new refusal class, mirroring G's owner-sanctioned shape (the
+   wire is unchanged; every recorder-produced checkpoint and every
+   valid legacy package still admits — the byte-stability and
+   double-record batteries pin it).
+4. **THE CONTINUATION-AFFECTING FIELD ENUMERATION IS CLOSED AT
+   SOURCE** (the charter's "check ALL continuation-affecting
+   fields"): the trace digest covers the state's
+   position/velocity/on-ground/camera-mode and the whole history at
+   the boundary; the G fold covers yaw/pitch; the policy comparison
+   covers `record_trace` (this lane); the dynamics digest covers
+   the world; the restore's accounting invariants plus the
+   `Counters` boundary check pin the counters. OUT of the class,
+   with reasons: `previous_state` is presentation-only (E9: no
+   simulation or digest surface reads it; each tick overwrites it),
+   and the driver's `refused_steps`/`headless_ticks` are
+   accounting-only on the verify drive (the session's intent
+   closure is row-indexed; `run_headless`'s own index parameter is
+   ignored by the session's drive) — a doctored value in either
+   yields an honest `match` over a field nothing on the verified
+   path reads.
+5. **THE METADATA-VS-READ TOCTOU: REVIEWED, REPORTED, NOT
+   IMPLEMENTED** (the charter's verb for item 3; the handoff's
+   "REVIEW, then owner"). The gap is real: the L2 bounded read is
+   stat (`fs::metadata`) → ceiling → refuse → `std::fs::read`, and
+   the read opens the path fresh and allocates by the file's ACTUAL
+   size at read time — a grow-or-replace between the stat and the
+   read exceeds the intended allocation bound (the VERDICT is never
+   wrong: `restore_checkpoint` re-checks the bytes against the same
+   ceiling, so oversized content refuses `OverBudget` after the
+   read; the escape is the allocation). The owner's named fix shape
+   is confirmed FORMAT-FREE and ready: one opened handle (the inode
+   pinned against replacement), a read capped at the ceiling plus
+   exactly ONE overflow byte (growth caught, allocation bounded),
+   the existing `OverBudget` class carrying the refusal — existing
+   batteries unmoved (a padded file's stat already refuses
+   pre-open). The ~10-line implementation confined to `seek_anchor`
+   dispatches on the owner's word; the review + spec live at
+   `~/.local/state/opencode/replay3-evidence/README.md`.
+
+**The evidence.** RED `effbc385` (5/5 failing at `7bc43b19`: the
+lib charter shape + the sweep's seventh arm reporting `match` over
+the doctored policy byte; the CLI policy witness exit 0; both
+nonfinite doors exit 101 — debug at `play.rs:535`, release captured
+at `play.rs:298:10`); fix `9a1cf3be`; the gate logs at the head in
+`~/.local/state/opencode/replay3-evidence/` (suites, clippy ×3, doc
+legs, the g1 count measurement). Count movement (+4, all in the g1
+shard, platform-uniform): engine-slice lib 655→656, replay_seek
+9→11, replay_transfer 12→13; engine-core 522 unmoved.
+
+---
+## DEAUTH-ATAN2 — the deterministic angle recovery (the owner's handoff item-2 choose-A; lane-recorded on `ee/deterministic-atan2`)
+
+**The directive** (the Dec-16 handoff's Pod-brief item 2, the
+owner's word): "Deterministic authoring — choose A. Implement
+bounded-error in-tree `atan2` using existing conventions. Cover
+signed zero, quadrants, ±π and snap boundaries. Trace camera and
+pointer math, including host `tan` and `hypot`. Compare identical
+camera, extent, pointer events, snap, saved bytes and reload on
+Windows, Linux and macOS. Mark missing evidence open." This entry
+records the four deliverables and their rulings; the trace's own
+in-source home (the census, the dispositions, the protocol) is
+engine-slice `app::input_math`'s module banner, and the contract's
+home is engine-core `trig`'s banner.
+
+**Ruling 1 — the in-tree atan2 (engine-core `trig`, re-exported at
+the crate root beside `sin_cos`).** The `sin_cos` construction
+discipline, verbatim: f32 in, exact f64 widening, fixed-order
+correctly rounded IEEE `f64` arithmetic (no contraction), ONE
+`f64 → f32` narrowing — bit-portable on every platform, debug and
+release, no platform-VARIANT trig libm on the path. The tables are
+FDLIBM `e_atan2.c 1.3 95/01/18` and `s_atan.c 1.3 95/01/18`
+transcribed the `sin_cos` way (verbatim decimals, the battery
+pinning each constant's hex bit image); the FIVE recorded
+deviations and their reasons live in `trig`'s provenance block
+(the dropped `|x| < 2⁻²⁹` early return, the caller-held sign
+reduction, the dropped `x == 1` shortcut, the dropped
+ratio-magnitude branches — an f32-widened pair's ratio lives
+entirely inside f64's exponent range — and the dropped `pi_lo`
+two-sum refinements, the `k_cos` `qx` deviation's own
+eight-orders-of-margin rationale). **The bounded-error budget is
+MEASURED, not asserted**: max distance vs the correctly rounded
+reference (the host f64 libm `atan2` narrowed once) = **0 ulp over
+the stratified pair grid** (every sign × exponent ×
+mantissa-stratum class of both arguments, crossed) and **1 ulp
+over ~2.2·10¹⁰ full-axis exhaustive comparisons** (every f32 bit
+pattern of one argument against five fixed others; the `#[ignore]d`
+release leg `atan2_full_axis_exhaustive_sweep_vs_the_reference`,
+the derivation probe retained with the lane's evidence). The
+batteries pin: the table bit images; the signed-zero law, the zero
+axis and the infinity table BIT-EXACT (±π exactly, sign of the
+zero `y`; `−0.0` `x` counts by its sign bit); the 20-row golden
+table (every row corroborated by the f64 oracle — including the
+ring-class row where the HOST f32 seam is 1 ulp OFF the route);
+the bit-odd symmetry; the snap-grid rung-stability law (the
+recovery never flips a snap rung — the composed law through the
+real `wrap_angle`/`snap_to_step` pinned in engine-slice); and the
+grid bounded-error battery. For scale, the honest context: the
+HOST f32 `atan2` this route replaces measured 1 ulp off the same
+reference on **~18% of the exhaustive census pairs** (glibc's own
+`atan2f` knife-edge roundings, before the Windows UCRT's and
+Apple's are consulted) — the residual was real, not theoretical.
+
+**Ruling 2 — the gizmo seam swap (COORDINATED with the p0e2
+lane).** `gizmo::ring_angle`'s angle recovery — the ONE recorded
+residual on the authored-rotation path (P0-EDITOR-2-PHASE-2 item
+6) — is `engine_core::atan2(across, along)`. The gizmo file is the
+p0e2 lane's primary surface: at this lane's read their in-flight
+WIP touched `hub/battery.rs` only (no gizmo conflict), and the
+gizmo diff is EXACTLY the call plus the three residual
+doc-truth sites (the module banner, `ring_angle`'s doc, the one
+test comment) — no other gizmo change, per the charter's
+coordination clause; the swap's conflict surface at their next
+landing is theirs to sequence, and this entry is the relay. **The
+swap is a chartered, measured authored-byte movement**: the RED
+witnesses fail at the base on the exact knife-edge bits (the seam
+witness: host `0xBF6AE140` vs the route's `0xBF6AE13F`; the
+machine-level ring-gesture witness on a swept divergent pixel —
+130 of 1200 swept ring targets diverge, the witness's pixel
+measuring host `0x40067AB7` vs the route's `0x40067AB6`) and pass
+at the swap; reopening stored rotations does not rerun the gesture
+(the save path reads authored values), so existing saves are
+untouched — only gestures authored after the swap take the
+route's bits.
+
+**Ruling 3 — the camera/pointer input-math trace (the
+dispositions).** The chain: pixel → the pick ray
+(`viewport::pointer_ray_for`: `waypoint_orientation`'s host
+`atan2`/`hypot` for the aim, the bit-portable `sin_cos` basis, the
+host half-FOV `tan`) → the drag math (pure fixed-order f32; the
+ring's angle recovery — now the in-tree route) → `wrap_angle` and
+`snap_to_step` (libm-free) → the authored triples → the save
+encoder (platform-uniform by its own pins). Dispositioned: the
+ring seam SWAPPED (ruling 2); **the pointer ray's host `tan`,
+`waypoint_orientation`'s `atan2`/`hypot` — the OPEN marker**:
+they feed the projection and the pick TOGETHER (the
+projection/pick identity is the shared host call, `viewport`'s own
+record), so closing them moves the rendered view and every
+authored-byte path at once — a single owner-level semantic
+decision, not a lane's convenience swap (the in-tree `atan2` now
+exists for the aim's `atan2` pair, but swapping it alone would
+move bytes without closing the class — `tan` and `hypot` would
+remain — the half-closed state this ruling declines). The census
+witness measures the class per platform: on THIS libm the fixture
+camera's 64-pixel sweep shows **0 disagreements** with a fully
+bit-portable counterfactual (fixture-benign on glibc) while the
+ring-seam census showed the class is population-real — the OPEN
+marker stands on the population evidence, and the protocol below
+carries the per-platform measurement.
+
+**Ruling 4 — the cross-platform byte-comparison protocol
+(Windows/Linux/macOS; the missing legs MARKED OPEN).** The
+compared artifact: the authored TRIPLES' f32 bit images a FIXED
+gesture script mints (the born fixture camera, the extent
+780×460, one selection press, a ring drag, a scale-shaft drag, a
+translate-shaft drag under the snap config 0.5 / 15° / 0.25, the
+releases) — triple bit-identity IS saved-byte identity (the
+encoder below is platform-uniform by its own pins; the reload leg
+proves the round trip: reopen restores the exact bits and the
+unchanged document re-saves as the same-encoding no-op). The
+commands live in `app::input_math`'s banner (the lib leg with
+`--nocapture`, and the release exhaustive sweep); the Linux legs
+RUN at this landing — authored bits `translation [3f000000,
+00000000, 00000000] · rotation [00000000, bf490fdb, 00000000] ·
+scale [3fc00000, 3f800000, 3f800000]` (the snap grid's own
+products: 0.5, −3×15° = −π/4, 1.5), in-process repetition
+bit-identical, reload identity + the no-op HOLD, the pointer-ray
+census 0/64 — **Windows and macOS are MARKED OPEN** (the pod runs
+Linux only): their legs run the same two commands and compare
+these lines; until then the cross-platform claim is exactly as
+wide as the Linux evidence.
+
+**Counts (the lease, relayed — never self-pinned):** engine-core
+lib 522/0/1 → **528/0/2** (+6 passed, +1 ignored protocol leg —
+the CORE shard composes 801/2/25 → **807/3/25** Linux, 730/1/18 →
+**736/2/18** Darwin, platform-uniform); engine-slice g1 **1059/53/63
+→ 1064/53/63** (+5, MEASURED with the workflow's verbatim command
+and awk, zero failures — Windows composes 1055 → 1060); the
+headless sqlite leg **unmoved** (the module is presentation-gated,
+322/0/2 at the lane head, zero failures); the integration
+batteries unmoved (cli_corpus 29, pp_b1_backup 34, replay 5/9/12,
+sample_alpha 6, session 10). Gates at the lane head: fmt 0,
+clippy ×3 0 (workspace all-targets / slice no-default lib+bins /
+slice sqlite all-targets), both RUSTDOCFLAGS doc legs 0, docs gate
+0, count selftest 0.
+
+**Out of scope, named:** the pointer-ray closure (ruling 3's open
+marker — the owner's projection+pick decision, the census and the
+protocol now measure it); an in-tree `tan`/`hypot` (same decision
+class); the WGSL `atan2` (the shader-language builtin, untouched);
+the renderer's `planar.rs` camera constants (fixed literals, not
+input math). **A boundary note the trace surfaced honestly:** the
+ENCOUNTER runtime's look-at pose (`encounter_frame.rs`'s
+`(-x).atan2(-z)` + `y.atan2(hypot)`, mirrored in the benchmark)
+rides host `atan2`/`hypot` with NO in-source residual record —
+it is a RUNTIME sim surface (playback/fingerprint territory, not
+authored bytes), outside this charter's input-math trace, and it
+carried no residual documentation before this entry named it; the
+fingerprints' cross-platform exposure there is the runtime
+determinism program's question, not this landing's (the sin_cos
+landing's own scope discipline), and it is recorded here so the
+next runtime-determinism lane finds it.
+
+## G01-COOK-BOUNDARY — the source→offline cook→runtime design + the rendered mip fixture + the one-shop experiment (2026-12-17, lane-recorded on `ee/g01-cook`; the owner's ruling 6 "choose B")
+
+**The design.** The full architecture record lives at
+`docs/engineering-excellence/G01-COOK-BOUNDARY.md` (the boundary as
+measured today, the proposed source→cook→runtime split, the
+invariants, the migration ladder — every step ratification-gated).
+The rulings this lane records:
+
+1. **THE COOK IS THE RUNTIME'S OWN PURE FUNCTIONS RELOCATED, NOT A
+   NEW DECODER.** The offline cook = the same public
+   `generate_mip_chain` + `plan_texture_upload` table run at
+   authoring time; byte-determinism across the boundary is the
+   design's central invariant (the runtime admission's digest check
+   pins it; a stale or corrupted artifact refuses typed, never
+   renders wrong). No codec, no new dependency (RGBA8 stays), no
+   format change without returning to the owner first (the #293 G
+   law).
+2. **LICENSING + SOURCE HASHES LIVE OUTSIDE RUNTIME DATA.** The
+   source manifest carries identity/licensing; the cooked artifact
+   carries only content + digest. (The charter's explicit law.)
+3. **THE SHARED-SAMPLER RESIDUAL IS NOW RENDERED EVIDENCE, NOT JUST
+   SOURCE ANALYSIS.** The fixture demonstrates both orders: a
+   world-material-first scene serves every chain (the deep pose
+   samples the 1×1 level exactly; 9 distinct served colors across
+   the moving sweep), and a pixel-art-first scene STRANDS every
+   chain at LOD 0 — every sampled pixel a base texel at every
+   distance (the #292 maxLod residual through the first-asset
+   immutable-sampler law, `corner.rs`'s `upload_plans.first()`).
+   The SAMPLER-LOD ruling 4's "no local Vulkan on this pod" no
+   longer bounds the FIXTURE class: the lane assembled a user-local
+   lavapipe stack (the CI's own driver class) under `/tmp/opencode`
+   — the legacy corner battery runs green on it, and this fixture
+   with it. Correctness-class evidence on a software rasterizer,
+   never owner-hardware performance evidence.
+4. **THE SAMPLER-POLICY BOUNDARY IS AN OWNER CHOICE WITH OPTIONS
+   RECORDED** (per-material immutable samplers — recommended, the
+   manifest declares the policy; non-immutable per-material
+   samplers; role-split pass families). NOTHING implemented.
+5. **THE ONE-SHOP + THE 40 m STREET CHARTER ARE PROPOSALS ON
+   MEASURED (SOFTWARE-RASTERIZER) NUMBERS** — the street's
+   256–1,536 MiB and 12 ms GPU / 10 ms CPU p99 figures remain
+   HYPOTHESES; streaming (drive away/reverse/teleport/return)
+   before a playable district; asset purchases/codecs/dependencies/
+   hardware/budgets all DEFERRED (the charter's explicit list).
+
+**The evidence.** The fixture + one-shop + five pure tests green
+(exit 0; `~/.local/state/opencode/g01-evidence/
+fixture-device-lavapipe-final.log`); the legacy corner +
+orientation batteries green at the fixture's tree (the unchanged
+proof); the gates in the PR body; the count lease (the new binary
++5 passed / +2 ignored / +1 result line, platform-uniform) relayed
+for the orchestrator's listing + pins.
+
 
 ## Engineering charter
 

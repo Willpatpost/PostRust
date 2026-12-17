@@ -258,7 +258,7 @@ fn selected_world_bounds(state: &ProjectScreen) -> Option<([f32; 3], [f32; 3])> 
     let held = state.edit.held();
     let working = state.edit.translation();
     if !state.placement_holds(id, translation) {
-        return viewport::object_world_box(objects, held, working, id);
+        return viewport::object_world_box(objects, held, working, state.edit.pending_poses(), id);
     }
     let object = objects.iter().find(|object| object.id == id)?;
     let mut bounds: Option<([f32; 3], [f32; 3])> = None;
@@ -279,7 +279,9 @@ fn selected_world_bounds(state: &ProjectScreen) -> Option<([f32; 3], [f32; 3])> 
             }
         });
     }
-    bounds.or_else(|| viewport::object_world_box(objects, held, working, id))
+    bounds.or_else(|| {
+        viewport::object_world_box(objects, held, working, state.edit.pending_poses(), id)
+    })
 }
 
 /// Opens the desktop hub and closes the active campaign before returning.
@@ -549,6 +551,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     objects,
                     held,
                     working,
+                    state.edit.pending_poses(),
                     selected,
                     &holds,
                 );
