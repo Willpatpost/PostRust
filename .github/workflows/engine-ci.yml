@@ -3115,14 +3115,20 @@ jobs:
           # 1068/53/63 at the final head e2e7fa86 (the workflow's
           # verbatim command + awk, the log retained); Windows
           # composes +1; the heavy sum 1430 -> 1431.
-          expected=1073
+          # (g01+deauth composition, 2026-12-19) BOTH the G01
+          # fixture's +5 AND the atan2 battery's +5 are PLATFORM-
+          # UNIFORM, composing post-#303 main's 1068 -> 1078 Linux;
+          # Windows 1064 + 10 = 1074 (the CI-measured Windows actual;
+          # the census prose's -7+3 holds: 1078-7+3=1074); the heavy
+          # sum 1431 -> 1441.
+          expected=1078
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): (g01 post-#303 re-sync) 1073 - 7 + 3 = 1069. Linux is the canonical count,
+          # only): (g01+deauth composition) 1078 - 7 + 3 = 1074. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3134,7 +3140,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1069 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1074 ;;
           esac
           expected_ignored=55
           expected_results=64
