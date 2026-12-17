@@ -4554,7 +4554,18 @@ through checkpoint-210 = 5,802 B; 21,210 B retained total against
 the report's 13,540 B); the worst seek replays 29 ticks (a cadence
 span minus one); seeks below the retained window anchor at the
 report's own tick-0 snapshot (the full-replay fallback — nothing is
-unreachable, only slower). Rejected: retaining every boundary
+unreachable, only slower). **[DOCS-RECON event-time annotation
+(2026-12-19, `7bc43b19`, PR #298):]** the 29-tick figure above holds
+only for seeks at or above the first retained boundary; on the
+canonical 210-tick fixture (boundaries {90, 120, 150, 180, 210} —
+{30, 60} pruned) the worst seek BELOW the window is 89: seeking tick
+89 anchors at the tick-0 snapshot and replays 89 ticks
+(`from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0; the
+in-window worst stays 29 — seek 119 anchors at checkpoint 90; both
+re-measured at `7bc43b19`, evidence
+`~/.local/state/opencode/docsrecon-evidence/replay-seek-89.log`).
+See [DOCS-RECON](#docs-recon--the-2026-12-19-documentation-reconciliation-m01).
+Rejected: retaining every boundary
 (retention ∝ run length — the unbounded-growth class) and a
 coarser cadence (a worse worst-case seek window for the same
 per-tick cost). The retention bound makes the package's checkpoint
@@ -5635,11 +5646,26 @@ refusals):**
    - **Rotation/composition round trip** (world = parent × local
      then the analytic inverse back — the reparent's own
      arithmetic): max error **1.91e-6** → PROPOSED bound 1e-4
-     (a ~50× margin).
+     (a ~50× margin). **[DOCS-RECON annotation (2026-12-19):]** the
+     battery's grid for this figure carries an identity-rotation
+     unit-scale child and the measured error reads only the
+     TRANSLATION column (`recovered[3][axis]`, scene.rs:2483-2485
+     at `7bc43b19`) — the figure is a TRANSLATION-COLUMN residual
+     (the rotation itself returns by the exact transpose, zero
+     rotation error by construction). Kept as the correctly-named
+     translation-recovery CONTROL; no rotation-error metric exists
+     in the battery.
    - **Shear** (the composed linear part's orthogonality residual
      under nested rotated non-uniform scales — the
      decompose-ability boundary): max **2.31e-7** → PROPOSED bound
-     1e-5.
+     1e-5. **[DOCS-RECON annotation (2026-12-19):]** the grid
+     composes a parent rotation at UNIT scale with a child rotation
+     under a DIAGONAL scale (scene.rs:2491-2512 at `7bc43b19`) —
+     its columns are orthogonal in exact arithmetic, so the figure
+     is an UNSHEARED CONTROL (the orthogonality meter's
+     floating-point noise floor), not a shear measurement; a true
+     shear case (a non-uniform scale OUTSIDE a rotation) is
+     unwitnessed in the battery.
    - **Near-singularity** (the analytic inverse's reconstruction
      error vs the scale product): < 3.1e-5 for products ≥ 7.8e-3,
      degrading below ~5e-4 products → PROPOSED determinant floor
@@ -5697,6 +5723,84 @@ rotated/scaled parents, the shear refusal at the PROPOSED
 tolerance); the Local-frame relaxation (the composed basis under
 rotated ancestors — the E-boundary's escalation resolves when the
 composed basis lands); the bit-portable atan2 (item 6's proposal).
+
+## DOCS-RECON — the 2026-12-19 documentation reconciliation (M01)
+
+**Status: DELIVERED — the M01 docs-only charter (the handoff report
+§4's M01 specifics); every number below re-measured by the lane at
+the stated tree, commands + exits in
+`~/.local/state/opencode/docsrecon-evidence/`. Corrections APPEND
+(event-time annotations at the site; the dated history is preserved
+verbatim — pre-e6-4 figures stay dated by tree).**
+
+1. **THE DEPENDENCY-CENSUS TRUTHS (production / build / dev
+   distinguished).** At main `7bc43b19`
+   (`bash scripts/dep-census.sh`, exit 0, all five green):
+   **4/4/0/12/50** — default (sqlite + presentation) 4, presentation
+   without sqlite 4, local-only 0, default including build-deps 12,
+   Cargo.lock unique externals 50. The composition, measured:
+   production is the SDL3 boundary (`bitflags`, `libc`, `sdl3`,
+   `sdl3-sys`); the build-inclusive shape adds the vendored-SDL C
+   toolchain (`cc`, `cmake`, `find-msvc-tools`, `pkg-config`,
+   `rpkg-config`, `sdl3-src`, `shlex`, `vcpkg`); the lock's
+   remaining 38 are dev-side — the 32-crate naga oracle chain
+   (engine-renderer's `[dev-dependencies]` only; `cargo tree -i
+   naga` names exactly that) and six SDL satellite source crates no
+   current resolution reaches (`cargo tree -i --target all` finds
+   no requirer). The E-6 candidate (#291, `ee/depelim-e6`) measures
+   **4/4/0/12/18** at both its handoff head `f6f0445f` and the
+   current head `f71314ed` (exit 0 each; the lock drops 50→18 —
+   exactly the 32-name naga chain leaves, comm-derived). Fixed
+   surfaces: the root README's crate graph + census paragraph, the
+   engineering index's crate table (the stale `ash` entry — retired
+   at E-5 `57fc375f` — removed; the stale "naga for build" claim
+   corrected to the in-tree `engine-wgslc` build + dev-only naga),
+   the register's determinism-pins census, the E-6 rows, and the
+   scoreboard chain (each appending the current figures; the dated
+   `4/4/0/43/52`/`7/7/0/45/55` records preserved).
+2. **THE 29-TICK WORST-SEEK CLAIM CORRECTED** (the
+   REPLAY-CHECKPOINTS Trade 2 annotation above): 29 holds only at
+   or above the first retained boundary; below the window the
+   canonical fixture's worst seek is 89 replayed ticks
+   (from-checkpoint 0). Measured at `7bc43b19` on a freshly recorded
+   canonical package (210 ticks, 5 checkpoints): seek 89 →
+   `from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0;
+   seek 119 → `from-checkpoint 90, replayed-ticks 29`, exit 0.
+3. **THE TRS MEASUREMENT DESCRIPTIONS RENAMED** (the
+   P0-EDITOR-2-PHASE-2 ruling-5 annotations above): the 1.91e-6
+   figure is a TRANSLATION-COLUMN residual (the grid's child is
+   identity-rotation unit-scale and the error reads
+   `recovered[3][axis]`); the 2.31e-7 figure is an UNSHEARED CONTROL
+   (parent-rotation-unit-scale × child-diagonal-scale — orthogonal
+   columns in exact arithmetic). Both grids KEPT as correctly-named
+   CONTROLS per the ruling; no scale-error or true-shear metric
+   exists in the battery and neither proposed tolerance is
+   enforced. **Residual disclosed:** the same mislabels live in the
+   battery's in-source comments (scene.rs:2451-2455,
+   :2487-2490) — a code-file touch OUTSIDE this docs-only charter,
+   named here for the owner's routing.
+4. **THE DRIFT-CHECK PROPOSAL** — [DRIFT-CHECK-PROPOSAL.md]
+   (DRIFT-CHECK-PROPOSAL.md): a reproducible register-vs-tree check
+   (design only, PROPOSED for the owner's ratification — no
+   enforcement lands without it; builds on the #293 G law's
+   validate-on-every-use shape). **Residual disclosed (the #298
+   review's LOW):** the proposal doc sits in NEITHER
+   `ci-docs-gate.sh`'s ENTRY_DOCS NOR `engine-ci.yml`'s pull_request
+   paths, so a future PR touching only it arrives with no required
+   checks (the #230/#264 no-checks class) — naming it here is this
+   lane's whole remedy (CI changes explicitly out); the ratification
+   lane adds it to both when it touches scripts/workflow anyway.
+5. **EXPLICITLY OUT (owner decisions, never this lane's):**
+   AGENTS.md's "six direct" statement vs the measured 4/12 (the
+   owner's reconciliation); CI changes; periodic automation; the
+   eight-file splitting (exclusion_tests.rs 9,919;
+   recovery_classification.rs 8,063; ancestry_witness.rs 7,509;
+   ffi/types.rs 6,257; ancestry_accounting.rs 6,230; journal.rs
+   6,188; hub/battery.rs 5,799; scene/document.rs 5,703 — 345
+   tracked src files, 414,014 physical lines; the 9th file is
+   4,652, below the bar).
+
+---
 
 ## R02-REPLAY-NAN-ANCHOR — the replay doors' nonfinite + anchor-policy rulings (2026-12-19, at `effbc385`/`9a1cf3be` on `ee/replay-nan-anchor`; the owner's handoff items 1+2, the TOCTOU review of item 3)
 
