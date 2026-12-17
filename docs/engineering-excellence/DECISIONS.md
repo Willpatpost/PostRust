@@ -5234,6 +5234,65 @@ integrity scheme or verified reconstruction — BACK TO THE OWNER BEFORE
 IMPLEMENTATION). L3 binds the v2-anchor crossing landing. The L5/L6 follow-up
 inventory is its own measured-proposal document before any numbers.
 
+**THE STAGE-2 ENFORCEMENT RECORD (delivered on `ee/restore-limits-enforcement`,
+the one-writer lane, RED-first, NO format change anywhere):**
+- **L1** — the 124-byte ceiling at BOTH play-restore doors
+  (`restore_dynamics_state` and the checkpoint door's blob), typed
+  `RestoreDynamicsError::OverBudget`, BEFORE decode; shorter malformed inputs
+  keep the decoder's classes (the truncated snapshot stays
+  `Decode(Truncated)`). The two-body public witness re-pointed per the
+  owner's precedence ruling (the 181-byte crafted snapshot now refuses
+  `OverBudget` at the public door, the diagnostic change documented at the
+  witness); the multiple-body validation preserved DIRECTLY at the admission
+  layer (`admitted_restored_state`, the exact `MultipleBodies { count: 2 }`
+  arm); the public refusal independently proven session-unchanged
+  (SessionWitness).
+- **L2** — the boundary-consistent ceiling `342 + 26·boundary`
+  (`CHECKPOINT_FIXED_WIRE_BYTES`/`CHECKPOINT_TRACE_BYTES_PER_TICK`, the
+  measured closed form) with CHECKED arithmetic and the typed
+  `CheckpointRefusal::Overflow` arm at `restore_checkpoint`'s HEAD, the
+  `OverBudget` refusal for padded files (the pre-fix trailing-byte class
+  documented Malformed→OverBudget at the witness), AND the BOUNDED FILE READ
+  in `seek_anchor` (the metadata length decides against the ceiling BEFORE
+  any content read — the whole-file-read defect the ratification named,
+  closed). The full matrix witnessed: the exact limit (the recorder's own
+  file), one byte over, the overflow arm, truncation, a valid earlier
+  package.
+- **G** — the anchor's CONTINUATION-STATE validation, format-free (the
+  directive's sanctioned verified reconstruction): the expected driver
+  continuation at a boundary is derived from the report's OWN segment table
+  through the exact `step_player` look application (factored as
+  `engine_core::scripted_look_state` — the honest-anchor equality on every
+  boundary is the no-drift pin), and a doctored anchor reports divergent AT
+  the boundary in the new `driver-look` `SeekVerdict::Execution` domain —
+  never a silent `Match`. The witness covers EVERY compared field through
+  the per-field doctor sweep (the state's yaw and pitch, the two
+  pending-look words, the pending-jump flag, the pose hold — all six stored
+  on the wire, each doctored in its own arm, each asserting the boundary
+  divergence in the look domain). The RED at the pre-lane base: the codex
+  probe's shape reproduced (`red-g-at-base-d5295106.log` — Match at 90,
+  first-diverging 91).
+- **FINDING 3** — the dense-identity admission gates in
+  `DynamicsWorld::decode`: `bodies[i].id == i` (per body) and
+  `next_id == bodies.len()` (the counter), refusing typed as the house
+  `SaveError::Integrity` — the gapped counter and the holed id can no longer
+  decode into a world whose appended bodies the id-based lookup cannot
+  retrieve. RED at the pre-lane base: `red-f3-at-base-d5295106.log` (the
+  gapped counter admits; the Astra probe's unretrievable-appended-body
+  shape). The existing watermark/duplicate/order gates keep their classes
+  (the new gates fire after them).
+- Gates at the lane head: fmt 0, clippy ×3 (default / no-default /
+  sqlite) 0, engine-core lib **519/0/1** (+1: the F3 witness),
+  engine-slice lib **626/0/3** (+4: the L1×2 / L2 / G witnesses;
+  no-default 159/0/0, sqlite 626/0/3), the replay batteries 26/0, docs
+  gate 0 + count selftest 0, both RUSTDOCFLAGS doc legs 0. The RED
+  captures + the gate logs: `~/.local/state/opencode/d2f24-evidence/`.
+- The L5/L6 follow-up inventory (the full-report reads, the asset reads,
+  the checkpoint-dir growth) remains owed as its own measured-proposal
+  document — this lane changed no number on those surfaces (the §1 P2
+  checkpoint-dir-listing observation stands as its recorded starting
+  material).
+
 ---
 
 ## SAMPLER-LOD — the trilinear maxLOD fix (2026-12-18, at `34e73604` on `ee/sampler-lod`; Astra finding 7)

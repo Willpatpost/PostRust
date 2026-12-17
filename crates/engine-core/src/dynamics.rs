@@ -1163,9 +1163,15 @@ impl DynamicsWorld {
     /// every body re-admits through the same typed admission as
     /// construction (the FA-05 law), ids must ascend strictly (no
     /// duplicates, no noncanonical order), the watermark must sit
-    /// above every body id (ids never reuse), every float field must
-    /// be finite, the asleep flag is a 0/1 boolean (every other
-    /// discriminant refuses), and trailing bytes refuse.
+    /// above every body id (ids never reuse), the identity
+    /// allocation must be DENSE — `bodies[i].id == i` with
+    /// `next_id == bodies.len()` exactly, the live writer's own
+    /// invariant (a gapped counter would otherwise mint an appended
+    /// body at a mismatched index, where the id-based lookup could
+    /// never retrieve it — the owner's finding-3 class), every
+    /// float field must be finite, the asleep flag is a 0/1 boolean
+    /// (every other discriminant refuses), and trailing bytes
+    /// refuse.
     pub fn decode(src: &mut Decoder, config: DynamicsConfig) -> Result<Self, SaveError> {
         const SECTION: &str = "dynamics-save";
         src.read_domain(DYNAMICS_SAVE_DOMAIN)?;
@@ -1230,6 +1236,17 @@ impl DynamicsWorld {
                     "dynamics-save/body-id-at-or-above-the-watermark",
                 ));
             }
+            // The dense-identity allocation (the live writer's own
+            // invariant, the owner's finding-3 class): ids mint
+            // ascending from zero with no holes, so this body's id
+            // must equal the index it is about to occupy. A hole
+            // would otherwise leave `body(id)`'s index-based lookup
+            // unable to retrieve the bodies after it.
+            if u64::from(raw_id) != bodies.len() as u64 {
+                return Err(SaveError::Integrity(
+                    "dynamics-save/non-dense-identity-allocation",
+                ));
+            }
             let spec = BodySpec {
                 half,
                 center,
@@ -1244,6 +1261,17 @@ impl DynamicsWorld {
             body.slow_ticks = slow_ticks;
             bodies.push(body);
             last_id = Some(raw_id);
+        }
+        // The identity counter must sit exactly at the dense frontier
+        // (`next_id == bodies.len()`): the live writer mints
+        // `next_id` as the next INDEX, so a counter above the dense
+        // expectation is a gap — `add_body` would mint an appended
+        // body at a mismatched index, where the id-based lookup
+        // could never retrieve it (the owner's finding-3 class).
+        if u64::from(next_id) != bodies.len() as u64 {
+            return Err(SaveError::Integrity(
+                "dynamics-save/identity-counter-not-dense",
+            ));
         }
         src.finish()?;
         let mut world = Self::new(config);
@@ -1739,6 +1767,85 @@ mod tests {
         Body0CenterX,
         Body0Asleep,
         Body1Id,
+    }
+
+    /// FINDING 3 (the owner's 2026-12-18 authorization, the
+    /// physics-identity defect): the identity allocation must be
+    /// DENSE — `bodies[i].id == i` with `next_id == bodies.len()`
+    /// exactly, the live writer's own invariant. A gapped counter or
+    /// a holed id otherwise decodes cleanly and `add_body` mints an
+    /// appended body at a mismatched index, where the id-based
+    /// lookup (`body(id)`) can never retrieve it — the reproduced
+    /// defect (the Astra probe's watermark shape; the scratch
+    /// reproduction retained in the lane's evidence as
+    /// `f3-red-repro-at-f0191204.log`: honest next=1 retrieves, the
+    /// gapped next=2/3 leave the appended body unretrievable).
+    #[test]
+    fn the_identity_allocation_must_be_dense() {
+        let mut world = DynamicsWorld::new(config());
+        world
+            .add_body(&crate_spec([0.0, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        world
+            .add_body(&crate_spec([2.0, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        let mut encoder = Encoder::new();
+        world.encode(&mut encoder);
+        let good = encoder.into_bytes();
+
+        // The gapped counter: the watermark raised above the dense
+        // frontier (2 bodies → the honest counter 2; 3 claims a gap
+        // the live writer never mints).
+        let mut gapped = good.clone();
+        let at = wire_offset(WireField::Watermark);
+        gapped[at..at + 4].copy_from_slice(&3u32.to_le_bytes());
+        let mut decoder = Decoder::new(&gapped);
+        assert!(
+            matches!(
+                DynamicsWorld::decode(&mut decoder, config()),
+                Err(SaveError::Integrity(
+                    "dynamics-save/identity-counter-not-dense"
+                ))
+            ),
+            "the gapped counter refuses typed (the appended body it would mint is \
+             unretrievable by id)"
+        );
+
+        // The holed id: body 1's id raised to 5 with the watermark
+        // raised to cover it — ascending, unique, below the
+        // watermark, but not dense.
+        let mut holed = good.clone();
+        let id_at = wire_offset(WireField::Body1Id);
+        holed[id_at..id_at + 4].copy_from_slice(&5u32.to_le_bytes());
+        let wm_at = wire_offset(WireField::Watermark);
+        holed[wm_at..wm_at + 4].copy_from_slice(&6u32.to_le_bytes());
+        let mut decoder = Decoder::new(&holed);
+        assert!(
+            matches!(
+                DynamicsWorld::decode(&mut decoder, config()),
+                Err(SaveError::Integrity(
+                    "dynamics-save/non-dense-identity-allocation"
+                ))
+            ),
+            "the holed id refuses typed"
+        );
+
+        // The honest dense form round-trips and every appended body
+        // stays retrievable by its id — the retrieval invariant the
+        // gates protect (the index the next append occupies is
+        // exactly the id it mints).
+        let mut decoder = Decoder::new(&good);
+        let mut restored = DynamicsWorld::decode(&mut decoder, config()).unwrap();
+        for expected in 2..5u32 {
+            let id = restored
+                .add_body(&crate_spec([expected as f32 * 2.0, 0.5, 0.0], [0.0; 3]))
+                .unwrap();
+            assert_eq!(id.as_u32(), expected);
+            assert!(
+                restored.body(id).is_some(),
+                "the appended body {expected} is retrievable by its id"
+            );
+        }
     }
 
     fn wire_offset(field: WireField) -> usize {

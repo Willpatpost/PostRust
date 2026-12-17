@@ -1730,11 +1730,17 @@ jobs:
           # (the ladder + pair-law + the original-algorithm oracle;
           # platform-uniform, zero cfg gates): MEASURED 800/2/25 at
           # 3e6dbf79; Darwin composes 726 -> 729.
-          expected=800
+          # (orchestrator repair, 2026-12-19) The chain composition's
+          # split Darwin case (an orphaned ignored/results override +
+          # a stray fi — the CI bash syntax error on all three core
+          # shards) repaired by adopting MAIN's step structure verbatim
+          # w/ the composed values only: core 801 (spineperf's 800 +
+          # the F3 +1), Darwin 730.
+          expected=801
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=729
+            expected=730
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
@@ -3079,14 +3085,19 @@ jobs:
           # battery's +2 rides the unpinned E10 leg): MEASURED
           # 1046/53/63 at 4e030692; Windows composes 1022 -> 1042;
           # the heavy sum 1389 -> 1409.
-          expected=1046
+          # (d2f24 stage-2 sync onto post-#295 main, 2026-12-19) The
+          # COMPOSED g1: p0e2's 1046 + this lane's 4 lib witnesses =
+          # 1050 (MEASURED at the synced tree with the workflow's own
+          # command + awk incl. the --doc leg: 1050/53/63); Windows
+          # composes 1042 -> 1046; the heavy sum 1409 -> 1413.
+          expected=1050
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): 1046 - 7 + 3 = 1042. Linux is the canonical count,
+          # only): 1050 - 7 + 3 = 1046. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3098,7 +3109,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1042 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1046 ;;
           esac
           expected_ignored=53
           expected_results=63

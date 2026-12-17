@@ -372,6 +372,59 @@ fn finite_or_zero(value: f32) -> f32 {
     if value.is_finite() { value } else { 0.0 }
 }
 
+/// The driver's continuation state — the execution-affecting fields
+/// the per-tick trace digest does not cover (G, the owner's
+/// 2026-12-18 directive: the replay-checkpoint anchor validation
+/// compares exactly these against its verified reconstruction). The
+/// look state (yaw, pitch) steers every subsequent tick's movement
+/// frame; the pending inputs are the next tick's queued look/jump;
+/// the pose hold governs the presentation's scripted-pose carry.
+/// Bit-comparable end to end (the anchor validation compares f32
+/// bit patterns, never `==` on floats).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DriverContinuation {
+    /// The state's yaw (radians) — the movement frame's rotation.
+    pub yaw: f32,
+    /// The state's pitch (radians), clamped to ±`pitch_limit`.
+    pub pitch: f32,
+    /// The queued look delta for the next tick (the scripted path
+    /// always consumes fully; the live path accumulates here).
+    pub pending_look: (f32, f32),
+    /// The queued jump edge for the next tick.
+    pub pending_jump: bool,
+    /// Whether the latest scripted pose is held for presentation.
+    pub hold_scripted_pose: bool,
+}
+
+/// The look state (yaw, pitch) a scripted drive reaches after
+/// `ticks` ticks from the given spawn values under `config` — the
+/// EXACT application [`step_player`](crate::player) performs per
+/// tick (the sanitized look delta added to yaw; the pitch clamped
+/// to ±`pitch_limit`), factored so the replay-checkpoint anchor's
+/// verified reconstruction derives the expectation WITHOUT
+/// replaying the physics (G: the report's own segment table plus
+/// the spawn constants determine these values for every package
+/// this build's recorder writes; the honest-anchor equality the
+/// seek battery pins is the no-drift proof — this fold and
+/// `step_player` cannot disagree without a green seek going red).
+pub fn scripted_look_state(
+    spawn_yaw: f32,
+    spawn_pitch: f32,
+    config: &PlayerConfig,
+    ticks: u64,
+    intent_at: impl Fn(u64) -> MoveIntent,
+) -> (f32, f32) {
+    let mut yaw = spawn_yaw;
+    let mut pitch = spawn_pitch;
+    for tick in 0..ticks {
+        let intent = intent_at(tick);
+        yaw += finite_or_zero(intent.look.0);
+        pitch =
+            (pitch + finite_or_zero(intent.look.1)).clamp(-config.pitch_limit, config.pitch_limit);
+    }
+    (yaw, pitch)
+}
+
 /// The config side of the R4/R4b input-validity contract: every
 /// parameter finite, plus the semantic minimums the kinematic
 /// implementation depends on — a POSITIVE `pitch_limit` BELOW the
@@ -782,6 +835,19 @@ impl PlayerDriver {
 
     pub fn trace(&self) -> &[TraceEntry] {
         &self.trace
+    }
+
+    /// The driver's continuation state (the fields the per-tick
+    /// digests do not cover — see [`DriverContinuation`]); the
+    /// replay-checkpoint anchor validation's comparison input.
+    pub fn continuation(&self) -> DriverContinuation {
+        DriverContinuation {
+            yaw: self.state.yaw,
+            pitch: self.state.pitch,
+            pending_look: self.pending_look,
+            pending_jump: self.pending_jump,
+            hold_scripted_pose: self.hold_scripted_pose,
+        }
     }
 
     pub fn set_trace_recording(&mut self, on: bool) {
