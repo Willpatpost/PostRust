@@ -708,6 +708,75 @@ fn the_admission_refusals_extend_to_the_seek_domain() {
     );
 }
 
+/// R02's look-word arm, DOOR 2 (the review round's MEDIUM fold —
+/// the byte-identity twin, both words): a report whose SCRIPT
+/// carries a nonfinite look word refuses typed on the seek path
+/// too, with the refusal's verdict lines BYTE-IDENTICAL to
+/// `--replay-verify`'s (the admission-extension law) — the same
+/// shared parse gate, before any session state exists, before any
+/// checkpoint is touched.
+#[test]
+fn a_nonfinite_script_look_word_refuses_typed_on_the_seek_path() {
+    let package = record_canonical("nan-look-seek");
+    let copied = transfer_package(&package, "nan-look-seek-clean");
+    let report = read_report(&copied);
+    let segment_line_number = report
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.starts_with("segment: "))
+        .map(|(index, _)| index + 1)
+        .expect("the report carries the script's first segment");
+
+    for field in ["look-yaw", "look-pitch"] {
+        let from = format!("{field}=00000000");
+        let to = format!("{field}=7fc00000");
+        std::fs::write(copied.join("report.txt"), report.replacen(&from, &to, 1)).unwrap();
+
+        // Below the retained window: the tick-0 snapshot anchors the
+        // seek — the admission refusal must precede it.
+        let seek = run_binary(&["--replay-seek", copied.to_str().unwrap(), "45"]);
+        let stdout = String::from_utf8_lossy(&seek.stdout);
+        let stderr = String::from_utf8_lossy(&seek.stderr);
+        assert_eq!(
+            seek.status.code(),
+            Some(3),
+            "the nonfinite {field} word refuses typed at the seek door, never \
+             a laundered match (stdout:\n{stdout}\nstderr:\n{stderr})"
+        );
+        assert!(
+            stdout.contains("replay-verify: verdict schema"),
+            "the verdict names the schema domain:\n{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "replay-verify: divergence malformed line {segment_line_number} \
+                 the segment's {field} word 7fc00000 is not a finite f32"
+            )),
+            "the refusal names the field and the word:\n{stdout}"
+        );
+
+        // The admission-extension law: byte-identical to the full
+        // verifier's refusal on the same package.
+        let verify = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+        assert_eq!(
+            String::from_utf8_lossy(&seek.stdout),
+            String::from_utf8_lossy(&verify.stdout),
+            "the {field} refusal is the shared admission surface, byte-identical"
+        );
+
+        // The honest script restored between arms.
+        std::fs::write(copied.join("report.txt"), &report).unwrap();
+    }
+
+    // The honest control: the untouched package still seeks green.
+    let control = run_binary(&["--replay-seek", copied.to_str().unwrap(), "45"]);
+    assert!(
+        control.status.success(),
+        "the honest script still anchors the seek (stdout:\n{})",
+        String::from_utf8_lossy(&control.stdout)
+    );
+}
+
 /// R02 (the owner's 2026-12-19 handoff, item 1 — DOOR 2, the seek
 /// path's unguarded anchor): a report whose SNAPSHOT carries a
 /// nonfinite f32 word is not a form this verifier can replay — the

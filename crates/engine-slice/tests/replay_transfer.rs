@@ -856,6 +856,78 @@ fn a_nonfinite_snapshot_word_refuses_typed_before_any_replay() {
     );
 }
 
+/// R02's look-word arm (the review round's MEDIUM fold — the gate's
+/// teeth pinned): the SNAPSHOT sweep above covers the report's
+/// spawn words; the SCRIPT's look pair gets its own doctor sweep —
+/// every nonfinite class in BOTH words. On the canonical script a
+/// nonfinite look word is behaviorally identical to the honest zero
+/// delta (CORE-04 `finite_or_zero` launders it — the reason the
+/// gate exists at all), so at a tree without the gate this doctor
+/// verifies `match` exit 0 over a doctored report — exactly the
+/// silent deletion the witness must catch.
+#[test]
+fn a_nonfinite_script_look_word_refuses_typed() {
+    let package = record_canonical("nan-look");
+    let copied = transfer_package(&package, "nan-look-clean");
+    let report = read_report(&copied);
+    let segment_line_number = report
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.starts_with("segment: "))
+        .map(|(index, _)| index + 1)
+        .expect("the report carries the script's first segment");
+
+    // Every nonfinite class in BOTH look words — the doctor edits
+    // the FIRST segment line's own field (the words are 8 lowercase
+    // hex characters, so the lexicon admits them and only the
+    // finiteness admission refuses).
+    for (field, class, word) in [
+        ("look-yaw", "NaN", "7fc00000"),
+        ("look-yaw", "positive infinity", "7f800000"),
+        ("look-yaw", "negative infinity", "ff800000"),
+        ("look-pitch", "NaN", "7fc00000"),
+        ("look-pitch", "positive infinity", "7f800000"),
+        ("look-pitch", "negative infinity", "ff800000"),
+    ] {
+        let from = format!("{field}=00000000");
+        let to = format!("{field}={word}");
+        std::fs::write(copied.join("report.txt"), report.replacen(&from, &to, 1)).unwrap();
+        let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{class} in the {field} word refuses typed at admission, never a \
+             laundered match (stdout:\n{stdout}\nstderr:\n{stderr})"
+        );
+        assert!(
+            stdout.contains("replay-verify: verdict schema"),
+            "{class} in {field}: the verdict names the schema domain:\n{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "replay-verify: divergence malformed line {segment_line_number} \
+                 the segment's {field} word {word} is not a finite f32"
+            )),
+            "{class} in {field}: the refusal names the field and the word:\n{stdout}"
+        );
+        assert!(
+            !stdout.contains("verdict match"),
+            "{class} in {field}: the laundered green is dead:\n{stdout}"
+        );
+    }
+
+    // The honest control: the untouched script still verifies.
+    std::fs::write(copied.join("report.txt"), &report).unwrap();
+    let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "the honest script still verifies (stdout:\n{})",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
 /// Rewrites the report's snapshot line with one axis word replaced
 /// (the nonfinite doctor — the exact edit an accident or a hostile
 /// package makes to the plain-text snapshot; the replacement word

@@ -888,13 +888,19 @@ fn parse_report(text: &str) -> Result<Report, MalformedLine> {
         if !fields.intent.look.0.is_finite() {
             return Err(malformed(
                 line_number,
-                "the segment's look-yaw word is not a finite f32",
+                &format!(
+                    "the segment's look-yaw word {:08x} is not a finite f32",
+                    fields.intent.look.0.to_bits()
+                ),
             ));
         }
         if !fields.intent.look.1.is_finite() {
             return Err(malformed(
                 line_number,
-                "the segment's look-pitch word is not a finite f32",
+                &format!(
+                    "the segment's look-pitch word {:08x} is not a finite f32",
+                    fields.intent.look.1.to_bits()
+                ),
             ));
         }
         // Checked accumulation: a hostile tick count in one segment
