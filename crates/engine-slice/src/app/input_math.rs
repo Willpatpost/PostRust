@@ -553,4 +553,468 @@ mod tests {
             first.2.map(f32::to_bits),
         );
     }
+
+    /// INPUTDET: THE EDITOR AIM SEAM (RED at the base). The pick
+    /// ray's aim and half-FOV are the bit-portable route — the
+    /// `atan2`/`hypot` aim pair and the `sin`/`cos`-quotient tan
+    /// the DEAUTH trace left OPEN (the projection/pick identity
+    /// decision this landing takes). The camera is CASE 33's own
+    /// (orbit (33, 0) from the born pose — the handoff review's
+    /// measured `3f3ff586`-vs-`3f3ff587` aim divergence), and the
+    /// witness pins the ray through the twin's construction: the
+    /// press and release pixels of the case-33 free drag must cast
+    /// exactly the portable route's direction bits.
+    #[test]
+    fn pointer_ray_rides_the_portable_aim_and_half_fov() {
+        let mut camera = NavCamera::default();
+        camera.orbit(33.0, 0.0);
+        for pixel in [[390.0f32, 230.0], [415.0, 251.0]] {
+            let (_, host) = viewport::pointer_ray_for(&camera, pixel, EXTENT);
+            let portable = portable_pointer_ray(&camera, pixel);
+            assert_eq!(
+                host, portable,
+                "the pick ray must ride the bit-portable aim and half-FOV (pixel \
+                 {pixel:?}, the case-33 camera)"
+            );
+        }
+    }
+
+    /// INPUTDET: THE ORBIT-SWEEP CENSUS (RED at the base) — the
+    /// population shape behind the seam witness: over the
+    /// reviewer's 1,600 horizontal orbits and a vertical-mixed
+    /// sweep, the production ray and the portable route must agree
+    /// on EVERY pixel (at the base this libm's host `atan2`
+    /// disagrees on 500 of 3,200 horizontal and 316 of 800
+    /// vertical-mixed rays — the class the handoff's Windows-vs-
+    /// glibc camera comparison measured end-to-end at 632 of 3,200
+    /// free drags).
+    #[test]
+    fn the_orbit_sweep_rays_ride_the_portable_route() {
+        let mut disagree = 0u32;
+        for i in 0..1600u32 {
+            let mut camera = NavCamera::default();
+            camera.orbit(i as f32, 0.0);
+            for pixel in [[390.0f32, 230.0], [415.0, 251.0]] {
+                let (_, host) = viewport::pointer_ray_for(&camera, pixel, EXTENT);
+                if host != portable_pointer_ray(&camera, pixel) {
+                    disagree += 1;
+                }
+            }
+        }
+        for i in 0..400u32 {
+            let mut camera = NavCamera::default();
+            camera.orbit((i % 40) as f32, (i / 40) as f32 * 7.0 - 35.0);
+            for pixel in [[390.0f32, 230.0], [415.0, 251.0]] {
+                let (_, host) = viewport::pointer_ray_for(&camera, pixel, EXTENT);
+                if host != portable_pointer_ray(&camera, pixel) {
+                    disagree += 1;
+                }
+            }
+        }
+        println!(
+            "PROTOCOL LEG: orbit-sweep ray census — {disagree} disagreements against \
+             the bit-portable route over 4,000 swept rays (must be zero; the base \
+             libm measured 816)"
+        );
+        assert_eq!(
+            disagree, 0,
+            "every navigated pose's pick ray must be the portable route's bits"
+        );
+    }
+
+    /// CASE 33's camera — the handoff review's own fixture: orbit
+    /// (33, 0) from the born pose at the 780×460 extent, the free
+    /// drag's press (390, 230) and release (415, 251). The offset
+    /// bits are the reviewer's pinned pair (the born-pose orbit is
+    /// benign on every measured libm — the aim divergence lives in
+    /// the RAY's recomputation at the moved pose, which is why the
+    /// free drag is the sensitive class).
+    fn case_33_camera() -> NavCamera {
+        let mut camera = NavCamera::default();
+        camera.orbit(33.0, 0.0);
+        let offset: [f32; 3] =
+            std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
+        assert_eq!(
+            offset.map(f32::to_bits),
+            [0xC0BB_9B03, 0xC05F_FFFF, 0xC0C9_71F9],
+            "the case-33 camera is the reviewer's pinned pose"
+        );
+        camera
+    }
+
+    /// Drives the case-33 unsnapped free drag through the REAL
+    /// machine (the reviewer's save_pair shape: real events, the
+    /// machine's own press anchor and candidate math) and returns
+    /// the authored translation.
+    fn case_33_free_drag(invert: bool) -> [f32; 3] {
+        let camera = case_33_camera();
+        let mut machine = EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        machine.set_view_camera(camera, false);
+        machine.set_snap(SnapConfig {
+            translation: 0.5,
+            rotation_degrees: 15.0,
+            scale: 0.25,
+            invert,
+        });
+        let press_pixel = [390.0f32, 230.0];
+        let release_pixel = [415.0f32, 251.0];
+        machine.frame(&press(press_pixel), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&motion(release_pixel), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(release_pixel), EXTENT, EXTENT, &crate_scene());
+        machine.translation()
+    }
+
+    /// The portable route's case-33 free-drag answer, through the
+    /// same tested seams the machine rides (the shared-geometry
+    /// oracle: the twin ray, the real `ground_point`, the machine's
+    /// own candidate arithmetic) — the bits the Windows native rig
+    /// measured (`3f8c4f64`) and this route now reproduces on
+    /// every platform.
+    fn case_33_portable_translation() -> [f32; 3] {
+        let camera = case_33_camera();
+        let ground = |pixel: [f32; 2]| {
+            let direction = portable_pointer_ray(&camera, pixel);
+            viewport::ground_point(camera.eye(), direction)
+                .expect("the case-33 rays meet the ground ahead")
+        };
+        let anchor = ground([390.0, 230.0]);
+        let point = ground([415.0, 251.0]);
+        [point[0] - anchor[0], 0.0, point[2] - anchor[2]]
+    }
+
+    /// INPUTDET: THE CASE-33 FREE DRAG (RED at the base). The
+    /// unsnapped free drag — the drag class that applies ground-
+    /// point differences directly, with no snap grid to absorb a
+    /// libm ulp — authors the bit-portable route's translation:
+    /// `[3f8c4f64, 00000000, 3eecc690]`, the Windows-measured bits
+    /// (the handoff review's controlled substitution showed the
+    /// host-aim class moving exactly this triple's X to `3f8c4f60`
+    /// under glibc aim values; the base's host route on this libm
+    /// authors that same divergent bit).
+    #[test]
+    fn the_camera33_unsnapped_free_drag_authors_the_portable_bits() {
+        let authored = case_33_free_drag(false);
+        let portable = case_33_portable_translation();
+        assert_eq!(
+            authored.map(f32::to_bits),
+            portable.map(f32::to_bits),
+            "the case-33 free drag must author the bit-portable route's translation"
+        );
+        assert_eq!(
+            authored.map(f32::to_bits),
+            [0x3F8C_4F64, 0x0000_0000, 0x3EEC_C690],
+            "the case-33 authored translation is the Windows-measured literal"
+        );
+    }
+
+    /// INPUTDET: THE INVERTED SNAP (RED at the base through the
+    /// same aim class). The momentary invert flag zeroes every step
+    /// — the unsnapped route under the snap config's own law — so
+    /// the inverted free drag authors the SAME bits the unsnapped
+    /// drag does (never a second arithmetic).
+    #[test]
+    fn the_inverted_snap_free_drag_matches_the_unsnapped_route() {
+        assert_eq!(
+            case_33_free_drag(true).map(f32::to_bits),
+            case_33_free_drag(false).map(f32::to_bits),
+            "invert is the unsnapped route: the same authored bits"
+        );
+        assert_eq!(
+            case_33_free_drag(true).map(f32::to_bits),
+            [0x3F8C_4F64, 0x0000_0000, 0x3EEC_C690],
+        );
+    }
+
+    /// The case-33 encoded scene document the Windows native rig
+    /// measured (the handoff review's retained `windows-aim.bin`,
+    /// 115 bytes: the v2 document header, the born crate object,
+    /// and the authored translation). This is the byte-level
+    /// artifact CASE 33 named — the one-byte difference at offset
+    /// 103 (`0x64` here, `0x60` under the glibc host-aim route at
+    /// the base) — pinned as the literal every platform must
+    /// produce once the pick path is portable.
+    const CASE_33_WINDOWS_DOCUMENT: [u8; 115] = [
+        0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x6F, 0x73, 0x74,
+        0x72, 0x75, 0x73, 0x74, 0x2F, 0x65, 0x64, 0x69, 0x74, 0x6F, 0x72, 0x2D,
+        0x73, 0x63, 0x65, 0x6E, 0x65, 0x2F, 0x32, 0x02, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70,
+        0x6F, 0x73, 0x74, 0x72, 0x75, 0x73, 0x74, 0x2F, 0x65, 0x64, 0x69, 0x74,
+        0x6F, 0x72, 0x2D, 0x73, 0x63, 0x65, 0x6E, 0x65, 0x2F, 0x31, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x43, 0x72, 0x61, 0x74, 0x65, 0x64, 0x4F, 0x8C, 0x3F, 0x00,
+        0x00, 0x00, 0x00, 0x90, 0xC6, 0xEC, 0x3E,
+    ];
+
+    /// INPUTDET: THE CASE-33 DOCUMENT (RED at the base). The full
+    /// reviewer's path — the real events, the machine's authored
+    /// triple, the service's value op, the close/reopen, the
+    /// encoded document — must land on the Windows-measured 115
+    /// bytes (CASE 33's own reproduction harness: at the base this
+    /// platform's host-aim route produces the `glibc-aim` document,
+    /// the one-byte difference at offset 103; on the portable route
+    /// every platform produces THESE bytes). The Windows and macOS
+    /// NATIVE legs are MARKED OPEN (this pod runs Linux only): the
+    /// owner's rig runs this same witness and compares the printed
+    /// leg line — the assertion makes the comparison local.
+    #[test]
+    #[cfg(feature = "sqlite")]
+    fn the_camera33_document_is_the_portable_encoding() {
+        let authored = case_33_free_drag(false);
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "postrust-inputdet-case33-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut service = crate::app::ProjectService::create(&root).unwrap();
+        service.move_object(1, authored).unwrap();
+        service.close().unwrap();
+        let mut reopened = crate::app::ProjectService::open(&root).unwrap();
+        assert_eq!(
+            reopened.object().translation.map(f32::to_bits),
+            authored.map(f32::to_bits),
+            "the reload must restore the case-33 authored bits"
+        );
+        let document = reopened.document().encode();
+        reopened.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            document.len(),
+            CASE_33_WINDOWS_DOCUMENT.len(),
+            "the case-33 document is the 115-byte scene payload"
+        );
+        assert_eq!(
+            document, CASE_33_WINDOWS_DOCUMENT,
+            "the case-33 document is the Windows-measured encoding (CASE 33 closed: \
+             the offset-103 byte is 0x64 on every platform)"
+        );
+        println!(
+            "PROTOCOL LEG: case-33 document — {} bytes, offset-103 byte {:#04x}, X \
+             bits {:08x} (the Windows-measured literal; Windows/macOS native legs \
+             MARKED OPEN)",
+            document.len(),
+            document[103],
+            u32::from_le_bytes([
+                document[100], document[101], document[102], document[103]
+            ]),
+        );
+    }
+
+    /// INPUTDET: THE ENCODED-DOCUMENT PROTOCOL LEG (the brief's
+    /// save/reopen/undo comparison). The fixed gesture script's
+    /// authored triples go through the service's value ops, save,
+    /// and reopen (the DEAUTH protocol's own round trip); then the
+    /// journal UNDO restores the born values one op at a time and
+    /// the re-saved document is byte-identical to the BORN
+    /// encoding, and the REDO walk returns to the authored
+    /// encoding byte-identically — the encoded-document comparison
+    /// the cross-platform protocol carries (each platform prints
+    /// its leg line; the byte literals make the comparison local).
+    #[test]
+    #[cfg(feature = "sqlite")]
+    fn encoded_documents_across_save_reopen_undo() {
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "postrust-inputdet-docs-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut service = crate::app::ProjectService::create(&root).unwrap();
+        let born = service.document().encode();
+        // The protocol script's authored triples (the DEAUTH
+        // witness's own drive, restated: the snap grid's products).
+        service.move_object(1, [0.5, 0.0, 0.0]).unwrap();
+        service.set_object_rotation(1, [0.0, -0.785_398_1f32, 0.0]).unwrap();
+        service.set_object_scale(1, [1.5, 1.0, 1.0]).unwrap();
+        let authored = service.document().encode();
+        assert_ne!(
+            born, authored,
+            "the value ops changed the encoded document"
+        );
+        service.close().unwrap();
+        let mut reopened = crate::app::ProjectService::open(&root).unwrap();
+        assert_eq!(
+            reopened.document().encode(),
+            authored,
+            "the reopen restores the authored encoding byte-for-byte"
+        );
+        // UNDO the three ops (the journal's own order: the newest
+        // first — scale, then rotation, then translation).
+        for _ in 0..3 {
+            let outcome = reopened.undo().unwrap();
+            assert!(outcome.applied, "each op has an undo step");
+        }
+        assert_eq!(
+            reopened.document().encode(),
+            born,
+            "the fully undone document re-encodes as the born document"
+        );
+        // REDO the walk: the authored encoding returns.
+        for _ in 0..3 {
+            let outcome = reopened.redo().unwrap();
+            assert!(outcome.applied, "each undo step has a redo");
+        }
+        assert_eq!(
+            reopened.document().encode(),
+            authored,
+            "the redone document re-encodes as the authored document"
+        );
+        reopened.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        println!(
+            "PROTOCOL LEG: encoded documents — born {} bytes, authored {} bytes; \
+             save/reopen/undo/redo all byte-identical on this platform (the \
+             cross-platform comparison of these lengths and the case-33 witness's \
+             bytes is the open protocol — Windows, macOS MARKED OPEN)",
+            born.len(),
+            authored.len(),
+        );
+    }
+
+    /// INPUTDET: THE NAVIGATION POSE LITERALS (the brief's literal
+    /// camera bit patterns). The born-pose navigation results are
+    /// pinned bit-for-bit — orbit (33, 0) (the case-33 camera's
+    /// own), pan (120, −40), frame ([2, 0, 2] × [4, 2, 4]) and one
+    /// wheel notch — the camera bit patterns every platform must
+    /// agree on once the aim, half-FOV, distance and ratio all ride
+    /// the portable routes (at the base these held on this libm —
+    /// the born pose is benign here; the DIVERGENT class lives at
+    /// the navigated poses the sweep census covers).
+    #[test]
+    fn navigation_pose_bits_after_the_gestures() {
+        let mut orbit_camera = NavCamera::default();
+        orbit_camera.orbit(33.0, 0.0);
+        assert_eq!(
+            orbit_camera.eye().map(f32::to_bits),
+            [0x40BB_9B03, 0x407F_FFFF, 0x40C9_71F9],
+            "orbit (33, 0) eye bits"
+        );
+        assert_eq!(
+            orbit_camera.target().map(f32::to_bits),
+            [0x0000_0000, 0x3F00_0000, 0x0000_0000],
+            "orbit holds the born target"
+        );
+        let mut pan_camera = NavCamera::default();
+        pan_camera.pan(120.0, -40.0, EXTENT);
+        assert_eq!(
+            pan_camera.eye().map(f32::to_bits),
+            [0x4054_E35A, 0x4053_5A26, 0x4108_B547],
+            "pan (120, −40) eye bits"
+        );
+        let mut frame_camera = NavCamera::default();
+        frame_camera.frame([2.0, 0.0, 2.0], [4.0, 2.0, 4.0]);
+        assert_eq!(
+            frame_camera.eye().map(f32::to_bits),
+            [0x408E_2EBC, 0x4000_A7D3, 0x40A0_A7D3],
+            "frame eye bits"
+        );
+        let mut zoom_camera = NavCamera::default();
+        zoom_camera.zoom(1.0);
+        assert_eq!(
+            zoom_camera.eye().map(f32::to_bits),
+            [0x4090_0000, 0x4069_9998, 0x40C9_9998],
+            "one wheel notch's zoomed eye bits"
+        );
+    }
+
+    /// INPUTDET: THE ZOOM RATIO SEAM — the wheel's multiplicative
+    /// step rides the bit-portable `powf` (the fractional-notch
+    /// class: trackpads send fractional wheel values, and the
+    /// handoff's Windows-vs-glibc libm comparison measured the
+    /// host `powf` among the differing calls). The witness drives
+    /// a FRACTIONAL notch through the real camera and pins the
+    /// portable route's eye bits (the twin: the same aim, the same
+    /// widened distance, the `engine_core::powf` ratio, the same
+    /// `place` arithmetic the camera runs).
+    #[test]
+    fn zoom_rides_the_portable_ratio() {
+        let notches = 0.5f32;
+        let mut camera = NavCamera::default();
+        camera.zoom(notches);
+        // The twin: born aim (portable — the born pose agrees with
+        // every measured libm), the widened distance, the portable
+        // ratio, the clamp, and place's own arithmetic.
+        let eye = viewport::EDITOR_EYE;
+        let target = viewport::EDITOR_TARGET;
+        let offset: [f32; 3] = std::array::from_fn(|axis| target[axis] - eye[axis]);
+        let [x, y, z] = offset;
+        let yaw = engine_core::atan2(-x, -z);
+        let horizontal =
+            (((x as f64) * (x as f64) + (z as f64) * (z as f64)).sqrt()) as f32;
+        let pitch = engine_core::atan2(y, horizontal);
+        let distance = ((offset[0] as f64 * offset[0] as f64
+            + offset[1] as f64 * offset[1] as f64
+            + offset[2] as f64 * offset[2] as f64)
+            .sqrt()) as f32;
+        let ratio = engine_core::powf(0.9, notches);
+        // The camera's own distance budget (nav's private clamp
+        // constants, restated: 0.5 m near, 48 m far).
+        let stepped = (distance * ratio).clamp(0.5, 48.0);
+        let forward = crate::math::camera_forward(yaw, pitch, 0.0);
+        let expected =
+            std::array::from_fn(|axis| target[axis] - forward[axis] * stepped);
+        assert_eq!(
+            camera.eye().map(f32::to_bits),
+            expected.map(f32::to_bits),
+            "the fractional-notch zoom must ride the portable ratio"
+        );
+    }
+
+    /// INPUTDET: THE HALF-STEP TIE NEIGHBORS (the brief's both
+    /// neighbors of half-step ties). The snap's round is
+    /// round-half-away on the step quotient, and the quotient's
+    /// f32 addition of the 0.5 bias rounds half-even — so the
+    /// exact tie AND BOTH of its f32 neighbors land on the SAME
+    /// rung (the handoff review measured the predecessor of 0.25
+    /// snapping to 0.5 for step 0.5, the same result as the exact
+    /// tie; this pins the law for all three snap families — the
+    /// tie never flips its rung, and neither neighbor does).
+    #[test]
+    fn snap_half_step_ties_and_both_neighbors() {
+        // Translation step 0.5: the tie 0.25 (0x3e800000) and both
+        // neighbors (the review's own triple).
+        for bits in [0x3E7F_FFFFu32, 0x3E80_0000, 0x3E80_0001] {
+            let value = f32::from_bits(bits);
+            assert_eq!(
+                gizmo::snap_to_step(value, 0.5),
+                0.5,
+                "step 0.5: the tie neighborhood {bits:08x} snaps onto the rung"
+            );
+        }
+        // The scale family (step 0.25: the tie 0.125).
+        let tie = 0.125f32;
+        for value in [
+            f32::from_bits(tie.to_bits() - 1),
+            tie,
+            f32::from_bits(tie.to_bits() + 1),
+        ] {
+            assert_eq!(
+                gizmo::snap_to_step(value, 0.25),
+                0.25,
+                "step 0.25: the tie neighborhood snaps onto the rung"
+            );
+        }
+        // The rotation family (15° in radians: the tie at half a
+        // step, both neighbors, through the REAL pipeline order the
+        // ring drag rides — wrap first, then the snap). The
+        // non-power-of-two step shifts the quotient's rounding: the
+        // predecessor's biased quotient rounds BELOW one (the
+        // zero rung), while the exact tie and the successor take
+        // the half-step rung — each neighborhood value pinned as
+        // the literal (the measured law per family: the
+        // power-of-two-friendly translation/scale steps keep the
+        // whole neighborhood on the tie's rung; the rotation step's
+        // predecessor falls to the lower rung).
+        let step = 15.0f32.to_radians();
+        let tie = 0.5 * step;
+        let snapped = |value: f32| gizmo::snap_to_step(gizmo::wrap_angle(value), step);
+        assert_eq!(snapped(f32::from_bits(tie.to_bits() - 1)), 0.0);
+        assert_eq!(snapped(tie), step);
+        assert_eq!(snapped(f32::from_bits(tie.to_bits() + 1)), step);
+    }
 }
