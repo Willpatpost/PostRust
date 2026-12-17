@@ -179,6 +179,17 @@ impl Hub {
     /// error line (a stale parent asks for a reopen; a non-finite
     /// translation can never reach here — the machine's finiteness
     /// guard holds it).
+    ///
+    /// P0-EDITOR-2 (the owner's A law — Save accounts for ALL
+    /// pending edits): the flush set is EVERY stashed pending entry
+    /// plus the HELD object's working transform (when it differs
+    /// from its own baseline), stable-id order — one whole-transform
+    /// revision per object, exactly the held object's own save
+    /// gesture. A failure stops the flush and retains every
+    /// un-flushed entry (the dirty indicator stays honest; the
+    /// stale/uncertain write protections close the channel through
+    /// `ensure_writable` exactly as every append's do); only the
+    /// objects whose flush was accepted leave the pending state.
     pub(super) fn save_project(&mut self) {
         let Screen::Project(state) = &mut self.screen else {
             return;
@@ -195,27 +206,43 @@ impl Hub {
                 Some("the empty scene holds no object to save — create an object first".to_owned());
             return;
         }
-        // The save gesture writes the HELD object's whole WORKING
-        // transform (the stable-ID unification: whichever object
-        // the author last selected is the working surface the Save
-        // gesture persists — the translation, rotation, and scale
-        // triples together as ONE journal revision, the
-        // working-triple unification's save half; the history
-        // entries were minted when the gestures completed, so this
-        // path never mints a second one).
-        let id = state.edit.held();
-        let translation = state.edit.translation();
-        let rotation = state.edit.rotation();
-        let scale = state.edit.scale();
-        match state
-            .service
-            .save_working_transform(id, translation, rotation, scale)
-        {
-            Ok(_) => {
-                state.edit.mark_saved();
-                self.error = None;
+        // The flush set: the held object's working transform (when
+        // dirty) plus every stashed pending entry, stable-id order
+        // (deterministic; the held object's own triple is the same
+        // whole-transform shape every entry is).
+        let held = state.edit.held();
+        let mut flush: Vec<crate::app::edit::PendingEntry> = state.edit.pending_entries();
+        if state.edit.held_transform_dirty() {
+            flush.push((
+                held,
+                state.edit.translation(),
+                state.edit.rotation(),
+                state.edit.scale(),
+            ));
+        }
+        flush.sort_by_key(|entry| entry.0);
+        let mut failure = None;
+        for (id, translation, rotation, scale) in flush {
+            match state
+                .service
+                .save_working_transform(id, translation, rotation, scale)
+            {
+                Ok(_) => {
+                    if id == held {
+                        state.edit.mark_saved();
+                    } else {
+                        state.edit.forget_pending(id);
+                    }
+                }
+                Err(error) => {
+                    failure = Some(error.to_string());
+                    break;
+                }
             }
-            Err(error) => self.error = Some(error.to_string()),
+        }
+        match failure {
+            None => self.error = None,
+            Some(error) => self.error = Some(error),
         }
     }
     pub(super) fn visible_recents(&self) -> &[PathBuf] {

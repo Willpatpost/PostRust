@@ -87,10 +87,15 @@ impl ProjectScreen {
 
     /// M5 + Phase 1 (c): whether an object's world-layer BOX renders
     /// this frame — the mesh-replacement law's FIRST-OBJECT form
-    /// (the pinned M5 law, unchanged): the box renders while no
-    /// placement holds for the first object, or its placement moved
-    /// past its current pose (the live edit gizmo). The per-object
-    /// form the editing frame consults is [`Self::placement_holds`].
+    /// (the pinned M5 law): the box renders while no placement holds
+    /// for the first object, or its placement moved past its current
+    /// pose (the live edit gizmo). The per-object form the editing
+    /// and playing frames consult is [`Self::placement_holds`]
+    /// (P0-EDITOR-2 finding 5 retired this first-object gate's last
+    /// production consumer — the play frame now consults the session
+    /// body's own placement — so the seam is the battery's read of
+    /// the first-object law alone).
+    #[cfg(test)]
     pub(super) fn crate_gizmo(&self) -> bool {
         match self.composition.placed_vertices {
             None => true,
@@ -115,22 +120,30 @@ impl ProjectScreen {
             .any(|(placed, pose)| *placed == id && triples_bit_identical(pose, &current))
     }
 
-    /// An object's CURRENT pose — its WORKING translation while the
-    /// machine holds it (the live gizmo), its durable pose otherwise
-    /// (`None` for an id the document does not hold — a stale
-    /// machine target).
-    /// An object's CURRENT COMPOSED world pose (Phase 1, slice d):
-    /// the object's local — WORKING while the machine holds it (the
-    /// live gizmo), durable otherwise — summed up its parent chain
-    /// (`None` for an id the document does not hold — a stale
-    /// machine target). The pose the mesh placement places at and
-    /// the per-object box-suppression compares against.
+    /// An object's CURRENT COMPOSED world pose (Phase 1, slice d, +
+    /// P0-EDITOR-2's visible state): the object's local — WORKING
+    /// while the machine holds it, STASHED pending while an entry
+    /// exists, durable otherwise, the same substitution rule every
+    /// ancestor composes under — summed up its parent chain, so the
+    /// pose the mesh placement places at is the pose the author
+    /// sees. `None` for an id the document does not hold — a stale
+    /// machine target.
     pub(super) fn current_translation(&self, id: u64) -> Option<[f32; 3]> {
-        crate::app::scene::composed_world_translation_with(
-            self.service.objects(),
-            id,
-            Some((self.edit.held(), self.edit.translation())),
-        )
+        let objects = self.service.objects();
+        let held = self.edit.held();
+        let working = self.edit.translation();
+        crate::app::scene::composed_world_translation_over(objects, id, &|queried| {
+            if queried == held {
+                Some(working)
+            } else {
+                self.edit.pending_translation_of(queried).or_else(|| {
+                    objects
+                        .iter()
+                        .find(|object| object.id == queried)
+                        .map(|object| object.translation)
+                })
+            }
+        })
     }
 
     pub(super) fn check_import_preview(
@@ -170,14 +183,21 @@ impl ProjectScreen {
     }
 }
 
-/// The playing frame's world-layer crate — the run loop's own
-/// composition, factored for the headless battery. While no placed
-/// composition holds (the M5 fallback condition, the same
-/// [`ProjectScreen::crate_gizmo`] law the editing frame uses), the
-/// crate's box renders at the SESSION BODY's current translation,
-/// not the frozen edit translation: the pushed crate is drawn where
-/// the solver put it, exactly the box the player's mirror collides.
-/// The retained buffer's own warm-rebuild form (the editing frame's
+/// A playing frame's world-layer crate — the run loop's own
+/// composition, factored for the headless battery. P0-EDITOR-2
+/// (the owner's finding 5 — the invisible dynamic body): the
+/// fallback box's condition is the SESSION BODY's own placement —
+/// the per-object mesh-replacement law on the object the session
+/// derives from (the held id, frozen for the session's life),
+/// never the first object's (a meshed FIRST object suppressed the
+/// body's box at the base tree, so an unmeshed second object
+/// playing beside a meshed first rendered nothing at all). The box
+/// renders at the BODY's read — the solver's current translation:
+/// a body whose placement holds AT ITS CURRENT POSE is represented
+/// by the placed mesh alone (the no-double-draw law); one that
+/// moved past its placement (or never had one) renders its box —
+/// exactly the box the player's mirror collides. The retained
+/// buffer's own warm-rebuild form (the editing frame's
 /// [`viewport::rebuild_crate_world_vertices`] emitter, cleared when
 /// the gizmo hides); the caller appends the player proxy after —
 /// one warm-capacity world layer per frame.
@@ -187,11 +207,12 @@ pub(super) fn push_play_crate(
     play: &PlaySession,
 ) {
     world.clear();
-    // The dynamic crate (the session body's CURRENT translation —
-    // the fallback box reads the same seam the player's mirror
-    // does, so the rendered crate is exactly the crate the solver
-    // and the player collide).
-    if state.crate_gizmo() {
+    // The dynamic body (the session's derived crate — the held
+    // object's visible pose at the session start): the fallback box
+    // reads the same seam the player's mirror does, so the rendered
+    // crate is exactly the crate the solver and the player collide.
+    let body = state.edit.held();
+    if !state.placement_holds(body, play.crate_translation()) {
         viewport::rebuild_crate_world_vertices(world, play.crate_translation());
     }
     // Phase 1 (f): every OTHER authored object renders as a static

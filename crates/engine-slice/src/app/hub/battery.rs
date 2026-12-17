@@ -4637,4 +4637,1094 @@ pub(super) mod tests {
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    // ═══════════════ the P0-EDITOR-2 battery (the owner's item-1
+    // directive: protect authored work first — A/B the data-loss
+    // defects, E the Local revalidation, and the full pending-edit
+    // audit; RED-first at f30aeea0, the codex probes the
+    // reproduction evidence) ═══════════════
+
+    /// The audit's pending value per group: the X-axis edit the
+    /// Enter gesture accepts on the created object 2 (its durable
+    /// spawn is the compass point `[-2.5, 0, 0]`, so the pending
+    /// value is visibly distinct from the durable one on every
+    /// group).
+    fn p0e2_pending_triple(group: TransformGroup) -> [f32; 3] {
+        match group {
+            TransformGroup::Translation => [1.5, 0.0, 0.0],
+            TransformGroup::Rotation => [0.75, 0.0, 0.0],
+            TransformGroup::Scale => [2.5, 1.0, 1.0],
+        }
+    }
+
+    /// The project's current journal head (the no-op law's own
+    /// oracle — an unchanged head means an appended-nothing save).
+    fn p0e2_journal_head(project: &Path) -> Option<engine_persist::Hash> {
+        use engine_persist::CanonicalMedium;
+        let mut medium = engine_persist::SqliteMedium::open_read_only(project.join("store.db"))
+            .expect("the project's store opens read-only");
+        medium.head().expect("a created project has a head")
+    }
+
+    /// One fresh project at `root.join(name)` on a test hub — the
+    /// audit's shared opener (the project screen open, nothing
+    /// created yet).
+    fn p0e2_fresh_project(root: &Path, name: &str) -> (PathBuf, Hub) {
+        let project = root.join(name);
+        let mut hub = test_hub(root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(matches!(hub.screen, Screen::Project(_)));
+        (project, hub)
+    }
+
+    /// One pending numeric edit of `group` (axis X) on the SELECTED
+    /// object — the panel's group slot, the field press, the typed
+    /// draft, Enter: the working value [`p0e2_pending_triple`]
+    /// names, accepted with no error, durable the moment a SAVE
+    /// flushes it (the M3 working-edit flow, every group's own
+    /// shape since GIZMO-2).
+    fn p0e2_enter_pending(hub: &mut Hub, group: TransformGroup) {
+        assert!(matches!(
+            hub.project_press(None, None, Some(group), false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text(&format!("{}", p0e2_pending_triple(group)[0]));
+        hub.commit_inspector_entry();
+        assert!(
+            hub.error.is_none(),
+            "the Enter gesture accepted: {:?}",
+            hub.error
+        );
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the project stays open");
+        };
+        assert!(state.edit.dirty(), "the accepted edit is pending (dirty)");
+    }
+
+    /// The object's durable triple per group from a REOPENED
+    /// project — the audit's data-loss oracle (the value the author
+    /// saw is the value the reopened document must carry).
+    fn p0e2_reopened_triple(project: &Path, id: u64, group: TransformGroup) -> [f32; 3] {
+        let service = crate::app::ProjectService::open(project).unwrap();
+        let object = service
+            .object_with(id)
+            .expect("the reopened object")
+            .clone();
+        service.close().unwrap();
+        match group {
+            TransformGroup::Translation => object.translation,
+            TransformGroup::Rotation => object.rotation,
+            TransformGroup::Scale => object.scale,
+        }
+    }
+
+    /// WITNESS (A — the owner's first data-loss defect, the codex
+    /// probe `local_review_select_unsaved`): a pending translation
+    /// survives the SELECTION change and the SAVE accounts for it —
+    /// object 2's Enter-accepted X = 1.5 is stashed by stable ID
+    /// when object 1 is selected before the save, the dirty
+    /// indicator stays honest (selection alone writes nothing), and
+    /// the reopened document carries the pending value (at the base
+    /// tree the retarget silently discarded the working edit and the
+    /// save persisted the held object alone, so object 2 reopened at
+    /// its old X of -2.5).
+    #[test]
+    fn p0e2_a_a_pending_translation_survives_the_selection_change() {
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Authored First");
+        hub.apply(Action::CreateObject);
+        p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.translation(), [1.5, 0.0, 0.0]);
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [-2.5, 0.0, 0.0],
+                "the accepted edit is still working state (selection writes nothing)"
+            );
+        }
+        // Select object 1 BEFORE the save — the defect's own gesture.
+        assert!(matches!(
+            hub.project_press(None, Some(0), None, false),
+            ProjectPress::Hud
+        ));
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.held(), 1, "the row press retargeted the machine");
+            assert!(
+                state.edit.dirty(),
+                "the pending edit survives the selection (the dirty indicator stays honest)"
+            );
+        }
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(!state.edit.dirty(), "the save flushed EVERY pending edit");
+        }
+        hub.close_project().unwrap();
+        assert_eq!(
+            p0e2_reopened_triple(&project, 2, TransformGroup::Translation),
+            [1.5, 0.0, 0.0],
+            "object 2 reopens at its pending X — the Enter-accepted edit survived"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (B — the same loss through reparenting, the codex
+    /// probe `local_review_reparent_unsaved`): the visible pose
+    /// survives the reparent — object 2's Enter-accepted X = 1.5
+    /// composes into the world-preserving local (the recompute
+    /// addresses the VISIBLE state, pending transforms included),
+    /// the undo record's before-half carries the visible local so
+    /// the undo restores exactly the pose the author saw, and the
+    /// reopened document carries the pose (at the base tree the
+    /// recompute addressed the durable world alone, so the local
+    /// recomputed to the old -2.5 spawn and the edit was lost).
+    #[test]
+    fn p0e2_b_the_visible_pose_survives_reparenting() {
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Authored Reparent");
+        hub.apply(Action::CreateObject);
+        p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+        // Assign parent 1 to object 2 through the parent entry.
+        assert!(matches!(
+            hub.project_press(None, None, None, true),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("1");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.service.object_with(2).unwrap().parent, Some(1));
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [1.5, 0.0, 0.0],
+                "the local recomputed against the VISIBLE pose (X = 1.5, not the durable -2.5)"
+            );
+            // The machine (holding object 2) follows the recomputed
+            // local, its translation clean — the reparent is durable
+            // at commit. The history depth counts the whole session:
+            // the create, the pending translation's move op, and the
+            // reparent's ONE atomic record.
+            assert_eq!(state.edit.translation(), [1.5, 0.0, 0.0]);
+            assert_eq!(
+                state.undo_depth(),
+                3,
+                "create + move + the reparent's ONE record"
+            );
+        }
+        // The record's before-half is the VISIBLE local: the undo
+        // restores the pending pose exactly, never the durable spawn.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open")
+            };
+            assert!(state.undo(), "the reparent's undo applied");
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.service.object_with(2).unwrap().parent,
+                None,
+                "the undo restored the parent edge"
+            );
+            assert_eq!(
+                state.service.object_with(2).unwrap().translation,
+                [1.5, 0.0, 0.0],
+                "the undo restored the VISIBLE local (the pending edit survived the round trip)"
+            );
+        }
+        // Redo forward again, then the save + reopen oracle.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open")
+            };
+            assert!(state.redo(), "the reparent's redo applied");
+        }
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.close_project().unwrap();
+        assert_eq!(
+            p0e2_reopened_triple(&project, 2, TransformGroup::Translation),
+            [1.5, 0.0, 0.0],
+            "object 2 reopens at its visible pose under the parent"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (E — the Local frame's revalidation on TARGET
+    /// changes, the codex probe
+    /// `local_review_local_mode_on_reselection`): a Local frame
+    /// armed on a valid target falls back to World with the TRS
+    /// escalation's explanation when the selection moves to an
+    /// object whose ancestor fails the translation-only predicate
+    /// (at the base tree the machine's frame state persisted across
+    /// the retarget, so the rotated ancestor's child gestured in a
+    /// frame the deferred semantics cannot derive).
+    #[test]
+    fn p0e2_e_the_local_frame_revalidates_when_the_target_changes() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Frame Mode");
+        hub.apply(Action::CreateObject);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state
+                .service
+                .set_object_rotation(1, [0.0, 1.0, 0.0])
+                .unwrap();
+            state.service.set_object_parent(2, Some(1)).unwrap();
+        }
+        // Select object 1 (a root — the local frame is valid for it)
+        // and arm Local.
+        hub.project_press(None, Some(0), None, false);
+        hub.toggle_gizmo_frame();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.gizmo_frame(),
+                gizmo::GizmoFrame::Local,
+                "the root object's local frame arms"
+            );
+        }
+        // Select object 2 — its ancestor is rotated: the frame must
+        // fall back to World with the explanation.
+        hub.project_press(None, Some(1), None, false);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                !state.ancestors_translation_only(2),
+                "the fixture: object 2's ancestor is rotated"
+            );
+            assert_eq!(
+                state.edit.gizmo_frame(),
+                gizmo::GizmoFrame::World,
+                "the local frame fell back to World under the rotated ancestor"
+            );
+            assert!(
+                state
+                    .refusal
+                    .as_deref()
+                    .is_some_and(|text| text.contains("the world frame holds")),
+                "the fallback surfaces the TRS escalation's explanation: {:?}",
+                state.refusal
+            );
+        }
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (E, the ancestry half): a Local frame armed on a root
+    /// object falls back to World when a REPARENT changes its own
+    /// ancestry to a rotated ancestor — the revalidation rides the
+    /// ancestry change itself, never the next L press.
+    #[test]
+    fn p0e2_e_the_local_frame_revalidates_when_the_ancestry_changes() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Frame Ancestry");
+        hub.apply(Action::CreateObject);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state
+                .service
+                .set_object_rotation(2, [0.0, 1.0, 0.0])
+                .unwrap();
+        }
+        // Object 1 (a root) selects and arms Local.
+        hub.project_press(None, Some(0), None, false);
+        hub.toggle_gizmo_frame();
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.gizmo_frame(), gizmo::GizmoFrame::Local);
+        }
+        // Parent object 1 under the rotated object 2.
+        assert!(matches!(
+            hub.project_press(None, None, None, true),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.held(), 1);
+            assert_eq!(state.service.object_with(1).unwrap().parent, Some(2));
+            assert_eq!(
+                state.edit.gizmo_frame(),
+                gizmo::GizmoFrame::World,
+                "the reparent's ancestry change revalidated the frame"
+            );
+            assert!(
+                hub.error
+                    .as_deref()
+                    .is_some_and(|text| text.contains("the world frame holds")),
+                "the successful reparent surfaces the frame fallback's explanation: {:?}",
+                hub.error
+            );
+        }
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (E, the history half): a Local frame re-armed after
+    /// an undone reparent falls back again when the REDO restores
+    /// the rotated ancestry — the revalidation rides the history
+    /// step, never the next L press.
+    #[test]
+    fn p0e2_e_the_local_frame_revalidates_when_history_changes_the_ancestry() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Frame History");
+        hub.apply(Action::CreateObject);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state
+                .service
+                .set_object_rotation(2, [0.0, 1.0, 0.0])
+                .unwrap();
+        }
+        // Parent object 1 under the rotated object 2, then undo —
+        // the root ancestry returns and the frame re-arms.
+        hub.project_press(None, Some(0), None, false);
+        assert!(matches!(
+            hub.project_press(None, None, None, true),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open")
+            };
+            assert!(state.undo(), "the reparent's undo applied");
+            assert_eq!(state.service.object_with(1).unwrap().parent, None);
+        }
+        hub.toggle_gizmo_frame();
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.gizmo_frame(), gizmo::GizmoFrame::Local);
+        }
+        // The REDO restores the rotated ancestry through history —
+        // the frame must fall back with the explanation.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open")
+            };
+            assert!(state.redo(), "the reparent's redo applied");
+            assert_eq!(state.service.object_with(1).unwrap().parent, Some(2));
+            assert_eq!(
+                state.edit.gizmo_frame(),
+                gizmo::GizmoFrame::World,
+                "the history step revalidated the frame"
+            );
+        }
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the audit's ROW-SELECTION leg, every group): a
+    /// pending edit of EVERY transform group survives the row
+    /// selection change — the stable-ID stash holds it across the
+    /// retarget, the dirty indicator stays honest (the selection
+    /// wrote nothing to disk), and the SAVE gesture flushes EVERY
+    /// pending edit so the reopened document carries the value.
+    #[test]
+    fn p0e2_pending_edits_survive_row_selection_for_every_group() {
+        let root = scratch_root();
+        for (name, group) in [
+            ("row-translation", TransformGroup::Translation),
+            ("row-rotation", TransformGroup::Rotation),
+            ("row-scale", TransformGroup::Scale),
+        ] {
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, group);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the pending edit survives the selection"
+                );
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            hub.close_project().unwrap();
+            assert_eq!(
+                p0e2_reopened_triple(&project, 2, group),
+                p0e2_pending_triple(group),
+                "{name}: object 2 reopens at the pending value — no data loss"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the audit's VIEWPORT-SELECTION leg, every group):
+    /// the same survival through the VIEWPORT pick — the machine
+    /// retargets INSIDE the stepped frame (the same never-fight
+    /// seam production drives), and the outgoing object's pending
+    /// edit survives the in-frame retarget.
+    #[test]
+    fn p0e2_pending_edits_survive_viewport_selection_for_every_group() {
+        let root = scratch_root();
+        for (name, group) in [
+            ("pick-translation", TransformGroup::Translation),
+            ("pick-rotation", TransformGroup::Rotation),
+            ("pick-scale", TransformGroup::Scale),
+        ] {
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, group);
+            // The press through object 1's box picks it (a click —
+            // press then release, no motion, no commit of its own).
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("the project stays open");
+                };
+                let press = pointer_pixel([0.0, 0.5, 0.0]);
+                state.step_edit(&edit_frame(press, true, false), MENU_SIZE, MENU_SIZE);
+                state.step_edit(&edit_frame(press, false, true), MENU_SIZE, MENU_SIZE);
+                assert_eq!(
+                    state.edit.held(),
+                    1,
+                    "{name}: the pick retargeted the machine"
+                );
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the pending edit survived the in-frame retarget"
+                );
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            hub.close_project().unwrap();
+            assert_eq!(
+                p0e2_reopened_triple(&project, 2, group),
+                p0e2_pending_triple(group),
+                "{name}: object 2 reopens at the pending value — no data loss"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the audit's CREATE leg, every group): the same
+    /// survival through the create gesture — the mint selects the
+    /// new object and the outgoing selection's pending edit
+    /// survives the retarget.
+    #[test]
+    fn p0e2_pending_edits_survive_create_for_every_group() {
+        let root = scratch_root();
+        for (name, group) in [
+            ("create-translation", TransformGroup::Translation),
+            ("create-rotation", TransformGroup::Rotation),
+            ("create-scale", TransformGroup::Scale),
+        ] {
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, group);
+            hub.apply(Action::CreateObject);
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert_eq!(state.edit.held(), 3, "{name}: the create selected the mint");
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the earlier object's pending edit survived the create"
+                );
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            hub.close_project().unwrap();
+            assert_eq!(
+                p0e2_reopened_triple(&project, 2, group),
+                p0e2_pending_triple(group),
+                "{name}: object 2 reopens at the pending value — no data loss"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the audit's DUPLICATE leg, every group): the same
+    /// survival through the duplicate gesture — the copy selects
+    /// itself and the SOURCE's pending edit survives; the copy
+    /// spawns beside the source's VISIBLE local (the pose the
+    /// author sees, pending transforms included — never the durable
+    /// pose the selection cannot see).
+    #[test]
+    fn p0e2_pending_edits_survive_duplicate_for_every_group() {
+        let root = scratch_root();
+        for (name, group) in [
+            ("duplicate-translation", TransformGroup::Translation),
+            ("duplicate-rotation", TransformGroup::Rotation),
+            ("duplicate-scale", TransformGroup::Scale),
+        ] {
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, group);
+            hub.apply(Action::DuplicateObject);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert_eq!(
+                    state.edit.held(),
+                    3,
+                    "{name}: the duplicate selected the copy"
+                );
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the source's pending edit survived the duplicate"
+                );
+                // The copy spawns beside the source's VISIBLE
+                // translation — pending when the translation group
+                // holds the pending edit, the durable spawn point
+                // otherwise (a pending rotation or scale does not
+                // move the spawn; the DUPLICATE_SPAWN_OFFSET diagonal
+                // rides the translation alone).
+                let spawn = if matches!(group, TransformGroup::Translation) {
+                    [1.5 + 0.75, 0.0, 0.75]
+                } else {
+                    [-2.5 + 0.75, 0.0, 0.75]
+                };
+                assert_eq!(
+                    state.service.object_with(3).unwrap().translation,
+                    spawn,
+                    "{name}: the copy spawned beside the source's visible translation"
+                );
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            hub.close_project().unwrap();
+            assert_eq!(
+                p0e2_reopened_triple(&project, 2, group),
+                p0e2_pending_triple(group),
+                "{name}: object 2 reopens at the pending value — no data loss"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the audit's DELETE leg, every transform group): a
+    /// SURVIVOR's pending edit of EVERY group survives another
+    /// object's deletion (the delete retargets the machine without
+    /// touching the stash), and the DELETED object's own pending
+    /// edit dies with it honestly — the dirty indicator clears
+    /// (nothing pending remains), and the reopened document holds
+    /// no trace of the removed object.
+    #[test]
+    fn p0e2_delete_keeps_survivors_pending_and_drops_the_removed_objects_own() {
+        let root = scratch_root();
+        for (name, group) in [
+            ("delete-translation", TransformGroup::Translation),
+            ("delete-rotation", TransformGroup::Rotation),
+            ("delete-scale", TransformGroup::Scale),
+        ] {
+            // The survivor: object 2's pending edit outlives object
+            // 3's deletion.
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, group);
+            hub.apply(Action::CreateObject);
+            hub.apply(Action::DeleteObject);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the survivor's pending edit outlives the deletion"
+                );
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            hub.close_project().unwrap();
+            assert_eq!(
+                p0e2_reopened_triple(&project, 2, group),
+                p0e2_pending_triple(group),
+                "{name}: the survivor reopens at the pending value"
+            );
+        }
+        // The deleted object's own pending edit dies with it —
+        // honestly (nothing pending remains, the dirty indicator
+        // clears, and the reopened document holds no object 2).
+        let (project, mut hub) = p0e2_fresh_project(&root, "Delete Own");
+        hub.apply(Action::CreateObject);
+        p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+        hub.apply(Action::DeleteObject);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                !state.edit.dirty(),
+                "the removed object's pending edit died with it"
+            );
+        }
+        hub.apply(Action::Save);
+        hub.close_project().unwrap();
+        let service = crate::app::ProjectService::open(&project).unwrap();
+        assert!(
+            service.object_with(2).is_none(),
+            "the reopened document holds no trace of the removed object"
+        );
+        service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the audit's SAME-PARENT NO-OP leg, every transform
+    /// group): a pending edit of EVERY group survives the
+    /// same-parent no-op set — the identity no-op appends nothing
+    /// and touches no working state, so the dirty indicator keeps
+    /// telling the truth about the un-flushed edit (at the base tree
+    /// the no-op arm refreshed the machine from the durable object
+    /// and marked everything saved, clearing the dirty flag over a
+    /// still-pending edit).
+    #[test]
+    fn p0e2_the_same_parent_no_op_preserves_pending_edits() {
+        let root = scratch_root();
+        for (name, group) in [
+            ("no-op-translation", TransformGroup::Translation),
+            ("no-op-rotation", TransformGroup::Rotation),
+            ("no-op-scale", TransformGroup::Scale),
+        ] {
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            // Object 2 parents to object 1 first (a real, durable
+            // reparent on a clean object), THEN the group's edit goes
+            // pending, THEN the same-parent set repeats.
+            assert!(matches!(
+                hub.project_press(None, None, None, true),
+                ProjectPress::BeginEntry
+            ));
+            hub.text("1");
+            hub.commit_inspector_entry();
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            p0e2_enter_pending(&mut hub, group);
+            let head_before = p0e2_journal_head(&project);
+            assert!(matches!(
+                hub.project_press(None, None, None, true),
+                ProjectPress::BeginEntry
+            ));
+            hub.text("1");
+            hub.commit_inspector_entry();
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert_eq!(
+                    p0e2_journal_head(&project),
+                    head_before,
+                    "{name}: the same-parent set appended nothing (the identity no-op)"
+                );
+                assert_eq!(
+                    state.transform_values(group),
+                    p0e2_pending_triple(group),
+                    "{name}: the pending edit survived the no-op set"
+                );
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the dirty indicator stays honest over the still-pending edit"
+                );
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_none(), "{name}: {:?}", hub.error);
+            hub.close_project().unwrap();
+            assert_eq!(
+                p0e2_reopened_triple(&project, 2, group),
+                p0e2_pending_triple(group),
+                "{name}: object 2 reopens at its pending value"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the audit's UNDO/REDO leg): history steps keep the
+    /// pending stash honest — the newest op's undo reverts exactly
+    /// the field it recorded IN THE STASH (the other groups' pending
+    /// edits survive it), the redo re-applies the recorded value
+    /// through the journal (durable, never re-pending), and the
+    /// reopened document carries what survived to the save.
+    #[test]
+    fn p0e2_undo_redo_keep_the_pending_stash_honest() {
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "History Stash");
+        hub.apply(Action::CreateObject);
+        p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+        p0e2_enter_pending(&mut hub, TransformGroup::Rotation);
+        p0e2_enter_pending(&mut hub, TransformGroup::Scale);
+        // Select object 1 — both pending edits stash by stable ID.
+        assert!(matches!(
+            hub.project_press(None, Some(0), None, false),
+            ProjectPress::Hud
+        ));
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.edit.dirty(), "both pending edits stashed");
+        }
+        // The UNDO pops the SCALE (the newest op): the stash's scale
+        // reverts to the recorded before-value while the pending
+        // translation and rotation survive it.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open")
+            };
+            assert!(state.undo(), "the scale's undo applied");
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.edit.dirty(),
+                "the pending translation and rotation survived the scale's undo"
+            );
+        }
+        // The next UNDO pops the rotation: the stash's rotation
+        // reverts while the pending translation survives.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open")
+            };
+            assert!(state.undo(), "the rotation's undo applied");
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.edit.dirty(),
+                "the pending translation survived the rotation's undo"
+            );
+        }
+        // Re-select object 2: the stash loads — the translation
+        // pending, the rotation reverted.
+        hub.project_press(None, Some(1), None, false);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.transform_values(TransformGroup::Translation),
+                [1.5, 0.0, 0.0],
+                "the stash's pending translation loads on reselection"
+            );
+            assert_eq!(
+                state.transform_values(TransformGroup::Rotation),
+                [0.0, 0.0, 0.0],
+                "the stash's rotation reverted with the undo"
+            );
+            assert_eq!(
+                state.transform_values(TransformGroup::Scale),
+                [1.0, 1.0, 1.0],
+                "the stash's scale reverted with the undo"
+            );
+        }
+        // The REDO re-applies the rotation then the scale through
+        // the journal (durable) — the stash follows, the translation
+        // still pending.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open")
+            };
+            assert!(state.redo(), "the rotation's redo applied");
+            assert_eq!(
+                state.service.object_with(2).unwrap().rotation,
+                [0.75, 0.0, 0.0],
+                "the redo re-applied the rotation through the journal (durable)"
+            );
+            assert!(state.edit.dirty(), "the translation is still pending");
+            assert!(state.redo(), "the scale's redo applied");
+            assert_eq!(
+                state.service.object_with(2).unwrap().scale,
+                [2.5, 1.0, 1.0],
+                "the redo re-applied the scale through the journal (durable)"
+            );
+            assert!(state.edit.dirty(), "the translation is still pending");
+        }
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.close_project().unwrap();
+        assert_eq!(
+            p0e2_reopened_triple(&project, 2, TransformGroup::Translation),
+            [1.5, 0.0, 0.0],
+            "the surviving pending edit reached the reopened document"
+        );
+        assert_eq!(
+            p0e2_reopened_triple(&project, 2, TransformGroup::Rotation),
+            [0.75, 0.0, 0.0],
+            "the redo'd rotation reached the reopened document"
+        );
+        assert_eq!(
+            p0e2_reopened_triple(&project, 2, TransformGroup::Scale),
+            [2.5, 1.0, 1.0],
+            "the redo'd scale reached the reopened document"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the audit's FAILED-SAVE leg, every transform
+    /// group): a refused save preserves the pending edits — the
+    /// real sqlite commit-failure fault closes the service's write
+    /// channel (the uncertain outcome's own protection), the hub's
+    /// Save gesture surfaces the typed error, and the pending stash
+    /// survives the refusal (the dirty indicator stays honest;
+    /// nothing was silently dropped as if saved).
+    #[test]
+    fn p0e2_a_failed_save_preserves_the_pending_edits() {
+        let root = scratch_root();
+        for (name, group) in [
+            ("failed-translation", TransformGroup::Translation),
+            ("failed-rotation", TransformGroup::Rotation),
+            ("failed-scale", TransformGroup::Scale),
+        ] {
+            let (project, mut hub) = p0e2_fresh_project(&root, name);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, group);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(state.edit.dirty());
+            }
+            // The real commit-failure fault: the service's next append
+            // reports Unknown and closes the channel until reopen (the
+            // stale/uncertain write protections' own shape).
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("the project stays open");
+                };
+                state
+                    .service
+                    .enter_uncertain_commit_for_test()
+                    .expect("the fault armed");
+                assert!(state.service.recovery_required());
+            }
+            hub.apply(Action::Save);
+            assert!(
+                hub.error.is_some(),
+                "{name}: the failed save surfaced its typed error"
+            );
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(
+                    state.edit.dirty(),
+                    "{name}: the pending edit survived the failed save (never dropped as \
+                     if saved)"
+                );
+                assert!(state.service.recovery_required());
+            }
+            // Reopen is the correction path the error names: the fault
+            // rolled the candidate back, so the durable truth is the
+            // pre-save value (the machine's stash dies at close — the
+            // dirty warning was the protection).
+            hub.close_project().unwrap();
+            let service = crate::app::ProjectService::recover_from_interruption(&project).unwrap();
+            assert!(!service.recovery_required());
+            // The rolled-back durable truth: the pre-edit spawn on
+            // every field (the pending edit was never written, and
+            // the other groups were never edited).
+            assert_eq!(
+                service.object_with(2).unwrap().translation,
+                [-2.5, 0.0, 0.0],
+                "{name}: the commit-failure window rolled the candidate back"
+            );
+            assert_eq!(service.object_with(2).unwrap().rotation, [0.0, 0.0, 0.0]);
+            assert_eq!(service.object_with(2).unwrap().scale, [1.0, 1.0, 1.0]);
+            service.close().unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0-EDITOR-2 finding 4 — the import misattachment,
+    /// the Astra probe `editor_probe_import_selected`): the import
+    /// attaches the mesh to the SELECTION — object 2 selected, the
+    /// mesh lands on object 2 and the composition places it at the
+    /// selected object's pose (at the base tree `attach_asset`
+    /// hardcoded the document's first object, so the mesh landed on
+    /// object 1 while the selected object stayed unmeshed). The
+    /// nothing-selected control keeps the M5 law: the fresh
+    /// project's import attaches to the first object.
+    #[test]
+    fn p0e2_g4_the_import_attaches_to_the_selection() {
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Import Target");
+        hub.apply(Action::CreateObject);
+        assert!(matches!(
+            hub.project_press(None, Some(1), None, false),
+            ProjectPress::Hud
+        ));
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.held(), 2);
+            assert_eq!(state.outliner.selected(), Some(2));
+        }
+        import_through_the_hub(&mut hub, &write_triangle(&root, "triangle.glb"));
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let program = state.composed_program().expect("the import composed");
+            assert_eq!(
+                program.mesh.vertices.len() - viewport::ROOM_VERTICES,
+                3,
+                "the fixture's triangle placed"
+            );
+            assert_eq!(
+                state.composition.placed,
+                vec![(2, [-2.5, 0.0, 0.0])],
+                "the mesh placed at the SELECTED object's own pose"
+            );
+        }
+        hub.close_project().unwrap();
+        let service = crate::app::ProjectService::open(&project).unwrap();
+        let counts = [1, 2].map(|id| service.object_with(id).unwrap().assets.len());
+        service.close().unwrap();
+        assert_eq!(
+            counts,
+            [0, 1],
+            "the import targeted the SELECTED object (never the hardcoded first)"
+        );
+
+        // The nothing-selected control (the M5 law unchanged): a
+        // fresh project's import attaches to the document's first
+        // object.
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Import Default");
+        import_through_the_hub(&mut hub, &write_triangle(&root, "triangle.glb"));
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let _ = state.composed_program().expect("the import composed");
+            assert_eq!(
+                state.composition.placed,
+                vec![(1, [0.0, 0.0, 0.0])],
+                "the nothing-selected import targeted the first object (the D2 view's own)"
+            );
+        }
+        hub.close_project().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// WITNESS (P0-EDITOR-2 finding 5 — the invisible dynamic body,
+    /// the Astra probe `editor_probe_visible_play_body`): a
+    /// multi-object scene's dynamic session body stays VISIBLE —
+    /// the meshed first object's placement never suppresses the
+    /// BODY's fallback box (at the base tree the box's condition
+    /// was the FIRST object's `crate_gizmo`, so an unmeshed second
+    /// object playing beside a meshed first rendered nothing at
+    /// all: zero world vertices). The body's box renders at the
+    /// solver's pose while the meshed object's placement holds at
+    /// its own (no static box for it — its mesh renders from the
+    /// attached scene).
+    #[test]
+    fn p0e2_g5_the_dynamic_body_stays_visible_beside_a_meshed_object() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Visible Body");
+        import_through_the_hub(&mut hub, &write_triangle(&root, "triangle.glb"));
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let _ = state.composed_program().expect("the import composed");
+            assert_eq!(
+                state.composition.placed,
+                vec![(1, [0.0, 0.0, 0.0])],
+                "the nothing-selected import placed the mesh on the first object"
+            );
+        }
+        hub.apply(Action::CreateObject);
+        let pose = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.held(), 2);
+            assert!(
+                state.service.object_with(2).unwrap().assets.is_empty(),
+                "the dynamic body is the unmeshed second object"
+            );
+            state.current_translation(2).unwrap()
+        };
+        hub.apply(Action::Play);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            let play = state.play.as_ref().unwrap();
+            assert_eq!(
+                play.crate_translation(),
+                pose,
+                "the session derived from the held object's visible pose"
+            );
+            let mut world = Vec::new();
+            push_play_crate(&mut world, state, play);
+            assert_eq!(
+                world.len(),
+                36,
+                "the unmeshed dynamic body renders its box (never invisible)"
+            );
+            assert_eq!(
+                world,
+                viewport::crate_world_vertices(pose),
+                "the body's box renders at the solver's pose — and nothing else \
+                 (the meshed object's placement holds, no static box for it)"
+            );
+        }
+        hub.apply(Action::Stop);
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 }

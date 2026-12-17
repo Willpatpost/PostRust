@@ -5440,8 +5440,143 @@ base-ladder-stdout.log, fixed-ladder-stdout.log, the probe and both
 raw CSVs).
 
 ---
+## P0-EDITOR-2 — protect authored work first (the owner's 2026-12-18 directive items 1+amended findings, lane-recorded on `ee/p0-authored-work`)
+
+**The scope.** The owner's seven-probe directive (A/B the data-loss
+defects first; C the journal multi-object recovery; D the subtree 1e-3
+tolerance; E the Local revalidation; F the scale-snap zero guard; the
+full pending-edit audit) + the amended findings 4 (the import
+misattachment) and 5 (the invisible dynamic body). RED-first every case
+(the Local Codex + Astra probes the reproduction evidence); one PR.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **PENDING TRANSFORMS ARE PRESERVED BY STABLE ID (A/B).** The edit
+   machine stashes an outgoing held object's working triples at every
+   retarget (an entry exists only while it differs from the durable
+   baseline its selection loaded) and reloads the entry when the
+   selection returns. Selection alone never writes to disk; the SAVE
+   gesture flushes EVERY pending entry plus the held object's working
+   transform (stable-id order, one whole-transform revision per object),
+   retaining the un-flushed entries on a failure (the stale/uncertain
+   write protections ride `ensure_writable` unchanged). The rejected
+   alternative — making every numeric commit durable immediately —
+   would abandon the M3 working-edit flow the owner ratified for the
+   held object; the stash extends it to every object instead.
+   `EditCommit` carries its object (a same-poll release-then-retarget
+   recorded against the wrong object at the base tree — the same
+   data-loss class, closed by the same landing).
+2. **THE REPARENT ADDRESSES THE VISIBLE STATE (B).** `set_object_parent`
+   composes both the old world and the new parent's world over the
+   pending locals (the object's own included), so an Enter-accepted edit
+   survives the reparenting with its world pose intact; the undo record's
+   before-half is the VISIBLE local (the undo restores the pose the
+   author saw); the held refresh clears the TRANSLATION baseline alone
+   (`mark_translation_saved` — never a whole `mark_saved` lying clean
+   over a pending rotation or scale); the same-parent identity no-op
+   touches nothing (the base tree refreshed from the durable object and
+   marked everything saved, clobbering pending edits).
+3. **THE TOLERANCE COVERS THE ENTIRE AFFECTED SUBTREE (D).** The
+   recompute-and-compare extends to the reparented object and every
+   descendant (per-axis 1e-3, non-finite refuses, atomically before the
+   append; descendant locals untouched). The measured boundary: the
+   owner's own case (a child at local X=1 under a subtree rooted at X=0
+   reparented under X=1e8) moves the child's world by 1.0 through the
+   f32 chain sum — refused typed; the room-scale control preserves the
+   subtree exactly. The 1e-3 value itself stays the RATIFIED-PROPOSED
+   policy (author1-phase-1's requirement-8 record).
+4. **THE RECOVERY WALK DIFFS WHOLE DOCUMENTS (C).** Consecutive
+   revisions pair per OBJECT by stable id (ascending; the fields in the
+   fixed translation→rotation→scale order; a changed parent edge as the
+   COMBINED Reparent op carrying its local), in actual revision order.
+   A STRUCTURAL transition — an object present on one side of a pair
+   and absent on the other (a create, removal, or duplicate) —
+   recovers as its OWN op exactly as the in-session stack mints it
+   (`SceneOp::Create` carrying the newer side's whole recorded value,
+   `SceneOp::Remove` the older side's): nothing representable is
+   skipped, and history flows across creates and removals — a delete
+   is undoable across a restart (the removal's inverse restores the
+   recorded value verbatim). The rejected alternative — ENDING the
+   recoverable prefix at the structural boundary — was implemented
+   first and refused by the existing joint-acceptance oracle (a
+   legitimate pre-create move would have become unreachable: a
+   reachability REGRESSION the owner's protect-authored-work intent
+   forbids); with the structural ops recovered, the directive's
+   "never silently skip a newer unrepresentable edit and offer an
+   older unrelated undo across it" holds on the only
+   unrepresentable class that remains — a record the walk cannot
+   read or decode ENDS the prefix (the honest bound, unchanged).
+   This SUPERSEDES the recorded choices the base tree's
+   first-object projection enforced: the step-3 "parent-only append
+   is not undoable" choice (a parent revision on a NON-FIRST object
+   now recovers — it always did for the first object — the
+   `a_parent_only_append` witness rewritten as
+   `a_reparent_of_any_object_recovers_as_the_combined_op`), the
+   removed-targets/reopen invisibility (the `removed_targets` and
+   `a_structural_boundary` witnesses rewritten to the
+   structural-recovery law; the base tree offered a first-object
+   move ACROSS a create it could not see — the directive's
+   forbidden shape — while dropping every non-first object's
+   history), and the `recovered_undo_and_redo` target witness
+   (rewritten as the revision-order structural walk). The tail
+   retains the newest `OP_HISTORY_DEPTH` OPS (the stack's own
+   eviction on the op count — a multi-object revision can mint
+   several). NO format change: the walk is read-side only.
+5. **THE LOCAL FRAME REVALIDATES (E).** At every target change (the
+   selection writers and the stepped frame's pick retarget), ancestry
+   change (the reparent commit), and history step (the undo/redo
+   absorb), plus the L key's own predicate at arm time: a held object
+   whose ancestors are not translation-only falls back to the WORLD
+   frame with the standing TRS-escalation explanation in the screen's
+   refusal slot. Re-arming stays the L key's gesture (the fallback is
+   one-way by design — never a silently wrong frame, never a surprise
+   re-arm).
+6. **THE SNAPPED SCALE GESTURE CHECKS ITS FINAL RESULT (F).** The
+   ratio guard alone misses the snap rounding onto the zero rung; the
+   landed value is the checked one — non-finite, zero, or a sign flip
+   HOLDS the last valid scale (no commit, no dirty flag; the inspector's
+   numeric fields remain the negative/zero-scale door, per the standing
+   TRS escalation).
+7. **THE IMPORT ATTACHES TO THE SELECTION (finding 4).** `attach_asset`
+   takes its target object explicitly (the D1 wrong-object class on the
+   import path: importing with object 2 selected attached the mesh to
+   the hardcoded first object at the base tree); the hub passes the
+   outliner's selection with the document's first object as the
+   nothing-selected fallback (the M5 born-crate law unchanged,
+   witnessed both ways).
+8. **THE DYNAMIC BODY'S BOX IS THE BODY'S OWN (finding 5).** The play
+   frame's fallback-box condition is the SESSION BODY's placement (the
+   per-object mesh-replacement law on the held id the session derived
+   from, at the solver's current pose) — never the first object's gate
+   (a meshed first object suppressed an unmeshed second object's box
+   entirely at the base tree: the body rendered nothing). The body
+   whose placement holds AT its current pose is represented by its
+   placed mesh alone (no double-draw); one that moved past it renders
+   its box — exactly what the player collides. `crate_gizmo` (the
+   first-object legacy read) and `first_translation` retire to
+   test-only seams (the battery's M5-law reads).
+9. **THE AUDIT (the directive's list, all three transform groups).**
+   Row selection, viewport selection, create, duplicate, delete,
+   same-parent no-op, undo/redo, and failed saves — pending survives
+   each transition with the dirty indicator honest, and the reopened
+   document carries the value. The failed-save leg drives the REAL
+   sqlite commit-failure fault (`enter_uncertain_commit_for_test`, the
+   same seam discipline as `append_document_for_test`) through the
+   hub's Save gesture: the typed error surfaces, the channel closes,
+   and the pending stash survives the refusal. The duplicate spawns
+   beside the source's VISIBLE translation (pending when the
+   translation group holds the edit — the pose the author sees).
+
+**The residuals (disclosed, not this landing's):** the CLI `--app move`
+reports the FIRST object's line after moving a named other object
+(Astra's `editor_probe_cli_move_identity` — the same wrong-object class
+on the CLI's REPORTING surface; routed to the analysis session's
+findings set, not this lane's amended scope); the warmed play frame's
+~1 allocation per tick (Astra's `editor_probe_warmed_play_allocations`)
+is the performance lane's territory.
 
 ## Engineering charter
+
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
 
