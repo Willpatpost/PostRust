@@ -5800,6 +5800,56 @@ verbatim — pre-e6-4 figures stay dated by tree).**
    tracked src files, 414,014 physical lines; the 9th file is
    4,652, below the bar).
 
+## P0-EDITOR-2-STAGE-2 — the TRS remeasure + the repair-undo options (the owner-decision package, lane-recorded on `ee/p0-trs-remeasure`)
+
+**Item 3 — the corrected measurements (choose-C remeasure).** Both
+original flaws confirmed and corrected: the "rotation" figure read
+the TRANSLATION column (retained as the translation-reconstruction
+CONTROL) and the "shear" grid was an UNSHEARED control (retained
+as the orthogonal-columns CONTROL). The corrected battery
+(`p0e2_s2_the_corrected_trs_decomposition_measurements`):
+- **The analytic shear control**: a parent scaled (2,1,1) × a child
+  rotated 45° about Z — the composed columns' absolute normalized
+  dot reads its constructed **0.6** (the original battery measured
+  2.31e-7 noise on a clean transform).
+- **The condition table (the determinant floor FALSIFIED
+  empirically)**: a well-conditioned uniform 0.2 scale (det 0.008,
+  condition 1) reconstructs to **3.8e-6** world error / **8.9e-8**
+  rotation error — the proposed 1e-2 determinant floor would
+  FALSELY REFUSE it; a badly-conditioned (1e-6, 1e6, 1) (det 1,
+  condition 1e12) breaks at **1.4e4** / **1.32** — the floor would
+  FALSELY ADMIT it. **The PROPOSED refusal semantics (for
+  ratification)**: refuse on the extracted scale's CONDITION
+  (max-axis/min-axis > ~1e6) or any non-finite axis — never on the
+  determinant; well-conditioned small scales stay admissible.
+- **The independent metrics**: the orientation error is the
+  recovered rotation MATRIX against the child's own (cell-max, no
+  Euler extraction, no atan2 — deterministic); the scale and world
+  errors per axis.
+- **The deep costs (p50/p99)**: the depth-1 p50 spans
+  **2.07–5.24 µs** across runs (the shallow-compose timing's own
+  variance — ranges quoted, the producing logs retained); the
+  deeper depths stable and LINEAR (~109 µs p50 at depth 64); the
+  p99/p50 ratio spans **1.10–3.11×**.
+- PRESERVED: the 1e-3 per-axis translation rule (#283's ratified
+  boundary) and the translation-only byte order (the
+  bit-preservation fast path).
+
+**Item 2 — the repair-undo options (RETURNED, never self-decided).**
+The repro (verified): a legacy zero-scale save repaired through
+`set_object_scale` mints `SceneOp::Scale{before: [0,1,1]}`; the
+undo re-enters the op-kind-agnostic zero door and refuses — the
+history stuck at the repair forever. **The two owner options**:
+1. **HISTORY-ONLY RESTORATION** (the handoff's preference if
+   authorized): the history route (`apply_history_inverse/forward`
+   + the journal walk) restores the recorded preimage verbatim
+   (including a zero axis); the value door refuses only NEW edits.
+   Undo returns the document to the repairable legacy state.
+2. **THE EXPLICIT REPAIR BOUNDARY**: the repair marks a visible
+   boundary the undo refuses to cross with an explicit outcome
+   (never a bare repeated refusal; the history before the boundary
+   preserved and inspectable).
+Both keep new zero-scale edits illegal (the standing door).
 ---
 
 ## R02-REPLAY-NAN-ANCHOR — the replay doors' nonfinite + anchor-policy rulings (2026-12-19, at `effbc385`/`9a1cf3be` on `ee/replay-nan-anchor`; the owner's handoff items 1+2, the TOCTOU review of item 3)
