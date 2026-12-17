@@ -329,6 +329,19 @@ impl CornerResources {
                         .zip(&upload_plans)
                         .map(|(asset, plan)| {
                             if plan.mip_levels > 1 {
+                                // COOK (experimental): a PRESENT chain
+                                // is consumed as-is — the pre-cooked
+                                // levels a cooked artifact carried
+                                // (admission validated them against
+                                // the plan's own depth and the floor
+                                // rule; the bytes are the runtime's
+                                // own generator's output by the
+                                // cook's central invariant). `None`
+                                // is the generate-at-attach
+                                // grandfather, byte-identical.
+                                if let Some(chain) = &asset.cooked {
+                                    return Ok(Some(chain.clone()));
+                                }
                                 // RENDER-02: the generator refuses a
                                 // malformed base typed — no
                                 // assert-panic on this public attach
@@ -429,7 +442,7 @@ impl CornerResources {
                     // through `upload_mip_chain`'s own submit exactly
                     // as before (recorded; no consumer composes this
                     // shape today).
-                    let chain = chain_at(index).expect("a chain-bearing plan generated its chain");
+                    let chain = chain_at(index).expect("a chain-bearing plan holds its chain");
                     staged[index] = Some(Texture::upload_mip_chain(ctx, plan.format, chain)?);
                     continue;
                 }

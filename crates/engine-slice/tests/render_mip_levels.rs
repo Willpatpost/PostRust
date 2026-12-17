@@ -227,6 +227,7 @@ fn fixture_asset(role: TextureRole, extent: (u32, u32)) -> TextureAsset {
             bytes_per_texel: 4,
         },
         role,
+        cooked: None,
     }
 }
 
@@ -1566,7 +1567,7 @@ fn per_material_sampler_policies_serve_each_wall_under_both_storage_orders() {
     let _guard = sdl_lock();
     // The walls' materials are FIXED across both storage forms (the
     // remap law): wall 0 world A, wall 1 world B, wall 2 pixel art.
-    let wall_assets = vec![
+    let wall_assets = [
         fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT),
         fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT),
         fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT),

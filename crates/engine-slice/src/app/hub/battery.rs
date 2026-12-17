@@ -2247,6 +2247,7 @@ pub(super) mod tests {
                 bytes_per_texel: 4,
             },
             role: TextureRole::ProceduralSceneAlbedo,
+            cooked: None,
         });
         composed
     }

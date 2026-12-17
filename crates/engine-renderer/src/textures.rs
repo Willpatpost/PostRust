@@ -467,6 +467,20 @@ pub struct MipLevel {
     pub texels: Vec<u8>,
 }
 
+// The transcription's Extent2D carries no Debug (the flip's bounded
+// text-change law), so the level's Debug states the extent as the
+// width×height pair the format's own refusals print — and the texels
+// by LENGTH (TextureAsset's Debug stays usable with cooked chains
+// instead of flooding megabytes of bytes).
+impl core::fmt::Debug for MipLevel {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("MipLevel")
+            .field("extent", &(self.extent.width, self.extent.height))
+            .field("texels_len", &self.texels.len())
+            .finish()
+    }
+}
+
 /// Generates the FULL offline mip chain for a base RGBA8 image under
 /// the given semantics — the 2×2 box filter per level, in LINEAR light
 /// for sRGB color (decode each tap, average, re-encode: an sRGB
