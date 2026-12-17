@@ -5701,7 +5701,6 @@ composed basis lands); the bit-portable atan2 (item 6's proposal).
 ## Engineering charter
 
 
-
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
 
 ### 0. Read this first: mandate and scope

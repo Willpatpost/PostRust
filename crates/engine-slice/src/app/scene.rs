@@ -400,16 +400,27 @@ pub(in crate::app) fn composed_world_transform_over(
         let at = objects.partition_point(|object| object.id < id);
         objects.get(at).filter(|object| object.id == id)
     };
-    // The chain, child-first (the forest law's count bound).
+    // The chain, child-first (the forest law's count bound) — the
+    // bound's EXHAUSTION names a parent cycle the admission would
+    // have refused: the composition fails closed with `None` (never
+    // a partial repeated chain escaping), exactly the chain-sum and
+    // winding twins' own law.
     let mut chain = Vec::new();
     let mut current = id;
+    let mut rooted = false;
     for _ in 0..objects.len() {
         let object = object_at(current)?;
         chain.push(object);
         match object.parent.and_then(object_at) {
             Some(parent) => current = parent.id,
-            None => break,
+            None => {
+                rooted = true;
+                break;
+            }
         }
+    }
+    if !rooted {
+        return None;
     }
     // The bit-preservation fast path: a translation-only chain
     // composes through the EXISTING chain-sum (the visible
@@ -2340,6 +2351,43 @@ mod tests {
             sum,
             [1.0, 0.0, 1.0],
             "the chain-sum's raw form (the superseded path)"
+        );
+    }
+
+    /// WITNESS (the staged TRS core — the fail-closed seal): a
+    /// parent CYCLE (unreachable through the admission, but
+    /// structurally reachable in the staged seam through a
+    /// hand-built collection) fails closed with `None` at the
+    /// forest-law count bound — the partial repeated chain never
+    /// escapes as a composed transform, exactly the chain-sum and
+    /// winding twins' own law (the #296 review's staged-seam seal).
+    #[test]
+    fn p0e2_trs_a_parent_cycle_fails_closed_at_the_count_bound() {
+        let mut cycle = trs_chain(&[
+            ([1.0, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+            ([2.0, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+        ]);
+        // Close the ring: the root parents to its own child.
+        cycle[0].parent = Some(2);
+        assert_eq!(
+            super::composed_world_transform_over(&cycle, 2, &trs_durable),
+            None,
+            "the cycle fails closed (never a partial repeated chain)"
+        );
+        assert_eq!(
+            super::composed_world_translation_over(&cycle, 2, &|id| {
+                cycle
+                    .iter()
+                    .find(|object| object.id == id)
+                    .map(|object| object.translation)
+            }),
+            None,
+            "the chain-sum twin's own fail-closed form"
+        );
+        assert_eq!(
+            super::composed_winding_sign(&cycle, 2, &trs_durable),
+            None,
+            "the winding twin's own fail-closed form"
         );
     }
 
