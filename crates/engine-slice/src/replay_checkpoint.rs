@@ -874,6 +874,7 @@ mod tests {
         CANONICAL_CRATE_TRANSLATION, TOTAL_TICKS, canonical_intent_at, dynamics_digest,
     };
     use engine_core::{DynamicsConfig, DynamicsWorld};
+    use std::io::Write as _;
 
     /// One scratch root per witness (the black-box batteries'
     /// convention, in-tree).
@@ -1909,6 +1910,197 @@ mod tests {
             0,
             "the honest anchor verifies forward: {:?}",
             verdict.output_lines()
+        );
+    }
+
+    /// THE PEAK-ALLOCATION WITNESS (the item-7 matrix's "peak
+    /// allocation" arm): the crate's own `test_allocations`
+    /// counting-allocator facility, extended with the live-bytes
+    /// watermark — `measure_peak` (see `test_allocations.rs`; the
+    /// engine-animation crowd-census and engine-persist
+    /// hash-stream precedents). The harness's parallel tests run on
+    /// other threads and never pollute the window; a free of
+    /// pre-window memory can only deflate the count, never inflate
+    /// it, so the watermark bounds exactly what the measured call
+    /// itself allocated at its peak.
+    use crate::test_allocations::measure_peak;
+
+    /// The item-7 battery's shared fixture: a checkpoint STREAM —
+    /// a fifo standing in for `checkpoints/checkpoint-90.bin` whose
+    /// stat is always empty while a connected writer delivers
+    /// `stream` bytes past the ceiling. This is the deterministic
+    /// PUBLIC-DOOR growth shape (the R02 review's stat→read escape:
+    /// the stat under-reports, the content arrives under the read);
+    /// the open handshake synchronizes reader and writer, so no
+    /// timing race exists. `stream` stays under the pipe's 64 KiB
+    /// buffer so the writer never blocks when the capped reader
+    /// stops early (its unread remainder is refused with EPIPE —
+    /// deliberately ignored). cfg(unix): the Windows arm is OPEN
+    /// (the marker convention); the seam battery's growth and
+    /// replacement arms below cover the behavior there.
+    #[cfg(unix)]
+    fn stream_checkpoint(
+        root: &Path,
+        boundary: u64,
+        stream: Vec<u8>,
+    ) -> std::thread::JoinHandle<()> {
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        let fifo = checkpoint_path(root, boundary);
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo runs on the unix leg");
+        assert!(status.success(), "the stream fixture exists");
+        let writer_path = fifo.clone();
+        std::thread::spawn(move || {
+            let mut writer = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&writer_path)
+                .expect("the stream's writer end connects");
+            let _ = writer.write_all(&stream);
+        })
+    }
+
+    /// ITEM 7, the growth arm at the PUBLIC door: a stream that
+    /// outgrows the stat the reader trusted is refused `OverBudget`
+    /// at the OBSERVED READ LENGTH — the ceiling plus exactly ONE
+    /// overflow byte — never read whole. At the pre-fix tree the
+    /// read was `std::fs::read` to EOF: the whole 60,000-byte
+    /// stream was consumed and allocated before the (correct)
+    /// over-budget refusal — the allocation escape this fix closes
+    /// (the gap's shape per the R02 review; RED at `520e3d57`,
+    /// rebound-evidence/red-*.log).
+    #[cfg(unix)]
+    #[test]
+    fn a_stream_that_outgrows_its_stat_is_refused_at_the_ceiling_plus_one() {
+        let root = fresh_dir("r07-fifo-shape");
+        let writer = stream_checkpoint(&root, 90, vec![0xD5u8; 60_000]);
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+
+        let refusal = match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 105)
+            .expect("the scratch root reads")
+        {
+            Err(refusal) => refusal,
+            Ok(anchor) => panic!("the grown stream refuses (anchored at {})", anchor.from_tick),
+        };
+        match refusal {
+            CheckpointRefusal::OverBudget { file, len, max } => {
+                assert!(
+                    file.ends_with("checkpoint-90.bin"),
+                    "the refusal names the file: {file}"
+                );
+                assert_eq!(
+                    len, ceiling + 1,
+                    "the observed read length: the ceiling plus the one overflow byte"
+                );
+                assert_eq!(max, ceiling, "the budget is the boundary-consistent ceiling");
+            }
+            other => panic!("the grown stream refuses over-budget (got {other:?})"),
+        }
+        writer.join().expect("the stream's writer completes");
+    }
+
+    /// ITEM 7, the peak-allocation arm at the PUBLIC door: reading
+    /// a stream far past the ceiling allocates no more than the
+    /// capped bound — the stat-prebounded buffer grown by arriving
+    /// bytes, at worst two cap-sized buffers transiently (the vec's
+    /// exact-reserve growth reallocates the stat-sized initial
+    /// buffer away) — never the stream's own 60,000 bytes. At the
+    /// pre-fix tree `std::fs::read` allocated the whole stream
+    /// (read-to-EOF growth) — the escape witnessed RED at
+    /// `520e3d57`.
+    #[cfg(unix)]
+    #[test]
+    fn a_stream_that_outgrows_its_stat_is_read_without_allocating_its_content() {
+        let root = fresh_dir("r07-fifo-peak");
+        let writer = stream_checkpoint(&root, 90, vec![0xD5u8; 60_000]);
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+
+        let (refusal, peak) = measure_peak(|| {
+            match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 105)
+                .expect("the scratch root reads")
+            {
+                Err(refusal) => refusal,
+                Ok(anchor) => panic!("the grown stream refuses (anchored at {})", anchor.from_tick),
+            }
+        });
+        assert!(
+            matches!(refusal, CheckpointRefusal::OverBudget { .. }),
+            "the grown stream refuses over-budget: {refusal:?}"
+        );
+        assert!(
+            peak <= 2 * (ceiling as i64 + 1) + 512,
+            "the capped read's peak live bytes {peak} stay within the ceiling-derived bound \
+             (two cap-sized buffers at worst, plus name-scale locals) — never the stream's \
+             own 60,000 bytes"
+        );
+        writer.join().expect("the stream's writer completes");
+    }
+
+    /// ITEM 7, the PRESERVED fast refusal (the brief's clause): a
+    /// file the ceiling already refuses — a padded boundary-90
+    /// artifact of 60,000 bytes — refuses `OverBudget` on the STAT
+    /// alone, with ZERO content allocation (the peak stays at the
+    /// name-and-path scale, an order below the 2,682-byte content
+    /// bound the ceiling names). The `len` diagnostic keeps the
+    /// stat's own value (the padded-file battery's contract, R02's
+    /// residual note).
+    #[test]
+    fn the_oversized_checkpoint_refusal_allocates_no_content() {
+        let root = fresh_dir("r07-oversized");
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        std::fs::write(checkpoint_path(&root, 90), vec![0x5Au8; 60_000]).unwrap();
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+
+        let (refusal, peak) = measure_peak(|| {
+            match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 105)
+                .expect("the scratch root reads")
+            {
+                Err(refusal) => refusal,
+                Ok(anchor) => panic!("the oversized file refuses (anchored at {})", anchor.from_tick),
+            }
+        });
+        match refusal {
+            CheckpointRefusal::OverBudget { file, len, max } => {
+                assert!(
+                    file.ends_with("checkpoint-90.bin"),
+                    "the refusal names the file: {file}"
+                );
+                assert_eq!(len, 60_000, "the len diagnostic keeps the stat's own value");
+                assert_eq!(max, ceiling, "the budget is the boundary-consistent ceiling");
+            }
+            other => panic!("the oversized file refuses over-budget (got {other:?})"),
+        }
+        assert!(
+            peak <= 2048,
+            "the fast refusal allocates names and paths only: {peak} live bytes at peak \
+             (the 60,000-byte content is never allocated)"
+        );
+    }
+
+    /// ITEM 7, the overflow arm at the PUBLIC door (the existing
+    /// typed refusal, pinned): a boundary whose closed-form ceiling
+    /// is not representable — a near-u64::MAX tick the file-name
+    /// parser admits — refuses `Overflow` through the checked
+    /// arithmetic, never a wrap into acceptance.
+    #[test]
+    fn a_boundary_whose_ceiling_is_unrepresentable_refuses_typed_at_the_seek() {
+        let root = fresh_dir("r07-ceiling-overflow");
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        std::fs::write(checkpoint_path(&root, u64::MAX), b"anything at all").unwrap();
+
+        let refusal = match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, u64::MAX)
+            .expect("the scratch root reads")
+        {
+            Err(refusal) => refusal,
+            Ok(anchor) => panic!(
+                "the unrepresentable ceiling refuses (anchored at {})",
+                anchor.from_tick
+            ),
+        };
+        assert!(
+            matches!(refusal, CheckpointRefusal::Overflow { boundary, .. } if boundary == u64::MAX),
+            "the overflow arm refuses typed: {refusal:?}"
         );
     }
 }
