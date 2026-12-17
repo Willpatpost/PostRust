@@ -5826,8 +5826,11 @@ as the orthogonal-columns CONTROL). The corrected battery
   recovered rotation MATRIX against the child's own (cell-max, no
   Euler extraction, no atan2 — deterministic); the scale and world
   errors per axis.
-- **The deep costs (p50/p99)**: ~5.3 µs at depth 1 → ~109 µs at
-  depth 64, linear; the p99 tail ~1.12× the p50.
+- **The deep costs (p50/p99)**: the depth-1 p50 spans
+  **2.07–5.24 µs** across runs (the shallow-compose timing's own
+  variance — ranges quoted, the producing logs retained); the
+  deeper depths stable and LINEAR (~109 µs p50 at depth 64); the
+  p99/p50 ratio spans **1.10–3.11×**.
 - PRESERVED: the 1e-3 per-axis translation rule (#283's ratified
   boundary) and the translation-only byte order (the
   bit-preservation fast path).

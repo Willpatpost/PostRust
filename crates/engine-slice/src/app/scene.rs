@@ -2478,17 +2478,20 @@ mod tests {
     /// uniform 0.2 scale — det 0.008, condition 1 — the floor
     /// FALSELY REFUSES; a badly-conditioned (1e-6, 1e6, 1) — det 1,
     /// condition 1e12 — the floor FALSELY ADMITS); and the deep
-    /// AND wide compose costs with p50/p99. The decomposition's
-    /// Euler extraction uses the HOST atan2 — measurement-only
-    /// (disclosed; never on an authored-bytes path). PROPOSED for
-    /// the owner's ratification; never enforced here.
+    /// compose costs with p50/p99. NO atan2 anywhere in this
+    /// battery: the orientation metric compares the recovered
+    /// rotation MATRIX directly (the cell-max against the child's
+    /// composed rotation — pure f32, deterministic on every
+    /// platform). PROPOSED for the owner's ratification; never
+    /// enforced here.
     #[test]
     fn p0e2_s2_the_corrected_trs_decomposition_measurements() {
         use std::time::Instant;
         // The decomposition: a world linear part M = R·S extracted
         // by column norms (the scale) + normalized columns (the
-        // rotation), the rotation to Euler via the host atan2
-        // (measurement-only).
+        // rotation MATRIX — the orientation metric compares it
+        // directly against the child's composed rotation; no Euler
+        // extraction, no atan2).
         let decompose = |world: &crate::math::Mat4| {
             let mut scale = [1.0f32; 3];
             let mut rotation = crate::math::identity();
@@ -2601,9 +2604,9 @@ mod tests {
              {well_conditioned:e} / rotation {well_rotation:e}; (1e-6, 1e6, 1) (det 1, \
              cond 1e12) error {badly_conditioned:e} / rotation {badly_rotation:e}"
         );
-        // THE DEEP AND WIDE COMPOSE COSTS (p50 / p99): the matrix
-        // path at depth 1..64 and the width sweep (independent
-        // chains), 256 samples each.
+        // THE DEEP COMPOSE COSTS (p50 / p99): the matrix path at
+        // depth 1..64, 256 samples each (the depth axis alone — no
+        // width sweep in this battery).
         let mut costs = Vec::new();
         for depth in [1usize, 4, 16, 64] {
             let triples: Vec<([f32; 3], [f32; 3], [f32; 3])> = (0..depth)
