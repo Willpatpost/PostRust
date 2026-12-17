@@ -3097,8 +3097,7 @@ jobs:
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # (trs-stage-1 repair) 1059 - 7 + 3 = 1055. Linux is the canonical count,
-sed on the unpinned E10 leg; the selftest mirror same-commit; YAML-validated))
+          # only): (trs-stage-1 repair) 1059 - 7 + 3 = 1055. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3111,7 +3110,6 @@ sed on the unpinned E10 leg; the selftest mirror same-commit; YAML-validated))
           # discipline).
           case "$(uname -s)" in
             MINGW*|MSYS*|CYGWIN*) expected=1055 ;;
-sed on the unpinned E10 leg; the selftest mirror same-commit; YAML-validated))
           esac
           expected_ignored=53
           expected_results=63
