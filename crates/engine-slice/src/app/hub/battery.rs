@@ -5727,4 +5727,73 @@ pub(super) mod tests {
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+
+    /// WITNESS (P0-EDITOR-2 PHASE 2 — the owner's item-4 authorized
+    /// shape on the INSPECTOR'S numeric door): a zero scale axis
+    /// refuses at the Enter gesture — the error line names the
+    /// singular rule, the working scale stays untouched (the last
+    /// valid value holds, no dirty state), and the nonzero repair
+    /// through the same door commits as any scale edit does. The
+    /// gesture door already holds at zero (the F landing); the
+    /// service's value-op door is the service battery's own
+    /// witness.
+    #[test]
+    fn p0e2_trs_the_inspectors_zero_scale_refuses_typed() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Zero Scale Door");
+        hub.apply(Action::CreateObject);
+        assert!(matches!(
+            hub.project_press(None, None, Some(TransformGroup::Scale), false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("0");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.scale(),
+                [1.0, 1.0, 1.0],
+                "the refused numeric commit left the working scale untouched"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "the refused commit left no dirty state"
+            );
+        }
+        assert!(
+            hub.error
+                .as_deref()
+                .is_some_and(|text| text.contains("cannot be zero")),
+            "the hub error line names the rule: {:?}",
+            hub.error
+        );
+        // The repair through the same door commits (the door
+        // refuses exactly the zero axis, never the scale itself).
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2.5");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.edit.scale(),
+                [2.5, 1.0, 1.0],
+                "the nonzero scale commits as any scale edit does"
+            );
+            assert!(state.edit.dirty(), "the accepted edit is pending");
+        }
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 }

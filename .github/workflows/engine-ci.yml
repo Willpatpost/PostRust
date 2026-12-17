@@ -3085,19 +3085,19 @@ jobs:
           # battery's +2 rides the unpinned E10 leg): MEASURED
           # 1046/53/63 at 4e030692; Windows composes 1022 -> 1042;
           # the heavy sum 1389 -> 1409.
-          # (d2f24 stage-2 sync onto post-#295 main, 2026-12-19) The
-          # COMPOSED g1: p0e2's 1046 + this lane's 4 lib witnesses =
-          # 1050 (MEASURED at the synced tree with the workflow's own
-          # command + awk incl. the --doc leg: 1050/53/63); Windows
-          # composes 1042 -> 1046; the heavy sum 1409 -> 1413.
-          expected=1050
+          # (trs-stage-1 repair, 2026-12-19) The TRS composition-core
+          # witnesses +8 + the staged-seal witness +1 composed on
+          # main 7a70d3d0 (the #293 landing's g1 1050): the composed
+          # target 1059/53/63 (MEASURED at the repair head); Windows
+          # composes 1046 -> 1055; the heavy sum 1413 -> 1422.
+          expected=1059
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): 1050 - 7 + 3 = 1046. Linux is the canonical count,
+          # only): (trs-stage-1 repair) 1059 - 7 + 3 = 1055. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3109,7 +3109,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1046 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1055 ;;
           esac
           expected_ignored=53
           expected_results=63
