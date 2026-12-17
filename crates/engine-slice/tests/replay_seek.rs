@@ -815,7 +815,10 @@ fn a_doctored_trace_policy_byte_reports_the_anchor_at_the_boundary() {
     // fixed order) — the charter's computed offset 333.
     let blob_len = u64::from_le_bytes(good[56..64].try_into().unwrap()) as usize;
     let at = 64 + blob_len + 145;
-    assert_eq!(at, 333, "the policy byte sits at the charter's computed site");
+    assert_eq!(
+        at, 333,
+        "the policy byte sits at the charter's computed site"
+    );
     assert_eq!(good[at], 1, "the recorder's policy is trace-on");
     let mut doctored = good.clone();
     doctored[at] = 0;
@@ -887,9 +890,7 @@ fn doctor_snapshot_word(report: &str, axis: usize, word: &str) -> String {
     let mut doctored = String::with_capacity(report.len());
     let mut replaced = false;
     for line in report.lines() {
-        if !replaced
-            && let Some(rest) = line.strip_prefix("snapshot: crate-translation ")
-        {
+        if !replaced && let Some(rest) = line.strip_prefix("snapshot: crate-translation ") {
             let mut words: Vec<&str> = rest.split_whitespace().collect();
             assert_eq!(words.len(), 3, "the snapshot line carries three axes");
             words[axis] = word;

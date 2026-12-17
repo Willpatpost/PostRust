@@ -992,7 +992,14 @@ impl PlaySession {
 /// scripted path consumes every intent inline
 /// (`run_headless` → `tick`) and sets the hold after any nonempty
 /// run, which is exactly the shape the recorder's checkpoints carry
-/// at every cadence boundary.
+/// at every cadence boundary. R02 adds the recording policy: the
+/// recorder's scripted path never disables per-tick recording (the
+/// driver constructs trace-on and only the interactive loops turn
+/// it off), so the expected policy at every recorder-produced
+/// boundary is ON — a checkpoint carrying any other policy is not a
+/// faithful resume (its resumed digests would diverge on the first
+/// replayed tick), and the anchor validation refuses it AT the
+/// boundary.
 pub(crate) fn expected_scripted_continuation(
     ticks: u64,
     intent_at: impl Fn(u64) -> Option<engine_core::MoveIntent>,
@@ -1017,6 +1024,7 @@ pub(crate) fn expected_scripted_continuation(
         pending_look: (0.0, 0.0),
         pending_jump: false,
         hold_scripted_pose: true,
+        record_trace: true,
     })
 }
 

@@ -62,8 +62,14 @@
 //!
 //! * [`Verdict::Match`] — every per-tick digest reproduced.
 //! * [`Verdict::Schema`] — the format version is unsupported, a
-//!   line is malformed, or an asset name is unsafe (the
-//!   path-escape guard). Typed refusal, never a guess.
+//!   line is malformed, an asset name is unsafe (the path-escape
+//!   guard), or a float word the report carries toward the
+//!   simulation (the snapshot's crate translation, a segment's look
+//!   pair) is not a finite f32 (R02, the owner's 2026-12-19
+//!   handoff: a nonfinite snapshot word is not a form this verifier
+//!   can replay — the session it would create cannot exist, and at
+//!   the pre-fix tree the refusal was a PANIC past the verdict
+//!   contract). Typed refusal, never a guess.
 //! * [`Verdict::Build`] — the build identity or revision does not
 //!   match the replaying binary. The digests are meaningless
 //!   across builds, so the verifier refuses BEFORE replay, naming
@@ -701,7 +707,14 @@ fn segment_line(ticks: u64, held: MoveIntent) -> String {
 /// Parses the report text. Every line must match its exact shape,
 /// in the fixed order, with the tick rows ascending contiguously to
 /// the stated total; anything else is [`MalformedLine`] — never a
-/// lenient skip.
+/// lenient skip. Every f32 word the report carries toward the
+/// simulation — the snapshot's three crate-translation axes and
+/// each segment's look pair — must additionally be FINITE (R02,
+/// the owner's 2026-12-19 handoff): a NaN or ±inf word decodes as
+/// eight hex characters but is not a form this verifier can replay
+/// (the session it would create cannot exist), so the parse
+/// refuses it typed at the admission BOTH the full verify and the
+/// seek drive share — before any session state exists.
 fn parse_report(text: &str) -> Result<Report, MalformedLine> {
     let malformed = |line_number: usize, reason: &str| MalformedLine {
         line_number,
@@ -833,6 +846,20 @@ fn parse_report(text: &str) -> Result<Report, MalformedLine> {
         }
         snapshot_bits[axis] = parse_hex_word(word)
             .ok_or_else(|| malformed(index, "the snapshot axis is not 8 hex characters"))?;
+        // R02 (the owner's 2026-12-19 handoff, item 1): a nonfinite
+        // word is not a form this verifier can replay — the session
+        // it would create cannot exist (the authored crate's spawn
+        // form refuses the non-finite center at body admission), so
+        // the refusal lands HERE, at the parse both doors share,
+        // before any session state exists — never the panic the
+        // unguarded `PlaySession::start` carried past the verdict
+        // contract.
+        if !f32::from_bits(snapshot_bits[axis]).is_finite() {
+            return Err(malformed(
+                index,
+                &format!("the snapshot axis {axis} word {word} is not a finite f32"),
+            ));
+        }
     }
     if snapshot.split_whitespace().count() != 3 {
         return Err(malformed(index, "the snapshot carries exactly three axes"));
@@ -850,6 +877,26 @@ fn parse_report(text: &str) -> Result<Report, MalformedLine> {
         index += 1;
         let fields = parse_segment_fields(line)
             .ok_or_else(|| malformed(line_number, "the segment line is malformed"))?;
+        // R02: the script's look words get the same finiteness
+        // admission — every f32 word the report carries toward the
+        // simulation refuses typed at the parse (NaN and ±inf
+        // alike). The engine's own CORE-04 sanitation
+        // (`finite_or_zero` at every application seam) stays for
+        // the LIVE input path; a package is a recorded artifact,
+        // and its script's words are either a faithful record or a
+        // typed refusal — never a laundered replay.
+        if !fields.intent.look.0.is_finite() {
+            return Err(malformed(
+                line_number,
+                "the segment's look-yaw word is not a finite f32",
+            ));
+        }
+        if !fields.intent.look.1.is_finite() {
+            return Err(malformed(
+                line_number,
+                "the segment's look-pitch word is not a finite f32",
+            ));
+        }
         // Checked accumulation: a hostile tick count in one segment
         // refuses typed (the table exceeds the stated total), never
         // an arithmetic overflow panic (review round 1, M1's class).

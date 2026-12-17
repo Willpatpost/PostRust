@@ -868,9 +868,7 @@ fn doctor_snapshot_word(report: &str, axis: usize, word: &str) -> String {
     let mut doctored = String::with_capacity(report.len());
     let mut replaced = false;
     for line in report.lines() {
-        if !replaced
-            && let Some(rest) = line.strip_prefix("snapshot: crate-translation ")
-        {
+        if !replaced && let Some(rest) = line.strip_prefix("snapshot: crate-translation ") {
             let mut words: Vec<&str> = rest.split_whitespace().collect();
             assert_eq!(words.len(), 3, "the snapshot line carries three axes");
             words[axis] = word;

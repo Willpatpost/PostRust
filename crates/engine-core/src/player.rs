@@ -374,13 +374,16 @@ fn finite_or_zero(value: f32) -> f32 {
 
 /// The driver's continuation state — the execution-affecting fields
 /// the per-tick trace digest does not cover (G, the owner's
-/// 2026-12-18 directive: the replay-checkpoint anchor validation
-/// compares exactly these against its verified reconstruction). The
-/// look state (yaw, pitch) steers every subsequent tick's movement
-/// frame; the pending inputs are the next tick's queued look/jump;
-/// the pose hold governs the presentation's scripted-pose carry.
-/// Bit-comparable end to end (the anchor validation compares f32
-/// bit patterns, never `==` on floats).
+/// 2026-12-18 directive, extended by R02's 2026-12-19 handoff: the
+/// replay-checkpoint anchor validation compares exactly these
+/// against its verified reconstruction). The look state (yaw,
+/// pitch) steers every subsequent tick's movement frame; the
+/// pending inputs are the next tick's queued look/jump; the pose
+/// hold governs the presentation's scripted-pose carry; the trace
+/// policy decides whether the next executed tick appends the entry
+/// the per-tick digests hash. Bit-comparable end to end (the
+/// anchor validation compares f32 bit patterns, never `==` on
+/// floats).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DriverContinuation {
     /// The state's yaw (radians) — the movement frame's rotation.
@@ -394,6 +397,13 @@ pub struct DriverContinuation {
     pub pending_jump: bool,
     /// Whether the latest scripted pose is held for presentation.
     pub hold_scripted_pose: bool,
+    /// Whether the driver appends a trace entry per executed tick
+    /// (the recording policy, R02): a resumed session whose policy
+    /// disagrees with the recorder's stops appending, so every
+    /// subsequent per-tick digest diverges — an incompatible
+    /// recording policy is continuation-affecting state, compared
+    /// at the anchor like the rest.
+    pub record_trace: bool,
 }
 
 /// The look state (yaw, pitch) a scripted drive reaches after
@@ -847,6 +857,7 @@ impl PlayerDriver {
             pending_look: self.pending_look,
             pending_jump: self.pending_jump,
             hold_scripted_pose: self.hold_scripted_pose,
+            record_trace: self.record_trace,
         }
     }
 

@@ -58,12 +58,16 @@
 //! ANCHOR VALIDATION checks the restored session's digests against
 //! the report's own row at the boundary (an exact-boundary seek
 //! verifies its anchor; a consistent-but-wrong checkpoint reports
-//! the boundary tick as an execution divergence); a replay that
-//! diverges reports the FIRST divergent tick and the state domains
-//! that differ there — exactly the report's execution shape (a
-//! corrupted checkpoint state surfaces here, at the anchor or the
-//! first replayed tick: the divergence the package carries, never
-//! an I/O escape).
+//! the boundary tick as an execution divergence) and every
+//! continuation-affecting field the digests do not read (the look
+//! state, the pending inputs, the pose hold, and — R02, the
+//! owner's 2026-12-19 handoff — the trace-recording policy byte)
+//! against the verified reconstruction (G's format-free fold); a
+//! replay that diverges reports the FIRST divergent tick and the
+//! state domains that differ there — exactly the report's execution
+//! shape (a corrupted checkpoint state surfaces here, at the anchor
+//! or the first replayed tick: the divergence the package carries,
+//! never an I/O escape).
 //!
 //! ## Determinism discipline
 //!
@@ -512,12 +516,13 @@ pub enum SeekVerdict {
     /// The replay from the anchor diverged: the FIRST divergent
     /// tick, and at that tick which state domains differ — exactly
     /// the report verifier's execution shape. The `look` domain (G,
-    /// the owner's 2026-12-18 directive) carries the anchor
-    /// validation's continuation-state divergence: a doctored
-    /// checkpoint whose unchecked-at-the-boundary fields (the look
-    /// state, the pending inputs, the pose hold) disagree with the
-    /// report's own verified reconstruction is reported divergent AT
-    /// the boundary, never silently `Match`.
+    /// the owner's 2026-12-18 directive, extended by R02's
+    /// 2026-12-19 handoff) carries the anchor validation's
+    /// continuation-state divergence: a doctored checkpoint whose
+    /// unchecked-at-the-boundary fields (the look state, the
+    /// pending inputs, the pose hold, the trace-recording policy)
+    /// disagree with the report's own verified reconstruction is
+    /// reported divergent AT the boundary, never silently `Match`.
     Execution {
         first_tick: u64,
         /// (expected, actual) when the player trace diverged.
@@ -715,21 +720,30 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
             });
         }
         // THE CONTINUATION-STATE VALIDATION (G, the owner's
-        // 2026-12-18 directive): the per-tick digests are
-        // look-blind — a doctored checkpoint state (yaw, pitch) or
-        // pending input passes the digest comparison at the exact
-        // boundary and only surfaces as a forward divergence at the
-        // first replayed tick, so an exact-boundary seek reported
-        // `Match` over a corrupt anchor. The verified
-        // reconstruction closes it format-free: the report's own
-        // segment table plus the build's spawn constants determine
-        // the expected continuation EXACTLY (the look fold is
-        // `step_player`'s own application, factored in
+        // 2026-12-18 directive; R02's 2026-12-19 handoff adds the
+        // recording policy): the per-tick digests are look-blind —
+        // a doctored checkpoint state (yaw, pitch) or pending input
+        // passes the digest comparison at the exact boundary and
+        // only surfaces as a forward divergence at the first
+        // replayed tick, so an exact-boundary seek reported `Match`
+        // over a corrupt anchor. The verified reconstruction closes
+        // it format-free: the report's own segment table plus the
+        // build's spawn constants determine the expected
+        // continuation EXACTLY (the look fold is `step_player`'s
+        // own application, factored in
         // `engine_core::scripted_look_state`; the scripted path
         // consumes every intent inline and holds the latest pose —
-        // the recorder's shape at every boundary). A mismatch is
-        // reported divergent AT the boundary, in the `driver-look`
-        // domain — a changed anchor is never silently `Match`.
+        // the recorder's shape at every boundary). R02 completes
+        // the field enumeration: the trace-recording POLICY is
+        // continuation-affecting state the digests do not read (a
+        // resumed recorder that stops appending trace entries
+        // diverges on the first replayed tick), so it joins the
+        // comparison — the charter's single doctored byte at
+        // checkpoint-90's offset 333 (the driver block + 145)
+        // reports divergent AT the boundary, never a silent
+        // `Match`. A mismatch is reported divergent AT the
+        // boundary, in the `driver-look` domain — a changed anchor
+        // is never silently `Match`.
         let Some(expected) = continuation_at(&report, anchor.from_tick) else {
             // The same unreachable-for-an-admitted-report coverage
             // guard the forward replay uses — fail closed.
@@ -748,7 +762,8 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
             || actual.pending_look.0.to_bits() != expected.pending_look.0.to_bits()
             || actual.pending_look.1.to_bits() != expected.pending_look.1.to_bits()
             || actual.pending_jump != expected.pending_jump
-            || actual.hold_scripted_pose != expected.hold_scripted_pose;
+            || actual.hold_scripted_pose != expected.hold_scripted_pose
+            || actual.record_trace != expected.record_trace;
         if look_diverged {
             return Ok(SeekVerdict::Execution {
                 first_tick: anchor.from_tick,
@@ -834,7 +849,8 @@ fn continuation_at(report: &Report, tick: u64) -> Option<engine_core::DriverCont
 
 /// The continuation's exact comparison form: the f32 bit patterns
 /// and flags as one hex word (the divergence line's payload —
-/// bit-exact, never a float `==`).
+/// bit-exact, never a float `==`). The flags read pending-jump
+/// `j`, pose-hold `h`, trace-policy `t` (R02).
 fn continuation_hex(state: &engine_core::DriverContinuation) -> String {
     let mut text = String::new();
     for value in [
@@ -847,6 +863,7 @@ fn continuation_hex(state: &engine_core::DriverContinuation) -> String {
     }
     text.push_str(if state.pending_jump { "j1" } else { "j0" });
     text.push_str(if state.hold_scripted_pose { "h1" } else { "h0" });
+    text.push_str(if state.record_trace { "t1" } else { "t0" });
     text
 }
 
