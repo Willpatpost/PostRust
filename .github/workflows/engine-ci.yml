@@ -1736,17 +1736,21 @@ jobs:
           # shards) repaired by adopting MAIN's step structure verbatim
           # w/ the composed values only: core 801 (spineperf's 800 +
           # the F3 +1), Darwin 730.
-          expected=801
-          expected_ignored=2
+          # (deauth combined repair, 2026-12-19) The atan2 battery
+          # +6 passed / +1 ignored platform-uniform (the exhaustive
+          # protocol leg #[ignore]d): MEASURED 807/3/25 Linux,
+          # 736/2/18 Darwin at 0e4dbb08.
+          expected=807
+          expected_ignored=3
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=730
+            expected=736
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
           # the true compose = 782 + FA-08's 7 = 789; core 789 + persist
           # 935 + renderer 455 = shard sum 2179.
-            expected_ignored=1
+            expected_ignored=2
             expected_results=18
           fi
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-core.log)
@@ -3108,7 +3112,7 @@ jobs:
           # 1068/53/63 at the final head e2e7fa86 (the workflow's
           # verbatim command + awk, the log retained); Windows
           # composes +1; the heavy sum 1430 -> 1431.
-          expected=1068
+          expected=1073
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3127,7 +3131,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1064 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1069 ;;
           esac
           expected_ignored=53
           expected_results=63
