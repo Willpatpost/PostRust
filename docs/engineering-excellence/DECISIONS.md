@@ -5783,7 +5783,13 @@ verbatim — pre-e6-4 figures stay dated by tree).**
    (DRIFT-CHECK-PROPOSAL.md): a reproducible register-vs-tree check
    (design only, PROPOSED for the owner's ratification — no
    enforcement lands without it; builds on the #293 G law's
-   validate-on-every-use shape).
+   validate-on-every-use shape). **Residual disclosed (the #298
+   review's LOW):** the proposal doc sits in NEITHER
+   `ci-docs-gate.sh`'s ENTRY_DOCS NOR `engine-ci.yml`'s pull_request
+   paths, so a future PR touching only it arrives with no required
+   checks (the #230/#264 no-checks class) — naming it here is this
+   lane's whole remedy (CI changes explicitly out); the ratification
+   lane adds it to both when it touches scripts/workflow anyway.
 5. **EXPLICITLY OUT (owner decisions, never this lane's):**
    AGENTS.md's "six direct" statement vs the measured 4/12 (the
    owner's reconciliation); CI changes; periodic automation; the
