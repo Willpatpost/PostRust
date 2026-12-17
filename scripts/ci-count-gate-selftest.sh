@@ -883,11 +883,13 @@ done
 # (nav3, 2026-12-17) The Phase-3 navigation arc: g1 986 -> 1005 / Win 982 -> 1001 (+19 platform-uniform); the heavy sum 1349 -> 1368. The remediation +2 -> 1007/1003/1370.
 # (gizmo2, 2026-12-17) The Phase-2 transform tooling composed on #288: g1 1007 -> 1026 / Win 1003 -> 1022 (+19 platform-uniform); the heavy sum 1370 -> 1389. The headless-sqlite battery rides the unpinned E10 leg (its +3 movement disclosed, no census home).
 # (nav3 remediation, 2026-12-16) The pr288 review's two remediation witnesses: g1 1005 -> 1007 / Win 1001 -> 1003 (MEASURED 1007/53/63 at b4d4e75a, platform-uniform); the heavy sum 1368 -> 1370.
-[ "$heavy_sum_p" -eq 1424 ] && note "the three heavy-group passed pins sum to the current aggregate (1424)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1424"
+[ "$heavy_sum_p" -eq 1429 ] && note "the three heavy-group passed pins sum to the current aggregate (1429)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1429"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
-[ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
+# (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
+[ "$heavy_sum_i" -eq 76 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (76)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 76"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
-[ "$heavy_sum_r" -eq 97 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (97)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 97"
+# (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
+[ "$heavy_sum_r" -eq 98 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (98)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 98"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -912,7 +914,8 @@ for lit in 'WGLSC COUNT MISMATCH: $passed != 40' 'WGLSC IGNORED MISMATCH: $ignor
   if grep -qF "$lit" "$wf"; then note "the wgslc census literal present: $lit"
   else failed "the wgslc census literal ABSENT from the workflow: $lit"; fi
 done
-[ "$n" -eq 85 ] && note "the three groups list 85 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 85)"
+# (g01, 2026-12-19) render_mip_levels joins g1: the census 85 -> 86.
+[ "$n" -eq 86 ] && note "the three groups list 86 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 86)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
