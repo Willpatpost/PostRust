@@ -99,6 +99,14 @@
 //! * the ADMISSION EXTENSION — a build-mismatched package refuses
 //!   with byte-identical verdict lines under both `--replay-verify`
 //!   and `--replay-seek` (the existing divergence surface, shared).
+//! * R02 door 2 — a NONFINITE SNAPSHOT WORD refuses typed at the
+//!   admission both doors share (never the panic the unguarded
+//!   tick-0 anchor carried), byte-identical to the full verifier's
+//!   refusal.
+//! * R02's POLICY BYTE — a checkpoint whose trace-recording policy
+//!   byte alone is corrupted reports the divergence AT the anchor's
+//!   own boundary in the driver-look domain (never the silent
+//!   exact-boundary match).
 //!
 //! The IN-TREE half of the acceptance battery (the differential
 //! oracle: every boundary and mid-tick resume byte-equal to an
@@ -698,4 +706,271 @@ fn the_admission_refusals_extend_to_the_seek_domain() {
         String::from_utf8_lossy(&seek.stdout).contains("replay-verify: verdict build"),
         "the refusal names the build domain"
     );
+}
+
+/// R02's look-word arm, DOOR 2 (the review round's MEDIUM fold —
+/// the byte-identity twin, both words): a report whose SCRIPT
+/// carries a nonfinite look word refuses typed on the seek path
+/// too, with the refusal's verdict lines BYTE-IDENTICAL to
+/// `--replay-verify`'s (the admission-extension law) — the same
+/// shared parse gate, before any session state exists, before any
+/// checkpoint is touched.
+#[test]
+fn a_nonfinite_script_look_word_refuses_typed_on_the_seek_path() {
+    let package = record_canonical("nan-look-seek");
+    let copied = transfer_package(&package, "nan-look-seek-clean");
+    let report = read_report(&copied);
+    let segment_line_number = report
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.starts_with("segment: "))
+        .map(|(index, _)| index + 1)
+        .expect("the report carries the script's first segment");
+
+    for field in ["look-yaw", "look-pitch"] {
+        let from = format!("{field}=00000000");
+        let to = format!("{field}=7fc00000");
+        std::fs::write(copied.join("report.txt"), report.replacen(&from, &to, 1)).unwrap();
+
+        // Below the retained window: the tick-0 snapshot anchors the
+        // seek — the admission refusal must precede it.
+        let seek = run_binary(&["--replay-seek", copied.to_str().unwrap(), "45"]);
+        let stdout = String::from_utf8_lossy(&seek.stdout);
+        let stderr = String::from_utf8_lossy(&seek.stderr);
+        assert_eq!(
+            seek.status.code(),
+            Some(3),
+            "the nonfinite {field} word refuses typed at the seek door, never \
+             a laundered match (stdout:\n{stdout}\nstderr:\n{stderr})"
+        );
+        assert!(
+            stdout.contains("replay-verify: verdict schema"),
+            "the verdict names the schema domain:\n{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "replay-verify: divergence malformed line {segment_line_number} \
+                 the segment's {field} word 7fc00000 is not a finite f32"
+            )),
+            "the refusal names the field and the word:\n{stdout}"
+        );
+
+        // The admission-extension law: byte-identical to the full
+        // verifier's refusal on the same package.
+        let verify = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+        assert_eq!(
+            String::from_utf8_lossy(&seek.stdout),
+            String::from_utf8_lossy(&verify.stdout),
+            "the {field} refusal is the shared admission surface, byte-identical"
+        );
+
+        // The honest script restored between arms.
+        std::fs::write(copied.join("report.txt"), &report).unwrap();
+    }
+
+    // The honest control: the untouched package still seeks green.
+    let control = run_binary(&["--replay-seek", copied.to_str().unwrap(), "45"]);
+    assert!(
+        control.status.success(),
+        "the honest script still anchors the seek (stdout:\n{})",
+        String::from_utf8_lossy(&control.stdout)
+    );
+}
+
+/// R02 (the owner's 2026-12-19 handoff, item 1 — DOOR 2, the seek
+/// path's unguarded anchor): a report whose SNAPSHOT carries a
+/// nonfinite f32 word is not a form this verifier can replay — the
+/// session it would create cannot exist (the authored crate's
+/// spawn form refuses the non-finite center at body admission; at
+/// the pre-fix tree the seek below the retained window anchored at
+/// the report's own tick-0 snapshot through the SAME unguarded
+/// `PlaySession::start` the full verify drives, and the refusal
+/// was a PANIC past the verdict contract, exit 101). The typed
+/// refusal lands at the ADMISSION both doors share — before any
+/// session state exists, before any checkpoint is touched — and
+/// its verdict lines are byte-identical to `--replay-verify`'s
+/// (the admission-extension law this battery pins above).
+#[test]
+fn a_nonfinite_snapshot_word_refuses_typed_on_the_seek_path() {
+    let package = record_canonical("nan-seek");
+    let copied = transfer_package(&package, "nan-seek-clean");
+    let report = read_report(&copied);
+    let snapshot_line_number = report
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.starts_with("snapshot: crate-translation "))
+        .map(|(index, _)| index + 1)
+        .expect("the report carries the snapshot line");
+    let doctored = doctor_snapshot_word(&report, 1, "7fc00000");
+    std::fs::write(copied.join("report.txt"), &doctored).unwrap();
+
+    // Below the retained window: the tick-0 snapshot anchors the
+    // seek — the unguarded `PlaySession::start` door itself.
+    let seek = run_binary(&["--replay-seek", copied.to_str().unwrap(), "45"]);
+    let stdout = String::from_utf8_lossy(&seek.stdout);
+    let stderr = String::from_utf8_lossy(&seek.stderr);
+    assert_eq!(
+        seek.status.code(),
+        Some(3),
+        "the nonfinite snapshot refuses typed at the seek door, never a panic \
+         (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict schema"),
+        "the verdict names the schema domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "replay-verify: divergence malformed line {snapshot_line_number} \
+             the snapshot axis 1 word 7fc00000 is not a finite f32"
+        )),
+        "the refusal names the axis and the word:\n{stdout}"
+    );
+
+    // The admission precedes the checkpoints: a checkpoint-anchored
+    // seek (105 resumes from checkpoint 90) refuses identically —
+    // the snapshot word is refused before any checkpoint is read.
+    let anchored = run_binary(&["--replay-seek", copied.to_str().unwrap(), "105"]);
+    assert_eq!(
+        anchored.status.code(),
+        Some(3),
+        "the admission precedes the checkpoints (stdout:\n{})",
+        String::from_utf8_lossy(&anchored.stdout)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&anchored.stdout),
+        stdout,
+        "both seeks carry the identical admission refusal"
+    );
+
+    // The admission-extension law: the seek refusal's lines are
+    // byte-identical to the full verifier's on the same package.
+    let verify = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+    assert_eq!(
+        String::from_utf8_lossy(&seek.stdout),
+        String::from_utf8_lossy(&verify.stdout),
+        "the refusal is the shared admission surface, byte-identical"
+    );
+
+    // The honest control: the untouched report still seeks green.
+    std::fs::write(copied.join("report.txt"), &report).unwrap();
+    let control = run_binary(&["--replay-seek", copied.to_str().unwrap(), "45"]);
+    assert!(
+        control.status.success(),
+        "the honest snapshot still anchors the seek (stdout:\n{})",
+        String::from_utf8_lossy(&control.stdout)
+    );
+}
+
+/// R02 (the owner's 2026-12-19 handoff, item 2 — the CLI shape): a
+/// retained checkpoint whose TRACE-RECORDING POLICY byte alone is
+/// corrupted — the single byte at checkpoint-90's offset 333 (the
+/// driver block + 145) flipped from the recorder's 1 to 0. The
+/// policy is continuation-affecting state (a resumed recorder that
+/// stops appending trace entries diverges from the report's
+/// per-tick digests on the FIRST replayed tick), so an incompatible
+/// recording policy must fail AT the anchor: at the pre-fix tree
+/// the exact-boundary seek reported `match` exit 0 (the boundary's
+/// own digests still matched; the policy touched nothing the
+/// comparison read) and the first divergence surfaced only at 91.
+#[test]
+fn a_doctored_trace_policy_byte_reports_the_anchor_at_the_boundary() {
+    let package = record_canonical("policy-byte");
+    let copied = transfer_package(&package, "policy-byte-clean");
+    let path = checkpoint_path(&copied, 90);
+    let good = std::fs::read(&path).unwrap();
+    // The policy byte's site: the wire's own framing (the dynamics
+    // blob's length prefix at offset 56, then the driver block's
+    // fixed order) — the charter's computed offset 333.
+    let blob_len = u64::from_le_bytes(good[56..64].try_into().unwrap()) as usize;
+    let at = 64 + blob_len + 145;
+    assert_eq!(
+        at, 333,
+        "the policy byte sits at the charter's computed site"
+    );
+    assert_eq!(good[at], 1, "the recorder's policy is trace-on");
+    let mut doctored = good.clone();
+    doctored[at] = 0;
+    std::fs::write(&path, doctored).unwrap();
+
+    // The exact-boundary seek: the doctored policy diverges AT the
+    // anchor — exit 6, first-divergent-tick 90, the driver-look
+    // domain alone (never the pre-fix tree's silent match).
+    let output = run_binary(&["--replay-seek", copied.to_str().unwrap(), "90"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "the doctored policy diverges at the anchor (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert!(
+        stdout.contains("replay-verify: verdict execution"),
+        "the verdict names the execution domain:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: first-divergent-tick 90\n"),
+        "the divergence is AT the anchor's boundary:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence-domains driver-look\n"),
+        "the look domain carries the policy divergence alone:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("divergence trace"),
+        "the trace digest still matches:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("divergence dynamics"),
+        "the dynamics digest still matches:\n{stdout}"
+    );
+
+    // The forward seek: the anchor validation runs before any
+    // replay, so the divergence is reported AT 90 — never the
+    // pre-fix tree's first replayed tick 91.
+    let output = run_binary(&["--replay-seek", copied.to_str().unwrap(), "91"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(6),
+        "the forward seek diverges too (stdout:\n{stdout})"
+    );
+    assert!(
+        stdout.contains("replay-verify: first-divergent-tick 90\n"),
+        "the anchor check precedes the replay — the boundary tick is named:\n{stdout}"
+    );
+
+    // The honest control: the faithful policy still matches.
+    std::fs::write(&path, &good).unwrap();
+    let control = run_binary(&["--replay-seek", copied.to_str().unwrap(), "90"]);
+    assert!(
+        control.status.success(),
+        "the honest policy still verifies (stdout:\n{})",
+        String::from_utf8_lossy(&control.stdout)
+    );
+}
+
+/// Rewrites the report's snapshot line with one axis word replaced
+/// (the nonfinite doctor — the exact edit an accident or a hostile
+/// package makes to the plain-text snapshot; the replacement word
+/// is itself 8 lowercase hex characters, so the lexicon admits it
+/// and only the finiteness admission can refuse).
+fn doctor_snapshot_word(report: &str, axis: usize, word: &str) -> String {
+    let mut doctored = String::with_capacity(report.len());
+    let mut replaced = false;
+    for line in report.lines() {
+        if !replaced && let Some(rest) = line.strip_prefix("snapshot: crate-translation ") {
+            let mut words: Vec<&str> = rest.split_whitespace().collect();
+            assert_eq!(words.len(), 3, "the snapshot line carries three axes");
+            words[axis] = word;
+            doctored.push_str("snapshot: crate-translation ");
+            doctored.push_str(&words.join(" "));
+            replaced = true;
+        } else {
+            doctored.push_str(line);
+        }
+        doctored.push('\n');
+    }
+    assert!(replaced, "the snapshot line was found");
+    doctored
 }

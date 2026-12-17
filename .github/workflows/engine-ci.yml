@@ -3096,14 +3096,21 @@ jobs:
           # from the CI actuals at 3945475 (all three platforms
           # uniform); Windows composes 1055 -> 1057; the heavy sum
           # 1422 -> 1424.
-          expected=1061
+          # (r3 chain hop, 2026-12-19) The R02 arc composed onto
+          # post-#299 main 4c51f699: the nonfinite-admission +
+          # policy-byte witnesses +4 and the look-gate fold +2
+          # (platform-uniform, zero cfg gates) compose main's 1061
+          # -> 1067; Windows 1057 -> 1063; the heavy sum 1424 ->
+          # 1430. MEASURED at the synced head (the workflow's
+          # verbatim command + awk; the log retained).
+          expected=1067
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): (trs-stage-1 repair) 1061 - 7 + 3 = 1057. Linux is the canonical count,
+          # only): (r3 chain hop) 1067 - 7 + 3 = 1063. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3115,7 +3122,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1057 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1063 ;;
           esac
           expected_ignored=53
           expected_results=63
