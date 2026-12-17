@@ -61,6 +61,16 @@ mod gizmo;
 pub mod gltf;
 #[cfg(feature = "presentation")]
 mod hub;
+// THE CAMERA/POINTER INPUT-MATH TRACE (the DEAUTH landing): the
+// documented census of every input-math path reaching authored
+// bytes, its dispositions (the ring seam's in-tree atan2 swap; the
+// pointer-ray host residuals marked open), and the cross-platform
+// byte-comparison protocol with its witnesses. Presentation-gated
+// with the edit machine and the viewport it traces; test-tier in
+// effect (the module's production surface is the trace itself —
+// the batteries are its teeth).
+#[cfg(feature = "presentation")]
+mod input_math;
 #[cfg(feature = "presentation")]
 mod inspector;
 #[cfg(feature = "presentation")]
