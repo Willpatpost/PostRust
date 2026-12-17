@@ -1,0 +1,1596 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
+//! G01 — the rendered mip fixture + the one-shop experiment (the
+//! cook-boundary charter, owner ruling 6 "choose B": the source →
+//! offline cook → runtime boundary DESIGN, the rendered fixture
+//! built OUTSIDE the #291 freeze window, nothing purchased).
+//!
+//! # What this battery proves, and how
+//!
+//! **The fixture scene** is three camera-facing walls, each mapped
+//! with ONE generated swatch texture at ODD extents (65×65 and the
+//! RECTANGULAR 45×27 world materials, plus the 33×33 pixel-art
+//! single level), the UVs spanning EIGHT repeats of each texture
+//! (the scene pass's own REPEAT address mode). Two texture orders
+//! attach the SAME three assets — `[world, world, pixel art]` and
+//! `[pixel art, world, world]` — because the corner pass's binding 0
+//! is ONE shared IMMUTABLE sampler whose policy is the FIRST asset's
+//! plan (the corner attach reads `upload_plans.first()` into
+//! `SamplerPool::ensure_for`). The two orders are the #292 residual
+//! rendered: with a world material first, every wall samples through
+//! the trilinear sampler (the chains SERVED — the census's lazy
+//! second sampler appears); with the pixel art first, every wall
+//! samples through the grandfathered NEAREST sampler whose `[0, 0]`
+//! LOD clamp strands every uploaded chain at level 0 — the exact
+//! clamp shape the maxLod ruling documents — so at EVERY camera
+//! distance the sampled texel stays a base-level texel.
+//!
+//! **The oracle** is CPU-side and exact where the GPU's own LOD
+//! arithmetic is clamped (so no implementation approximation can
+//! blur it): at the CLOSE pose the LOD is negative (clamped to
+//! level 0) and the sampled pixel is the bilinear (trilinear-served
+//! order) or nearest (pixel-art-first order) blend at the pixel's
+//! analytically-derived UV — asserted against
+//! [`engine_renderer::lit_scene::lit_surface_color`] over the same
+//! decoded texels the GPU samples, on pixels selected a safe margin
+//! from every texel boundary. At the DEEP pose the whole texture
+//! chain is clamped to its 1×1 last level (the walls stay ~6 px on
+//! screen — the REPEAT tiling is what makes the clamp regime
+//! coverage-safe), so the trilinear-served order samples exactly the
+//! chain's deepest texel. Between them, a MOVING camera (a
+//! twelve-pose log-spaced sweep with lateral drift) reports the
+//! sampled matrix and asserts the two laws that hold at every
+//! distance: every trilinear-served sample stays inside the chain's
+//! lit envelope, and every stranded sample stays a base-level texel.
+//!
+//! **The swatches** are generated (no acquired content — the
+//! charter's rule): every level's appearance is distinct BY
+//! CONSTRUCTION (a 2×2-checker block mosaic over a 16-color palette
+//! whose level-1 texels approximate the palette colors, blending to
+//! coarser mosaics per level and one deep blend at the 1×1 level),
+//! with an ODD tail row and column carrying a color that exists ONLY
+//! at level 0 — and the pure battery below pins that the deep blend
+//! is far from every base texel under the fixture's light, which is
+//! what makes the two orders' deep-pose samples distinguishable.
+//!
+//! **The one-shop experiment** (the same file's second device test)
+//! attaches a shop assembled from the same generated swatch class —
+//! five world-material surfaces (brick front, sign band, awning,
+//! door, ground) — measures the cook's ARTIFACT shapes on it (the
+//! disk bytes of a real packed base+chain blob, the peak upload, the
+//! residency estimate, the frame tails and the synchronous stalls),
+//! and reports them with `G01:` prefixes: the numbers the 40 m
+//! street charter proposal scales from, HYPOTHESES until measured on
+//! real hardware (the software rasterizer here is correctness
+//! evidence, not performance evidence — the CI's own lavapipe
+//! discipline).
+//!
+//! # What this battery deliberately does NOT do
+//!
+//! It changes no production path (a new test binary only — the
+//! original corner scene, its builder and every legacy capture are
+//! untouched, pinned by the corner battery beside this one), buys
+//! nothing, and adds no decoder or dependency: the fixture rides the
+//! PUBLIC attach (`Renderer::attach_program`) and the PUBLIC pure
+//! generator (`engine_renderer::textures::generate_mip_chain`) — the
+//! same functions the runtime uses, which is exactly the boundary
+//! the cook design documents.
+use engine_renderer::lit_scene::{LightParams, Material, lit_surface_color};
+use engine_renderer::textures::{
+    AssetSamplerPolicy, ColorSemantics, Extent2D, MipLevel, TextureRole, generate_mip_chain,
+    plan_texture_upload,
+};
+use engine_renderer::{
+    CapturedFrame, DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, LitVertex,
+    OutputTarget, RenderConfig, Renderer, SceneBounds, SceneFrame, SceneMesh, SceneProgram,
+    TextureAsset, TextureExtent, ValidationPreference,
+};
+use engine_shell::{DriverPreference, ShellApp, ShellConfig};
+use engine_slice::math::{Mat4, camera_rotation, camera_view, mul, percentile, perspective};
+
+/// The fixture's authored palette: EIGHT dark entries and EIGHT
+/// bright entries with a wide gap between the bands. The gap is the
+/// discriminator: the checker mosaics average toward the band
+/// centers, and the deep 1×1 blend of the whole swatch lands INSIDE
+/// the gap while every base texel stays in a band — so a deep
+/// (chain-served) sample and a stranded (base-texel) sample are
+/// separable by more than the oracle's quantization tolerance. The
+/// pure battery measures the actual margins on the actual generated
+/// bytes and refuses a palette that lets them collapse.
+const SWATCH_PALETTE: [[u8; 3]; 16] = [
+    [24, 24, 24],
+    [24, 24, 48],
+    [24, 48, 24],
+    [48, 24, 24],
+    [24, 48, 48],
+    [48, 24, 48],
+    [48, 48, 24],
+    [48, 48, 48],
+    [152, 152, 152],
+    [152, 152, 184],
+    [152, 184, 152],
+    [184, 152, 152],
+    [152, 184, 184],
+    [184, 152, 184],
+    [184, 184, 152],
+    [184, 184, 184],
+];
+
+/// The odd tail row/column's color — a level-0-only signature (the
+/// floor-halving box filter never taps the odd tail, so no derived
+/// level ever carries it except through blends). Cyan-shifted so it
+/// sits far from BOTH palette bands and the deep blend.
+const SWATCH_TAIL: [u8; 4] = [0, 96, 160, 255];
+
+/// The checker subcolor offset: each 2×2 block is a checker of
+/// `target ± OFFSET` so the block's level-1 average approximates the
+/// palette target while level 0 itself carries the finer checker.
+const SWATCH_OFFSET: i16 = 16;
+
+/// The palette entry a swatch block at block position (bx, by)
+/// targets (the deterministic spread — neighboring blocks differ).
+fn swatch_target(bx: u32, by: u32) -> [u8; 3] {
+    SWATCH_PALETTE[((bx * 5 + by * 11) % 16) as usize]
+}
+
+/// Generates the world-material swatch BASE level at an odd extent:
+/// the interior as a 2×2-block checker mosaic (each block a checker
+/// of `target ± OFFSET`, so every derived level blends toward the
+/// palette bands), the odd tail row and column in the tail color.
+/// Pure and deterministic.
+fn world_swatch_base(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = vec![0_u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let texel: [u8; 4] = if x == width - 1 || y == height - 1 {
+                SWATCH_TAIL
+            } else {
+                let target = swatch_target(x / 2, y / 2);
+                let sign = if (x + y) % 2 == 0 { 1 } else { -1 };
+                [
+                    (target[0] as i16 + sign * SWATCH_OFFSET) as u8,
+                    (target[1] as i16 + sign * SWATCH_OFFSET) as u8,
+                    (target[2] as i16 + sign * SWATCH_OFFSET) as u8,
+                    255,
+                ]
+            };
+            let index = ((y * width + x) * 4) as usize;
+            bytes[index..index + 4].copy_from_slice(&texel);
+        }
+    }
+    bytes
+}
+
+/// Generates the pixel-art swatch BASE level: large solid blocks
+/// (three-texel squares) over the same palette — single-level by
+/// role, so the close-pose oracle sees solid interiors where the
+/// nearest and bilinear filters agree exactly.
+fn pixel_art_base(extent: u32) -> Vec<u8> {
+    let mut bytes = vec![0_u8; (extent * extent * 4) as usize];
+    for y in 0..extent {
+        for x in 0..extent {
+            let entry = SWATCH_PALETTE[(((x / 3) + (y / 3) * 4) % 16) as usize];
+            let index = ((y * extent + x) * 4) as usize;
+            bytes[index..index + 4].copy_from_slice(&[entry[0], entry[1], entry[2], 255]);
+        }
+    }
+    bytes
+}
+
+/// The fixture's three walls: half-size in meters, spacing between
+/// wall centers, and the UV repeats each wall spans (the scene
+/// pass's REPEAT address mode makes eight repeats of each texture
+/// ride one wall — which is also what puts the chain's 1×1 clamp
+/// regime at ~6 px of wall on screen instead of sub-pixel coverage).
+const WALL_HALF: f32 = 1.5;
+const WALL_SPACING: f32 = 3.2;
+const UV_REPEATS: f32 = 8.0;
+
+/// The fixture's texture extents — all ODD (the charter's
+/// requirement: non-power-of-two chains under the planner's
+/// `1 + ilog2(max axis)` full-chain law), one of them RECTANGULAR
+/// (the admission's mixed-extent witness).
+const WORLD_A_EXTENT: (u32, u32) = (65, 65);
+const WORLD_B_EXTENT: (u32, u32) = (45, 27);
+const PIXEL_C_EXTENT: (u32, u32) = (33, 33);
+
+fn extent_of(asset: &TextureAsset) -> (u32, u32) {
+    (asset.extent.width, asset.extent.height)
+}
+
+fn ffi_extent(extent: (u32, u32)) -> Extent2D {
+    Extent2D {
+        width: extent.0,
+        height: extent.1,
+    }
+}
+
+/// Builds one fixture texture asset (generated bytes at its own
+/// typed extent under its role).
+fn fixture_asset(role: TextureRole, extent: (u32, u32)) -> TextureAsset {
+    let base = if role == TextureRole::PixelArt {
+        pixel_art_base(extent.0)
+    } else {
+        world_swatch_base(extent.0, extent.1)
+    };
+    TextureAsset {
+        bytes: base,
+        extent: TextureExtent {
+            width: extent.0,
+            height: extent.1,
+            bytes_per_texel: 4,
+        },
+        role,
+    }
+}
+
+/// The fixture's asset set in one of the two attach orders. Order A
+/// leads with a WORLD material (binding 0's immutable sampler is the
+/// trilinear one); order B leads with the PIXEL ART (binding 0's
+/// sampler is the grandfathered nearest one). The SET of assets is
+/// identical — only the order differs, which is the comparison the
+/// charter requires ("identical across comparisons").
+fn fixture_assets(order_b: bool) -> Vec<TextureAsset> {
+    let world_a = fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT);
+    let world_b = fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT);
+    let pixel_c = fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT);
+    if order_b {
+        vec![pixel_c, world_a, world_b]
+    } else {
+        vec![world_a, world_b, pixel_c]
+    }
+}
+
+/// One camera-facing wall quad (six vertices, the same corner order
+/// `lit_mesh::mesh_from_boxes` emits for a +Z face), UVs spanning
+/// [`UV_REPEATS`] repeats of the texture across the wall.
+fn wall_vertices(center_x: f32) -> Vec<LitVertex> {
+    let h = WALL_HALF;
+    let x0 = center_x - h;
+    let corners = [(x0, -h), (x0 + 2.0 * h, -h), (x0 + 2.0 * h, h), (x0, h)];
+    let uv = |x: f32, y: f32| {
+        [
+            (x - x0) / (2.0 * h) * UV_REPEATS,
+            (y + h) / (2.0 * h) * UV_REPEATS,
+        ]
+    };
+    [0, 1, 2, 0, 2, 3]
+        .iter()
+        .map(|&i| {
+            let (x, y) = corners[i];
+            LitVertex {
+                pos: [x, y, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                uv: uv(x, y),
+            }
+        })
+        .collect()
+}
+
+/// The fixture scene program: three walls, one material per wall
+/// (material `i` textures asset `i`), a dry scene (no wet roles).
+fn fixture_program(assets: &[TextureAsset]) -> SceneProgram {
+    let mut vertices = Vec::new();
+    let mut draws = Vec::new();
+    for material in 0..3 {
+        let start = vertices.len() as u32;
+        vertices.extend(wall_vertices(wall_center(material)));
+        draws.push(start..vertices.len() as u32);
+    }
+    SceneProgram {
+        mesh: SceneMesh { vertices, draws },
+        indexed: None,
+        materials: (0..3)
+            .map(|texture| Material {
+                texture,
+                specular: [0.05, 0.05, 0.05],
+                shininess: 4,
+            })
+            .collect(),
+        textures: assets.to_vec(),
+        bounds: SceneBounds {
+            min: [-WALL_SPACING - WALL_HALF, -WALL_HALF, 0.0],
+            max: [WALL_SPACING + WALL_HALF, WALL_HALF, 0.0],
+        },
+        ground: None,
+    }
+}
+
+/// The fixture's light: straight onto the walls (diffuse 1 on every
+/// wall, the specular a small uniform term), the diffuse+ambient
+/// factors summing near one so the lit oracle stays sensitive to the
+/// albedo and clear of saturation.
+fn fixture_light() -> LightParams {
+    LightParams {
+        dir_toward_light: [0.0, 0.0, 1.0],
+        light_color: [0.55, 0.55, 0.55],
+        ambient: [0.45, 0.45, 0.45],
+    }
+}
+
+fn fixture_material() -> Material {
+    Material {
+        texture: 0,
+        specular: [0.05, 0.05, 0.05],
+        shininess: 4,
+    }
+}
+
+/// One camera pose: the eye plus the yaw/pitch that aim it (the
+/// camera basis is `Ry(yaw)·Rx(pitch)`, zero angles looking down
+/// −Z — the same convention [`engine_slice::math::camera_view`]
+/// implements).
+#[derive(Clone, Copy)]
+struct Aim {
+    eye: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+}
+
+/// Aims the camera at a target from an eye position.
+fn aim_at(eye: [f32; 3], target: [f32; 3]) -> Aim {
+    let mut forward = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+    let length =
+        (forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]).sqrt();
+    for component in &mut forward {
+        *component /= length;
+    }
+    // Ry(yaw)·Rx(pitch)·(0,0,−1) = (−cos p·sin y, sin p, −cos p·cos y).
+    Aim {
+        eye,
+        pitch: forward[1].asin(),
+        yaw: (-forward[0]).atan2(-forward[2]),
+    }
+}
+
+/// The fixture's projection constants (a 65° vertical field of view
+/// on the square 256×256 window, the corner route's own shape).
+const FOV_Y: f32 = 65.0_f32.to_radians();
+const ASPECT: f32 = 1.0;
+const NEAR: f32 = 0.1;
+const FAR: f32 = 4000.0;
+const FRAME_SIZE: (u32, u32) = (256, 256);
+
+fn focal() -> f32 {
+    1.0 / (FOV_Y / 2.0).tan()
+}
+
+fn aim_view_proj(aim: Aim) -> Mat4 {
+    mul(
+        &perspective(FOV_Y, ASPECT, NEAR, FAR),
+        &camera_view(aim.eye, aim.yaw, aim.pitch, 0.0),
+    )
+}
+
+/// The wall a UV point belongs to: wall `index`'s center x.
+fn wall_center(index: usize) -> f32 {
+    WALL_SPACING * (index as f32 - 1.0)
+}
+
+/// The analytic UV of one pixel's center ray on a wall — the SAME
+/// projection math the view-projection matrix encodes, evaluated on
+/// the CPU so the oracle and the GPU rasterizer agree on where each
+/// pixel samples. Returns `None` when the ray misses the wall.
+fn pixel_uv(aim: Aim, pixel: (u32, u32), wall: usize) -> Option<[f32; 2]> {
+    pixel_uv_on_plane(aim, pixel, wall_center(wall))
+}
+
+/// The shared ray/plane UV helper: maps a pixel's center ray onto
+/// the z = 0 plane and expresses it against a quad centered at
+/// `center_x` spanning `2·WALL_HALF` with [`UV_REPEATS`] repeats.
+fn pixel_uv_on_plane(aim: Aim, pixel: (u32, u32), center_x: f32) -> Option<[f32; 2]> {
+    let ndc_x = 2.0 * (pixel.0 as f32 + 0.5) / FRAME_SIZE.0 as f32 - 1.0;
+    let ndc_y = 1.0 - 2.0 * (pixel.1 as f32 + 0.5) / FRAME_SIZE.1 as f32;
+    let ray_camera = [ndc_x * ASPECT / focal(), ndc_y / focal(), -1.0];
+    let rotation = camera_rotation(aim.yaw, aim.pitch, 0.0);
+    let ray = [
+        rotation[0][0] * ray_camera[0]
+            + rotation[1][0] * ray_camera[1]
+            + rotation[2][0] * ray_camera[2],
+        rotation[0][1] * ray_camera[0]
+            + rotation[1][1] * ray_camera[1]
+            + rotation[2][1] * ray_camera[2],
+        rotation[0][2] * ray_camera[0]
+            + rotation[1][2] * ray_camera[1]
+            + rotation[2][2] * ray_camera[2],
+    ];
+    if ray[2] >= 0.0 {
+        return None;
+    }
+    let distance = -aim.eye[2] / ray[2];
+    if distance <= 0.0 {
+        return None;
+    }
+    let hit_x = aim.eye[0] + distance * ray[0];
+    let hit_y = aim.eye[1] + distance * ray[1];
+    let u = (hit_x - (center_x - WALL_HALF)) / (2.0 * WALL_HALF) * UV_REPEATS;
+    let v = (hit_y + WALL_HALF) / (2.0 * WALL_HALF) * UV_REPEATS;
+    ((0.0..=UV_REPEATS).contains(&u) && (0.0..=UV_REPEATS).contains(&v)).then_some([u, v])
+}
+
+/// The world position of a UV point on a wall (the oracle's view
+/// vector source — the mirror of [`pixel_uv`]).
+fn uv_world(uv: [f32; 2], wall: usize) -> [f32; 3] {
+    [
+        wall_center(wall) - WALL_HALF + uv[0] / UV_REPEATS * 2.0 * WALL_HALF,
+        -WALL_HALF + uv[1] / UV_REPEATS * 2.0 * WALL_HALF,
+        0.0,
+    ]
+}
+
+/// Decodes one RGBA8 texel to linear RGB under the sRGB semantics
+/// the world-material views carry (the GPU decodes each tap at
+/// sample; the oracle decodes the same bytes through the same public
+/// table and lights the RGB).
+fn decode_rgb(texel: [u8; 4]) -> [f32; 3] {
+    let decoded = ColorSemantics::Srgb.decode_texel(texel);
+    [decoded[0], decoded[1], decoded[2]]
+}
+
+/// The lit-pixel oracle: the same CPU reference the corner battery
+/// uses (`lit_surface_color`), over a LINEAR albedo the oracle
+/// derived from the texels the GPU would sample. Alpha is opaque by
+/// authoring everywhere.
+fn lit_pixel(albedo: [f32; 3], pos: [f32; 3], eye: [f32; 3]) -> [u8; 4] {
+    let view = [eye[0] - pos[0], eye[1] - pos[1], eye[2] - pos[2]];
+    let lit = lit_surface_color(
+        albedo,
+        [0.0, 0.0, 1.0],
+        view,
+        fixture_material(),
+        fixture_light(),
+    );
+    [
+        (255.0 * lit[0].clamp(0.0, 1.0)).round() as u8,
+        (255.0 * lit[1].clamp(0.0, 1.0)).round() as u8,
+        (255.0 * lit[2].clamp(0.0, 1.0)).round() as u8,
+        255,
+    ]
+}
+
+/// Samples level 0 at a UV with the NEAREST filter (the stranded
+/// order's hypothesis): the exact texel the GPU's nearest sampling
+/// picks at a boundary-safe UV (REPEAT wraps the modulo).
+fn nearest_texel(base: &[u8], extent: (u32, u32), uv: [f32; 2]) -> [u8; 4] {
+    let x = (uv[0] * extent.0 as f32).floor() as u32 % extent.0;
+    let y = (uv[1] * extent.1 as f32).floor() as u32 % extent.1;
+    texel_at(base, extent, x, y)
+}
+
+fn texel_at(base: &[u8], extent: (u32, u32), x: u32, y: u32) -> [u8; 4] {
+    let index = (((y % extent.1) * extent.0 + (x % extent.0)) * 4) as usize;
+    [
+        base[index],
+        base[index + 1],
+        base[index + 2],
+        base[index + 3],
+    ]
+}
+
+/// Samples level 0 at a UV with the BILINEAR filter over sRGB-decoded
+/// taps (the trilinear-served order's magnified hypothesis — Vulkan
+/// decodes each tap then filters in linear light, which is what the
+/// `_SRGB` view plus a LINEAR filter does; REPEAT wraps the taps).
+fn bilinear_texel(base: &[u8], extent: (u32, u32), uv: [f32; 2]) -> [f32; 3] {
+    let tx = uv[0] * extent.0 as f32 - 0.5;
+    let ty = uv[1] * extent.1 as f32 - 0.5;
+    let x0 = tx.floor() as i64;
+    let y0 = ty.floor() as i64;
+    let fx = tx - x0 as f32;
+    let fy = ty - y0 as f32;
+    let c00 = decode_rgb(texel_at(base, extent, x0 as u32, y0 as u32));
+    let c10 = decode_rgb(texel_at(base, extent, x0 as u32 + 1, y0 as u32));
+    let c01 = decode_rgb(texel_at(base, extent, x0 as u32, y0 as u32 + 1));
+    let c11 = decode_rgb(texel_at(base, extent, x0 as u32 + 1, y0 as u32 + 1));
+    let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
+    [
+        mix(mix(c00[0], c10[0], fx), mix(c01[0], c11[0], fx), fy),
+        mix(mix(c00[1], c10[1], fx), mix(c01[1], c11[1], fx), fy),
+        mix(mix(c00[2], c10[2], fx), mix(c01[2], c11[2], fx), fy),
+    ]
+}
+
+/// The maximum per-channel distance between two pixels (the corner
+/// battery's own comparison metric).
+fn channel_distance(a: [u8; 4], b: [u8; 4]) -> u8 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(y))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The fixture's moving-camera sweep: twelve log-spaced distances
+/// from the close regime (0.8 m, LOD negative) to the deep regime
+/// (100 m, every chain clamped at its 1×1 level) with lateral drift
+/// so the camera genuinely MOVES through the LOD transitions.
+fn sweep_poses() -> Vec<Aim> {
+    (0..12)
+        .map(|step| {
+            let t = step as f32 / 11.0;
+            let distance = 0.8 * (100.0_f32 / 0.8).powf(t);
+            let eye = [
+                0.35 * (step as f32 * 0.9 + 0.3).sin(),
+                0.28 * (step as f32 * 1.7).cos(),
+                distance,
+            ];
+            aim_at(eye, [0.0, 0.0, 0.0])
+        })
+        .collect()
+}
+
+/// The margin (in texels) between a UV and the nearest texel
+/// boundary of an extent, on both axes (the smaller of the two).
+fn texel_boundary_margin(uv: [f32; 2], extent: (u32, u32)) -> f32 {
+    let axis = |value: f32, extent: u32| {
+        let texel_space = value * extent as f32 - 0.5;
+        0.5 - (texel_space - texel_space.round()).abs()
+    };
+    axis(uv[0], extent.0).min(axis(uv[1], extent.1))
+}
+
+/// Selects the boundary-safe sample pixel for a close pose aimed at
+/// one wall: among the pixels whose rays hit the wall's interior,
+/// the one whose UV keeps the largest margin from every texel
+/// boundary of the wall's texture (both axes), so the nearest pick
+/// and the bilinear taps are both stable against rasterizer ulps.
+fn select_safe_pixel(aim: Aim, wall: usize, extent: (u32, u32)) -> Option<((u32, u32), [f32; 2])> {
+    let mut best: Option<(f32, (u32, u32), [f32; 2])> = None;
+    for y in 24..FRAME_SIZE.1 - 24 {
+        for x in 24..FRAME_SIZE.0 - 24 {
+            let Some(uv) = pixel_uv(aim, (x, y), wall) else {
+                continue;
+            };
+            if uv[0] < 0.5 || uv[0] > UV_REPEATS - 0.5 || uv[1] < 0.5 || uv[1] > UV_REPEATS - 0.5 {
+                continue;
+            }
+            let margin = texel_boundary_margin(uv, extent);
+            if best.is_none_or(|(best_margin, _, _)| margin > best_margin) {
+                best = Some((margin, (x, y), uv));
+            }
+        }
+    }
+    best.map(|(margin, pixel, uv)| {
+        assert!(
+            margin >= 0.25,
+            "the safe-pixel selection must keep texel boundaries at a margin (got {margin})"
+        );
+        (pixel, uv)
+    })
+}
+
+/// The deep-pose distance: every wall is ~6 px on screen, so each
+/// chain's 1×1 level is the clamped sample (coverage-safe).
+const DEEP_DISTANCE: f32 = 100.0;
+
+/// The pixel whose ray hits a wall's center (the sweep's sample
+/// point), or `None` when the wall is off-screen at this pose.
+fn wall_center_pixel(aim: Aim, wall: usize) -> Option<(u32, u32)> {
+    let target = [UV_REPEATS / 2.0, UV_REPEATS / 2.0];
+    let mut best: Option<(f32, (u32, u32))> = None;
+    for y in 0..FRAME_SIZE.1 {
+        for x in 0..FRAME_SIZE.0 {
+            let Some(uv) = pixel_uv(aim, (x, y), wall) else {
+                continue;
+            };
+            let distance = (uv[0] - target[0]).hypot(uv[1] - target[1]);
+            if best.is_none_or(|(best_distance, _)| distance < best_distance) {
+                best = Some((distance, (x, y)));
+            }
+        }
+    }
+    best.filter(|(distance, _)| *distance < 1.0)
+        .map(|(_, pixel)| pixel)
+}
+
+/// The smallest oracle distance from a sampled pixel to any BASE
+/// texel through the lighting (the strand law's membership metric).
+fn base_set_best_distance(base: &[u8], sampled: [u8; 4], pos: [f32; 3], eye: [f32; 3]) -> u8 {
+    let mut best = u8::MAX;
+    for texel in base.as_chunks::<4>().0 {
+        let lit = lit_pixel(decode_rgb(texel_of(texel)), pos, eye);
+        best = best.min(channel_distance(sampled, lit));
+    }
+    best
+}
+
+/// The per-channel lit envelope of a whole chain (every level's
+/// texels through the same lighting — the served sample must stay
+/// inside it at any blend).
+fn chain_lit_envelope(chain: &[MipLevel], pos: [f32; 3], eye: [f32; 3]) -> [(u8, u8); 4] {
+    let mut envelope = [(u8::MAX, u8::MIN); 4];
+    for level in chain {
+        for texel in level.texels.as_chunks::<4>().0 {
+            let lit = lit_pixel(decode_rgb(texel_of(texel)), pos, eye);
+            for channel in 0..4 {
+                envelope[channel].0 = envelope[channel].0.min(lit[channel]);
+                envelope[channel].1 = envelope[channel].1.max(lit[channel]);
+            }
+        }
+    }
+    envelope
+}
+
+fn texel_of(texel: &[u8; 4]) -> [u8; 4] {
+    *texel
+}
+
+/// Counts pairwise-distinct colors (a cluster admits a new color
+/// only when it is more than 8/255 from every retained cluster).
+fn count_distinct(colors: &[[u8; 4]]) -> usize {
+    let mut clusters: Vec<[u8; 4]> = Vec::new();
+    for color in colors {
+        if clusters
+            .iter()
+            .all(|other| channel_distance(*other, *color) > 8)
+        {
+            clusters.push(*color);
+        }
+    }
+    clusters.len()
+}
+
+/// What one fixture order's run measured (the outer test compares
+/// the two orders' censuses and prints the report).
+struct OrderRun {
+    samplers: u64,
+    texture_bytes: u64,
+    report: Vec<String>,
+}
+
+/// Runs one fixture order end to end: attach, the census law, the
+/// close/deep exact oracles, the moving sweep with its two laws, and
+/// the timing collection.
+fn run_fixture_order(order_b: bool) -> OrderRun {
+    let order_name = if order_b {
+        "B (pixel art first)"
+    } else {
+        "A (world first)"
+    };
+    let mut app = ShellApp::new(ShellConfig {
+        title: "G01 mip fixture".into(),
+        width: FRAME_SIZE.0,
+        height: FRAME_SIZE.1,
+        target_fps: 60,
+        driver: DriverPreference::Real,
+    })
+    .expect("the offscreen shell opens");
+    let mut renderer = Renderer::new(
+        app.window(),
+        RenderConfig {
+            demo_scene: DemoScenePreference::Omitted,
+            validation: ValidationPreference::On,
+            replace_pipelines: true,
+            ..Default::default()
+        },
+    )
+    .expect("the renderer constructs");
+    assert!(
+        renderer.stats().validation_active,
+        "the validation layer must be active"
+    );
+
+    let assets = fixture_assets(order_b);
+    let program = fixture_program(&assets);
+    let admitted = program.admit().expect("the fixture program admits");
+    // The chains the attach generates — the oracle's own source (the
+    // SAME public generator the runtime attach calls).
+    let chains: Vec<Vec<MipLevel>> = assets
+        .iter()
+        .map(|asset| {
+            let plan = plan_texture_upload(asset.role, extent_of(asset));
+            if plan.mip_levels > 1 {
+                generate_mip_chain(plan.semantics, ffi_extent(extent_of(asset)), &asset.bytes)
+                    .expect("the generated base is tightly packed")
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    renderer
+        .attach_program(program)
+        .expect("the fixture attaches");
+
+    // THE SAMPLER CENSUS LAW (the lazy-creation law, rendered): the
+    // renderer's base glyph-atlas sampler plus the scene pass's
+    // pooled nearest sampler are ALWAYS live (the corner battery's
+    // own census baseline); a world-material-first attach creates
+    // the trilinear sampler LAZILY (three live), a pixel-art-first
+    // attach never asks for it (two).
+    let census = renderer.allocations();
+    let expected_samplers: u64 = if order_b { 2 } else { 3 };
+    assert_eq!(
+        census.samplers, expected_samplers,
+        "order {order_name}: the shared binding-0 sampler census"
+    );
+
+    let size = app.window().size_in_pixels();
+    assert_eq!(size, FRAME_SIZE);
+    let _ = app.frame();
+
+    let mut report = Vec::new();
+    // The wall→asset mapping under this order (material i textures
+    // asset i; the ASSET order is the comparison variable).
+    let walls: Vec<(TextureAsset, Vec<MipLevel>)> =
+        assets.clone().into_iter().zip(chains).collect();
+
+    let submit = |renderer: &mut Renderer, app: &mut ShellApp, aim: Aim| -> CapturedFrame {
+        renderer.request_frame_capture().expect("capture requested");
+        let presented = renderer
+            .submit_frame(FrameSubmission {
+                camera: FrameCamera {
+                    view_proj: aim_view_proj(aim),
+                    eye: aim.eye,
+                },
+                output: OutputTarget {
+                    window_size: FRAME_SIZE,
+                },
+                layers: DynamicLayers::default(),
+                scene: Some(SceneFrame {
+                    light: fixture_light(),
+                    shadows: None,
+                    population_snapshot: None,
+                    population: None,
+                    sky: None,
+                    post: false,
+                    wet: None,
+                }),
+            })
+            .expect("the frame presents")
+            .presented;
+        assert!(presented);
+        let _ = app.frame();
+        renderer
+            .take_frame_capture()
+            .expect("the capture is read back")
+            .expect("one capture per request")
+    };
+
+    // CLOSE REGIME (LOD clamped at 0): aim straight at each wall from
+    // 0.8 m, select the boundary-safe pixel, assert the exact oracle.
+    for (wall, (asset, _)) in walls.iter().enumerate() {
+        let aim = aim_at([wall_center(wall), 0.0, 0.8], [wall_center(wall), 0.0, 0.0]);
+        let extent = extent_of(asset);
+        let Some((pixel, uv)) = select_safe_pixel(aim, wall, extent) else {
+            panic!("order {order_name}: wall {wall} has no boundary-safe pixel at the close pose");
+        };
+        let frame = submit(&mut renderer, &mut app, aim);
+        let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+        let expected = if order_b {
+            // The pixel-art-first order: binding 0 is the NEAREST
+            // sampler — level 0, the exact texel.
+            lit_pixel(
+                decode_rgb(nearest_texel(&asset.bytes, extent, uv)),
+                uv_world(uv, wall),
+                aim.eye,
+            )
+        } else {
+            // The world-first order: binding 0 is the TRILINEAR
+            // sampler — at negative LOD, bilinear over level 0.
+            lit_pixel(
+                bilinear_texel(&asset.bytes, extent, uv),
+                uv_world(uv, wall),
+                aim.eye,
+            )
+        };
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "order {order_name} close wall {wall} pixel {pixel:?} uv {uv:?}: \
+             sampled {sampled:?}, expected {expected:?}"
+        );
+        report.push(format!(
+            "G01: order {order_name} close wall {wall} ({}×{} {}): sampled {sampled:?} == oracle",
+            extent.0,
+            extent.1,
+            role_name(asset.role)
+        ));
+    }
+
+    // DEEP REGIME (every chain clamped at its 1×1 level): the
+    // world-served walls sample exactly the deepest texel (the
+    // stranded order's deep behavior is covered by the sweep's
+    // strand law below — its last pose is this same distance).
+    let deep = aim_at([0.0, 0.0, DEEP_DISTANCE], [0.0, 0.0, 0.0]);
+    let frame = submit(&mut renderer, &mut app, deep);
+    for (wall, (asset, chain)) in walls.iter().enumerate() {
+        if asset.role != TextureRole::WorldMaterial || order_b {
+            continue;
+        }
+        let Some(pixel) = wall_center_pixel(deep, wall) else {
+            continue;
+        };
+        let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+        let deep_texel = chain
+            .last()
+            .expect("a chain-bearing asset")
+            .texels
+            .as_chunks::<4>()
+            .0[0];
+        let expected = lit_pixel(
+            decode_rgb(deep_texel),
+            uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], wall),
+            deep.eye,
+        );
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "order {order_name} deep wall {wall}: the chain's 1×1 level must be the sample \
+             (sampled {sampled:?}, expected {expected:?})"
+        );
+        report.push(format!(
+            "G01: order {order_name} deep wall {wall}: sampled {sampled:?} == the 1×1 chain level"
+        ));
+    }
+
+    // THE MOVING SWEEP: twelve poses, both laws at every pose, the
+    // sampled matrix reported (the charter's sampled-results metric).
+    let mut cpu_frame_ms: Vec<f64> = Vec::new();
+    let mut served_colors: Vec<[u8; 4]> = Vec::new();
+    for (step, aim) in sweep_poses().into_iter().enumerate() {
+        let started = std::time::Instant::now();
+        let frame = submit(&mut renderer, &mut app, aim);
+        cpu_frame_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+        for (wall, (asset, chain)) in walls.iter().enumerate() {
+            let Some(pixel) = wall_center_pixel(aim, wall) else {
+                continue;
+            };
+            let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+            let pos = uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], wall);
+            if asset.role == TextureRole::WorldMaterial && order_b {
+                // THE STRAND LAW: at every distance the sampled pixel
+                // is (within quantization) a BASE texel through the
+                // lighting — the chain never contributes under the
+                // pixel-art-first shared sampler.
+                let best = base_set_best_distance(&asset.bytes, sampled, pos, aim.eye);
+                assert!(
+                    best <= 2,
+                    "order {order_name} sweep pose {step} wall {wall}: the stranded sample must \
+                     be a base texel (best distance {best}, sampled {sampled:?})"
+                );
+                report.push(format!(
+                    "G01: order {order_name} sweep pose {step:2} wall {wall} (stranded): \
+                     sampled {sampled:?} — a base texel, best distance {best}"
+                ));
+            } else if asset.role == TextureRole::WorldMaterial {
+                // The served law: the sample stays inside the chain's
+                // lit envelope (every level's texel extremes through
+                // the same lighting).
+                let envelope = chain_lit_envelope(chain, pos, aim.eye);
+                assert!(
+                    sampled.iter().zip(envelope).all(|(value, (low, high))| {
+                        *value >= low.saturating_sub(2) && *value <= high.saturating_add(2)
+                    }),
+                    "order {order_name} sweep pose {step} wall {wall}: the served sample must \
+                     stay inside the chain's lit envelope (sampled {sampled:?}, envelope {envelope:?})"
+                );
+                report.push(format!(
+                    "G01: order {order_name} sweep pose {step:2} wall {wall} (served): \
+                     sampled {sampled:?}"
+                ));
+                served_colors.push(sampled);
+            } else {
+                report.push(format!(
+                    "G01: order {order_name} sweep pose {step:2} wall {wall} (pixel art): \
+                     sampled {sampled:?}"
+                ));
+            }
+        }
+    }
+
+    // The LOD-transition law for the served order: the world walls'
+    // sampled colors CHANGE across the sweep (real transitions).
+    if !order_b {
+        let distinct = count_distinct(&served_colors);
+        assert!(
+            distinct >= 4,
+            "the served order must show real LOD transitions across the sweep \
+             (only {distinct} distinct sampled colors)"
+        );
+        report.push(format!(
+            "G01: order {order_name} sweep: {distinct} distinct served samples across the poses"
+        ));
+    }
+
+    // Validation must be clean across the whole battery.
+    assert_eq!(
+        renderer.stats().validation_errors,
+        0,
+        "order {order_name}: {:?}",
+        renderer.stats().recent_validation
+    );
+
+    // The metrics block (the charter's reported metrics).
+    let stats = renderer.stats();
+    report.push(format!(
+        "G01: order {order_name} hardware: {} ({}, Vulkan {}), surface {}, {} frames presented",
+        stats.gpu_name,
+        stats.device_type,
+        stats.api_version,
+        stats.surface_format,
+        stats.frames_presented
+    ));
+    report.push(format!(
+        "G01: order {order_name} census: texture_bytes {}, samplers {}, upload_submits {}, \
+         staging_pool_bytes {} ({} growth events), upload blocking wait {} ns",
+        census.texture_bytes,
+        census.samplers,
+        census.upload_submits,
+        census.staging_pool_bytes,
+        census.staging_pool_growth_events,
+        census.upload_blocking_wait_ns
+    ));
+    report.push(format!(
+        "G01: order {order_name} residency (CPU admission estimate): {} device bytes",
+        admitted.resident_device_bytes()
+    ));
+    report.push(format!(
+        "G01: order {order_name} CPU frame ms p50/p99/max over the sweep: {:.2}/{:.2}/{:.2}",
+        percentile(&cpu_frame_ms, 0.50),
+        percentile(&cpu_frame_ms, 0.99),
+        cpu_frame_ms.iter().copied().fold(0.0, f64::max)
+    ));
+    if stats.gpu_sample_count() > 0 {
+        report.push(format!(
+            "G01: order {order_name} GPU render ms p50/p95/p99/max over {} timestamped frames: \
+             {:.2}/{:.2}/{:.2}/{:.2}",
+            stats.gpu_sample_count(),
+            stats.gpu_ms_p50(),
+            stats.gpu_ms_p95(),
+            stats.gpu_ms_p99(),
+            stats.gpu_ms_max()
+        ));
+    } else {
+        report.push(format!(
+            "G01: order {order_name} GPU timestamps: not supported by this device \
+             (reported, not gated)"
+        ));
+    }
+    report.push(format!(
+        "G01: order {order_name} stalls: {} staging growth events, {} arena growth events, \
+         {} swapchain recreations, {} upload blocking-wait ns",
+        census.staging_pool_growth_events,
+        stats.arena_growth_events,
+        stats.swapchain_recreations,
+        census.upload_blocking_wait_ns
+    ));
+    OrderRun {
+        samplers: census.samplers,
+        texture_bytes: census.texture_bytes,
+        report,
+    }
+}
+
+fn role_name(role: TextureRole) -> &'static str {
+    match role {
+        TextureRole::WorldMaterial => "world",
+        TextureRole::PixelArt => "pixel art",
+        TextureRole::GlyphAtlas => "glyph atlas",
+        TextureRole::ProceduralSceneAlbedo => "procedural",
+    }
+}
+
+/// The rendered mip fixture: both orders of the same three assets on
+/// the same three walls under the same moving camera — the
+/// first-asset shared-sampler law (the corner attach's binding-0
+/// immutable sampler) exercised BOTH ways, with the exact
+/// clamped-regime oracles, the strand law at every sweep pose, and
+/// the charter's metrics reported.
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn mip_levels_sample_per_the_first_asset_policy_in_both_orders() {
+    let order_a = run_fixture_order(false);
+    let order_b = run_fixture_order(true);
+    // The cross-order census laws: the SAME asset set uploads the
+    // SAME bytes (only the sampler policy differs — the first
+    // asset's plan).
+    assert_eq!(
+        order_a.texture_bytes, order_b.texture_bytes,
+        "both orders upload the same texture bytes"
+    );
+    assert_eq!(
+        order_a.samplers, 3,
+        "the world-first order's sampler census (atlas + scene nearest + trilinear)"
+    );
+    assert_eq!(
+        order_b.samplers, 2,
+        "the pixel-art-first order's sampler census (atlas + scene nearest, trilinear \
+         never created)"
+    );
+    for line in order_a.report.iter().chain(order_b.report.iter()) {
+        println!("{line}");
+    }
+    println!(
+        "G01: fixture complete — {} + {} report lines",
+        order_a.report.len(),
+        order_b.report.len()
+    );
+}
+
+// ---- the one-shop authoring ----
+
+const SHOP_GROUND_HALF: f32 = 6.0;
+const SHOP_FRONT_HALF_WIDTH: f32 = 4.0;
+const SHOP_FRONT_HEIGHT: f32 = 3.0;
+const SHOP_SIGN_BOTTOM: f32 = 3.2;
+const SHOP_SIGN_HEIGHT: f32 = 0.8;
+const AWNING_TOP_Y: f32 = 3.0;
+const AWNING_OUT_Z: f32 = 1.2;
+const AWNING_OUT_Y: f32 = 2.6;
+const DOOR_HALF_WIDTH: f32 = 0.5;
+const DOOR_HEIGHT: f32 = 2.2;
+const DOOR_Z: f32 = 0.02;
+const SIGN_EXTENT: (u32, u32) = (65, 9);
+
+/// Emits one quad (six vertices) from corners and a UV mapper.
+fn quad<F: Fn([f32; 3]) -> [f32; 2]>(
+    vertices: &mut Vec<LitVertex>,
+    corners: [[f32; 3]; 4],
+    normal: [f32; 3],
+    uv: F,
+) {
+    for index in [0, 1, 2, 0, 2, 3] {
+        let pos = corners[index];
+        vertices.push(LitVertex {
+            pos,
+            normal,
+            uv: uv(pos),
+        });
+    }
+}
+
+/// The shop's scene program: five world-material surfaces (the
+/// brick front + sign + awning + door + ground), one material each,
+/// all swatches generated at odd extents.
+fn shop_program() -> SceneProgram {
+    let assets = vec![
+        fixture_asset(TextureRole::WorldMaterial, (97, 33)), // brick front
+        fixture_asset(TextureRole::WorldMaterial, SIGN_EXTENT), // sign band
+        fixture_asset(TextureRole::WorldMaterial, (33, 17)), // awning stripes
+        fixture_asset(TextureRole::WorldMaterial, (17, 33)), // door panels
+        fixture_asset(TextureRole::WorldMaterial, (65, 65)), // ground
+    ];
+    let mut vertices = Vec::new();
+    let mut draws = Vec::new();
+    // Material 0: the brick front wall (z = 0, facing +Z).
+    let mut start = vertices.len() as u32;
+    quad(
+        &mut vertices,
+        [
+            [-SHOP_FRONT_HALF_WIDTH, 0.0, 0.0],
+            [SHOP_FRONT_HALF_WIDTH, 0.0, 0.0],
+            [SHOP_FRONT_HALF_WIDTH, SHOP_FRONT_HEIGHT, 0.0],
+            [-SHOP_FRONT_HALF_WIDTH, SHOP_FRONT_HEIGHT, 0.0],
+        ],
+        [0.0, 0.0, 1.0],
+        |pos| [(pos[0] + SHOP_FRONT_HALF_WIDTH) * 0.5, pos[1] * 0.75],
+    );
+    draws.push(start..vertices.len() as u32);
+    // Material 1: the sign band (two repeats of the sign swatch).
+    start = vertices.len() as u32;
+    quad(
+        &mut vertices,
+        [
+            [-SHOP_FRONT_HALF_WIDTH, SHOP_SIGN_BOTTOM, 0.0],
+            [SHOP_FRONT_HALF_WIDTH, SHOP_SIGN_BOTTOM, 0.0],
+            [
+                SHOP_FRONT_HALF_WIDTH,
+                SHOP_SIGN_BOTTOM + SHOP_SIGN_HEIGHT,
+                0.0,
+            ],
+            [
+                -SHOP_FRONT_HALF_WIDTH,
+                SHOP_SIGN_BOTTOM + SHOP_SIGN_HEIGHT,
+                0.0,
+            ],
+        ],
+        [0.0, 0.0, 1.0],
+        |pos| {
+            [
+                (pos[0] + SHOP_FRONT_HALF_WIDTH) * 0.25,
+                (pos[1] - SHOP_SIGN_BOTTOM) * 2.5,
+            ]
+        },
+    );
+    draws.push(start..vertices.len() as u32);
+    // Material 2: the awning (slanted out and down).
+    start = vertices.len() as u32;
+    quad(
+        &mut vertices,
+        [
+            [-3.0, AWNING_TOP_Y, 0.0],
+            [3.0, AWNING_TOP_Y, 0.0],
+            [3.0, AWNING_OUT_Y, AWNING_OUT_Z],
+            [-3.0, AWNING_OUT_Y, AWNING_OUT_Z],
+        ],
+        [0.0, 0.6, 0.8],
+        |pos| [pos[0] * 2.0, pos[2] * 2.0],
+    );
+    draws.push(start..vertices.len() as u32);
+    // Material 3: the door (in front of the front wall).
+    start = vertices.len() as u32;
+    quad(
+        &mut vertices,
+        [
+            [-DOOR_HALF_WIDTH, 0.0, DOOR_Z],
+            [DOOR_HALF_WIDTH, 0.0, DOOR_Z],
+            [DOOR_HALF_WIDTH, DOOR_HEIGHT, DOOR_Z],
+            [-DOOR_HALF_WIDTH, DOOR_HEIGHT, DOOR_Z],
+        ],
+        [0.0, 0.0, 1.0],
+        |pos| [(pos[0] + DOOR_HALF_WIDTH) * 2.0, pos[1] * 1.5],
+    );
+    draws.push(start..vertices.len() as u32);
+    // Material 4: the ground plate.
+    start = vertices.len() as u32;
+    quad(
+        &mut vertices,
+        [
+            [-SHOP_GROUND_HALF, 0.0, SHOP_GROUND_HALF],
+            [SHOP_GROUND_HALF, 0.0, SHOP_GROUND_HALF],
+            [SHOP_GROUND_HALF, 0.0, -SHOP_GROUND_HALF],
+            [-SHOP_GROUND_HALF, 0.0, -SHOP_GROUND_HALF],
+        ],
+        [0.0, 1.0, 0.0],
+        |pos| [pos[0] * 2.0, pos[2] * 2.0],
+    );
+    draws.push(start..vertices.len() as u32);
+
+    SceneProgram {
+        mesh: SceneMesh { vertices, draws },
+        indexed: None,
+        materials: (0..5)
+            .map(|texture| Material {
+                texture,
+                specular: [0.05, 0.05, 0.05],
+                shininess: 4,
+            })
+            .collect(),
+        textures: assets,
+        bounds: SceneBounds {
+            min: [-SHOP_GROUND_HALF, 0.0, -SHOP_GROUND_HALF],
+            max: [
+                SHOP_GROUND_HALF,
+                SHOP_SIGN_BOTTOM + SHOP_SIGN_HEIGHT,
+                AWNING_OUT_Z,
+            ],
+        },
+        ground: None,
+    }
+}
+
+/// The cook-artifact disk bytes: writes the packed base + generated
+/// chain of every asset (the form the offline cook design emits) to
+/// ONE real file and measures the file's size on disk.
+fn cook_artifact_bytes(program: &SceneProgram) -> u64 {
+    let mut blob: Vec<u8> = Vec::new();
+    for asset in &program.textures {
+        let plan = plan_texture_upload(asset.role, extent_of(asset));
+        blob.extend_from_slice(&asset.bytes);
+        if plan.mip_levels > 1 {
+            let chain =
+                generate_mip_chain(plan.semantics, ffi_extent(extent_of(asset)), &asset.bytes)
+                    .expect("the shop's generated bases are tightly packed");
+            for level in &chain[1..] {
+                blob.extend_from_slice(&level.texels);
+            }
+        }
+    }
+    let path = std::env::temp_dir().join("g01-one-shop-cooked.bin");
+    std::fs::write(&path, &blob).expect("the cook artifact writes");
+    let bytes = std::fs::metadata(&path).expect("the artifact stats").len();
+    let _ = std::fs::remove_file(&path);
+    bytes
+}
+
+fn submit_shop_frame(renderer: &mut Renderer, app: &mut ShellApp, aim: Aim) -> CapturedFrame {
+    renderer.request_frame_capture().expect("capture requested");
+    let presented = renderer
+        .submit_frame(FrameSubmission {
+            camera: FrameCamera {
+                view_proj: aim_view_proj(aim),
+                eye: aim.eye,
+            },
+            output: OutputTarget {
+                window_size: FRAME_SIZE,
+            },
+            layers: DynamicLayers::default(),
+            scene: Some(SceneFrame {
+                light: fixture_light(),
+                shadows: None,
+                population_snapshot: None,
+                population: None,
+                sky: None,
+                post: false,
+                wet: None,
+            }),
+        })
+        .expect("the shop frame presents")
+        .presented;
+    assert!(presented);
+    let _ = app.frame();
+    renderer
+        .take_frame_capture()
+        .expect("the capture is read back")
+        .expect("one capture per request")
+}
+
+/// The sign band's analytic UV for one pixel (the same ray math
+/// against the sign's own quad mapping: two repeats across the
+/// eight-meter band, 2.5 repeats of its height).
+fn shop_sign_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+    let ndc_x = 2.0 * (pixel.0 as f32 + 0.5) / FRAME_SIZE.0 as f32 - 1.0;
+    let ndc_y = 1.0 - 2.0 * (pixel.1 as f32 + 0.5) / FRAME_SIZE.1 as f32;
+    let ray_camera = [ndc_x * ASPECT / focal(), ndc_y / focal(), -1.0];
+    let rotation = camera_rotation(aim.yaw, aim.pitch, 0.0);
+    let ray = [
+        rotation[0][0] * ray_camera[0]
+            + rotation[1][0] * ray_camera[1]
+            + rotation[2][0] * ray_camera[2],
+        rotation[0][1] * ray_camera[0]
+            + rotation[1][1] * ray_camera[1]
+            + rotation[2][1] * ray_camera[2],
+        rotation[0][2] * ray_camera[0]
+            + rotation[1][2] * ray_camera[1]
+            + rotation[2][2] * ray_camera[2],
+    ];
+    if ray[2] >= 0.0 {
+        return None;
+    }
+    let distance = -aim.eye[2] / ray[2];
+    if distance <= 0.0 {
+        return None;
+    }
+    let hit_x = aim.eye[0] + distance * ray[0];
+    let hit_y = aim.eye[1] + distance * ray[1];
+    let u = (hit_x + SHOP_FRONT_HALF_WIDTH) * 0.25;
+    let v = (hit_y - SHOP_SIGN_BOTTOM) * 2.5;
+    ((0.0..=2.0).contains(&u) && (0.0..=2.0).contains(&v)).then_some([u, v])
+}
+
+fn select_shop_sign_pixel(aim: Aim, extent: (u32, u32)) -> Option<((u32, u32), [f32; 2])> {
+    let mut best: Option<(f32, (u32, u32), [f32; 2])> = None;
+    for y in 24..FRAME_SIZE.1 - 24 {
+        for x in 24..FRAME_SIZE.0 - 24 {
+            let Some(uv) = shop_sign_uv(aim, (x, y)) else {
+                continue;
+            };
+            let margin = texel_boundary_margin(uv, extent);
+            if best.is_none_or(|(best_margin, _, _)| margin > best_margin) {
+                best = Some((margin, (x, y), uv));
+            }
+        }
+    }
+    best.map(|(margin, pixel, uv)| {
+        assert!(margin >= 0.25, "the sign pixel margin (got {margin})");
+        (pixel, uv)
+    })
+}
+
+fn sign_world(uv: [f32; 2]) -> [f32; 3] {
+    [
+        uv[0] / 0.25 - SHOP_FRONT_HALF_WIDTH,
+        SHOP_SIGN_BOTTOM + uv[1] / 2.5,
+        0.0,
+    ]
+}
+
+/// The one-shop experiment: a shop assembled from the same generated
+/// swatch class (five world-material surfaces), the cook's artifact
+/// shapes measured on it — the disk bytes of a real packed
+/// base+chain blob, the peak upload and residency, the frame tails
+/// and the synchronous stalls — and one close-pose exact oracle on
+/// the sign band. The numbers the 40 m street charter proposal
+/// scales from; correctness evidence on this software rasterizer,
+/// never owner-hardware performance evidence.
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn one_shop_scene_from_generated_swatches_measures_the_cook_artifacts() {
+    let mut app = ShellApp::new(ShellConfig {
+        title: "G01 one shop".into(),
+        width: FRAME_SIZE.0,
+        height: FRAME_SIZE.1,
+        target_fps: 60,
+        driver: DriverPreference::Real,
+    })
+    .expect("the offscreen shell opens");
+    let mut renderer = Renderer::new(
+        app.window(),
+        RenderConfig {
+            demo_scene: DemoScenePreference::Omitted,
+            validation: ValidationPreference::On,
+            replace_pipelines: true,
+            ..Default::default()
+        },
+    )
+    .expect("the renderer constructs");
+    assert!(renderer.stats().validation_active);
+
+    // THE SHOP (all generated swatches, odd extents, world materials):
+    // a brick front wall, a sign band above it, an awning, a door in
+    // the front wall, and a ground plate.
+    let shop = shop_program();
+    let admitted = shop.admit().expect("the shop program admits");
+    let cooked_bytes = cook_artifact_bytes(&shop);
+    renderer.attach_program(shop).expect("the shop attaches");
+    let census = renderer.allocations();
+    assert_eq!(
+        census.samplers, 3,
+        "a world-material-first shop creates the trilinear sampler beside the atlas and          scene-nearest ones"
+    );
+
+    let size = app.window().size_in_pixels();
+    assert_eq!(size, FRAME_SIZE);
+    let _ = app.frame();
+
+    // One close-pose exact oracle on the sign band (the boundary-safe
+    // pixel, the bilinear hypothesis under the trilinear sampler).
+    let sign_aim = aim_at([0.0, 3.6, 1.2], [0.0, 3.6, 0.0]);
+    let sign_base = world_swatch_base(SIGN_EXTENT.0, SIGN_EXTENT.1);
+    let frame = submit_shop_frame(&mut renderer, &mut app, sign_aim);
+    if let Some((pixel, uv)) = select_shop_sign_pixel(sign_aim, SIGN_EXTENT) {
+        let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+        let expected = lit_pixel(
+            bilinear_texel(&sign_base, SIGN_EXTENT, uv),
+            sign_world(uv),
+            sign_aim.eye,
+        );
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "one-shop sign close pose pixel {pixel:?} uv {uv:?}: sampled {sampled:?}, \
+             expected {expected:?}"
+        );
+        println!("G01: one-shop sign close pose: sampled {sampled:?} == oracle");
+    } else {
+        panic!("the sign band must be visible at its close pose");
+    }
+
+    // The dolly: forty moving-camera frames past the shop front.
+    let mut cpu_frame_ms: Vec<f64> = Vec::new();
+    for step in 0..40 {
+        let t = step as f32 / 39.0;
+        let eye = [-6.0 + 12.0 * t, 1.7, 9.0 - 4.0 * t];
+        let aim = aim_at(eye, [0.0, 1.5, 0.0]);
+        let started = std::time::Instant::now();
+        let _ = submit_shop_frame(&mut renderer, &mut app, aim);
+        cpu_frame_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    assert_eq!(renderer.stats().validation_errors, 0);
+    println!(
+        "G01: one-shop disk bytes (the packed base+chain cook artifact, measured on a real file): \
+         {cooked_bytes} B across 5 assets"
+    );
+    println!(
+        "G01: one-shop residency (CPU admission estimate): {} device bytes",
+        admitted.resident_device_bytes()
+    );
+    println!(
+        "G01: one-shop census: texture_bytes {}, peak staging pool {} B, upload submits {}, \
+         upload blocking wait {} ns",
+        census.texture_bytes,
+        census.staging_pool_bytes,
+        census.upload_submits,
+        census.upload_blocking_wait_ns
+    );
+    println!(
+        "G01: one-shop CPU frame ms p50/p99/max over the 40-frame dolly: {:.2}/{:.2}/{:.2}",
+        percentile(&cpu_frame_ms, 0.50),
+        percentile(&cpu_frame_ms, 0.99),
+        cpu_frame_ms.iter().copied().fold(0.0, f64::max)
+    );
+    let stats = renderer.stats();
+    if stats.gpu_sample_count() > 0 {
+        println!(
+            "G01: one-shop GPU render ms p50/p95/p99/max over {} timestamped frames: \
+             {:.2}/{:.2}/{:.2}/{:.2}",
+            stats.gpu_sample_count(),
+            stats.gpu_ms_p50(),
+            stats.gpu_ms_p95(),
+            stats.gpu_ms_p99(),
+            stats.gpu_ms_max()
+        );
+    } else {
+        println!("G01: one-shop GPU timestamps: not supported by this device");
+    }
+    println!(
+        "G01: one-shop hardware: {} ({}, Vulkan {})",
+        stats.gpu_name, stats.device_type, stats.api_version
+    );
+    println!(
+        "G01: one-shop stalls: {} staging growth events, {} arena growth events, \
+         {} swapchain recreations, {} upload blocking-wait ns",
+        census.staging_pool_growth_events,
+        stats.arena_growth_events,
+        stats.swapchain_recreations,
+        census.upload_blocking_wait_ns
+    );
+}
+
+// ---- the pure battery (device-free, runs on every platform) ----
+
+/// The odd-extent floor-rule chains: the levels the planner promises
+/// (`1 + ilog2(max axis)`), the extents following Vulkan's
+/// `max(1, base >> k)` — the odd tail dropped, never replicated.
+#[test]
+fn the_swatch_chains_carry_odd_extent_floor_rule_levels() {
+    let world_a = fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT);
+    let chain = generate_mip_chain(
+        ColorSemantics::Srgb,
+        ffi_extent(WORLD_A_EXTENT),
+        &world_a.bytes,
+    )
+    .expect("65×65 generates");
+    let extents: Vec<(u32, u32)> = chain
+        .iter()
+        .map(|level| (level.extent.width, level.extent.height))
+        .collect();
+    assert_eq!(
+        extents,
+        vec![(65, 65), (32, 32), (16, 16), (8, 8), (4, 4), (2, 2), (1, 1)]
+    );
+    assert_eq!(
+        plan_texture_upload(TextureRole::WorldMaterial, WORLD_A_EXTENT).mip_levels,
+        chain.len() as u32
+    );
+    let world_b = fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT);
+    let chain_b = generate_mip_chain(
+        ColorSemantics::Srgb,
+        ffi_extent(WORLD_B_EXTENT),
+        &world_b.bytes,
+    )
+    .expect("45×27 generates");
+    let extents_b: Vec<(u32, u32)> = chain_b
+        .iter()
+        .map(|level| (level.extent.width, level.extent.height))
+        .collect();
+    assert_eq!(
+        extents_b,
+        vec![(45, 27), (22, 13), (11, 6), (5, 3), (2, 1), (1, 1)]
+    );
+    let pixel_c = fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT);
+    assert_eq!(
+        plan_texture_upload(TextureRole::PixelArt, PIXEL_C_EXTENT).mip_levels,
+        1,
+        "the pixel-art role plans a single level"
+    );
+    assert_eq!(pixel_c.bytes.len(), 33 * 33 * 4);
+}
+
+/// The discriminator the rendered fixture relies on: under the
+/// fixture's light, the chain's deepest 1×1 texel is FAR from every
+/// base-level texel — which is what makes a chain-served deep sample
+/// distinguishable from a stranded one at the same pose.
+#[test]
+fn the_deep_level_is_distinguishable_from_every_base_texel() {
+    for extent in [WORLD_A_EXTENT, WORLD_B_EXTENT] {
+        let asset = fixture_asset(TextureRole::WorldMaterial, extent);
+        let chain = generate_mip_chain(ColorSemantics::Srgb, ffi_extent(extent), &asset.bytes)
+            .expect("the swatch generates");
+        let deep = chain
+            .last()
+            .expect("the 1×1 level")
+            .texels
+            .as_chunks::<4>()
+            .0[0];
+        let deep_lit = lit_pixel(
+            decode_rgb(deep),
+            uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], 1),
+            [0.0, 0.0, DEEP_DISTANCE],
+        );
+        let mut best = u8::MAX;
+        for texel in asset.bytes.as_chunks::<4>().0 {
+            let lit = lit_pixel(
+                decode_rgb(texel_of(texel)),
+                uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], 1),
+                [0.0, 0.0, DEEP_DISTANCE],
+            );
+            best = best.min(channel_distance(deep_lit, lit));
+        }
+        assert!(
+            best >= 8,
+            "the deep blend must stay far from every {extent:?} base texel (best {best})"
+        );
+    }
+}
+
+/// The base levels carry rich distinct color sets (the mosaic is not
+/// degenerate — sampling errors are visible per level).
+#[test]
+fn the_base_levels_carry_rich_distinct_color_sets() {
+    for (role, extent) in [
+        (TextureRole::WorldMaterial, WORLD_A_EXTENT),
+        (TextureRole::WorldMaterial, WORLD_B_EXTENT),
+        (TextureRole::PixelArt, PIXEL_C_EXTENT),
+    ] {
+        let asset = fixture_asset(role, extent);
+        let distinct = count_distinct(
+            &asset
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(texel_of)
+                .collect::<Vec<_>>(),
+        );
+        assert!(
+            distinct >= 16,
+            "the {extent:?} base must carry rich distinct colors (got {distinct})"
+        );
+    }
+}
+
+/// Both orders admit the same fixture content: the same asset set
+/// (only the ORDER differs), the same admission, the same residency
+/// — and their FIRST-ASSET plans differ exactly in the policy the
+/// corner attach derives the shared sampler from (the residual the
+/// two orders exercise).
+#[test]
+fn both_orders_admit_the_same_fixture_content() {
+    let order_a = fixture_assets(false);
+    let order_b = fixture_assets(true);
+    let mut set_a = order_a.clone();
+    let mut set_b = order_b.clone();
+    set_a.sort_by_key(|asset| asset.bytes.clone());
+    set_b.sort_by_key(|asset| asset.bytes.clone());
+    assert_eq!(set_a, set_b, "the two orders carry the same assets");
+    let admitted_a = fixture_program(&order_a).admit().expect("order A admits");
+    let admitted_b = fixture_program(&order_b).admit().expect("order B admits");
+    assert_eq!(
+        admitted_a.resident_device_bytes(),
+        admitted_b.resident_device_bytes()
+    );
+    let first_plan =
+        |order: &[TextureAsset]| plan_texture_upload(order[0].role, extent_of(&order[0])).filtering;
+    assert_eq!(
+        first_plan(&order_a),
+        AssetSamplerPolicy::Trilinear,
+        "order A's first asset asks for the trilinear sampler"
+    );
+    assert_eq!(
+        first_plan(&order_b),
+        AssetSamplerPolicy::Nearest,
+        "order B's first asset asks for the nearest sampler"
+    );
+}
+
+/// The one-shop program admits device-free (five materials — the
+/// generalized admission's any-count contract) and its cook artifact
+/// is exactly the sum of the bases plus the generated chains, and
+/// the residency estimate matches the floor-rule arithmetic.
+#[test]
+fn the_one_shop_program_admits_and_its_cook_artifact_is_exact() {
+    let shop = shop_program();
+    let admitted = shop.admit().expect("the shop admits");
+    assert_eq!(admitted.materials.len(), 5);
+    let mut expected: u64 = 0;
+    for asset in &shop.textures {
+        let plan = plan_texture_upload(asset.role, extent_of(asset));
+        expected += asset.bytes.len() as u64;
+        if plan.mip_levels > 1 {
+            let chain =
+                generate_mip_chain(plan.semantics, ffi_extent(extent_of(asset)), &asset.bytes)
+                    .expect("the shop swatch generates");
+            expected += chain[1..]
+                .iter()
+                .map(|level| level.texels.len() as u64)
+                .sum::<u64>();
+        }
+    }
+    assert_eq!(cook_artifact_bytes(&shop), expected);
+    let mut resident = 0_u64;
+    for asset in &shop.textures {
+        let plan = plan_texture_upload(asset.role, extent_of(asset));
+        for level in 0..plan.mip_levels {
+            let width = (asset.extent.width >> level).max(1);
+            let height = (asset.extent.height >> level).max(1);
+            resident += u64::from(width) * u64::from(height) * 4;
+        }
+    }
+    resident += shop.mesh.vertices.len() as u64 * 32;
+    resident += shop.materials.len() as u64 * 16;
+    assert_eq!(admitted.resident_device_bytes(), resident);
+}

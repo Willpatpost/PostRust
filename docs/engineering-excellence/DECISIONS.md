@@ -5698,6 +5698,59 @@ tolerance); the Local-frame relaxation (the composed basis under
 rotated ancestors — the E-boundary's escalation resolves when the
 composed basis lands); the bit-portable atan2 (item 6's proposal).
 
+## G01-COOK-BOUNDARY — the source→offline cook→runtime design + the rendered mip fixture + the one-shop experiment (2026-12-17, lane-recorded on `ee/g01-cook`; the owner's ruling 6 "choose B")
+
+**The design.** The full architecture record lives at
+`docs/engineering-excellence/G01-COOK-BOUNDARY.md` (the boundary as
+measured today, the proposed source→cook→runtime split, the
+invariants, the migration ladder — every step ratification-gated).
+The rulings this lane records:
+
+1. **THE COOK IS THE RUNTIME'S OWN PURE FUNCTIONS RELOCATED, NOT A
+   NEW DECODER.** The offline cook = the same public
+   `generate_mip_chain` + `plan_texture_upload` table run at
+   authoring time; byte-determinism across the boundary is the
+   design's central invariant (the runtime admission's digest check
+   pins it; a stale or corrupted artifact refuses typed, never
+   renders wrong). No codec, no new dependency (RGBA8 stays), no
+   format change without returning to the owner first (the #293 G
+   law).
+2. **LICENSING + SOURCE HASHES LIVE OUTSIDE RUNTIME DATA.** The
+   source manifest carries identity/licensing; the cooked artifact
+   carries only content + digest. (The charter's explicit law.)
+3. **THE SHARED-SAMPLER RESIDUAL IS NOW RENDERED EVIDENCE, NOT JUST
+   SOURCE ANALYSIS.** The fixture demonstrates both orders: a
+   world-material-first scene serves every chain (the deep pose
+   samples the 1×1 level exactly; 9 distinct served colors across
+   the moving sweep), and a pixel-art-first scene STRANDS every
+   chain at LOD 0 — every sampled pixel a base texel at every
+   distance (the #292 maxLod residual through the first-asset
+   immutable-sampler law, `corner.rs`'s `upload_plans.first()`).
+   The SAMPLER-LOD ruling 4's "no local Vulkan on this pod" no
+   longer bounds the FIXTURE class: the lane assembled a user-local
+   lavapipe stack (the CI's own driver class) under `/tmp/opencode`
+   — the legacy corner battery runs green on it, and this fixture
+   with it. Correctness-class evidence on a software rasterizer,
+   never owner-hardware performance evidence.
+4. **THE SAMPLER-POLICY BOUNDARY IS AN OWNER CHOICE WITH OPTIONS
+   RECORDED** (per-material immutable samplers — recommended, the
+   manifest declares the policy; non-immutable per-material
+   samplers; role-split pass families). NOTHING implemented.
+5. **THE ONE-SHOP + THE 40 m STREET CHARTER ARE PROPOSALS ON
+   MEASURED (SOFTWARE-RASTERIZER) NUMBERS** — the street's
+   256–1,536 MiB and 12 ms GPU / 10 ms CPU p99 figures remain
+   HYPOTHESES; streaming (drive away/reverse/teleport/return)
+   before a playable district; asset purchases/codecs/dependencies/
+   hardware/budgets all DEFERRED (the charter's explicit list).
+
+**The evidence.** The fixture + one-shop + five pure tests green
+(exit 0; `~/.local/state/opencode/g01-evidence/
+fixture-device-lavapipe-final.log`); the legacy corner +
+orientation batteries green at the fixture's tree (the unchanged
+proof); the gates in the PR body; the count lease (the new binary
++5 passed / +2 ignored / +1 result line, platform-uniform) relayed
+for the orchestrator's listing + pins.
+
 ## Engineering charter
 
 
