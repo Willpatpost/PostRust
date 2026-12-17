@@ -3111,7 +3111,6 @@ jobs:
           # 1068/53/63 at the final head e2e7fa86 (the workflow's
           # verbatim command + awk, the log retained); Windows
           # composes +1; the heavy sum 1430 -> 1431.
-          expected=1068
           # (g01, 2026-12-19) The render_mip_levels binary joins
           # g1 name-sorted: +5 passed (the pure CPU-only tests) /
           # +2 ignored (the device tests, #[ignore]d) / +1 result
