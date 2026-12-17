@@ -54,7 +54,7 @@ first asset's policy governs EVERY material's sampling —
 
 **THE COSTS TODAY (measured on this PR's fixture, software rasterizer —
 correctness-class evidence)** — chain generation + upload ride the attach's
-pooled batch: 2 upload submits, a 65,536 B staging pool, 0.15–0.48 ms of
+pooled batch: 2 upload submits, a 65,536 B staging pool, 0.13–0.24 ms of
 blocking upload wait per attach; residency is the FULL chain at all times
 (the fixture's three assets: 33,680 device bytes by the admission estimate;
 the one-shop's five: 49,196); there is no streaming, no eviction, and no
@@ -216,14 +216,14 @@ they prove the boundary's MECHANISM, never owner-hardware performance.**
 | Metric | Fixture order A (world first) | Fixture order B (pixel art first) | One-shop |
 | --- | --- | --- | --- |
 | Sampled results | close/deep exact; 9 distinct served colors | close exact; every sweep sample a base texel (strand) | sign close pose exact |
-| Disk bytes (cooked artifact) | 3 assets: 28,076 B packed | (the same assets) | 48,156 B (5 assets, measured on a real file) |
+| Disk bytes (cooked artifact) | 33,056 B (the same three assets) | 33,056 B | 48,156 B (5 assets, measured on a real file) |
 | Peak upload (staging pool) | 65,536 B (0 growth events) | 65,536 B | 65,536 B |
 | Residency (admission estimate) | 33,680 device bytes | 33,680 | 49,196 device bytes |
 | texture_bytes (device census) | 51,968 | 51,968 | 75,520 |
 | Samplers | 3 (trilinear created) | 2 (trilinear never created) | 3 |
-| Upload submits / blocking wait | 2 / 370,845 ns | 2 / 151,897 ns | 2 / 179,182 ns |
-| CPU frame ms p50/p99/max | 2.15 / 2.50 / 2.50 (sweep) | 2.30 / 9.66 / 9.66 | 1.98 / 4.01 / 4.01 (dolly) |
-| GPU render ms p50/p95/p99/max | 1.29 / 16.97 / 16.97 / 16.97 | 1.28 / 10.14 / 10.14 / 10.14 | 1.25 / 3.15 / 12.62 / 12.62 |
+| Upload submits / blocking wait | 2 / 179,423 ns | 2 / 241,313 ns | 2 / 130,456 ns |
+| CPU frame ms p50/p99/max | 1.94 / 2.43 / 2.43 (sweep) | 1.95 / 4.00 / 4.00 | 2.02 / 4.49 / 4.49 (dolly) |
+| GPU render ms p50/p95/p99/max | 1.18 / 14.20 / 14.20 / 14.20 | 1.08 / 10.35 / 10.35 / 10.35 | 1.39 / 3.67 / 10.74 / 10.74 |
 | Stalls (arena growth / swapchain) | 0 / 0 | 0 / 0 | 0 / 0 |
 | Validation errors | 0 | 0 | 0 |
 | Hardware | llvmpipe (LLVM 20.1.2, 256 bits), cpu, Vulkan 1.4.318, B8G8R8A8_UNORM | (the same) | (the same) |
