@@ -512,7 +512,10 @@ fn no_option_mode(mode: &str, args: &[String], command: Command) -> Result<Comma
 /// The create/open arms' success line: the project's FIRST object
 /// (a fresh project's born object — the two lifecycle modes' own
 /// contract; the MOVE arm reports the changed object instead, the
-/// E03 law).
+/// E03 law). Gated to the app-project arms' own composition
+/// (`ProjectService` exists only there — an ungated reference
+/// broke the sqlite-off binary builds, the #301 CI's slice leg).
+#[cfg(feature = "sqlite")]
 fn first_object_line(project: &engine_slice::app::ProjectService, status: &str) -> String {
     let object = project.object();
     format!(
