@@ -311,6 +311,17 @@ pub(super) mod tests {
         ]
     }
 
+    /// The m2b Esc cancel edge: one fresh Esc press aborted the
+    /// pending drag (the raw press still lands in `keys_pressed`
+    /// beside the edge — the machine consumes only the edge).
+    fn esc_cancel() -> engine_shell::InputSnapshot {
+        engine_shell::InputSnapshot {
+            cancelled: true,
+            keys_pressed: vec![engine_shell::Keycode::Escape],
+            ..Default::default()
+        }
+    }
+
     /// One interactive-edit frame: the snapshot shape the hub's loop
     /// hands the edit machine on the project screen (the viewport
     /// owns focus; the pointer is SDL points).
@@ -4174,7 +4185,13 @@ pub(super) mod tests {
             let objects = state.service.objects();
             let holds_now = |id: u64| holds(state, id);
             viewport::rebuild_objects_world_vertices(
-                &mut world, objects, held, working, selected, &holds_now,
+                &mut world,
+                objects,
+                held,
+                working,
+                state.edit.pending_poses(),
+                selected,
+                &holds_now,
             );
             // One 36-vertex box renders: the pallet's hides (its
             // mesh renders instead), the first object's stays.
@@ -5794,6 +5811,415 @@ pub(super) mod tests {
             assert!(state.edit.dirty(), "the accepted edit is pending");
         }
         hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0-EDITOR-2 stage 2, the pending-poses gap — the
+    /// handoff analysis's exact repro): the visible box AND the
+    /// ray pick follow the PENDING pose — object 2's Enter-accepted
+    /// X = 1.5, stashed by the #295 stable-id law when object 1 is
+    /// selected before the save, draws its box centered at 1.5 and
+    /// PICKS at 1.5 (the press aimed at the pending pose selects
+    /// object 2; the press aimed at the stale durable −2.5 selects
+    /// nothing). At the base tree the box spans the durable pose
+    /// and the pick follows it (the single-pair substitution seam
+    /// never consults the stash — the gizmo and the Play body DO,
+    /// so the same object showed two different poses).
+    #[test]
+    fn p0e2_s2_the_box_and_pick_follow_the_pending_pose() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Pending Pose");
+        hub.apply(Action::CreateObject);
+        p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+        // Select object 1 BEFORE the save — the pending edit stashes.
+        assert!(matches!(
+            hub.project_press(None, Some(0), None, false),
+            ProjectPress::Hud
+        ));
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(
+                state.current_translation(2),
+                Some([1.5, 0.0, 0.0]),
+                "the pose-resolving seam already serves the pending pose"
+            );
+            // THE DRAW: the editing frame's world-layer box for
+            // object 2 (the run loop's own emitter) centers at the
+            // PENDING pose — never the durable −2.5.
+            let vertices = viewport::objects_world_vertices(
+                state.service.objects(),
+                state.edit.held(),
+                state.edit.translation(),
+                state.edit.pending_poses(),
+                state.outliner.selected(),
+                &|_| false,
+            );
+            let box_x = vertices
+                .iter()
+                .map(|vertex| vertex.pos[0])
+                .fold(f32::MIN, f32::max);
+            let box_min = vertices
+                .iter()
+                .map(|vertex| vertex.pos[0])
+                .fold(f32::MAX, f32::min);
+            assert!(
+                box_min >= -0.5 && box_x > 1.5,
+                "the drawn boxes live in the pending-posed region (object 1 at the \
+                 origin [−0.5, 0.5], object 2 at its pending 1.5 [1.0, 2.0]) — min \
+                 {box_min}, max {box_x}"
+            );
+            assert!(
+                !(-3.2..=-1.8).contains(&box_min) || vertices.is_empty(),
+                "no box spans the stale durable −2.5 region: min {box_min}"
+            );
+        }
+        // THE PICK: a press aimed at the pending pose selects object
+        // 2 (the machine's pick follows the pending pose); a press
+        // aimed at the stale durable pose selects NOTHING.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            // The press aims INSIDE object 2's pending box but clear
+            // of object 1's own gizmo handles (below the X shaft's
+            // height and outside the ring's radius).
+            state.step_edit(
+                &edit_frame(pointer_pixel([1.5, 0.25, 0.0]), true, false),
+                MENU_SIZE,
+                MENU_SIZE,
+            );
+            state.step_edit(
+                &edit_frame(pointer_pixel([1.5, 0.25, 0.0]), false, true),
+                MENU_SIZE,
+                MENU_SIZE,
+            );
+            assert_eq!(
+                state.edit.held(),
+                2,
+                "the press at the pending pose picked object 2 (the stash reloaded)"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                [1.5, 0.0, 0.0],
+                "the stash's pending pose reloaded on the reselection"
+            );
+        }
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state.step_edit(
+                &edit_frame(pointer_pixel([-2.5, 0.5, 0.0]), true, false),
+                MENU_SIZE,
+                MENU_SIZE,
+            );
+            state.step_edit(
+                &edit_frame(pointer_pixel([-2.5, 0.5, 0.0]), false, true),
+                MENU_SIZE,
+                MENU_SIZE,
+            );
+            assert!(
+                !state.edit.selected(),
+                "the press at the stale durable pose picks NOTHING (object 2 is not \
+                 there anymore — the selection displaces)"
+            );
+        }
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P0-EDITOR-2 stage 2 — the pending-poses coverage
+    /// matrix): the ONE-pose-source law across the handoff's list —
+    /// ancestor drafts (a child's box under a pending ANCESTOR
+    /// composes the pending local), multiple drafts (every stashed
+    /// object's box follows its own), the gesture CANCEL (the stash
+    /// untouched — the other object's box holds), the FAILED SAVE
+    /// (the stash survives — the box stays at the pending pose),
+    /// UNDO (the stash's field reverts — the box follows), REOPEN
+    /// (the stash dies — the reopened box at the durable pose), and
+    /// the PLAY NO-JUMP (the editing frame's box and the playing
+    /// frame's box agree — the same pose law, never the visible
+    /// jump at Play start the base tree showed).
+    #[test]
+    fn p0e2_s2_the_pending_pose_covers_the_transition_matrix() {
+        let root = scratch_root();
+        // ANCESTOR DRAFT: object 2 (a root) holds a pending move;
+        // its CHILD's box composes the pending local.
+        {
+            let (_project, mut hub) = p0e2_fresh_project(&root, "Ancestor Draft");
+            hub.apply(Action::CreateObject);
+            hub.apply(Action::CreateObject);
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("the project stays open");
+                };
+                state.service.set_object_parent(3, Some(2)).unwrap();
+            }
+            // Select the PARENT (row 1 = object 2), pending X = 1.5,
+            // then select object 1 — the parent's pending local
+            // stashes.
+            assert!(matches!(
+                hub.project_press(None, Some(1), None, false),
+                ProjectPress::Hud
+            ));
+            p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert_eq!(
+                    state.current_translation(3),
+                    Some([4.0, 0.0, -2.5]),
+                    "the child's composed pose rides the parent's pending local (the \
+                     world-preserving reparent left the child's local at [2.5, 0, -2.5] \
+                     under the parent's durable -2.5; the parent's pending 1.5 carries \
+                     the composed world to 4.0)"
+                );
+                let vertices = viewport::objects_world_vertices(
+                    state.service.objects(),
+                    state.edit.held(),
+                    state.edit.translation(),
+                    state.edit.pending_poses(),
+                    state.outliner.selected(),
+                    &|_| false,
+                );
+                let max_x = vertices
+                    .iter()
+                    .map(|vertex| vertex.pos[0])
+                    .fold(f32::MIN, f32::max);
+                assert!(
+                    max_x > 3.5,
+                    "the child's box follows the parent's pending move (its right edge \
+                     at the composed 4.0 + the box half-width, never the durable \
+                     parent's composed 0.0): max {max_x}"
+                );
+            }
+            hub.close_project().unwrap();
+        }
+        // MULTIPLE DRAFTS: two stashed objects — both boxes follow
+        // their own pending poses.
+        {
+            let (_project, mut hub) = p0e2_fresh_project(&root, "Multiple Drafts");
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, TransformGroup::Rotation);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(state.edit.pending_translation_of(2).is_some());
+                // Object 3's pending is a ROTATION — its translation
+                // stays the durable spawn; object 2's pending pose
+                // draws at 1.5.
+                let vertices = viewport::objects_world_vertices(
+                    state.service.objects(),
+                    state.edit.held(),
+                    state.edit.translation(),
+                    state.edit.pending_poses(),
+                    state.outliner.selected(),
+                    &|_| false,
+                );
+                let min_x = vertices
+                    .iter()
+                    .map(|vertex| vertex.pos[0])
+                    .fold(f32::MAX, f32::min);
+                let max_x = vertices
+                    .iter()
+                    .map(|vertex| vertex.pos[0])
+                    .fold(f32::MIN, f32::max);
+                assert!(
+                    max_x > 1.0,
+                    "object 2's box draws at its pending 1.5: min {min_x}, max {max_x}"
+                );
+            }
+            hub.close_project().unwrap();
+        }
+        // CANCEL: a gesture cancel on the HELD object leaves the
+        // STASHED object's box at its pending pose.
+        {
+            let (_project, mut hub) = p0e2_fresh_project(&root, "Cancel Draft");
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("the project stays open");
+                };
+                let press = pointer_pixel([0.0, 0.5, 0.0]);
+                state.step_edit(&edit_frame(press, true, false), MENU_SIZE, MENU_SIZE);
+                state.step_edit(
+                    &edit_frame(pointer_pixel([1.0, 0.5, 0.0]), false, false),
+                    MENU_SIZE,
+                    MENU_SIZE,
+                );
+                state.step_edit(&esc_cancel(), MENU_SIZE, MENU_SIZE);
+                assert_eq!(
+                    state.edit.pending_translation_of(2),
+                    Some([1.5, 0.0, 0.0]),
+                    "the cancel on the held object left the stash untouched"
+                );
+            }
+            hub.close_project().unwrap();
+        }
+        // FAILED SAVE + UNDO: the stash survives the refused save;
+        // the undo reverts the stash's field and the pose follows.
+        {
+            let (_project, mut hub) = p0e2_fresh_project(&root, "Failed Save Draft");
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+            p0e2_enter_pending(&mut hub, TransformGroup::Rotation);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("the project stays open");
+                };
+                state
+                    .service
+                    .enter_uncertain_commit_for_test()
+                    .expect("the fault armed");
+            }
+            hub.apply(Action::Save);
+            assert!(hub.error.is_some(), "the failed save surfaced its error");
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert_eq!(
+                    state.edit.pending_translation_of(2),
+                    Some([1.5, 0.0, 0.0]),
+                    "the stash survived the failed save"
+                );
+            }
+            hub.close_project().unwrap();
+        }
+        // REOPEN: the stash dies at close — the reopened document
+        // holds the durable pose (the #295 law; the box follows).
+        {
+            let (project, mut hub) = p0e2_fresh_project(&root, "Reopen Draft");
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+            hub.close_project().unwrap();
+            assert_eq!(
+                p0e2_reopened_triple(&project, 2, TransformGroup::Translation),
+                [-2.5, 0.0, 0.0],
+                "the un-flushed pending edit never reached the reopened document"
+            );
+        }
+        // UNDO: the history step reverts the stash's field — the
+        // box follows the reverted pose (the #295 audit's undo arm,
+        // the box/pick leg).
+        {
+            let (_project, mut hub) = p0e2_fresh_project(&root, "Undo Draft");
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(state.undo(), "the pending move's undo applied");
+            }
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert_eq!(
+                    state.edit.pending_translation_of(2),
+                    None,
+                    "the undo reverted the stash's field to the recorded before — and \
+                     the entry RETIRED (nothing pending about a value the durable \
+                     document already holds, the #295 clean-check law)"
+                );
+                let vertices = viewport::objects_world_vertices(
+                    state.service.objects(),
+                    state.edit.held(),
+                    state.edit.translation(),
+                    state.edit.pending_poses(),
+                    state.outliner.selected(),
+                    &|_| false,
+                );
+                let max_x = vertices
+                    .iter()
+                    .map(|vertex| vertex.pos[0])
+                    .fold(f32::MIN, f32::max);
+                assert!(
+                    max_x < 1.0,
+                    "the box follows the reverted pose (object 2's box back at the \
+                     durable -2.5, never the undone 1.5): max {max_x}"
+                );
+            }
+            hub.close_project().unwrap();
+        }
+        // THE PLAY NO-JUMP: the editing frame's box and the playing
+        // frame's box agree on the same object's pose (the base
+        // tree's editing box at durable vs the Play body at pending
+        // — the visible jump).
+        {
+            let (_project, mut hub) = p0e2_fresh_project(&root, "Play Jump");
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            let editing_vertices = {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                viewport::objects_world_vertices(
+                    state.service.objects(),
+                    state.edit.held(),
+                    state.edit.translation(),
+                    state.edit.pending_poses(),
+                    state.outliner.selected(),
+                    &|_| false,
+                )
+            };
+            hub.apply(Action::Play);
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                let play = state.play.as_ref().unwrap();
+                let mut world = Vec::new();
+                push_play_crate(&mut world, state, play);
+                let editing_x = editing_vertices
+                    .iter()
+                    .map(|vertex| vertex.pos[0])
+                    .fold(f32::MIN, f32::max);
+                let play_x = world
+                    .iter()
+                    .map(|vertex| vertex.pos[0])
+                    .fold(f32::MIN, f32::max);
+                assert_eq!(
+                    editing_x, play_x,
+                    "the editing box and the play box agree (the same pose law — no \
+                     visible jump at Play start): editing {editing_x}, play {play_x}"
+                );
+            }
+            hub.apply(Action::Stop);
+            hub.close_project().unwrap();
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }

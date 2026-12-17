@@ -129,21 +129,13 @@ impl ProjectScreen {
     /// sees. `None` for an id the document does not hold — a stale
     /// machine target.
     pub(super) fn current_translation(&self, id: u64) -> Option<[f32; 3]> {
-        let objects = self.service.objects();
-        let held = self.edit.held();
-        let working = self.edit.translation();
-        crate::app::scene::composed_world_translation_over(objects, id, &|queried| {
-            if queried == held {
-                Some(working)
-            } else {
-                self.edit.pending_translation_of(queried).or_else(|| {
-                    objects
-                        .iter()
-                        .find(|object| object.id == queried)
-                        .map(|object| object.translation)
-                })
-            }
-        })
+        crate::app::scene::composed_world_pose(
+            self.service.objects(),
+            id,
+            self.edit.held(),
+            self.edit.translation(),
+            self.edit.pending_poses(),
+        )
     }
 
     pub(super) fn check_import_preview(

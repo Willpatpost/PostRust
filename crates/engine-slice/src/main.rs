@@ -509,6 +509,26 @@ fn no_option_mode(mode: &str, args: &[String], command: Command) -> Result<Comma
 /// guard, mode selection, option validation, and the relational
 /// rules all complete here — before any store, window, or workload
 /// initialization in `main`'s dispatch.
+/// The create/open arms' success line: the project's FIRST object
+/// (a fresh project's born object — the two lifecycle modes' own
+/// contract; the MOVE arm reports the changed object instead, the
+/// E03 law). Gated to the app-project arms' own composition
+/// (`ProjectService` exists only there — an ungated reference
+/// broke the sqlite-off binary builds, the #301 CI's slice leg).
+#[cfg(feature = "sqlite")]
+fn first_object_line(project: &engine_slice::app::ProjectService, status: &str) -> String {
+    let object = project.object();
+    format!(
+        "{status} project {:?} at {} (tick {})\nobject {} {:?} at {:?}",
+        project.name(),
+        project.root().display(),
+        project.clock_tick(),
+        object.id,
+        object.name,
+        object.translation,
+    )
+}
+
 fn parse_command(argv: &[String]) -> Result<Command, String> {
     let args: &[String] = argv.get(1..).unwrap_or(&[]);
     // Help wins from any position (the historical precedence: the
@@ -1750,26 +1770,47 @@ fn main() {
         Command::AppProject { action, root } => {
             use engine_slice::app::ProjectService;
             let result = (|| -> Result<(), String> {
-                let (project, status) = match action {
-                    ProjectAction::New => (ProjectService::create(&root)?, "created"),
-                    ProjectAction::Open => (ProjectService::open(&root)?, "opened"),
+                // P0-EDITOR-2 stage 2 (E03): the MOVE success line
+                // reports the CHANGED object — the moved id's stable
+                // identity and committed pose, never the document's
+                // first object (the base tree printed `object 1
+                // "Crate"` after moving a named other object, a
+                // false postcondition output). The create/open arms
+                // keep the first-object line (their existing
+                // contract — a fresh project's born object).
+                let message = match action {
+                    ProjectAction::New => {
+                        let project = ProjectService::create(&root)?;
+                        let line = first_object_line(&project, "created");
+                        project.close()?;
+                        line
+                    }
+                    ProjectAction::Open => {
+                        let project = ProjectService::open(&root)?;
+                        let line = first_object_line(&project, "opened");
+                        project.close()?;
+                        line
+                    }
                     ProjectAction::Move { id, translation } => {
                         let mut project = ProjectService::open(&root)?;
                         project.move_object(id, translation)?;
-                        (project, "saved")
+                        let object = project
+                            .object_with(id)
+                            .cloned()
+                            .ok_or_else(|| format!("the scene has no object with ID {id}"))?;
+                        let line = format!(
+                            "saved project {:?} at {} (tick {})\nobject {} {:?} at {:?}",
+                            project.name(),
+                            project.root().display(),
+                            project.clock_tick(),
+                            object.id,
+                            object.name,
+                            object.translation,
+                        );
+                        project.close()?;
+                        line
                     }
                 };
-                let object = project.object();
-                let message = format!(
-                    "{status} project {:?} at {} (tick {})\nobject {} {:?} at {:?}",
-                    project.name(),
-                    project.root().display(),
-                    project.clock_tick(),
-                    object.id,
-                    object.name,
-                    object.translation,
-                );
-                project.close()?;
                 println!("{message}");
                 Ok(())
             })();
