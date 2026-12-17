@@ -107,6 +107,12 @@ pub use player::{
     StepOutcome, TraceEntry, camera_pose, camera_pose_obstructed, look_direction, player_box,
     scripted_look_state, step_player,
 };
+/// The engine's bit-portable `atan2(y, x)` for `f32` arguments —
+/// `sin_cos`'s own single-entry-point law, for the inverse
+/// direction (the ring gesture's angle recovery; see `trig`'s
+/// banner for the DEAUTH contract and the measured bounded-error
+/// budget).
+pub use trig::atan2;
 /// The engine's bit-portable `(sin, cos)` pair for a finite `f32`
 /// radian angle — the integration tier's import of the hand-rolled
 /// route (the implementation stays private in `trig`; this is the

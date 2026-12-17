@@ -508,7 +508,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2175
+aggregate_passed=2181
+# (deauth combined repair, 2026-12-19) The core shard's +6: 807 + 935 + 439 = 2181.
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # pin, named per the accepted precedent: the lane's F3 core-shard +1
 # (MEASURED at 0950c269) composed onto spineperf's 800 (their +3,
@@ -524,7 +525,8 @@ aggregate_passed=2175
 # (residue remediation, 2026-12-13) The parity battery +1:
 # renderer 455 -> 456; the shard sum control 2172 -> 2173 on this
 # branch (MEASURED at 7accdd5e).
-aggregate_ignored=2
+aggregate_ignored=3
+# (deauth combined repair, 2026-12-19) The core shard's ignored +1: 2 -> 3.
 aggregate_results=48
 shard_sum_p=0
 shard_sum_i=0
@@ -596,10 +598,11 @@ mac_pins=0
 
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # Darwin pin: spineperf's 729 + the lane's F3 +1 = 730.
-for lit in 'expected=730' 'expected_ignored=1' 'expected_results=18'; do
+# (deauth combined repair, 2026-12-19) The atan2 battery: Darwin 730 -> 736, ignored 1 -> 2.
+for lit in 'expected=736' 'expected_ignored=2' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 718/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 736/2/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 # COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
