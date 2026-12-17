@@ -1911,4 +1911,125 @@ mod tests {
             verdict.output_lines()
         );
     }
+
+    /// THE REGISTER-DRIFT WITNESS (Tier 2 of the drift check — the
+    /// owner's 2026-12-19 brief item 6 ratifying the DRIFT-CHECK
+    /// proposal): the worst-seek windows the entry documents claim
+    /// are derived from ALL targets on the canonical fixture —
+    /// every tick 1..=210 of a freshly recorded canonical package
+    /// sought through the same `verify_seek` the CLI drives, the
+    /// `replayed-ticks` read from the same `SeekVerdict::Match`
+    /// fields the printed verdict lines carry — and compared
+    /// against the marked claims in DECISIONS.md (the marked docs
+    /// are the claims table: the figures live in the documents,
+    /// never in this witness — the count-gate forced-touchpoint
+    /// shape, so a format change that moves the windows and a doc
+    /// edit that moves a claim each fail HERE until both move
+    /// together). Machine timings are never pinned (this witness
+    /// asserts window arithmetic alone); unapproved numbers are
+    /// never tests (no tolerance, no TRS figure — the marked
+    /// worst-seek spans are the owner's item-6 derivation, the only
+    /// claims read).
+    #[test]
+    fn the_worst_seek_windows_match_the_marked_documented_claims() {
+        let root = fresh_dir("drift-worst-seek");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let retained = retained_checkpoints(&root);
+        let first_retained = *retained.first().expect("the package retains checkpoints");
+
+        // The all-target sweep: EVERY tick of the canonical fixture,
+        // both sides of the retained window, every verdict a Match
+        // (the seek verifier validates on every use — this rides the
+        // same #293 G law; a divergence anywhere is a failure, never
+        // a skip).
+        let mut worst_below = 0;
+        let mut worst_in_window = 0;
+        for target in 1..=TOTAL_TICKS {
+            let verdict = verify_seek(&root, target).expect("the package reads");
+            match verdict {
+                SeekVerdict::Match { replayed_ticks, .. } => {
+                    if target < first_retained {
+                        worst_below = worst_below.max(replayed_ticks);
+                    } else {
+                        worst_in_window = worst_in_window.max(replayed_ticks);
+                    }
+                }
+                other => panic!(
+                    "every canonical target seeks to a match (target {target} got {:?})",
+                    other.output_lines()
+                ),
+            }
+        }
+
+        // The marked claims (DECISIONS.md's drift-check markers —
+        // the same enumeration scripts/register-drift-check.sh
+        // checks metadata-side: two sites per figure, both must
+        // agree with the sweep).
+        let (claim_below, claim_in_window) = marked_worst_seek_claims();
+        assert_eq!(
+            worst_below, claim_below,
+            "the below-window worst seek over ALL {TOTAL_TICKS} canonical targets equals the \
+             marked documented claim"
+        );
+        assert_eq!(
+            worst_in_window, claim_in_window,
+            "the in-window worst seek over ALL {TOTAL_TICKS} canonical targets equals the \
+             marked documented claim"
+        );
+        println!(
+            "drift-check worst-seek sweep (all {TOTAL_TICKS} targets): below-window worst \
+             {worst_below}, in-window worst {worst_in_window} — both equal the marked claims"
+        );
+    }
+
+    /// The marked worst-seek claims in DECISIONS.md: every
+    /// `<!-- drift-check: worst-seek-below -->` /
+    /// `<!-- drift-check: worst-seek-in-window -->` marker's line,
+    /// the first integer after the marker (the same grammar
+    /// `scripts/register-drift-check.sh` checks metadata-side). A
+    /// missing marker, a wrong site count, or a figure-free claim
+    /// line panics — the enumeration is the contract, a lost or
+    /// garbled claim is a failure, never a silent pass.
+    fn marked_worst_seek_claims() -> (u64, u64) {
+        let doc = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/engineering-excellence/DECISIONS.md"
+        );
+        let text = std::fs::read_to_string(doc)
+            .unwrap_or_else(|error| panic!("read the marked decisions doc {doc}: {error}"));
+        let claim = |marker: &str, expected_sites: usize| -> u64 {
+            let mut claims = Vec::new();
+            for line in text.lines() {
+                let Some(position) = line.find(marker) else {
+                    continue;
+                };
+                let rest = &line[position + marker.len()..];
+                let figure = rest
+                    .split(|c: char| !c.is_ascii_digit())
+                    .find(|text| !text.is_empty())
+                    .unwrap_or_else(|| {
+                        panic!("the marked claim carries no integer: {marker} on {rest:?}")
+                    });
+                claims.push(figure.parse::<u64>().unwrap_or_else(|error| {
+                    panic!("the marked claim's figure parses: {figure} ({error})")
+                }));
+            }
+            assert_eq!(
+                claims.len(),
+                expected_sites,
+                "exactly {expected_sites} {marker} sites (the drift check's enumeration)"
+            );
+            let first = claims[0];
+            assert!(
+                claims.iter().all(|figure| *figure == first),
+                "every {marker} site claims the same figure: {claims:?}"
+            );
+            first
+        };
+        (
+            claim("<!-- drift-check: worst-seek-below -->", 2),
+            claim("<!-- drift-check: worst-seek-in-window -->", 2),
+        )
+    }
 }
