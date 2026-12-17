@@ -364,9 +364,10 @@ fn object_world_translation(
     objects: &[SceneObject],
     held: u64,
     working: [f32; 3],
+    pending: &[crate::app::edit::PendingEntry],
     id: u64,
 ) -> Option<[f32; 3]> {
-    crate::app::scene::composed_world_translation_with(objects, id, Some((held, working)))
+    crate::app::scene::composed_world_pose(objects, id, held, working, pending)
 }
 
 /// One authored object's world BOX — the crate-local bounds at the
@@ -380,9 +381,10 @@ pub(in crate::app) fn object_world_box(
     objects: &[SceneObject],
     held: u64,
     working: [f32; 3],
+    pending: &[crate::app::edit::PendingEntry],
     id: u64,
 ) -> Option<([f32; 3], [f32; 3])> {
-    object_world_translation(objects, held, working, id).map(crate_world_bounds)
+    object_world_translation(objects, held, working, pending, id).map(crate_world_bounds)
 }
 
 /// Every authored object's world-layer box — the multi-object
@@ -406,6 +408,7 @@ pub(super) fn rebuild_objects_world_vertices(
     objects: &[SceneObject],
     held: u64,
     working: [f32; 3],
+    pending: &[crate::app::edit::PendingEntry],
     selected: Option<u64>,
     suppress: &dyn Fn(u64) -> bool,
 ) {
@@ -417,7 +420,7 @@ pub(super) fn rebuild_objects_world_vertices(
         if suppress(object.id) {
             continue;
         }
-        let translation = object_world_translation(objects, held, working, object.id)
+        let translation = object_world_translation(objects, held, working, pending, object.id)
             .expect("the iterated object is held");
         let color = if selected == Some(object.id) {
             SELECTED_BOX_COLOR
@@ -441,11 +444,20 @@ pub(super) fn objects_world_vertices(
     objects: &[SceneObject],
     held: u64,
     working: [f32; 3],
+    pending: &[crate::app::edit::PendingEntry],
     selected: Option<u64>,
     suppress: &dyn Fn(u64) -> bool,
 ) -> Vec<SceneVertex> {
     let mut vertices = Vec::new();
-    rebuild_objects_world_vertices(&mut vertices, objects, held, working, selected, suppress);
+    rebuild_objects_world_vertices(
+        &mut vertices,
+        objects,
+        held,
+        working,
+        pending,
+        selected,
+        suppress,
+    );
     vertices
 }
 
@@ -473,12 +485,15 @@ pub(super) fn pick_object(
     objects: &[SceneObject],
     held: u64,
     working: [f32; 3],
+    pending: &[crate::app::edit::PendingEntry],
     origin: [f32; 3],
     direction: [f32; 3],
 ) -> Option<u64> {
     let mut best: Option<(f32, u64)> = None;
     for object in objects {
-        let Some(translation) = object_world_translation(objects, held, working, object.id) else {
+        let Some(translation) =
+            object_world_translation(objects, held, working, pending, object.id)
+        else {
             continue;
         };
         let (min, max) = crate_world_bounds(translation);
@@ -1445,7 +1460,7 @@ mod tests {
         // others at their durable ones.
         let working = [0.5, 0.0, 0.25];
         let none = |_: u64| false;
-        let world = objects_world_vertices(&objects, 1, working, None, &none);
+        let world = objects_world_vertices(&objects, 1, working, &[], None, &none);
         assert_eq!(world.len(), 3 * BOX_VERTICES, "one box per object");
         for (index, translation) in [working, [2.0, 0.0, 1.0], [-2.5, 0.0, 0.0]]
             .into_iter()
@@ -1460,7 +1475,7 @@ mod tests {
         // The warm-retained rebuild is byte-identical to the fresh
         // emission (the crate emitter's own law, per object).
         let mut retained = Vec::new();
-        rebuild_objects_world_vertices(&mut retained, &objects, 1, working, None, &none);
+        rebuild_objects_world_vertices(&mut retained, &objects, 1, working, &[], None, &none);
         assert_eq!(
             engine_animation::pod::cast_slice::<SceneVertex, u8>(&retained),
             engine_animation::pod::cast_slice::<SceneVertex, u8>(&world)
@@ -1468,7 +1483,7 @@ mod tests {
         // Suppression hides exactly the named object's box (the M5
         // mesh-replacement law's per-object form).
         let suppress_second = |id: u64| id == 2;
-        let suppressed = objects_world_vertices(&objects, 1, working, None, &suppress_second);
+        let suppressed = objects_world_vertices(&objects, 1, working, &[], None, &suppress_second);
         assert_eq!(suppressed.len(), 2 * BOX_VERTICES, "one box hides");
         assert_eq!(
             bounds(&suppressed[..BOX_VERTICES]),
@@ -1486,12 +1501,26 @@ mod tests {
         // miss and the emptied document pick nothing.
         let toward = |point: [f32; 3]| std::array::from_fn(|axis| point[axis] - EDITOR_EYE[axis]);
         assert_eq!(
-            pick_object(&objects, 1, [0.0; 3], EDITOR_EYE, toward([2.0, 0.5, 1.0])),
+            pick_object(
+                &objects,
+                1,
+                [0.0; 3],
+                &[],
+                EDITOR_EYE,
+                toward([2.0, 0.5, 1.0])
+            ),
             Some(2),
             "a ray through object 2's box picks object 2"
         );
         assert_eq!(
-            pick_object(&objects, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            pick_object(
+                &objects,
+                1,
+                [0.0; 3],
+                &[],
+                EDITOR_EYE,
+                toward([0.0, 0.5, 0.0])
+            ),
             Some(1),
             "a ray through the held object's durable center picks it"
         );
@@ -1501,22 +1530,43 @@ mod tests {
         // the RENDERED pose — the live gizmo).
         let distant = [3.0, 0.0, 3.0];
         assert_eq!(
-            pick_object(&objects, 1, distant, EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            pick_object(
+                &objects,
+                1,
+                distant,
+                &[],
+                EDITOR_EYE,
+                toward([0.0, 0.5, 0.0])
+            ),
             None,
             "the held object picks at its WORKING pose — the durable center now misses"
         );
         assert_eq!(
-            pick_object(&objects, 1, distant, EDITOR_EYE, toward([3.0, 0.5, 3.0])),
+            pick_object(
+                &objects,
+                1,
+                distant,
+                &[],
+                EDITOR_EYE,
+                toward([3.0, 0.5, 3.0])
+            ),
             Some(1),
             "the ray through the working center hits"
         );
         assert_eq!(
-            pick_object(&objects, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 2.8, -4.1])),
+            pick_object(
+                &objects,
+                1,
+                [0.0; 3],
+                &[],
+                EDITOR_EYE,
+                toward([0.0, 2.8, -4.1])
+            ),
             None,
             "a ray through no box picks nothing"
         );
         assert_eq!(
-            pick_object(&[], 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            pick_object(&[], 1, [0.0; 3], &[], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
             None,
             "the emptied document picks nothing"
         );
@@ -1528,7 +1578,14 @@ mod tests {
         // point) wins.
         let stacked = [object(1, [0.0; 3]), object(2, [2.5, 1.75, 3.5])];
         assert_eq!(
-            pick_object(&stacked, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            pick_object(
+                &stacked,
+                1,
+                [0.0; 3],
+                &[],
+                EDITOR_EYE,
+                toward([0.0, 0.5, 0.0])
+            ),
             Some(2),
             "the nearer box on the ray wins the pick"
         );
@@ -1536,7 +1593,7 @@ mod tests {
         // deterministic.
         let tied = [object(1, [0.0; 3]), object(2, [0.0; 3])];
         assert_eq!(
-            pick_object(&tied, 1, [0.0; 3], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
+            pick_object(&tied, 1, [0.0; 3], &[], EDITOR_EYE, toward([0.0, 0.5, 0.0])),
             Some(1),
             "an exact tie keeps the lower id"
         );
@@ -1562,7 +1619,7 @@ mod tests {
             object(2, [1.0, 0.0, 1.0], Some(1)),
         ];
         let none = |_: u64| false;
-        let world = objects_world_vertices(&chain, 1, [2.0, 0.0, 1.0], None, &none);
+        let world = objects_world_vertices(&chain, 1, [2.0, 0.0, 1.0], &[], None, &none);
         assert_eq!(world.len(), 2 * BOX_VERTICES, "both boxes render");
         let bounds = |vertices: &[SceneVertex]| {
             let mut min = [f32::MAX; 3];
@@ -1598,8 +1655,9 @@ mod tests {
                 &chain,
                 1,
                 [2.0, 0.0, 1.0],
+                &[],
                 EDITOR_EYE,
-                toward([3.0, 0.5, 2.0])
+                toward([3.0, 0.5, 2.0]),
             ),
             Some(2),
             "a ray through the child's composed box picks the child"
@@ -1608,7 +1666,7 @@ mod tests {
         // parent's working pose moves to [2.5, 0, 1] and the child's
         // composed box follows to [3.5, 0, 2] — the drag's live
         // subtree motion.
-        let dragging = objects_world_vertices(&chain, 1, [2.5, 0.0, 1.0], None, &none);
+        let dragging = objects_world_vertices(&chain, 1, [2.5, 0.0, 1.0], &[], None, &none);
         assert_eq!(
             bounds(&dragging[..BOX_VERTICES]),
             crate_bounds([2.5, 0.0, 1.0]),
@@ -1624,8 +1682,9 @@ mod tests {
                 &chain,
                 1,
                 [2.5, 0.0, 1.0],
+                &[],
                 EDITOR_EYE,
-                toward([3.5, 0.5, 2.0])
+                toward([3.5, 0.5, 2.0]),
             ),
             Some(2),
             "the pick follows the composed working pose"
