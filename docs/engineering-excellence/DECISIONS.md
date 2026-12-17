@@ -6184,6 +6184,107 @@ proof); the gates in the PR body; the count lease (the new binary
 for the orchestrator's listing + pins.
 
 
+## REBOUND-REPLAY-ONE-HANDLE — the replay checkpoint reader's one-handle capped read (2026-12-17, at `354ba6ab`/`ce08038a` on `ee/replay-bound`; the owner's ratified item 7 "Replay file bound → A", dispatching R02's ruling-5 TOCTOU spec)
+
+**The defect.** R02's item-3 review (ruling 5 above) named the gap
+and left the implementation to the owner's word: the L2 bounded
+read was stat (`fs::metadata` on the path) → ceiling → refuse →
+`std::fs::read` — and the read re-opened the path fresh, allocating
+by the file's ACTUAL size at read time. A grow-or-replace between
+the stat and the read therefore escaped the intended allocation
+bound (the verdict was never wrong — `restore_checkpoint` re-checks
+the read bytes against the same ceiling — the escape was the
+allocation, never the classification). The item-7 ratification
+("Replay file bound → A") authorized the one-handle fix this entry
+records: check the HANDLE metadata, compute the bound with checked
+arithmetic, cap the bytes read, detect one extra byte, never
+allocate by an unchecked length — the format, the typed failures,
+and the fast refusal for an oversized file preserved.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **ONE OPENED HANDLE, ITS OWN METADATA.** `seek_anchor` opens the
+   checkpoint file ONCE (`File::open`) and the fast refusal reads
+   the HANDLE's `metadata()` — never a second stat on the path,
+   which the read would not honor anyway. The pinned inode closes
+   the replacement half of the escape: content swapped under the
+   path after the open cannot reach the read (the seam battery
+   witnesses the original inode's bytes returned whole after a
+   60,000-byte file takes the path).
+2. **THE READ CAP IS `ceiling + 1` — THE BUDGET PLUS EXACTLY ONE
+   OVERFLOW BYTE.** The read loop takes at most the ceiling plus
+   one byte; the overflow byte's ARRIVAL (the read filled the cap)
+   refuses `OverBudget` at the OBSERVED read length — the ceiling
+   plus one — so a file that grew under the handle (or a stream
+   whose stat under-reported, the fifo witness) is refused with
+   nothing past the cap read or allocated. The buffer is
+   PRE-BOUNDED by the stat (a huge-boundary ceiling over a small
+   file allocates only the small file) and grows only by bytes that
+   actually arrive, in exact `reserve_exact` increments: the
+   capacity never exceeds the cap. The worst-case peak live
+   allocation is two cap-sized buffers transiently (the realloc
+   that grows past the stat-sized pre-bound) — O(ceiling), never
+   O(file); the matrix's peak-allocation arm pins it (the
+   `test_allocations` facility gained a live-bytes watermark,
+   `measure_peak`, for exactly this witness — the crowd-census
+   precedent extended, no second global allocator).
+3. **NO UNCHECKED LENGTH, END TO END.** The cap (`ceiling +
+   1`), the stat pre-bound (`stat_len + 1`), and the final
+   `usize` conversions are all checked; a bound the word cannot
+   hold refuses through the EXISTING `Overflow` class (never a
+   wrap into acceptance). The ceiling's own unrepresentable-
+   boundary arm (R02's L2) is unchanged; the read-cap arm is
+   defense-in-depth for 32-bit targets and for a `ceiling ==
+   u64::MAX` shape the closed form cannot actually produce
+   (`26·b + 342 ≡ 342 mod 26 ≠ u64::MAX`).
+4. **THE PRESERVED CLASSES, UNMOVED BY CONSTRUCTION.** The fast
+   refusal keeps the STAT's own `len` (the padded-file battery's
+   contract — its stat already refuses pre-open); a file that
+   SHRANK under the handle reads the prefix actually present and
+   stays the decoder's own `Malformed` truncation class; the
+   restore's internal ceiling re-check stands for direct callers.
+   The wire format, the verdict classes, the output lines, and
+   the exit codes change NOT AT ALL (format-free, as R02's review
+   confirmed); the only observable changes are on the escape
+   shapes themselves (a grown/replaced file's `OverBudget` `len`
+   becomes the capped observed length; a replaced file's content
+   becomes the pinned original's).
+5. **THE TEST MATRIX, AS THE BRIEF NAMES IT.** Exact fit (the
+   honest file reads whole, peak == the stat pre-bound, restores);
+   growth (the public-door fifo witness, deterministic through the
+   open handshake — cfg(unix), the Windows arm OPEN with the
+   cross-platform seam arm covering the behavior; plus the
+   same-inode append arm at the seam); replacement (the pinned
+   inode returns the original bytes, and a fresh open's stat
+   refuses the newcomer); truncation (the shrunk file's prefix
+   keeps `Malformed`); overflow (the boundary arm at the seek door
+   + the read-cap arm at the seam); valid continuation (the pinned
+   original restores; the public oracle and the honest-anchor-
+   verifies-forward tails); peak allocation (the live-bytes
+   watermark: the capped read ≤ the ceiling-derived bound, the
+   fast refusal ≤ name scale — never the 60,000 escaped bytes the
+   RED witnessed at `520e3d57`).
+
+**The evidence.** RED `354ba6ab` (test-only, production ≡
+`520e3d57`): the growth witness FAILED with the refusal's observed
+length 60,000 (the whole stream read) vs the capped 2,683, and the
+peak-allocation witness FAILED with 98,407 peak live bytes vs the
+5,878 ceiling-derived bound — the gap's shape exactly as the R02
+review recorded it; the two passing pins (the oversized fast
+refusal's zero content allocation, the boundary-overflow arm)
+carry the preserved clauses. The fix `ce08038a`; the gate logs at the
+head in `~/.local/state/opencode/rebound-evidence/` (fmt, clippy
+×3, core lib, sqlite lib, the replay batteries, docs gate, count
+selftest, both doc legs, the g1 lease measurement). Count
+movement: engine-slice lib 664→673 (+9 Linux; +7 Windows — the
+two fifo arms are cfg(unix)); the g1 lease
+**1087/55/64 ZERO failures** at `ce08038a` (main's 1078 + the +9 exact;
+Windows composes 1074 + 7 = 1081 — the two fifo arms are cfg(unix);
+the log `g1-measured-at-ce08038a.log`); the sqlite headless leg
+324→333 (+9, base measured at the detached `520e3d57` tree);
+engine-core unmoved.
+
+
 ## Engineering charter
 
 
