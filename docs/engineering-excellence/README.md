@@ -32,12 +32,18 @@ and [count self-test](../../scripts/ci-count-gate-selftest.sh) own CI counts.
 | engine-animation | None | None |
 | engine-wasm | None | None |
 | engine-persist | engine-core | None |
-| engine-renderer | engine-core, engine-animation | ash, sdl3, sdl3-sys on Unix |
+| engine-renderer | engine-core, engine-animation | sdl3, sdl3-sys on Unix |
 | engine-shell | engine-core | sdl3, sdl3-sys on Unix |
 | engine-slice | engine-core, engine-animation, engine-persist, optional engine-renderer and engine-shell | None |
 
-The renderer also uses naga for build and development. The direct
-declarations and the transitive registry census use different counting rules.
+The renderer's shader build uses the in-tree `engine-wgslc` compiler (its
+build-dependency); `naga` 29.0.4 remains a dev-side oracle only (the
+byte-identity reference until the E-6 removal). The direct declarations
+and the transitive registry census use different counting rules. The
+measured census at `7bc43b19` (2026-12-19): 4/4/0/12/50 — default /
+presentation / local-only / build-inclusive / Cargo.lock unique
+externals; the in-flight E-6 candidate (PR #291) measures 4/4/0/12/18
+([census and elimination order](FUTURE-SCRIPTING-AND-DEPS.md#census-baseline)).
 
 ## Verification
 

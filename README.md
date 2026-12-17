@@ -20,8 +20,10 @@ work, with Vulkan presentation on top.
   store, a durable hash-chained journal, a commit pipeline with
   canonical confirmation, and crash-recovery proven by real
   process-kill test matrices.
-- **Vulkan renderer (ash)** and an SDL3 shell (vendored SDL 3.4.18,
-  statically linked) — build-time shader compilation, GPU timestamps,
+- **Vulkan renderer (the hand-rolled 1.3.281 registry transcription; ash
+  retired 2026-12-14)** and an SDL3 shell (vendored SDL 3.4.18,
+  statically linked) — build-time shader compilation through the in-tree
+  WGSL compiler, GPU timestamps,
   p50/p95/p99 frame statistics as first-class output.
 - **Exact-count CI gates** — five jobs (Linux, Windows, macOS ARM64)
   with pinned test counts; a count move is an investigation, never a
@@ -55,7 +57,7 @@ Eight workspace crates:
 | `crates/engine-core` | The deterministic simulation spine (events, clock, fingerprints, player/combat/collision/adversary modules) |
 | `crates/engine-animation` | The deterministic skeletal pose-evaluation core (pure pose math; no dependencies — the byte-boundary pod module is in-tree) |
 | `crates/engine-persist` | The persistence stack (revision store, journal, commit pipeline, recovery) |
-| `crates/engine-renderer` | The Vulkan backend (ash) |
+| `crates/engine-renderer` | The Vulkan backend (the hand-rolled registry transcription; ash retired at E-5) |
 | `crates/engine-shell` | The SDL3 application shell (windowing, input intents, audio device) |
 | `crates/engine-slice` | The integration/demo driver and test batteries |
 | `crates/engine-wasm` | The hand-rolled WebAssembly 1.0 (MVP) interpreter — the scripting rung's ruled mechanism (safe Rust, zero dependencies; dialect contract in the crate's DIALECT.md) |
@@ -64,18 +66,33 @@ Eight workspace crates:
 | `scripts/` | The CI gate scripts (count-gate self-test, docs gate) |
 
 The measured crate graph — workspace members and their direct
-dependencies:
+dependencies, production / build / dev distinguished:
 
 ```text
 engine-core            no dependencies (the zero-registry-dep spine)
 ├─ engine-animation    no dependencies (the SkinnedVertex byte boundary's pod module is in-tree)
 ├─ engine-persist      core + vendored SQLite 3.54.1 (C, zero registry deps)
-├─ engine-renderer     core + animation + sdl3, naga + engine-wgslc (shader build)
+├─ engine-renderer     core + animation + sdl3 (production); engine-wgslc (build — the shader
+│                      compiler); naga 29.0.4 (dev only — the byte-identity oracle)
 ├─ engine-shell        core + sdl3, sdl3-sys
 └─ engine-slice        all five engine crates (the integration driver)
 engine-wasm         no dependencies (the WebAssembly 1.0 interpreter, standalone until the post-alpha host)
 engine-wgslc        no dependencies (the WGSL frontend; engine-renderer build-dependency)
 ```
+
+The measured dependency census (five scopes, `scripts/dep-census.sh`,
+re-run 2026-12-19 at `7bc43b19`): default (sqlite + presentation) **4**
+external crates, presentation without sqlite **4**, local-only **0**,
+default including build-deps **12**, Cargo.lock unique externals **50**.
+Production is the SDL3 boundary (`bitflags`, `libc`, `sdl3`, `sdl3-sys`);
+the build-inclusive shape adds the vendored-SDL C toolchain (`cc`,
+`cmake`, `find-msvc-tools`, `pkg-config`, `rpkg-config`, `sdl3-src`,
+`shlex`, `vcpkg`); the lock's remaining 38 are dev-side — the 32-crate
+naga oracle chain (the renderer's test-only reference emitter, until the
+E-6 removal) and six SDL satellite source crates no current resolution
+reaches. The in-flight naga elimination (PR #291) measures
+**4/4/0/12/18** at its candidate head. Historical census figures stay
+dated by tree in the [program register](docs/engineering-excellence/PROGRAM-REGISTER.md).
 
 Every crate is consumable through its public API; the measured
 minimal-consumer builds are recorded in the program's frozen footprint
