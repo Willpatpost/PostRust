@@ -127,8 +127,9 @@ empty) per tree before ANY leg.
 
 ### 2.1 The paired trees and THE PROFILE LAW
 
-- **Reference tree**: `8f4cb3d915421ee942f9dd7b8f786ff4d5a7d7dc` (main at the
-  (the owner's revision (a): the immediate pre-#290 main parent — still
+- **Reference tree**: `8f4cb3d944a6cd26a7c97f102a08a02003b899e8` —
+  `git rev-parse f30aeea0^1`, the immediate pre-#290 main parent
+  (the owner's revision (a): still
   naga-emitting, and the closest clean ancestor: no unrelated
   editor-lane changes ride the comparison. The PIN_DIGESTS table was
   CAPTURED at `f16d55d3` — an equally naga-emitting tree with a
@@ -199,9 +200,9 @@ empty) per tree before ANY leg.
 
 ```powershell
 git fetch origin
-git worktree add ..\PostRust-e65-reference --detach 8f4cb3d915421ee942f9dd7b8f786ff4d5a7d7dc
+git worktree add ..\PostRust-e65-reference --detach 8f4cb3d944a6cd26a7c97f102a08a02003b899e8
 cd ..\PostRust-e65-reference
-git rev-parse HEAD          # MUST read 8f4cb3d915421ee942f9dd7b8f786ff4d5a7d7dc
+git rev-parse HEAD          # MUST read 8f4cb3d944a6cd26a7c97f102a08a02003b899e8
 git status --porcelain      # MUST be empty
 cargo build -p engine-slice # DEBUG (§2.1); record the exit code
 ```
@@ -270,7 +271,7 @@ cargo build -p engine-slice # DEBUG; record the exit code
 cargo test -p engine-renderer --test wgslc_spv_oracle -- --nocapture
 ```
 
-Gate: exit 0; `SPV ORACLE SUMMARY: modules=20 … failures=0` with a `PIN <label>:` row
+Gate: exit 0; `SPV PIN ORACLE SUMMARY: modules=20 failures=0` with a `PIN <label>:` row
 for every module (the `[byte-identical to naga + pin]` form at `f30aeea0`;
 the E6-5 recorded-digest form keeps the per-module agreement row — the
 live-naga arms retire with the dependency, the digest pins stay, per the
