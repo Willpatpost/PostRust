@@ -1540,13 +1540,14 @@ mod tests {
     ///
     /// THE PER-FIELD DOCTOR SWEEP (the review round's LOW fold, the
     /// directed stronger option): every field the anchor validation
-    /// compares is witnessed DOCTORED in its own arm — all six are
-    /// STORED on the checkpoint wire (none derived), so each is
+    /// compares is witnessed DOCTORED in its own arm — all seven
+    /// are STORED on the checkpoint wire (none derived), so each is
     /// doctorable at its source offset (the driver section's fixed
     /// order: domain 39, version 4, the state 34 [position 12,
     /// velocity 12, yaw 4, pitch 4, on-ground 1, camera 1], the
     /// previous state 34, the hold flag, the pending-look pair, the
-    /// pending-jump flag, then the counters).
+    /// pending-jump flag, the three counters, then the
+    /// trace-recording policy flag — R02's field).
     #[test]
     fn a_doctored_anchor_continuation_field_reports_the_boundary_tick_in_the_look_domain() {
         let root = fresh_dir("finding-g-look");
@@ -1560,6 +1561,7 @@ mod tests {
         let pending_look_yaw_at = offsets.driver_start + 112;
         let pending_look_pitch_at = offsets.driver_start + 116;
         let pending_jump_at = offsets.driver_start + 120;
+        let record_trace_at = offsets.driver_start + 145;
 
         let add_one = |at: usize| {
             move |bytes: &[u8]| {
@@ -1609,6 +1611,10 @@ mod tests {
             (
                 "the pose-hold flag (the honest hold at a recorder boundary is SET)",
                 Box::new(set_flag(hold_at, 0)),
+            ),
+            (
+                "the trace-recording policy flag (the recorder never disables it)",
+                Box::new(set_flag(record_trace_at, 0)),
             ),
         ];
 
@@ -1680,6 +1686,108 @@ mod tests {
         }
 
         // The honest file restored: the package verifies again.
+        std::fs::write(checkpoint_path(&root, 90), &good).unwrap();
+        let verdict = verify_seek(&root, 90).expect("the package reads");
+        assert_eq!(
+            verdict.exit_code(),
+            0,
+            "the honest anchor verifies: {:?}",
+            verdict.output_lines()
+        );
+    }
+
+    /// R02 (the owner's 2026-12-19 handoff, item 2 — the anchor's
+    /// policy byte): a checkpoint whose TRACE-RECORDING POLICY byte
+    /// ALONE is corrupted — the single byte at checkpoint-90's
+    /// offset 333 (the driver block + 145: past the wire's header,
+    /// the length-prefixed dynamics blob, the driver section's
+    /// domain, version, the two states, the hold and pending flags,
+    /// and the three counters) flipped from the recorder's 1 to 0.
+    /// The policy is CONTINUATION-AFFECTING state — a resumed
+    /// session whose policy says stop recording appends no trace
+    /// entries, so its per-tick digests diverge from the report's
+    /// rows on the FIRST replayed tick — so an incompatible
+    /// recording policy must fail AT the anchor: at the pre-fix
+    /// tree the exact-boundary seek reported `Match` (the
+    /// boundary's own digests still matched; the policy touched
+    /// nothing the comparison read) and the first divergence
+    /// surfaced only at 91.
+    #[test]
+    fn a_doctored_trace_policy_reports_divergence_at_the_anchor() {
+        let root = fresh_dir("r02-policy-byte");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        // The policy byte's site: the wire's own framing (the blob
+        // length prefix at 56, the driver section's fixed order) —
+        // the charter's computed offset 333 for the one-crate blob.
+        let at = wire_offsets(&good).driver_start + 145;
+        assert_eq!(
+            at, 333,
+            "the policy byte sits at the charter's computed site"
+        );
+        assert_eq!(good[at], 1, "the recorder's policy is trace-on");
+
+        let mut doctored = good.clone();
+        doctored[at] = 0;
+        std::fs::write(checkpoint_path(&root, 90), &doctored).unwrap();
+
+        // The exact-boundary seek: the doctored policy diverges AT
+        // the anchor, in the driver-look domain alone (the trace
+        // and dynamics digests still match — only the policy
+        // differs).
+        let verdict = verify_seek(&root, 90).expect("the package reads");
+        match &verdict {
+            SeekVerdict::Execution {
+                first_tick,
+                trace,
+                dynamics,
+                look,
+            } => {
+                assert_eq!(
+                    *first_tick, 90,
+                    "the divergence is AT the anchor's boundary"
+                );
+                assert!(trace.is_none(), "the trace digest still matches");
+                assert!(dynamics.is_none(), "the dynamics digest still matches");
+                assert!(
+                    look.is_some(),
+                    "the look domain carries the policy divergence"
+                );
+            }
+            other => panic!(
+                "the doctored policy reports the boundary in the look domain \
+                 (got {:?})",
+                other.output_lines()
+            ),
+        }
+        assert_eq!(verdict.exit_code(), 6);
+
+        // The forward seek: the anchor validation runs before any
+        // replay, so the divergence is reported AT 90 — never the
+        // pre-fix tree's first replayed tick 91.
+        let verdict = verify_seek(&root, 91).expect("the package reads");
+        match &verdict {
+            SeekVerdict::Execution {
+                first_tick, look, ..
+            } => {
+                assert_eq!(
+                    *first_tick, 90,
+                    "the forward seek reports the anchor's boundary divergence"
+                );
+                assert!(
+                    look.is_some(),
+                    "the look domain carries it on the forward path"
+                );
+            }
+            other => panic!(
+                "the forward seek reports the boundary divergence (got {:?})",
+                other.output_lines()
+            ),
+        }
+
+        // The honest file restored: the package verifies again (the
+        // no-drift pin now covers the policy too).
         std::fs::write(checkpoint_path(&root, 90), &good).unwrap();
         let verdict = verify_seek(&root, 90).expect("the package reads");
         assert_eq!(

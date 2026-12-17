@@ -93,6 +93,10 @@
 //! * the fail-closed edges: a MISSING copied asset, an UNSAFE
 //!   asset name in the report (the path-escape guard), and a
 //!   MALFORMED tick line — each refused typed, never guessed.
+//! * R02 door 1 — a NONFINITE SNAPSHOT WORD (NaN, +inf, or −inf,
+//!   in each of the three axes) refuses typed at the parse, before
+//!   any session state exists (never the panic the unguarded
+//!   `PlaySession::start` carried past the verdict contract).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -776,4 +780,108 @@ fn a_malformed_tick_line_refuses_typed() {
         stdout.contains("replay-verify: divergence malformed"),
         "the refusal names the malformed line:\n{stdout}"
     );
+}
+
+/// R02 (the owner's 2026-12-19 handoff, item 1 — DOOR 1, the full
+/// verify): a report whose SNAPSHOT line carries a NONFINITE f32
+/// word — NaN, +inf, or −inf, in ANY of the three crate-translation
+/// axes — is not a form this verifier can replay: the word decodes
+/// (8 lowercase hex characters) but the session it would create
+/// cannot exist (the authored crate's spawn form refuses the
+/// non-finite center at body admission). At the pre-fix tree the
+/// refusal was a PANIC past the verdict contract — the debug
+/// assert at play start, and in release the absent crate body's
+/// `expect` at the first composed tick — exit 101, no verdict. The
+/// typed refusal lands at the parse BOTH doors share, before any
+/// session state exists, as the schema family's malformed line
+/// naming the axis and the observed word.
+#[test]
+fn a_nonfinite_snapshot_word_refuses_typed_before_any_replay() {
+    let package = record_canonical("nan-snapshot");
+    let copied = transfer_package(&package, "nan-snapshot-clean");
+    let report = read_report(&copied);
+    let snapshot_line_number = report
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.starts_with("snapshot: crate-translation "))
+        .map(|(index, _)| index + 1)
+        .expect("the report carries the snapshot line");
+
+    // Every nonfinite class in every axis — the words are
+    // themselves 8 lowercase hex characters, so the hex-word parse
+    // admits them and only the finiteness admission refuses (the
+    // gate under test, not the lexicon).
+    for (class, word) in [
+        ("NaN", "7fc00000"),
+        ("positive infinity", "7f800000"),
+        ("negative infinity", "ff800000"),
+    ] {
+        for axis in 0..3 {
+            let doctored = doctor_snapshot_word(&report, axis, word);
+            std::fs::write(copied.join("report.txt"), &doctored).unwrap();
+            let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(3),
+                "{class} in axis {axis} refuses typed at admission, never a panic \
+                 (stdout:\n{stdout}\nstderr:\n{stderr})"
+            );
+            assert!(
+                stdout.contains("replay-verify: verdict schema"),
+                "{class} in axis {axis}: the verdict names the schema domain:\n{stdout}"
+            );
+            assert!(
+                stdout.contains(&format!(
+                    "replay-verify: divergence malformed line {snapshot_line_number} \
+                     the snapshot axis {axis} word {word} is not a finite f32"
+                )),
+                "{class} in axis {axis}: the refusal names the axis and the word:\n{stdout}"
+            );
+            assert!(
+                !stdout.contains("verdict match"),
+                "{class} in axis {axis}: the false green is dead:\n{stdout}"
+            );
+        }
+    }
+
+    // The honest control: the untouched report still verifies.
+    std::fs::write(copied.join("report.txt"), &report).unwrap();
+    let output = run_binary(&["--replay-verify", copied.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "the honest snapshot still verifies (stdout:\n{})",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+/// Rewrites the report's snapshot line with one axis word replaced
+/// (the nonfinite doctor — the exact edit an accident or a hostile
+/// package makes to the plain-text snapshot; the replacement word
+/// is itself 8 lowercase hex characters, so the lexicon admits it
+/// and only the finiteness admission can refuse). Duplicated from
+/// the seek battery rather than extracted into `common/` (the
+/// copy-tree precedent: each #267-reviewed file owns its own
+/// helpers).
+fn doctor_snapshot_word(report: &str, axis: usize, word: &str) -> String {
+    let mut doctored = String::with_capacity(report.len());
+    let mut replaced = false;
+    for line in report.lines() {
+        if !replaced
+            && let Some(rest) = line.strip_prefix("snapshot: crate-translation ")
+        {
+            let mut words: Vec<&str> = rest.split_whitespace().collect();
+            assert_eq!(words.len(), 3, "the snapshot line carries three axes");
+            words[axis] = word;
+            doctored.push_str("snapshot: crate-translation ");
+            doctored.push_str(&words.join(" "));
+            replaced = true;
+        } else {
+            doctored.push_str(line);
+        }
+        doctored.push('\n');
+    }
+    assert!(replaced, "the snapshot line was found");
+    doctored
 }
