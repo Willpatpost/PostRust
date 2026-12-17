@@ -6122,6 +6122,54 @@ pub(super) mod tests {
                 "the un-flushed pending edit never reached the reopened document"
             );
         }
+        // UNDO: the history step reverts the stash's field — the
+        // box follows the reverted pose (the #295 audit's undo arm,
+        // the box/pick leg).
+        {
+            let (_project, mut hub) = p0e2_fresh_project(&root, "Undo Draft");
+            hub.apply(Action::CreateObject);
+            p0e2_enter_pending(&mut hub, TransformGroup::Translation);
+            assert!(matches!(
+                hub.project_press(None, Some(0), None, false),
+                ProjectPress::Hud
+            ));
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert!(state.undo(), "the pending move's undo applied");
+            }
+            {
+                let Screen::Project(state) = &hub.screen else {
+                    panic!("the project stays open");
+                };
+                assert_eq!(
+                    state.edit.pending_translation_of(2),
+                    None,
+                    "the undo reverted the stash's field to the recorded before — and \
+                     the entry RETIRED (nothing pending about a value the durable \
+                     document already holds, the #295 clean-check law)"
+                );
+                let vertices = viewport::objects_world_vertices(
+                    state.service.objects(),
+                    state.edit.held(),
+                    state.edit.translation(),
+                    state.edit.pending_poses(),
+                    state.outliner.selected(),
+                    &|_| false,
+                );
+                let max_x = vertices
+                    .iter()
+                    .map(|vertex| vertex.pos[0])
+                    .fold(f32::MIN, f32::max);
+                assert!(
+                    max_x < 1.0,
+                    "the box follows the reverted pose (object 2's box back at the \
+                     durable -2.5, never the undone 1.5): max {max_x}"
+                );
+            }
+            hub.close_project().unwrap();
+        }
         // THE PLAY NO-JUMP: the editing frame's box and the playing
         // frame's box agree on the same object's pose (the base
         // tree's editing box at durable vs the Play body at pending

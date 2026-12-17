@@ -530,12 +530,15 @@ pub(in crate::app) fn composed_world_pose(
 }
 
 /// The composed world pose with ONE local substitution: the HELD
-/// object's WORKING local (the live gizmo pose — the drag moves the
-/// local, the composed world follows) replaces its durable one in
-/// the SAME child-first accumulation — the viewport's render and
-/// pick path. The substitution applies only where the walk passes
-/// through the held id (a stale machine target substitutes
-/// nothing); the ancestors compose from their durable locals.
+/// object's WORKING local replaces its durable one in the SAME
+/// child-first accumulation. P0-EDITOR-2 stage 2: the production
+/// render/pick paths now address [`composed_world_pose`] (the
+/// pending stash included — the one-pose-source law); this form's
+/// sole caller is the test-only durable convenience
+/// [`composed_world_translation`]. The substitution applies only
+/// where the walk passes through the held id (a stale machine
+/// target substitutes nothing); the ancestors compose from their
+/// durable locals.
 pub(in crate::app) fn composed_world_translation_with(
     objects: &[SceneObject],
     id: u64,
