@@ -5234,6 +5234,65 @@ integrity scheme or verified reconstruction — BACK TO THE OWNER BEFORE
 IMPLEMENTATION). L3 binds the v2-anchor crossing landing. The L5/L6 follow-up
 inventory is its own measured-proposal document before any numbers.
 
+**THE STAGE-2 ENFORCEMENT RECORD (delivered on `ee/restore-limits-enforcement`,
+the one-writer lane, RED-first, NO format change anywhere):**
+- **L1** — the 124-byte ceiling at BOTH play-restore doors
+  (`restore_dynamics_state` and the checkpoint door's blob), typed
+  `RestoreDynamicsError::OverBudget`, BEFORE decode; shorter malformed inputs
+  keep the decoder's classes (the truncated snapshot stays
+  `Decode(Truncated)`). The two-body public witness re-pointed per the
+  owner's precedence ruling (the 181-byte crafted snapshot now refuses
+  `OverBudget` at the public door, the diagnostic change documented at the
+  witness); the multiple-body validation preserved DIRECTLY at the admission
+  layer (`admitted_restored_state`, the exact `MultipleBodies { count: 2 }`
+  arm); the public refusal independently proven session-unchanged
+  (SessionWitness).
+- **L2** — the boundary-consistent ceiling `342 + 26·boundary`
+  (`CHECKPOINT_FIXED_WIRE_BYTES`/`CHECKPOINT_TRACE_BYTES_PER_TICK`, the
+  measured closed form) with CHECKED arithmetic and the typed
+  `CheckpointRefusal::Overflow` arm at `restore_checkpoint`'s HEAD, the
+  `OverBudget` refusal for padded files (the pre-fix trailing-byte class
+  documented Malformed→OverBudget at the witness), AND the BOUNDED FILE READ
+  in `seek_anchor` (the metadata length decides against the ceiling BEFORE
+  any content read — the whole-file-read defect the ratification named,
+  closed). The full matrix witnessed: the exact limit (the recorder's own
+  file), one byte over, the overflow arm, truncation, a valid earlier
+  package.
+- **G** — the anchor's CONTINUATION-STATE validation, format-free (the
+  directive's sanctioned verified reconstruction): the expected driver
+  continuation at a boundary is derived from the report's OWN segment table
+  through the exact `step_player` look application (factored as
+  `engine_core::scripted_look_state` — the honest-anchor equality on every
+  boundary is the no-drift pin), and a doctored anchor reports divergent AT
+  the boundary in the new `driver-look` `SeekVerdict::Execution` domain —
+  never a silent `Match`. The witness covers EVERY compared field through
+  the per-field doctor sweep (the state's yaw and pitch, the two
+  pending-look words, the pending-jump flag, the pose hold — all six stored
+  on the wire, each doctored in its own arm, each asserting the boundary
+  divergence in the look domain). The RED at the pre-lane base: the codex
+  probe's shape reproduced (`red-g-at-base-d5295106.log` — Match at 90,
+  first-diverging 91).
+- **FINDING 3** — the dense-identity admission gates in
+  `DynamicsWorld::decode`: `bodies[i].id == i` (per body) and
+  `next_id == bodies.len()` (the counter), refusing typed as the house
+  `SaveError::Integrity` — the gapped counter and the holed id can no longer
+  decode into a world whose appended bodies the id-based lookup cannot
+  retrieve. RED at the pre-lane base: `red-f3-at-base-d5295106.log` (the
+  gapped counter admits; the Astra probe's unretrievable-appended-body
+  shape). The existing watermark/duplicate/order gates keep their classes
+  (the new gates fire after them).
+- Gates at the lane head: fmt 0, clippy ×3 (default / no-default /
+  sqlite) 0, engine-core lib **519/0/1** (+1: the F3 witness),
+  engine-slice lib **626/0/3** (+4: the L1×2 / L2 / G witnesses;
+  no-default 159/0/0, sqlite 626/0/3), the replay batteries 26/0, docs
+  gate 0 + count selftest 0, both RUSTDOCFLAGS doc legs 0. The RED
+  captures + the gate logs: `~/.local/state/opencode/d2f24-evidence/`.
+- The L5/L6 follow-up inventory (the full-report reads, the asset reads,
+  the checkpoint-dir growth) remains owed as its own measured-proposal
+  document — this lane changed no number on those surfaces (the §1 P2
+  checkpoint-dir-listing observation stands as its recorded starting
+  material).
+
 ---
 
 ## SAMPLER-LOD — the trilinear maxLOD fix (2026-12-18, at `34e73604` on `ee/sampler-lod`; Astra finding 7)
@@ -5295,8 +5354,352 @@ trilinear in name only.
 `samplerlod-evidence/red-at-f30aeea0.log`); fix `34e73604`; gates at the
 head (fmt, clippy ×3, renderer debug+release, count/docs, both doc legs)
 in the PR body.
+---
+
+## SPINE-PERF — the sleeping-body wake pre-pass rulings (lane-recorded 2026-12-18, at `dda9b622`/`c5286089` on `ee/spine-sleeping-perf`; Astra's assessment finding 6)
+
+**The scope.** Astra's f30aeea0 assessment measured the settled
+dynamics ladder: 256/512/1024 separated sleeping crates stepping at
+p50 31.1/113.8/435.9 µs — quadratic growth in population for a world
+where nothing moves. The lane's charter: reproduce the ladder
+measured, root-cause, fix at the data-structure/algorithm level,
+determinism preserved.
+
+**The root cause.** The wake pre-pass scanned, for EVERY sleeping
+body, every body in the population for an awake band-contacting
+source (`dynamics.rs` `wake_pass`'s `'awake` loop over
+`0..bodies.len()` with the sleep check inside): with a settled world
+the scan was sleepers × population of pure skip iterations —
+1,048,576 at 1024 bodies, ~0.69 ns each, the measured curve exactly.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **THE ORDERED AWAKE-SOURCE SET.** A sleeping body can only be
+   woken by a pusher or an AWAKE body, so the candidate set is the
+   awake bodies, never the population: one linear id-order rebuild
+   into the retained `wake_sources` scratch, then the sleeper scan
+   iterates the set. The rejected alternatives: a live incremental
+   set maintained across body-state changes (more state to keep
+   coherent through add/decode/wake/sleep for no measured need — the
+   rebuild is one linear pass the step already pays six of), and a
+   spatial broad phase (the recorded next rung — the pair count
+   sleepers × awake is the genuine physics work until a scene's
+   populations make it measurable).
+2. **THE NO-SOURCE FAST PATH.** With no pusher and no awake body,
+   nothing can wake a sleeper — the settled world's step pays no
+   pair work at all. The whole sleeping population steps for the
+   cost of the linear phase loops.
+3. **DECISION-EQUALITY BY CONSTRUCTION, NOT BY TRUST.** The wake
+   decision is an existential over the candidate set ("some source
+   triggers"), so scan order cannot change it; and the only
+   candidates a live-flag scan could evaluate beyond the prebuilt
+   set — bodies woken earlier in the same pass — are provably
+   redundant: a wake source must be band-adjacent to its sleeper,
+   band-adjacency is symmetric (`prism_contact`'s gates are
+   order-symmetric), and the island flood closes over band-adjacency
+   sleep-agnostically, so any sleeper a just-woken body could reach
+   is already flooded awake. The equivalence is pinned body-for-body
+   by the oracle witness against the ORIGINAL algorithm, kept
+   verbatim in the test module as the slower path (the tie-break law:
+   an optimization that cannot prove identity against the slower
+   path does not land).
+4. **THE PAIR LAW IS THE CONTRACT, COUNTED.** The instrument is
+   `DynamicsReport::wake_candidate_visits` — deterministic work
+   units (candidate-source loop iterations), never wall clock —
+   asserted by two permanent witnesses: the settled ladder
+   (near-linear in population; the base's population² visits were
+   the RED) and the pair law (sleepers × (pushers + awake + woken +
+   slept), the boundary Astra's own action names — "count pairs …
+   before replacing broad phase").
+5. **THE COST DOC TRUTHED.** The module's Cost section claimed the
+   quadratic work "runs only when a wake fires" — false for the wake
+   scan (the finding's doc-truth half). It now states the awake-set
+   law, the fast path, and the pair contract.
+
+**Measured (Astra's probe verbatim, release rlib, this pod; per size the
+median of the three trials' printed p50s, quoted from the retained
+logs):** settled-ladder p50 base → fixed:
+1,168 → 268 ns (n=32), 4,192 → 493 (64), 14,285 → 1,006 (128),
+49,436 → 1,924 (256), 183,896 → 3,813 (512), 723,968 → 8,010
+(1024) — ~2.05× per doubling after (near-linear, the O(population)
+phase loops), 90.4× at 1024. **Every fingerprint byte-identical across
+the fix** (all six ladder fingerprints equal base trial-for-trial;
+the probe's decoded-oracle continuation `identical=yes` at every
+size; the full engine-core debug suite green — no behavior witness
+moved).
+
+**RED-first:** the ladder witnesses are pinned at `dda9b622` —
+`the_settled_ladders_wake_work_stays_near_linear_in_population`
+(population 16: 256 candidate visits — 16²) and
+`the_wake_scan_pays_only_the_awake_pair_candidates` (1920 visits
+against the 40 × 8 pair law) failing, the original-scan oracle
+passing (the guard, not the RED). The fix landed at `c5286089`
+closing both green. Evidence:
+`~/.local/state/opencode/spineperf-evidence/` (red-at-f30aeea0.log,
+base-ladder-stdout.log, fixed-ladder-stdout.log, the probe and both
+raw CSVs).
+
+---
+## P0-EDITOR-2 — protect authored work first (the owner's 2026-12-18 directive items 1+amended findings, lane-recorded on `ee/p0-authored-work`)
+
+**The scope.** The owner's seven-probe directive (A/B the data-loss
+defects first; C the journal multi-object recovery; D the subtree 1e-3
+tolerance; E the Local revalidation; F the scale-snap zero guard; the
+full pending-edit audit) + the amended findings 4 (the import
+misattachment) and 5 (the invisible dynamic body). RED-first every case
+(the Local Codex + Astra probes the reproduction evidence); one PR.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **PENDING TRANSFORMS ARE PRESERVED BY STABLE ID (A/B).** The edit
+   machine stashes an outgoing held object's working triples at every
+   retarget (an entry exists only while it differs from the durable
+   baseline its selection loaded) and reloads the entry when the
+   selection returns. Selection alone never writes to disk; the SAVE
+   gesture flushes EVERY pending entry plus the held object's working
+   transform (stable-id order, one whole-transform revision per object),
+   retaining the un-flushed entries on a failure (the stale/uncertain
+   write protections ride `ensure_writable` unchanged). The rejected
+   alternative — making every numeric commit durable immediately —
+   would abandon the M3 working-edit flow the owner ratified for the
+   held object; the stash extends it to every object instead.
+   `EditCommit` carries its object (a same-poll release-then-retarget
+   recorded against the wrong object at the base tree — the same
+   data-loss class, closed by the same landing).
+2. **THE REPARENT ADDRESSES THE VISIBLE STATE (B).** `set_object_parent`
+   composes both the old world and the new parent's world over the
+   pending locals (the object's own included), so an Enter-accepted edit
+   survives the reparenting with its world pose intact; the undo record's
+   before-half is the VISIBLE local (the undo restores the pose the
+   author saw); the held refresh clears the TRANSLATION baseline alone
+   (`mark_translation_saved` — never a whole `mark_saved` lying clean
+   over a pending rotation or scale); the same-parent identity no-op
+   touches nothing (the base tree refreshed from the durable object and
+   marked everything saved, clobbering pending edits).
+3. **THE TOLERANCE COVERS THE ENTIRE AFFECTED SUBTREE (D).** The
+   recompute-and-compare extends to the reparented object and every
+   descendant (per-axis 1e-3, non-finite refuses, atomically before the
+   append; descendant locals untouched). The measured boundary: the
+   owner's own case (a child at local X=1 under a subtree rooted at X=0
+   reparented under X=1e8) moves the child's world by 1.0 through the
+   f32 chain sum — refused typed; the room-scale control preserves the
+   subtree exactly. The 1e-3 value itself stays the RATIFIED-PROPOSED
+   policy (author1-phase-1's requirement-8 record).
+4. **THE RECOVERY WALK DIFFS WHOLE DOCUMENTS (C).** Consecutive
+   revisions pair per OBJECT by stable id (ascending; the fields in the
+   fixed translation→rotation→scale order; a changed parent edge as the
+   COMBINED Reparent op carrying its local), in actual revision order.
+   A STRUCTURAL transition — an object present on one side of a pair
+   and absent on the other (a create, removal, or duplicate) —
+   recovers as its OWN op exactly as the in-session stack mints it
+   (`SceneOp::Create` carrying the newer side's whole recorded value,
+   `SceneOp::Remove` the older side's): nothing representable is
+   skipped, and history flows across creates and removals — a delete
+   is undoable across a restart (the removal's inverse restores the
+   recorded value verbatim). The rejected alternative — ENDING the
+   recoverable prefix at the structural boundary — was implemented
+   first and refused by the existing joint-acceptance oracle (a
+   legitimate pre-create move would have become unreachable: a
+   reachability REGRESSION the owner's protect-authored-work intent
+   forbids); with the structural ops recovered, the directive's
+   "never silently skip a newer unrepresentable edit and offer an
+   older unrelated undo across it" holds on the only
+   unrepresentable class that remains — a record the walk cannot
+   read or decode ENDS the prefix (the honest bound, unchanged).
+   This SUPERSEDES the recorded choices the base tree's
+   first-object projection enforced: the step-3 "parent-only append
+   is not undoable" choice (a parent revision on a NON-FIRST object
+   now recovers — it always did for the first object — the
+   `a_parent_only_append` witness rewritten as
+   `a_reparent_of_any_object_recovers_as_the_combined_op`), the
+   removed-targets/reopen invisibility (the `removed_targets` and
+   `a_structural_boundary` witnesses rewritten to the
+   structural-recovery law; the base tree offered a first-object
+   move ACROSS a create it could not see — the directive's
+   forbidden shape — while dropping every non-first object's
+   history), and the `recovered_undo_and_redo` target witness
+   (rewritten as the revision-order structural walk). The tail
+   retains the newest `OP_HISTORY_DEPTH` OPS (the stack's own
+   eviction on the op count — a multi-object revision can mint
+   several). NO format change: the walk is read-side only.
+5. **THE LOCAL FRAME REVALIDATES (E).** At every target change (the
+   selection writers and the stepped frame's pick retarget), ancestry
+   change (the reparent commit), and history step (the undo/redo
+   absorb), plus the L key's own predicate at arm time: a held object
+   whose ancestors are not translation-only falls back to the WORLD
+   frame with the standing TRS-escalation explanation in the screen's
+   refusal slot. Re-arming stays the L key's gesture (the fallback is
+   one-way by design — never a silently wrong frame, never a surprise
+   re-arm).
+6. **THE SNAPPED SCALE GESTURE CHECKS ITS FINAL RESULT (F).** The
+   ratio guard alone misses the snap rounding onto the zero rung; the
+   landed value is the checked one — non-finite, zero, or a sign flip
+   HOLDS the last valid scale (no commit, no dirty flag; the inspector's
+   numeric fields remain the negative/zero-scale door, per the standing
+   TRS escalation).
+7. **THE IMPORT ATTACHES TO THE SELECTION (finding 4).** `attach_asset`
+   takes its target object explicitly (the D1 wrong-object class on the
+   import path: importing with object 2 selected attached the mesh to
+   the hardcoded first object at the base tree); the hub passes the
+   outliner's selection with the document's first object as the
+   nothing-selected fallback (the M5 born-crate law unchanged,
+   witnessed both ways).
+8. **THE DYNAMIC BODY'S BOX IS THE BODY'S OWN (finding 5).** The play
+   frame's fallback-box condition is the SESSION BODY's placement (the
+   per-object mesh-replacement law on the held id the session derived
+   from, at the solver's current pose) — never the first object's gate
+   (a meshed first object suppressed an unmeshed second object's box
+   entirely at the base tree: the body rendered nothing). The body
+   whose placement holds AT its current pose is represented by its
+   placed mesh alone (no double-draw); one that moved past it renders
+   its box — exactly what the player collides. `crate_gizmo` (the
+   first-object legacy read) and `first_translation` retire to
+   test-only seams (the battery's M5-law reads).
+9. **THE AUDIT (the directive's list, all three transform groups).**
+   Row selection, viewport selection, create, duplicate, delete,
+   same-parent no-op, undo/redo, and failed saves — pending survives
+   each transition with the dirty indicator honest, and the reopened
+   document carries the value. The failed-save leg drives the REAL
+   sqlite commit-failure fault (`enter_uncertain_commit_for_test`, the
+   same seam discipline as `append_document_for_test`) through the
+   hub's Save gesture: the typed error surfaces, the channel closes,
+   and the pending stash survives the refusal. The duplicate spawns
+   beside the source's VISIBLE translation (pending when the
+   translation group holds the edit — the pose the author sees).
+
+**The residuals (disclosed, not this landing's):** the CLI `--app move`
+reports the FIRST object's line after moving a named other object
+(Astra's `editor_probe_cli_move_identity` — the same wrong-object class
+on the CLI's REPORTING surface; routed to the analysis session's
+findings set, not this lane's amended scope); the warmed play frame's
+~1 allocation per tick (Astra's `editor_probe_warmed_play_allocations`)
+is the performance lane's territory.
+
+## P0-EDITOR-2-PHASE-2 — the staged TRS (the owner's item-4 authorized shape; lane-recorded on `ee/p0-authored-work`, stage 1)
+
+**The scope.** The owner's item 4, choose (a) with compatibility
+safeguards: world = parent_world × local (column vectors, the
+existing column-major convention); local = T × R × S with the
+existing Euler convention Ry × Rx × Rz; the determinant-sign
+winding; zero-scale refusal at edit; inverse-unavailable refusal;
+the rotation/scale/shear/near-singularity tolerances MEASURED and
+PROPOSED for ratification BEFORE enforcement; the atan2/input-math
+audit; the cross-platform determinism proofs; the deep/wide cost
+measurements; the placement-vs-collision boundary report.
+
+**Stage 1 (this landing — the composition core + the authorized
+refusals):**
+
+1. **THE COMPOSITION CORE** (`scene.rs`):
+   `local_transform_matrix` (T × R × S — the rotation through the
+   ONE tested `camera_rotation` seam, bit-portable via
+   engine-core's `sin_cos`; the per-axis scale on the rotation's
+   basis columns; the translation in the fourth column) and
+   `composed_world_transform_over` (world = parent_world × local,
+   ROOT-FIRST — the matrix-product definition's own fixed order,
+   one multiply per chain link, the forest law bounding the chain).
+   **THE TRANSLATION-ONLY BIT-PRESERVATION (the owner's own
+   compatibility safeguard):** while every contributor up the chain
+   is translation-only (no rotation, the identity scale), the
+   composed pose IS the existing child-first chain-sum — the matrix
+   is BUILT FROM it, bit-identical (the matrix product's root-first
+   adds are a different arithmetic class and would move deep
+   chains' bits; the disclosed arithmetic change stages exactly at
+   the first rotation or scale contributor). Witnessed bit-exact on
+   a 4-deep chain; the rotated-ancestor witness pins the matrix
+   path's own arithmetic (a quarter-yaw parent maps the child's
+   local +Z onto world +X — the chain-sum's raw sum superseded
+   there).
+2. **THE DETERMINANT-SIGN WINDING** (`composed_winding_sign`): the
+   closed form — det(world) = the product of the chain's per-axis
+   scale signs (every Euler rotation is proper), nested reflections
+   composing by multiplication, `0` naming the singular transform.
+   CONSUMED NOW by the inverse-unavailable refusal; the renderer's
+   winding/normals stage consumes it next (the mirrored-winding
+   rule's ready seam).
+3. **THE INVERSE-UNAVAILABLE REFUSAL**: a SINGULAR new parent chain
+   (a zero scale axis up it) refuses the reparent typed BEFORE any
+   arithmetic — the world-preserving local is underivable.
+4. **THE ZERO-SCALE EDIT REFUSAL** (the owner's explicit item):
+   every scale EDIT door refuses a zero axis typed (the service
+   value op, the inspector's numeric door — the gesture door
+   already held at zero in the F landing); an EXISTING save that
+   carries a zero scale still opens unchanged and repairs through
+   the same door (the decode and raw-save doors stay permissive).
+5. **THE MEASURED TOLERANCE PROPOSALS (PROPOSED for the owner's
+   ratification — NEVER enforced at this stage)**, from the
+   measurement battery (`p0e2_trs_the_measured_tolerance_proposals_
+   and_compose_costs`, the 30°-step rotation grid × every axis, the
+   analytic-inverse round trip, the nested rotated-scale shear
+   residual, the scale-product sweep, 256-sample medians):
+   - **Rotation/composition round trip** (world = parent × local
+     then the analytic inverse back — the reparent's own
+     arithmetic): max error **1.91e-6** → PROPOSED bound 1e-4
+     (a ~50× margin).
+   - **Shear** (the composed linear part's orthogonality residual
+     under nested rotated non-uniform scales — the
+     decompose-ability boundary): max **2.31e-7** → PROPOSED bound
+     1e-5.
+   - **Near-singularity** (the analytic inverse's reconstruction
+     error vs the scale product): < 3.1e-5 for products ≥ 7.8e-3,
+     degrading below ~5e-4 products → PROPOSED determinant floor
+     1e-2 (refuse the inverse below it), pending ratification.
+   - **Compose costs** (the matrix path, medians): ~1.8 µs at depth
+     1, ~107 µs at depth 64 — LINEAR in depth (bounded; the
+     translation-only fast path remains the chain-sum's own cost).
+     No superlinear behavior measured.
+6. **THE ATAN2/INPUT-MATH AUDIT** (the input math reaching authored
+   bytes): the ring gesture's angle recovery (`gizmo::ring_angle`)
+   uses the HOST `atan2` — the ONE recorded residual on the
+   authored-rotation path (already documented in the gizmo module:
+   cross-platform ring bits are stable only where the host calls
+   agree, the same class as the pointer ray's host `tan` and
+   `waypoint_orientation`'s `atan2`/`hypot`; the snap quantization
+   itself is libm-free by construction). The OTHER input-math
+   surfaces reaching authored bytes (the numeric fields' parse, the
+   drag anchor arithmetic, the chain-sum, the snap) are pure f32 /
+   libm-free. **The mitigation proposal (for the owner's
+   ratification, NOT implemented at this stage):** a hand-rolled
+   bit-portable `atan2` in engine-core (the `sin_cos` precedent —
+   deterministic-across-platforms by construction, a documented
+   accuracy budget) would close the residual class; the
+   correctly-rounded-vs-deterministic trade is the owner's call.
+7. **THE CROSS-PLATFORM DETERMINISM PROOFS** (the strategy the
+   renderer stage will complete): the TRS path's arithmetic is
+   fixed-order pure f32 (no libm beyond `sin_cos`, itself pinned
+   bit-portable by engine-core's witnesses); the translation-only
+   fast path preserves the chain-sum's exact bits (witnessed); the
+   winding sign is exact sign arithmetic. The remaining
+   platform-variance surface is the recorded atan2/tan residual
+   class (item 6) — the renderer stage's byte-comparison proofs
+   (the fixed-input-sequence discipline the replay batteries
+   already use) cover the rest.
+8. **THE PLACEMENT-VS-COLLISION BOUNDARY REPORT** (the owner's
+   explicit question): the editor PLACES art (the composed
+   per-object placement at the composed world pose — translation
+   only today, the recorded boundary this staging begins to lift);
+   the RUNTIME simulates ONE crate (the play session's single
+   dynamic body — `PlaySession`'s one-body solver, the player's
+   mirror colliding the body's box). The boundary today: placed
+   meshes are VISUAL (no runtime collision contribution — the
+   session's world holds the one body); the dynamic body's box is
+   its visible representation (finding 5's per-object law). The
+   TRS staging does not change the one-body contract — broader
+   physics remains subject to the existing real-scene requirement
+   (the owner's standing ruling). When the renderer stage composes
+   rotation/scale into placements, the collision question (boxes vs
+   transformed meshes) returns to the owner with measurements.
+
+**Stage 2 (the named next steps, NOT landed here):** the renderer's
+winding/normals consumption (the determinant-sign seam is ready);
+the matrix recompute in the reparent (world-pose preservation under
+rotated/scaled parents, the shear refusal at the PROPOSED
+tolerance); the Local-frame relaxation (the composed basis under
+rotated ancestors — the E-boundary's escalation resolves when the
+composed basis lands); the bit-portable atan2 (item 6's proposal).
 
 ## Engineering charter
+
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
 

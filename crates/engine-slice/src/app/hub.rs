@@ -251,25 +251,39 @@ impl ProjectScreen {
 
     fn accept_edit_outcome(&mut self, outcome: &EditOutcome) {
         if !outcome.commits.is_empty() {
-            let id = self.edit.held();
             // One typed record per completed gesture (the Reparent
             // record's shape): the commit's KIND rides the gesture —
             // a translation gesture records through the Move seam,
             // a rotation gesture the Rotate seam, a scale gesture
-            // the Scale seam.
-            let mut translation_gesture = false;
+            // the Scale seam — and the commit NAMES ITS OBJECT (the
+            // held id the gesture began on: a same-poll
+            // release-then-retarget records against the object that
+            // gestured, never the newly selected one).
+            let mut moved_placed_pose = false;
             for commit in &outcome.commits {
                 let recorded = match commit {
-                    EditCommit::Move { before, after } => {
-                        translation_gesture = true;
-                        self.service.record_completed_edit(id, *before, *after)
+                    EditCommit::Move {
+                        object,
+                        before,
+                        after,
+                    } => {
+                        moved_placed_pose |= self.moves_a_placed_pose(*object);
+                        self.service.record_completed_edit(*object, *before, *after)
                     }
-                    EditCommit::Rotate { before, after } => {
-                        self.service.record_completed_rotation(id, *before, *after)
-                    }
-                    EditCommit::Scale { before, after } => {
-                        self.service.record_completed_scale(id, *before, *after)
-                    }
+                    EditCommit::Rotate {
+                        object,
+                        before,
+                        after,
+                    } => self
+                        .service
+                        .record_completed_rotation(*object, *before, *after),
+                    EditCommit::Scale {
+                        object,
+                        before,
+                        after,
+                    } => self
+                        .service
+                        .record_completed_scale(*object, *before, *after),
                 };
                 if let Err(error) = recorded {
                     self.refusal = Some(error.to_string());
@@ -277,21 +291,26 @@ impl ProjectScreen {
             }
             // M5 + the pr283 review's MEDIUM-1: a committed
             // translation gesture of the composition's ANCHOR (the
-            // first object — the pinned M2/M4 recompose law) or of
-            // ANY mesh-bearing object moves a placed mesh's pose —
-            // the next hub frame re-attaches the composition at the
-            // commit (the per-object placement the arc promises,
-            // never the single-object legacy alone). A rotation or
-            // scale gesture sets no staleness: the placed
-            // composition places meshes at TRANSLATION only today
-            // (the recorded boundary — composing rotation/scale into
-            // the placement is the TRS escalation's subject).
-            if translation_gesture && self.moves_a_placed_pose(id) {
+            // first object — the pinned M2/M4 recompose law), of ANY
+            // mesh-bearing object, or of a mesh-bearing object's
+            // ANCESTOR moves a placed mesh's pose — the next hub
+            // frame re-attaches the composition at the commit (the
+            // per-object placement the arc promises, never the
+            // single-object legacy alone). A rotation or scale
+            // gesture sets no staleness: the placed composition
+            // places meshes at TRANSLATION only today (the recorded
+            // boundary — composing rotation/scale into the placement
+            // is the TRS escalation's subject).
+            if moved_placed_pose {
                 self.composition.stale = true;
             }
         }
         let picked = self.edit.selected().then_some(self.edit.held());
         self.outliner.sync_from_viewport(picked);
+        // P0-EDITOR-2 (E): the target may have changed inside the
+        // stepped frame (the pick retargets the machine) — the
+        // local frame revalidates at every target change.
+        self.revalidate_local_frame();
     }
 
     /// Whether an object is MESH-BEARING (the per-object placement
@@ -406,11 +425,82 @@ impl ProjectScreen {
             .map_or(u64::MAX, |object| object.id)
     }
 
+    /// Revalidates the gizmo LOCAL frame against the HELD object's
+    /// current ancestry (P0-EDITOR-2, the owner's E law): the
+    /// frame's validity was checked only at the L press — a
+    /// selection, ancestry, or history change since can have moved
+    /// the target under a frame the deferred TRS semantics cannot
+    /// derive. The revalidation runs at every target change (the
+    /// selection writers, the stepped frame's pick retarget), every
+    /// ancestry change (the reparent commit), and every history step
+    /// (the undo/redo absorb); a target whose ancestors are not
+    /// TRANSLATION-ONLY falls back to the WORLD frame with the TRS
+    /// escalation's explanation in the screen's refusal slot (never
+    /// a silently wrong frame; re-arming is the L key's own gesture
+    /// under the same predicate). The walk is the L key's own — it
+    /// runs only while a local frame is armed (the opt-in state).
+    fn revalidate_local_frame(&mut self) {
+        if self.edit.gizmo_frame() != gizmo::GizmoFrame::Local || self.edit.grounded() {
+            return;
+        }
+        if !self.ancestors_translation_only(self.edit.held()) {
+            self.edit.set_gizmo_frame(gizmo::GizmoFrame::World);
+            self.refusal = Some(
+                "The local frame under a rotated or scaled ancestor needs the deferred TRS \
+                 semantics (escalated to the owner) — the world frame holds."
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// An object's VISIBLE local translation — its WORKING local
+    /// while the machine holds it, its STASHED pending local while
+    /// an entry exists, its durable local otherwise (P0-EDITOR-2:
+    /// the visible state every authored-pose read addresses — the
+    /// duplicate's spawn offset and the reparent's substitution
+    /// set — never the durable pose the selection cannot see).
+    fn visible_local(&self, id: u64) -> Option<[f32; 3]> {
+        if id == self.edit.held() {
+            return Some(self.edit.translation());
+        }
+        self.edit.pending_translation_of(id).or_else(|| {
+            self.service
+                .object_with(id)
+                .map(|object| object.translation)
+        })
+    }
+
+    /// The VISIBLE-state substitution set for a reparent of `id`
+    /// (the owner's B law — reparent against the VISIBLE state,
+    /// pending ancestor transforms included): the object's own
+    /// visible local plus every stashed pending local, stable-id
+    /// order (deterministic; the composition's local-lookup answers
+    /// from it first, the durable document below).
+    fn visible_locals_for_reparent(&self, id: u64) -> Vec<(u64, [f32; 3])> {
+        let mut locals: Vec<(u64, [f32; 3])> = self
+            .edit
+            .pending_entries()
+            .into_iter()
+            .map(|(held, translation, _, _)| (held, translation))
+            .collect();
+        if let Some(local) = self.visible_local(id)
+            && !locals.iter().any(|(held, _)| *held == id)
+        {
+            locals.push((id, local));
+        }
+        locals.sort_by_key(|(held, _)| *held);
+        locals
+    }
+
     /// The first object's CURRENT COMPOSED world pose — its WORKING
     /// local while the machine holds it (the live gizmo), its
     /// durable local otherwise, summed up its parent chain (Phase
     /// 1, slice d): the translation the M5 composition places meshes
-    /// at and the crate-gizmo law compares against.
+    /// at and the crate-gizmo law compares against. The battery's
+    /// first-object-law read alone (P0-EDITOR-2 finding 5 retired
+    /// its last production consumer with the play frame's per-object
+    /// gate).
+    #[cfg(test)]
     fn first_translation(&self) -> [f32; 3] {
         self.service
             .objects()
@@ -484,7 +574,11 @@ impl ProjectScreen {
                     // The undo-of-a-mint: the minted object is gone —
                     // displace and retarget to the first remaining,
                     // GROUNDING the machine on the emptied document
-                    // (the MEDIUM-2 honesty).
+                    // (the MEDIUM-2 honesty). The removed object's
+                    // pending entry dies with it (P0-EDITOR-2: an
+                    // entry for an object that is not there can
+                    // never flush — the delete's own law).
+                    self.edit.forget_object(id);
                     self.outliner.displace();
                     match self.service.objects().first() {
                         Some(first) => self.edit.retarget(
@@ -521,6 +615,42 @@ impl ProjectScreen {
         {
             self.edit.restore_scale(scale);
         }
+        // P0-EDITOR-2 (the owner's audit law — undo/redo keep the
+        // pending stash honest): a step that names a NON-HELD
+        // object reverts exactly the field its op recorded IN THE
+        // STASH (the service applied the same value durably — the
+        // inverse for an un-flushed edit appends nothing, the
+        // forward re-applies through the journal), and an entry
+        // that no longer differs from the durable document retires
+        // (nothing pending about a saved value).
+        if let Some(id) = outcome.object
+            && id != self.edit.held()
+            && let Some((mut translation, mut rotation, mut scale)) = self.edit.pending_entry(id)
+        {
+            if let Some(value) = outcome.translation {
+                translation = value;
+            }
+            if let Some(value) = outcome.rotation {
+                rotation = value;
+            }
+            if let Some(value) = outcome.scale {
+                scale = value;
+            }
+            let retired = self.service.object_with(id).is_some_and(|object| {
+                triples_bit_identical(&object.translation, &translation)
+                    && triples_bit_identical(&object.rotation, &rotation)
+                    && triples_bit_identical(&object.scale, &scale)
+            });
+            if retired {
+                self.edit.forget_pending(id);
+            } else {
+                self.edit.upsert_pending(id, translation, rotation, scale);
+            }
+        }
+        // P0-EDITOR-2 (E): a history step can change the held
+        // object's ancestry (a reparent's undo/redo) — the local
+        // frame revalidates at every history change.
+        self.revalidate_local_frame();
         true
     }
 
@@ -667,6 +797,23 @@ impl ProjectScreen {
                             self.refusal = Some(error.to_string());
                         }
                     } else {
+                        // P0-EDITOR-2 PHASE 2 (the owner's item-4
+                        // authorized shape — reject newly authored
+                        // zero scale through all editing paths): a
+                        // zero scale axis is the SINGULAR transform
+                        // (the inverse-unavailable case every
+                        // composed operation refuses on); the
+                        // numeric door refuses it typed, the working
+                        // state untouched (the last valid value
+                        // holds — the repair is a nonzero value).
+                        if value == 0.0 {
+                            self.refusal = Some(
+                                "a scale axis cannot be zero (the transform would be \
+                                 singular) — set a nonzero value"
+                                    .to_owned(),
+                            );
+                            return;
+                        }
                         self.edit.restore_scale(after);
                         if let Err(error) = self.service.record_completed_scale(id, before, after) {
                             self.refusal = Some(error.to_string());
@@ -1085,6 +1232,10 @@ impl Hub {
                         state.refusal = Some(error.to_string());
                     }
                 }
+                // P0-EDITOR-2 (E): the create's selection change
+                // revalidates the local frame against the mint's
+                // (root) ancestry.
+                state.revalidate_local_frame();
                 self.error = None;
             }
             Err(error) => self.error = Some(error.to_string()),
@@ -1118,12 +1269,11 @@ impl Hub {
         // pickable beside the original, never an unpickable
         // coincidence), riding the structural op as ONE journaled
         // revision (the same shape create's spawn translation
-        // carries).
-        let translation = state
-            .service
-            .object_with(id)
-            .map(|object| object.translation)
-            .unwrap_or([0.0; 3]);
+        // carries). P0-EDITOR-2: the offset addresses the source's
+        // VISIBLE local (its working or stashed pending translation
+        // — the pose the author sees), never the durable pose the
+        // selection cannot see.
+        let translation = state.visible_local(id).unwrap_or([0.0; 3]);
         let translation = [
             translation[0] + DUPLICATE_SPAWN_OFFSET[0],
             translation[1] + DUPLICATE_SPAWN_OFFSET[1],
@@ -1143,6 +1293,10 @@ impl Hub {
                         state.refusal = Some(error.to_string());
                     }
                 }
+                // P0-EDITOR-2 (E): the duplicate's selection change
+                // revalidates the local frame (the copy inherits the
+                // source's parent edge).
+                state.revalidate_local_frame();
                 state.composition.stale = true;
                 self.error = None;
             }
@@ -1174,6 +1328,12 @@ impl Hub {
         };
         match state.service.remove_object(id) {
             Ok(removed) => {
+                // P0-EDITOR-2: the removed object's pending entry
+                // dies with it (BEFORE the displacement retarget —
+                // the retarget stashes only a live object's working
+                // state), and a held machine on the removed id
+                // resets to its saved baseline for the same reason.
+                state.edit.forget_object(id);
                 state.outliner.displace();
                 match state.service.objects().first() {
                     Some(first) => {
@@ -1194,6 +1354,9 @@ impl Hub {
                 if let Err(error) = state.service.record_removed(removed) {
                     state.refusal = Some(error.to_string());
                 }
+                // P0-EDITOR-2 (E): the delete's displacement retarget
+                // revalidates the local frame.
+                state.revalidate_local_frame();
                 state.composition.stale = true;
                 self.error = None;
             }
@@ -1497,9 +1660,13 @@ impl Hub {
             };
             state.inspector.end();
             // The op record's BEFORE half (the ruling's requirements
-            // 1+2): the parent ref and local triple as they stand —
-            // captured BEFORE the op applies.
-            let before = state.service.object_with(id).cloned();
+            // 1+2, + P0-EDITOR-2 B): the parent ref and the VISIBLE
+            // local triple as they stand — the pose the author sees
+            // (working or stashed pending), captured BEFORE the op
+            // applies, so the undo restores exactly it.
+            let durable_before = state.service.object_with(id).cloned();
+            let visible_before = state.visible_local(id);
+            let visible_locals = state.visible_locals_for_reparent(id);
             // The refused-append mapping (P0 D2): the value op carries
             // a refused or uncertain append as `Ok(SaveOutcome)` with
             // NON-ACCEPTED durability — checking only the `Err`
@@ -1508,39 +1675,79 @@ impl Hub {
             // refused). The shared inspector mapping refuses both
             // outcomes with their own messages, exactly as the
             // numeric fields' commits do.
-            let outcome = state.service.set_object_parent(id, parent);
-            if let Err(error) = outcome.and_then(inspector_commit_result) {
-                state.refusal = Some(error.to_string());
-            } else if let Some(before) = before {
-                // The accepted op: mint the ONE atomic reversible
-                // record (before/after parent refs + EXACT
-                // before/after local triples — the 2026-12-15
-                // ruling's requirements 1+2) and refresh the
-                // machine's working pose when the edited object is
-                // the held one (the world-preserving recompute
-                // changed its LOCAL underneath the machine — the
-                // working surface follows the new local, clean: the
-                // reparent is durable the moment it commits).
-                let after = state.service.object_with(id).cloned();
-                if let Some(after) = after {
-                    if let Err(error) = state.service.record_reparent(
-                        id,
-                        before.parent,
-                        parent,
-                        before.translation,
-                        after.translation,
-                    ) {
+            let outcome = state
+                .service
+                .set_object_parent_over(id, parent, &visible_locals);
+            match outcome {
+                Err(error) => state.refusal = Some(error.to_string()),
+                Ok(save) if !save.changed => {
+                    // The same-parent identity no-op (the FA-24 law):
+                    // nothing appended, nothing installed — the
+                    // working state (held or stashed) is untouched
+                    // (P0-EDITOR-2: a refresh from the durable object
+                    // would clobber a pending edit and a whole
+                    // mark_saved would lie clean over one).
+                }
+                Ok(save) => {
+                    if let Err(error) = inspector_commit_result(save) {
                         state.refusal = Some(error.to_string());
-                    }
-                    if id == state.edit.held() {
-                        state.edit.restore(after.translation);
-                        state.edit.mark_saved();
+                    } else if let Some(before) = durable_before
+                        && before.parent != parent
+                    {
+                        // The accepted op: mint the ONE atomic reversible
+                        // record (before/after parent refs + EXACT
+                        // before/after local triples — the 2026-12-15
+                        // ruling's requirements 1+2; the before-half is
+                        // the VISIBLE local, so the undo restores the
+                        // pose the author saw) and refresh the working
+                        // state when the edited object is observable.
+                        let after = state.service.object_with(id).cloned();
+                        if let Some(after) = after {
+                            if let Err(error) = state.service.record_reparent(
+                                id,
+                                before.parent,
+                                parent,
+                                visible_before.unwrap_or(before.translation),
+                                after.translation,
+                            ) {
+                                state.refusal = Some(error.to_string());
+                            }
+                            if id == state.edit.held() {
+                                // The machine follows the recomputed
+                                // local; the TRANSLATION baseline alone
+                                // clears (the op made it durable) — a
+                                // pending rotation or scale keeps its
+                                // own honest dirty state.
+                                state.edit.restore(after.translation);
+                                state.edit.mark_translation_saved();
+                            } else if let Some((_, rotation, scale)) = state.edit.pending_entry(id)
+                            {
+                                // A stashed object's entry follows the
+                                // recomputed local; an entry that no
+                                // longer differs from the durable
+                                // document retires.
+                                let translation = after.translation;
+                                let retired = state.service.object_with(id).is_some_and(|object| {
+                                    triples_bit_identical(&object.translation, &translation)
+                                        && triples_bit_identical(&object.rotation, &rotation)
+                                        && triples_bit_identical(&object.scale, &scale)
+                                });
+                                if retired {
+                                    state.edit.forget_pending(id);
+                                } else {
+                                    state.edit.upsert_pending(id, translation, rotation, scale);
+                                }
+                            }
+                        }
+                        // The reparent moved the object's composed WORLD
+                        // pose's chain (and every descendant's) — the placed
+                        // meshes re-place on the next compose.
+                        state.composition.stale = true;
+                        // P0-EDITOR-2 (E): the ancestry changed — the
+                        // local frame revalidates against it.
+                        state.revalidate_local_frame();
                     }
                 }
-                // The reparent moved the object's composed WORLD
-                // pose's chain (and every descendant's) — the placed
-                // meshes re-place on the next compose.
-                state.composition.stale = true;
             }
             self.error = state.take_refusal();
             return;
@@ -1691,6 +1898,10 @@ impl Hub {
                     .edit
                     .select_object(id, object.translation, object.rotation, object.scale);
             }
+            // P0-EDITOR-2 (E): the row's selection change
+            // revalidates the local frame against the row's object
+            // ancestry.
+            state.revalidate_local_frame();
             self.error = None;
             return ProjectPress::Hud;
         }

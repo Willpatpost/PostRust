@@ -508,8 +508,12 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2171
-# (samplerlod, 2026-12-18) The renderer shard's +2: 797 + 935 + 439 = 2171 (MEASURED at acb6be55).
+aggregate_passed=2175
+# (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
+# pin, named per the accepted precedent: the lane's F3 core-shard +1
+# (MEASURED at 0950c269) composed onto spineperf's 800 (their +3,
+# MEASURED at 3e6dbf79) + persist 935 + renderer 439 (samplerlod's
+# +2, MEASURED at acb6be55) = 801 + 935 + 439 = 2175.
 # (replay2, 2026-12-16) The core shard's +3: 797 + 935 + 437 = 2169 (MEASURED at 877132b7).
 # (p0play round-2, 2026-12-16) The core shard's +5: 794 + 935 + 437 = 2166 (MEASURED at 768bc1d5).
 # (fa08, 2026-12-12) The slot-reuse witnesses' 6 engine-animation
@@ -590,7 +594,9 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=726' 'expected_ignored=1' 'expected_results=18'; do
+# (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
+# Darwin pin: spineperf's 729 + the lane's F3 +1 = 730.
+for lit in 'expected=730' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 718/1/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
@@ -877,7 +883,7 @@ done
 # (nav3, 2026-12-17) The Phase-3 navigation arc: g1 986 -> 1005 / Win 982 -> 1001 (+19 platform-uniform); the heavy sum 1349 -> 1368. The remediation +2 -> 1007/1003/1370.
 # (gizmo2, 2026-12-17) The Phase-2 transform tooling composed on #288: g1 1007 -> 1026 / Win 1003 -> 1022 (+19 platform-uniform); the heavy sum 1370 -> 1389. The headless-sqlite battery rides the unpinned E10 leg (its +3 movement disclosed, no census home).
 # (nav3 remediation, 2026-12-16) The pr288 review's two remediation witnesses: g1 1005 -> 1007 / Win 1001 -> 1003 (MEASURED 1007/53/63 at b4d4e75a, platform-uniform); the heavy sum 1368 -> 1370.
-[ "$heavy_sum_p" -eq 1389 ] && note "the three heavy-group passed pins sum to the current aggregate (1389)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1389"
+[ "$heavy_sum_p" -eq 1422 ] && note "the three heavy-group passed pins sum to the current aggregate (1422)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1422"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.

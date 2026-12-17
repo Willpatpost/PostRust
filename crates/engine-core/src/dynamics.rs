@@ -147,15 +147,28 @@
 //! ## Cost (the census discipline, honestly)
 //!
 //! Per step the module is O(awake·(statics + bodies + pushers)) for
-//! detection and O(contacts·iterations) for the solve, plus an
-//! O(bodies²) island closure that runs only when a wake fires or a
-//! body first reaches the sleep delay. All scratch is retained
-//! (cleared and refilled in place — after the first step nothing
-//! allocates; the engine-animation crowd-tick precedent). The static
-//! walk is the collision core's own below-grid-gate linear
-//! discipline; the spatially-indexed dynamics rung is recorded for
-//! the first scene whose populations make the linear walk measurable
-//! (the same gate law the static broad phase rode).
+//! detection and O(contacts·iterations) for the solve. The wake
+//! pre-pass is O(bodies) — one linear awake-source rebuild — plus
+//! O(sleepers·(pushers + awake)) genuine candidate pairs, and a
+//! settled world with no pusher pays no pair work at all (the
+//! ordered awake-source set; the finding-6 fix — the original
+//! per-sleeper scan over every body was sleepers × population even
+//! with nothing awake). The island closure is O(component × bodies)
+//! and runs only when a wake fires or a body first reaches the
+//! sleep delay. The sleeper × awake pair work is the contract until
+//! a broad phase replaces it (the recorded next rung, gated on a
+//! scene whose populations make the pair count measurable). All
+//! scratch is retained (cleared and refilled in place — after the
+//! first step nothing allocates; the engine-animation crowd-tick
+//! precedent). The static walk is the collision core's own
+//! below-grid-gate linear discipline; the spatially-indexed
+//! dynamics rung is recorded for the first scene whose populations
+//! make the linear walk measurable (the same gate law the static
+//! broad phase rode).
+//!
+//! The per-step wake work is observable in deterministic units
+//! through [`DynamicsReport::wake_candidate_visits`] — the
+//! population-ladder witnesses read it (never wall clock).
 //!
 //! The engine-slice play session is the consumer (the behavior
 //! seam's R4-1c leg): the authored crate becomes one dynamic prism
@@ -529,6 +542,13 @@ pub struct DynamicsReport {
     pub slept: usize,
     /// The summed normal impulse (N·s), accumulated in contact order.
     pub normal_impulse_sum: f32,
+    /// Candidate-source loop iterations the wake pre-pass paid this
+    /// step — every pusher and awake-body candidate each scanned
+    /// sleeper examined. The complexity instrument, never behavior:
+    /// the population-ladder witnesses read it to bound the settled
+    /// world's per-tick wake work in deterministic work units
+    /// instead of wall-clock noise (Astra's finding 6 ladder).
+    pub wake_candidate_visits: usize,
     /// The refusal, when the step was refused fail-closed.
     pub refused: Option<StepRefusal>,
 }
@@ -549,6 +569,11 @@ pub struct DynamicsWorld {
     /// membership queue (cleared and refilled in place).
     island_marks: Vec<bool>,
     island_queue: Vec<u32>,
+    /// The wake pre-pass's ordered awake-source set (indices in id
+    /// order — the only bodies a sleeping body can be woken by
+    /// besides the pushers; cleared and refilled in place each
+    /// pass, the retained-scratch discipline).
+    wake_sources: Vec<u32>,
 }
 
 impl DynamicsWorld {
@@ -563,6 +588,7 @@ impl DynamicsWorld {
             contacts: Vec::new(),
             island_marks: Vec::new(),
             island_queue: Vec::new(),
+            wake_sources: Vec::new(),
         }
     }
 
@@ -654,7 +680,7 @@ impl DynamicsWorld {
         // 2. The wake pre-pass (before velocity integration, so a
         //    woken body receives this tick's gravity and joins this
         //    tick's contact set).
-        let woken = self.wake_pass(pushers);
+        let (woken, wake_candidate_visits) = self.wake_pass(pushers);
 
         // 3. Velocity integration — awake bodies, id order.
         for body in &mut self.bodies {
@@ -705,6 +731,7 @@ impl DynamicsWorld {
             woken,
             slept,
             normal_impulse_sum,
+            wake_candidate_visits,
             refused: None,
         }
     }
@@ -734,17 +761,60 @@ impl DynamicsWorld {
     /// normal speed at or beyond [`WAKE_SPEED`] wakes the body's
     /// whole island (the band-adjacency closure over all bodies).
     /// The wake applies immediately — the woken participate in this
-    /// tick's contact set. Returns the number of bodies woken.
-    fn wake_pass(&mut self, pushers: &[KinematicPusher]) -> usize {
+    /// tick's contact set. The awake sources ride the ordered
+    /// [`Self::wake_sources`] set (id order, one linear rebuild) —
+    /// a sleeping body can only be woken by a pusher or an AWAKE
+    /// body, so the candidate set is the awake bodies, never the
+    /// whole population: the original per-sleeper scan over every
+    /// body was sleepers × population of pure skip work with a
+    /// settled world (Astra's finding 6 quadratic ladder), and a
+    /// settled world with no pusher pays no pair work at all.
+    ///
+    /// The set is decision-equal to the original live scan by
+    /// construction, in two steps. (1) The scan order cannot change
+    /// a wake decision: the decision is an existential — "some
+    /// candidate triggers" — and the loop's break only short-
+    /// circuits the same disjunction. (2) The only candidates the
+    /// live scan could evaluate beyond the prebuilt set are bodies
+    /// woken earlier in the same pass, and those are provably
+    /// redundant: a wake source must be band-adjacent to its
+    /// sleeper, band-adjacency is symmetric
+    /// ([`prism_contact`]'s gates are order-symmetric in its two
+    /// boxes), and the island flood closes over band-adjacency
+    /// regardless of sleep — so any sleeper a just-woken body could
+    /// reach is already flooded awake in that body's own wake event
+    /// and never reaches the scan. The oracle witness pins this
+    /// equivalence against the original algorithm, body for body.
+    ///
+    /// Returns the bodies woken and the count of candidate-source
+    /// loop iterations paid (the
+    /// [`DynamicsReport::wake_candidate_visits`] instrument).
+    fn wake_pass(&mut self, pushers: &[KinematicPusher]) -> (usize, usize) {
         let Self {
             bodies,
             island_marks,
             island_queue,
+            wake_sources,
             ..
         } = self;
         island_marks.iter_mut().for_each(|m| *m = false);
         island_queue.clear();
+        // The ordered awake-source set, rebuilt in one linear scan
+        // (id order — the fixed-order walk's guarantee).
+        wake_sources.clear();
+        for (index, body) in bodies.iter().enumerate() {
+            if !body.asleep() {
+                wake_sources.push(index as u32);
+            }
+        }
+        // The no-source fast path: with no pusher and no awake body
+        // nothing can wake a sleeper — the settled world's step pays
+        // no pair work at all.
+        if pushers.is_empty() && wake_sources.is_empty() {
+            return (0, 0);
+        }
         let mut woken = 0;
+        let mut candidate_visits = 0;
         for sleeper in 0..bodies.len() {
             if !bodies[sleeper].asleep() || island_marks[sleeper] {
                 continue;
@@ -752,6 +822,7 @@ impl DynamicsWorld {
             let (s_min, s_max) = bodies[sleeper].bounds();
             let mut wake = false;
             'sources: for pusher in pushers {
+                candidate_visits += 1;
                 if let Some((axis, sign, _)) = prism_contact(s_min, s_max, pusher.min, pusher.max) {
                     // The normal points from the pusher toward the
                     // sleeper; approaching is v_n < 0.
@@ -765,10 +836,12 @@ impl DynamicsWorld {
                 }
             }
             if !wake {
-                'awake: for other in 0..bodies.len() {
-                    if other == sleeper || bodies[other].asleep() {
-                        continue;
-                    }
+                // The sleeper is asleep, so it never sits in the
+                // awake-source set — every entry is a genuine
+                // candidate, in id order.
+                'awake: for other in wake_sources.iter() {
+                    candidate_visits += 1;
+                    let other = *other as usize;
                     let (o_min, o_max) = bodies[other].bounds();
                     if let Some((axis, sign, _)) = prism_contact(s_min, s_max, o_min, o_max) {
                         let v_n = sign as f32
@@ -798,7 +871,7 @@ impl DynamicsWorld {
         }
         island_marks.iter_mut().for_each(|m| *m = false);
         island_queue.clear();
-        woken
+        (woken, candidate_visits)
     }
 
     /// Contact detection (phase 4): awake owners in id order against
@@ -1090,9 +1163,15 @@ impl DynamicsWorld {
     /// every body re-admits through the same typed admission as
     /// construction (the FA-05 law), ids must ascend strictly (no
     /// duplicates, no noncanonical order), the watermark must sit
-    /// above every body id (ids never reuse), every float field must
-    /// be finite, the asleep flag is a 0/1 boolean (every other
-    /// discriminant refuses), and trailing bytes refuse.
+    /// above every body id (ids never reuse), the identity
+    /// allocation must be DENSE — `bodies[i].id == i` with
+    /// `next_id == bodies.len()` exactly, the live writer's own
+    /// invariant (a gapped counter would otherwise mint an appended
+    /// body at a mismatched index, where the id-based lookup could
+    /// never retrieve it — the owner's finding-3 class), every
+    /// float field must be finite, the asleep flag is a 0/1 boolean
+    /// (every other discriminant refuses), and trailing bytes
+    /// refuse.
     pub fn decode(src: &mut Decoder, config: DynamicsConfig) -> Result<Self, SaveError> {
         const SECTION: &str = "dynamics-save";
         src.read_domain(DYNAMICS_SAVE_DOMAIN)?;
@@ -1157,6 +1236,17 @@ impl DynamicsWorld {
                     "dynamics-save/body-id-at-or-above-the-watermark",
                 ));
             }
+            // The dense-identity allocation (the live writer's own
+            // invariant, the owner's finding-3 class): ids mint
+            // ascending from zero with no holes, so this body's id
+            // must equal the index it is about to occupy. A hole
+            // would otherwise leave `body(id)`'s index-based lookup
+            // unable to retrieve the bodies after it.
+            if u64::from(raw_id) != bodies.len() as u64 {
+                return Err(SaveError::Integrity(
+                    "dynamics-save/non-dense-identity-allocation",
+                ));
+            }
             let spec = BodySpec {
                 half,
                 center,
@@ -1171,6 +1261,17 @@ impl DynamicsWorld {
             body.slow_ticks = slow_ticks;
             bodies.push(body);
             last_id = Some(raw_id);
+        }
+        // The identity counter must sit exactly at the dense frontier
+        // (`next_id == bodies.len()`): the live writer mints
+        // `next_id` as the next INDEX, so a counter above the dense
+        // expectation is a gap — `add_body` would mint an appended
+        // body at a mismatched index, where the id-based lookup
+        // could never retrieve it (the owner's finding-3 class).
+        if u64::from(next_id) != bodies.len() as u64 {
+            return Err(SaveError::Integrity(
+                "dynamics-save/identity-counter-not-dense",
+            ));
         }
         src.finish()?;
         let mut world = Self::new(config);
@@ -1647,6 +1748,12 @@ mod tests {
 
     const DT: f32 = 1.0 / 60.0;
 
+    /// One body's wire record: id, half[3], center[3], velocity[3],
+    /// mass, restitution, friction, asleep, slow_ticks.
+    const BODY_RECORD: usize = 4 + 12 + 12 + 12 + 4 + 4 + 4 + 1 + 4;
+    /// The asleep flag's offset inside a body record.
+    const BODY_RECORD_ASLEEP: usize = 4 + 12 + 12 + 12 + 4 + 4 + 4;
+
     /// The wire form's field offsets, derived from the format (the
     /// layout knowledge the corruption corpus doctors against):
     /// `write_str` is an 8-byte length prefix plus content, then the
@@ -1662,11 +1769,87 @@ mod tests {
         Body1Id,
     }
 
+    /// FINDING 3 (the owner's 2026-12-18 authorization, the
+    /// physics-identity defect): the identity allocation must be
+    /// DENSE — `bodies[i].id == i` with `next_id == bodies.len()`
+    /// exactly, the live writer's own invariant. A gapped counter or
+    /// a holed id otherwise decodes cleanly and `add_body` mints an
+    /// appended body at a mismatched index, where the id-based
+    /// lookup (`body(id)`) can never retrieve it — the reproduced
+    /// defect (the Astra probe's watermark shape; the scratch
+    /// reproduction retained in the lane's evidence as
+    /// `f3-red-repro-at-f0191204.log`: honest next=1 retrieves, the
+    /// gapped next=2/3 leave the appended body unretrievable).
+    #[test]
+    fn the_identity_allocation_must_be_dense() {
+        let mut world = DynamicsWorld::new(config());
+        world
+            .add_body(&crate_spec([0.0, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        world
+            .add_body(&crate_spec([2.0, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        let mut encoder = Encoder::new();
+        world.encode(&mut encoder);
+        let good = encoder.into_bytes();
+
+        // The gapped counter: the watermark raised above the dense
+        // frontier (2 bodies → the honest counter 2; 3 claims a gap
+        // the live writer never mints).
+        let mut gapped = good.clone();
+        let at = wire_offset(WireField::Watermark);
+        gapped[at..at + 4].copy_from_slice(&3u32.to_le_bytes());
+        let mut decoder = Decoder::new(&gapped);
+        assert!(
+            matches!(
+                DynamicsWorld::decode(&mut decoder, config()),
+                Err(SaveError::Integrity(
+                    "dynamics-save/identity-counter-not-dense"
+                ))
+            ),
+            "the gapped counter refuses typed (the appended body it would mint is \
+             unretrievable by id)"
+        );
+
+        // The holed id: body 1's id raised to 5 with the watermark
+        // raised to cover it — ascending, unique, below the
+        // watermark, but not dense.
+        let mut holed = good.clone();
+        let id_at = wire_offset(WireField::Body1Id);
+        holed[id_at..id_at + 4].copy_from_slice(&5u32.to_le_bytes());
+        let wm_at = wire_offset(WireField::Watermark);
+        holed[wm_at..wm_at + 4].copy_from_slice(&6u32.to_le_bytes());
+        let mut decoder = Decoder::new(&holed);
+        assert!(
+            matches!(
+                DynamicsWorld::decode(&mut decoder, config()),
+                Err(SaveError::Integrity(
+                    "dynamics-save/non-dense-identity-allocation"
+                ))
+            ),
+            "the holed id refuses typed"
+        );
+
+        // The honest dense form round-trips and every appended body
+        // stays retrievable by its id — the retrieval invariant the
+        // gates protect (the index the next append occupies is
+        // exactly the id it mints).
+        let mut decoder = Decoder::new(&good);
+        let mut restored = DynamicsWorld::decode(&mut decoder, config()).unwrap();
+        for expected in 2..5u32 {
+            let id = restored
+                .add_body(&crate_spec([expected as f32 * 2.0, 0.5, 0.0], [0.0; 3]))
+                .unwrap();
+            assert_eq!(id.as_u32(), expected);
+            assert!(
+                restored.body(id).is_some(),
+                "the appended body {expected} is retrievable by its id"
+            );
+        }
+    }
+
     fn wire_offset(field: WireField) -> usize {
         let domain = 8 + DYNAMICS_SAVE_DOMAIN.len();
-        // id, half[3], center[3], velocity[3], mass, restitution,
-        // friction, asleep, slow_ticks.
-        const BODY_RECORD: usize = 4 + 12 + 12 + 12 + 4 + 4 + 4 + 1 + 4;
         match field {
             WireField::Version => domain,
             WireField::Watermark => domain + 4,
@@ -2750,11 +2933,17 @@ mod tests {
         world.step(&room(), &[], DT);
         let contacts_capacity = world.contacts.capacity();
         let marks_capacity = world.island_marks.capacity();
+        let sources_capacity = world.wake_sources.capacity();
         for _ in 0..1000 {
             world.step(&room(), &[], DT);
         }
         assert_eq!(world.contacts.capacity(), contacts_capacity);
         assert_eq!(world.island_marks.capacity(), marks_capacity);
+        assert_eq!(
+            world.wake_sources.capacity(),
+            sources_capacity,
+            "the awake-source set is retained scratch too"
+        );
         assert!(
             contacts_capacity <= 64,
             "the retained scratch is bounded by the population (got {contacts_capacity})"
@@ -2764,5 +2953,335 @@ mod tests {
             "two contacts per resting body (ground + the floor bounds face), got {}",
             world.contacts.len()
         );
+    }
+
+    /// The finding-6 ladder shape: `population` separated 1 m crates
+    /// at 3 m spacing on the open ground plane (no statics, no
+    /// bounds, no pushers), settled asleep — Astra's probe verbatim
+    /// (the same geometry, constants and tick cadence its measured
+    /// ladder rode).
+    fn settled_ladder(statics: &CollisionWorld, population: usize) -> DynamicsWorld {
+        let mut world = DynamicsWorld::new(config());
+        for index in 0..population {
+            world
+                .add_body(&crate_spec([3.0 * index as f32, 0.5, 0.0], [0.0; 3]))
+                .unwrap();
+        }
+        for _ in 0..64 {
+            world.step(statics, &[], DT);
+        }
+        assert!(
+            world.bodies().iter().all(|body| body.asleep()),
+            "the ladder must settle asleep before it is measured"
+        );
+        world
+    }
+
+    /// Settles a small world asleep the stack battery's own way:
+    /// step until an island sleeps, bounded by the delay plus slack.
+    fn settle(world: &mut DynamicsWorld, statics: &CollisionWorld) {
+        for _ in 0..SLEEP_DELAY_TICKS + 10 {
+            if world.step(statics, &[], DT).slept > 0 {
+                break;
+            }
+        }
+        assert!(
+            world.bodies().iter().all(|body| body.asleep()),
+            "the scenario must settle asleep before it is measured"
+        );
+    }
+
+    /// An authored world with every body forced asleep on the wire —
+    /// the only way in to an asleep body HOLDING authored velocity
+    /// (a legitimate decoded state; the corpus's own doctoring
+    /// discipline).
+    fn asleep_on_the_wire(world: DynamicsWorld) -> DynamicsWorld {
+        let mut encoder = Encoder::new();
+        world.encode(&mut encoder);
+        let mut bytes = encoder.into_bytes();
+        let domain = 8 + DYNAMICS_SAVE_DOMAIN.len();
+        let header = 4 + 4 + 8 + 8 + 8;
+        for index in 0..world.bodies().len() {
+            let asleep_at = domain + header + index * BODY_RECORD + BODY_RECORD_ASLEEP;
+            bytes[asleep_at] = 1;
+        }
+        let mut decoder = Decoder::new(&bytes);
+        DynamicsWorld::decode(&mut decoder, config()).unwrap()
+    }
+
+    /// THE FINDING-6 LADDER (Astra's sleeping-body curve): the
+    /// settled world's per-tick wake work must be NEAR-LINEAR in
+    /// population — asserted in deterministic work units (the wake
+    /// pre-pass's candidate-source loop iterations), never wall
+    /// clock. The quadratic base scanned EVERY body for EVERY
+    /// sleeper — population² pure skip iterations with nothing awake
+    /// at all, the measured 31/114/436 µs at 256/512/1024 — so the
+    /// bound the fix must hold is a small multiple of the population
+    /// per settled step.
+    #[test]
+    fn the_settled_ladders_wake_work_stays_near_linear_in_population() {
+        let statics = CollisionWorld::new(0.0);
+        for population in [16, 64, 256] {
+            let mut world = settled_ladder(&statics, population);
+            let report = world.step(&statics, &[], DT);
+            assert_eq!(report.awake, 0, "the ladder stays settled");
+            assert_eq!(report.woken, 0, "nothing wakes a separated world");
+            assert!(
+                report.wake_candidate_visits <= 4 * population,
+                "population {population}: {} wake candidate visits is not near-linear",
+                report.wake_candidate_visits
+            );
+        }
+    }
+
+    /// THE PAIR LAW — the wake pre-pass pays only the genuine
+    /// candidate pairs, sleepers × (pushers + awake + woken +
+    /// slept), never sleepers × population: a settled ladder beside
+    /// movers in their own lanes must examine each sleeper against
+    /// each mover (40 × 8 here), not against all 48 bodies. This is
+    /// the pair contract until a broad phase replaces it (the
+    /// finding-6 action's own boundary).
+    #[test]
+    fn the_wake_scan_pays_only_the_awake_pair_candidates() {
+        let statics = CollisionWorld::new(0.0);
+        const SLEEPERS: usize = 40;
+        const MOVERS: usize = 8;
+        let mut world = DynamicsWorld::new(config());
+        for index in 0..SLEEPERS {
+            world
+                .add_body(&crate_spec([3.0 * index as f32, 0.5, 0.0], [0.0; 3]))
+                .unwrap();
+        }
+        // The movers spawn beyond the ladder, high, with horizontal
+        // speed — awake through the whole settle (falling never
+        // accumulates slow ticks) and far from every sleeper's band.
+        for index in 0..MOVERS {
+            world
+                .add_body(&crate_spec(
+                    [3.0 * (SLEEPERS + 2 + 2 * index) as f32, 10.5, 0.0],
+                    [2.0, 0.0, 0.0],
+                ))
+                .unwrap();
+        }
+        for _ in 0..64 {
+            world.step(&statics, &[], DT);
+        }
+        assert_eq!(
+            world.bodies().iter().filter(|b| !b.asleep()).count(),
+            MOVERS,
+            "the movers never sleep inside the settle"
+        );
+        let report = world.step(&statics, &[], DT);
+        assert_eq!(report.woken, 0, "no mover reaches a sleeper's band");
+        let sleepers = SLEEPERS + MOVERS - report.awake;
+        assert_eq!(sleepers, SLEEPERS, "the ladder stays settled");
+        let sources = report.awake + report.woken + report.slept;
+        assert!(
+            report.wake_candidate_visits <= sleepers * sources,
+            "{} candidate visits exceeds the pair law sleepers × sources = {sleepers} × {sources}",
+            report.wake_candidate_visits
+        );
+    }
+
+    /// THE BIT-IDENTITY SEAM (the tie-break law: determinism and
+    /// correctness outrank speed) — the wake pass must wake EXACTLY
+    /// what the original full scan woke. The reference below IS the
+    /// original algorithm, verbatim; every scenario runs the
+    /// production pass and the reference against wire-cloned
+    /// identical worlds, and the two must agree body for body.
+    #[test]
+    fn the_wake_pass_wakes_exactly_what_the_full_scan_wakes() {
+        for (mut production, pushers) in wake_oracle_scenarios() {
+            let mut encoder = Encoder::new();
+            production.encode(&mut encoder);
+            let mut reference =
+                DynamicsWorld::decode(&mut Decoder::new(&encoder.into_bytes()), config()).unwrap();
+            let (production_woken, _) = production.wake_pass(&pushers);
+            let reference_woken = reference_wake_full_scan(&mut reference, &pushers);
+            assert_eq!(
+                production_woken, reference_woken,
+                "the production pass must wake the same count the full scan wakes"
+            );
+            for (produced, expected) in production.bodies().iter().zip(reference.bodies()) {
+                assert_eq!(
+                    produced.asleep(),
+                    expected.asleep(),
+                    "body {}: the sleep flags must agree",
+                    produced.id().as_u32()
+                );
+                assert_eq!(
+                    produced.slow_ticks(),
+                    expected.slow_ticks(),
+                    "body {}: the wake must reset the same timers",
+                    produced.id().as_u32()
+                );
+                assert_eq!(
+                    produced.center(),
+                    expected.center(),
+                    "body {}: the wake moves nothing",
+                    produced.id().as_u32()
+                );
+            }
+        }
+    }
+
+    /// The oracle battery: a dense pile woken by a fast body, the
+    /// brush below the wake speed, the pusher impulse, the
+    /// flood-redundancy arm (a pusher-woken body whose band neighbor
+    /// wakes through the ISLAND FLOOD — the reason a prebuilt awake
+    /// set needs no intra-pass growth: a wake source must be
+    /// band-adjacent to its sleeper, and band-adjacency is symmetric,
+    /// so any sleeper a just-woken body could reach is already in its
+    /// flooded island), asleep bodies holding authored velocity, the
+    /// movers-beside-sleepers mix, and the settled ladder — every
+    /// shape the wake decision's equivalence must survive (the
+    /// finding-6 action's own list: dense piles and mixed
+    /// sleep/moving worlds against the original solver).
+    fn wake_oracle_scenarios() -> Vec<(DynamicsWorld, Vec<KinematicPusher>)> {
+        let statics = CollisionWorld::new(0.0);
+        let mut scenarios = Vec::new();
+
+        // A dense sleeping pile — the stack battery's own two-crate
+        // island, settled by its own discipline — with a fast body
+        // band-contacting the base: the whole island wakes.
+        let mut pile = DynamicsWorld::new(config());
+        pile.add_body(&crate_spec([0.0, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        pile.add_body(&crate_spec([0.0, 1.5, 0.0], [0.0; 3]))
+            .unwrap();
+        settle(&mut pile, &statics);
+        pile.add_body(&crate_spec([1.0 + SKIN, 0.5, 0.0], [-3.0, 0.0, 0.0]))
+            .unwrap();
+        scenarios.push((pile, Vec::new()));
+
+        // The brush: the same shape below the wake speed — no wake.
+        let mut brush = DynamicsWorld::new(config());
+        brush
+            .add_body(&crate_spec([0.0, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        brush
+            .add_body(&crate_spec([0.0, 1.5, 0.0], [0.0; 3]))
+            .unwrap();
+        settle(&mut brush, &statics);
+        brush
+            .add_body(&crate_spec([1.0 + SKIN, 0.5, 0.0], [-0.01, 0.0, 0.0]))
+            .unwrap();
+        scenarios.push((brush, Vec::new()));
+
+        // The pusher impulse against a settled crate (the wake-gate
+        // test's own pusher form).
+        let mut pushed = DynamicsWorld::new(config());
+        pushed
+            .add_body(&crate_spec([0.0, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        settle(&mut pushed, &statics);
+        scenarios.push((pushed, vec![walking_player(0.5 + SKIN, WAKE_SPEED)]));
+
+        // The flood-redundancy arm: asleep X (id 0) holding authored
+        // velocity, band-adjacent asleep Y (id 1), and a pusher
+        // approaching X — X wakes by the pusher, Y by the flood.
+        let mut chained = DynamicsWorld::new(config());
+        chained
+            .add_body(&crate_spec([0.0, 0.5, 0.0], [0.1, 0.0, 0.0]))
+            .unwrap();
+        chained
+            .add_body(&crate_spec([1.0 + SKIN, 0.5, 0.0], [0.0; 3]))
+            .unwrap();
+        let chained = asleep_on_the_wire(chained);
+        assert!(chained.bodies().iter().all(|body| body.asleep()));
+        scenarios.push((
+            chained,
+            vec![KinematicPusher {
+                min: [-1.2 - SKIN, 0.0, -0.35],
+                max: [-0.5 - SKIN, 1.0, 0.35],
+                velocity: [0.3, 0.0, 0.0],
+            }],
+        ));
+
+        // The mix: a settled ladder beside two fast movers in their
+        // own lanes — sources exist, nothing wakes.
+        let mut mixed = settled_ladder(&statics, 10);
+        mixed
+            .add_body(&crate_spec([100.0, 0.5, 0.0], [2.0, 0.0, 0.0]))
+            .unwrap();
+        mixed
+            .add_body(&crate_spec([110.0, 0.5, 0.0], [2.0, 0.0, 0.0]))
+            .unwrap();
+        scenarios.push((mixed, Vec::new()));
+
+        // The settled ladder itself: no source at all.
+        scenarios.push((settled_ladder(&statics, 12), Vec::new()));
+        scenarios
+    }
+
+    /// The original wake pre-pass, verbatim: each sleeping body scans
+    /// EVERY body for an awake band-contacting source — the
+    /// per-sleeper full scan the quadratic ladder measured (Astra's
+    /// finding 6). Retired from the step path; kept as the reference
+    /// oracle the production pass is bit-compared against (the
+    /// tie-break law: an optimization that cannot prove identity
+    /// against the slower path does not land).
+    fn reference_wake_full_scan(world: &mut DynamicsWorld, pushers: &[KinematicPusher]) -> usize {
+        let DynamicsWorld {
+            bodies,
+            island_marks,
+            island_queue,
+            ..
+        } = world;
+        island_marks.iter_mut().for_each(|m| *m = false);
+        island_queue.clear();
+        let mut woken = 0;
+        for sleeper in 0..bodies.len() {
+            if !bodies[sleeper].asleep() || island_marks[sleeper] {
+                continue;
+            }
+            let (s_min, s_max) = bodies[sleeper].bounds();
+            let mut wake = false;
+            'sources: for pusher in pushers {
+                if let Some((axis, sign, _)) = prism_contact(s_min, s_max, pusher.min, pusher.max) {
+                    let v_n = sign as f32
+                        * (bodies[sleeper].velocity()[axis as usize]
+                            - pusher.velocity[axis as usize]);
+                    if v_n <= -WAKE_SPEED {
+                        wake = true;
+                        break 'sources;
+                    }
+                }
+            }
+            if !wake {
+                'awake: for other in 0..bodies.len() {
+                    if other == sleeper || bodies[other].asleep() {
+                        continue;
+                    }
+                    let (o_min, o_max) = bodies[other].bounds();
+                    if let Some((axis, sign, _)) = prism_contact(s_min, s_max, o_min, o_max) {
+                        let v_n = sign as f32
+                            * (bodies[sleeper].velocity()[axis as usize]
+                                - bodies[other].velocity()[axis as usize]);
+                        if v_n <= -WAKE_SPEED {
+                            wake = true;
+                            break 'awake;
+                        }
+                    }
+                }
+            }
+            if wake {
+                island_marks[sleeper] = true;
+                let component_start = island_queue.len();
+                island_queue.push(sleeper as u32);
+                flood_island(bodies, island_marks, island_queue, component_start);
+                for member in &island_queue[component_start..] {
+                    let body = &mut bodies[*member as usize];
+                    if body.asleep() {
+                        body.asleep = false;
+                        body.slow_ticks = 0;
+                        woken += 1;
+                    }
+                }
+            }
+        }
+        island_marks.iter_mut().for_each(|m| *m = false);
+        island_queue.clear();
+        woken
     }
 }

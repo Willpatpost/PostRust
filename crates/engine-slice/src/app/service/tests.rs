@@ -355,7 +355,10 @@ fn the_service_never_saves_a_revision_the_reopen_refuses() {
         kind: AssetKind::StaticMesh,
         hash: Hash::from_bytes(&4096u64.to_be_bytes().repeat(4)).unwrap(),
     };
-    let refusal = service.attach_asset(over).unwrap_err().to_string();
+    let refusal = service
+        .attach_asset(service.object().id, over)
+        .unwrap_err()
+        .to_string();
     assert!(
         refusal.contains("asset-reference count 4097")
             && refusal.contains("exceeds its maximum 4096"),
@@ -1022,7 +1025,7 @@ fn the_empty_scene_is_explicit_at_every_door() {
         .register_asset(AssetKind::StaticMesh, bytes)
         .unwrap()
         .reference;
-    let attach = reopened.attach_asset(reference).unwrap_err();
+    let attach = reopened.attach_asset(1, reference).unwrap_err();
     assert_eq!(
         attach,
         ServiceError::Refusal(
@@ -1322,12 +1325,14 @@ fn a_stale_structural_edit_refuses() {
     remove_scratch_root(&root);
 }
 
-/// D3, the walk-boundary witness: a structural revision is a
-/// revision boundary for the translation history — the recovery
-/// walk's pair-diff pairs an object only with ITSELF, so a
+/// D3 + P0-EDITOR-2, the walk-boundary witness: a structural
+/// revision is a revision boundary for the TRANSLATION history —
+/// the recovery walk pairs an object only with ITSELF, so a
 /// removal that changes which object the walk's first-object
 /// projection names mints no PHANTOM translation step for an
-/// object that never moved.
+/// object that never moved (the whole-document walk recovers the
+/// create and the removal as their OWN structural ops instead —
+/// the surviving object's translation never enters the history).
 #[cfg(feature = "presentation")]
 #[test]
 fn a_structural_boundary_mints_no_phantom_translation_step() {
@@ -1342,15 +1347,38 @@ fn a_structural_boundary_mints_no_phantom_translation_step() {
     // the second object — which never moved.
     service.remove_object(1).unwrap();
     service.close().unwrap();
-    let reopened = ProjectService::open(&dir).unwrap();
+    let mut reopened = ProjectService::open(&dir).unwrap();
+    let mut structural = 0;
+    while reopened.can_undo() {
+        let step = reopened.undo().unwrap();
+        assert!(step.applied);
+        assert!(
+            step.translation.is_none(),
+            "no translation step spans the structural boundary: the surviving \
+             object never moved"
+        );
+        assert!(
+            step.rotation.is_none() && step.scale.is_none(),
+            "no transform step spans the structural boundary"
+        );
+        structural += 1;
+    }
     assert_eq!(
-        reopened.undo_depth(),
-        0,
-        "no translation step spans the structural boundary: the surviving object never moved"
+        structural, 2,
+        "the create and the removal each recovered as their OWN structural op"
+    );
+    // The drained walk's end state (the LIFO walk restored the
+    // removal's inverse, then undid the create): the first object
+    // is back at its recorded value, and the pallet's create is
+    // undone — the object it minted is gone.
+    assert!(
+        reopened.object_with(2).is_none(),
+        "the create's undo removed the pallet (the structural walk's own end state)"
     );
     assert_eq!(
-        reopened.object_with(2).unwrap().translation,
-        [5.0, 0.0, 0.0]
+        reopened.object_with(1).unwrap().translation,
+        [0.0, 0.0, 0.0],
+        "the removal's inverse restored the first object at its recorded value"
     );
     reopened.close().unwrap();
     remove_scratch_root(&root);
@@ -2088,7 +2116,7 @@ fn archive_joint_acceptance_fixtures() {
         .reference;
     // Object 1 carries the shared reference; a real move records
     // a distinct translation.
-    service.attach_asset(shared).unwrap();
+    service.attach_asset(service.object().id, shared).unwrap();
     service
         .apply_edit(EditOp::MoveObject {
             id: 1,
@@ -3105,29 +3133,50 @@ fn parent_value_edits_follow_the_no_op_law_and_leave_history_honest() {
     assert_eq!(detached_reopened.object_with(child).unwrap().parent, None);
     detached_reopened.close().unwrap();
 
-    // History honesty (the #211 lesson, the recorded choice): a
-    // parent change is not a translation move — no undo pair
-    // in-session, and the reopened walk offers no phantom step.
+    // History honesty (the #211 lesson, carried through
+    // P0-EDITOR-2's whole-document walk): the parent edits recover
+    // as the COMBINED Reparent ops — the recorded parent ref and
+    // local triple restore together, never a phantom
+    // translation-only pair (and never invisible: the base tree's
+    // first-object projection dropped a non-first object's parent
+    // edits entirely, so this chain recovered nothing).
     #[cfg(feature = "presentation")]
     {
         let mut service = ProjectService::open(&dir).unwrap();
         assert_eq!(
             service.undo_depth(),
-            0,
-            "the parent edits minted no translation pair"
+            3,
+            "the attach, the detach, and the create each recover as their own op"
         );
+        // Newest first: the detach's inverse restores the parent
+        // edge and the local together, bit-exactly.
+        let step = service.undo().unwrap();
+        assert_eq!(step.object, Some(child));
+        assert_eq!(
+            service.object_with(child).unwrap().parent,
+            Some(root_id),
+            "the detach's inverse restored the parent edge"
+        );
+        assert_eq!(
+            service.object_with(child).unwrap().translation,
+            [1.0, 0.0, 0.0],
+            "the recorded local restored verbatim"
+        );
+        // An in-session parent edit mints no pair (the hub's record
+        // seam owns the in-session op — and the same-parent set
+        // here is the identity no-op besides).
         service.set_object_parent(child, Some(root_id)).unwrap();
         assert_eq!(
             service.undo_depth(),
-            0,
-            "an in-session parent edit mints no pair either"
+            2,
+            "the in-session parent edit minted no pair"
         );
         service.close().unwrap();
         let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(
             reopened.undo_depth(),
-            0,
-            "the reopened walk offers no phantom step for the parent edits"
+            4,
+            "the reopened walk serves the parent edits and the undo's own inverse append"
         );
         assert_eq!(reopened.object_with(child).unwrap().parent, Some(root_id));
         reopened.close().unwrap();
@@ -3898,6 +3947,290 @@ fn author1_d_the_reparent_world_preservation_boundary_is_measured() {
         service.object_with(huge_child).unwrap().parent,
         None,
         "the overflow refusal installed nothing"
+    );
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (C — the owner's third case, the codex probe
+/// `local_review_nonfirst_reopen`): the journal recovery diffs WHOLE
+/// documents — a non-first object's edits recover as their own undo
+/// steps in ACTUAL REVISION ORDER, so the newest revision (the
+/// child's reparent) is the FIRST undo offered, never an older
+/// first-object move silently served across it; the reparent's
+/// inverse restores the parent edge and the local together,
+/// bit-exactly. At the base tree the walk projected every revision
+/// onto the first object alone, so the child's reparent was
+/// invisible and the first undo moved object 1 back while object 2
+/// stayed attached (its world silently displaced).
+#[test]
+fn p0e2_c_multi_object_history_recovers_in_revision_order() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let first = service.object().id;
+    let second = service
+        .create_object("Child".to_owned(), [3.0, 0.0, 0.0])
+        .unwrap();
+    service.move_object(first, [2.0, 0.0, 0.0]).unwrap();
+    assert!(
+        service
+            .set_object_parent(second, Some(first))
+            .unwrap()
+            .changed
+    );
+    service.close().unwrap();
+
+    #[cfg_attr(
+        not(feature = "presentation"),
+        expect(
+            unused_mut,
+            reason = "the undo walk below is the presentation composition's alone"
+        )
+    )]
+    let mut service = ProjectService::open(&dir).unwrap();
+    // The recovery + undo walk is the presentation composition's
+    // history surface (the headless service battery runs the same
+    // open without it).
+    #[cfg(feature = "presentation")]
+    {
+        assert_eq!(
+            service.undo_depth(),
+            3,
+            "the move, the reparent, and the create each recover (their own steps)"
+        ); // The FIRST undo is the NEWEST revision — the child's reparent,
+        // restored parent + local together, bit-exactly.
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(
+            step.object,
+            Some(second),
+            "the newest revision is the child's reparent (never an older move across it)"
+        );
+        assert_eq!(service.object_with(second).unwrap().parent, None);
+        assert_eq!(
+            service.object_with(second).unwrap().translation,
+            [3.0, 0.0, 0.0],
+            "the reparent's inverse restored the recorded local bit-exactly"
+        );
+        assert_eq!(
+            service.object_with(first).unwrap().translation,
+            [2.0, 0.0, 0.0],
+            "the older move is untouched by the reparent's undo"
+        );
+        // The SECOND undo is the first object's move.
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(step.object, Some(first));
+        assert_eq!(
+            service.object_with(first).unwrap().translation,
+            [0.0, 0.0, 0.0],
+            "the move's inverse restored the born translation"
+        );
+        // The THIRD undo is the create itself — its own structural op
+        // (the undo REMOVES the minted object).
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(step.object, Some(second));
+        assert!(
+            service.object_with(second).is_none(),
+            "the create's inverse removed the minted object"
+        );
+        assert!(!service.can_undo(), "the recovered history drained exactly");
+    }
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (P0-EDITOR-2 PHASE 2 — the owner's item-4 authorized
+/// shape: reject newly authored zero scale through all editing
+/// paths): every scale EDIT door refuses a zero axis typed (the
+/// value op and the inspector's numeric commit — the gesture path
+/// already holds at zero, the F landing), while an EXISTING save
+/// that carries a zero scale still OPENS unchanged and repairs
+/// through the same door (the decode and the raw-save doors stay
+/// permissive — the repair is a nonzero value).
+#[cfg(feature = "presentation")]
+#[test]
+fn p0e2_trs_newly_authored_zero_scale_refuses_at_every_edit_door() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    // The value-op door: every zero-axis shape refuses typed,
+    // nothing appended.
+    let refusal = service.set_object_scale(id, [0.0, 1.0, 1.0]).unwrap_err();
+    assert!(
+        refusal.to_string().contains("cannot be zero"),
+        "the value op names the singular rule: {refusal}"
+    );
+    let refusal = service.set_object_scale(id, [2.0, 0.0, 2.0]).unwrap_err();
+    assert!(refusal.to_string().contains("cannot be zero"));
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [1.0, 1.0, 1.0],
+        "the refused edits installed nothing"
+    );
+    // The value-op door's control: the nonzero repair through the
+    // same door is accepted (the door refuses exactly the zero
+    // axis, never the scale itself).
+    service.set_object_scale(id, [2.0, 3.0, 4.0]).unwrap();
+    // An EXISTING save that carries a zero scale still OPENS
+    // unchanged and repairs through the same door (the decode and
+    // the raw-save doors stay permissive — the repair is a nonzero
+    // value).
+    let zero = {
+        let mut object = service.object_with(id).unwrap().clone();
+        object.scale = [0.0, 1.0, 1.0];
+        object
+    };
+    let edited = service.document().with_object(zero).unwrap();
+    service.save_document(&edited).unwrap();
+    service.close().unwrap();
+    let mut reopened = ProjectService::open(&dir).unwrap();
+    assert_eq!(
+        reopened.object_with(id).unwrap().scale,
+        [0.0, 1.0, 1.0],
+        "the existing zero-scale save opens unchanged (the decode stays permissive)"
+    );
+    reopened
+        .set_object_scale(id, [1.0, 1.0, 1.0])
+        .unwrap()
+        .changed
+        .then_some(())
+        .expect("the repair through the same door is accepted");
+    reopened.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (P0-EDITOR-2 PHASE 2 — the inverse-unavailable
+/// refusal): a SINGULAR new parent chain (a zero scale axis up it)
+/// makes the world-preserving local underivable — the reparent
+/// refuses typed BEFORE any arithmetic (nothing installed), and the
+/// repaired parent (a nonzero scale through the edit door) accepts
+/// the same reparent.
+#[cfg(feature = "presentation")]
+#[test]
+fn p0e2_trs_a_singular_parent_chain_refuses_the_reparent() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let parent = service.object().id;
+    let child = service
+        .create_object("Child".to_owned(), [1.0, 0.0, 0.0])
+        .unwrap();
+    // The singular parent: a raw-saved zero scale axis (the edit
+    // doors refuse authoring it — the raw save door is the
+    // existing-save form).
+    let singular = {
+        let mut object = service.object_with(parent).unwrap().clone();
+        object.scale = [1.0, 0.0, 1.0];
+        object
+    };
+    let edited = service.document().with_object(singular).unwrap();
+    service.save_document(&edited).unwrap();
+    let refusal = service
+        .set_object_parent(child, Some(parent))
+        .expect_err("the singular parent chain refuses the reparent");
+    assert!(
+        refusal.to_string().contains("singular"),
+        "the refusal names the inverse-unavailable rule: {refusal}"
+    );
+    assert_eq!(
+        service.object_with(child).unwrap().parent,
+        None,
+        "the refused op installed nothing"
+    );
+    assert_eq!(
+        service.object_with(child).unwrap().translation,
+        [1.0, 0.0, 0.0],
+        "the refused op installed NEITHER field"
+    );
+    // The repair: a nonzero scale through the edit door, then the
+    // same reparent accepts (the world preserved within the
+    // tolerance — the chain is translation-contributing again).
+    service.set_object_scale(parent, [1.0, 1.0, 1.0]).unwrap();
+    service.set_object_parent(child, Some(parent)).unwrap();
+    assert_eq!(service.object_with(child).unwrap().parent, Some(parent));
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (D — the owner's fourth case, the codex probe
+/// `local_review_descendant_world`): the reparent's
+/// world-preservation tolerance covers the ENTIRE affected subtree —
+/// a descendant whose composed world cannot be preserved within the
+/// 1e-3 per-axis tolerance refuses the op ATOMICALLY (nothing
+/// installed, descendant locals untouched), never the silent
+/// catastrophic displacement the base tree produced (the child at
+/// local X = 1 under a subtree rooted at X = 0 reparented under
+/// X = 1e8 SNAPPED to 0 — a 1.0 world error through the f32 chain
+/// sum). The room-scale control preserves the subtree exactly.
+#[test]
+fn p0e2_d_a_reparent_preserves_the_whole_subtree_within_the_tolerance() {
+    use crate::app::scene::composed_world_translation;
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let top = service
+        .create_object("Far".to_owned(), [100_000_000.0, 0.0, 0.0])
+        .unwrap();
+    let middle = service
+        .create_object("Middle".to_owned(), [0.0, 0.0, 0.0])
+        .unwrap();
+    let leaf = service
+        .create_object("Leaf".to_owned(), [1.0, 0.0, 0.0])
+        .unwrap();
+    service.set_object_parent(leaf, Some(middle)).unwrap();
+    let before = composed_world_translation(service.objects(), leaf).unwrap();
+    assert_eq!(before, [1.0, 0.0, 0.0]);
+
+    // The subtree's root reparents under the far parent: the f32
+    // chain cannot preserve the LEAF's world within 1e-3 — the op
+    // REFUSES atomically, naming the subtree displacement.
+    let refusal = service
+        .set_object_parent(middle, Some(top))
+        .expect_err("the subtree's displacement exceeds the tolerance");
+    assert!(
+        refusal.to_string().contains("tolerance"),
+        "the refusal names the tolerance boundary: {refusal}"
+    );
+    assert_eq!(
+        service.object_with(middle).unwrap().parent,
+        None,
+        "the refused op installed nothing"
+    );
+    assert_eq!(
+        service.object_with(middle).unwrap().translation,
+        [0.0, 0.0, 0.0],
+        "the refused op installed NEITHER field"
+    );
+    assert_eq!(
+        service.object_with(leaf).unwrap().translation,
+        [1.0, 0.0, 0.0],
+        "the descendant local is untouched"
+    );
+    let after = composed_world_translation(service.objects(), leaf).unwrap();
+    assert!(
+        (after[0] - before[0]).abs() <= 1e-3,
+        "the refusal preserved the subtree's composed worlds: {after:?}"
+    );
+
+    // The room-scale control: the same reparent under a near parent
+    // preserves the WHOLE subtree within the tolerance.
+    let near = service
+        .create_object("Near".to_owned(), [10.0, 0.0, 0.0])
+        .unwrap();
+    service.set_object_parent(middle, Some(near)).unwrap();
+    let after = composed_world_translation(service.objects(), leaf).unwrap();
+    assert!(
+        (after[0] - before[0]).abs() <= 1e-3,
+        "the room-scale reparent preserved the leaf's world: {after:?}"
+    );
+    assert_eq!(
+        service.object_with(leaf).unwrap().translation,
+        [1.0, 0.0, 0.0],
+        "the accepted reparent kept the descendant local verbatim"
     );
     service.close().unwrap();
     remove_scratch_root(&root);

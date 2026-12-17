@@ -2,22 +2,24 @@
 
 **Status: RATIFIED WITH AMENDMENTS (the owner directive of 2026-12-18, §3 —
 choice (b); the full text preserved at
-`~/.local/state/opencode/owner-directive-2026-12-18.txt`). NO enforcement
-has landed yet:** this document and its control-plane entries now carry the
-ratified forms; the L1+L2 enforcement lane is AUTHORIZED FOLLOWING THIS
-DOCUMENT'S LANDING (Stage 2 — one writer with the checkpoint-anchor probe G,
-per the directive's coordination rule on shared files). Every amendment is
-marked **[RATIFIED-AMENDED]** below; anything not so marked stands as
-proposed-and-accepted. Any future checkpoint format evolution stays
-EXPLICIT — a versioned contract, never a silent widening.
+`~/.local/state/opencode/owner-directive-2026-12-18.txt`). THE STAGE-2
+ENFORCEMENT HAS LANDED** for L1, L2, G, and the owner's Finding 3 (the
+follow-up PR on `ee/restore-limits-enforcement`, RED-first, per §4's
+ratified plan — see the DECISIONS enforcement record); L3 still binds the
+v2-anchor crossing landing; the L5/L6 follow-up inventory (the full-report
+reads, the asset reads, the checkpoint-dir growth — starting from §1 P5/P2's
+recorded observations) remains its own measured-proposal deliverable. Any
+future checkpoint format evolution stays EXPLICIT — a versioned contract,
+never a silent widening.
 
 This document is the charter's whole deliverable (the 2026-12-15 standing ruling:
 "explicit production restore limits are the selected policy; authorize the
 restore-path inventory, measured limit proposal and implementation plan; bring the
 proposed numerical limits and compatibility evidence back for ratification before
-enforcement"). Nothing in this PR changes a single byte of behavior — the tree is
-docs-only. The ratification gate has been MET for the forms below; the enforcement
-follows as its own reviewed lane.
+enforcement"). The ORIGINAL delivery (PR #287) was docs-only — zero behavior
+change; the ratification gate was MET before any enforcement. The Stage-2
+enforcement (the follow-up PR on `ee/restore-limits-enforcement`) then landed
+exactly §4's ratified plan for L1, L2, G, and Finding 3.
 
 **Provenance.** Tree `ed5588b1` (worktree `/home/coder/PostRust-d2f24`, branch
 `ee/restore-limits-inventory`), rustc 1.99.1, `CARGO_TARGET_DIR=/tmp/opencode/target-d2f24`,
@@ -334,6 +336,21 @@ REJECTED or reported divergent AT 90; fingerprints/valid packages preserved;
 goes BACK TO THE OWNER BEFORE IMPLEMENTATION**). G's reproduction lives in the
 codex probe patch (`~/.local/state/opencode/codex-probes-f30aeea0.patch`).
 Future checkpoint format evolution stays EXPLICIT (versioned, never silent).
+
+**STAGE 2 LANDED** (the follow-up PR on `ee/restore-limits-enforcement`,
+RED-first, no format change anywhere): L1 (the 124-byte ceiling at both doors,
+`RestoreDynamicsError::OverBudget`, the two-body witness re-pointed per the
+owner's precedence ruling with the admission-layer arm preserved); L2 (the
+`342 + 26·boundary` ceiling with checked arithmetic and the typed overflow
+refusal at `restore_checkpoint`'s head, plus the BOUNDED FILE READ in
+`seek_anchor` — the whole-file-read defect closed); G (the anchor's
+continuation-state validation: the verified reconstruction from the report's
+own segment table, the `driver-look` divergence domain reporting AT the
+boundary — format-free, exactly the directive's sanctioned option); Finding 3
+(the dense-identity admission gates in `DynamicsWorld::decode` — the gapped
+counter and the holed id refuse typed, the appended body can no longer be
+minted unretrievable). The RED captures at the pre-lane base
+(`d5295106`) are retained in the lane's evidence directory.
 
 Sequencing: L1+L2+G are one lane on the shared `replay_checkpoint.rs`/`play.rs`
 surfaces (the one-writer rule); L3 binds the v2-anchor landing (its own brief,

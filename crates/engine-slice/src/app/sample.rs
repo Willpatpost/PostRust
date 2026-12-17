@@ -229,7 +229,7 @@ fn generate_sample_project(target: &Path, mesh: &Path) -> Result<AssetRef, Strin
         .map_err(|error| format!("Register the mesh. {error}"))?
         .reference;
     project
-        .attach_asset(reference)
+        .attach_asset(project.object().id, reference)
         .map_err(|error| format!("Attach the mesh reference. {error}"))?;
     let (id, translation) = {
         let object = project.object();

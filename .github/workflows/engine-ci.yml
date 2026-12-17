@@ -1728,11 +1728,21 @@ jobs:
           # (replay2, 2026-12-16) The checkpoint-restore
           # accounting witnesses +3 (platform-uniform): MEASURED
           # 797/2/25 at 877132b7; Darwin composes 723 -> 726.
-          expected=797
+          # (spineperf, 2026-12-18) Astra finding 6's witnesses +3
+          # (the ladder + pair-law + the original-algorithm oracle;
+          # platform-uniform, zero cfg gates): MEASURED 800/2/25 at
+          # 3e6dbf79; Darwin composes 726 -> 729.
+          # (orchestrator repair, 2026-12-19) The chain composition's
+          # split Darwin case (an orphaned ignored/results override +
+          # a stray fi — the CI bash syntax error on all three core
+          # shards) repaired by adopting MAIN's step structure verbatim
+          # w/ the composed values only: core 801 (spineperf's 800 +
+          # the F3 +1), Darwin 730.
+          expected=801
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=726
+            expected=730
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
@@ -3071,14 +3081,25 @@ jobs:
           # synced head) with the workflow's own awk incl. the --doc
           # leg; Windows composes 1003 -> 1022; the heavy sum
           # 1370 -> 1389.
-          expected=1026
+          # (p0e2, 2026-12-18) The protect-authored-work arc's
+          # witnesses +20 (A–F + the amended findings 4/5; renames
+          # net 0; platform-uniform, zero cfg gates; the sqlite
+          # battery's +2 rides the unpinned E10 leg): MEASURED
+          # 1046/53/63 at 4e030692; Windows composes 1022 -> 1042;
+          # the heavy sum 1389 -> 1409.
+          # (trs-stage-1 repair, 2026-12-19) The TRS composition-core
+          # witnesses +8 + the staged-seal witness +1 composed on
+          # main 7a70d3d0 (the #293 landing's g1 1050): the composed
+          # target 1059/53/63 (MEASURED at the repair head); Windows
+          # composes 1046 -> 1055; the heavy sum 1413 -> 1422.
+          expected=1059
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): 1026 - 7 + 3 = 1022. Linux is the canonical count,
+          # only): (trs-stage-1 repair) 1059 - 7 + 3 = 1055. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3090,7 +3111,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1022 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1055 ;;
           esac
           expected_ignored=53
           expected_results=63

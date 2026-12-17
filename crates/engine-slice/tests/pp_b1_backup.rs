@@ -3793,7 +3793,9 @@ fn an_asset_bearing_campaign_backs_up_carries_and_restores_its_art() {
     // distinct translation. Object 2 carries BOTH references — two
     // references to the shared content plus another distinct
     // payload (the joint-acceptance shape).
-    service.attach_asset(shared_ref).unwrap();
+    service
+        .attach_asset(service.object().id, shared_ref)
+        .unwrap();
     service
         .apply_edit(EditOp::MoveObject {
             id: 1,
@@ -4247,7 +4249,9 @@ fn an_injected_restore_sync_failure_accounts_for_every_created_file() {
         .register_asset(AssetKind::StaticMesh, distinct_bytes.clone())
         .unwrap()
         .reference;
-    service.attach_asset(shared_ref).unwrap();
+    service
+        .attach_asset(service.object().id, shared_ref)
+        .unwrap();
     let second = service
         .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
         .unwrap();
@@ -4355,7 +4359,9 @@ fn a_dangling_symlink_at_an_asset_destination_refuses_and_never_touches_it() {
         .unwrap()
         .reference;
     assert_eq!(distinct_ref.hash, distinct);
-    service.attach_asset(shared_ref).unwrap();
+    service
+        .attach_asset(service.object().id, shared_ref)
+        .unwrap();
     let second = service
         .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
         .unwrap();
@@ -4471,7 +4477,9 @@ fn an_injected_asset_publication_failure_leaves_no_staged_payload() {
         )
         .unwrap()
         .reference;
-    service.attach_asset(shared_ref).unwrap();
+    service
+        .attach_asset(service.object().id, shared_ref)
+        .unwrap();
     let second = service
         .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
         .unwrap();
