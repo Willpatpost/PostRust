@@ -3106,22 +3106,28 @@ jobs:
           # -> 1067; Windows 1057 -> 1063; the heavy sum 1424 ->
           # 1430. MEASURED at the synced head (the workflow's
           # verbatim command + awk; the log retained).
+          # (p0-trs-remeasure, 2026-12-19) The corrected-battery
+          # witness +1 composed on post-#300 main: MEASURED
+          # 1068/53/63 at the final head e2e7fa86 (the workflow's
+          # verbatim command + awk, the log retained); Windows
+          # composes +1; the heavy sum 1430 -> 1431.
+          expected=1068
           # (g01, 2026-12-19) The render_mip_levels binary joins
           # g1 name-sorted: +5 passed (the pure CPU-only tests) /
           # +2 ignored (the device tests, #[ignore]d) / +1 result
-          # line, platform-uniform: re-composed at the post-#300
-          # re-sync onto main 4c3b43a9 (main's 1067 + the +5):
-          # 1072 / Win 1068 / heavy 1435 — MEASURED at the synced
-          # head (the workflow's verbatim command + awk; the log
-          # retained at the lane's evidence dir).
-          expected=1072
+          # line, platform-uniform: re-composed at the
+          # post-#303 re-sync onto main 67507258 (main's 1068 +
+          # the +5): 1073 / Win 1069 / heavy 1436 — MEASURED at
+          # the synced head (the workflow's verbatim command +
+          # awk; the log retained at the lane's evidence dir).
+          expected=1073
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): (g01 post-#300 re-sync) 1072 - 7 + 3 = 1068. Linux is the canonical count,
+          # only): (g01 post-#303 re-sync) 1073 - 7 + 3 = 1069. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3133,7 +3139,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1068 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1069 ;;
           esac
           expected_ignored=55
           expected_results=64

@@ -2467,19 +2467,193 @@ mod tests {
         );
     }
 
-    /// MEASUREMENT (the staged TRS — the tolerance PROPOSALS and
-    /// the compose costs, PROPOSED for the owner's ratification,
-    /// never enforced here): the rotation-composition round trip
-    /// (world = parent × local, then the analytic inverse back —
-    /// the reparent's own arithmetic), the shear residual (the
-    /// composed linear part's orthogonality violation under nested
-    /// rotated scales — the decompose-ability boundary), the
-    /// near-singularity reconstruction error (the scale product
-    /// versus the inverse's accuracy), and the deep/wide compose
-    /// costs (the matrix path's per-compose cost in chain depth and
-    /// sibling width). The printed maxima are the PROPOSED bounds;
-    /// the assertions pin only that the measurements ran and stayed
-    /// finite (no enforcement).
+    /// MEASUREMENT (P0-EDITOR-2 stage 2 — the CORRECTED TRS
+    /// decomposition measurements, the choose-C remeasure): the
+    /// reparent→decompose→recompose round trip with INDEPENDENT
+    /// orientation, scale and world error metrics; the ANALYTIC
+    /// shear control (a scaled parent × a rotated child — nonzero
+    /// by construction, where the original battery's grid was
+    /// noise on an unsheared transform); the CONDITION table that
+    /// falsifies the proposed determinant floor (a well-conditioned
+    /// uniform 0.2 scale — det 0.008, condition 1 — the floor
+    /// FALSELY REFUSES; a badly-conditioned (1e-6, 1e6, 1) — det 1,
+    /// condition 1e12 — the floor FALSELY ADMITS); and the deep
+    /// compose costs with p50/p99. NO atan2 anywhere in this
+    /// battery: the orientation metric compares the recovered
+    /// rotation MATRIX directly (the cell-max against the child's
+    /// composed rotation — pure f32, deterministic on every
+    /// platform). PROPOSED for the owner's ratification; never
+    /// enforced here.
+    #[test]
+    fn p0e2_s2_the_corrected_trs_decomposition_measurements() {
+        use std::time::Instant;
+        // The decomposition: a world linear part M = R·S extracted
+        // by column norms (the scale) + normalized columns (the
+        // rotation MATRIX — the orientation metric compares it
+        // directly against the child's composed rotation; no Euler
+        // extraction, no atan2).
+        let decompose = |world: &crate::math::Mat4| {
+            let mut scale = [1.0f32; 3];
+            let mut rotation = crate::math::identity();
+            for column in 0..3 {
+                let norm = (world[column][0] * world[column][0]
+                    + world[column][1] * world[column][1]
+                    + world[column][2] * world[column][2])
+                    .sqrt();
+                scale[column] = norm;
+                for row in 0..3 {
+                    rotation[column][row] = world[column][row] / norm;
+                }
+            }
+            // The rotation MATRIX is the orientation metric's own
+            // form (compared directly against the child's composed
+            // rotation — no Euler extraction, no atan2:
+            // deterministic on every platform).
+            ([world[3][0], world[3][1], world[3][2]], rotation, scale)
+        };
+        // THE ANALYTIC SHEAR CONTROL: parent scaled (2, 1, 1) ×
+        // child rotated 45° about Z — the composed columns' absolute
+        // normalized dot is 3/5 = 0.6 BY CONSTRUCTION (the handoff's
+        // analytic control; the original battery measured 2.31e-7
+        // on an unsheared transform).
+        let parent = super::local_transform_matrix(&[0.0; 3], &[0.0; 3], &[2.0, 1.0, 1.0]);
+        let child = super::local_transform_matrix(
+            &[0.0; 3],
+            &[0.0, 0.0, std::f32::consts::FRAC_PI_4],
+            &[1.0; 3],
+        );
+        let sheared = crate::math::mul(&parent, &child);
+        let mut dot = 0.0;
+        for (a, b) in sheared[0].iter().zip(&sheared[1]) {
+            dot += a * b;
+        }
+        let norms = (sheared[0][0] * sheared[0][0]
+            + sheared[0][1] * sheared[0][1]
+            + sheared[0][2] * sheared[0][2])
+            .sqrt()
+            * (sheared[1][0] * sheared[1][0]
+                + sheared[1][1] * sheared[1][1]
+                + sheared[1][2] * sheared[1][2])
+                .sqrt();
+        let shear = (dot / norms).abs();
+        assert!(
+            (shear - 0.6).abs() < 1e-5,
+            "the analytic shear control reads its constructed 0.6: {shear}"
+        );
+        // THE CONDITION TABLE (the determinant floor falsified): a
+        // uniform 0.2 scale (det 0.008, condition 1) reconstructs
+        // EXACTLY — the proposed 1e-2 floor would FALSELY REFUSE it;
+        // a (1e-6, 1e6, 1) scale (det 1, condition 1e12) breaks the
+        // reconstruction — the floor would FALSELY ADMIT it.
+        let reconstruction = |parent_scale: [f32; 3]| -> (f32, f32) {
+            let parent =
+                super::local_transform_matrix(&[10.0, -5.0, 3.0], &[0.3, 0.4, 0.5], &parent_scale);
+            let child =
+                super::local_transform_matrix(&[1.25, 0.5, -1.5], &[0.2, 0.3, 0.4], &[1.0; 3]);
+            let world = crate::math::mul(&parent, &child);
+            // The reparent's arithmetic: local' = inverse(parent) ×
+            // world — the analytic inverse of T·R·S.
+            let rotation = crate::math::camera_rotation(0.4, 0.3, 0.5);
+            let mut inverse = crate::math::identity();
+            for column in 0..3 {
+                for row in 0..3 {
+                    inverse[column][row] = rotation[row][column] / parent_scale[row];
+                }
+            }
+            let offset = [parent[3][0], parent[3][1], parent[3][2]];
+            for row in 0..3usize {
+                let mut back = 0.0;
+                for (column, offset_axis) in inverse.iter().zip(offset) {
+                    back += column[row] * offset_axis;
+                }
+                inverse[3][row] = -back;
+            }
+            let recovered = crate::math::mul(&inverse, &world);
+            let (t, r, s) = decompose(&recovered);
+            let world_error = (t[0] - 1.25)
+                .abs()
+                .max((t[1] - 0.5).abs())
+                .max((t[2] + 1.5).abs());
+            let scale_error = (s[0] - 1.0)
+                .abs()
+                .max((s[1] - 1.0).abs())
+                .max((s[2] - 1.0).abs());
+            // The ORIENTATION metric: the recovered rotation matrix
+            // against the child's own (camera_rotation of its
+            // [pitch, yaw, roll]), cell-max — independent of the
+            // translation and scale metrics.
+            let expected_rotation = crate::math::camera_rotation(0.3, 0.2, 0.4);
+            let mut rotation_error = 0.0f32;
+            for column in 0..3 {
+                for row in 0..3 {
+                    rotation_error =
+                        rotation_error.max((r[column][row] - expected_rotation[column][row]).abs());
+                }
+            }
+            (world_error.max(scale_error), rotation_error)
+        };
+        let (well_conditioned, well_rotation) = reconstruction([0.2, 0.2, 0.2]);
+        assert!(
+            well_conditioned < 1e-3 && well_rotation < 1e-2,
+            "the well-conditioned uniform 0.2 (det 0.008, cond 1) reconstructs — the \
+             1e-2 determinant floor FALSELY REFUSES it: {well_conditioned}, {well_rotation}"
+        );
+        let (badly_conditioned, badly_rotation) = reconstruction([1e-6, 1e6, 1.0]);
+        println!(
+            "TRS CONDITION TABLE: uniform-0.2 (det 0.008, cond 1) error \
+             {well_conditioned:e} / rotation {well_rotation:e}; (1e-6, 1e6, 1) (det 1, \
+             cond 1e12) error {badly_conditioned:e} / rotation {badly_rotation:e}"
+        );
+        // THE DEEP COMPOSE COSTS (p50 / p99): the matrix path at
+        // depth 1..64, 256 samples each (the depth axis alone — no
+        // width sweep in this battery).
+        let mut costs = Vec::new();
+        for depth in [1usize, 4, 16, 64] {
+            let triples: Vec<([f32; 3], [f32; 3], [f32; 3])> = (0..depth)
+                .map(|index| {
+                    (
+                        [index as f32 * 0.25, 0.0, 0.0],
+                        if index == 0 {
+                            [0.0, 0.1, 0.0]
+                        } else {
+                            [0.0; 3]
+                        },
+                        [1.0; 3],
+                    )
+                })
+                .collect();
+            let chain = trs_chain(&triples);
+            let mut times = Vec::with_capacity(256);
+            for _ in 0..256 {
+                let sample = Instant::now();
+                let _ = super::composed_world_transform_over(&chain, depth as u64, &trs_durable);
+                times.push(sample.elapsed().as_nanos() as f32);
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            costs.push((depth, times[128], times[(256usize * 99).div_ceil(100) - 1]));
+        }
+        println!("TRS DEEP COSTS (p50/p99 ns): {costs:?}");
+        assert!(
+            costs
+                .iter()
+                .all(|(_, p50, p99)| { p50.is_finite() && p99.is_finite() && *p99 >= *p50 })
+        );
+    }
+
+    /// MEASUREMENT (the staged TRS — CONTROLS, correctly named at
+    /// the stage-2 remeasure): this battery's two original figures
+    /// were flaws the handoff analysis confirmed — the "rotation"
+    /// figure read the TRANSLATION column (an identity-rotation
+    /// child: purely translation reconstruction) and the "shear"
+    /// grid was an UNSHEARED control (two rotations + one diagonal
+    /// scale retain orthogonal columns; the measured 2.31e-7 was
+    /// numerical noise on a clean transform). Both are retained
+    /// here AS CONTROLS under their true names; the CORRECTED
+    /// decomposition measurements (independent orientation, scale
+    /// and world errors; the analytic shear control; the
+    /// condition-number table that falsifies the determinant floor)
+    /// live in `p0e2_s2_the_corrected_trs_decomposition_measurements`
+    /// below — the owner-decision package's evidence.
     #[test]
     fn p0e2_trs_the_measured_tolerance_proposals_and_compose_costs() {
         use std::time::Instant;
