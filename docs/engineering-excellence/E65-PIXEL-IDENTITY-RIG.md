@@ -379,9 +379,12 @@ corner/orientation/scene-separation routes draw it). Closing the
 overlay gap requires a focused test-only fixture that builds both
 legacy pipelines and draws with them — a commission for a future
 lane, isolated and identical across the comparison trees; it is NOT
-silently assumed away here. If you (the owner) require the fixture
-before sign-off, mark the verdict line accordingly; the scene pair
-and the compiler proof stand on their own either way.
+silently assumed away here. **THE EXPLICIT OPEN COVERAGE ITEM (the
+owner's eight-item brief): the unused legacy overlay pair is NOT
+qualified until that focused physical test exists and passes — it
+must NEVER be claimed as passed, and the pair must not be enabled in
+production until it is.** The scene pair and the compiler proof stand
+on their own either way.
 
 **C1 — render_orientation** (scene.vert/frag through the region + demo-scene
 geometry; overlay.vert/frag through the glyph chain — the orientation pixel
