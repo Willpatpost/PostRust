@@ -3099,20 +3099,29 @@ jobs:
           # from the CI actuals at 3945475 (all three platforms
           # uniform); Windows composes 1055 -> 1057; the heavy sum
           # 1422 -> 1424.
+          # (r3 chain hop, 2026-12-19) The R02 arc composed onto
+          # post-#299 main 4c51f699: the nonfinite-admission +
+          # policy-byte witnesses +4 and the look-gate fold +2
+          # (platform-uniform, zero cfg gates) compose main's 1061
+          # -> 1067; Windows 1057 -> 1063; the heavy sum 1424 ->
+          # 1430. MEASURED at the synced head (the workflow's
+          # verbatim command + awk; the log retained).
+          expected=1067
           # (g01, 2026-12-19) The render_mip_levels binary joins
           # g1 name-sorted: +5 passed (the pure CPU-only tests) /
           # +2 ignored (the device tests, #[ignore]d) / +1 result
-          # line, platform-uniform: the composed 1066/55/64 at the
-          # synced head d6ad014f; Windows composes 1057 -> 1062;
-          # the heavy sum 1424 -> 1429.
-          expected=1066
+          # line, platform-uniform: re-composed at the post-#300
+          # re-sync onto main 4c3b43a9 (main's 1067 + the +5):
+          # 1072 / Win 1068 / heavy 1435 — MEASURED at the synced
+          # head (the workflow's verbatim command + awk).
+          expected=1072
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): (trs-stage-1 repair) 1066 - 7 + 3 = 1062. Linux is the canonical count,
+          # only): (g01 post-#300 re-sync) 1072 - 7 + 3 = 1068. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3124,7 +3133,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1062 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1068 ;;
           esac
           expected_ignored=55
           expected_results=64

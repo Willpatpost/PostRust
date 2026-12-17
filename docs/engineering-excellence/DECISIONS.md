@@ -5800,6 +5800,135 @@ verbatim — pre-e6-4 figures stay dated by tree).**
    tracked src files, 414,014 physical lines; the 9th file is
    4,652, below the bar).
 
+---
+
+## R02-REPLAY-NAN-ANCHOR — the replay doors' nonfinite + anchor-policy rulings (2026-12-19, at `effbc385`/`9a1cf3be` on `ee/replay-nan-anchor`; the owner's handoff items 1+2, the TOCTOU review of item 3)
+
+**The defects.** (1) A report whose `snapshot: crate-translation`
+word carries nonfinite f32 bits (NaN `7fc00000`, ±inf) decodes — the
+word is eight lowercase hex characters — but the session it names
+cannot exist: `PlaySession::start`'s authored crate refuses the
+non-finite center at body admission
+(`DynamicBody::admit` → `BodyAdmissionError::NonFinite`), so in debug
+the spawn-form `debug_assert` fires and in release the invariant
+crate body is silently absent and `session_crate`'s `expect`
+panics at the first composed tick (`app/play.rs:298:10`, exit 101 —
+the handoff's demonstrated shape, reproduced at BOTH doors: the
+full verify's `PlaySession::start(report.snapshot)` and the seek
+path's tick-0 anchor, the same unguarded call). The refusal escaped
+the verdict contract entirely. (2) The seek anchor's
+continuation-state validation (G, the D2-F-24 Stage-2 record above)
+compared six fields but not the TRACE-RECORDING POLICY byte the
+checkpoint wire carries at the driver block's +145 (file offset 333
+on a boundary-90 file): corrupting ONLY that byte left the
+exact-boundary seek reporting `match` exit 0 (the boundary's own
+digests still matched; the policy touched nothing the comparison
+read) with the first divergence surfacing only at tick 91 — an
+incompatible recording policy is continuation-affecting state (a
+resumed recorder that stops appending trace entries diverges from
+the report's per-tick digests on the FIRST replayed tick) and must
+fail AT the anchor.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **THE NONFINITE ADMISSION LIVES AT THE PARSE BOTH DOORS SHARE.**
+   The gate is the strict report parse (`replay_report.rs`), not the
+   `PlaySession::start` signature: the seek verifier already runs
+   the full verify's admission sequence verbatim
+   (`load_and_admit`), so one gate closes both doors before any
+   session state exists — and the refusal class is the EXISTING
+   schema family (`Verdict::Schema`/`Malformed`, exit 3, the same
+   class a non-hex word already takes), so no verdict class, output
+   line shape, or exit code is added (valid packages carry finite
+   words only; the recorder writes the canonical translation's
+   bits). The constructor-signature alternative (a `Result`
+   return) was rejected: every other `PlaySession::start` caller
+   passes authored or fixture constants already admitted finite
+   (the editor's numeric door filters `is_finite` at parse; the
+   CLI's `--app move` likewise), so the reachable class is the
+   package door alone — a signature ripple through the hub, the
+   fixtures, and every battery would buy zero new coverage.
+2. **EVERY f32 WORD THE REPORT CARRIES TOWARD THE SIMULATION IS
+   GATED — THE SCRIPT'S LOOK PAIR INCLUDED.** The snapshot's three
+   axes and each segment's look-yaw/look-pitch refuse typed on any
+   nonfinite bit. The engine's own CORE-04 sanitation
+   (`finite_or_zero` at every look application seam — the pending
+   buffer, `step_player`, the presentation read) is retained for
+   the LIVE input path; a PACKAGE is a recorded artifact, and its
+   words are either a faithful record or a typed refusal — never a
+   laundered replay (on the canonical script a NaN look word is
+   behaviorally identical to the honest zero delta, so without the
+   gate a doctored script word would verify `match`; the digests
+   bind execution truthfully, but the owner's requirement is a
+   typed rejection of ALL nonfinite inputs before simulation, and
+   the gate satisfies it literally). Checkpoint-carried nonfinite
+   floats stay fail-closed WITHOUT new gates: a NaN player state
+   cannot satisfy the restore's state==last-trace-entry consistency
+   (`NaN != NaN`), a NaN pending/look word diverges bit-wise from
+   the expected continuation AT the anchor, and the dynamics
+   admission refuses non-finite body fields typed
+   (`BodyAdmissionError::NonFinite`).
+3. **THE TRACE POLICY JOINS `DriverContinuation` — THE G SHAPE,
+   FORMAT-FREE.** The comparison struct (never the wire) gains
+   `record_trace`; `continuation()` carries the driver's policy;
+   `expected_scripted_continuation` derives it ON (the recorder's
+   scripted path never disables per-tick recording — the driver
+   constructs trace-on and only the interactive loops turn it off,
+   `set_trace_recording`'s every caller enumerated); the anchor
+   comparison and the divergence payload (`t1`/`t0`) cover it. A
+   doctored policy byte reports `Execution` divergence AT the
+   boundary in the `driver-look` domain — the DIVERGENCE form, not
+   a new refusal class, mirroring G's owner-sanctioned shape (the
+   wire is unchanged; every recorder-produced checkpoint and every
+   valid legacy package still admits — the byte-stability and
+   double-record batteries pin it).
+4. **THE CONTINUATION-AFFECTING FIELD ENUMERATION IS CLOSED AT
+   SOURCE** (the charter's "check ALL continuation-affecting
+   fields"): the trace digest covers the state's
+   position/velocity/on-ground/camera-mode and the whole history at
+   the boundary; the G fold covers yaw/pitch; the policy comparison
+   covers `record_trace` (this lane); the dynamics digest covers
+   the world; the restore's accounting invariants plus the
+   `Counters` boundary check pin the counters. OUT of the class,
+   with reasons: `previous_state` is presentation-only (E9: no
+   simulation or digest surface reads it; each tick overwrites it),
+   and the driver's `refused_steps`/`headless_ticks` are
+   accounting-only on the verify drive (the session's intent
+   closure is row-indexed; `run_headless`'s own index parameter is
+   ignored by the session's drive) — a doctored value in either
+   yields an honest `match` over a field nothing on the verified
+   path reads.
+5. **THE METADATA-VS-READ TOCTOU: REVIEWED, REPORTED, NOT
+   IMPLEMENTED** (the charter's verb for item 3; the handoff's
+   "REVIEW, then owner"). The gap is real: the L2 bounded read is
+   stat (`fs::metadata`) → ceiling → refuse → `std::fs::read`, and
+   the read opens the path fresh and allocates by the file's ACTUAL
+   size at read time — a grow-or-replace between the stat and the
+   read exceeds the intended allocation bound (the VERDICT is never
+   wrong: `restore_checkpoint` re-checks the bytes against the same
+   ceiling, so oversized content refuses `OverBudget` after the
+   read; the escape is the allocation). The owner's named fix shape
+   is confirmed FORMAT-FREE and ready: one opened handle (the inode
+   pinned against replacement), a read capped at the ceiling plus
+   exactly ONE overflow byte (growth caught, allocation bounded),
+   the existing `OverBudget` class carrying the refusal — existing
+   batteries unmoved (a padded file's stat already refuses
+   pre-open). The ~10-line implementation confined to `seek_anchor`
+   dispatches on the owner's word; the review + spec live at
+   `~/.local/state/opencode/replay3-evidence/README.md`.
+
+**The evidence.** RED `effbc385` (5/5 failing at `7bc43b19`: the
+lib charter shape + the sweep's seventh arm reporting `match` over
+the doctored policy byte; the CLI policy witness exit 0; both
+nonfinite doors exit 101 — debug at `play.rs:535`, release captured
+at `play.rs:298:10`); fix `9a1cf3be`; the gate logs at the head in
+`~/.local/state/opencode/replay3-evidence/` (suites, clippy ×3, doc
+legs, the g1 count measurement). Count movement (+4, all in the g1
+shard, platform-uniform): engine-slice lib 655→656, replay_seek
+9→11, replay_transfer 12→13; engine-core 522 unmoved.
+
+---
+
 ## G01-COOK-BOUNDARY — the source→offline cook→runtime design + the rendered mip fixture + the one-shop experiment (2026-12-17, lane-recorded on `ee/g01-cook`; the owner's ruling 6 "choose B")
 
 **The design.** The full architecture record lives at
