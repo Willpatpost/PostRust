@@ -5928,6 +5928,157 @@ shard, platform-uniform): engine-slice lib 655→656, replay_seek
 9→11, replay_transfer 12→13; engine-core 522 unmoved.
 
 ---
+## DEAUTH-ATAN2 — the deterministic angle recovery (the owner's handoff item-2 choose-A; lane-recorded on `ee/deterministic-atan2`)
+
+**The directive** (the Dec-16 handoff's Pod-brief item 2, the
+owner's word): "Deterministic authoring — choose A. Implement
+bounded-error in-tree `atan2` using existing conventions. Cover
+signed zero, quadrants, ±π and snap boundaries. Trace camera and
+pointer math, including host `tan` and `hypot`. Compare identical
+camera, extent, pointer events, snap, saved bytes and reload on
+Windows, Linux and macOS. Mark missing evidence open." This entry
+records the four deliverables and their rulings; the trace's own
+in-source home (the census, the dispositions, the protocol) is
+engine-slice `app::input_math`'s module banner, and the contract's
+home is engine-core `trig`'s banner.
+
+**Ruling 1 — the in-tree atan2 (engine-core `trig`, re-exported at
+the crate root beside `sin_cos`).** The `sin_cos` construction
+discipline, verbatim: f32 in, exact f64 widening, fixed-order
+correctly rounded IEEE `f64` arithmetic (no contraction), ONE
+`f64 → f32` narrowing — bit-portable on every platform, debug and
+release, no platform-VARIANT trig libm on the path. The tables are
+FDLIBM `e_atan2.c 1.3 95/01/18` and `s_atan.c 1.3 95/01/18`
+transcribed the `sin_cos` way (verbatim decimals, the battery
+pinning each constant's hex bit image); the FIVE recorded
+deviations and their reasons live in `trig`'s provenance block
+(the dropped `|x| < 2⁻²⁹` early return, the caller-held sign
+reduction, the dropped `x == 1` shortcut, the dropped
+ratio-magnitude branches — an f32-widened pair's ratio lives
+entirely inside f64's exponent range — and the dropped `pi_lo`
+two-sum refinements, the `k_cos` `qx` deviation's own
+eight-orders-of-margin rationale). **The bounded-error budget is
+MEASURED, not asserted**: max distance vs the correctly rounded
+reference (the host f64 libm `atan2` narrowed once) = **0 ulp over
+the stratified pair grid** (every sign × exponent ×
+mantissa-stratum class of both arguments, crossed) and **1 ulp
+over ~2.2·10¹⁰ full-axis exhaustive comparisons** (every f32 bit
+pattern of one argument against five fixed others; the `#[ignore]d`
+release leg `atan2_full_axis_exhaustive_sweep_vs_the_reference`,
+the derivation probe retained with the lane's evidence). The
+batteries pin: the table bit images; the signed-zero law, the zero
+axis and the infinity table BIT-EXACT (±π exactly, sign of the
+zero `y`; `−0.0` `x` counts by its sign bit); the 20-row golden
+table (every row corroborated by the f64 oracle — including the
+ring-class row where the HOST f32 seam is 1 ulp OFF the route);
+the bit-odd symmetry; the snap-grid rung-stability law (the
+recovery never flips a snap rung — the composed law through the
+real `wrap_angle`/`snap_to_step` pinned in engine-slice); and the
+grid bounded-error battery. For scale, the honest context: the
+HOST f32 `atan2` this route replaces measured 1 ulp off the same
+reference on **~18% of the exhaustive census pairs** (glibc's own
+`atan2f` knife-edge roundings, before the Windows UCRT's and
+Apple's are consulted) — the residual was real, not theoretical.
+
+**Ruling 2 — the gizmo seam swap (COORDINATED with the p0e2
+lane).** `gizmo::ring_angle`'s angle recovery — the ONE recorded
+residual on the authored-rotation path (P0-EDITOR-2-PHASE-2 item
+6) — is `engine_core::atan2(across, along)`. The gizmo file is the
+p0e2 lane's primary surface: at this lane's read their in-flight
+WIP touched `hub/battery.rs` only (no gizmo conflict), and the
+gizmo diff is EXACTLY the call plus the three residual
+doc-truth sites (the module banner, `ring_angle`'s doc, the one
+test comment) — no other gizmo change, per the charter's
+coordination clause; the swap's conflict surface at their next
+landing is theirs to sequence, and this entry is the relay. **The
+swap is a chartered, measured authored-byte movement**: the RED
+witnesses fail at the base on the exact knife-edge bits (the seam
+witness: host `0xBF6AE140` vs the route's `0xBF6AE13F`; the
+machine-level ring-gesture witness on a swept divergent pixel —
+130 of 1200 swept ring targets diverge, the witness's pixel
+measuring host `0x40067AB7` vs the route's `0x40067AB6`) and pass
+at the swap; reopening stored rotations does not rerun the gesture
+(the save path reads authored values), so existing saves are
+untouched — only gestures authored after the swap take the
+route's bits.
+
+**Ruling 3 — the camera/pointer input-math trace (the
+dispositions).** The chain: pixel → the pick ray
+(`viewport::pointer_ray_for`: `waypoint_orientation`'s host
+`atan2`/`hypot` for the aim, the bit-portable `sin_cos` basis, the
+host half-FOV `tan`) → the drag math (pure fixed-order f32; the
+ring's angle recovery — now the in-tree route) → `wrap_angle` and
+`snap_to_step` (libm-free) → the authored triples → the save
+encoder (platform-uniform by its own pins). Dispositioned: the
+ring seam SWAPPED (ruling 2); **the pointer ray's host `tan`,
+`waypoint_orientation`'s `atan2`/`hypot` — the OPEN marker**:
+they feed the projection and the pick TOGETHER (the
+projection/pick identity is the shared host call, `viewport`'s own
+record), so closing them moves the rendered view and every
+authored-byte path at once — a single owner-level semantic
+decision, not a lane's convenience swap (the in-tree `atan2` now
+exists for the aim's `atan2` pair, but swapping it alone would
+move bytes without closing the class — `tan` and `hypot` would
+remain — the half-closed state this ruling declines). The census
+witness measures the class per platform: on THIS libm the fixture
+camera's 64-pixel sweep shows **0 disagreements** with a fully
+bit-portable counterfactual (fixture-benign on glibc) while the
+ring-seam census showed the class is population-real — the OPEN
+marker stands on the population evidence, and the protocol below
+carries the per-platform measurement.
+
+**Ruling 4 — the cross-platform byte-comparison protocol
+(Windows/Linux/macOS; the missing legs MARKED OPEN).** The
+compared artifact: the authored TRIPLES' f32 bit images a FIXED
+gesture script mints (the born fixture camera, the extent
+780×460, one selection press, a ring drag, a scale-shaft drag, a
+translate-shaft drag under the snap config 0.5 / 15° / 0.25, the
+releases) — triple bit-identity IS saved-byte identity (the
+encoder below is platform-uniform by its own pins; the reload leg
+proves the round trip: reopen restores the exact bits and the
+unchanged document re-saves as the same-encoding no-op). The
+commands live in `app::input_math`'s banner (the lib leg with
+`--nocapture`, and the release exhaustive sweep); the Linux legs
+RUN at this landing — authored bits `translation [3f000000,
+00000000, 00000000] · rotation [00000000, bf490fdb, 00000000] ·
+scale [3fc00000, 3f800000, 3f800000]` (the snap grid's own
+products: 0.5, −3×15° = −π/4, 1.5), in-process repetition
+bit-identical, reload identity + the no-op HOLD, the pointer-ray
+census 0/64 — **Windows and macOS are MARKED OPEN** (the pod runs
+Linux only): their legs run the same two commands and compare
+these lines; until then the cross-platform claim is exactly as
+wide as the Linux evidence.
+
+**Counts (the lease, relayed — never self-pinned):** engine-core
+lib 522/0/1 → **528/0/2** (+6 passed, +1 ignored protocol leg —
+the CORE shard composes 801/2/25 → **807/3/25** Linux, 730/1/18 →
+**736/2/18** Darwin, platform-uniform); engine-slice g1 **1059/53/63
+→ 1064/53/63** (+5, MEASURED with the workflow's verbatim command
+and awk, zero failures — Windows composes 1055 → 1060); the
+headless sqlite leg **unmoved** (the module is presentation-gated,
+322/0/2 at the lane head, zero failures); the integration
+batteries unmoved (cli_corpus 29, pp_b1_backup 34, replay 5/9/12,
+sample_alpha 6, session 10). Gates at the lane head: fmt 0,
+clippy ×3 0 (workspace all-targets / slice no-default lib+bins /
+slice sqlite all-targets), both RUSTDOCFLAGS doc legs 0, docs gate
+0, count selftest 0.
+
+**Out of scope, named:** the pointer-ray closure (ruling 3's open
+marker — the owner's projection+pick decision, the census and the
+protocol now measure it); an in-tree `tan`/`hypot` (same decision
+class); the WGSL `atan2` (the shader-language builtin, untouched);
+the renderer's `planar.rs` camera constants (fixed literals, not
+input math). **A boundary note the trace surfaced honestly:** the
+ENCOUNTER runtime's look-at pose (`encounter_frame.rs`'s
+`(-x).atan2(-z)` + `y.atan2(hypot)`, mirrored in the benchmark)
+rides host `atan2`/`hypot` with NO in-source residual record —
+it is a RUNTIME sim surface (playback/fingerprint territory, not
+authored bytes), outside this charter's input-math trace, and it
+carried no residual documentation before this entry named it; the
+fingerprints' cross-platform exposure there is the runtime
+determinism program's question, not this landing's (the sin_cos
+landing's own scope discipline), and it is recorded here so the
+next runtime-determinism lane finds it.
 
 ## Engineering charter
 

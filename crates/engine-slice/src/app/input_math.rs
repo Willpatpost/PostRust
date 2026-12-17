@@ -80,24 +80,24 @@
 //! the reload round trip, the basis identity) hold on every
 //! platform; only the cross-platform COMPARISON is open.
 
-use engine_shell::InputSnapshot;
-
-use super::SceneObject;
-use super::edit::EditMachine;
-use super::gizmo::{self, SnapConfig};
-use super::nav::NavCamera;
-use super::viewport;
-
-/// The protocol's fixed extent (the edit battery's own).
-const EXTENT: (u32, u32) = (780, 460);
-
+/// THE TRACE'S OWN SHAPE: this module's production surface is the
+/// documentation above (the census, the dispositions, the
+/// protocol) — the code below is the trace's TEST TIER, the
+/// witnesses that give the dispositions teeth. Nothing here runs
+/// in the shipped library: the production math lives where it
+/// always lived, and the batteries are `cfg(test)`.
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::SceneObject;
+    use super::super::edit::{EditMachine, VIEWPORT};
+    use super::super::gizmo::{self, SnapConfig};
+    use super::super::nav::NavCamera;
+    use super::super::viewport;
+    use engine_shell::{InputSnapshot, MouseButton};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::super::edit::VIEWPORT;
-    use engine_shell::MouseButton;
+    /// The protocol's fixed extent (the edit battery's own).
+    const EXTENT: (u32, u32) = (780, 460);
 
     /// The one-object crate scene (the machine's pick surface).
     fn crate_scene() -> [SceneObject; 1] {
@@ -430,17 +430,18 @@ mod tests {
     /// THE PROTOCOL WITNESS (holds on every platform; the
     /// cross-platform COMPARISON is the open part): the fixed
     /// gesture script — the born fixture camera, the extent, the
-    /// selection press, a translate-shaft drag, a ring drag, a
-    /// scale-shaft drag under the snap config, the releases —
+    /// selection press, a ring drag, a scale-shaft drag and a
+    /// translate-shaft drag under the snap config, the releases —
     /// mints THE SAME authored bit images on every in-process
     /// repetition (repeatability), and the authored triples
     /// round-trip through the service's value ops and a
     /// reopen unchanged, with the reopened document re-saving as
-    /// the same-encoding no-op (the reload leg: triple bit-identity
-    /// + the no-op IS saved-byte stability, the encoder being
-    /// platform-uniform by its own pins). The printed `PROTOCOL
-    /// LEG:` lines are the artifact each platform contributes to
-    /// the comparison; Windows and macOS are MARKED OPEN.
+    /// the same-encoding no-op (the reload leg: triple
+    /// bit-identity together with the no-op IS saved-byte
+    /// stability, the encoder being platform-uniform by its own
+    /// pins). The printed `PROTOCOL LEG:` lines are the artifact
+    /// each platform contributes to the comparison; Windows and
+    /// macOS are MARKED OPEN.
     #[test]
     #[cfg(feature = "sqlite")]
     fn cross_platform_protocol_leg_is_repeatable_and_reloads() {
