@@ -220,17 +220,12 @@ pub(super) enum EditCommit {
 /// whole-triple form: the save flush writes translation, rotation,
 /// and scale together as ONE revision, exactly the held object's
 /// own save gesture.
-/// One stashed pending entry's whole-triple shape (the save
-/// gesture's flush set's element).
+/// One stashed pending entry's whole-triple shape: the save
+/// gesture's flush set's element AND the pose-substitution unit the
+/// viewport's draw/pick seams consume (P0-EDITOR-2 stage 2 — the
+/// one-pose-source law: every visible-pose reader addresses the
+/// same (id, translation) halves).
 pub(super) type PendingEntry = (u64, [f32; 3], [f32; 3], [f32; 3]);
-
-#[derive(Clone, Copy, PartialEq)]
-struct PendingTransform {
-    id: u64,
-    translation: [f32; 3],
-    rotation: [f32; 3],
-    scale: [f32; 3],
-}
 
 /// One drag in flight — the FREE ground-plane form or one of the
 /// gizmo's CONSTRAINED forms. Everything the gesture needs derives
@@ -374,7 +369,7 @@ pub(super) struct EditMachine {
     /// state lives in the machine's fields (an invariant: the stash
     /// never holds the held id — `retarget` consumes the incoming
     /// entry into the fields and stashes the outgoing fields).
-    pending: Vec<PendingTransform>,
+    pending: Vec<PendingEntry>,
     /// Whether a FocusLost marker has been replayed in the current
     /// frame/probe. Presses after it use the hub's post-poll owner
     /// (the partition-independent answer for a press after a reset).
@@ -521,11 +516,11 @@ impl EditMachine {
         // as the working state; the caller's durable triples are
         // the SAVED baseline either way (the stash never holds the
         // held id — the load consumes the entry).
-        if let Some(at) = self.pending.iter().position(|entry| entry.id == id) {
+        if let Some(at) = self.pending.iter().position(|entry| entry.0 == id) {
             let entry = self.pending.remove(at);
-            self.translation = entry.translation;
-            self.rotation = entry.rotation;
-            self.scale = entry.scale;
+            self.translation = entry.1;
+            self.rotation = entry.2;
+            self.scale = entry.3;
         } else {
             self.translation = translation;
             self.rotation = rotation;
@@ -699,15 +694,13 @@ impl EditMachine {
         rotation: [f32; 3],
         scale: [f32; 3],
     ) {
-        let entry = PendingTransform {
-            id,
-            translation,
-            rotation,
-            scale,
-        };
-        match self.pending.iter_mut().find(|held| held.id == id) {
+        let entry = (id, translation, rotation, scale);
+        match self.pending.iter_mut().find(|held| held.0 == id) {
             Some(at) => *at = entry,
-            None => self.pending.push(entry),
+            None => {
+                self.pending.push(entry);
+                self.pending.sort_by_key(|held| held.0);
+            }
         }
     }
 
@@ -717,8 +710,8 @@ impl EditMachine {
     pub(super) fn pending_entry(&self, id: u64) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
         self.pending
             .iter()
-            .find(|entry| entry.id == id)
-            .map(|entry| (entry.translation, entry.rotation, entry.scale))
+            .find(|entry| entry.0 == id)
+            .map(|entry| (entry.1, entry.2, entry.3))
     }
 
     /// An object's stashed pending LOCAL translation, if one exists
@@ -728,19 +721,25 @@ impl EditMachine {
     pub(super) fn pending_translation_of(&self, id: u64) -> Option<[f32; 3]> {
         self.pending
             .iter()
-            .find(|entry| entry.id == id)
-            .map(|entry| entry.translation)
+            .find(|entry| entry.0 == id)
+            .map(|entry| entry.1)
     }
 
     /// The whole stash, stable-id order (the save gesture's flush
     /// set — every pending edit, one revision per object; the
     /// reparent's visible-locals set reads the translation halves).
+    /// The whole stash as a BORROWED slice, stable-id order (the
+    /// pose-substitution unit the viewport's draw/pick seams and
+    /// the save gesture's flush set consume — zero allocation, the
+    /// stash kept sorted by stable id at every write).
+    pub(super) fn pending_poses(&self) -> &[PendingEntry] {
+        &self.pending
+    }
+
+    /// The whole stash, stable-id order, owned (the save gesture's
+    /// flush set when it must outlive the borrow).
     pub(super) fn pending_entries(&self) -> Vec<PendingEntry> {
-        let mut entries: Vec<PendingEntry> = self
-            .pending
-            .iter()
-            .map(|entry| (entry.id, entry.translation, entry.rotation, entry.scale))
-            .collect();
+        let mut entries: Vec<PendingEntry> = self.pending.clone();
         entries.sort_by_key(|entry| entry.0);
         entries
     }
@@ -749,7 +748,7 @@ impl EditMachine {
     /// flushed-object arm; the delete gesture's removed-object arm;
     /// the history absorb's reverted-to-durable arm).
     pub(super) fn forget_pending(&mut self, id: u64) {
-        self.pending.retain(|entry| entry.id != id);
+        self.pending.retain(|entry| entry.0 != id);
     }
 
     /// FORGETS an object entirely (the delete gesture and the
@@ -991,10 +990,12 @@ impl EditMachine {
         if self.selected
             && !self.grounded()
             && focus_owner == Some(VIEWPORT)
-            && let Some(pivot_world) = crate::app::scene::composed_world_translation_with(
+            && let Some(pivot_world) = crate::app::scene::composed_world_pose(
                 objects,
                 self.held,
-                Some((self.held, self.translation)),
+                self.held,
+                self.translation,
+                &self.pending,
             )
         {
             let pivot = gizmo::gizmo_pivot(pivot_world);
@@ -1009,9 +1010,14 @@ impl EditMachine {
                 return;
             }
         }
-        if let Some(id) =
-            viewport::pick_object(objects, self.held, self.translation, origin, direction)
-        {
+        if let Some(id) = viewport::pick_object(
+            objects,
+            self.held,
+            self.translation,
+            &self.pending,
+            origin,
+            direction,
+        ) {
             // The pick retargets the machine to the picked object
             // (its durable transform, clean) before the drag
             // arms — the working transform the drag mutates is
