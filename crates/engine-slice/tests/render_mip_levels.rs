@@ -974,6 +974,24 @@ fn role_name(role: TextureRole) -> &'static str {
     }
 }
 
+/// The SDL process-global setup lock — the render_weather /
+/// render_shadows batteries' own CI-proven pattern, adopted
+/// verbatim: the lavapipe CI steps run `--ignored` WITHOUT
+/// `--test-threads=1`, so this binary's two device tests can race
+/// SDL's process-global init on worker threads (SDL refuses
+/// initialization from a thread other than the one that set it up);
+/// the guard serializes the whole test scope. Poison-tolerant for
+/// the same reason the weather battery is: a gate's assertion panic
+/// must not cascade into every other gate's PoisonError — each gate
+/// reports its own verdict.
+fn sdl_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    match LOCK.get_or_init(|| std::sync::Mutex::new(())).lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 /// The rendered mip fixture: both orders of the same three assets on
 /// the same three walls under the same moving camera — the
 /// first-asset shared-sampler law (the corner attach's binding-0
@@ -983,6 +1001,7 @@ fn role_name(role: TextureRole) -> &'static str {
 #[test]
 #[ignore = "requires a Vulkan drawable and validation layer"]
 fn mip_levels_sample_per_the_first_asset_policy_in_both_orders() {
+    let _guard = sdl_lock();
     let order_a = run_fixture_order(false);
     let order_b = run_fixture_order(true);
     // The cross-order census laws: the SAME asset set uploads the
@@ -1290,6 +1309,7 @@ fn sign_world(uv: [f32; 2]) -> [f32; 3] {
 #[test]
 #[ignore = "requires a Vulkan drawable and validation layer"]
 fn one_shop_scene_from_generated_swatches_measures_the_cook_artifacts() {
+    let _guard = sdl_lock();
     let mut app = ShellApp::new(ShellConfig {
         title: "G01 one shop".into(),
         width: FRAME_SIZE.0,
