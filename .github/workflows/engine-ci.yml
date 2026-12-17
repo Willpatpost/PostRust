@@ -1736,16 +1736,11 @@ jobs:
           # shards) repaired by adopting MAIN's step structure verbatim
           # w/ the composed values only: core 801 (spineperf's 800 +
           # the F3 +1), Darwin 730.
-          # (deauth, 2026-12-19) The atan2 battery +6 passed /
-          # +1 ignored (the FDLIBM table images, the ladder arms,
-          # the knife-edge seams; the exhaustive protocol leg
-          # #[ignore]d): MEASURED 807/3/25 at 4f779f96; Darwin
-          # composes 730 -> 736.
-          expected=807
-          expected_ignored=3
+          expected=801
+          expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=736
+            expected=730
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
@@ -3108,20 +3103,19 @@ jobs:
           # -> 1067; Windows 1057 -> 1063; the heavy sum 1424 ->
           # 1430. MEASURED at the synced head (the workflow's
           # verbatim command + awk; the log retained).
-          # (deauth, 2026-12-19) The atan2 witnesses +5 (the seam
-          # + the ring-gesture machine-level + the trace arms;
-          # platform-uniform, zero cfg gates): MEASURED 1072/53/63
-          # at the synced head 4f779f96 (the workflow's verbatim
-          # command + awk, the log retained); Windows composes
-          # 1063 -> 1068; the heavy sum 1430 -> 1435.
-          expected=1072
+          # (p0-trs-remeasure, 2026-12-19) The corrected-battery
+          # witness +1 composed on post-#300 main: MEASURED
+          # 1068/53/63 at the final head e2e7fa86 (the workflow's
+          # verbatim command + awk, the log retained); Windows
+          # composes +1; the heavy sum 1430 -> 1431.
+          expected=1068
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
           # replay_transfer's 1 + the lib readers witness — ON for
           # Linux and macOS, OFF for Windows) minus 3 windows-gated
           # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): (r3 chain hop) 1072 - 7 + 3 = 1068. Linux is the canonical count,
+          # only): (r3 chain hop) 1068 - 7 + 3 = 1064. Linux is the canonical count,
           # the heavy sum keys on it (the selftest runs on the Linux
           # leg only).
           # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
@@ -3133,7 +3127,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1068 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1064 ;;
           esac
           expected_ignored=53
           expected_results=63
