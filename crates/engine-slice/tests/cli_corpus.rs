@@ -637,6 +637,69 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
         "the unchanged move exits cleanly: {}",
         String::from_utf8_lossy(&unchanged.stderr)
     );
+
+    // (P0-EDITOR-2 stage 2, E03) THE MOVE SUCCESS LINE REPORTS THE
+    // CHANGED OBJECT: after `--app move` names a NON-FIRST object,
+    // the line names that object's stable ID, name and committed
+    // pose — never the document's first object (the base tree
+    // printed `object 1 "Crate" at [0.0, 0.0, 0.0]` after moving
+    // object 2, a false postcondition output); the reopened state
+    // agrees, the untouched first object stays byte-identical, and
+    // the REFUSAL arms (an unknown id, a non-finite coordinate)
+    // emit NO success line.
+    {
+        let two = root.join("Two Object CLI");
+        let two_path = two.to_str().unwrap();
+        let mut service = engine_slice::app::ProjectService::create(&two).unwrap();
+        let second = service
+            .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+            .unwrap();
+        service.close().unwrap();
+        let moved = run_binary(&[
+            "--app",
+            "move",
+            two_path,
+            &second.to_string(),
+            "1.5",
+            "0",
+            "0",
+        ]);
+        assert!(
+            moved.status.success(),
+            "{}",
+            String::from_utf8_lossy(&moved.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&moved.stdout);
+        let line = stdout
+            .lines()
+            .find(|line| line.starts_with("object "))
+            .expect("the move prints its object line");
+        assert!(
+            line.starts_with(&format!("object {second} ")),
+            "the line reports the CHANGED stable ID: {line}"
+        );
+        assert!(
+            line.contains("\"Pallet\"") && line.contains("[1.5, 0.0, 0.0]"),
+            "the line reports the changed name and committed pose: {line}"
+        );
+        // The reopened state agrees; the first object untouched.
+        let reopened = run_binary(&["--app", "open", two_path]);
+        let reopened_stdout = String::from_utf8_lossy(&reopened.stdout);
+        assert!(reopened_stdout.contains("object 1 \"Crate\" at [0.0, 0.0, 0.0]"));
+        let verify = engine_slice::app::ProjectService::open(&two).unwrap();
+        assert_eq!(
+            verify.object_with(second).unwrap().translation,
+            [1.5, 0.0, 0.0],
+            "the reopened document carries the moved pose"
+        );
+        verify.close().unwrap();
+        // The refusal arms emit NO success line.
+        let unknown = run_binary(&["--app", "move", two_path, "9", "1", "0", "0"]);
+        assert_refusal(&unknown, "no object with ID 9");
+        let nonfinite = run_binary(&["--app", "move", two_path, "1", "NaN", "0", "0"]);
+        assert_refusal(&nonfinite, "finite translation coordinate");
+        let _ = std::fs::remove_dir_all(&two);
+    }
     let reopened = run_binary(&["--app", "open", path]);
     let stdout = String::from_utf8_lossy(&reopened.stdout);
     assert!(reopened.status.success() && stdout.contains("(tick 0)"));
