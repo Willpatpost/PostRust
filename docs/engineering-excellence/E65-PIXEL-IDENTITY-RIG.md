@@ -176,8 +176,12 @@ empty) per tree before ANY leg.
   - **(E9, the owner's extension) THE NEWER RENDERER DELTAS + THE
     DEFAULT ATTACHMENT ROUTE**: main's landings since the last
     freeze (#292's sampler fix; E1's cook experiments + the default
-    attachment route) move further render+capture files at the
-    candidate — measured `git diff --numstat` vs the reference:
+    attachment route; #306/#307's follow-on production work) move
+    further render+capture files at the candidate — measured
+    `git diff --numstat` vs the reference:
+    `src/renderer.rs` +62/−2, `src/scene_description.rs` +274/−0
+    (both #306/#307's), `src/lib.rs` +11/−4 (the E6-5 comment truths
+    grown by the same landings),
     `src/textures.rs` +156/−25, `src/vulkan/context.rs` +2/−1,
     `src/vulkan/passes/corner.rs` +87/−5,
     `src/vulkan/passes/reflection_draw.rs` +29/−8,
@@ -591,7 +595,8 @@ conditions the session MUST carry:
 | C/D (the port pair — post-port) | `9df501ac` | `9df501ac106d3174d234c812301b6f5ce1957701` |
 
 The candidate census at the E9 synced head: **4/4/0/12/18** (all
-five dep-census scopes green; the register-drift-check green).
+five dep-census scopes green; the register-drift-check green;
+the git/GitHub clock at this touch is 2026-12-18).
 
 ## 6. Scope note — and the absolute rule
 

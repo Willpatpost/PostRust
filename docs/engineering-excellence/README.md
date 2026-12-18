@@ -44,7 +44,7 @@ The renderer's shader build uses the in-tree `engine-wgslc` compiler (its
 build-dependency); `naga` 29.0.4 remains a dev-side oracle only (the
 byte-identity reference until the E-6 removal). The direct declarations
 and the transitive registry census use different counting rules. The
-measured census at this E-6 candidate head (2026-12-20):
+measured census at this E-6 candidate head (2026-12-18, the git/GitHub clock):
 <!-- drift-check: census --> 4/4/0/12/18 — default /
 presentation / local-only / build-inclusive / Cargo.lock unique
 externals (the E6-5 naga removal, branch-side; main measures

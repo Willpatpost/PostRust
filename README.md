@@ -81,7 +81,7 @@ engine-wgslc           no dependencies (the WGSL frontend; engine-renderer build
 ```
 
 The measured dependency census (five scopes, `scripts/dep-census.sh`,
-re-run 2026-12-20 at this E-6 candidate head): <!-- drift-check: census --> **4/4/0/12/18** —
+re-run 2026-12-18 at this E-6 candidate head): <!-- drift-check: census --> **4/4/0/12/18** —
 default (sqlite + presentation) **4** external
 crates, presentation without sqlite **4**, local-only **0**, default
 including build-deps **12**, Cargo.lock unique externals **18** (the
