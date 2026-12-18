@@ -1758,6 +1758,315 @@ fn submit_frame_at(renderer: &mut Renderer, app: &mut ShellApp, aim: Aim) -> Cap
         .expect("one capture per request")
 }
 
+// ---- the cook device test (COOK item 1 — the runtime half) ----
+
+/// COOK item 1 — the runtime half with SOURCE ACCESS REMOVED: the
+/// authoring half cooks the fixture's three swatches to REAL files
+/// (artifact + manifest, under the test runner's temp dir — never
+/// project data) and DROPS the sources; the runtime half builds its
+/// scene ONLY from the loaded artifacts (each manifest's digest row
+/// the only identity input — the runtime never sees a manifest, a
+/// license or a source hash), attaches through the ordinary public
+/// entry, and DRAWS the loaded chains: the close-pose exact oracles
+/// (bilinear under the world walls' trilinear, nearest under the
+/// pixel art) and the deep-pose 1×1-level oracle, all sourced from
+/// the LOADED chain's own bytes, plus the byte-identity witness (the
+/// loaded chain == what the runtime's generator produces from the
+/// loaded base — the central invariant, drawn).
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn cooked_artifacts_load_without_source_access_and_draw_their_chains() {
+    let _guard = sdl_lock();
+    // ---- THE AUTHORING HALF (scoped: the sources die at the block's
+    // end — the runtime half below has NO access to them) ----
+    let cooked_files: Vec<(std::path::PathBuf, [u8; 32])> = {
+        let sources = [
+            fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT),
+            fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT),
+            fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT),
+        ];
+        let dir = std::env::temp_dir();
+        sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let identity = engine_renderer::cook::SourceIdentity {
+                    name: format!("fixture swatch {index}"),
+                    license: "generated — no acquired content (the fixture's \
+                              own swatch class)"
+                        .into(),
+                    source_sha256: engine_core::sha256::digest(&source.bytes),
+                };
+                let cooked =
+                    engine_renderer::cook::cook_asset(source, &identity).expect("the source cooks");
+                let artifact_path = dir.join(format!("cook-device-{index}.bin"));
+                let manifest_path = dir.join(format!("cook-device-{index}.manifest"));
+                let disk = engine_renderer::cook::write_cooked_artifact(&artifact_path, &cooked)
+                    .expect("the artifact writes");
+                engine_renderer::cook::write_cooked_manifest(&manifest_path, &cooked)
+                    .expect("the manifest writes");
+                assert_eq!(disk, cooked.artifact.len() as u64);
+                println!(
+                    "COOK: authored asset {index} ({}×{} {}): artifact {} B on disk, \
+                     manifest {} B",
+                    source.extent.width,
+                    source.extent.height,
+                    role_name(source.role),
+                    cooked.artifact.len(),
+                    cooked.manifest.len()
+                );
+                // The authoring side hands the runtime ONLY the
+                // manifest's digest row — the identity contract's
+                // whole surface.
+                let digest = engine_renderer::cook::manifest_artifact_digest(&cooked.manifest)
+                    .expect("the manifest's digest row parses");
+                (artifact_path, digest)
+            })
+            .collect()
+        // `sources` and every `cooked` value die HERE — the runtime
+        // half holds only the artifact PATHS and the expected
+        // DIGESTS.
+    };
+
+    // ---- THE RUNTIME HALF (no source bytes anywhere in scope) ----
+    let mut loaded_assets = Vec::new();
+    let mut loaded_chains: Vec<Vec<MipLevel>> = Vec::new();
+    let mut disk_total = 0_u64;
+    for (path, expected) in &cooked_files {
+        let loaded = engine_renderer::cook::load_cooked_artifact(path, Some(*expected))
+            .expect("the cooked artifact loads through the bounded validation");
+        // THE BYTE-IDENTITY WITNESS, drawn-side: the loaded chain is
+        // exactly what the runtime's own generator produces from the
+        // LOADED base (the cook's central invariant — the runtime
+        // never needs the source to check it).
+        if let Some(chain) = &loaded.asset.cooked {
+            let runtime_chain = generate_mip_chain(
+                loaded.plan.semantics,
+                ffi_extent((loaded.asset.extent.width, loaded.asset.extent.height)),
+                &loaded.asset.bytes,
+            )
+            .expect("the loaded base generates");
+            for (level, (cooked_level, runtime_level)) in
+                chain.iter().zip(&runtime_chain).enumerate()
+            {
+                assert_eq!(
+                    cooked_level.texels, runtime_level.texels,
+                    "the loaded chain's level {level} == the runtime generator's own \
+                     bytes (the central invariant, drawn)"
+                );
+            }
+            loaded_chains.push(chain.clone());
+        } else {
+            loaded_chains.push(Vec::new());
+        }
+        println!(
+            "COOK: loaded asset {}×{} {} ({} levels, artifact {} B, digest {})",
+            loaded.asset.extent.width,
+            loaded.asset.extent.height,
+            role_name(loaded.asset.role),
+            loaded.plan.mip_levels,
+            loaded.artifact_bytes,
+            loaded
+                .digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .take(8)
+                .collect::<String>()
+        );
+        disk_total += loaded.artifact_bytes;
+        loaded_assets.push(loaded.asset);
+    }
+    assert_eq!(
+        loaded_assets.len(),
+        3,
+        "the three cooked artifacts load (the pixel art through the grandfathered \
+         single-level shape)"
+    );
+    assert!(
+        loaded_assets[2].cooked.is_none(),
+        "the pixel-art artifact loads to the grandfathered single-level shape"
+    );
+
+    // THE DRAW: the ordinary public attach over the loaded assets
+    // (the corner attach consumes the pre-cooked chains instead of
+    // generating), the same fixture walls and oracles as the
+    // generated-source battery — every oracle sourced from the
+    // LOADED bytes.
+    let mut app = ShellApp::new(ShellConfig {
+        title: "COOK load+draw".into(),
+        width: FRAME_SIZE.0,
+        height: FRAME_SIZE.1,
+        target_fps: 60,
+        driver: DriverPreference::Real,
+    })
+    .expect("the offscreen shell opens");
+    let mut renderer = Renderer::new(
+        app.window(),
+        RenderConfig {
+            demo_scene: DemoScenePreference::Omitted,
+            validation: ValidationPreference::On,
+            replace_pipelines: true,
+            ..Default::default()
+        },
+    )
+    .expect("the renderer constructs");
+    let attach_started = std::time::Instant::now();
+    renderer
+        .attach_program(fixture_program_remapped(&loaded_assets, &[0, 1, 2]))
+        .expect("the loaded scene attaches");
+    let attach_ms = attach_started.elapsed().as_secs_f64() * 1000.0;
+    let census = renderer.allocations();
+    assert_eq!(
+        census.samplers, 3,
+        "the world-first loaded scene creates both policy samplers beside the atlas one"
+    );
+    let _ = app.frame();
+
+    // The close-pose exact oracles — the SAME oracles the G01
+    // fixture's world-first order asserts on the GENERATED sources:
+    // under the landed immutable design the loaded scene's first
+    // asset (a world material) governs binding 0, so every wall
+    // samples bilinear at the close pose (the per-material
+    // corrected-path witness lives in this binary's prototype test;
+    // THIS test's law is loaded == generated, drawn).
+    for (wall, asset) in loaded_assets.iter().enumerate() {
+        let aim = aim_at([wall_center(wall), 0.0, 0.8], [wall_center(wall), 0.0, 0.0]);
+        let extent = extent_of(asset);
+        let frame = submit_frame_at(&mut renderer, &mut app, aim);
+        let (pixel, uv) = select_safe_pixel(aim, wall, extent)
+            .unwrap_or_else(|| panic!("cook wall {wall} has no safe pixel"));
+        let expected = lit_pixel(
+            bilinear_texel(&asset.bytes, extent, uv),
+            uv_world(uv, wall),
+            aim.eye,
+        );
+        let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "cook close wall {wall} pixel {pixel:?} uv {uv:?}: the loaded wall must \
+             sample exactly as the generated-source fixture does (sampled {sampled:?}, \
+             expected {expected:?})"
+        );
+        println!(
+            "COOK: loaded close wall {wall}: sampled {sampled:?} == the generated-source \
+             fixture's own oracle"
+        );
+    }
+
+    // THE CONTROL, part 1: the loaded scene's deep + mid captures.
+    let mut loaded_captures: Vec<Vec<u8>> = Vec::new();
+    let deep = aim_at([0.0, 0.0, DEEP_DISTANCE], [0.0, 0.0, 0.0]);
+    let deep_frame = submit_frame_at(&mut renderer, &mut app, deep);
+    loaded_captures.push(deep_frame.bytes.clone());
+    let mid = sweep_poses()[4];
+    loaded_captures.push(submit_frame_at(&mut renderer, &mut app, mid).bytes);
+
+    // The deep-pose oracle: the world walls' LOADED chains served at
+    // their 1×1 level (the chain the artifact carried — drawn).
+    let frame = &deep_frame;
+    for (wall, (asset, chain)) in loaded_assets.iter().zip(&loaded_chains).enumerate() {
+        if asset.role != TextureRole::WorldMaterial {
+            continue;
+        }
+        let Some(pixel) = wall_center_pixel(deep, wall) else {
+            continue;
+        };
+        let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+        let deep_texel = chain
+            .last()
+            .expect("a chain-bearing loaded asset")
+            .texels
+            .as_chunks::<4>()
+            .0[0];
+        let expected = lit_pixel(
+            decode_rgb(deep_texel),
+            uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], wall),
+            deep.eye,
+        );
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "cook deep wall {wall}: the LOADED chain's 1×1 level must be the sample \
+             (sampled {sampled:?}, expected {expected:?})"
+        );
+        println!(
+            "COOK: loaded deep wall {wall}: sampled {sampled:?} == the loaded \
+             chain's 1×1 level (the artifact's chain, drawn)"
+        );
+    }
+    assert_eq!(
+        renderer.stats().validation_errors,
+        0,
+        "the loaded-scene draw is validation-clean"
+    );
+    let stats = renderer.stats();
+    println!(
+        "COOK: load+draw census: texture_bytes {}, samplers {}, upload_submits {}, \
+         staging pool {} B, upload blocking wait {} ns",
+        census.texture_bytes,
+        census.samplers,
+        census.upload_submits,
+        census.staging_pool_bytes,
+        census.upload_blocking_wait_ns
+    );
+    println!(
+        "COOK: load+draw attach {} ms; disk total {} B across 3 artifacts; \
+         hardware {} ({}, Vulkan {})",
+        attach_ms, disk_total, stats.gpu_name, stats.device_type, stats.api_version
+    );
+    // THE CONTROL, part 2: a SECOND renderer over the freshly
+    // RE-AUTHORED fixture (the deterministic generator's same three
+    // swatches — the runtime half above never touched these bytes;
+    // this is the experiment's control arm, not a runtime input)
+    // must render BYTE-IDENTICAL captures at the same poses —
+    // loaded == generated, drawn end to end.
+    drop(renderer);
+    drop(app);
+    let mut control_app = ShellApp::new(ShellConfig {
+        title: "COOK control".into(),
+        width: FRAME_SIZE.0,
+        height: FRAME_SIZE.1,
+        target_fps: 60,
+        driver: DriverPreference::Real,
+    })
+    .expect("the offscreen shell opens");
+    let mut control_renderer = Renderer::new(
+        control_app.window(),
+        RenderConfig {
+            demo_scene: DemoScenePreference::Omitted,
+            validation: ValidationPreference::On,
+            replace_pipelines: true,
+            ..Default::default()
+        },
+    )
+    .expect("the control renderer constructs");
+    control_renderer
+        .attach_program(fixture_program(&fixture_assets(false)))
+        .expect("the generated-source control attaches");
+    let _ = control_app.frame();
+    let control_deep = submit_frame_at(&mut control_renderer, &mut control_app, deep);
+    let control_mid = submit_frame_at(&mut control_renderer, &mut control_app, mid);
+    assert_eq!(
+        control_deep.bytes, loaded_captures[0],
+        "the deep-pose capture: the LOADED scene == the generated-source control, \
+         byte for byte"
+    );
+    assert_eq!(
+        control_mid.bytes, loaded_captures[1],
+        "the mid-sweep capture: the LOADED scene == the generated-source control, \
+         byte for byte"
+    );
+    assert_eq!(control_renderer.stats().validation_errors, 0);
+    println!(
+        "COOK: loaded == generated, drawn: the deep + mid-sweep captures are \
+         byte-identical ({} B each) against the re-authored control",
+        loaded_captures[0].len()
+    );
+    for (path, _) in &cooked_files {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path.with_extension("manifest"));
+    }
+}
+
 // ---- the pure battery (device-free, runs on every platform) ----
 
 /// The odd-extent floor-rule chains: the levels the planner promises
