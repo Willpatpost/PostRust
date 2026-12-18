@@ -6184,7 +6184,7 @@ proof); the gates in the PR body; the count lease (the new binary
 for the orchestrator's listing + pins.
 
 
-## REBOUND-REPLAY-ONE-HANDLE — the replay checkpoint reader's one-handle capped read (2026-12-17, at `354ba6ab`/`ce08038a` on `ee/replay-bound`; the owner's ratified item 7 "Replay file bound → A", dispatching R02's ruling-5 TOCTOU spec)
+## REBOUND-REPLAY-ONE-HANDLE — the replay checkpoint reader's one-handle capped read (2026-12-17, at `354ba6ab`/`2076810c` on `ee/replay-bound`; the owner's ratified item 7 "Replay file bound → A", dispatching R02's ruling-5 TOCTOU spec)
 
 **The defect.** R02's item-3 review (ruling 5 above) named the gap
 and left the implementation to the owner's word: the L2 bounded
@@ -6272,17 +6272,22 @@ peak-allocation witness FAILED with 98,407 peak live bytes vs the
 5,878 ceiling-derived bound — the gap's shape exactly as the R02
 review recorded it; the two passing pins (the oversized fast
 refusal's zero content allocation, the boundary-overflow arm)
-carry the preserved clauses. The fix `ce08038a`; the gate logs at the
+carry the preserved clauses. The fix `2076810c`; the gate logs at the
 head in `~/.local/state/opencode/rebound-evidence/` (fmt, clippy
 ×3, core lib, sqlite lib, the replay batteries, docs gate, count
 selftest, both doc legs, the g1 lease measurement). Count
 movement: engine-slice lib 664→673 (+9 Linux; +7 Windows — the
 two fifo arms are cfg(unix)); the g1 lease
-**1087/55/64 ZERO failures** at `ce08038a` (main's 1078 + the +9 exact;
-Windows composes 1074 + 7 = 1081 — the two fifo arms are cfg(unix);
-the log `g1-measured-at-ce08038a.log`); the sqlite headless leg
+**1087/55/64 ZERO failures** at the fix tree's crates (main's 1078 +
+the +9 exact; Windows composes 1074 + 7 = 1081 — the two fifo arms
+are cfg(unix)); the sqlite headless leg
 324→333 (+9, base measured at the detached `520e3d57` tree);
-engine-core unmoved.
+engine-core unmoved. The g1 log is retained under its own name
+`g1-measured-at-ce08038a.log` — the pre-amend tree the measurement
+ran at: the commit `ce08038a` was amended into the head `2076810c`
+(this entry's numbers + the register row folded in), an amend that
+touched docs only — the crates bytes are identical across it
+(review-verified), so the measurement stands for the head.
 
 
 ## Engineering charter
