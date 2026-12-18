@@ -4423,3 +4423,35 @@ fn p0e2_d_a_reparent_preserves_the_whole_subtree_within_the_tolerance() {
     service.close().unwrap();
     remove_scratch_root(&root);
 }
+#[test]
+fn review218_scale_fault() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut s = ProjectService::create(&dir).unwrap();
+    let id = s.object().id;
+    s.set_object_scale(id, [2., 1., 1.]).unwrap();
+    let fault = SqliteFaultControl::new().arm(
+        SqliteFaultPoint::CommitFailure,
+        SqliteFaultAction::InjectError,
+    );
+    s.writer = SqliteMedium::open_with(
+        dir.join("store.db"),
+        &SqliteMediumConfig::default(),
+        Some(fault),
+    )
+    .unwrap();
+    let before = s.undo_depth();
+    let u = s.undo().map(|o| o.applied);
+    println!(
+        "fault DURING undo={u:?} recovery_required={} depth={before}->{} scale={:?}",
+        s.recovery_required(),
+        s.undo_depth(),
+        s.object().scale
+    );
+    s.close().unwrap();
+    remove_scratch_root(&root);
+    assert!(
+        !matches!(u, Ok(true)),
+        "do not report applied on uncertain commit"
+    );
+}

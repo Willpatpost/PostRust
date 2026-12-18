@@ -6303,4 +6303,146 @@ pub(super) mod tests {
         }
         fs::remove_dir_all(root).unwrap();
     }
+
+    fn editor_probe_project() -> (PathBuf, Hub) {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("Lab").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        (root, hub)
+    }
+
+    fn editor_probe_state(hub: &mut Hub) -> &mut ProjectScreen {
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("expected a project");
+        };
+        state
+    }
+
+    #[test]
+    fn review218_repeat() {
+        let (root, mut hub) = editor_probe_project();
+        hub.project_press(None, Some(0), None, false);
+        for pass in 0..2 {
+            assert!(matches!(
+                hub.project_press(Some(0), None, None, false),
+                ProjectPress::BeginEntry
+            ));
+            hub.text("1.5");
+            hub.commit_inspector_entry();
+            let dirty = editor_probe_state(&mut hub).edit.dirty();
+            hub.apply(Action::Save);
+            let state = editor_probe_state(&mut hub);
+            println!(
+                "pass={pass} dirty before Save={dirty}, after={} working={:?} durable={:?}",
+                state.edit.dirty(),
+                state.edit.translation(),
+                state.service.object_with(1).unwrap().translation
+            );
+            if pass == 0 {
+                assert!(state.undo());
+            }
+        }
+        hub.close_project().unwrap();
+        let s = ProjectService::open(&root.join("Lab")).unwrap();
+        let x = s.object_with(1).unwrap().translation[0];
+        println!("reopened x={x}");
+        s.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(x, 1.5);
+    }
+
+    #[test]
+    fn review218_repeat_repair() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Repair Warning");
+        hub.apply(Action::CreateObject);
+        // The legacy zero on the held object through the raw door,
+        // then the repair through the numeric door.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let id = state.edit.held();
+            let zero = {
+                let mut object = state.service.object_with(id).unwrap().clone();
+                object.scale = [0.0, 1.0, 1.0];
+                object
+            };
+            let edited = state.service.document().with_object(zero).unwrap();
+            state.service.save_document(&edited).unwrap();
+        }
+        // Reload the machine's working triple from the legacy
+        // durable state (the raw save left the held machine's
+        // working scale stale at the pre-zero value — a reselection
+        // reloads it, so the repair's op records the TRUE [0, 1, 1]
+        // preimage).
+        assert!(matches!(
+            hub.project_press(None, Some(0), None, false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(None, Some(1), None, false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(None, None, Some(TransformGroup::Scale), false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2.5");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Save); // The undo: the repair's inverse restores the recorded
+        // zero axis — the VISIBLE warning surfaces.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.undo(), "the repair's undo applied");
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state
+                    .refusal
+                    .as_deref()
+                    .is_some_and(|text| text.contains("restored a recorded zero scale axis")),
+                "the editor surfaces the legacy-state warning: {:?}",
+                state.refusal
+            );
+            assert_eq!(
+                state.edit.scale(),
+                [0.0, 1.0, 1.0],
+                "the history route restored the recorded preimage (the working scale \
+                 follows)"
+            );
+        }
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2.5");
+        hub.commit_inspector_entry();
+        let dirty = editor_probe_state(&mut hub).edit.dirty();
+        hub.apply(Action::Save);
+        let state = editor_probe_state(&mut hub);
+        let durable = state.service.object_with(state.edit.held()).unwrap().scale;
+        println!(
+            "repeat repair dirty before={dirty} after={} working={:?} durable={:?}",
+            state.edit.dirty(),
+            state.edit.scale(),
+            durable
+        );
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(durable, [2.5, 1., 1.]);
+    }
 }
