@@ -123,17 +123,17 @@ pub use trig::hypot;
 /// construction law (the editor's fractional-zoom ratio; the
 /// INPUTDET contract lives in `trig`'s banner).
 pub use trig::powf;
-/// The engine's bit-portable `tan(x)` for a finite `f32` radian
-/// angle — the `sin_cos` pair's quotient (the editor's shared
-/// half-FOV factor; the INPUTDET contract lives in `trig`'s
-/// banner).
-pub use trig::tan;
 /// The engine's bit-portable `(sin, cos)` pair for a finite `f32`
 /// radian angle — the integration tier's import of the hand-rolled
 /// route (the implementation stays private in `trig`; this is the
 /// one public entry point, so engine-slice consumes exactly the
 /// same bits engine-core does).
 pub use trig::sin_cos;
+/// The engine's bit-portable `tan(x)` for a finite `f32` radian
+/// angle — the `sin_cos` pair's quotient (the editor's shared
+/// half-FOV factor; the INPUTDET contract lives in `trig`'s
+/// banner).
+pub use trig::tan;
 /// The v1 wire formats' fixed region layout: eight logical regions.
 /// Authoritative in engine-core as **wire-format data** (P2 L8,
 /// A05's configuration boundary): a v1 save

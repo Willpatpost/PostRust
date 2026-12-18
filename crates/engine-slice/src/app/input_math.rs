@@ -1,10 +1,12 @@
-//! THE CAMERA/POINTER INPUT-MATH TRACE (the DEAUTH landing, the
-//! owner's handoff item-2 choose-A): every input-math path from a
-//! pointer pixel to AUTHORED BYTES, documented and dispositioned —
-//! the census the DECISIONS entry records and the batteries below
-//! witness. This module owns the TRACE and its witnesses; the math
-//! itself lives where it always lived (the gizmo, the viewport, the
-//! edit machine) — nothing here re-derives production behavior.
+//! THE CAMERA/POINTER INPUT-MATH TRACE (the DEAUTH landing's
+//! owner's handoff item-2 choose-A, CLOSED by the INPUTDET landing
+//! — the owner's input-determinism-B directive, the Dec-17 handoff
+//! brief's item 5): every input-math path from a pointer pixel to
+//! AUTHORED BYTES, documented and dispositioned — the census the
+//! DECISIONS entry records and the batteries below witness. This
+//! module owns the TRACE and its witnesses; the math itself lives
+//! where it always lived (the gizmo, the viewport, the edit
+//! machine) — nothing here re-derives production behavior.
 //!
 //! ## The chain (pixel → authored bytes)
 //!
@@ -12,10 +14,13 @@
 //! math, which consumes the PICK RAY the viewport casts:
 //!
 //! 1. **The pick ray** (`viewport::pointer_ray_for`): the camera's
-//!    aim `(yaw, pitch)` from `waypoint_orientation(eye→target)`,
+//!    aim `(yaw, pitch)` from `viewport::editor_aim` (the
+//!    bit-portable `engine_core::atan2`/`hypot` pair — INPUTDET),
 //!    the basis through `math::camera_rotation` (bit-portable,
-//!    engine-core's `sin_cos`), and the half-FOV factor
-//!    `tan(fov/2)` — then fixed-order f32 from the pixel's NDC.
+//!    engine-core's `sin_cos`), and the half-FOV factor through
+//!    `viewport::editor_half_fov` (the bit-portable
+//!    `engine_core::tan` quotient — INPUTDET) — then fixed-order
+//!    f32 from the pixel's NDC.
 //! 2. **The drag math** (`edit::drag_motion` → `gizmo`): the axis
 //!    closest-approach, the plane intersection, the RING ANGLE, the
 //!    scale ratio — all pure fixed-order f32 over the ray — then
@@ -28,43 +33,68 @@
 //! ## The dispositions (each node on the chain)
 //!
 //! - **`gizmo::ring_angle`'s `atan2`** — SWAPPED to engine-core's
-//!   bit-portable [`engine_core::atan2`] by this landing (the one
-//!   recorded residual on the authored-rotation path; the seam
-//!   witness and the machine-level witness below pin it). The swap
-//!   is a chartered, measured authored-byte movement: the host f32
-//!   `atan2` measured 1 ulp off the correctly rounded narrowing on
-//!   ~18% of the exhaustive census pairs, so ring gestures that
-//!   land in the knife-edge class author different (correct)
-//!   bits than the host route did.
-//! - **`waypoint_orientation`'s `atan2` + `hypot`** and **the
-//!   half-FOV `tan`** — **OPEN (the recorded residual class,
-//!   deliberately kept)**: they feed the pick ray and the
-//!   projection TOGETHER (the projection/pick identity is the
-//!   shared host call — see `viewport::pointer_ray_for`'s own
-//!   record), so closing them is a single owner-level semantic
-//!   decision that moves the rendered view and every authored
-//!   byte path at once, not a lane's convenience swap. The
-//!   cross-platform byte-comparison protocol below measures the
-//!   class; the missing-platform legs are MARKED OPEN.
+//!   bit-portable route by the DEAUTH landing (the seam witness and
+//!   the machine-level witness below pin it).
+//! - **`waypoint_orientation`'s `atan2` + `hypot` and the half-FOV
+//!   `tan`** — SWAPPED to the EDITOR aim seam
+//!   (`viewport::editor_aim` + `viewport::editor_half_fov`) by the
+//!   INPUTDET landing, TOGETHER with the projection
+//!   (`viewport::editor_perspective`, the portable twin of
+//!   `math::perspective`): the projection/pick identity the DEAUTH
+//!   trace held open as one owner-level semantic decision — the
+//!   owner's item-5 directive took it, and the whole editor path
+//!   (aim, projection, picking, pan, orbit, framing, fractional
+//!   zoom) now rides matching portable arithmetic. The scripted
+//!   route's own camera keeps the host `waypoint_orientation` and
+//!   host `perspective` (the game-camera class the directive
+//!   leaves untouched — `corner_demo`'s record there).
+//! - **The zoom ratio's `powf`** — SWAPPED to engine-core's FDLIBM
+//!   `powf` (the fractional-notch class; the zoom witness below).
 //! - **The drag arithmetic, `wrap_angle`, `snap_to_step`, the
 //!   numeric-field parse, the save encoder** — pure fixed-order
 //!   f32 / libm-free (no disposition needed; already pinned by
 //!   their own batteries).
+//! - **The encounter runtime's look-at** — OUTSIDE this trace, and
+//!   now INVESTIGATED (the charter's separate item): see the
+//!   INPUTDET entry in DECISIONS and `encounter_frame`'s boundary
+//!   record — the camera look-at values never reach authoritative
+//!   state or fingerprints (presentation-only), while the
+//!   benchmark's scripted-intent mirror DOES feed `MoveIntent`
+//!   into simulation state through the same host calls — the
+//!   runtime determinism program's recorded question, no runtime
+//!   change proposed by this landing.
 //!
-//! ## THE CROSS-PLATFORM BYTE-COMPARISON PROTOCOL (item 4)
+//! ## THE CROSS-PLATFORM BYTE-COMPARISON PROTOCOL (the brief's
+//! comparison battery)
 //!
-//! The compared artifact: the authored TRIPLES' f32 bit images a
-//! fixed gesture script mints (the encoder below them is
-//! platform-uniform by its own pins, so triple bit-identity IS
-//! saved-byte identity; the reload leg below proves the round
-//! trip). The script — identical on every platform: the born
-//! fixture camera (`NavCamera::default()`, bit-identical to the
-//! fixed layout camera), the extent `(780, 460)`, one selection
-//! press, one ring drag, one scale-shaft drag, one translate-shaft
-//! drag (in that order — the ring and scale pixels aim at the born
+//! The compared artifacts, in widening order: (1) the authored
+//! TRIPLES' f32 bit images the fixed gesture script mints (the
+//! encoder below them is platform-uniform by its own pins, so
+//! triple bit-identity IS saved-byte identity); (2) the ENCODED
+//! DOCUMENTS across save, reopen and undo (the undo leg: the fully
+//! undone document re-encodes as the born document byte-for-byte,
+//! the redone walk returns to the authored encoding); (3) CASE
+//! 33's own document — the camera-33 unsnapped free drag's 115
+//! saved bytes, pinned to the Windows native rig's measured
+//! literal (the one-byte offset-103 difference the handoff review
+//! demonstrated — closed by construction on the portable route);
+//! (4) the literal camera and pointer bit patterns (the navigation
+//! pose literals, the case-33 offset pin); (5) the snap families'
+//! half-step tie neighborhoods (both f32 neighbors of every tie,
+//! pinned per family); (6) the inverted-snap unsnapped route; and
+//! (7) the orbit-sweep ray census (4,000 swept navigated rays
+//! against the portable construction — zero by construction).
+//!
+//! The script — identical on every platform: the born fixture
+//! camera (`NavCamera::default()`, bit-identical to the fixed
+//! layout camera), the extent `(780, 460)`, one selection press,
+//! one ring drag, one scale-shaft drag, one translate-shaft drag
+//! (in that order — the ring and scale pixels aim at the born
 //! pivot, so the translate drag that moves it comes last) with the
 //! snap config `translation 0.5 / rotation 15° / scale 0.25`, and
-//! the releases. Run on each platform:
+//! the releases; CASE 33's own leg drives the reviewer's exact
+//! camera (orbit (33, 0), press (390, 230), release (415, 251),
+//! unsnapped). Run on each platform:
 //!
 //! ```text
 //! cargo test -p engine-slice --lib input_math -- --nocapture
@@ -72,13 +102,41 @@
 //! ```
 //!
 //! and compare the printed `PROTOCOL LEG:` lines (the authored bit
-//! images, the reload identity, the residual census) and the
-//! exhaustive-sweep summary. LEGS: **Linux — RUN** (the values are
-//! retained with this lane's evidence); **Windows, macOS —
-//! MARKED OPEN** (this pod runs Linux only; the owner's runbook
-//! carries the commands). The in-platform assertions (repeatability,
-//! the reload round trip, the basis identity) hold on every
-//! platform; only the cross-platform COMPARISON is open.
+//! images, the document lengths and case-33 bytes, the reload
+//! identity, the census lines) and the exhaustive-sweep summary —
+//! the byte literals inside the witnesses make every comparison
+//! LOCAL (a platform that diverges fails its own run; the printed
+//! legs are the cross-platform record). LEGS: **Linux — RUN** (the
+//! values are retained with this lane's evidence: the fixture
+//! authored bits `translation [3f000000, 00000000, 00000000] ·
+//! rotation [00000000, bf490fdb, 00000000] · scale [3fc00000,
+//! 3f800000, 3f800000]` — the DEAUTH-recorded legs, UNMOVED by
+//! this landing: the born pose is benign on every measured libm,
+//! so the Windows/Linux fixture is preserved — and the case-33
+//! document equal to the Windows-measured `windows-aim.bin`
+//! bytes); **Windows, macOS — MARKED OPEN** (this pod runs Linux
+//! only; the owner's runbook carries the commands). The
+//! in-platform assertions (repeatability, the reload round trip,
+//! the basis identity, the undo walk) hold on every platform;
+//! only the cross-platform COMPARISON is open.
+//!
+//! ## CASE 33's native reproduction (MARKED OPEN)
+//!
+//! The defect the handoff review demonstrated by controlled
+//! substitution (host aim values into the Windows pointer path →
+//! the saved document's offset-103 byte `0x64`→`0x60`) is
+//! reproduced HERE natively at the base: on this Linux pod the
+//! base's host-aim route produced the `glibc-aim` document
+//! byte-for-byte (the retained evidence pair), and the portable
+//! route produces the Windows-measured bytes — so running this
+//! witness at the base and at the fix on ANY two platforms
+//! reproduces the difference and its closure without any
+//! substitution seam. The NATIVE Windows and macOS executions of
+//! the fix-head witness remain MARKED OPEN (the owner's rig
+//! session or a future evidence lane): run the two commands above
+//! on each platform and compare the `case-33 document` leg line —
+//! the assertion makes the comparison local, so a divergent
+//! platform fails its own run.
 
 /// THE TRACE'S OWN SHAPE: this module's production surface is the
 /// documentation above (the census, the dispositions, the
@@ -291,26 +349,26 @@ mod tests {
         );
     }
 
-    /// THE OPEN-CLASS MARKER (holds at the base and after the
-    /// swap — the disposition, not a defect): the pick ray's
-    /// rotation basis is bit-portable (`sin_cos` through
-    /// `camera_rotation`), while the ray's remaining inputs —
-    /// `waypoint_orientation`'s host `atan2`/`hypot` and the
-    /// half-FOV host `tan` — are the RECORDED OPEN RESIDUAL the
-    /// trace dispositions above (the projection/pick identity
-    /// moves together or not at all; the owner's call). This
-    /// witness pins the portable half at the fixture camera and
-    /// counts, over a pixel sweep, how many rays the host route
-    /// and a fully bit-portable counterfactual DISAGREE about on
-    /// this platform — the census line the protocol compares
-    /// across platforms (the count is platform evidence, never an
-    /// assertion: it may legitimately differ between libms).
+    /// THE AIM/HALF-FOV SEAM CENSUS (holds at the base's fixture
+    /// camera and after the swap — the disposition record, now the
+    /// CLOSED state's own measurement): the pick ray's aim is the
+    /// bit-portable `editor_aim` seam and its half-FOV the
+    /// `editor_half_fov` value, while this witness counts, over a
+    /// pixel sweep, how many rays the production route and the
+    /// bit-portable counterfactual DISAGREE about on this platform
+    /// — ZERO by construction since the INPUTDET swap (the base's
+    /// fixture camera was already benign on this libm; the
+    /// population-real class lived at navigated poses, where the
+    /// orbit-sweep census measured 816 of 4,000 at the base). The
+    /// count is platform evidence, never an assertion: it may
+    /// legitimately differ between libms at the BASE; at the fix
+    /// every platform must print zero.
     #[test]
     fn pointer_ray_basis_is_portable_and_the_residual_census_is_printed() {
         let camera = NavCamera::default();
         let (eye, target) = (camera.eye(), camera.target());
         let offset = std::array::from_fn(|axis| target[axis] - eye[axis]);
-        let (yaw, pitch) = crate::corner_demo::waypoint_orientation(offset);
+        let (yaw, pitch) = viewport::editor_aim(offset);
         let (sin_yaw, cos_yaw) = engine_core::sin_cos(yaw);
         let (sin_pitch, cos_pitch) = engine_core::sin_cos(pitch);
         // The basis the ray builds (the viewport battery's own
@@ -324,10 +382,9 @@ mod tests {
         ];
         assert_eq!(rotation, expected);
 
-        // The census: the host route's ray vs the bit-portable
-        // counterfactual (the in-tree atan2 for the aim, an f64
-        // sqrt for the hypot, a sin/cos quotient for the tan — the
-        // counterfactual routes an owner closure would take).
+        // The census: the production route's ray vs the bit-portable
+        // counterfactual (the same construction through the public
+        // engine-core routes — the ORACLE the seam witnesses ride).
         let mut disagreements = 0u32;
         let mut total = 0u32;
         for step in 0..64u32 {
@@ -340,21 +397,23 @@ mod tests {
             }
         }
         println!(
-            "PROTOCOL LEG: pointer-ray residual census — the host route and the \
-             bit-portable counterfactual disagree on {disagreements} of {total} swept \
-             pixels on THIS platform (the open class: waypoint atan2/hypot + half-FOV \
-             tan; Windows/macOS legs MARKED OPEN)"
+            "PROTOCOL LEG: pointer-ray residual census — the production route and \
+             the bit-portable counterfactual disagree on {disagreements} of {total} \
+             swept pixels on THIS platform (zero by construction since the INPUTDET \
+             swap; Windows/macOS legs MARKED OPEN)"
         );
     }
 
-    /// The bit-portable counterfactual for the census witness: the
-    /// pick ray rebuilt with every host call replaced by a
-    /// bit-portable route (the in-tree `atan2`, an exact-widened
+    /// The bit-portable counterfactual for the census and seam
+    /// witnesses: the pick ray rebuilt with every host call replaced
+    /// by a bit-portable route (the in-tree `atan2`, an exact-widened
     /// f64 `sqrt` for the hypot, a `sin/cos` quotient for the
-    /// half-FOV tan). TEST-ONLY — it exists to MEASURE the open
-    /// residual class, never to ship: the production ray keeps the
-    /// host calls (the projection/pick identity, the recorded
-    /// disposition).
+    /// half-FOV tan). TEST-ONLY — it is the ORACLE the seam
+    /// witnesses ride: since the INPUTDET swap the production ray IS
+    /// this construction (through `viewport::editor_aim` and
+    /// `viewport::editor_half_fov`), so the twin re-derives the same
+    /// bits through the public engine-core routes and the witnesses
+    /// pin the identity (the shared-construction oracle precedent).
     fn portable_pointer_ray(camera: &NavCamera, pixel: [f32; 2]) -> [f32; 3] {
         let (eye, target) = (camera.eye(), camera.target());
         let offset = std::array::from_fn(|axis| target[axis] - eye[axis]);
@@ -734,16 +793,14 @@ mod tests {
     /// the base) — pinned as the literal every platform must
     /// produce once the pick path is portable.
     const CASE_33_WINDOWS_DOCUMENT: [u8; 115] = [
-        0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x6F, 0x73, 0x74,
-        0x72, 0x75, 0x73, 0x74, 0x2F, 0x65, 0x64, 0x69, 0x74, 0x6F, 0x72, 0x2D,
-        0x73, 0x63, 0x65, 0x6E, 0x65, 0x2F, 0x32, 0x02, 0x00, 0x00, 0x00, 0x02,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70,
-        0x6F, 0x73, 0x74, 0x72, 0x75, 0x73, 0x74, 0x2F, 0x65, 0x64, 0x69, 0x74,
-        0x6F, 0x72, 0x2D, 0x73, 0x63, 0x65, 0x6E, 0x65, 0x2F, 0x31, 0x01, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x43, 0x72, 0x61, 0x74, 0x65, 0x64, 0x4F, 0x8C, 0x3F, 0x00,
-        0x00, 0x00, 0x00, 0x90, 0xC6, 0xEC, 0x3E,
+        0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x6F, 0x73, 0x74, 0x72, 0x75, 0x73,
+        0x74, 0x2F, 0x65, 0x64, 0x69, 0x74, 0x6F, 0x72, 0x2D, 0x73, 0x63, 0x65, 0x6E, 0x65, 0x2F,
+        0x32, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70,
+        0x6F, 0x73, 0x74, 0x72, 0x75, 0x73, 0x74, 0x2F, 0x65, 0x64, 0x69, 0x74, 0x6F, 0x72, 0x2D,
+        0x73, 0x63, 0x65, 0x6E, 0x65, 0x2F, 0x31, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x43, 0x72, 0x61, 0x74, 0x65, 0x64, 0x4F,
+        0x8C, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x90, 0xC6, 0xEC, 0x3E,
     ];
 
     /// INPUTDET: THE CASE-33 DOCUMENT (RED at the base). The full
@@ -772,7 +829,7 @@ mod tests {
         let mut service = crate::app::ProjectService::create(&root).unwrap();
         service.move_object(1, authored).unwrap();
         service.close().unwrap();
-        let mut reopened = crate::app::ProjectService::open(&root).unwrap();
+        let reopened = crate::app::ProjectService::open(&root).unwrap();
         assert_eq!(
             reopened.object().translation.map(f32::to_bits),
             authored.map(f32::to_bits),
@@ -797,9 +854,7 @@ mod tests {
              MARKED OPEN)",
             document.len(),
             document[103],
-            u32::from_le_bytes([
-                document[100], document[101], document[102], document[103]
-            ]),
+            u32::from_le_bytes([document[103], document[104], document[105], document[106]]),
         );
     }
 
@@ -829,13 +884,12 @@ mod tests {
         // The protocol script's authored triples (the DEAUTH
         // witness's own drive, restated: the snap grid's products).
         service.move_object(1, [0.5, 0.0, 0.0]).unwrap();
-        service.set_object_rotation(1, [0.0, -0.785_398_1f32, 0.0]).unwrap();
+        service
+            .set_object_rotation(1, [0.0, -std::f32::consts::FRAC_PI_4, 0.0])
+            .unwrap();
         service.set_object_scale(1, [1.5, 1.0, 1.0]).unwrap();
         let authored = service.document().encode();
-        assert_ne!(
-            born, authored,
-            "the value ops changed the encoded document"
-        );
+        assert_ne!(born, authored, "the value ops changed the encoded document");
         service.close().unwrap();
         let mut reopened = crate::app::ProjectService::open(&root).unwrap();
         assert_eq!(
@@ -944,8 +998,7 @@ mod tests {
         let offset: [f32; 3] = std::array::from_fn(|axis| target[axis] - eye[axis]);
         let [x, y, z] = offset;
         let yaw = engine_core::atan2(-x, -z);
-        let horizontal =
-            (((x as f64) * (x as f64) + (z as f64) * (z as f64)).sqrt()) as f32;
+        let horizontal = (((x as f64) * (x as f64) + (z as f64) * (z as f64)).sqrt()) as f32;
         let pitch = engine_core::atan2(y, horizontal);
         let distance = ((offset[0] as f64 * offset[0] as f64
             + offset[1] as f64 * offset[1] as f64
@@ -956,8 +1009,7 @@ mod tests {
         // constants, restated: 0.5 m near, 48 m far).
         let stepped = (distance * ratio).clamp(0.5, 48.0);
         let forward = crate::math::camera_forward(yaw, pitch, 0.0);
-        let expected =
-            std::array::from_fn(|axis| target[axis] - forward[axis] * stepped);
+        let expected = std::array::from_fn(|axis| target[axis] - forward[axis] * stepped);
         assert_eq!(
             camera.eye().map(f32::to_bits),
             expected.map(f32::to_bits),

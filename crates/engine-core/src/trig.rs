@@ -233,6 +233,7 @@
 //!      from bits (exact in the reachable range; below it the
 //!      `f32` narrowing is `±0` regardless of the `f64`
 //!      subnormal's rounding, so the classes agree).
+//!
 //!    The editor's caller holds the base in the positive finite
 //!    range and validates the exponent's finiteness; the special
 //!    tables are carried whole for the contract's sake (the
@@ -758,7 +759,7 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
             } else if ly == 0 {
                 let j = iy >> (20 - k);
                 if (j << (20 - k)) == iy {
-                    yisint = 2 - (j as i32 & 1);
+                    yisint = 2 - (j & 1);
                 }
             }
         }
@@ -768,7 +769,7 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
         if iy == 0x7ff0_0000 {
             // y = ±∞.
             if ((ix - 0x3ff0_0000) | (lx as i32)) == 0 {
-                return y - y; // (±1)**±∞ is NaN.
+                return f64::NAN; // (±1)**±∞ is NaN.
             }
             if ix >= 0x3ff0_0000 {
                 return if hy >= 0 { y } else { 0.0 };
@@ -790,9 +791,7 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
     }
     let mut ax = x.abs();
     // Special values of x.
-    if lx == 0
-        && (ix == 0x7ff0_0000 || ix == 0 || ix == 0x3ff0_0000)
-    {
+    if lx == 0 && (ix == 0x7ff0_0000 || ix == 0 || ix == 0x3ff0_0000) {
         // x = ±0, ±∞, ±1.
         let mut z = ax;
         if hy < 0 {
@@ -800,7 +799,7 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
         }
         if hx < 0 {
             if ((ix - 0x3ff0_0000) | yisint) == 0 {
-                return (z - z) / (z - z); // (−1)**non-integer is NaN.
+                return f64::NAN; // (−1)**non-integer is NaN.
             }
             if yisint == 1 {
                 z = -z; // (x < 0)**odd = −(|x|**odd).
@@ -811,14 +810,12 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
     let mut n = (hx >> 31) + 1;
     // (x < 0)**(non-integer) is NaN.
     if (n | yisint) == 0 {
-        return (x - x) / (x - x);
+        return f64::NAN;
     }
     // The sign of a (negative base)**odd-integer result.
     let s = if (n | (yisint - 1)) == 0 { -1.0 } else { 1.0 };
     // |y| huge.
-    let t1;
-    let t2;
-    if iy > 0x41e0_0000 {
+    let (t1, t2) = if iy > 0x41e0_0000 {
         // |y| > 2**31.
         if iy > 0x43f0_0000 {
             // |y| > 2**64: must over/underflow.
@@ -858,8 +855,8 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
         let u = POW_IVLN2_H * t;
         let v = t * POW_IVLN2_L - w * POW_IVLN2;
         let sum = u + v;
-        t1 = zero_lo(sum);
-        t2 = v - (t1 - u);
+        let t1 = zero_lo(sum);
+        (t1, v - (t1 - u))
     } else {
         n = 0;
         // (The subnormal rescaling is dropped — see the banner.)
@@ -888,7 +885,8 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
         let s_l = v * ((u - s_h * t_h) - s_h * t_l);
         // log(ax).
         let s2 = ss * ss;
-        let mut r = s2 * s2
+        let mut r = s2
+            * s2
             * (POW_L1
                 + s2 * (POW_L2 + s2 * (POW_L3 + s2 * (POW_L4 + s2 * (POW_L5 + s2 * POW_L6)))));
         r += s_l * (s_h + ss);
@@ -908,9 +906,9 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
         // log2(ax) = n + dp_h + z_h + z_l.
         let t = n as f64;
         let t1_sum = ((z_h + z_l) + POW_DP_H[k as usize]) + t;
-        t1 = zero_lo(t1_sum);
-        t2 = z_l - (((t1 - t) - POW_DP_H[k as usize]) - z_h);
-    }
+        let t1 = zero_lo(t1_sum);
+        (t1, z_l - (((t1 - t) - POW_DP_H[k as usize]) - z_h))
+    };
     // Split y into y1 + y2 and compute (y1 + y2)·(t1 + t2).
     let y1 = zero_lo(y);
     let p_l = (y - y1) * t1 + y * t2;
@@ -937,14 +935,14 @@ fn pow_kernel(x: f64, y: f64) -> f64 {
     }
     // 2**(p_h + p_l).
     let i = j & 0x7fff_ffff;
-    let mut k = ((i >> 20) - 0x3ff) as i32;
+    let mut k = (i >> 20) - 0x3ff;
     let mut n = 0i32;
     if i > 0x3fe0_0000 {
         // |z| > 0.5: n = [z + 0.5].
         let nj = j + (0x0010_0000 >> (k + 1));
         k = ((nj & 0x7fff_ffff) >> 20) - 0x3ff;
         let t = set_hi(0.0, nj & !(0x000f_ffff >> k));
-        n = (((nj & 0x000f_ffff) | 0x0010_0000) >> (20 - k)) as i32;
+        n = ((nj & 0x000f_ffff) | 0x0010_0000) >> (20 - k);
         if j < 0 {
             n = -n;
         }
@@ -1738,9 +1736,8 @@ mod tests {
     /// evidence, printed; the BOUND is the contract).
     #[test]
     fn powf_stays_within_the_budget_of_the_narrowed_reference() {
-        let reference = |base: f32, exponent: f32| -> f32 {
-            ((base as f64).powf(exponent as f64)) as f32
-        };
+        let reference =
+            |base: f32, exponent: f32| -> f32 { ((base as f64).powf(exponent as f64)) as f32 };
         let mut worst = 0u32;
         let mut differing = 0u32;
         let mut total = 0u32;
