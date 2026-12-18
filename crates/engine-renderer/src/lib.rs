@@ -118,9 +118,9 @@ pub use population_snapshot::{
     write_pose_region_sparse,
 };
 pub use renderer::{
-    AllocationStats, FrameResult, GeometryStats, ProxyDrawMode, ProxyPopulation,
-    RIPPLE_ROUGHEN_GAIN, RIPPLE_UV_GAIN, RenderStats, Renderer, RippleDebugMode, SceneLayer,
-    ShadowMapReadback, SkyFrame,
+    AllocationStats, ExperimentalScenePolicy, FrameResult, GeometryStats, ProxyDrawMode,
+    ProxyPopulation, RIPPLE_ROUGHEN_GAIN, RIPPLE_UV_GAIN, RenderStats, Renderer, RippleDebugMode,
+    SceneLayer, ShadowMapReadback, SkyFrame,
 };
 pub use scene_description::{
     AdmittedPrimitive, AdmittedRegionStatics, AdmittedScene, DrawTable, GroundPlan, GroundRole,

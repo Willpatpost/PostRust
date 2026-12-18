@@ -6184,6 +6184,133 @@ proof); the gates in the PR body; the count lease (the new binary
 for the orchestrator's listing + pins.
 
 
+## COOK-EXPERIMENT — the experimental RGBA8 cook + load path + the per-material combined-sampler prototype (2026-12-18, lane-recorded on `ee/graphics-cook`; the Pod-brief item 4 / graphics-B first slice, the owner's "Graphics — B, the first cook and sampler slice" authorization)
+
+**The scope.** The owner's item 4 authorized TWO experiments, both
+delivered in-tree, dependency-free, EXPERIMENTAL (never a default
+change, never a public contract): the RGBA8 cook + load path (the
+G01 ladder's steps 1–2 executable) and the material-specific
+combined-sampler prototype (G01 §4's option-(b) shape) compared
+against the landed immutable design. Nothing purchased, no codec, no
+new dependency, no hardware commitment, no budget — every one of
+those stays owner-gated (the G01 §8/§9 law). The rulings:
+
+1. **THE COOK + LOAD PATH IS THE G01 DESIGN'S LADDER STEPS 1–2,
+   EXPERIMENTAL.** `engine_renderer::cook` (new module): the cook is
+   the runtime's OWN pure functions relocated (`plan_texture_upload`
+   + `generate_mip_chain` — the central invariant, pinned
+   byte-for-byte by the round-trip battery through a REAL FILE at
+   three odd extents, and by the device battery's
+   loaded-vs-re-authored BYTE-EQUAL captures). `TextureAsset` gains
+   the OPTIONAL pre-cooked chain (`cooked: None` at every existing
+   authoring site — the generate-at-attach grandfather,
+   byte-identical by construction; the corner attach consumes a
+   present chain instead of generating). The admission validates a
+   present chain device-free against the plan's own depth, the floor
+   rule, the packed lengths and the base-identity law (typed
+   refusals). **The on-disk artifact layout (magic `PRCOOK01`, LE
+   fixed-width header + level table + contiguous packed payload +
+   embedded SHA-256 — fully specified in the module's doc) is a
+   PROPOSAL RETURNED FOR OWNER APPROVAL: nothing is persisted as
+   project data (the batteries write only throwaway temp files), and
+   no public contract exists until the owner ratifies** (the #293 G
+   law's shape; the G01 §9 decision list). **The field's one
+   measurable side effect, recorded: the FA-23 acceptance corpus's
+   four asset-bearing Debug-render digests moved** (the render now
+   carries `cooked: None`; the acceptance semantics, member order
+   and typed refusals UNCHANGED — the pure-JSON and refusal cases
+   keep their base digests exactly; the new pins MEASURED at this
+   tree with the old values kept in the witness's comment).
+2. **THE MANIFEST LAW HELD.** Licensing + source hashes live in the
+   AUTHORING manifest only (deterministic text, std-only); the
+   runtime artifact carries NO provenance beyond its content digest;
+   the manifest's `artifact-sha256` row is the runtime's only
+   identity input (witnessed: the identity strings appear in the
+   manifest and nowhere in the artifact bytes).
+3. **THE LOADER IS BOUNDED, FAIL-CLOSED, DEVICE-FREE (the #293
+   law).** ONE opened handle; the metadata's length refuses above
+   the 64 MiB ceiling BEFORE any read (witnessed on a sparse
+   ceiling+1 file — nothing read); the read itself capped at
+   ceiling+1 (a file that grows between stat and read cannot force
+   an unbounded allocation); every structural contract typed
+   (magic/version/extent domain/plan depth/floor rule/packed
+   lengths/contiguous offsets/exact total/recomputed payload
+   digest/manifest identity — the full refusal matrix witnessed,
+   incl. the payload-tamper digest arm and the wrong-identity arm).
+4. **THE CROSS-PLATFORM MIPIP BYTES ARE PINNED, BOUNDARIES
+   INCLUDED.** The sRGB rounding-boundary byte pins (255/0→188,
+   1/0→1, 10/11→11, 16/0→9, 200/100→160 — DERIVED from this pod's
+   libm, each pair straddling the decode segment boundary
+   (0.04045), the encode segment boundary (0.0031308) or the byte
+   quantizer's half ties) + the linear-data exact ties (127.5→128,
+   0.5→1, 1.5→2) + the format-level golden whole-artifact digest
+   (18be1ff8…) ride the established color_contract byte-pin class
+   on every CI platform — a platform whose libm shifts one of these
+   boundaries one byte fails the pin. Linux MEASURED here;
+   Windows/macOS carried by this candidate's CI (the standing
+   disclose-on-first-run law).
+5. **THE PER-MATERIAL COMBINED-SAMPLER PROTOTYPE (option (b))
+   LANDED AS AN EXPERIMENTAL ATTACH POLICY.**
+   `Renderer::attach_program_experimental(program, policy)` — the
+   same T03 attach transaction, ONLY the binding-0 sampler policy
+   differing: `PerMaterialSamplers` selects each material's sampler
+   ONCE at attachment from the material's texture index (the
+   sampler pool serving each policy lazily exactly as it serves the
+   first asset's today — the census law holds); binding 0 becomes
+   NON-immutable with the per-material writes carrying the sampler;
+   the shadowed, reflection and skinned families follow the SAME
+   table (each family's binding-0 branch, byte-identical on every
+   legacy attach). `ImmutableFirstAsset` IS the landed attach
+   (witnessed byte-equal through a third renderer). RED-first: the
+   corrected-path witness failed at the legacy attach on the exact
+   first-asset arms (the straddle pixel [50,50,50] vs its own
+   nearest [86,86,86]; the stranded deep poses; the storage-swap
+   capture divergence — red-at-legacy-attach.log), and passes under
+   the prototype with the LAW byte-identical (each wall its own
+   policy under BOTH storage orders; the strand law flipped; the
+   two storage forms of the same content rendering byte-identical
+   captures — the remapped-references law, drawn).
+6. **A RECORDED RESIDUAL THE COMPARISON SURFACED: the sibling
+   families' `repeat_sampler`/`nearest_sampler` BOTH return the
+   pool's NEAREST sampler — so under the LANDED design the
+   shadowed/reflection/skinned passes strand every chain
+   REGARDLESS of storage order** (their "identical sampling to the
+   unshadowed path" comments predate world-material roles). The
+   comparison renders it: the shadowed deep-pose wall samples a
+   BASE texel (best distance 0) under the landed design and the
+   chain's 1×1 level (distance 9) under the prototype. The
+   prototype is the correction; whether it (or G01 §4's option (a)
+   per-material immutable shape) becomes the default is the owner's
+   ruling on this comparison.
+7. **THE COMPARISON'S MEASURED SHAPE (llvmpipe, correctness-class —
+   never owner-hardware performance):** descriptor counts IDENTICAL
+   (2 pools / 4 sets at attach; 7 pools / 22 sets after all four
+   legs arm — both designs, census-measured); the writes' sampler
+   payload the SOLE structural delta (+8 B per binding-0 write, the
+   counts per family code-derived and stated in the battery);
+   texture memory identical (51,968 B); sampler census identical
+   (3 — both policies created at the canonical order); attach
+   9.77 vs 9.73 ms; the four passes' first-frame times and the
+   12-pose sweep p50/p99 within run noise (1.73/2.11 vs
+   1.66/2.13 ms); validation clean on every leg under both
+   designs; the policy difference VISIBLE through all four passes
+   (shadowed 17,038 / wet 2,742 / populated 1,557 differing
+   pixels); the OLD failure reproduction preserved whole (the G01
+   order-B strand law battery untouched and green; the legacy
+   corner + orientation captures green at this tree — the uncooked
+   grandfather byte-identical).
+
+**The owner decisions this returns (nothing decided here):** the
+on-disk artifact layout's ratification (ruling 1 — before ANY
+persistence or public contract); whether the per-material sampler
+shape becomes the default and in which form (option (b) as landed
+vs option (a) — ruling 6's comparison is the evidence); the
+migration ladder's remaining steps (the cooked-artifact READER's
+integration beyond the experimental entry; step 4's
+sampler-policy boundary); the street charter's authorization (G01
+§8 — untouched).
+
+
 ## Engineering charter
 
 

@@ -168,6 +168,15 @@ pub(crate) struct CornerResources {
     /// on a DRY scene: no receiver, no reflected roles, the redraws
     /// draw nothing; the legacy bridge always lifts a plan).
     ground: Option<GroundPlan>,
+    /// COOK item 4 (EXPERIMENTAL): the per-material sampler TABLE the
+    /// prototype attach selected — `None` on every legacy attach
+    /// (the immutable first-asset design; the sibling families read
+    /// `repeat_sampler`/`nearest_sampler` exactly as before). The
+    /// handles are the sampler pool's own (nearest + the lazily
+    /// created trilinear — destroyed with the pool); the table holds
+    /// one entry PER ATTACHED MATERIAL, each the sampler its
+    /// material's texture's plan asks for, selected once here.
+    per_material_samplers: Option<Vec<ftypes::Sampler>>,
 }
 
 impl CornerResources {
@@ -188,9 +197,10 @@ impl CornerResources {
     pub fn new(
         ctx: &VulkanContext,
         program: &SceneProgram,
+        policy: crate::renderer::ExperimentalScenePolicy,
     ) -> Result<(Self, Option<UploadTicketAggregate>), RendererError> {
         let mut state = Self::default();
-        let ticket = match state.build(ctx, program) {
+        let ticket = match state.build(ctx, program, policy) {
             Ok(ticket) => ticket,
             Err(e) => {
                 state.destroy(ctx);
@@ -204,6 +214,7 @@ impl CornerResources {
         &mut self,
         ctx: &VulkanContext,
         program: &SceneProgram,
+        policy: crate::renderer::ExperimentalScenePolicy,
     ) -> Result<Option<UploadTicketAggregate>, RendererError> {
         let materials = &program.materials;
         self.materials = materials.clone();
@@ -798,6 +809,27 @@ impl CornerResources {
         // needs it). R11: the policy is the FIRST asset's plan (the
         // attach's own sampler policy — the legacy uniform set's
         // single plan, the identical value).
+        //
+        // COOK item 4 (EXPERIMENTAL): the prototype selects the
+        // policy PER MATERIAL instead — each material's texture's
+        // own plan (the material's texture index, admitted in-bounds),
+        // the sampler pool serving each policy lazily exactly as it
+        // serves the first asset's under the landed design (a mixed
+        // scene creates both; an all-nearest scene creates exactly
+        // the one sampler it always did — the census law holds).
+        let per_material_samplers = match policy {
+            crate::renderer::ExperimentalScenePolicy::ImmutableFirstAsset => None,
+            crate::renderer::ExperimentalScenePolicy::PerMaterialSamplers => Some(
+                materials
+                    .iter()
+                    .map(|mat| {
+                        let plan = &upload_plans[mat.texture as usize];
+                        self.sampler.ensure_for(ctx, plan.filtering)
+                    })
+                    .collect::<Result<Vec<_>, RendererError>>()?,
+            ),
+        };
+        self.per_material_samplers = per_material_samplers;
         let scene_sampler = self.sampler.ensure_for(
             ctx,
             upload_plans
@@ -853,14 +885,31 @@ impl CornerResources {
         let uniform = ftypes::DescriptorType::UNIFORM_BUFFER;
         let frag = ftypes::ShaderStageFlags::FRAGMENT;
         let samplers = [scene_sampler];
-        let bindings = [
-            ftypes::DescriptorSetLayoutBinding {
+        // COOK item 4: binding 0's sampler POLICY — the landed design
+        // bakes ONE immutable sampler (the first asset's plan) into
+        // the layout; the prototype leaves binding 0 NON-immutable
+        // (each material's WRITE carries its own texture's policy
+        // sampler — the per-material table above). The binding's
+        // type, count and stages are IDENTICAL either way (the
+        // comparison's descriptor-count law).
+        let albedo_binding = match &self.per_material_samplers {
+            Some(_) => ftypes::DescriptorSetLayoutBinding {
                 binding: 0,
                 descriptor_type: combined,
                 descriptor_count: 1,
                 stage_flags: frag,
+                ..Default::default()
+            },
+            None => ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: samplers.len() as u32,
+                stage_flags: frag,
                 p_immutable_samplers: samplers.as_ptr(),
             },
+        };
+        let bindings = [
+            albedo_binding,
             ftypes::DescriptorSetLayoutBinding {
                 binding: 2,
                 descriptor_type: dynamic,
@@ -903,10 +952,19 @@ impl CornerResources {
             // Interior seam: COLLAPSED at L3k — the attached albedo
             // view is this module's ffi currency now (the raw round-
             // trip DELETED, not accumulated — the L3b truth-up law).
+            // COOK item 4: under the prototype the write CARRIES the
+            // material's own policy sampler (binding 0 is
+            // non-immutable there); under the landed design the
+            // field stays null and the layout's immutable sampler
+            // governs (Vulkan: pImmutableSamplers makes the write's
+            // sampler field ignored).
             let image = [ftypes::DescriptorImageInfo {
                 image_view: self.textures[mat.texture as usize].view,
                 image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                ..Default::default()
+                sampler: self
+                    .per_material_samplers
+                    .as_ref()
+                    .map_or(ftypes::Sampler::null(), |table| table[i]),
             }];
             let frame = [ftypes::DescriptorBufferInfo {
                 buffer: self.uniforms,
@@ -1281,6 +1339,17 @@ impl CornerResources {
         // Interior seam: COLLAPSED at L3k — as above (same-typed
         // handoff; the raw round-trip DELETED, not accumulated).
         self.sampler.nearest()
+    }
+
+    /// COOK item 4 (EXPERIMENTAL): the per-material sampler TABLE the
+    /// prototype attach selected — `None` on every legacy attach
+    /// (the families' landed immutable bindings stay exactly as they
+    /// are); `Some(table)` gives every pass family the SAME law the
+    /// scene pass's sets carry: material `i`'s set binds
+    /// `table[i]` — the sampler its OWN texture's plan asks for,
+    /// selected once at attachment.
+    pub(crate) fn per_material_samplers(&self) -> Option<&[ftypes::Sampler]> {
+        self.per_material_samplers.as_deref()
     }
 
     pub fn destroy(mut self, ctx: &VulkanContext) {

@@ -438,19 +438,35 @@ impl ReflectionResources {
         // module — the sampler is a same-typed handoff (the era's raw
         // round-trip DELETED, not accumulated — the L3b truth-up law).
         let samplers = [corner.repeat_sampler()];
-        // The create-infos are MANUAL (the L2b standing law): the
-        // immutable-samplers binding's `descriptor_count` states the
-        // samplers' len() (the §4b law — the builder derived it), the
-        // other bindings state 1, and the layout info's count is its
-        // slice's len().
-        let reflected_bindings = [
-            types::DescriptorSetLayoutBinding {
+        // COOK item 4 (EXPERIMENTAL): under the prototype attach the
+        // reflected sets follow the SAME per-material table the scene
+        // sets carry (binding 0 NON-immutable, each material's write
+        // carrying its own texture's policy sampler); every legacy
+        // attach keeps the immutable binding byte-identical.
+        let per_material = corner.per_material_samplers();
+        let reflected_albedo_binding = match per_material {
+            Some(_) => types::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
+            None => types::DescriptorSetLayoutBinding {
                 binding: 0,
                 descriptor_type: combined,
                 descriptor_count: samplers.len() as u32,
                 stage_flags: frag,
                 p_immutable_samplers: samplers.as_ptr(),
             },
+        };
+        // The create-infos are MANUAL (the L2b standing law): the
+        // immutable-samplers binding's `descriptor_count` states the
+        // samplers' len() (the §4b law — the builder derived it), the
+        // other bindings state 1, and the layout info's count is its
+        // slice's len().
+        let reflected_bindings = [
+            reflected_albedo_binding,
             types::DescriptorSetLayoutBinding {
                 binding: 2,
                 descriptor_type: dynamic,
@@ -1800,6 +1816,11 @@ impl ReflectionTargets {
             alloc_sets_sized(ctx, reflected_layout, &reflected_sizes, set_count)?;
         self.reflected_pool = reflected_pool;
         self.reflected_sets = reflected_sets;
+        // COOK item 4: the reflected sets' write loop follows the
+        // corner's own sampler-policy table (None on every legacy
+        // attach — the write's sampler field ignored under the
+        // immutable binding).
+        let per_material = corner.per_material_samplers();
         for material in 0..material_count {
             // L3c-6 COLLAPSED here: the albedo view is a same-typed
             // handoff (the era's round-trip DELETED).
@@ -1813,7 +1834,7 @@ impl ReflectionTargets {
                 let image = [types::DescriptorImageInfo {
                     image_view: view,
                     image_layout: types::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                    ..Default::default()
+                    sampler: per_material.map_or(types::Sampler::null(), |table| table[material]),
                 }];
                 let frame = [types::DescriptorBufferInfo {
                     buffer: params_buffer,

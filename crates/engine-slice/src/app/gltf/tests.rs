@@ -1637,25 +1637,33 @@ fn corpus_digest(bytes: &[u8]) -> String {
 fn fa23_membership_preserves_the_scan_acceptance_corpus() {
     let sample = include_bytes!("../../../../../sample/crate-mesh.glb");
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+        // (COOK, 2026-12-18) The two asset-bearing corpus digests
+        // moved with TextureAsset's OPTIONAL pre-cooked-chain field
+        // (the Debug render now carries `cooked: None`; the
+        // acceptance semantics, member order and typed refusals are
+        // UNCHANGED — the pure-JSON and refusal cases below keep
+        // their base digests exactly). MEASURED at this tree; the
+        // old pins: quad 4984b03f…, triangle f2131645…,
+        // sample 27f00002….
         (
             "quad-glb",
             glb(QUAD_GLB_JSON, &quad_payload()),
-            "4984b03f9c7f3a091eb231e36ebbde21e70a8ac983c121c9a38938ad28c19f83",
+            "ecae61c76f50c7f2ec64a6c7ff8b71b5944c7939edff45bc289fef167de07de2",
         ),
         (
             "quad-text",
             QUAD_GLTF_JSON.as_bytes().to_vec(),
-            "4984b03f9c7f3a091eb231e36ebbde21e70a8ac983c121c9a38938ad28c19f83",
+            "ecae61c76f50c7f2ec64a6c7ff8b71b5944c7939edff45bc289fef167de07de2",
         ),
         (
             "triangle-glb",
             glb(TRIANGLE_GLB_JSON, &triangle_payload()),
-            "f21316455b05a1d61178773539d44f6f649400961c2a7bf9928a5eeba8ac46d9",
+            "c57ff919bc81499af71fa23c5584155df35e28be52972ca9c81d9c26d305f7f2",
         ),
         (
             "sample",
             sample.to_vec(),
-            "27f000025699b8ed7a99adb9d3f3e22001c8e9633b63a33f86e749dc380aab60",
+            "0c8d17cae04161a2b7b4aa4461a2eb35698ab51aded609f22d0f12ab66c9c20c",
         ),
         (
             "duplicate-early",
