@@ -685,7 +685,12 @@ jobs:
           # the in-source max_lod sentinel witness; platform-uniform,
           # zero cfg gates): MEASURED 439/0/9 at acb6be55; the
           # result lines hold at 9.
-          expected=439
+          # (cook, 2026-12-18) The graphics-B first slice's +11
+          # (the cook battery 7 + the admission witnesses 4,
+          # platform-uniform): MEASURED 450/0/9 at 9704183e debug
+          # AND release (the workflow's verbatim awk, the logs
+          # retained at cook-evidence/tests-renderer-*-final.log).
+          expected=450
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2153,7 +2158,11 @@ jobs:
           # the in-source max_lod sentinel witness; platform-uniform,
           # zero cfg gates): MEASURED 439/0/9 at acb6be55; the
           # result lines hold at 9.
-          expected=439
+          # (cook, 2026-12-18) The graphics-B first slice's +11:
+          # MEASURED 450/0/9 at 9704183e (the same lease as the
+          # debug leg above — the logs retained at
+          # cook-evidence/tests-renderer-*-final.log).
+          expected=450
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
@@ -3121,7 +3130,20 @@ jobs:
           # Windows 1064 + 10 = 1074 (the CI-measured Windows actual;
           # the census prose's -7+3 holds: 1078-7+3=1074); the heavy
           # sum 1431 -> 1441.
-          expected=1078
+          # (cook, 2026-12-18) The graphics-B first slice: +2 passed
+          # (the two pure witnesses joining the already-listed
+          # render_mip_levels binary) +3 ignored (the three new
+          # device tests #[ignore]d, riding the EXISTING lavapipe
+          # step's ignored-device invocation UNCHANGED — no
+          # workflow edit needed for CI): MEASURED
+          # 1080/58/64 at 9704183e off base 520e3d57 (the workflow's
+          # verbatim command + awk, base + head logs retained at
+          # cook-evidence/g1-measured-at-*); Windows composes +2
+          # (1074 -> 1076); the heavy sum 1441 -> 1443, the ignored
+          # sum 76 -> 79. NOTE: this branch composes from ITS base
+          # 520e3d57 — #305's +1 and #306's +9 chain-hop at this
+          # branch's merge window per the standing law.
+          expected=1080
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3140,9 +3162,9 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1074 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1076 ;;
           esac
-          expected_ignored=55
+          expected_ignored=58
           expected_results=64
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)

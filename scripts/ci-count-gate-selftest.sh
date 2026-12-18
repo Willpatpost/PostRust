@@ -508,7 +508,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2181
+aggregate_passed=2192
+# (cook, 2026-12-18) The graphics-B first slice's renderer +11: 807 + 935 + 450 = 2192 (MEASURED 450/0/9 at 9704183e debug+release; the renderer-release leg same lease).
 # (deauth combined repair, 2026-12-19) The core shard's +6: 807 + 935 + 439 = 2181.
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # pin, named per the accepted precedent: the lane's F3 core-shard +1
@@ -886,10 +887,11 @@ done
 # (nav3, 2026-12-17) The Phase-3 navigation arc: g1 986 -> 1005 / Win 982 -> 1001 (+19 platform-uniform); the heavy sum 1349 -> 1368. The remediation +2 -> 1007/1003/1370.
 # (gizmo2, 2026-12-17) The Phase-2 transform tooling composed on #288: g1 1007 -> 1026 / Win 1003 -> 1022 (+19 platform-uniform); the heavy sum 1370 -> 1389. The headless-sqlite battery rides the unpinned E10 leg (its +3 movement disclosed, no census home).
 # (nav3 remediation, 2026-12-16) The pr288 review's two remediation witnesses: g1 1005 -> 1007 / Win 1001 -> 1003 (MEASURED 1007/53/63 at b4d4e75a, platform-uniform); the heavy sum 1368 -> 1370.
-[ "$heavy_sum_p" -eq 1441 ] && note "the three heavy-group passed pins sum to the current aggregate (1441)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1441"
+# (cook, 2026-12-18) The graphics-B first slice: g1 1078 -> 1080 / Win 1074 -> 1076 (+2 passed / +3 ignored — the three device tests #[ignore]d riding the existing lavapipe step unchanged); the heavy sum 1441 -> 1443, the ignored sum 76 -> 79 (MEASURED 1080/58/64 at 9704183e off base 520e3d57; the branch composes from its base — #305/#306 chain-hop at its merge window).
+[ "$heavy_sum_p" -eq 1443 ] && note "the three heavy-group passed pins sum to the current aggregate (1443)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1443"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
-[ "$heavy_sum_i" -eq 76 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (76)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 76"
+[ "$heavy_sum_i" -eq 79 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (79)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 79"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
 [ "$heavy_sum_r" -eq 98 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (98)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 98"
