@@ -508,7 +508,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2181
+aggregate_passed=2201
+# (cook further hop, 2026-12-18) The graphics-B first slice's renderer +11 composed on post-#309 main 76ce2c4b: 816 + 935 + 450 = 2201 (the renderer lease MEASURED 450/0/9 debug+release at 9704183e, re-verified at both hops; the renderer-release leg same lease; the core shard's inputdet 816/745 and persist 935 carried from main).
 # (deauth combined repair, 2026-12-19) The core shard's +6: 807 + 935 + 439 = 2181.
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # pin, named per the accepted precedent: the lane's F3 core-shard +1
@@ -599,10 +600,11 @@ mac_pins=0
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # Darwin pin: spineperf's 729 + the lane's F3 +1 = 730.
 # (deauth combined repair, 2026-12-19) The atan2 battery: Darwin 730 -> 736, ignored 1 -> 2.
-for lit in 'expected=736' 'expected_ignored=2' 'expected_results=18'; do
+# (inputdet, 2026-12-18) The editor input-determinism witnesses +9: Darwin 736 -> 745 (MEASURED at 9ee202ef).
+for lit in 'expected=745' 'expected_ignored=2' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 736/2/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 745/2/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 # COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
@@ -886,10 +888,17 @@ done
 # (nav3, 2026-12-17) The Phase-3 navigation arc: g1 986 -> 1005 / Win 982 -> 1001 (+19 platform-uniform); the heavy sum 1349 -> 1368. The remediation +2 -> 1007/1003/1370.
 # (gizmo2, 2026-12-17) The Phase-2 transform tooling composed on #288: g1 1007 -> 1026 / Win 1003 -> 1022 (+19 platform-uniform); the heavy sum 1370 -> 1389. The headless-sqlite battery rides the unpinned E10 leg (its +3 movement disclosed, no census home).
 # (nav3 remediation, 2026-12-16) The pr288 review's two remediation witnesses: g1 1005 -> 1007 / Win 1001 -> 1003 (MEASURED 1007/53/63 at b4d4e75a, platform-uniform); the heavy sum 1368 -> 1370.
-[ "$heavy_sum_p" -eq 1441 ] && note "the three heavy-group passed pins sum to the current aggregate (1441)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1441"
+# (drift-check, 2026-12-17) The register-drift witness +1 composed on main 520e3d57: g1 1078 -> 1079 / Win 1074 -> 1075 (MEASURED 1079/55/64 at the lane head 89273efe, platform-uniform); the heavy sum 1441 -> 1442. The sqlite lib's +1 (324 -> 325) rides the unpinned E10 leg — disclosed movement, no census home.
+# (rebound, 2026-12-17) The one-handle matrix +9 Linux / +7 Windows composed on main 520e3d57: g1 1078 + 9 -> the chain-hop composition below (MEASURED 1087/55/64 at ce08038a, the workflow's verbatim command + awk). The sqlite headless lib's +9 (324 -> 333) rides the unpinned E10 leg — disclosed movement, no census home.
+# (rebound chain hop, 2026-12-18) The #305 merge composition on main 43942a54: the drift-check +1 composed with the rebound +9 — the heavy sum 1442 + 9 = 1451 (g1 1088 / Win 1082), MEASURED at the merged tree (the log retained at rebound-evidence/g1-measured-at-chainhop.log).
+# (trsexp hop, 2026-12-18) The items-2+3 witnesses +4 (slice-lib, platform-uniform) composed onto post-#306 main at the hop aba98aee: g1 1088 -> 1092 / Win 1082 -> 1086; the heavy sum 1451 -> 1455 (MEASURED 1092/55/64 at the merged tree, the workflow's verbatim command + awk, the log retained at p0e2-evidence/trsexp-g1-at-merged-tree.log; the core shard + renderer unmoved).
+# (inputdet chain hop, 2026-12-18) The editor input-determinism witnesses +9 composed onto post-#308 main 877c1353 at this hop: g1 1092 -> 1101 / Win 1086 -> 1095; the heavy sum 1455 -> 1464 (the lease-law MEASUREMENT at the merged tree, the command from the MERGED workflow file; the log retained at inputdet-evidence/g1-measured-at-chainhop.log); the core shard composes UNCHANGED at 816/745 (the shard aggregate 2190); renderer unmoved.
+# (cook further hop, 2026-12-18) The graphics-B first slice composed on post-#309 main 76ce2c4b: +2 passed / +3 ignored (the lease MEASURED at base, head AND the first hop — 1090/58/64 exactly the composed prediction, the logs retained) — the heavy sum 1464 + 2 = 1466, the ignored sum 76 + 3 = 79 (g1 1103 / Win 1097, ignored 58) — PENDING THE MEASUREMENT at the merged tree per the lease law.
+# (e1 authored-repair, 2026-12-18) The three blockers' witnesses +14 platform-uniform: g1 1103 -> 1117 / Win 1097 -> 1111; the heavy sum 1466 -> 1480 (MEASURED 1117/58/64 at 64490447 off main 21814363; the core shard + renderer unmoved).
+[ "$heavy_sum_p" -eq 1480 ] && note "the three heavy-group passed pins sum to the current aggregate (1480)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1480"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
-[ "$heavy_sum_i" -eq 76 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (76)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 76"
+[ "$heavy_sum_i" -eq 79 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (79)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 79"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
 [ "$heavy_sum_r" -eq 98 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (98)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 98"

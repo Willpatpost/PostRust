@@ -58,19 +58,20 @@
 //! selects): the mesh-placed object frames its mesh's world AABB,
 //! the box-rendered object its crate box.
 //!
-//! DETERMINISM: the camera math rides the same bit-portable
-//! `sin_cos` basis the camera paths always used, with the recorded
-//! host-libm residuals this camera already carried at the fixed
-//! pose (`atan2`/`hypot` in the aim derivation, `tan` in the
-//! shared half-fov, plus `sqrt` in the orbit distance and `powf`
-//! in the zoom ratio) — view state only: the save, fingerprint,
-//! and replay surfaces never read these bits, and same-platform
-//! runs are bit-stable (the witnesses pin computed values).
+//! DETERMINISM: the camera math is bit-portable end to end (the
+//! INPUTDET landing): the aim derivation rides
+//! `viewport::editor_aim` (engine-core's `atan2`/`hypot`), the
+//! half-fov the portable `tan` quotient, the orbit distance the
+//! exact-widened `f64` root, and the zoom ratio the FDLIBM
+//! `powf` — the same bits on every platform, debug and release —
+//! view state only: the save, fingerprint, and replay surfaces
+//! never read these bits, and the witnesses (the pose-literal
+//! battery in `app::input_math`, the navigation battery below)
+//! pin computed values.
 
 use engine_shell::{Event, KeyModifiers, Keycode, MouseButton, MouseWheelDirection, WindowEvent};
 
 use crate::app::viewport::{self, EDITOR_EYE, EDITOR_TARGET};
-use crate::corner_demo::waypoint_orientation;
 use crate::math::{camera_forward, camera_right, camera_rotation};
 
 /// A full half-window drag (400 px at the launch size) sweeps a
@@ -103,7 +104,8 @@ const FRAME_MARGIN: f32 = 1.25;
 /// existed, bit-for-bit — so an un-navigated frame renders and picks
 /// exactly as it always did. Every operation derives the current
 /// aim from `target − eye` (the one tested conversion,
-/// [`waypoint_orientation`], the camera paths' own) and re-places
+/// [`crate::app::viewport::editor_aim`], the editor path's own)
+/// and re-places
 /// the eye; the state itself stays the eye/target pair, never a
 /// derived spherical form, so no operation's round-trip can drift
 /// the un-navigated pose.
@@ -135,16 +137,25 @@ impl NavCamera {
     }
 
     /// The current aim as (yaw, pitch) — the one tested
-    /// offset-to-orientation conversion, over `target − eye`.
+    /// offset-to-orientation conversion, over `target − eye`: the
+    /// EDITOR aim seam (bit-portable `atan2`/`hypot`, shared with
+    /// the pick ray and the projection — never a second derivation).
     fn aim(&self) -> (f32, f32) {
         let offset: [f32; 3] = std::array::from_fn(|axis| self.target[axis] - self.eye[axis]);
-        waypoint_orientation(offset)
+        viewport::editor_aim(offset)
     }
 
-    /// The orbit distance — the eye/target separation.
+    /// The orbit distance — the eye/target separation, on the
+    /// exact-widened `f64` root (the same portable route
+    /// `engine_core::hypot` rides: the f32 squares widen exactly,
+    /// the sum rounds once in f64, the root is IEEE-exact, the
+    /// narrowing rounds once — bit-portable on every platform).
     fn distance(&self) -> f32 {
         let offset: [f32; 3] = std::array::from_fn(|axis| self.target[axis] - self.eye[axis]);
-        (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
+        ((offset[0] as f64 * offset[0] as f64
+            + offset[1] as f64 * offset[1] as f64
+            + offset[2] as f64 * offset[2] as f64)
+            .sqrt()) as f32
     }
 
     /// Re-places the eye at `distance` along the aim opposite the
@@ -183,12 +194,10 @@ impl NavCamera {
         let right = camera_right(yaw, pitch, 0.0);
         let rotation = camera_rotation(yaw, pitch, 0.0);
         let up = [rotation[1][0], rotation[1][1], rotation[1][2]];
-        // The shared host-`tan` half-fov — `pointer_ray`'s own
-        // spelling, the same bits (see the projection/pick identity
-        // note there).
-        let half = (viewport::EDITOR_VERTICAL_FOV_DEGREES / 2.0)
-            .to_radians()
-            .tan();
+        // The shared portable half-fov — the projection's and the
+        // pick's own value (`viewport::editor_half_fov`, one tested
+        // place for the whole editor path).
+        let half = viewport::editor_half_fov();
         let world_per_pixel = 2.0 * self.distance() * half / extent.1 as f32;
         for axis in 0..3 {
             let step = (-right[axis] * dx + up[axis] * dy) * world_per_pixel;
@@ -202,15 +211,25 @@ impl NavCamera {
     /// pushes out — clamped to the projection's distance budget. A
     /// flipped-direction wheel (natural-scrolling devices) inverts
     /// the notches before they scale; zero and non-finite notches
-    /// hold the camera.
-    pub(in crate::app) fn zoom(&mut self, notches: f32) {
+    /// hold the camera. The ratio rides the bit-portable
+    /// `engine_core::powf` (the FDLIBM route — the fractional
+    /// notches trackpads send were the last host-libm call on the
+    /// editor's input path). Returns the CLAMPED distance the zoom
+    /// placed at — the clamp's own output, bit-exact at the budget's
+    /// bounds (N3, handoff-21814363: the exact-parameter pin the
+    /// zoom witness asserts; the caller ignores it today, the
+    /// battery is its consumer).
+    pub(in crate::app) fn zoom(&mut self, notches: f32) -> f32 {
         if !notches.is_finite() || notches == 0.0 {
-            return;
+            return self
+                .distance()
+                .clamp(MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE);
         }
         let (yaw, pitch) = self.aim();
-        let distance = (self.distance() * ZOOM_STEP_PER_NOTCH.powf(notches))
+        let distance = (self.distance() * engine_core::powf(ZOOM_STEP_PER_NOTCH, notches))
             .clamp(MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE);
         self.place(yaw, pitch, distance);
+        distance
     }
 
     /// FRAMES `bounds`: the target moves to the bounds' center and
@@ -227,9 +246,7 @@ impl NavCamera {
             (min[2] + max[2]) * 0.5,
         ];
         let radius = (max[0] - min[0]).max(max[1] - min[1]).max(max[2] - min[2]) * 0.5;
-        let half = (viewport::EDITOR_VERTICAL_FOV_DEGREES / 2.0)
-            .to_radians()
-            .tan();
+        let half = viewport::editor_half_fov();
         let distance = if radius > 0.0 && half > 0.0 {
             (radius / half * FRAME_MARGIN).clamp(MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
         } else {
@@ -659,8 +676,8 @@ mod tests {
         // is positive and the pitch delta positive, through the one
         // tested conversion.
         let offset: [f32; 3] = std::array::from_fn(|axis| target[axis] - camera.eye()[axis]);
-        let (yaw, pitch) = waypoint_orientation(offset);
-        let (base_yaw, base_pitch) = waypoint_orientation(std::array::from_fn(|axis| {
+        let (yaw, pitch) = viewport::editor_aim(offset);
+        let (base_yaw, base_pitch) = viewport::editor_aim(std::array::from_fn(|axis| {
             EDITOR_TARGET[axis] - EDITOR_EYE[axis]
         }));
         assert!(yaw > base_yaw, "a rightward drag rotates the aim left");
@@ -684,7 +701,7 @@ mod tests {
         }
         let offset: [f32; 3] =
             std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
-        let (_, pitch) = waypoint_orientation(offset);
+        let (_, pitch) = viewport::editor_aim(offset);
         assert!(pitch <= PITCH_LIMIT, "the pitch stays inside the limit");
         assert!(pitch > 0.0, "the drag raised the camera first");
     }
@@ -711,8 +728,8 @@ mod tests {
         // same step to eye and target does not preserve their
         // difference bit-exactly in f32 (the recorded view-state
         // residual — sub-ulp of atan2, invisible at any zoom).
-        let (yaw, pitch) = waypoint_orientation(offset(after));
-        let (base_yaw, base_pitch) = waypoint_orientation(offset(before));
+        let (yaw, pitch) = viewport::editor_aim(offset(after));
+        let (base_yaw, base_pitch) = viewport::editor_aim(offset(before));
         assert!((yaw - base_yaw).abs() < 1e-5, "pan keeps the yaw");
         assert!((pitch - base_pitch).abs() < 1e-5, "pan keeps the pitch");
         // The camera moved left along its right axis (the -dx law).
@@ -726,40 +743,111 @@ mod tests {
     }
 
     /// ZOOM scales the orbit distance multiplicatively and clamps at
-    /// the budget's ends; wheel-up pulls IN.
+    /// the budget's ends; wheel-up pulls IN. N3 (handoff-21814363 —
+    /// the #309 test-strength restoration, superseding the "no
+    /// teeth lost" judgment): the CLAMPED PARAMETER is pinned
+    /// EXACTLY (`zoom` returns the clamp's own output — the bound's
+    /// bits, never a tolerance), the POST-PLACEMENT POSE is pinned
+    /// bit-exactly against the placement's own inputs (the aim the
+    /// zoom read BEFORE placing, captured at the caller, and the
+    /// returned clamped parameter, re-composed through `place`'s own
+    /// fixed-order arithmetic — `camera_forward` rides the
+    /// bit-portable FDLIBM `sin_cos`, so the expected pose is
+    /// deterministic on every platform with no aim round-trip and no
+    /// host bit-luck), and the post-placement SEPARATION is pinned
+    /// to the honest value set INCLUDING BOTH NEIGHBORS of the
+    /// bound: `place` puts the eye at `target − forward · clamped`
+    /// with one rounding per axis, so the recomputed separation can
+    /// land one representable step off the clamped parameter in
+    /// either direction. At 0.5 — a power-of-two binade boundary —
+    /// the spacing below (2⁻²⁵) is HALF the spacing above (2⁻²⁴):
+    /// one ulp upward covers TWO representable steps below the
+    /// boundary, which is why a one-ulp tolerance reads as weakened
+    /// and why the exactness lives on the parameter (the clamp's
+    /// output) with the separation enumerated over its honest set
+    /// (the arithmetic reason is recorded in DECISIONS; a removed or
+    /// inverted clamp saturates orders of magnitude away and fails
+    /// every pin below).
     #[test]
     fn zoom_scales_the_distance_and_clamps_at_the_budget() {
+        // The pose a `place` at `distance` on THIS aim produces —
+        // place's own arithmetic, recomposed on the placement's own
+        // inputs (bit-identical by construction: the same ops in the
+        // same order over the same values).
+        let placed_pose = |camera: &NavCamera, aim: (f32, f32), distance: f32| {
+            let forward = camera_forward(aim.0, aim.1, 0.0);
+            std::array::from_fn(|axis| camera.target()[axis] - forward[axis] * distance)
+        };
+        let neighbors = |value: f32| {
+            [
+                f32::from_bits(value.to_bits() - 1),
+                value,
+                f32::from_bits(value.to_bits() + 1),
+            ]
+        };
         let mut camera = NavCamera::default();
-        let base = {
-            let offset: [f32; 3] =
-                std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
-            (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
-        };
-        camera.zoom(1.0);
-        let pulled = {
-            let offset: [f32; 3] =
-                std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
-            (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
-        };
+        let base = camera.distance();
+        let pulled = camera.zoom(1.0);
         assert!(pulled < base, "wheel-up pulls in");
+        // THE NEAR CLAMP: saturate, then pin the parameter, the
+        // pose, and the separation's honest set.
+        let mut parameter = pulled;
         for _ in 0..256 {
-            camera.zoom(1.0);
+            parameter = camera.zoom(1.0);
         }
-        let closest = {
-            let offset: [f32; 3] =
-                std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
-            (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
-        };
-        assert_eq!(closest, MIN_ORBIT_DISTANCE, "the near clamp holds");
+        assert_eq!(
+            parameter.to_bits(),
+            MIN_ORBIT_DISTANCE.to_bits(),
+            "the near clamp's parameter is exactly 0.5 (the clamp's own output)"
+        );
+        let aim = camera.aim();
+        parameter = camera.zoom(1.0);
+        assert_eq!(
+            parameter.to_bits(),
+            MIN_ORBIT_DISTANCE.to_bits(),
+            "the saturated zoom keeps returning the bound exactly"
+        );
+        assert_eq!(
+            bits(camera.eye()),
+            bits(placed_pose(&camera, aim, MIN_ORBIT_DISTANCE)),
+            "the near-clamped eye is the exact clamped parameter's placement"
+        );
+        let closest = camera.distance();
+        assert!(
+            neighbors(MIN_ORBIT_DISTANCE)
+                .map(f32::to_bits)
+                .contains(&closest.to_bits()),
+            "the near-clamped separation is the bound or one of its two neighbors: {closest}"
+        );
+        // THE FAR CLAMP: saturate outward, then the same three pins.
+        let mut parameter = camera.zoom(-1.0);
         for _ in 0..512 {
-            camera.zoom(-1.0);
+            parameter = camera.zoom(-1.0);
         }
-        let farthest = {
-            let offset: [f32; 3] =
-                std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
-            (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
-        };
-        assert_eq!(farthest, MAX_ORBIT_DISTANCE, "the far clamp holds");
+        assert_eq!(
+            parameter.to_bits(),
+            MAX_ORBIT_DISTANCE.to_bits(),
+            "the far clamp's parameter is exactly 48.0"
+        );
+        let aim = camera.aim();
+        parameter = camera.zoom(-1.0);
+        assert_eq!(
+            parameter.to_bits(),
+            MAX_ORBIT_DISTANCE.to_bits(),
+            "the saturated zoom keeps returning the bound exactly"
+        );
+        assert_eq!(
+            bits(camera.eye()),
+            bits(placed_pose(&camera, aim, MAX_ORBIT_DISTANCE)),
+            "the far-clamped eye is the exact clamped parameter's placement"
+        );
+        let farthest = camera.distance();
+        assert!(
+            neighbors(MAX_ORBIT_DISTANCE)
+                .map(f32::to_bits)
+                .contains(&farthest.to_bits()),
+            "the far-clamped separation is the bound or one of its two neighbors: {farthest}"
+        );
     }
 
     /// FRAMES bounds: the target centers on the bounds, the aim
@@ -770,7 +858,7 @@ mod tests {
         let mut camera = NavCamera::default();
         let (base_yaw, base_pitch) = {
             let offset = std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
-            waypoint_orientation(offset)
+            viewport::editor_aim(offset)
         };
         let min = [2.0, 0.0, 2.0];
         let max = [4.0, 2.0, 4.0];
@@ -780,7 +868,7 @@ mod tests {
         // same recorded round-trip residual as pan's).
         let offset: [f32; 3] =
             std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
-        let (yaw, pitch) = waypoint_orientation(offset);
+        let (yaw, pitch) = viewport::editor_aim(offset);
         assert!((yaw - base_yaw).abs() < 1e-5, "framing keeps the aim's yaw");
         assert!(
             (pitch - base_pitch).abs() < 1e-5,
@@ -788,9 +876,7 @@ mod tests {
         );
         let distance =
             (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt();
-        let half = (viewport::EDITOR_VERTICAL_FOV_DEGREES / 2.0)
-            .to_radians()
-            .tan();
+        let half = viewport::editor_half_fov();
         assert_eq!(
             distance,
             (1.0 / half * FRAME_MARGIN).clamp(MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE)
@@ -949,8 +1035,8 @@ mod tests {
         // The gesture began as orbit: the pan modifier arrived late.
         let offset: [f32; 3] =
             std::array::from_fn(|axis| nav.camera().target()[axis] - nav.camera().eye()[axis]);
-        let (_, pitch) = waypoint_orientation(offset);
-        let (_, base_pitch) = waypoint_orientation(std::array::from_fn(|axis| {
+        let (_, pitch) = viewport::editor_aim(offset);
+        let (_, base_pitch) = viewport::editor_aim(std::array::from_fn(|axis| {
             EDITOR_TARGET[axis] - EDITOR_EYE[axis]
         }));
         assert!(

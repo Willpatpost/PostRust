@@ -661,6 +661,31 @@ struct AttachedScene {
     handle: SceneHandle,
 }
 
+/// COOK item 4 (EXPERIMENTAL): the binding-0 sampler POLICY an
+/// experimental attach selects — the knob the material-specific
+/// combined-sampler prototype compares against the landed design.
+/// The landed default (every existing attach, forever unchanged
+/// until the owner rules) is [`Self::ImmutableFirstAsset`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExperimentalScenePolicy {
+    /// The LANDED design: binding 0 is ONE shared IMMUTABLE combined
+    /// sampler whose policy is the FIRST asset's plan (the corner
+    /// attach's `upload_plans.first()` — the #292 residual the G01
+    /// fixture renders). The sibling pass families (shadowed,
+    /// reflection, skinned) share the pool's nearest sampler.
+    ImmutableFirstAsset,
+    /// The PROTOTYPE (G01 §4's option-(b) shape): each material's set
+    /// carries the sampler its OWN texture's plan asks for, selected
+    /// ONCE at attachment from the material's texture index —
+    /// binding 0 NON-immutable, the per-material writes carrying the
+    /// sampler, every pass family following the same table. The
+    /// trade the comparison measures: the writes grow a sampler
+    /// handle each, the layout loses the immutable bake, and the
+    /// driver re-reads the sampler per descriptor — against exact
+    /// per-material policy under any storage order.
+    PerMaterialSamplers,
+}
+
 /// The attach step behind the public API
 /// ([`Renderer::attach_scene`]): validate the description WHOLE,
 /// device-free (a refusal builds nothing and leaves the context
@@ -687,6 +712,7 @@ struct AttachedScene {
 fn attach_description(
     ctx: &mut VulkanContext,
     program: SceneProgram,
+    policy: ExperimentalScenePolicy,
 ) -> Result<(AttachedScene, Option<vulkan::UploadTicketAggregate>), RendererError> {
     // R11: the generalized admission — the whole program contract
     // (the legacy checks the description path ran, PLUS the
@@ -695,7 +721,7 @@ fn attach_description(
     // resource build (the landed double-validation precedent).
     program.admit()?;
     let material_count = program.materials.len() as u32;
-    let ticket = ctx.attach_scene_resources(&program)?;
+    let ticket = ctx.attach_scene_resources(&program, policy)?;
     Ok((
         AttachedScene {
             handle: SceneHandle { material_count },
@@ -1096,6 +1122,28 @@ impl Renderer {
         self.attach_program(scene.into_program())
     }
 
+    /// COOK item 4 (EXPERIMENTAL): the scene-attach POLICY knob the
+    /// material-specific combined-sampler prototype compares — the
+    /// same T03 attach transaction as [`Self::attach_program`], the
+    /// same admission, the same replacement/retirement machinery;
+    /// ONLY the binding-0 sampler policy differs. Passing
+    /// [`ExperimentalScenePolicy::ImmutableFirstAsset`] is exactly
+    /// [`Self::attach_program`] (the landed default — the comparison
+    /// fixture asserts the equivalence); the prototype arm is
+    /// [`ExperimentalScenePolicy::PerMaterialSamplers`].
+    ///
+    /// EXPERIMENTAL, not a public contract: the owner's ruling
+    /// (Pod-brief item 4) authorizes the prototype + the comparison,
+    /// never a default change — every shipped attach keeps the
+    /// immutable first-asset design until the owner rules.
+    pub fn attach_program_experimental(
+        &mut self,
+        program: SceneProgram,
+        policy: ExperimentalScenePolicy,
+    ) -> Result<SceneHandle, RendererError> {
+        self.attach_program_with_policy(program, policy)
+    }
+
     /// R11 (the rendering audit's "a large authored world cannot use
     /// the renderer's existing demo-only indexed draw through this
     /// scene interface"): the GENERALIZED attach entry — the
@@ -1109,6 +1157,18 @@ impl Renderer {
     /// build, the drain-before-publish ordering, and the retirement
     /// — one attach path, two authoring tiers.
     pub fn attach_program(&mut self, program: SceneProgram) -> Result<SceneHandle, RendererError> {
+        self.attach_program_with_policy(program, ExperimentalScenePolicy::ImmutableFirstAsset)
+    }
+
+    /// The attach transaction both entries share (the experimental
+    /// knob's only seam: the policy travels to the corner resource
+    /// build, which derives binding 0's sampler policy from it —
+    /// everything else, the whole T03 transaction, is identical).
+    fn attach_program_with_policy(
+        &mut self,
+        program: SceneProgram,
+        policy: ExperimentalScenePolicy,
+    ) -> Result<SceneHandle, RendererError> {
         // CA-13 (F13/A14) + T06: the lifecycle entry gate — attach is
         // a device-touching entry (uploads, pipeline creation); a
         // latched loss or a poison refuses without touching the
@@ -1211,7 +1271,7 @@ impl Renderer {
         // replacement's abort arm additionally RESTORES the held-out
         // old scene (the ledger's abandon: the failed number burns,
         // the live generation never displaced).
-        let (attached, tickets) = match attach_description(&mut self.ctx, program) {
+        let (attached, tickets) = match attach_description(&mut self.ctx, program, policy) {
             Ok(attached) => attached,
             Err(error) => {
                 self.abort_replacement(old_scene, generation);

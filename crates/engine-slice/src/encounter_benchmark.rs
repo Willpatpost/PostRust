@@ -95,6 +95,18 @@ impl Workload {
         let [x, y, z] = demo.eye();
         let [dx, dy, dz] = [target[0] - x, target[1] - y, target[2] - z];
         let player = demo.driver.state();
+        // The aim script's host `atan2`/`hypot` (the encounter_frame
+        // look-at's mirror — the REAL exposure the INPUTDET
+        // investigation recorded): these values fold into
+        // `MoveIntent.look`, `tick` applies them to the AUTHORITATIVE
+        // yaw/pitch, and the fire rays and counters downstream reach
+        // `encounter_fingerprint_hex` — so a cross-platform
+        // comparison of encounter fingerprints driven by THIS script
+        // would sit on the host calls' knife-edge class. Scoped: this
+        // is the perf route's own input script (the paired halves run
+        // in one binary — the match holds), no product input path and
+        // no cross-platform protocol consumes its digest today; the
+        // runtime determinism program owns the closure question.
         let intent = MoveIntent {
             look: (
                 (-dx).atan2(-dz) - player.yaw,

@@ -27,6 +27,18 @@
 #      filter still named retired paths, so a docs-only PR could
 #      arrive with no required checks. The push filter deliberately
 #      stays docs-free (the PR run validates the tree).
+#   4. Register drift check (2026-12-20, the owner's 2026-12-19 brief
+#      item 6 ratifying the DRIFT-CHECK proposal): the marked
+#      current-truth claims in the entry documents are verified
+#      against the tree (the census figures against dep-census at
+#      this tree; the crate graph's and the index table's registry
+#      classification against the member manifests; the worst-seek
+#      markers' grammar — their VALUES are the replay battery
+#      witness's). scripts/register-drift-check.sh owns the whole
+#      check; appended here so it rides the surface that already
+#      runs on every PR touching code, manifests, the lockfile,
+#      scripts, or the marked docs (this gate's own trigger law,
+#      check 3) — no new workflow leg, no scheduler.
 #
 # Check the full maintained collection. Retired records are addressed
 # by their immutable GitHub links in the engineering index.
@@ -50,7 +62,8 @@ tab=$(printf '\t')
 ENTRY_DOCS="README.md AGENTS.md docs/README.md docs/PLAYER-INPUT.md docs/BLENDER-AUTHORING-WALKTHROUGH.md
 docs/EDITOR-ROADMAP.md docs/engineering-excellence/README.md
 docs/engineering-excellence/ALPHA-PORTABLE.md docs/engineering-excellence/DECISIONS.md
-docs/engineering-excellence/DEVELOPMENT-PLAN.md docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md
+docs/engineering-excellence/DEVELOPMENT-PLAN.md docs/engineering-excellence/DRIFT-CHECK-PROPOSAL.md
+docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md docs/engineering-excellence/G01-COOK-BOUNDARY.md
 docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md
 docs/depelim-e6-brief.md"
 # Reviewed NON-ENTRY pull_request triggers (code, build, and fixture
@@ -208,6 +221,24 @@ else
   if [ "$failures" -eq "$before" ]; then
     note "README.md crate list covers exactly the workspace members"
   fi
+fi
+
+# (drift-check, 2026-12-20 — the owner's 2026-12-19 brief item 6,
+# ratifying the DRIFT-CHECK proposal; the D2-F-24 precedent's
+# enforcement lane) The register drift check rides this gate's step:
+# the marked current-truth claims in the entry documents are
+# compared against the tree's own measurements (Tier 1,
+# metadata-only — no build; the worst-seek VALUES are the replay
+# battery witness's, never this script's). Appending it here gives
+# it the every-PR coverage the proposal designs: this gate runs on
+# every PR that touches code, manifests, the lockfile, scripts, or
+# an entry document (check 3's classified trigger set). The child
+# script owns its own failure accounting and aborts its whole run
+# on an unmeasurable input (a failed cargo or dep-census is never a
+# pass); one failure here counts once in this gate's total.
+echo "register drift check (the marked current-truth claims vs the tree):"
+if ! bash scripts/register-drift-check.sh; then
+  failures=$((failures + 1))
 fi
 
 if [ "$failures" -ne 0 ]; then

@@ -4042,6 +4042,194 @@ fn p0e2_c_multi_object_history_recovers_in_revision_order() {
     remove_scratch_root(&root);
 }
 
+/// WITNESS (TRS-EXP item 3, RED — the stuck repair history, the
+/// handoff's verified repro): a legacy zero-scale save (the
+/// permissive raw door) repaired through the value op mints
+/// `SceneOp::Scale{before: [0,1,1]}`; the undo re-enters the
+/// op-kind-agnostic zero door and refuses — the history STUCK at
+/// the repair forever (the second undo the same refusal; nothing
+/// before the repair reachable). The repair-i law (item 3 of the
+/// ratified brief) restores the recorded preimage verbatim through
+/// the HISTORY route alone — this witness pins the defect the
+/// implementation closes.
+#[cfg(feature = "presentation")]
+#[test]
+fn trsexp_i3_the_repair_undo_restores_the_recorded_zero_preimage() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    // An EARLIER unrelated history entry below the legacy state
+    // (the matrix arm: the walk must continue past the repair to
+    // it).
+    service.move_object(id, [2.0, 0.0, 0.0]).unwrap();
+    // The legacy zero-scale state: the permissive raw door (the
+    // ONLY way the fixture enters — the edit doors refuse new
+    // zeroes, correctly).
+    let zero = {
+        let mut object = service.object_with(id).unwrap().clone();
+        object.scale = [0.0, 1.0, 1.0];
+        object
+    };
+    let edited = service.document().with_object(zero).unwrap();
+    service.save_document(&edited).unwrap();
+    // The repair: a nonzero value through the value op.
+    service.set_object_scale(id, [1.0, 1.0, 1.0]).unwrap();
+    // THE UNDO: restores the EXACT recorded preimage [0, 1, 1]
+    // (the history-only restoration — the value door still refuses
+    // NEW zero edits) and the history continues to the earlier
+    // unrelated entry below.
+    let step = service.undo().unwrap();
+    assert!(step.applied, "the repair's undo applied");
+    assert_eq!(step.object, Some(id));
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [0.0, 1.0, 1.0],
+        "the history route restored the recorded preimage verbatim (including the \
+         zero axis)"
+    );
+    // The SECOND undo: the earlier unrelated history (the move
+    // below the legacy state) — the walk is NOT stuck at the
+    // repair.
+    let step = service.undo().unwrap();
+    assert!(step.applied, "the history continues past the repair");
+    assert_eq!(step.object, Some(id));
+    assert_eq!(
+        service.object_with(id).unwrap().translation,
+        [0.0, 0.0, 0.0],
+        "the earlier unrelated move's inverse applied (the walk reached past the \
+         repair)"
+    );
+    // The REDOS (the LIFO branch): the move's forward first, then
+    // the repair's after-value.
+    let step = service.redo().unwrap();
+    assert!(step.applied, "the move's forward re-applied");
+    assert_eq!(
+        service.object_with(id).unwrap().translation,
+        [2.0, 0.0, 0.0],
+        "the earlier unrelated move's forward restored"
+    );
+    let step = service.redo().unwrap();
+    assert!(step.applied);
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [1.0, 1.0, 1.0],
+        "the redo re-applied the repair"
+    );
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (TRS-EXP item 3 — the repair-i matrix): the full
+/// ratified-brief list around the history-only restoration —
+/// signed zero and multiple zero axes restore verbatim (the
+/// history route's own form, the equality-zero law); the REOPEN
+/// and the recovered journal history serve the same restoration
+/// (the walk's Scale arm routes through the history path too);
+/// the FAILED WRITE retains the op (the history unchanged); and
+/// ORDINARY EDITING never manufactures an invalid scale (the
+/// public doors still refuse every zero shape, the standing law).
+#[cfg(feature = "presentation")]
+#[test]
+fn trsexp_i3_the_repair_restoration_matrix() {
+    let root = scratch_root();
+    // SIGNED ZERO + MULTIPLE ZERO AXES: the recorded preimage
+    // restores verbatim through the history route.
+    {
+        let dir = root.join("signed");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let zero = {
+            let mut object = service.object_with(id).unwrap().clone();
+            object.scale = [-0.0, 0.0, 1.0];
+            object
+        };
+        let edited = service.document().with_object(zero).unwrap();
+        service.save_document(&edited).unwrap();
+        service.set_object_scale(id, [1.0, 1.0, 1.0]).unwrap();
+        service.undo().unwrap();
+        assert_eq!(
+            service.object_with(id).unwrap().scale.map(f32::to_bits),
+            [-0.0f32, 0.0, 1.0].map(f32::to_bits),
+            "the signed zero and the second zero axis restored verbatim (the bits)"
+        );
+        service.close().unwrap();
+    }
+    // THE REOPEN + THE RECOVERED HISTORY: the journal walk serves
+    // the same restoration (the Scale arm's undo across the
+    // restart).
+    {
+        let dir = root.join("recovered");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let zero = {
+            let mut object = service.object_with(id).unwrap().clone();
+            object.scale = [0.0, 1.0, 1.0];
+            object
+        };
+        let edited = service.document().with_object(zero).unwrap();
+        service.save_document(&edited).unwrap();
+        service.set_object_scale(id, [2.0, 1.0, 1.0]).unwrap();
+        service.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        let step = reopened.undo().unwrap();
+        assert!(
+            step.applied,
+            "the recovered repair pair served across the reopen"
+        );
+        assert_eq!(
+            reopened.object_with(id).unwrap().scale,
+            [0.0, 1.0, 1.0],
+            "the recovered history restored the recorded zero preimage"
+        );
+        reopened.close().unwrap();
+    }
+    // THE FAILED WRITE: the uncertain append refuses the history
+    // step AND retains the op (the history unchanged — the
+    // restoration is not lost, the retry after reopen serves it).
+    {
+        let dir = root.join("failed");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let zero = {
+            let mut object = service.object_with(id).unwrap().clone();
+            object.scale = [0.0, 1.0, 1.0];
+            object
+        };
+        let edited = service.document().with_object(zero).unwrap();
+        service.save_document(&edited).unwrap();
+        service.set_object_scale(id, [1.0, 1.0, 1.0]).unwrap();
+        service
+            .enter_uncertain_commit_for_test()
+            .expect("the fault armed");
+        assert!(service.undo().is_err(), "the failed write refused the step");
+        assert_eq!(
+            service.undo_depth(),
+            1,
+            "the history retained the repair op (nothing lost)"
+        );
+        service.close().unwrap();
+    }
+    // ORDINARY EDITING NEVER MANUFACTURES an invalid scale: the
+    // public doors refuse every zero shape (the standing law,
+    // untouched by the history-only exception).
+    {
+        let dir = root.join("ordinary");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        assert!(service.set_object_scale(id, [0.0, 1.0, 1.0]).is_err());
+        assert!(service.set_object_scale(id, [1.0, -0.0, 1.0]).is_err());
+        assert!(service.set_object_scale(id, [0.0, 0.0, 0.0]).is_err());
+        assert_eq!(
+            service.object_with(id).unwrap().scale,
+            [1.0, 1.0, 1.0],
+            "no refusal installed anything"
+        );
+        service.close().unwrap();
+    }
+    remove_scratch_root(&root);
+}
+
 /// WITNESS (P0-EDITOR-2 PHASE 2 — the owner's item-4 authorized
 /// shape: reject newly authored zero scale through all editing
 /// paths): every scale EDIT door refuses a zero axis typed (the
@@ -4232,6 +4420,467 @@ fn p0e2_d_a_reparent_preserves_the_whole_subtree_within_the_tolerance() {
         [1.0, 0.0, 0.0],
         "the accepted reparent kept the descendant local verbatim"
     );
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
+#[cfg(feature = "presentation")]
+#[test]
+fn review218_scale_fault() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut s = ProjectService::create(&dir).unwrap();
+    let id = s.object().id;
+    s.set_object_scale(id, [2., 1., 1.]).unwrap();
+    let fault = SqliteFaultControl::new().arm(
+        SqliteFaultPoint::CommitFailure,
+        SqliteFaultAction::InjectError,
+    );
+    s.writer = SqliteMedium::open_with(
+        dir.join("store.db"),
+        &SqliteMediumConfig::default(),
+        Some(fault),
+    )
+    .unwrap();
+    let before = s.undo_depth();
+    let u = s.undo().map(|o| o.applied);
+    println!(
+        "fault DURING undo={u:?} recovery_required={} depth={before}->{} scale={:?}",
+        s.recovery_required(),
+        s.undo_depth(),
+        s.object().scale
+    );
+    s.close().unwrap();
+    remove_scratch_root(&root);
+    assert!(
+        !matches!(u, Ok(true)),
+        "do not report applied on uncertain commit"
+    );
+}
+
+/// WITNESS (N2, handoff-21814363 — the uncertain-commit repair's
+/// recovery and retry legs): a commit failure armed on the
+/// service's own writer DURING a scale undo leaves the step
+/// unreported, the history RETAINED, and the write channel closed —
+/// and reopen is the reconciliation: the journal head still stores
+/// the saved edit (the uncertain inverse never installed), the
+/// recovered tail serves the same op, and the RETRIED undo applies
+/// it cleanly (with the redo branch behind it). The blocker's own
+/// shape, closed end to end.
+#[cfg(feature = "presentation")]
+#[test]
+fn e1_uncertain_commit_during_scale_undo_recovers_and_retries() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    service.set_object_scale(id, [2.0, 1.0, 1.0]).unwrap();
+    let fault = SqliteFaultControl::new().arm(
+        SqliteFaultPoint::CommitFailure,
+        SqliteFaultAction::InjectError,
+    );
+    service.writer = SqliteMedium::open_with(
+        dir.join("store.db"),
+        &SqliteMediumConfig::default(),
+        Some(fault),
+    )
+    .unwrap();
+    // THE FAULT DURING THE UNDO: the step refuses with the raw
+    // uncertain outcome, the depth is RETAINED, the known-good
+    // value stays visible, and recovery is owed.
+    assert_eq!(
+        service.undo(),
+        Err(ServiceError::Durability(AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain
+        })),
+        "the uncertain step is never reported applied"
+    );
+    assert_eq!(service.undo_depth(), 1, "the history retained the op");
+    assert_eq!(service.in_session_undo_depth(), 1);
+    assert!(service.recovery_required(), "the recovery obligation set");
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [2.0, 1.0, 1.0],
+        "the in-memory value stays at the last known-good state (the old scale \
+         still visible — never a guessed failure)"
+    );
+    // STOP WRITES: the closed channel refuses the retry and every
+    // further write through the same door.
+    assert_eq!(
+        service.undo(),
+        Err(ServiceError::Durability(AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain
+        })),
+        "the closed channel refuses the retry"
+    );
+    assert_eq!(
+        service.set_object_scale(id, [3.0, 1.0, 1.0]),
+        Err(ServiceError::Durability(AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain
+        })),
+        "the value door refuses while recovery is owed"
+    );
+    service.close().unwrap();
+    // RECONCILE ON REOPEN: the head stores the SAVED edit (the
+    // uncertain inverse never installed), no recovery is owed, and
+    // the recovered tail serves the same op.
+    let mut recovered = ProjectService::open(&dir).unwrap();
+    assert!(!recovered.recovery_required());
+    assert_eq!(
+        recovered.object_with(id).unwrap().scale,
+        [2.0, 1.0, 1.0],
+        "the journal head kept the saved edit"
+    );
+    assert_eq!(recovered.undo_depth(), 1, "the tail recovered the op");
+    // THE RETRY: the same step applies on the clean writer.
+    let step = recovered.undo().unwrap();
+    assert!(step.applied, "the retried undo applied");
+    assert_eq!(step.scale, Some([1.0, 1.0, 1.0]));
+    assert_eq!(recovered.object_with(id).unwrap().scale, [1.0, 1.0, 1.0]);
+    assert!(recovered.can_redo(), "the retry left the redo branch armed");
+    let step = recovered.redo().unwrap();
+    assert!(step.applied, "the redo re-applied the edit");
+    assert_eq!(recovered.object_with(id).unwrap().scale, [2.0, 1.0, 1.0]);
+    recovered.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (N2 — the Rotate arm's own leg): the same armed commit
+/// fault DURING a rotation undo refuses with the uncertain outcome
+/// and retains the history (the arm gained the durability
+/// propagation with this repair; at the base it discarded the
+/// outcome and reported applied=true).
+#[cfg(feature = "presentation")]
+#[test]
+fn e1_uncertain_commit_during_rotate_undo_retains_history() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    service.set_object_rotation(id, [0.4, 0.0, 0.0]).unwrap();
+    let fault = SqliteFaultControl::new().arm(
+        SqliteFaultPoint::CommitFailure,
+        SqliteFaultAction::InjectError,
+    );
+    service.writer = SqliteMedium::open_with(
+        dir.join("store.db"),
+        &SqliteMediumConfig::default(),
+        Some(fault),
+    )
+    .unwrap();
+    assert_eq!(
+        service.undo(),
+        Err(ServiceError::Durability(AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain
+        })),
+        "the Rotate arm carries the uncertain outcome (never applied=true)"
+    );
+    assert_eq!(service.undo_depth(), 1, "the history retained the op");
+    assert!(service.recovery_required());
+    assert_eq!(
+        service.object_with(id).unwrap().rotation,
+        [0.4, 0.0, 0.0],
+        "the known-good rotation stays visible"
+    );
+    service.close().unwrap();
+    let mut recovered = ProjectService::open(&dir).unwrap();
+    assert_eq!(
+        recovered.object_with(id).unwrap().rotation,
+        [0.4, 0.0, 0.0],
+        "the head kept the saved edit"
+    );
+    let step = recovered.undo().unwrap();
+    assert!(step.applied, "the retried undo applied");
+    assert_eq!(step.rotation, Some([0.0, 0.0, 0.0]));
+    recovered.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (N2 — the Reparent arm's own leg): the armed commit
+/// fault DURING a reparent undo refuses with the uncertain outcome
+/// and retains the history (the arm already carried the durability
+/// result through `require_accepted`; this pins the law stayed
+/// closed under the repair).
+#[cfg(feature = "presentation")]
+#[test]
+fn e1_uncertain_commit_during_reparent_undo_retains_history() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let root_id = service.object().id;
+    let child = service
+        .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+        .unwrap();
+    let local_before = service.object_with(child).unwrap().translation;
+    service.set_object_parent(child, Some(root_id)).unwrap();
+    let local_after = service.object_with(child).unwrap().translation;
+    service
+        .record_reparent(child, None, Some(root_id), local_before, local_after)
+        .unwrap();
+    let fault = SqliteFaultControl::new().arm(
+        SqliteFaultPoint::CommitFailure,
+        SqliteFaultAction::InjectError,
+    );
+    service.writer = SqliteMedium::open_with(
+        dir.join("store.db"),
+        &SqliteMediumConfig::default(),
+        Some(fault),
+    )
+    .unwrap();
+    assert_eq!(
+        service.undo(),
+        Err(ServiceError::Durability(AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain
+        })),
+        "the Reparent arm carries the uncertain outcome (never applied=true)"
+    );
+    assert_eq!(service.undo_depth(), 1, "the history retained the op");
+    assert_eq!(
+        service.object_with(child).unwrap().parent,
+        Some(root_id),
+        "the known-good parent edge stays visible"
+    );
+    service.close().unwrap();
+    let mut recovered = ProjectService::open(&dir).unwrap();
+    assert_eq!(
+        recovered.object_with(child).unwrap().parent,
+        Some(root_id),
+        "the head kept the saved reparent"
+    );
+    let step = recovered.undo().unwrap();
+    assert!(step.applied, "the retried undo applied");
+    assert_eq!(recovered.object_with(child).unwrap().parent, None);
+    assert_eq!(
+        recovered.object_with(child).unwrap().translation,
+        local_before,
+        "the recorded local restored verbatim"
+    );
+    recovered.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (N2 — the structural Create arm's own leg): the armed
+/// commit fault DURING an undo-of-a-create (the mint's removal)
+/// refuses with the uncertain outcome and retains both the history
+/// and the minted object (the structural arms already refused
+/// through `require_accepted` before any advance; this pins the
+/// law under the repair's advancement rule).
+#[cfg(feature = "presentation")]
+#[test]
+fn e1_uncertain_commit_during_structural_undo_retains_history() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let minted = service
+        .create_object("Crate".to_owned(), [2.0, 0.0, 0.0])
+        .unwrap();
+    let recorded = service.object_with(minted).unwrap().clone();
+    service.record_created(recorded).unwrap();
+    let fault = SqliteFaultControl::new().arm(
+        SqliteFaultPoint::CommitFailure,
+        SqliteFaultAction::InjectError,
+    );
+    service.writer = SqliteMedium::open_with(
+        dir.join("store.db"),
+        &SqliteMediumConfig::default(),
+        Some(fault),
+    )
+    .unwrap();
+    assert_eq!(
+        service.undo(),
+        Err(ServiceError::Durability(AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain
+        })),
+        "the structural arm carries the uncertain outcome (never applied=true)"
+    );
+    assert_eq!(service.undo_depth(), 1, "the history retained the op");
+    assert!(
+        service.object_with(minted).is_some(),
+        "the known-good document keeps the minted object"
+    );
+    service.close().unwrap();
+    let mut recovered = ProjectService::open(&dir).unwrap();
+    assert!(
+        recovered.object_with(minted).is_some(),
+        "the head kept the minted object"
+    );
+    let step = recovered.undo().unwrap();
+    assert!(step.applied, "the retried undo applied");
+    assert!(
+        recovered.object_with(minted).is_none(),
+        "the create's inverse removed the minted object"
+    );
+    recovered.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (N2 — the REDO side's own leg): the armed commit fault
+/// DURING a scale redo refuses with the uncertain outcome and
+/// leaves the redo branch armed (the step is never consumed); the
+/// reopen keeps the undone value and the retried redo re-applies
+/// the edit.
+#[cfg(feature = "presentation")]
+#[test]
+fn e1_uncertain_commit_during_scale_redo_retains_history() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    service.set_object_scale(id, [2.0, 1.0, 1.0]).unwrap();
+    let undone = service.undo().unwrap();
+    assert!(undone.applied);
+    assert_eq!(service.object_with(id).unwrap().scale, [1.0, 1.0, 1.0]);
+    let fault = SqliteFaultControl::new().arm(
+        SqliteFaultPoint::CommitFailure,
+        SqliteFaultAction::InjectError,
+    );
+    service.writer = SqliteMedium::open_with(
+        dir.join("store.db"),
+        &SqliteMediumConfig::default(),
+        Some(fault),
+    )
+    .unwrap();
+    assert_eq!(
+        service.redo(),
+        Err(ServiceError::Durability(AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain
+        })),
+        "the uncertain redo is never reported applied"
+    );
+    assert!(
+        service.can_redo(),
+        "the redo branch retained the op (nothing consumed)"
+    );
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [1.0, 1.0, 1.0],
+        "the known-good undone value stays visible"
+    );
+    service.close().unwrap();
+    // The reopen keeps the undone value (the uncertain forward
+    // never installed); the redo branch itself is session-local
+    // (it dies at close — the documented law), so the recovery's
+    // retry is the TAIL's service of the same transition: undoing
+    // the journal's newest revision restores the edit, and the
+    // redo branch behind it re-applies the undone value.
+    let mut recovered = ProjectService::open(&dir).unwrap();
+    assert_eq!(
+        recovered.object_with(id).unwrap().scale,
+        [1.0, 1.0, 1.0],
+        "the head kept the undone value"
+    );
+    let step = recovered.undo().unwrap();
+    assert!(step.applied, "the recovered tail served the transition");
+    assert_eq!(step.scale, Some([2.0, 1.0, 1.0]));
+    assert_eq!(recovered.object_with(id).unwrap().scale, [2.0, 1.0, 1.0]);
+    let step = recovered.redo().unwrap();
+    assert!(step.applied, "the redo re-applied the undone value");
+    assert_eq!(recovered.object_with(id).unwrap().scale, [1.0, 1.0, 1.0]);
+    recovered.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (N2 — the REJECTED leg, a real SQLite CAS outcome): a
+/// foreign writer commits between the scale edit and its undo, so
+/// the undo's own append observes the foreign head and refuses
+/// `RejectedStaleParent` — a DEFINITE rejection (never
+/// uncertainty), the history retained, the write channel closed,
+/// and the reopen establishing the foreign revision as the
+/// authoritative truth.
+#[cfg(feature = "presentation")]
+#[test]
+fn e1_stale_parent_during_scale_undo_retains_history() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    service.set_object_scale(id, [2.0, 1.0, 1.0]).unwrap();
+    let foreign_object = {
+        let mut object = service.object_with(id).unwrap().clone();
+        object.translation = [7.0, 0.0, 0.0];
+        object
+    };
+    let foreign = service.document().with_object(foreign_object).unwrap();
+    let mut other = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+    let AppendOutcome::Accepted { id: head, .. } =
+        scene::save_document(&mut other, &foreign, 0).unwrap()
+    else {
+        panic!("the foreign write must win");
+    };
+    drop(other);
+    let refusal = service.undo().unwrap_err();
+    assert_eq!(
+        refusal,
+        ServiceError::Durability(AppendOutcome::RejectedStaleParent {
+            observed: Some(head)
+        }),
+        "the undo carries the definite stale rejection (never applied=true)"
+    );
+    assert_eq!(service.undo_depth(), 1, "the history retained the op");
+    assert!(
+        !service.recovery_required(),
+        "a definite stale rejection is not uncertainty"
+    );
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [2.0, 1.0, 1.0],
+        "the known-good value stays (the stale candidate installed nothing)"
+    );
+    service.close().unwrap();
+    // The reopen reconciles to the FOREIGN revision — the journal's
+    // head is the truth, never the stale in-memory value.
+    let recovered = ProjectService::open(&dir).unwrap();
+    assert_eq!(
+        recovered.object_with(id).unwrap().translation,
+        [7.0, 0.0, 0.0],
+        "the foreign revision is authoritative"
+    );
+    assert!(!recovered.recovery_required());
+    recovered.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (N2 — the ACCEPTED and VERIFIED-NO-OP advancement legs):
+/// a step whose append is accepted carries the accepted receipt and
+/// advances; a step whose inverse the head already stores (the
+/// never-journaled draft's own op — the raw-save door moved the
+/// document back to the op's before-value without minting anything)
+/// is a VERIFIED no-op (`durability: None`) that still advances —
+/// the only two shapes the advancement law admits beside refusal.
+#[cfg(feature = "presentation")]
+#[test]
+fn e1_accepted_and_verified_noop_history_steps_advance() {
+    let root = scratch_root();
+    let dir = root.join("f");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    // The ACCEPTED leg: a real change undoing through a real
+    // append.
+    service.set_object_rotation(id, [0.4, 0.0, 0.0]).unwrap();
+    let step = service.undo().unwrap();
+    assert!(step.applied);
+    assert_eq!(step.rotation, Some([0.0, 0.0, 0.0]));
+    assert!(matches!(
+        step.durability,
+        Some(AppendOutcome::Accepted { .. })
+    ));
+    assert_eq!(service.undo_depth(), 0, "the accepted step advanced");
+    // The VERIFIED-NO-OP leg: the op's before-value is already the
+    // head-stored value, so the inverse appends NOTHING — the step
+    // still advances (the value is durable; nothing is owed).
+    service.set_object_rotation(id, [0.4, 0.0, 0.0]).unwrap();
+    let backed_out = {
+        let mut object = service.object_with(id).unwrap().clone();
+        object.rotation = [0.0, 0.0, 0.0];
+        object
+    };
+    let edited = service.document().with_object(backed_out).unwrap();
+    let save = service.save_document(&edited).unwrap();
+    assert!(save.changed, "the raw save is a real revision");
+    let step = service.undo().unwrap();
+    assert!(step.applied, "the verified no-op step still applies");
+    assert_eq!(step.durability, None, "nothing appended, nothing owed");
+    assert_eq!(service.object_with(id).unwrap().rotation, [0.0, 0.0, 0.0]);
+    assert_eq!(service.undo_depth(), 0, "the verified no-op advanced");
     service.close().unwrap();
     remove_scratch_root(&root);
 }

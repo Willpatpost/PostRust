@@ -170,6 +170,75 @@
 //! the NaN class); the NaN payload is outside the bit-portability
 //! contract (as it is for `sin_cos` and for host libm).
 //!
+//! ## The INPUTDET contracts (tan, hypot, powf)
+//!
+//! The owner's input-determinism-B directive (the Dec-17 handoff
+//! brief's item 5) moves the editor's whole input path — projection,
+//! picking, aim, pan, orbit, framing, fractional zoom — onto
+//! bit-portable arithmetic. Three host calls remained on that path
+//! after the DEAUTH landing closed `atan2`'s one authored-bytes
+//! site: the half-FOV `tan` (the projection and the pick share it),
+//! `waypoint_orientation`'s `atan2`/`hypot` aim pair, and the zoom
+//! ratio's `powf` (the case-33 class: a one-`atan2`-ulp aim
+//! difference moved a saved document byte — the handoff's measured
+//! `3f8c4f64`-vs-`3f8c4f60`). These three functions are the
+//! portable routes for those calls, under the same construction
+//! law: fixed-order, exactly specified IEEE arithmetic, no
+//! platform-VARIANT trig libm, one `f64 → f32` narrowing on the
+//! `f64`-internal routes.
+//!
+//! 1. **`tan`** is the quotient of the bit-portable pair:
+//!    `tan(x) = sin(x)/cos(x)` through [`sin_cos`] — one `f32`
+//!    division of two bit-portable values, bit-portable itself.
+//!    This is a QUOTIENT construction, not a correctly-rounded-tan
+//!    claim: against the host `f32` `tan` the distance is bounded
+//!    (the battery measures the grid; the half-FOV constant — the
+//!    editor's only caller-held angle — measured bit-identical to
+//!    libm on this platform, so the editor projection's bits do
+//!    not move on glibc). `tan(±0) = ±0` exact (the pair's
+//!    signed-zero law); the `f32` neighbors of π/2 return large
+//!    finite values (the pair's cos is never exactly zero there);
+//!    non-finite inputs propagate as the pair's NaN.
+//! 2. **`hypot`** is the exact-widened `f64` route: both `f32`
+//!    arguments widen exactly, the squares and their sum are
+//!    single correctly rounded `f64` operations (an `f32`
+//!    mantissa's square is exact in `f64`; the sum rounds once),
+//!    the `f64` `sqrt` is the IEEE-exactly-specified root, and the
+//!    result narrows once — the correctly rounded `f32` of the
+//!    true hypotenuse except at knife-edge boundaries, bit-portable
+//!    on every platform. `hypot(±0, ±0) = +0`, `hypot(±∞, y) = +∞`
+//!    exactly. One recorded deviation from libm's corner: the
+//!    `(+∞, NaN)` class returns `NaN` here (the `x² + y²` route)
+//!    where libm's `hypot` lets infinity win — unreachable from
+//!    the validated-finite callers, recorded for the auditor.
+//! 3. **`powf`** is the FDLIBM `e_pow.c 1.5 04/04/22` transcription
+//!    (`__ieee754_pow` verbatim in `f64`, the two-publication
+//!    construction: exact widening, fixed-order `f64` arithmetic,
+//!    one `f64 → f32` narrowing — the same law as `sin_cos` and
+//!    `atan2`, whose kernels are also FDLIBM). The published
+//!    accuracy claim is "nearly rounded" (`pow(integer, integer)`
+//!    returns the correct integer when representable — the battery
+//!    pins that law); the measured budget vs the host `f64` `pow`
+//!    narrowed once is pinned by the battery over the editor's
+//!    zoom domain and a stratified grid. Recorded deviations from
+//!    the kernel source, each with its reason:
+//!    - the `f64`-subnormal input rescaling (`ax *= two53`) is
+//!      dropped — an `f32`-widened value is never `f64`-subnormal
+//!      (the same unreachable-arm retirement as `atan2`'s
+//!      ratio-magnitude branches);
+//!    - the bit-level word extraction (`__HI`/`__LO`) is replaced
+//!      by exactly specified `to_bits`/`from_bits` masking — the
+//!      same classes, no reinterpretation ambiguity;
+//!    - the final `scalbn` rescaling is `z · 2^n` with `2^n` built
+//!      from bits (exact in the reachable range; below it the
+//!      `f32` narrowing is `±0` regardless of the `f64`
+//!      subnormal's rounding, so the classes agree).
+//!
+//!    The editor's caller holds the base in the positive finite
+//!    range and validates the exponent's finiteness; the special
+//!    tables are carried whole for the contract's sake (the
+//!    battery pins the `f32`-reachable rows).
+//!
 //! ## Provenance
 //!
 //! The kernel coefficients are the FDLIBM `k_sin`/`k_cos` minimax
@@ -522,6 +591,394 @@ pub fn atan2(y: f32, x: f32) -> f32 {
         z
     };
     angle as f32
+}
+
+/// `tan(x)` for a finite `f32` angle in radians — the bit-portable
+/// QUOTIENT of the [`sin_cos`] pair (the INPUTDET landing's
+/// half-FOV route: the editor projection and the pick share one
+/// bit-portable focal factor where they shared one host `tan`).
+/// Re-exported at the crate root as [`crate::tan`]; the full
+/// behavioral specification lives in the module banner.
+pub fn tan(x: f32) -> f32 {
+    let (sin, cos) = sin_cos(x);
+    sin / cos
+}
+
+/// `hypot(x, y)` for `f32` arguments — the exact-widened `f64`
+/// route (the INPUTDET landing's aim-derivation route: the
+/// editor's `y.atan2(x.hypot(z))` pitch factor). Re-exported at
+/// the crate root as [`crate::hypot`]; the full behavioral
+/// specification lives in the module banner.
+pub fn hypot(x: f32, y: f32) -> f32 {
+    let x64 = x as f64;
+    let y64 = y as f64;
+    ((x64 * x64 + y64 * y64).sqrt()) as f32
+}
+
+// The FDLIBM `e_pow.c 1.5 04/04/22` tables (the powf direction's
+// provenance block in the module banner). The literals are verbatim
+// transcriptions — more significant digits than `f64` represents,
+// provenance for an auditor — and the battery pins each constant's
+// exact bit image. `BP`/`DP_H`/`DP_L` are the (1, 1.5)-anchor
+// reduction tables; `L1..L6` the log kernel; `P1..P5` the exp2
+// kernel; `LG2*`/`CP*`/`IVLN2*` the log2 conversion constants;
+// `OVT` the overflow-boundary slack.
+/// FDLIBM `bp` — the interval anchors (`0x3FF0000000000000`,
+/// `0x3FF8000000000000`).
+const POW_BP: [f64; 2] = [1.0, 1.5];
+/// FDLIBM `dp_h` — the high parts of log2(1) and log2(1.5)
+/// (`0x0000000000000000`, `0x3FE2B80340000000`).
+const POW_DP_H: [f64; 2] = [0.0, 5.84962487220764160156e-01];
+/// FDLIBM `dp_l` — the low parts of the same pair
+/// (`0x0000000000000000`, `0x3E4CFDEB43CFD006`).
+const POW_DP_L: [f64; 2] = [0.0, 1.35003920212974897128e-08];
+/// FDLIBM `L1` (log kernel 1; `0x3FE3333333333303`).
+const POW_L1: f64 = 5.99999999999994648725e-01;
+/// FDLIBM `L2` (log kernel 2; `0x3FDB6DB6DB6FABFF`).
+const POW_L2: f64 = 4.28571428578550184252e-01;
+/// FDLIBM `L3` (log kernel 3; `0x3FD55555518F264D`).
+const POW_L3: f64 = 3.33333329818377432918e-01;
+/// FDLIBM `L4` (log kernel 4; `0x3FD17460A91D4101`).
+const POW_L4: f64 = 2.72728123808534006489e-01;
+/// FDLIBM `L5` (log kernel 5; `0x3FCD864A93C9DB65`).
+const POW_L5: f64 = 2.30660745775561754067e-01;
+/// FDLIBM `L6` (log kernel 6; `0x3FCA7E284A454EEF`).
+const POW_L6: f64 = 2.06975017800338417784e-01;
+/// FDLIBM `P1` (exp2 kernel 1; `0x3FC555555555553E`).
+const POW_P1: f64 = 1.66666666666666019037e-01;
+/// FDLIBM `P2` (exp2 kernel 2; `0xBF66C16C16BEBD93`).
+const POW_P2: f64 = -2.77777777770155933842e-03;
+/// FDLIBM `P3` (exp2 kernel 3; `0x3F11566AAF25DE2C`).
+const POW_P3: f64 = 6.61375632143793436117e-05;
+/// FDLIBM `P4` (exp2 kernel 4; `0xBEBBBD41C5D26BF1`).
+const POW_P4: f64 = -1.65339022054652515390e-06;
+/// FDLIBM `P5` (exp2 kernel 5; `0x3E66376972BEA4D0`).
+const POW_P5: f64 = 4.13813679705723846039e-08;
+/// FDLIBM `lg2` — ln(2) (`0x3FE62E42FEFA39EF`).
+const POW_LG2: f64 = 6.93147180559945286227e-01;
+/// FDLIBM `lg2_h` — ln(2)'s high part (`0x3FE62E4300000000`).
+const POW_LG2_H: f64 = 6.93147182464599609375e-01;
+/// FDLIBM `lg2_l` — ln(2)'s low part (`0xBE205C610CA86C39`).
+const POW_LG2_L: f64 = -1.90465429995776804525e-09;
+/// FDLIBM `ovt` — the overflow-boundary slack
+/// (`-(1024-log2(ovfl+.5ulp))`).
+const POW_OVT: f64 = 8.0085662595372944372e-0017;
+/// FDLIBM `cp` — 2/(3·ln2) (`0x3FEEC709DC3A03FD`).
+const POW_CP: f64 = 9.61796693925975554329e-01;
+/// FDLIBM `cp_h` — 2/(3·ln2)'s high part (`0x3FEEC709E0000000`).
+const POW_CP_H: f64 = 9.61796700954437255859e-01;
+/// FDLIBM `cp_l` — 2/(3·ln2)'s low part (`0xBE3E2FE0145B01F5`).
+const POW_CP_L: f64 = -7.02846165095275826516e-09;
+/// FDLIBM `ivln2` — 1/ln(2) (`0x3FF71547652B82FE`).
+const POW_IVLN2: f64 = 1.44269504088896338700e+00;
+/// FDLIBM `ivln2_h` — 1/ln(2)'s high part (`0x3FF7154760000000`).
+const POW_IVLN2_H: f64 = 1.44269502162933349609e+00;
+/// FDLIBM `ivln2_l` — 1/ln(2)'s low part (`0x3E54AE0BF85DDF44`).
+const POW_IVLN2_L: f64 = 1.92596299112661746887e-08;
+/// FDLIBM's `tiny`/`huge` overflow/underflow sentinels (the
+/// overflow/underflow returns are `±0`/`±∞` through them).
+const POW_TINY: f64 = 1.0e-300;
+const POW_HUGE: f64 = 1.0e300;
+
+/// The `f64` high word (the sign, exponent and mantissa's top 20
+/// bits) — FDLIBM's `__HI`, as an exactly specified bit read.
+fn hi(word: f64) -> i32 {
+    (word.to_bits() >> 32) as i32
+}
+
+/// The `f64` low word (the mantissa's low 32 bits) — FDLIBM's
+/// `__LO`.
+fn lo(word: f64) -> u32 {
+    word.to_bits() as u32
+}
+
+/// Zeroes the `f64` low word — FDLIBM's `__LO(x) = 0` (the
+/// split-precision carriers).
+fn zero_lo(word: f64) -> f64 {
+    f64::from_bits(word.to_bits() & 0xFFFF_FFFF_0000_0000)
+}
+
+/// Overwrites the `f64` high word — FDLIBM's `__HI(x) = w`.
+fn set_hi(word: f64, high: i32) -> f64 {
+    f64::from_bits((word.to_bits() & 0xFFFF_FFFF) | ((high as u32 as u64) << 32))
+}
+
+/// `2^n` built from bits — exact for the normal range, `0.0` below
+/// it and saturation above (the reachable `n` of the final scaling
+/// keeps the product's class exact; see the module banner's third
+/// recorded deviation).
+fn two_pow(n: i64) -> f64 {
+    if n > 1023 {
+        f64::INFINITY
+    } else if n < -1022 {
+        0.0
+    } else {
+        f64::from_bits(((n + 1023) as u64) << 52)
+    }
+}
+
+/// The FDLIBM `e_pow.c` kernel: `x**y` for `f64` arguments,
+/// verbatim in the source's own order (the bit-extraction replaced
+/// by the exactly specified helpers above; the subnormal-input
+/// rescaling dropped — an `f32`-widened value never reaches it).
+/// Private: the public face is [`powf`].
+#[allow(clippy::too_many_lines)]
+fn pow_kernel(x: f64, y: f64) -> f64 {
+    let hx = hi(x);
+    let lx = lo(x);
+    let hy = hi(y);
+    let ly = lo(y);
+    let ix = hx & 0x7fff_ffff;
+    let iy = hy & 0x7fff_ffff;
+
+    // y == ±0: x**0 = 1.
+    if ((iy as u32) | ly) == 0 {
+        return 1.0;
+    }
+    // The NaN class (after the y == 0 law, per C99: x**0 wins).
+    if ix > 0x7ff0_0000
+        || (ix == 0x7ff0_0000 && lx != 0)
+        || iy > 0x7ff0_0000
+        || (iy == 0x7ff0_0000 && ly != 0)
+    {
+        return x + y;
+    }
+    // Is y an odd integer (when x < 0)? yisint: 0 not an integer,
+    // 1 odd, 2 even.
+    let mut yisint = 0i32;
+    if hx < 0 {
+        if iy >= 0x4340_0000 {
+            yisint = 2;
+        } else if iy >= 0x3ff0_0000 {
+            let k = (iy >> 20) - 0x3ff;
+            if k > 20 {
+                let j = ly >> (52 - k);
+                if (j << (52 - k)) == ly {
+                    yisint = 2 - (j as i32 & 1);
+                }
+            } else if ly == 0 {
+                let j = iy >> (20 - k);
+                if (j << (20 - k)) == iy {
+                    yisint = 2 - (j & 1);
+                }
+            }
+        }
+    }
+    // Special values of y.
+    if ly == 0 {
+        if iy == 0x7ff0_0000 {
+            // y = ±∞.
+            if ((ix - 0x3ff0_0000) | (lx as i32)) == 0 {
+                return f64::NAN; // (±1)**±∞ is NaN.
+            }
+            if ix >= 0x3ff0_0000 {
+                return if hy >= 0 { y } else { 0.0 };
+            }
+            return if hy < 0 { -y } else { 0.0 };
+        }
+        if iy == 0x3ff0_0000 {
+            // y = ±1.
+            return if hy < 0 { 1.0 / x } else { x };
+        }
+        if hy == 0x4000_0000 {
+            // y = 2.
+            return x * x;
+        }
+        if hy == 0x3fe0_0000 && hx >= 0 {
+            // y = 0.5.
+            return x.sqrt();
+        }
+    }
+    let mut ax = x.abs();
+    // Special values of x.
+    if lx == 0 && (ix == 0x7ff0_0000 || ix == 0 || ix == 0x3ff0_0000) {
+        // x = ±0, ±∞, ±1.
+        let mut z = ax;
+        if hy < 0 {
+            z = 1.0 / z;
+        }
+        if hx < 0 {
+            if ((ix - 0x3ff0_0000) | yisint) == 0 {
+                return f64::NAN; // (−1)**non-integer is NaN.
+            }
+            if yisint == 1 {
+                z = -z; // (x < 0)**odd = −(|x|**odd).
+            }
+        }
+        return z;
+    }
+    let mut n = (hx >> 31) + 1;
+    // (x < 0)**(non-integer) is NaN.
+    if (n | yisint) == 0 {
+        return f64::NAN;
+    }
+    // The sign of a (negative base)**odd-integer result.
+    let s = if (n | (yisint - 1)) == 0 { -1.0 } else { 1.0 };
+    // |y| huge.
+    let (t1, t2) = if iy > 0x41e0_0000 {
+        // |y| > 2**31.
+        if iy > 0x43f0_0000 {
+            // |y| > 2**64: must over/underflow.
+            if ix <= 0x3fef_ffff {
+                return if hy < 0 {
+                    POW_HUGE * POW_HUGE
+                } else {
+                    POW_TINY * POW_TINY
+                };
+            }
+            if ix >= 0x3ff0_0000 {
+                return if hy > 0 {
+                    POW_HUGE * POW_HUGE
+                } else {
+                    POW_TINY * POW_TINY
+                };
+            }
+        }
+        // Over/underflow unless x is close to one.
+        if ix < 0x3fef_ffff {
+            return if hy < 0 {
+                s * POW_HUGE * POW_HUGE
+            } else {
+                s * POW_TINY * POW_TINY
+            };
+        }
+        if ix > 0x3ff0_0000 {
+            return if hy > 0 {
+                s * POW_HUGE * POW_HUGE
+            } else {
+                s * POW_TINY * POW_TINY
+            };
+        }
+        // |1 − x| tiny: the series log.
+        let t = ax - 1.0;
+        let w = (t * t) * (0.5 - t * (0.3333333333333333333333 - t * 0.25));
+        let u = POW_IVLN2_H * t;
+        let v = t * POW_IVLN2_L - w * POW_IVLN2;
+        let sum = u + v;
+        let t1 = zero_lo(sum);
+        (t1, v - (t1 - u))
+    } else {
+        n = 0;
+        // (The subnormal rescaling is dropped — see the banner.)
+        n += (ix >> 20) - 0x3ff;
+        let j = ix & 0x000f_ffff;
+        let mut ix = j | 0x3ff0_0000;
+        let k: i32;
+        if j <= 0x3988E {
+            k = 0;
+        } else if j < 0xBB67A {
+            k = 1;
+        } else {
+            k = 0;
+            n += 1;
+            ix -= 0x0010_0000;
+        }
+        ax = set_hi(ax, ix);
+        // ss = s_h + s_l = (x − 1)/(x + 1) or (x − 1.5)/(x + 1.5).
+        let u = ax - POW_BP[k as usize];
+        let v = 1.0 / (ax + POW_BP[k as usize]);
+        let ss = u * v;
+        let s_h = zero_lo(ss);
+        // t_h = ax + bp[k], high.
+        let t_h = set_hi(0.0, ((ix >> 1) | 0x2000_0000) + 0x0008_0000 + (k << 18));
+        let t_l = ax - (t_h - POW_BP[k as usize]);
+        let s_l = v * ((u - s_h * t_h) - s_h * t_l);
+        // log(ax).
+        let s2 = ss * ss;
+        let mut r = s2
+            * s2
+            * (POW_L1
+                + s2 * (POW_L2 + s2 * (POW_L3 + s2 * (POW_L4 + s2 * (POW_L5 + s2 * POW_L6)))));
+        r += s_l * (s_h + ss);
+        let s2 = s_h * s_h;
+        let t_h_sum = 3.0 + s2 + r;
+        let t_h = zero_lo(t_h_sum);
+        let t_l = r - ((t_h - 3.0) - s2);
+        // u + v = ss·(1 + …).
+        let u = s_h * t_h;
+        let v = s_l * t_h + t_l * ss;
+        // 2/(3·log2)·(ss + …).
+        let p_h_sum = u + v;
+        let p_h = zero_lo(p_h_sum);
+        let p_l = v - (p_h - u);
+        let z_h = POW_CP_H * p_h;
+        let z_l = POW_CP_L * p_h + p_l * POW_CP + POW_DP_L[k as usize];
+        // log2(ax) = n + dp_h + z_h + z_l.
+        let t = n as f64;
+        let t1_sum = ((z_h + z_l) + POW_DP_H[k as usize]) + t;
+        let t1 = zero_lo(t1_sum);
+        (t1, z_l - (((t1 - t) - POW_DP_H[k as usize]) - z_h))
+    };
+    // Split y into y1 + y2 and compute (y1 + y2)·(t1 + t2).
+    let y1 = zero_lo(y);
+    let p_l = (y - y1) * t1 + y * t2;
+    let mut p_h = y1 * t1;
+    let mut z = p_l + p_h;
+    let mut j = hi(z);
+    let i = lo(z);
+    if j >= 0x4090_0000 {
+        // z >= 1024.
+        if ((j - 0x4090_0000) | (i as i32)) != 0 {
+            return s * POW_HUGE * POW_HUGE;
+        }
+        if p_l + POW_OVT > z - p_h {
+            return s * POW_HUGE * POW_HUGE;
+        }
+    } else if (j & 0x7fff_ffff) >= 0x4090_cc00 {
+        // z <= −1075.
+        if ((j - (-0x3F6F_3400i32)) | (i as i32)) != 0 {
+            return s * POW_TINY * POW_TINY;
+        }
+        if p_l <= z - p_h {
+            return s * POW_TINY * POW_TINY;
+        }
+    }
+    // 2**(p_h + p_l).
+    let i = j & 0x7fff_ffff;
+    let mut k = (i >> 20) - 0x3ff;
+    let mut n = 0i32;
+    if i > 0x3fe0_0000 {
+        // |z| > 0.5: n = [z + 0.5].
+        let nj = j + (0x0010_0000 >> (k + 1));
+        k = ((nj & 0x7fff_ffff) >> 20) - 0x3ff;
+        let t = set_hi(0.0, nj & !(0x000f_ffff >> k));
+        n = ((nj & 0x000f_ffff) | 0x0010_0000) >> (20 - k);
+        if j < 0 {
+            n = -n;
+        }
+        p_h -= t;
+    }
+    let t = zero_lo(p_l + p_h);
+    let u = t * POW_LG2_H;
+    let v = (p_l - (t - p_h)) * POW_LG2 + t * POW_LG2_L;
+    z = u + v;
+    let w = v - (z - u);
+    let t = z * z;
+    let t1 = z - t * (POW_P1 + t * (POW_P2 + t * (POW_P3 + t * (POW_P4 + t * POW_P5))));
+    let r = (z * t1) / (t1 - 2.0) - (w + z * w);
+    z = 1.0 - (r - z);
+    j = hi(z);
+    j += n << 20;
+    if (j >> 20) <= 0 {
+        // The subnormal output rescale (see the banner's third
+        // recorded deviation).
+        s * (z * two_pow(n as i64))
+    } else {
+        s * set_hi(z, j)
+    }
+}
+
+/// `x**y` for `f32` arguments — the bit-portable power (the
+/// INPUTDET landing's fractional-zoom route: the editor's wheel
+/// ratio `step**notches`, whose host `powf` ulps moved the
+/// navigated camera and through it every authored byte cast from
+/// that pose). The construction is `sin_cos`'s own law: exact
+/// widening, the FDLIBM `e_pow.c` kernel verbatim in `f64`, one
+/// `f64 → f32` narrowing. Re-exported at the crate root as
+/// [`crate::powf`]; the full behavioral specification lives in the
+/// module banner.
+pub fn powf(x: f32, y: f32) -> f32 {
+    pow_kernel(x as f64, y as f64) as f32
 }
 
 #[cfg(test)]
@@ -1098,5 +1555,239 @@ mod tests {
         };
         let (ka, kb) = (key(a), key(b));
         (ka.max(kb) - ka.min(kb)) as u32
+    }
+
+    /// The exact bit images of the FDLIBM `e_pow.c` tables — the
+    /// transcription's own guard (the `atan2` tables' own law).
+    #[test]
+    fn pow_tables_pin_their_fdlibm_bit_images() {
+        assert_eq!(POW_BP[1].to_bits(), 0x3FF8_0000_0000_0000);
+        assert_eq!(POW_DP_H[1].to_bits(), 0x3FE2_B803_4000_0000);
+        assert_eq!(POW_DP_L[1].to_bits(), 0x3E4C_FDEB_43CF_D006);
+        assert_eq!(POW_L1.to_bits(), 0x3FE3_3333_3333_3303);
+        assert_eq!(POW_L2.to_bits(), 0x3FDB_6DB6_DB6F_ABFF);
+        assert_eq!(POW_L3.to_bits(), 0x3FD5_5555_518F_264D);
+        assert_eq!(POW_L4.to_bits(), 0x3FD1_7460_A91D_4101);
+        assert_eq!(POW_L5.to_bits(), 0x3FCD_864A_93C9_DB65);
+        assert_eq!(POW_L6.to_bits(), 0x3FCA_7E28_4A45_4EEF);
+        assert_eq!(POW_P1.to_bits(), 0x3FC5_5555_5555_553E);
+        assert_eq!(POW_P2.to_bits(), 0xBF66_C16C_16BE_BD93);
+        assert_eq!(POW_P3.to_bits(), 0x3F11_566A_AF25_DE2C);
+        assert_eq!(POW_P4.to_bits(), 0xBEBB_BD41_C5D2_6BF1);
+        assert_eq!(POW_P5.to_bits(), 0x3E66_3769_72BE_A4D0);
+        assert_eq!(POW_LG2.to_bits(), 0x3FE6_2E42_FEFA_39EF);
+        assert_eq!(POW_LG2_H.to_bits(), 0x3FE6_2E43_0000_0000);
+        assert_eq!(POW_LG2_L.to_bits(), 0xBE20_5C61_0CA8_6C39);
+        assert_eq!(POW_CP.to_bits(), 0x3FEE_C709_DC3A_03FD);
+        assert_eq!(POW_CP_H.to_bits(), 0x3FEE_C709_E000_0000);
+        assert_eq!(POW_CP_L.to_bits(), 0xBE3E_2FE0_145B_01F5);
+        assert_eq!(POW_IVLN2.to_bits(), 0x3FF7_1547_652B_82FE);
+        assert_eq!(POW_IVLN2_H.to_bits(), 0x3FF7_1547_6000_0000);
+        assert_eq!(POW_IVLN2_L.to_bits(), 0x3E54_AE0B_F85D_DF44);
+    }
+
+    /// The `tan` contract's exact classes: signed zero is exact
+    /// (the pair's own law), and the `f32` neighbors of π/2 stay
+    /// finite (the pair's cos is never exactly zero there — the
+    /// quotient is a large finite value, never an infinity).
+    #[test]
+    fn tan_signed_zero_is_exact_and_the_poles_stay_finite() {
+        assert_eq!(tan(0.0).to_bits(), 0x0);
+        assert_eq!(tan(-0.0).to_bits(), 0x8000_0000);
+        let below = std::f32::consts::FRAC_PI_2;
+        assert!(tan(below).is_finite());
+        let above = f32::from_bits(std::f32::consts::FRAC_PI_2.to_bits() + 1);
+        assert!(tan(above).is_finite());
+        // The bit-portable route's own value at the editor's
+        // half-FOV constant (the projection's focal factor — the
+        // literal every platform must agree on).
+        let half = (50.0f32 / 2.0).to_radians();
+        assert_eq!(tan(half).to_bits(), 0x3EEE_BFE1);
+    }
+
+    /// The `tan` route's bounded distance to the host `f32` tan
+    /// over a representative grid: the quotient construction is
+    /// NOT a correctly-rounded-tan claim — the measured budget is
+    /// pinned (the count itself is platform evidence, printed, never
+    /// asserted to a single value; only the BOUND is the contract).
+    #[test]
+    fn tan_stays_within_the_budget_of_the_host_route() {
+        let mut worst = 0u32;
+        let mut differing = 0u32;
+        let mut total = 0u32;
+        for step in -60i32..=60 {
+            let angle = step as f32 * 0.037;
+            let route = tan(angle);
+            let host = angle.tan();
+            total += 1;
+            if route.to_bits() != host.to_bits() {
+                differing += 1;
+            }
+            if route.is_finite() && host.is_finite() {
+                worst = worst.max(ordered_ulp_distance(route, host));
+            }
+        }
+        println!(
+            "tan census: {differing}/{total} grid points differ from host tan, worst \
+             {worst} ulp (this platform's libm; the bound is the contract)"
+        );
+        assert!(
+            worst <= 8,
+            "the quotient route must stay within 8 ulp of the host tan (measured \
+             {worst})"
+        );
+    }
+
+    /// The `hypot` contract's exact classes: the 3-4-5 triangle is
+    /// exact (the widened squares and the root are exact in f64),
+    /// signed zeros collapse to +0, infinity wins over any finite,
+    /// and the widened route's own bit images are pinned for the
+    /// aim-derivation family.
+    #[test]
+    fn hypot_exact_classes_and_bit_pins() {
+        assert_eq!(hypot(3.0, 4.0), 5.0);
+        assert_eq!(hypot(0.0, 0.0).to_bits(), 0x0);
+        assert_eq!(hypot(-0.0, -0.0).to_bits(), 0x0);
+        assert_eq!(hypot(f32::INFINITY, -3.0), f32::INFINITY);
+        assert_eq!(hypot(-3.0, f32::NEG_INFINITY), f32::INFINITY);
+        assert!(hypot(f32::NAN, 1.0).is_nan());
+        // The aim-derivation family's own bit images (the horizontal
+        // factor the editor's pitch consumes — literals every
+        // platform must agree on).
+        assert_eq!(hypot(-5.0, 7.0).to_bits(), 0x4109_A320);
+        assert_eq!(hypot(1.5, -2.5).to_bits(), 0x403A_9728);
+    }
+
+    /// The `hypot` route's bounded distance to the host `f32`
+    /// hypot over a representative grid (the count is platform
+    /// evidence, printed; the BOUND is the contract).
+    #[test]
+    fn hypot_stays_within_the_budget_of_the_host_route() {
+        let mut worst = 0u32;
+        let mut differing = 0u32;
+        let mut total = 0u32;
+        for a_step in -12i32..=12 {
+            for b_step in -12i32..=12 {
+                let (a, b) = (a_step as f32 * 0.61, b_step as f32 * 1.13);
+                let route = hypot(a, b);
+                let host = a.hypot(b);
+                total += 1;
+                if route.to_bits() != host.to_bits() {
+                    differing += 1;
+                }
+                worst = worst.max(ordered_ulp_distance(route, host));
+            }
+        }
+        println!(
+            "hypot census: {differing}/{total} grid points differ from host hypot, \
+             worst {worst} ulp (this platform's libm; the bound is the contract)"
+        );
+        assert!(
+            worst <= 4,
+            "the widened route must stay within 4 ulp of the host hypot (measured \
+             {worst})"
+        );
+    }
+
+    /// The `powf` special-value table (the C99 rows the f32
+    /// callers can reach): x**0 is 1 for every x including NaN and
+    /// infinity, NaN propagates outside that law, ±1**±∞ is NaN,
+    /// +0**negative is +∞, +0**positive is +0, and the negative
+    /// base follows the odd/even-integer sign law.
+    #[test]
+    fn powf_special_value_table() {
+        assert_eq!(powf(0.9, 0.0), 1.0);
+        assert_eq!(powf(-2.5, 0.0), 1.0);
+        assert_eq!(powf(f32::NAN, 0.0), 1.0);
+        assert_eq!(powf(f32::INFINITY, 0.0), 1.0);
+        assert!(powf(f32::NAN, 2.0).is_nan());
+        assert!(powf(1.0, f32::INFINITY).is_nan());
+        assert!(powf(-1.0, f32::INFINITY).is_nan());
+        assert_eq!(powf(0.0, -1.0), f32::INFINITY);
+        assert_eq!(powf(0.0, 1.0), 0.0);
+        assert_eq!(powf(f32::INFINITY, 1.0), f32::INFINITY);
+        assert_eq!(powf(f32::INFINITY, -1.0), 0.0);
+        assert_eq!(powf(2.0, -1.0), 0.5);
+        // (negative)**odd is negative, (negative)**even positive,
+        // (negative)**non-integer is NaN.
+        assert_eq!(powf(-2.0, 3.0), -8.0);
+        assert_eq!(powf(-2.0, 2.0), 4.0);
+        assert!(powf(-2.0, 0.5).is_nan());
+    }
+
+    /// The published accuracy law: `pow(integer, integer)` returns
+    /// the correct integer when representable — the exactness the
+    /// zoom's integer-notch family rides.
+    #[test]
+    fn powf_integer_powers_are_exact() {
+        assert_eq!(powf(2.0, 10.0), 1024.0);
+        assert_eq!(powf(0.5, 3.0), 0.125);
+        assert_eq!(powf(10.0, 9.0), 1.0e9);
+        assert_eq!(powf(-2.0, 7.0), -128.0);
+        assert_eq!(powf(3.0, 0.0), 1.0);
+        assert_eq!(powf(0.9, 1.0), 0.9);
+    }
+
+    /// The `powf` route's bounded distance to the host `f64` pow
+    /// narrowed once (the correctly rounded reference the DEAUTH
+    /// batteries used) over the editor's zoom family and a
+    /// stratified grid: the published claim is "nearly rounded";
+    /// the measured budget is pinned (the count is platform
+    /// evidence, printed; the BOUND is the contract).
+    #[test]
+    fn powf_stays_within_the_budget_of_the_narrowed_reference() {
+        let reference =
+            |base: f32, exponent: f32| -> f32 { ((base as f64).powf(exponent as f64)) as f32 };
+        let mut worst = 0u32;
+        let mut differing = 0u32;
+        let mut total = 0u32;
+        for base in [0.9f32, 0.5, 1.1, 2.0, 3.7] {
+            for notch in -16i32..=16 {
+                let exponent = notch as f32 * 0.25;
+                let route = powf(base, exponent);
+                let host = reference(base, exponent);
+                total += 1;
+                if route.to_bits() != host.to_bits() {
+                    differing += 1;
+                }
+                worst = worst.max(ordered_ulp_distance(route, host));
+            }
+        }
+        println!(
+            "powf census: {differing}/{total} grid points differ from the narrowed \
+             reference, worst {worst} ulp (this platform's libm; the bound is the \
+             contract)"
+        );
+        assert!(
+            worst <= 4,
+            "the FDLIBM route must stay within 4 ulp of the narrowed reference \
+             (measured {worst})"
+        );
+    }
+
+    /// The editor's zoom family's own bit images — `0.9**notches`
+    /// over the wheel's notch ladder, the literals every platform
+    /// must agree on once the ratio rides this route (the literal
+    /// the engine-slice zoom witness consumes).
+    #[test]
+    fn powf_pins_the_editor_zoom_family() {
+        let expected: &[(f32, u32)] = &[
+            (-2.5, 0x3FA6_929A),
+            (-1.0, 0x3F8E_38E4),
+            (-0.5, 0x3F86_EC81),
+            (0.25, 0x3F79_584F),
+            (0.5, 0x3F72_DCE8),
+            (1.0, 0x3F66_6666),
+            (1.5, 0x3F5A_939E),
+            (2.0, 0x3F4F_5C28),
+            (3.75, 0x3F2C_71CA),
+        ];
+        for &(notches, bits) in expected {
+            assert_eq!(
+                powf(0.9, notches).to_bits(),
+                bits,
+                "the zoom ratio 0.9**{notches} must be the pinned literal"
+            );
+        }
     }
 }

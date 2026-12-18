@@ -934,6 +934,7 @@ impl SceneDescription {
                 bytes: bytes.clone(),
                 extent: TextureExtent::PROC_ALBEDO,
                 role: TextureRole::ProceduralSceneAlbedo,
+                cooked: None,
             })
             .collect();
         let ground = lift_ground(&self.ground, &primitives);
@@ -973,6 +974,7 @@ impl SceneDescription {
                 bytes: bytes.clone(),
                 extent: TextureExtent::PROC_ALBEDO,
                 role: TextureRole::ProceduralSceneAlbedo,
+                cooked: None,
             })
             .collect();
         // The primitives the ground roles resolve against — the
@@ -1286,6 +1288,17 @@ pub struct TextureAsset {
     pub extent: TextureExtent,
     /// The G5 role (the upload plan's source).
     pub role: TextureRole,
+    /// COOK (experimental): the OPTIONAL pre-cooked mip chain — the
+    /// levels a cooked artifact carried, validated at admission
+    /// against the plan's own depth and the floor rule (the G01
+    /// ladder's steps 1–2). `None` — every existing authoring site —
+    /// is the generate-at-attach grandfather, byte-identical; the
+    /// corner attach consumes a present chain instead of generating
+    /// one (the SAME bytes the runtime's own generator produces —
+    /// the cook's central invariant, pinned by the round-trip
+    /// battery). A single-level plan never carries a chain (an
+    /// admission refusal).
+    pub cooked: Option<Vec<crate::textures::MipLevel>>,
 }
 
 /// R4: one wet-ground role as DATA — the mesh subrange the role
@@ -1661,6 +1674,77 @@ impl SceneProgram {
                      bytes at the wrong stride (author 4-byte RGBA8 texels)",
                     asset.extent.bytes_per_texel, asset.role, planned_texel_bytes
                 )));
+            }
+            // COOK (experimental): a PRESENT chain validates against
+            // the plan's own depth and the floor rule — the same
+            // device-free contracts the loader ran, re-derived here
+            // (the admission never trusts the loader's caller). A
+            // single-level plan never carries a chain (nothing to
+            // cook); a chain-bearing plan's chain must hold exactly
+            // the levels the planner promises, each at its floor-rule
+            // extent and tightly packed RGBA8 length, with level 0
+            // IDENTICAL to the asset's own bytes (the artifact's base
+            // IS the base).
+            if let Some(chain) = &asset.cooked {
+                let plan =
+                    plan_texture_upload(asset.role, (asset.extent.width, asset.extent.height));
+                if plan.mip_levels == 1 {
+                    return Err(RendererError::Vulkan(format!(
+                        "scene texture asset {index} carries a cooked chain but its \
+                         role {:?} plans a single level (nothing to cook — the \
+                         chain belongs to chain-bearing roles only)",
+                        asset.role
+                    )));
+                }
+                if chain.len() as u32 != plan.mip_levels {
+                    return Err(RendererError::Vulkan(format!(
+                        "scene texture asset {index} carries a {}-level cooked \
+                         chain but its role plans {} levels for {}×{} (the \
+                         planner is the single source of the chain depth)",
+                        chain.len(),
+                        plan.mip_levels,
+                        asset.extent.width,
+                        asset.extent.height
+                    )));
+                }
+                for (level, mip) in chain.iter().enumerate() {
+                    let floor_width = (asset.extent.width >> level).max(1);
+                    let floor_height = (asset.extent.height >> level).max(1);
+                    if (mip.extent.width, mip.extent.height) != (floor_width, floor_height) {
+                        return Err(RendererError::Vulkan(format!(
+                            "scene texture asset {index}'s cooked level {level} is \
+                             {}×{} but the floor rule against the base {}×{} is \
+                             {}×{}",
+                            mip.extent.width,
+                            mip.extent.height,
+                            asset.extent.width,
+                            asset.extent.height,
+                            floor_width,
+                            floor_height
+                        )));
+                    }
+                    if mip.texels.len() as u64
+                        != u64::from(floor_width) * u64::from(floor_height) * 4
+                    {
+                        return Err(RendererError::Vulkan(format!(
+                            "scene texture asset {index}'s cooked level {level} is \
+                             {} bytes but {}×{} RGBA8 tightly packs {} (the \
+                             upload consumes tightly packed texels)",
+                            mip.texels.len(),
+                            floor_width,
+                            floor_height,
+                            u64::from(floor_width) * u64::from(floor_height) * 4
+                        )));
+                    }
+                }
+                if chain[0].texels != asset.bytes {
+                    return Err(RendererError::Vulkan(format!(
+                        "scene texture asset {index}'s cooked chain's base level \
+                         differs from the asset's own bytes (the artifact's \
+                         level 0 IS the base — a mismatch means the chain and \
+                         the bytes disagree on the source)"
+                    )));
+                }
             }
         }
         // ---- the bounds: FINITE and ordered per axis (the R02
@@ -3801,6 +3885,191 @@ mod tests {
     /// anything is built — and a single-level role read the bytes
     /// at the wrong stride. The cross-check refuses at the
     /// per-asset step, device-free.
+    ///
+    /// COOK (experimental): a VALID pre-cooked chain admits — the
+    /// chain the runtime's own generator produces for the same
+    /// bytes, exactly the loader's output.
+    #[test]
+    fn a_valid_cooked_chain_admits() {
+        let mut program = corner_shaped_program(None);
+        let bytes = vec![9_u8; 65 * 65 * 4];
+        let chain = crate::vulkan::textures::generate_mip_chain(
+            crate::textures::ColorSemantics::Srgb,
+            crate::textures::Extent2D {
+                width: 65,
+                height: 65,
+            },
+            &bytes,
+        )
+        .expect("the generated base is tightly packed");
+        program.textures[1] = TextureAsset {
+            bytes,
+            extent: TextureExtent {
+                width: 65,
+                height: 65,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::WorldMaterial,
+            cooked: Some(chain),
+        };
+        let admitted = program.admit().expect("the valid cooked chain admits");
+        assert_eq!(
+            admitted.textures[1]
+                .cooked
+                .as_ref()
+                .expect("the chain rides the admitted asset")
+                .len(),
+            7,
+            "65×65 carries the plan's seven levels"
+        );
+    }
+
+    /// COOK: a chain off the plan's own DEPTH refuses at admission
+    /// (the planner is the single source — a stale cook never
+    /// reaches the upload).
+    #[test]
+    fn a_cooked_chain_off_the_plans_depth_refuses_at_admission() {
+        let mut program = corner_shaped_program(None);
+        let bytes = vec![9_u8; 65 * 65 * 4];
+        let chain = crate::vulkan::textures::generate_mip_chain(
+            crate::textures::ColorSemantics::Srgb,
+            crate::textures::Extent2D {
+                width: 65,
+                height: 65,
+            },
+            &bytes,
+        )
+        .expect("the generated base is tightly packed");
+        let stale = chain[..3].to_vec();
+        program.textures[1] = TextureAsset {
+            bytes,
+            extent: TextureExtent {
+                width: 65,
+                height: 65,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::WorldMaterial,
+            cooked: Some(stale),
+        };
+        let error = program
+            .admit()
+            .expect_err("a stale cooked chain refuses at admission");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("single source of the chain depth"),
+            "the refusal names the planner's authority: {text}"
+        );
+    }
+
+    /// COOK: a chain whose level extents diverge from the floor rule
+    /// refuses at admission, and a chain whose base level differs
+    /// from the asset's own bytes refuses (the artifact's level 0 IS
+    /// the base).
+    #[test]
+    fn a_cooked_chain_off_the_floor_rule_or_base_refuses_at_admission() {
+        let mut program = corner_shaped_program(None);
+        let bytes = vec![9_u8; 65 * 65 * 4];
+        let mut chain = crate::vulkan::textures::generate_mip_chain(
+            crate::textures::ColorSemantics::Srgb,
+            crate::textures::Extent2D {
+                width: 65,
+                height: 65,
+            },
+            &bytes,
+        )
+        .expect("the generated base is tightly packed");
+        chain[1].extent.width = 33; // off the floor rule (32)
+        program.textures[1] = TextureAsset {
+            bytes: bytes.clone(),
+            extent: TextureExtent {
+                width: 65,
+                height: 65,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::WorldMaterial,
+            cooked: Some(chain),
+        };
+        let error = program
+            .admit()
+            .expect_err("a floor-rule divergence refuses at admission");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("floor rule"),
+            "the refusal names the rule: {text}"
+        );
+
+        let mut program = corner_shaped_program(None);
+        let mut chain = crate::vulkan::textures::generate_mip_chain(
+            crate::textures::ColorSemantics::Srgb,
+            crate::textures::Extent2D {
+                width: 65,
+                height: 65,
+            },
+            &bytes,
+        )
+        .expect("the generated base is tightly packed");
+        chain[0].texels[0] ^= 0x01; // the base disagrees with the bytes
+        program.textures[1] = TextureAsset {
+            bytes,
+            extent: TextureExtent {
+                width: 65,
+                height: 65,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::WorldMaterial,
+            cooked: Some(chain),
+        };
+        let error = program
+            .admit()
+            .expect_err("a base mismatch refuses at admission");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("the artifact's level 0 IS the base"),
+            "the refusal names the base law: {text}"
+        );
+    }
+
+    /// COOK: a SINGLE-LEVEL role never carries a chain (nothing to
+    /// cook — the pixel-art/procedural grandfather).
+    #[test]
+    fn a_single_level_role_with_a_cooked_chain_refuses_at_admission() {
+        let mut program = corner_shaped_program(None);
+        let bytes = vec![9_u8; 33 * 33 * 4];
+        let chain = vec![crate::textures::MipLevel {
+            extent: crate::textures::Extent2D {
+                width: 33,
+                height: 33,
+            },
+            texels: bytes.clone(),
+        }];
+        program.textures[1] = TextureAsset {
+            bytes,
+            extent: TextureExtent {
+                width: 33,
+                height: 33,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::PixelArt,
+            cooked: Some(chain),
+        };
+        let error = program
+            .admit()
+            .expect_err("a single-level role with a chain refuses");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("nothing to cook"),
+            "the refusal names the single-level law: {text}"
+        );
+    }
+
     #[test]
     fn an_authored_texel_size_off_the_roles_planned_format_refuses() {
         let mut program = corner_shaped_program(None);
@@ -3812,6 +4081,7 @@ mod tests {
                 bytes_per_texel: 2,
             },
             role: TextureRole::WorldMaterial,
+            cooked: None,
         };
         let error = program
             .admit()
@@ -4126,6 +4396,7 @@ mod tests {
                 bytes: bytes.clone(),
                 extent: TextureExtent::PROC_ALBEDO,
                 role: TextureRole::ProceduralSceneAlbedo,
+                cooked: None,
             })
             .collect();
         // The caller's ground plan passes through VERBATIM — `None`
@@ -4189,6 +4460,7 @@ mod tests {
                 bytes: crate::proc_texture::procedural_texture(index),
                 extent: TextureExtent::PROC_ALBEDO,
                 role: TextureRole::ProceduralSceneAlbedo,
+                cooked: None,
             })
             .collect();
         textures.push(TextureAsset {
@@ -4199,6 +4471,7 @@ mod tests {
                 bytes_per_texel: 4,
             },
             role: TextureRole::WorldMaterial,
+            cooked: None,
         });
         textures.push(TextureAsset {
             bytes: vec![11_u8; 96 * 160 * 4],
@@ -4208,6 +4481,7 @@ mod tests {
                 bytes_per_texel: 4,
             },
             role: TextureRole::WorldMaterial,
+            cooked: None,
         });
         // The receiver: the ground quad (primitive 0). The
         // reflected roles: a STRICT SUBSET of primitive 2's range

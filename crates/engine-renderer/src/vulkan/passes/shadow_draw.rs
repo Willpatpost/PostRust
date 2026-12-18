@@ -529,6 +529,29 @@ impl ShadowResources {
         let dynamic = ftypes::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
         let uniform = ftypes::DescriptorType::UNIFORM_BUFFER;
         let sampled = ftypes::DescriptorType::SAMPLED_IMAGE;
+        // COOK item 4 (EXPERIMENTAL): under the prototype attach the
+        // shadowed sets follow the SAME per-material table the scene
+        // sets carry (binding 0 NON-immutable, each material's write
+        // carrying its own texture's policy sampler — selected once
+        // at attachment); every legacy attach keeps the immutable
+        // binding byte-identical.
+        let per_material = corner.per_material_samplers();
+        let shadowed_albedo_binding = match per_material {
+            Some(_) => ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
+            None => ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: samplers.len() as u32,
+                stage_flags: frag,
+                p_immutable_samplers: samplers.as_ptr(),
+            },
+        };
         // The L3j file-private `ffi_binding`/`ffi_pool_size` pair
         // COLLAPSED here (design §9 — the landing that made a seam
         // stale owns its truth-up): the construction is the ftypes
@@ -537,13 +560,7 @@ impl ShadowResources {
         // len(); the era's chain both stated 1 explicitly and derived
         // the same 1 through `immutable_samplers` — the same bytes).
         let shadowed_bindings = [
-            ftypes::DescriptorSetLayoutBinding {
-                binding: 0,
-                descriptor_type: combined,
-                descriptor_count: samplers.len() as u32,
-                stage_flags: frag,
-                p_immutable_samplers: samplers.as_ptr(),
-            },
+            shadowed_albedo_binding,
             ftypes::DescriptorSetLayoutBinding {
                 binding: 2,
                 descriptor_type: dynamic,
@@ -599,7 +616,10 @@ impl ShadowResources {
                 let image = [ftypes::DescriptorImageInfo {
                     image_view: view,
                     image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                    ..Default::default()
+                    // COOK item 4: the prototype's per-material write
+                    // (null under the landed immutable binding —
+                    // pImmutableSamplers makes the field ignored).
+                    sampler: per_material.map_or(ftypes::Sampler::null(), |table| table[material]),
                 }];
                 let frame = [ftypes::DescriptorBufferInfo {
                     buffer: frame_buffer,

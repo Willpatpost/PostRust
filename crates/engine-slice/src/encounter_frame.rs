@@ -215,6 +215,27 @@ impl EncounterFrame {
                 self.sight = hit.endpoint(origin, aim, range).map(|point| (key, point));
             }
             if let Some((_, p)) = &self.sight {
+                // The look-at re-aim: presentation-only by construction
+                // (the INPUTDET investigation, the Dec-17 charter's
+                // separate item — the record the DEAUTH boundary note
+                // deferred). The values below reach NO authoritative
+                // state and NO fingerprint: `camera` holds the demo by
+                // shared reference (the look-at cannot write the
+                // driver's state), the recomputed pose feeds only the
+                // render view matrix, the visual batches and the HUD,
+                // and `encounter_fingerprint_hex` reads phase, ticks,
+                // rounds, counters, HP and adversary state/position —
+                // never a camera field; the sight ray above reads the
+                // AUTHORITATIVE yaw/pitch and eye, not this pose. The
+                // host `atan2`/`hypot` here are therefore a
+                // cross-platform RENDERED-PIXEL residual only. The
+                // MIRROR of this expression in `encounter_benchmark`'s
+                // aim script is the different, real exposure recorded
+                // there: that one computes a `MoveIntent` LOOK DELTA
+                // that `tick` folds into the authoritative yaw/pitch —
+                // state and fingerprint territory, the runtime
+                // determinism program's question (no runtime change
+                // proposed by the input-determinism landing).
                 let [x, y, z] = std::array::from_fn(|i| p[i] - pose.position[i]);
                 let horizontal = x.hypot(z);
                 if horizontal > 1.0e-5 {

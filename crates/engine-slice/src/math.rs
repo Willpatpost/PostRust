@@ -44,16 +44,16 @@ pub fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
 /// the world upside down (the owner-reported 2026-11-17 defect — a
 /// world point above the camera landed at the BOTTOM of the screen).
 pub fn perspective(fov_y_radians: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
-    // Host `tan`, deliberately: engine-core's bit-portable route
-    // exposes `sin`/`cos` only, and an `s/c` quotient is not
-    // bit-identical to libm `tan` — swapping it would move the
-    // projection (and the pick ray's shared half-fov) by a
-    // documented-but-unrequired amount. `pointer_ray` computes the
-    // same half-angle: `(deg/2).to_radians()` and
-    // `deg.to_radians()/2` are bit-identical for f32, so both sites
-    // call the same host `tan` on the same bits and the
-    // projection/pick identity is the shared host call; the residual
-    // is recorded for a future bit-portable-tan decision.
+    // Host `tan`, deliberately, for the GAME-CAMERA routes this
+    // helper serves (the scripted route, the encounter arena, the
+    // garage): their view bits are presentation-only and the
+    // charter's input-determinism scope leaves them untouched. The
+    // EDITOR path no longer rides this host call — the INPUTDET
+    // landing gave it its own portable twin
+    // (`app::viewport::editor_perspective`, the `sin_cos`-quotient
+    // focal through `editor_half_fov`), so the editor's projection
+    // and pick share bit-portable bits while these cameras keep
+    // their long-pinned host values.
     let focal = 1.0 / (fov_y_radians / 2.0).tan();
     let mut matrix = [[0.0; 4]; 4];
     matrix[0][0] = focal / aspect;

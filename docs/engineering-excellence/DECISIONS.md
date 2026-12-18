@@ -4558,10 +4558,10 @@ unreachable, only slower). **[DOCS-RECON event-time annotation
 (2026-12-19, `7bc43b19`, PR #298):]** the 29-tick figure above holds
 only for seeks at or above the first retained boundary; on the
 canonical 210-tick fixture (boundaries {90, 120, 150, 180, 210} —
-{30, 60} pruned) the worst seek BELOW the window is 89: seeking tick
+{30, 60} pruned) the worst seek BELOW the window is <!-- drift-check: worst-seek-below --> 89: seeking tick
 89 anchors at the tick-0 snapshot and replays 89 ticks
 (`from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0; the
-in-window worst stays 29 — seek 119 anchors at checkpoint 90; both
+in-window worst stays <!-- drift-check: worst-seek-in-window --> 29 — seek 119 anchors at checkpoint 90; both
 re-measured at `7bc43b19`, evidence
 `~/.local/state/opencode/docsrecon-evidence/replay-seek-89.log`).
 See [DOCS-RECON](#docs-recon--the-2026-12-19-documentation-reconciliation-m01).
@@ -5761,11 +5761,11 @@ verbatim — pre-e6-4 figures stay dated by tree).**
 2. **THE 29-TICK WORST-SEEK CLAIM CORRECTED** (the
    REPLAY-CHECKPOINTS Trade 2 annotation above): 29 holds only at
    or above the first retained boundary; below the window the
-   canonical fixture's worst seek is 89 replayed ticks
+   canonical fixture's worst seek is <!-- drift-check: worst-seek-below --> 89 replayed ticks
    (from-checkpoint 0). Measured at `7bc43b19` on a freshly recorded
    canonical package (210 ticks, 5 checkpoints): seek 89 →
    `from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0;
-   seek 119 → `from-checkpoint 90, replayed-ticks 29`, exit 0.
+   seek 119 → `from-checkpoint 90, replayed-ticks <!-- drift-check: worst-seek-in-window --> 29`, exit 0.
 3. **THE TRS MEASUREMENT DESCRIPTIONS RENAMED** (the
    P0-EDITOR-2-PHASE-2 ruling-5 annotations above): the 1.91e-6
    figure is a TRANSLATION-COLUMN residual (the grid's child is
@@ -6184,8 +6184,719 @@ proof); the gates in the PR body; the count lease (the new binary
 for the orchestrator's listing + pins.
 
 
-## Engineering charter
+## DRIFT-CHECK — the register-drift enforcement + the AGENTS.md priority-10 correction (2026-12-20, lane-recorded on `ee/drift-check`; the owner's 2026-12-19 brief items 6+8)
 
+**The ratification.** The owner's brief item 6 authorizes "the
+proposed per-site check and the necessary docs-watch and workflow
+wiring only" (the [DRIFT-CHECK proposal](DRIFT-CHECK-PROPOSAL.md),
+M01's design-only deliverable); item 8 authorizes "correcting only
+priority 10's stale dependency count" in AGENTS.md. This entry is
+the enforcement lane that landed both, RED-first per the D2-F-24
+precedent the proposal itself names.
+
+**Ruling 1 — the check is per-site and enumerated.**
+`scripts/register-drift-check.sh` verifies the MARKED current-truth
+claims against the tree: five census sites (the root README, the
+engineering index, the register's determinism-pins row, its E-6
+row, its scoreboard row) against `dep-census.sh` at the working
+tree; the root README's crate graph and the index's crate table
+against the member manifests' registry sections (direct names,
+production/build/dev classified, target-gated normal); the
+worst-seek markers' grammar. Losing a marked claim, duplicating one,
+or an unknown marker kind each fail (the ENTRY_DOCS discipline —
+the expected `doc|kind|count` multiset is explicit in the script);
+a failed or missing tool (cargo, dep-census) aborts before any
+comparison — an unmeasurable claim can never parse as a pass. Only
+CURRENT-truth claims are marked: dated records and branch-side
+candidate figures stay unmarked by law, and AGENTS.md stays
+outside the check (owner-owned, the proposal's disclosed blind
+spot).
+
+**Ruling 2 — the wiring is the minimum the coverage demands.**
+The check rides `ci-docs-gate.sh`'s tail (no new workflow leg, no
+scheduler): the docs gate already runs on every PR that touches
+code, manifests, the lockfile, scripts, or an entry document — the
+item-6 coverage exactly. The docs-watch inventory grew by the two
+design documents the #298 review named as the no-checks residual:
+[DRIFT-CHECK-PROPOSAL.md](DRIFT-CHECK-PROPOSAL.md) and
+[G01-COOK-BOUNDARY.md](G01-COOK-BOUNDARY.md) joined ENTRY_DOCS and
+the workflow's pull_request paths together (the docs gate's check 3
+enforces the two sets stay mirrored).
+
+**Ruling 3 — the worst-seek windows are derived from ALL targets.**
+The replay battery's new witness
+(`the_worst_seek_windows_match_the_marked_documented_claims`,
+engine-slice `src/replay_checkpoint.rs`) records the canonical
+210-tick package and seeks EVERY target 1..=210 through the same
+`verify_seek` the CLI drives, deriving the below-window worst (89)
+and the in-window worst (29) from the whole fixture — not sampled
+ticks — and comparing both against the marked claims in this file
+(two sites per figure, both must agree). The figures live in the
+documents, never in the witness: a format change that moves the
+windows and a doc edit that moves a claim each fail until both move
+together (the count-gate forced-touchpoint shape). The sweep runs
+in ~0.5 s (library-surface, no process spawns).
+
+**Ruling 4 — the TRS figures stay unmarked (the amendment).** The
+proposal's Tier-2 TRS row (magnitude-band comparison of 1.91e-6 /
+2.31e-7) is NOT implemented: the owner's item 6 closes with "Do
+not pin machine timings or turn unapproved numbers into tests", and
+those figures' tolerances sit unratified with the owner (the
+P0-EDITOR-2-STAGE-2 package). What item 6's "correct the residual
+TRS labels" DID land: the two mislabeled in-source comments and the
+battery's print labels in `scene.rs` renamed to their true names
+(the TRANSLATION-COLUMN control; the UNSHEARED control) — the
+DOCS-RECON-disclosed residual, closed. No tolerance is enforced
+anywhere; no timing is pinned anywhere.
+
+**Ruling 5 — the AGENTS.md correction (item 8, narrow).** Priority
+10's "the whole engine carries six direct" replaced with the counts
+referred to the checked source: engine-core zero external (kept),
+two direct production registry names (`sdl3`, `sdl3-sys`; four
+declarations across engine-renderer and engine-shell), four crates
+transitive in the default tree, `naga` dev-side, the C toolchain
+build-transitive — `scripts/dep-census.sh` named as the checked
+source (five scopes, exit-gated in CI). All ten priorities kept;
+the approval rule kept; nothing else in the file moved.
+
+**A drift the check caught before landing.** Its first full run
+failed on a REAL omission: the engineering index's crate table had
+no `engine-wgslc` row (the crate joined the workspace at E6-1 and
+the table was never extended — exactly the silent-drift class this
+gate exists for). The row landed with the check (one line, its
+registry column `None`).
+
+**The evidence.** RED-first, all three doors: a doctored census
+claim (`4/4/0/12/52`) fails `DRIFT MISMATCH: README.md:84 …` exit 1
+and restores green; a deleted marker fails MISSING (found 2 of 3)
+and restores green; a doctored worst-seek figure (89→90) fails the
+witness (`0.52s`, the marked-claim assertion) and restores green —
+logs at `~/.local/state/opencode/drift-evidence/`. Gates at the
+lane head: fmt 0; clippy ×3 0; docs gate 0 (the two new ENTRY_DOCS
+link-check green — DRIFT-CHECK-PROPOSAL.md carries one local link
+[the DECISIONS anchor, resolving], G01-COOK-BOUNDARY.md none); dep-census
+4/4/0/12/50 exit 0; count selftest 0; both RUSTDOCFLAGS doc legs 0;
+the full lib green (+1 witness, 668); the replay batteries green;
+the g1 lease measured with the workflow's verbatim command + awk
+and relayed (the pin the orchestrator's, never this lane's).
+
+
+## REBOUND-REPLAY-ONE-HANDLE — the replay checkpoint reader's one-handle capped read (2026-12-17, at `354ba6ab`/`2076810c` on `ee/replay-bound`; the owner's ratified item 7 "Replay file bound → A", dispatching R02's ruling-5 TOCTOU spec)
+
+**The defect.** R02's item-3 review (ruling 5 above) named the gap
+and left the implementation to the owner's word: the L2 bounded
+read was stat (`fs::metadata` on the path) → ceiling → refuse →
+`std::fs::read` — and the read re-opened the path fresh, allocating
+by the file's ACTUAL size at read time. A grow-or-replace between
+the stat and the read therefore escaped the intended allocation
+bound (the verdict was never wrong — `restore_checkpoint` re-checks
+the read bytes against the same ceiling — the escape was the
+allocation, never the classification). The item-7 ratification
+("Replay file bound → A") authorized the one-handle fix this entry
+records: check the HANDLE metadata, compute the bound with checked
+arithmetic, cap the bytes read, detect one extra byte, never
+allocate by an unchecked length — the format, the typed failures,
+and the fast refusal for an oversized file preserved.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **ONE OPENED HANDLE, ITS OWN METADATA.** `seek_anchor` opens the
+   checkpoint file ONCE (`File::open`) and the fast refusal reads
+   the HANDLE's `metadata()` — never a second stat on the path,
+   which the read would not honor anyway. The pinned inode closes
+   the replacement half of the escape: content swapped under the
+   path after the open cannot reach the read (the seam battery
+   witnesses the original inode's bytes returned whole after a
+   60,000-byte file takes the path).
+2. **THE READ CAP IS `ceiling + 1` — THE BUDGET PLUS EXACTLY ONE
+   OVERFLOW BYTE.** The read loop takes at most the ceiling plus
+   one byte; the overflow byte's ARRIVAL (the read filled the cap)
+   refuses `OverBudget` at the OBSERVED read length — the ceiling
+   plus one — so a file that grew under the handle (or a stream
+   whose stat under-reported, the fifo witness) is refused with
+   nothing past the cap read or allocated. The buffer is
+   PRE-BOUNDED by the stat (a huge-boundary ceiling over a small
+   file allocates only the small file) and grows only by bytes that
+   actually arrive, in exact `reserve_exact` increments: the
+   capacity never exceeds the cap. The worst-case peak live
+   allocation is two cap-sized buffers transiently (the realloc
+   that grows past the stat-sized pre-bound) — O(ceiling), never
+   O(file); the matrix's peak-allocation arm pins it (the
+   `test_allocations` facility gained a live-bytes watermark,
+   `measure_peak`, for exactly this witness — the crowd-census
+   precedent extended, no second global allocator).
+3. **NO UNCHECKED LENGTH, END TO END.** The cap (`ceiling +
+   1`), the stat pre-bound (`stat_len + 1`), and the final
+   `usize` conversions are all checked; a bound the word cannot
+   hold refuses through the EXISTING `Overflow` class (never a
+   wrap into acceptance). The ceiling's own unrepresentable-
+   boundary arm (R02's L2) is unchanged; the read-cap arm is
+   defense-in-depth for 32-bit targets and for a `ceiling ==
+   u64::MAX` shape the closed form cannot actually produce
+   (`26·b + 342 ≡ 342 mod 26 ≠ u64::MAX`).
+4. **THE PRESERVED CLASSES, UNMOVED BY CONSTRUCTION.** The fast
+   refusal keeps the STAT's own `len` (the padded-file battery's
+   contract — its stat already refuses pre-open); a file that
+   SHRANK under the handle reads the prefix actually present and
+   stays the decoder's own `Malformed` truncation class; the
+   restore's internal ceiling re-check stands for direct callers.
+   The wire format, the verdict classes, the output lines, and
+   the exit codes change NOT AT ALL (format-free, as R02's review
+   confirmed); the only observable changes are on the escape
+   shapes themselves (a grown/replaced file's `OverBudget` `len`
+   becomes the capped observed length; a replaced file's content
+   becomes the pinned original's).
+5. **THE TEST MATRIX, AS THE BRIEF NAMES IT.** Exact fit (the
+   honest file reads whole, peak == the stat pre-bound, restores);
+   growth (the public-door fifo witness, deterministic through the
+   open handshake — cfg(unix), the Windows arm OPEN with the
+   cross-platform seam arm covering the behavior; plus the
+   same-inode append arm at the seam); replacement (the pinned
+   inode returns the original bytes, and a fresh open's stat
+   refuses the newcomer); truncation (the shrunk file's prefix
+   keeps `Malformed`); overflow (the boundary arm at the seek door
+   + the read-cap arm at the seam); valid continuation (the pinned
+   original restores; the public oracle and the honest-anchor-
+   verifies-forward tails); peak allocation (the live-bytes
+   watermark: the capped read ≤ the ceiling-derived bound, the
+   fast refusal ≤ name scale — never the 60,000 escaped bytes the
+   RED witnessed at `520e3d57`).
+
+**The evidence.** RED `354ba6ab` (test-only, production ≡
+`520e3d57`): the growth witness FAILED with the refusal's observed
+length 60,000 (the whole stream read) vs the capped 2,683, and the
+peak-allocation witness FAILED with 98,407 peak live bytes vs the
+5,878 ceiling-derived bound — the gap's shape exactly as the R02
+review recorded it; the two passing pins (the oversized fast
+refusal's zero content allocation, the boundary-overflow arm)
+carry the preserved clauses. The fix `2076810c`; the gate logs at the
+head in `~/.local/state/opencode/rebound-evidence/` (fmt, clippy
+×3, core lib, sqlite lib, the replay batteries, docs gate, count
+selftest, both doc legs, the g1 lease measurement). Count
+movement: engine-slice lib 664→673 (+9 Linux; +7 Windows — the
+two fifo arms are cfg(unix)); the g1 lease
+**1087/55/64 ZERO failures** at the fix tree's crates (main's 1078 +
+the +9 exact; Windows composes 1074 + 7 = 1081 — the two fifo arms
+are cfg(unix)); the sqlite headless leg
+324→333 (+9, base measured at the detached `520e3d57` tree);
+engine-core unmoved. The g1 log is retained under its own name
+`g1-measured-at-ce08038a.log` — the pre-amend tree the measurement
+ran at: the commit `ce08038a` was amended into the head `2076810c`
+(this entry's numbers + the register row folded in), an amend that
+touched docs only — the crates bytes are identical across it
+(review-verified), so the measurement stands for the head.
+
+## COOK-EXPERIMENT — the experimental RGBA8 cook + load path + the per-material combined-sampler prototype (2026-12-18, lane-recorded on `ee/graphics-cook`; the Pod-brief item 4 / graphics-B first slice, the owner's "Graphics — B, the first cook and sampler slice" authorization)
+
+**The scope.** The owner's item 4 authorized TWO experiments, both
+delivered in-tree, dependency-free, EXPERIMENTAL (never a default
+change, never a public contract): the RGBA8 cook + load path (the
+G01 ladder's steps 1–2 executable) and the material-specific
+combined-sampler prototype (G01 §4's option-(b) shape) compared
+against the landed immutable design. Nothing purchased, no codec, no
+new dependency, no hardware commitment, no budget — every one of
+those stays owner-gated (the G01 §8/§9 law). The rulings:
+
+1. **THE COOK + LOAD PATH IS THE G01 DESIGN'S LADDER STEPS 1–2,
+   EXPERIMENTAL.** `engine_renderer::cook` (new module): the cook is
+   the runtime's OWN pure functions relocated (`plan_texture_upload`
+   + `generate_mip_chain` — the central invariant, pinned
+   byte-for-byte by the round-trip battery through a REAL FILE at
+   three odd extents, and by the device battery's
+   loaded-vs-re-authored BYTE-EQUAL captures). `TextureAsset` gains
+   the OPTIONAL pre-cooked chain (`cooked: None` at every existing
+   authoring site — the generate-at-attach grandfather,
+   byte-identical by construction; the corner attach consumes a
+   present chain instead of generating). The admission validates a
+   present chain device-free against the plan's own depth, the floor
+   rule, the packed lengths and the base-identity law (typed
+   refusals). **The on-disk artifact layout (magic `PRCOOK01`, LE
+   fixed-width header + level table + contiguous packed payload +
+   embedded SHA-256 — fully specified in the module's doc) is a
+   PROPOSAL RETURNED FOR OWNER APPROVAL: nothing is persisted as
+   project data (the batteries write only throwaway temp files), and
+   no public contract exists until the owner ratifies** (the #293 G
+   law's shape; the G01 §9 decision list). **The field's one
+   measurable side effect, recorded: the FA-23 acceptance corpus's
+   four asset-bearing Debug-render digests moved** (the render now
+   carries `cooked: None`; the acceptance semantics, member order
+   and typed refusals UNCHANGED — the pure-JSON and refusal cases
+   keep their base digests exactly; the new pins MEASURED at this
+   tree with the old values kept in the witness's comment).
+2. **THE MANIFEST LAW HELD.** Licensing + source hashes live in the
+   AUTHORING manifest only (deterministic text, std-only); the
+   runtime artifact carries NO provenance beyond its content digest;
+   the manifest's `artifact-sha256` row is the runtime's only
+   identity input (witnessed: the identity strings appear in the
+   manifest and nowhere in the artifact bytes).
+3. **THE LOADER IS BOUNDED, FAIL-CLOSED, DEVICE-FREE (the #293
+   law).** ONE opened handle; the metadata's length refuses above
+   the 64 MiB ceiling BEFORE any read (witnessed on a sparse
+   ceiling+1 file — nothing read); the read itself capped at
+   ceiling+1 (a file that grows between stat and read cannot force
+   an unbounded allocation); every structural contract typed
+   (magic/version/extent domain/plan depth/floor rule/packed
+   lengths/contiguous offsets/exact total/recomputed payload
+   digest/manifest identity — the full refusal matrix witnessed,
+   incl. the payload-tamper digest arm and the wrong-identity arm).
+4. **THE CROSS-PLATFORM MIPIP BYTES ARE PINNED, BOUNDARIES
+   INCLUDED.** The sRGB rounding-boundary byte pins (255/0→188,
+   1/0→1, 10/11→11, 16/0→9, 200/100→160 — DERIVED from this pod's
+   libm, each pair straddling the decode segment boundary
+   (0.04045), the encode segment boundary (0.0031308) or the byte
+   quantizer's half ties) + the linear-data exact ties (127.5→128,
+   0.5→1, 1.5→2) + the format-level golden whole-artifact digest
+   (18be1ff8…) ride the established color_contract byte-pin class
+   on every CI platform — a platform whose libm shifts one of these
+   boundaries one byte fails the pin. Linux MEASURED here;
+   Windows/macOS carried by this candidate's CI (the standing
+   disclose-on-first-run law).
+5. **THE PER-MATERIAL COMBINED-SAMPLER PROTOTYPE (option (b))
+   LANDED AS AN EXPERIMENTAL ATTACH POLICY.**
+   `Renderer::attach_program_experimental(program, policy)` — the
+   same T03 attach transaction, ONLY the binding-0 sampler policy
+   differing: `PerMaterialSamplers` selects each material's sampler
+   ONCE at attachment from the material's texture index (the
+   sampler pool serving each policy lazily exactly as it serves the
+   first asset's today — the census law holds); binding 0 becomes
+   NON-immutable with the per-material writes carrying the sampler;
+   the shadowed, reflection and skinned families follow the SAME
+   table (each family's binding-0 branch, byte-identical on every
+   legacy attach). `ImmutableFirstAsset` IS the landed attach
+   (witnessed byte-equal through a third renderer). RED-first: the
+   corrected-path witness failed at the legacy attach on the exact
+   first-asset arms (the straddle pixel [50,50,50] vs its own
+   nearest [86,86,86]; the stranded deep poses; the storage-swap
+   capture divergence — red-at-legacy-attach.log), and passes under
+   the prototype with the LAW byte-identical (each wall its own
+   policy under BOTH storage orders; the strand law flipped; the
+   two storage forms of the same content rendering byte-identical
+   captures — the remapped-references law, drawn).
+6. **A RECORDED RESIDUAL THE COMPARISON SURFACED: the sibling
+   families' `repeat_sampler`/`nearest_sampler` BOTH return the
+   pool's NEAREST sampler — so under the LANDED design the
+   shadowed/reflection/skinned passes strand every chain
+   REGARDLESS of storage order** (their "identical sampling to the
+   unshadowed path" comments predate world-material roles). The
+   comparison renders it: the shadowed deep-pose wall samples a
+   BASE texel (best distance 0) under the landed design and the
+   chain's 1×1 level (distance 9) under the prototype. The
+   prototype is the correction; whether it (or G01 §4's option (a)
+   per-material immutable shape) becomes the default is the owner's
+   ruling on this comparison.
+7. **THE COMPARISON'S MEASURED SHAPE (llvmpipe, correctness-class —
+   never owner-hardware performance):** descriptor counts IDENTICAL
+   (2 pools / 4 sets at attach; 7 pools / 22 sets after all four
+   legs arm — both designs, census-measured); the writes' sampler
+   payload the SOLE structural delta (+8 B per binding-0 write, the
+   counts per family code-derived and stated in the battery);
+   texture memory identical (51,968 B); sampler census identical
+   (3 — both policies created at the canonical order); attach
+   8.64 vs 9.05 ms; the four passes' first-frame times and the
+   12-pose sweep p50/p99 within run noise (1.70/2.00 vs
+   2.05/2.55 ms — the RETAINED all-device-lavapipe.log's values);
+   validation clean on every leg under both
+   designs; the policy difference VISIBLE through all four passes
+   (shadowed 17,038 / wet 2,742 / populated 1,557 differing
+   pixels); the OLD failure reproduction preserved whole (the G01
+   order-B strand law battery untouched and green; the legacy
+   corner + orientation captures green at this tree — the uncooked
+   grandfather byte-identical).
+
+**The owner decisions this returns (nothing decided here):** the
+on-disk artifact layout's ratification (ruling 1 — before ANY
+persistence or public contract); whether the per-material sampler
+shape becomes the default and in which form (option (b) as landed
+vs option (a) — ruling 6's comparison is the evidence); the
+migration ladder's remaining steps (the cooked-artifact READER's
+integration beyond the experimental entry; step 4's
+sampler-policy boundary); the street charter's authorization (G01
+§8 — untouched).
+
+
+## INPUTDET-INPUTDETERMINISM — the whole editor input path on portable arithmetic + CASE 33 closed + the encounter look-at investigation (the owner's Dec-17 handoff brief item 5, choose-B; lane-recorded on `ee/input-determinism`)
+
+**The directive** (the brief's item 5 verbatim): "Keep the portable
+ring function. Move editor projection, picking, aim, pan, orbit,
+framing and fractional zoom to matching portable arithmetic where
+they influence edits. Avoid changing unrelated game-camera math.
+Preserve the original Windows/Linux fixture. Add literal camera and
+pointer bit patterns, unsnapped free drags, inverted snap and both
+neighbors of half-step ties. Compare encoded documents after save,
+reopen and undo across Windows, Linux and macOS. Include case 33
+(evidence/doc-diff.log). Reproduce it on native builds before
+closing the issue. Report intentional authored-value changes before
+landing them. Never rewrite existing saves." And separately:
+"Treat encounter look-at separately. Establish whether its values
+reach authoritative state or fingerprints before proposing a
+runtime change."
+
+**Ruling 1 — the portable constructions (engine-core `trig`, the
+`sin_cos` construction law's third direction).** Three new public
+routes, each with its own green battery: `tan` (the `sin_cos` pair's
+quotient — one f32 division of two bit-portable values; the
+measured budget vs the host `f32` tan is worst 1 ulp over the
+121-point grid on this libm, the bound asserted at 8 to hold on
+every CI libm), `hypot` (the exact-widened f64 root: f32 squares
+are exact in f64, one f64 sum-rounding, the IEEE-exact root, one
+narrowing — measured 0 of 625 grid points off the host hypot on
+this libm, the bound 4), and `powf` (the FDLIBM `e_pow.c 1.5
+04/04/22` transcription verbatim in f64, one narrowing — every
+table constant's bit image pinned, the C99 special table carried,
+the integer-power exactness law pinned, measured 0 of 165 grid
+points off the correctly rounded host-f64-pow narrowing on this
+libm, the bound 4; the three recorded deviations in `trig`'s
+provenance block: the f64-subnormal input rescaling dropped — an
+f32-widened value never reaches it; the `__HI`/`__LO` word ops
+restated as exactly specified `to_bits`/`from_bits` masking; the
+final `scalbn` as `z · 2^n` with `2^n` built from bits, exact in
+the reachable range).
+
+**Ruling 2 — the editor seam (projection/picking/aim/pan/orbit/
+framing/fractional zoom, moved TOGETHER).** The DEAUTH trace's open
+residual (the projection/pick identity — one owner-level semantic
+decision) is taken by this directive: `viewport::editor_aim` (the
+same expression `waypoint_orientation` authors, on
+`engine_core::atan2`/`hypot`) is the one tested place the editor's
+aim derivation lives — the pick ray, the projection and every
+navigation op convert through it; `viewport::editor_half_fov` (the
+portable tan quotient) and `viewport::editor_perspective`
+(`math::perspective`'s portable twin — same cells, the quotient
+focal) carry the projection/pick identity onto the portable route;
+`nav`'s orbit distance rides the exact-widened root, pan and frame
+read `editor_half_fov`, and the wheel's ratio rides
+`engine_core::powf` (the fractional-notch class). **The
+game-camera routes are untouched by construction**:
+`math::perspective` keeps the host `tan` and
+`corner_demo::waypoint_orientation` keeps the host
+`atan2`/`hypot` for the scripted route, the encounter arena and the
+garage cameras (documented at both sites — their view bits are
+presentation-only, and the charter's scope is the editor path).
+**The Windows/Linux fixture is preserved**: the born pose is benign
+on every measured libm (the born aim, half-FOV and distance are
+bit-identical host-vs-portable on glibc), so the DEAUTH protocol's
+authored bits — translation `[3f000000, 00000000, 00000000]` ·
+rotation `[00000000, bf490fdb, 00000000]` · scale `[3fc00000,
+3f800000, 3f800000]` — are UNMOVED by this landing (the protocol
+witness re-ran them green post-swap), and on Windows the same
+script's recorded bits were already these values.
+
+**Ruling 3 — CASE 33 closed at the document level (the
+reproduction).** The handoff review's controlled substitution
+(host aim values into the Windows pointer path → the 115-byte
+scene document differing at byte offset 103, `0x64` vs `0x60` —
+the X translation `3f8c4f64` vs `3f8c4f60`) reproduces NATIVELY at
+the base on this pod: the base's host-aim route authored exactly
+the reviewer's `glibc-aim.bin` bytes (verified byte-for-byte
+against the retained evidence), and the portable route authors
+exactly the `windows-aim.bin` bytes — the witness pins the
+Windows-measured 115 bytes as the literal every platform must
+produce (the case-33 camera orbit (33, 0), the 780×460 extent,
+press (390, 230), release (415, 251), unsnapped). **The
+intentional authored-value change this makes (reported before
+landing, per the directive)**: on THIS libm, unsnapped free drags
+at navigated cameras author the portable route's bits — at camera
+33 the X translation moves `3f8c4f60` → `3f8c4f64` (1 ulp, toward
+the Windows-measured value), and the orbit-sweep census measured
+816 of 4,000 swept rays divergent at the base (the class the
+handoff's Windows-vs-glibc comparison measured end-to-end at 632
+of 3,200 free drags) — after the swap every authored byte is
+platform-uniform BY CONSTRUCTION. The snapped fixture's values do
+not move; existing saves are never rewritten (the save path reads
+authored values; reopening stored documents never reruns a
+gesture). **The native Windows and macOS executions remain MARKED
+OPEN** (this pod runs Linux only): the owner's rig runs the two
+protocol commands on each platform — the byte literals inside the
+witnesses make every comparison LOCAL (a divergent platform fails
+its own run), and the printed `PROTOCOL LEG: case-33 document`
+line is the cross-platform record. The pre-fix pair (the retained
+`windows-aim.bin`/`glibc-aim.bin`) stays with the review's
+evidence as the defect's measured record.
+
+**Ruling 4 — the comparison battery (the brief's named classes,
+all witnessed).** (a) Literal camera and pointer bit patterns: the
+navigation pose literals (orbit (33, 0), pan (120, −40), frame,
+one wheel notch — eye/target bits pinned) and the case-33 offset
+pin (the reviewer's own `[c0bb9b03, c05fffff, c0c971f9]`). (b)
+Unsnapped free drags: the case-33 witness (machine-level, through
+the real press anchor and candidate math) plus the shared-geometry
+oracle. (c) Inverted snap: the momentary invert flag zeroes every
+step — the inverted free drag authors the SAME bits as the
+unsnapped drag (witnessed). (d) Both neighbors of half-step ties:
+per snap family, the tie and both f32 neighbors pinned — the
+power-of-two-friendly translation (0.5) and scale (0.25) steps
+keep the whole neighborhood on the tie's rung (the reviewer's
+measured 0.25-family behavior, now a pinned law), while the
+rotation step's (15°) predecessor falls to the zero rung (the
+quotient's f32 rounding shifts — each family's law pinned as
+literals, never assumed uniform). (e) Encoded documents after
+save, reopen and undo: the born document, the authored document
+(216 bytes), the reopen identity, the three-step journal undo
+returning to the born encoding BYTE-FOR-BYTE, and the redo walk
+returning to the authored encoding — all printed as protocol legs.
+(f) The orbit-sweep ray census (4,000 rays, zero by construction —
+816 at the base on this libm). Linux legs RUN; **Windows and macOS
+MARKED OPEN** (the commands in `app::input_math`'s banner).
+
+**Ruling 5 — the encounter look-at investigation (the separate
+item; the investigation IS the deliverable, no runtime change
+proposed).** Two sites carry the same host expression, and the
+investigation (the source trace, recorded at both sites)
+establishes their different reaches: (a) `encounter_frame`'s
+camera look-at NEVER reaches authoritative state or fingerprints —
+`camera` holds the demo by shared reference (the look-at cannot
+write the driver's state, the type system enforces it), the
+recomputed pose feeds only the render view matrix, the visual
+batches and the HUD, and `encounter_fingerprint_hex` reads phase,
+ticks, rounds, counters, HP and adversary state/position — never a
+camera field; the sight ray reads the AUTHORITATIVE yaw/pitch and
+eye. The residual is a cross-platform rendered-pixel difference
+only. (b) The benchmark's mirror (`encounter_benchmark`'s aim
+script) DOES reach authoritative state: its look values fold into
+`MoveIntent.look`, `tick` applies them to the authoritative
+yaw/pitch, and the fire rays and counters downstream reach
+`encounter_fingerprint_hex` — but it is the perf route's own input
+script (the paired halves run in one binary, so the match holds),
+no product input path and no cross-platform protocol consumes its
+digest today. **No runtime change is proposed by this landing**;
+(b) is recorded as the runtime determinism program's question (the
+closure would be an owner dispatch in the DEAUTH-INPUTDET line:
+`engine_core::atan2`/`hypot` already exist for the pair).
+
+**Counts (the lease, relayed — never self-pinned):** engine-core
+lib 528/0/2 → **537/0/2** (+9: the tan/hypot/powf contracts,
+budgets and pins); engine-slice lib 664/0/3 → **673/0/3** (+9:
+the input_math comparison battery — the aim seam, the sweep
+census, the case-33 free drag, the inverted snap, the case-33
+document, the encoded-documents undo walk, the pose literals, the
+zoom ratio seam, and the tie neighborhoods; the reshaped zoom
+clamp witness is a pre-existing test, net zero in the count — the
+review's LOW-1 fold, the base re-measured 664); the headless
+sqlite leg **unmoved at 324/0/2**
+(the input_math module is presentation-gated; verified at the base
+too). The g1 composition is MEASURED with the workflow's verbatim
+command and relayed (the log retained with the lane's evidence).
+One test RESHAPED (not weakened): the zoom clamp witness's strict
+equality pinned the host route's bit-luck — the placed eye's
+recomputed separation is the clamped value ± one ulp by
+construction (`forward · clamped` rounding), documented at the
+witness; the clamp invariant is asserted within that ulp.
+
+**Out of scope, named:** the game-camera routes (the scripted
+route's `waypoint_orientation` + host `perspective`, the encounter
+arena, the garage — the charter's untouched class); the WGSL
+`atan2`/`tan` builtins; the renderer's `planar.rs` test-only
+`atan2` sites; the encounter benchmark's scripted intent (ruling
+5b — the runtime determinism program's question); the native
+Windows/macOS protocol legs (MARKED OPEN, the commands in the
+banner).
+
+## E1-AUTHORED-WORK-REPAIR — the baseline reconciliation + the history durability propagation + the zoom-clamp restoration (2026-12-18, lane-recorded on `ee/authored-repair` off main `21814363`; the owner-adopted handoff-21814363's first lane, brief "First protect authored work")
+
+**The scope.** The handoff's three new decisions as ONE lane,
+RED-first from `evidence/diagnostics.patch` (verified applying
+clean at `21814363`; its three failing witnesses —
+`review218_repeat`, `review218_repeat_repair`,
+`review218_scale_fault` — captured BEFORE any fix, the logs at
+`~/.local/state/opencode/e1-evidence/red-at-21814363*.log`): N1
+the baseline-skip release blocker (a repeated edit disappears
+after Save: Undo updates the working value while the saved
+baseline keeps the pre-undo value, the re-entry compares clean
+against the STALE baseline, the Save flush's clean-skip pushes
+nothing, the durable object reverts to the undo's write), N2 the
+uncertain-commit blocker (a SQLite commit failure DURING a scale
+Undo returned `applied=true`, dropped depth 1→0 and left
+`recovery_required` — the durability result was discarded on the
+Rotate/Scale history arms), N3 the zoom-clamp test-strength
+restoration (the #309 reshape replaced the exact clamp assertions
+with one-ulp tolerances — SUPERSEDES the pr309 reviewer's
+"no teeth lost" judgment; the owner rules the strict checks return
+in exact-parameter form).
+
+**Ruling 1 — N1, the affected-field baseline reconciliation.**
+On every ACCEPTED history update the saved baseline of exactly the
+AFFECTED field follows the working value the step restored
+(`edit.rs` gains `mark_rotation_saved`/`mark_scale_saved` beside
+the reparent's existing `mark_translation_saved`; the hub's
+`absorb_history_outcome` calls them beside the per-field restores).
+The service made the restored value durable (the step is only
+reported applied on a confirmed acceptance or a VERIFIED no-op —
+ruling 2), so the baseline always names the value the journal head
+stores for the field; the re-entry that follows compares honestly
+DIRTY and the Save flush's clean-skip (`hub/project.rs` — needed
+NO change: the reconciliation restores its honesty) flushes it.
+The reconcile touches ONLY the affected field — the other fields'
+pending drafts survive the step (the owner's
+affected-fields-only law; a whole `mark_saved` at the absorb would
+lie clean over a still-pending draft — the wrong-fix shape the
+`e1_history_reconcile_touches_only_the_affected_field` witness's
+teeth pin, FAILING under a whole-`mark_saved` mutation probe). The
+non-held object's stash arm already reconciled honestly (the
+entry's field reverts; an entry equal to the durable document
+retires) — the defect was exclusively the HELD object's
+`saved_*` baselines.
+
+**Ruling 2 — N2, the durability propagation + the advancement
+law.** EVERY history arm of `apply_history_inverse`/
+`apply_history_forward` returns the append's durability result:
+`None` ONLY for a VERIFIED no-op (the journal head already stores
+the value the step restores — `same_encoding` under
+`head_stores_document`), `Some(AppendOutcome)` for a real append
+(Move already carried it through `require_accepted`; Rotate and
+Scale gained it — the `.map(|_| None)` discards removed; Reparent
+already carried it; the structural Create/Remove arms gained the
+accepted-receipt threading through `remove_object_inner`/
+`restore_object_inner`, their non-accepted outcomes having always
+refused through `require_accepted` BEFORE any advance could claim
+them). The `undo()`/`redo()` advancement law: the stacks move ONLY
+on `None` or `Some(Accepted)` — an uncertain or stale append
+returns `ServiceError::Durability` carrying the raw outcome (the
+step is never reported applied on an outcome the journal did not
+confirm), the op is RETAINED exactly where it was, the write
+channel stays closed (`absorb_outcome`'s existing law: `Unknown`
+marks the recovery obligation, both close until reopen), and
+reopen is the only exit: the journal's head IS the reconciliation,
+the recovered tail serves the same op, and the retried step
+applies. The hub surfaces the explicit uncertainty in the error
+line ("the scene save outcome is uncertain (…). Reopen the project
+to recover it") and never calls the absorb on a refused step — the
+machine, its pending stash, and the visible value stay
+bit-identical across the failed call (no draft loss; a LIFO
+derivation recorded at the hub witness: the Save that makes an op
+real flushes every pending entry, and any later draft's own newer
+op pops first as a verified no-op — so at the moment a mid-undo
+fault can fire the machine provably holds no pending draft ABOVE
+it, and the failed step itself changes nothing).
+
+**Ruling 3 — N3, the zoom-clamp restoration (the arithmetic
+reason).** `NavCamera::zoom` now RETURNS the clamped distance it
+placed at — the clamp's own output, bit-exact at the budget's
+bounds — and the witness pins THREE exactnesses: (a) the CLAMPED
+PARAMETER exactly (`MIN_ORBIT_DISTANCE`/`MAX_ORBIT_DISTANCE` by
+bits — no tolerance), (b) the POST-PLACEMENT POSE bit-exactly
+against the placement's own inputs (the aim captured at the caller
+BEFORE the zoom, re-composed through `place`'s own fixed-order
+arithmetic over `camera_forward`'s bit-portable FDLIBM `sin_cos` —
+no aim round-trip, no host bit-luck), and (c) the post-placement
+SEPARATION enumerated over the honest set — the bound AND BOTH ITS
+NEIGHBORS. The arithmetic reason (the owner's own ruling
+grounding): at 0.5 — a power-of-two binade boundary — the f32
+spacing below (2⁻²⁵) is HALF the spacing above (2⁻²⁴), so "one ulp
+of 0.5" measured upward covers TWO representable steps below the
+boundary; `place` puts the eye at `target − forward · clamped`
+with one rounding per axis, so the recomputed separation can land
+one representable step off the clamped parameter in either
+direction — which is why #309's one-ulp tolerance read as weakened
+(its ulp admits both neighbors around the boundary asymmetry) and
+why the exactness lives on the PARAMETER with the separation
+enumerated ({0.5−2⁻²⁵, 0.5, 0.5+2⁻²⁴} at the near bound; both
+neighbors ±2⁻¹⁸ at 48). A removed or inverted clamp saturates
+orders of magnitude away and fails every pin. Never adjusted to
+hide a regression: the pins were run and confirmed before landing
+(the witness green at the head, the separation values measured,
+not assumed).
+
+**Ruling 4 — the superseded dirty-flag assertions (three existing
+witnesses truthed, ZERO weakened).** The pre-N1 semantics the M3/
+M4/working-flow witnesses asserted — "the dirty flag tracks the
+SAVE gesture," dirty=true over a value the journaled inverse had
+already made durable — was the stale-baseline observable the
+release blocker rode (`the_m3_exit_demonstration…`'s post-redo
+`assert!(dirty)`, `the_m4_undo_history_survives_the_restart`'s two
+post-inverse `assert!(dirty)`s, and
+`the_translation_field_edits_the_selected_object…`'s post-undo
+`assert!(dirty)` — the last's own comment recording "the deeper
+'dirty tracks the journal head' question" as an open residual:
+N1 IS that ruling landing). Each flipped to the honest clean
+assertion with the N1 reason at the site; every other assertion in
+those witnesses unchanged. The `consequence_key…should_panic`
+release-profile failure in the lane's first (non-canonical)
+release runs is the witness's own documented DEBUG-ONLY design
+(`debug_assert!` compiles out in release) — a measurement
+composition note, not a defect; the canonical g1 composition is
+debug.
+
+**Ruling 5 — the seams actually touched (a charter disclosure).**
+The chartered seam list named `edit.rs`, `hub/project.rs`,
+`service/edits.rs`, `nav.rs`, and the two test files. The ruled
+fix shapes required two adjacent composition points the list did
+not enumerate: `hub.rs` (the `absorb_history_outcome` call site —
+the per-field reconciles are edit.rs law but the hub is the one
+composition place that knows a history step was accepted) and
+`hub/run/editor_input.rs` (the ruling-4 truth-up alone).
+`hub/project.rs` needed NO change (ruling 1). One writer per file
+held throughout; no sibling lane's seam list includes either file
+(E2–E8 are queued behind the sync pause; E9 is orchestrator-level).
+
+**The teeth (the owner's "design the batteries accordingly").**
+Mutation probes at the worktree, logs retained at
+`~/.local/state/opencode/e1-teeth/`: (A) the three reconciles
+removed → `e1_repeated_edits…`, `e1_redo_reconciles…`,
+`review218_repeat`, `review218_repeat_repair` all FAIL; (A2) the
+whole-`mark_saved` wrong fix → `e1_history_reconcile_touches_only_
+the_affected_field` FAILS (the held rotation draft dropped,
+reopened [0,0,0] vs [0.3,0,0]); (B) the Rotate/Scale threading +
+advancement law reverted to the base defect → `review218_scale_
+fault` + all six uncertain/stale/no-op service witnesses FAIL
+while the reparent/structural witnesses stay green (they pin the
+pre-existing fail-closed arms — their passing under the probe is
+the proof they never depended on the new law). The N1 and N2
+witness sets fail independently under their own probes (no
+cross-carried vacuity).
+
+**The coverage.** N1: translation/rotation/scale (the per-group
+repeat matrix `e1_repeated_edits_survive_save_undo_reentry_for_
+every_group`) + undo AND redo (`e1_redo_reconciles_the_saved_
+baseline`) + multi-selection and the affected-fields-only law
+(`e1_history_reconcile_touches_only_the_affected_field` — the held
+draft AND the stashed draft both survive a translation undo's
+reconcile) + ACTUAL reopen (every witness's oracle) + ordinary
+editing (`review218_repeat`) + legacy repair
+(`review218_repeat_repair`, the zero-scale history restoration and
+its visible warning untouched — the TRS-EXP item-3 law rides). N2:
+accepted / verified-no-op / uncertain / stale-rejected appends
+(`e1_accepted_and_verified_noop…`, `review218_scale_fault` +
+`e1_uncertain_commit_during_scale_undo_recovers_and_retries` /
+`e1_uncertain_commit_during_{rotate,reparent,structural,scale-
+redo}…` / `e1_stale_parent_during_scale_undo…`), each with the
+recovery (close → reopen → the head's truth) and the retry (the
+recovered tail serves the same op; the redo branch re-arms); the
+hub composition witness `e1_uncertain_commit_during_undo_reports_
+recovery_and_keeps_the_machine` drives the REAL writer fault
+through the hub's own undo gesture (the new test-only
+`arm_writer_commit_fault_for_test` seam, the
+`enter_uncertain_commit_for_test` precedent's own shape).
+
+**The gates + the count lease (all MEASURED at the fix head, the
+logs at `~/.local/state/opencode/e1-evidence/`).** fmt 0; clippy ×3
+0 (workspace all-targets / slice no-default+sqlite all-targets /
+slice no-default+presentation lib+bins — the sqlite leg required
+the new service witnesses to take the house's
+`#[cfg(feature = "presentation")]` gate and the structural inner
+paths' `AppendOutcome` import to lose its presentation-only
+cfg); engine-core lib **537/0/2 unmoved** (one
+`witness_query_cost` pod-observational timing flake in the first
+full-suite run, the pr294 npc_memory class — 3/3 green isolated,
+zero engine-core bytes in the diff); slice lib **701/0/3** (base
+687 + the 14 name-exact); slice sqlite headless **335/0/2**
+(movement 0 — the new witnesses are presentation-gated); both
+RUSTDOCFLAGS="-D warnings" doc legs 0; docs gate 0;
+count selftest 0. **g1 with the workflow's VERBATIM command + its
+own awk (render_mip_levels present): 1117 passed / 58 ignored /
+64 result lines, ZERO failures, both cargo legs exit 0** — main
+21814363's 1103/58/64 + **14 passed / 0 ignored / 0 result lines**,
+the 14 name-exact new lib witnesses (3 RED + 4 hub battery + 7
+service), platform-uniform (all presentation-gated, no cfg(unix)
+arms; Windows composes from its own base +14; the heavy sum keys
+on the Linux leg). The log retained (`g1-part1.log`); the pin is
+the ORCHESTRATOR's from these numbers, never the lane's. A
+measurement-composition note for the reviewers: the lane's first
+lib runs were `--release`, where the
+`consequence_key…should_panic` witness's documented DEBUG-ONLY
+design (a `debug_assert!` guard) reads as a failure — the
+canonical g1 composition is debug, where it passes.
+
+## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
 
