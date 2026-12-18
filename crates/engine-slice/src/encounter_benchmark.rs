@@ -118,6 +118,158 @@ impl Workload {
         let fire = demo.arsenal.ready_at(demo.arsenal.selected()) <= demo.tick_index() + 1;
         (intent, fire)
     }
+
+    /// One tick's scripted fire decision, factored for the test
+    /// routes: reads only the tick index and the selected weapon's
+    /// cooldown state, so it is host-independent by construction
+    /// (the look deltas are the exposure this lane closes — see
+    /// `inputs`).
+    #[cfg(test)]
+    fn fire_decision(demo: &EncounterDemo) -> bool {
+        demo.arsenal.ready_at(demo.arsenal.selected()) <= demo.tick_index() + 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RED — the E7 defect witness (the portable benchmark input
+    /// generator, the owner-adopted handoff-21814363 item 8). The
+    /// benchmark's aim script computes its look deltas through the
+    /// HOST `atan2`/`hypot` — the exposure the INPUTDET investigation
+    /// recorded at this mirror: these values fold into
+    /// `MoveIntent.look`, `tick` applies them to the AUTHORITATIVE
+    /// yaw/pitch, and the fire rays and counters downstream reach
+    /// `encounter_fingerprint_hex`. The motivating 4,800-tick
+    /// controlled substitution (Windows host vs Linux glibc
+    /// `atan2f`/`hypotf`) measured 806 differing raw-look ticks and
+    /// 1,354 yaw-or-pitch ticks with ZERO fire, counter, per-tick
+    /// fingerprint or final-digest differences: the host dependency
+    /// is real, and invisible to every digest the rig compares.
+    ///
+    /// This witness drives the same script twice — once through the
+    /// host route (`Workload::inputs`, as authored), once through
+    /// the engine's bit-portable `engine_core::atan2`/`hypot` (the
+    /// generator this lane lands) — over the full workload (both
+    /// cameras, all four workloads, 600 ticks each: the same 4,800
+    /// ticks as the evidence) and asserts the script's look values
+    /// are host-independent bits. At the base it fails on every host
+    /// whose libm differs from the engine's routes; the printed
+    /// census is this host's instance of the 806-class measurement.
+    #[test]
+    fn aim_script_look_values_are_host_independent_bits() {
+        let mut look_total = 0;
+        let mut aim_total = 0;
+        let mut fire_total = 0;
+        let mut counter_total = 0;
+        let mut digest_total = 0;
+        let mut total = 0;
+        for camera in [CameraMode::FirstPerson, CameraMode::ThirdPerson] {
+            for work in [
+                Workload::Rest,
+                Workload::Precision,
+                Workload::Spread,
+                Workload::Stress,
+            ] {
+                let mut host = work.fixture(camera).unwrap();
+                let mut portable = work.fixture(camera).unwrap();
+                let (mut look, mut aim, mut fires, mut counters, mut digests) =
+                    (0, 0, 0, 0, 0);
+                for index in 0..WARMUP + SAMPLES {
+                    let (host_intent, host_fire) = work.inputs(index, &host);
+                    let (portable_intent, portable_fire) =
+                        portable_inputs(work, index, &portable);
+                    look += usize::from(
+                        [host_intent.look.0, host_intent.look.1].map(f32::to_bits)
+                            != [portable_intent.look.0, portable_intent.look.1]
+                                .map(f32::to_bits),
+                    );
+                    fires += usize::from(host_fire != portable_fire);
+                    for (demo, intent, fire) in [
+                        (&mut host, host_intent, host_fire),
+                        (&mut portable, portable_intent, portable_fire),
+                    ] {
+                        let step = demo.advance_frame(STEP, intent, fire);
+                        assert_eq!(step.executed_ticks, 1);
+                        assert_eq!(step.outstanding_ticks, 0);
+                        assert_eq!(demo.encounter.phase, EncounterPhase::Active);
+                        let now = demo.tick_index();
+                        demo.encounter.presentation.drain(now, |_, _| {});
+                    }
+                    let host_state = host.driver.state();
+                    let portable_state = portable.driver.state();
+                    aim += usize::from(
+                        [host_state.yaw, host_state.pitch].map(f32::to_bits)
+                            != [portable_state.yaw, portable_state.pitch].map(f32::to_bits),
+                    );
+                    digests += usize::from(
+                        encounter_fingerprint_hex(&host) != encounter_fingerprint_hex(&portable),
+                    );
+                    counters += usize::from(
+                        host.encounter.counters != portable.encounter.counters,
+                    );
+                    total += 1;
+                }
+                println!(
+                    "camera={camera:?} work={work:?} look={look} aim={aim} fire={fires} \
+                     counters={counters} per_tick_digest={digests} final={} vs {}",
+                    encounter_fingerprint_hex(&host),
+                    encounter_fingerprint_hex(&portable)
+                );
+                look_total += look;
+                aim_total += aim;
+                fire_total += fires;
+                counter_total += counters;
+                digest_total += digests;
+            }
+        }
+        println!(
+            "total ticks={total} look={look_total} aim={aim_total} fire={fire_total} \
+             counters={counter_total} per_tick_digest={digest_total}"
+        );
+        assert_eq!(total, 4800, "the census covers the full workload");
+        assert_eq!(
+            look_total, 0,
+            "the benchmark aim script's look values must be host-independent bits — \
+             {look_total} of {total} ticks differ between the host atan2/hypot route \
+             and the engine's bit-portable pair on this host"
+        );
+    }
+
+    /// The generator route this lane lands: the aim script's own
+    /// expression with the host `atan2`/`hypot` replaced by the
+    /// engine's bit-portable pair (`engine_core::atan2`/`hypot`,
+    /// the DEAUTH-ATAN2 construction) — identical geometry,
+    /// host-independent bits.
+    fn portable_inputs(
+        work: Workload,
+        frame: usize,
+        demo: &EncounterDemo,
+    ) -> (MoveIntent, bool) {
+        if work == Workload::Rest {
+            return (MoveIntent::default(), false);
+        }
+        let dwell = if work == Workload::Stress { 2 } else { 37 };
+        let index = (frame / dwell) % 5;
+        let target = if index == 4 {
+            cover_slab().center()
+        } else {
+            let [x, y, z] = demo.spine.world().adversary(index).position;
+            [x, y + ADVERSARY_HALF[1], z]
+        };
+        let [x, y, z] = demo.eye();
+        let [dx, dy, dz] = [target[0] - x, target[1] - y, target[2] - z];
+        let player = demo.driver.state();
+        let intent = MoveIntent {
+            look: (
+                engine_core::atan2(-dx, -dz) - player.yaw,
+                engine_core::atan2(dy, engine_core::hypot(dx, dz)) - player.pitch,
+            ),
+            ..MoveIntent::default()
+        };
+        (intent, Workload::fire_decision(demo))
+    }
 }
 
 #[derive(Default)]
