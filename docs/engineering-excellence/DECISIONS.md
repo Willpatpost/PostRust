@@ -6184,8 +6184,182 @@ proof); the gates in the PR body; the count lease (the new binary
 for the orchestrator's listing + pins.
 
 
-## Engineering charter
+## INPUTDET-INPUTDETERMINISM — the whole editor input path on portable arithmetic + CASE 33 closed + the encounter look-at investigation (the owner's Dec-17 handoff brief item 5, choose-B; lane-recorded on `ee/input-determinism`)
 
+**The directive** (the brief's item 5 verbatim): "Keep the portable
+ring function. Move editor projection, picking, aim, pan, orbit,
+framing and fractional zoom to matching portable arithmetic where
+they influence edits. Avoid changing unrelated game-camera math.
+Preserve the original Windows/Linux fixture. Add literal camera and
+pointer bit patterns, unsnapped free drags, inverted snap and both
+neighbors of half-step ties. Compare encoded documents after save,
+reopen and undo across Windows, Linux and macOS. Include case 33
+(evidence/doc-diff.log). Reproduce it on native builds before
+closing the issue. Report intentional authored-value changes before
+landing them. Never rewrite existing saves." And separately:
+"Treat encounter look-at separately. Establish whether its values
+reach authoritative state or fingerprints before proposing a
+runtime change."
+
+**Ruling 1 — the portable constructions (engine-core `trig`, the
+`sin_cos` construction law's third direction).** Three new public
+routes, each with its own green battery: `tan` (the `sin_cos` pair's
+quotient — one f32 division of two bit-portable values; the
+measured budget vs the host `f32` tan is worst 1 ulp over the
+121-point grid on this libm, the bound asserted at 8 to hold on
+every CI libm), `hypot` (the exact-widened f64 root: f32 squares
+are exact in f64, one f64 sum-rounding, the IEEE-exact root, one
+narrowing — measured 0 of 625 grid points off the host hypot on
+this libm, the bound 4), and `powf` (the FDLIBM `e_pow.c 1.5
+04/04/22` transcription verbatim in f64, one narrowing — every
+table constant's bit image pinned, the C99 special table carried,
+the integer-power exactness law pinned, measured 0 of 165 grid
+points off the correctly rounded host-f64-pow narrowing on this
+libm, the bound 4; the three recorded deviations in `trig`'s
+provenance block: the f64-subnormal input rescaling dropped — an
+f32-widened value never reaches it; the `__HI`/`__LO` word ops
+restated as exactly specified `to_bits`/`from_bits` masking; the
+final `scalbn` as `z · 2^n` with `2^n` built from bits, exact in
+the reachable range).
+
+**Ruling 2 — the editor seam (projection/picking/aim/pan/orbit/
+framing/fractional zoom, moved TOGETHER).** The DEAUTH trace's open
+residual (the projection/pick identity — one owner-level semantic
+decision) is taken by this directive: `viewport::editor_aim` (the
+same expression `waypoint_orientation` authors, on
+`engine_core::atan2`/`hypot`) is the one tested place the editor's
+aim derivation lives — the pick ray, the projection and every
+navigation op convert through it; `viewport::editor_half_fov` (the
+portable tan quotient) and `viewport::editor_perspective`
+(`math::perspective`'s portable twin — same cells, the quotient
+focal) carry the projection/pick identity onto the portable route;
+`nav`'s orbit distance rides the exact-widened root, pan and frame
+read `editor_half_fov`, and the wheel's ratio rides
+`engine_core::powf` (the fractional-notch class). **The
+game-camera routes are untouched by construction**:
+`math::perspective` keeps the host `tan` and
+`corner_demo::waypoint_orientation` keeps the host
+`atan2`/`hypot` for the scripted route, the encounter arena and the
+garage cameras (documented at both sites — their view bits are
+presentation-only, and the charter's scope is the editor path).
+**The Windows/Linux fixture is preserved**: the born pose is benign
+on every measured libm (the born aim, half-FOV and distance are
+bit-identical host-vs-portable on glibc), so the DEAUTH protocol's
+authored bits — translation `[3f000000, 00000000, 00000000]` ·
+rotation `[00000000, bf490fdb, 00000000]` · scale `[3fc00000,
+3f800000, 3f800000]` — are UNMOVED by this landing (the protocol
+witness re-ran them green post-swap), and on Windows the same
+script's recorded bits were already these values.
+
+**Ruling 3 — CASE 33 closed at the document level (the
+reproduction).** The handoff review's controlled substitution
+(host aim values into the Windows pointer path → the 115-byte
+scene document differing at byte offset 103, `0x64` vs `0x60` —
+the X translation `3f8c4f64` vs `3f8c4f60`) reproduces NATIVELY at
+the base on this pod: the base's host-aim route authored exactly
+the reviewer's `glibc-aim.bin` bytes (verified byte-for-byte
+against the retained evidence), and the portable route authors
+exactly the `windows-aim.bin` bytes — the witness pins the
+Windows-measured 115 bytes as the literal every platform must
+produce (the case-33 camera orbit (33, 0), the 780×460 extent,
+press (390, 230), release (415, 251), unsnapped). **The
+intentional authored-value change this makes (reported before
+landing, per the directive)**: on THIS libm, unsnapped free drags
+at navigated cameras author the portable route's bits — at camera
+33 the X translation moves `3f8c4f60` → `3f8c4f64` (1 ulp, toward
+the Windows-measured value), and the orbit-sweep census measured
+816 of 4,000 swept rays divergent at the base (the class the
+handoff's Windows-vs-glibc comparison measured end-to-end at 632
+of 3,200 free drags) — after the swap every authored byte is
+platform-uniform BY CONSTRUCTION. The snapped fixture's values do
+not move; existing saves are never rewritten (the save path reads
+authored values; reopening stored documents never reruns a
+gesture). **The native Windows and macOS executions remain MARKED
+OPEN** (this pod runs Linux only): the owner's rig runs the two
+protocol commands on each platform — the byte literals inside the
+witnesses make every comparison LOCAL (a divergent platform fails
+its own run), and the printed `PROTOCOL LEG: case-33 document`
+line is the cross-platform record. The pre-fix pair (the retained
+`windows-aim.bin`/`glibc-aim.bin`) stays with the review's
+evidence as the defect's measured record.
+
+**Ruling 4 — the comparison battery (the brief's named classes,
+all witnessed).** (a) Literal camera and pointer bit patterns: the
+navigation pose literals (orbit (33, 0), pan (120, −40), frame,
+one wheel notch — eye/target bits pinned) and the case-33 offset
+pin (the reviewer's own `[c0bb9b03, c05fffff, c0c971f9]`). (b)
+Unsnapped free drags: the case-33 witness (machine-level, through
+the real press anchor and candidate math) plus the shared-geometry
+oracle. (c) Inverted snap: the momentary invert flag zeroes every
+step — the inverted free drag authors the SAME bits as the
+unsnapped drag (witnessed). (d) Both neighbors of half-step ties:
+per snap family, the tie and both f32 neighbors pinned — the
+power-of-two-friendly translation (0.5) and scale (0.25) steps
+keep the whole neighborhood on the tie's rung (the reviewer's
+measured 0.25-family behavior, now a pinned law), while the
+rotation step's (15°) predecessor falls to the zero rung (the
+quotient's f32 rounding shifts — each family's law pinned as
+literals, never assumed uniform). (e) Encoded documents after
+save, reopen and undo: the born document, the authored document
+(216 bytes), the reopen identity, the three-step journal undo
+returning to the born encoding BYTE-FOR-BYTE, and the redo walk
+returning to the authored encoding — all printed as protocol legs.
+(f) The orbit-sweep ray census (4,000 rays, zero by construction —
+816 at the base on this libm). Linux legs RUN; **Windows and macOS
+MARKED OPEN** (the commands in `app::input_math`'s banner).
+
+**Ruling 5 — the encounter look-at investigation (the separate
+item; the investigation IS the deliverable, no runtime change
+proposed).** Two sites carry the same host expression, and the
+investigation (the source trace, recorded at both sites)
+establishes their different reaches: (a) `encounter_frame`'s
+camera look-at NEVER reaches authoritative state or fingerprints —
+`camera` holds the demo by shared reference (the look-at cannot
+write the driver's state, the type system enforces it), the
+recomputed pose feeds only the render view matrix, the visual
+batches and the HUD, and `encounter_fingerprint_hex` reads phase,
+ticks, rounds, counters, HP and adversary state/position — never a
+camera field; the sight ray reads the AUTHORITATIVE yaw/pitch and
+eye. The residual is a cross-platform rendered-pixel difference
+only. (b) The benchmark's mirror (`encounter_benchmark`'s aim
+script) DOES reach authoritative state: its look values fold into
+`MoveIntent.look`, `tick` applies them to the authoritative
+yaw/pitch, and the fire rays and counters downstream reach
+`encounter_fingerprint_hex` — but it is the perf route's own input
+script (the paired halves run in one binary, so the match holds),
+no product input path and no cross-platform protocol consumes its
+digest today. **No runtime change is proposed by this landing**;
+(b) is recorded as the runtime determinism program's question (the
+closure would be an owner dispatch in the DEAUTH-INPUTDET line:
+`engine_core::atan2`/`hypot` already exist for the pair).
+
+**Counts (the lease, relayed — never self-pinned):** engine-core
+lib 528/0/2 → **537/0/2** (+9: the tan/hypot/powf contracts,
+budgets and pins); engine-slice lib 663/0/3 → **673/0/3** (+10:
+the input_math comparison battery — the aim seam, the sweep
+census, the case-33 free drag, the inverted snap, the case-33
+document, the encoded-documents undo walk, the pose literals, the
+zoom ratio seam, the tie neighborhoods, plus the reshaped zoom
+clamp witness); the headless sqlite leg **unmoved at 324/0/2**
+(the input_math module is presentation-gated; verified at the base
+too). The g1 composition is MEASURED with the workflow's verbatim
+command and relayed (the log retained with the lane's evidence).
+One test RESHAPED (not weakened): the zoom clamp witness's strict
+equality pinned the host route's bit-luck — the placed eye's
+recomputed separation is the clamped value ± one ulp by
+construction (`forward · clamped` rounding), documented at the
+witness; the clamp invariant is asserted within that ulp.
+
+**Out of scope, named:** the game-camera routes (the scripted
+route's `waypoint_orientation` + host `perspective`, the encounter
+arena, the garage — the charter's untouched class); the WGSL
+`atan2`/`tan` builtins; the renderer's `planar.rs` test-only
+`atan2` sites; the encounter benchmark's scripted intent (ruling
+5b — the runtime determinism program's question); the native
+Windows/macOS protocol legs (MARKED OPEN, the commands in the
+banner).
+
+## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
 
