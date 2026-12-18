@@ -4042,6 +4042,194 @@ fn p0e2_c_multi_object_history_recovers_in_revision_order() {
     remove_scratch_root(&root);
 }
 
+/// WITNESS (TRS-EXP item 3, RED — the stuck repair history, the
+/// handoff's verified repro): a legacy zero-scale save (the
+/// permissive raw door) repaired through the value op mints
+/// `SceneOp::Scale{before: [0,1,1]}`; the undo re-enters the
+/// op-kind-agnostic zero door and refuses — the history STUCK at
+/// the repair forever (the second undo the same refusal; nothing
+/// before the repair reachable). The repair-i law (item 3 of the
+/// ratified brief) restores the recorded preimage verbatim through
+/// the HISTORY route alone — this witness pins the defect the
+/// implementation closes.
+#[cfg(feature = "presentation")]
+#[test]
+fn trsexp_i3_the_repair_undo_restores_the_recorded_zero_preimage() {
+    let root = scratch_root();
+    let dir = root.join("project");
+    let mut service = ProjectService::create(&dir).unwrap();
+    let id = service.object().id;
+    // An EARLIER unrelated history entry below the legacy state
+    // (the matrix arm: the walk must continue past the repair to
+    // it).
+    service.move_object(id, [2.0, 0.0, 0.0]).unwrap();
+    // The legacy zero-scale state: the permissive raw door (the
+    // ONLY way the fixture enters — the edit doors refuse new
+    // zeroes, correctly).
+    let zero = {
+        let mut object = service.object_with(id).unwrap().clone();
+        object.scale = [0.0, 1.0, 1.0];
+        object
+    };
+    let edited = service.document().with_object(zero).unwrap();
+    service.save_document(&edited).unwrap();
+    // The repair: a nonzero value through the value op.
+    service.set_object_scale(id, [1.0, 1.0, 1.0]).unwrap();
+    // THE UNDO: restores the EXACT recorded preimage [0, 1, 1]
+    // (the history-only restoration — the value door still refuses
+    // NEW zero edits) and the history continues to the earlier
+    // unrelated entry below.
+    let step = service.undo().unwrap();
+    assert!(step.applied, "the repair's undo applied");
+    assert_eq!(step.object, Some(id));
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [0.0, 1.0, 1.0],
+        "the history route restored the recorded preimage verbatim (including the \
+         zero axis)"
+    );
+    // The SECOND undo: the earlier unrelated history (the move
+    // below the legacy state) — the walk is NOT stuck at the
+    // repair.
+    let step = service.undo().unwrap();
+    assert!(step.applied, "the history continues past the repair");
+    assert_eq!(step.object, Some(id));
+    assert_eq!(
+        service.object_with(id).unwrap().translation,
+        [0.0, 0.0, 0.0],
+        "the earlier unrelated move's inverse applied (the walk reached past the \
+         repair)"
+    );
+    // The REDOS (the LIFO branch): the move's forward first, then
+    // the repair's after-value.
+    let step = service.redo().unwrap();
+    assert!(step.applied, "the move's forward re-applied");
+    assert_eq!(
+        service.object_with(id).unwrap().translation,
+        [2.0, 0.0, 0.0],
+        "the earlier unrelated move's forward restored"
+    );
+    let step = service.redo().unwrap();
+    assert!(step.applied);
+    assert_eq!(
+        service.object_with(id).unwrap().scale,
+        [1.0, 1.0, 1.0],
+        "the redo re-applied the repair"
+    );
+    service.close().unwrap();
+    remove_scratch_root(&root);
+}
+
+/// WITNESS (TRS-EXP item 3 — the repair-i matrix): the full
+/// ratified-brief list around the history-only restoration —
+/// signed zero and multiple zero axes restore verbatim (the
+/// history route's own form, the equality-zero law); the REOPEN
+/// and the recovered journal history serve the same restoration
+/// (the walk's Scale arm routes through the history path too);
+/// the FAILED WRITE retains the op (the history unchanged); and
+/// ORDINARY EDITING never manufactures an invalid scale (the
+/// public doors still refuse every zero shape, the standing law).
+#[cfg(feature = "presentation")]
+#[test]
+fn trsexp_i3_the_repair_restoration_matrix() {
+    let root = scratch_root();
+    // SIGNED ZERO + MULTIPLE ZERO AXES: the recorded preimage
+    // restores verbatim through the history route.
+    {
+        let dir = root.join("signed");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let zero = {
+            let mut object = service.object_with(id).unwrap().clone();
+            object.scale = [-0.0, 0.0, 1.0];
+            object
+        };
+        let edited = service.document().with_object(zero).unwrap();
+        service.save_document(&edited).unwrap();
+        service.set_object_scale(id, [1.0, 1.0, 1.0]).unwrap();
+        service.undo().unwrap();
+        assert_eq!(
+            service.object_with(id).unwrap().scale.map(f32::to_bits),
+            [-0.0f32, 0.0, 1.0].map(f32::to_bits),
+            "the signed zero and the second zero axis restored verbatim (the bits)"
+        );
+        service.close().unwrap();
+    }
+    // THE REOPEN + THE RECOVERED HISTORY: the journal walk serves
+    // the same restoration (the Scale arm's undo across the
+    // restart).
+    {
+        let dir = root.join("recovered");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let zero = {
+            let mut object = service.object_with(id).unwrap().clone();
+            object.scale = [0.0, 1.0, 1.0];
+            object
+        };
+        let edited = service.document().with_object(zero).unwrap();
+        service.save_document(&edited).unwrap();
+        service.set_object_scale(id, [2.0, 1.0, 1.0]).unwrap();
+        service.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        let step = reopened.undo().unwrap();
+        assert!(
+            step.applied,
+            "the recovered repair pair served across the reopen"
+        );
+        assert_eq!(
+            reopened.object_with(id).unwrap().scale,
+            [0.0, 1.0, 1.0],
+            "the recovered history restored the recorded zero preimage"
+        );
+        reopened.close().unwrap();
+    }
+    // THE FAILED WRITE: the uncertain append refuses the history
+    // step AND retains the op (the history unchanged — the
+    // restoration is not lost, the retry after reopen serves it).
+    {
+        let dir = root.join("failed");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let zero = {
+            let mut object = service.object_with(id).unwrap().clone();
+            object.scale = [0.0, 1.0, 1.0];
+            object
+        };
+        let edited = service.document().with_object(zero).unwrap();
+        service.save_document(&edited).unwrap();
+        service.set_object_scale(id, [1.0, 1.0, 1.0]).unwrap();
+        service
+            .enter_uncertain_commit_for_test()
+            .expect("the fault armed");
+        assert!(service.undo().is_err(), "the failed write refused the step");
+        assert_eq!(
+            service.undo_depth(),
+            1,
+            "the history retained the repair op (nothing lost)"
+        );
+        service.close().unwrap();
+    }
+    // ORDINARY EDITING NEVER MANUFACTURES an invalid scale: the
+    // public doors refuse every zero shape (the standing law,
+    // untouched by the history-only exception).
+    {
+        let dir = root.join("ordinary");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        assert!(service.set_object_scale(id, [0.0, 1.0, 1.0]).is_err());
+        assert!(service.set_object_scale(id, [1.0, -0.0, 1.0]).is_err());
+        assert!(service.set_object_scale(id, [0.0, 0.0, 0.0]).is_err());
+        assert_eq!(
+            service.object_with(id).unwrap().scale,
+            [1.0, 1.0, 1.0],
+            "no refusal installed anything"
+        );
+        service.close().unwrap();
+    }
+    remove_scratch_root(&root);
+}
+
 /// WITNESS (P0-EDITOR-2 PHASE 2 — the owner's item-4 authorized
 /// shape: reject newly authored zero scale through all editing
 /// paths): every scale EDIT door refuses a zero axis typed (the

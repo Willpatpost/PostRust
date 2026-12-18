@@ -615,6 +615,20 @@ impl ProjectScreen {
         {
             self.edit.restore_scale(scale);
         }
+        // TRS-EXP item 3: the VISIBLE repair warning — a history
+        // step that restored a recorded ZERO scale axis (a legacy
+        // state the history route legitimately returns to; the
+        // value door still refuses new zeroes) surfaces in the
+        // error line, naming the repair path.
+        if let Some(scale) = outcome.scale
+            && scale.contains(&0.0)
+        {
+            self.refusal = Some(
+                "the history step restored a recorded zero scale axis (a legacy \
+                 state) — repair it with a nonzero value"
+                    .to_owned(),
+            );
+        }
         // P0-EDITOR-2 (the owner's audit law — undo/redo keep the
         // pending stash honest): a step that names a NON-HELD
         // object reverts exactly the field its op recorded IN THE

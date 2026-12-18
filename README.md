@@ -68,22 +68,23 @@ Eight workspace crates:
 The measured crate graph — workspace members and their direct
 dependencies, production / build / dev distinguished:
 
+<!-- drift-check: crate-graph -->
 ```text
 engine-core            no dependencies (the zero-registry-dep spine)
 ├─ engine-animation    no dependencies (the SkinnedVertex byte boundary's pod module is in-tree)
 ├─ engine-persist      core + vendored SQLite 3.54.1 (C, zero registry deps)
-├─ engine-renderer     core + animation + sdl3 (production); engine-wgslc (build — the shader
-│                      compiler); naga 29.0.4 (dev only — the byte-identity oracle)
-├─ engine-shell        core + sdl3, sdl3-sys
+├─ engine-renderer     core + animation + sdl3, sdl3-sys (production); engine-wgslc (build — the shader compiler); naga 29.0.4 (dev only — the byte-identity oracle)
+├─ engine-shell        core + sdl3, sdl3-sys (production)
 └─ engine-slice        all five engine crates (the integration driver)
-engine-wasm         no dependencies (the WebAssembly 1.0 interpreter, standalone until the post-alpha host)
-engine-wgslc        no dependencies (the WGSL frontend; engine-renderer build-dependency)
+engine-wasm            no dependencies (the WebAssembly 1.0 interpreter, standalone until the post-alpha host)
+engine-wgslc           no dependencies (the WGSL frontend; engine-renderer build-dependency)
 ```
 
 The measured dependency census (five scopes, `scripts/dep-census.sh`,
-re-run 2026-12-19 at `7bc43b19`): default (sqlite + presentation) **4**
-external crates, presentation without sqlite **4**, local-only **0**,
-default including build-deps **12**, Cargo.lock unique externals **50**.
+re-run 2026-12-19 at `7bc43b19`): <!-- drift-check: census --> **4/4/0/12/50** —
+default (sqlite + presentation) **4** external crates, presentation
+without sqlite **4**, local-only **0**, default including build-deps
+**12**, Cargo.lock unique externals **50**.
 Production is the SDL3 boundary (`bitflags`, `libc`, `sdl3`, `sdl3-sys`);
 the build-inclusive shape adds the vendored-SDL C toolchain (`cc`,
 `cmake`, `find-msvc-tools`, `pkg-config`, `rpkg-config`, `sdl3-src`,

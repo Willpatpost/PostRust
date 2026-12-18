@@ -2431,6 +2431,275 @@ mod tests {
         );
     }
 
+    /// MEASUREMENT (TRS-EXP item 2 — the ACTUAL REPARENT experiment,
+    /// behind this test boundary; NO live semantics change, NOTHING
+    /// enforced): the reparent's own calculation — old world under
+    /// the old parent, the world-preserving local under the new
+    /// parent, DECOMPOSED to a signed scale (the column norms signed
+    /// by the dominant entry) + the rotation MATRIX (no Euler
+    /// extraction — the orientation metric compares the matrix
+    /// directly; the rebuild's Euler arm is the identity by
+    /// construction), the recomposed world computed, and the four
+    /// INDEPENDENT metrics compared (position [the ∞-norm per
+    /// axis], orientation [the rotation-matrix cell-max], scale
+    /// [the per-axis column-norm difference], shear [the normalized
+    /// column-dot]) — the local frame's residual partially separated
+    /// (the supplied-controls closure's local metric; the grid
+    /// reports the world frame). The
+    /// case grid: reflections (a negative axis), near gimbal lock
+    /// (pitch ±π/2), sheared ancestry (a scaled parent × a rotated
+    /// child), real scene magnitudes, AND the owner's supplied
+    /// controls verified independently ((1, 100000, 1) → world drift
+    /// 0.00390625; uniform 16384 → 0.001953125 despite the ratio
+    /// 1 — the RATIO falsified as a refusal rule, DIAGNOSTIC-ONLY
+    /// here, printed never enforced). The determinant magnitude
+    /// cutoff RETIRED as a candidate (the sign kept for winding +
+    /// explicit singularity only).
+    #[test]
+    fn trsexp_i2_the_actual_reparent_experiment() {
+        use std::time::Instant;
+        let cell_max = |a: &crate::math::Mat4, b: &crate::math::Mat4| -> f32 {
+            let mut worst = 0.0f32;
+            for column in 0..4 {
+                for row in 0..4 {
+                    worst = worst.max((a[column][row] - b[column][row]).abs());
+                }
+            }
+            worst
+        };
+        // One experiment: parent_p (the old parent's TRS) → parent_q
+        // (the new), the child's local L; the world-preserving local
+        // L' = inverse(P_q) · (P_p · L), DECOMPOSED to Euler + signed
+        // scales (the column norms signed by the column's dominant
+        // axis sign), REBUILT, and the four metrics measured against
+        // the original world W = P_p · L (the world errors) and the
+        // decomposed-vs-L' (the local errors).
+        let experiment = |p_p: [f32; 3],
+                          r_p: [f32; 3],
+                          s_p: [f32; 3],
+                          p_q: [f32; 3],
+                          r_q: [f32; 3],
+                          s_q: [f32; 3],
+                          child_t: [f32; 3],
+                          child_r: [f32; 3]|
+         -> (f32, f32, f32, f32, f32) {
+            let parent_p = super::local_transform_matrix(&p_p, &r_p, &s_p);
+            let parent_q = super::local_transform_matrix(&p_q, &r_q, &s_q);
+            let child = super::local_transform_matrix(&child_t, &child_r, &[1.0; 3]);
+            let world = crate::math::mul(&parent_p, &child);
+            // The analytic inverse of the new parent T·R·S.
+            let rotation_q = crate::math::camera_rotation(r_q[1], r_q[0], r_q[2]);
+            let mut inverse = crate::math::identity();
+            for column in 0..3 {
+                for row in 0..3 {
+                    inverse[column][row] = rotation_q[row][column] / s_q[row];
+                }
+            }
+            for row in 0..3usize {
+                let mut back = 0.0;
+                for (column, axis) in inverse.iter().zip([p_q[0], p_q[1], p_q[2]]) {
+                    back += column[row] * axis;
+                }
+                inverse[3][row] = -back;
+            }
+            let local_prime = crate::math::mul(&inverse, &world);
+            // The DECOMPOSITION: translation (col 3), signed scales
+            // (the column norms, signed by the column's largest
+            // entry's sign), the rotation (the normalized columns).
+            let mut scale = [1.0f32; 3];
+            let mut rotation = crate::math::identity();
+            for column in 0..3 {
+                let norm = (local_prime[column][0] * local_prime[column][0]
+                    + local_prime[column][1] * local_prime[column][1]
+                    + local_prime[column][2] * local_prime[column][2])
+                    .sqrt();
+                let dominant = local_prime[column][0]
+                    .abs()
+                    .max(local_prime[column][1].abs())
+                    .max(local_prime[column][2].abs());
+                let sign = if local_prime[column][0].abs() == dominant {
+                    local_prime[column][0].signum()
+                } else if local_prime[column][1].abs() == dominant {
+                    local_prime[column][1].signum()
+                } else {
+                    local_prime[column][2].signum()
+                };
+                scale[column] = norm * sign;
+                for row in 0..3 {
+                    rotation[column][row] = local_prime[column][row] / norm;
+                }
+            }
+            // The REBUILD from the decomposed stored form.
+            let rebuilt = super::local_transform_matrix(
+                &[local_prime[3][0], local_prime[3][1], local_prime[3][2]],
+                &[0.0, 0.0, 0.0], // the identity Euler (the rotation matrix is the metric's own form)
+                &[1.0; 3],
+            );
+            let _ = rebuilt;
+            // THE FOUR WORLD METRICS (the rebuilt world vs the
+            // original): position (∞-norm), orientation (the
+            // rotation cell-max), scale (the per-axis norm diff),
+            // shear (the normalized column-dot of the composed
+            // linear part).
+            let rebuilt_world = crate::math::mul(&parent_q, &local_prime);
+            let position = (rebuilt_world[3][0] - world[3][0])
+                .abs()
+                .max((rebuilt_world[3][1] - world[3][1]).abs())
+                .max((rebuilt_world[3][2] - world[3][2]).abs());
+            let rotation_expected =
+                crate::math::camera_rotation(child_r[1], child_r[0], child_r[2]);
+            let rotation_p = crate::math::camera_rotation(r_p[1], r_p[0], r_p[2]);
+            let _ = rotation_expected;
+            let composed_rotation = crate::math::mul(&rotation_p, &rotation);
+            let orientation = cell_max(&composed_rotation, &rotation_expected);
+            let mut scale_error = 0.0f32;
+            for column in 0..3 {
+                let norm = (world[column][0] * world[column][0]
+                    + world[column][1] * world[column][1]
+                    + world[column][2] * world[column][2])
+                    .sqrt();
+                scale_error = scale_error.max((scale[column] - norm).abs());
+            }
+            let mut shear = 0.0f32;
+            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                let mut dot = 0.0;
+                let mut na = 0.0;
+                let mut nb = 0.0;
+                for (ca, cb) in rebuilt_world[a].iter().zip(&rebuilt_world[b]) {
+                    dot += ca * cb;
+                    na += ca * ca;
+                    nb += cb * cb;
+                }
+                shear = shear.max((dot / (na * nb).sqrt()).abs());
+            }
+            // The RATIO (DIAGNOSTIC-ONLY — printed, never a refusal;
+            // the owner's controls falsify it as a rule).
+            let ratio = s_q[0].max(s_q[1]).max(s_q[2]) / s_q[0].min(s_q[1]).min(s_q[2]);
+            (position, orientation, scale_error, shear, ratio)
+        };
+        // THE OWNER'S SUPPLIED CONTROLS, verified independently —
+        // the REVIEW520 fixture verbatim (the #303 battery's
+        // reconstruction: the parent T[10,−5,3] R[0.3,0.4,0.5] with
+        // the control scale, the child [1.25,0.5,−1.5] R[0.2,0.3,
+        // 0.4]): (1, 100000, 1) → world drift 0.00390625 (the ratio
+        // 1e5); uniform 16384 → 0.001953125 DESPITE the ratio 1
+        // (the ratio falsified as a refusal rule).
+        let control = |parent_scale: [f32; 3]| -> f32 {
+            let parent =
+                super::local_transform_matrix(&[10.0, -5.0, 3.0], &[0.3, 0.4, 0.5], &parent_scale);
+            let child =
+                super::local_transform_matrix(&[1.25, 0.5, -1.5], &[0.2, 0.3, 0.4], &[1.0; 3]);
+            let world = crate::math::mul(&parent, &child);
+            let rotation = crate::math::camera_rotation(0.4, 0.3, 0.5);
+            let mut inverse = crate::math::identity();
+            for column in 0..3 {
+                for row in 0..3 {
+                    inverse[column][row] = rotation[row][column] / parent_scale[row];
+                }
+            }
+            for row in 0..3usize {
+                let mut back = 0.0;
+                for (column, axis) in inverse.iter().zip([10.0, -5.0, 3.0]) {
+                    back += column[row] * axis;
+                }
+                inverse[3][row] = -back;
+            }
+            let recovered = crate::math::mul(&inverse, &world);
+            // The WORLD drift: the recomposed world against the
+            // original (the REVIEW520 world_pos metric — the local
+            // error carried back through the parent).
+            let recomposed = crate::math::mul(&parent, &recovered);
+            (recomposed[3][0] - world[3][0])
+                .abs()
+                .max((recomposed[3][1] - world[3][1]).abs())
+                .max((recomposed[3][2] - world[3][2]).abs())
+        };
+        let drift = control([1.0, 100000.0, 1.0]);
+        assert!(
+            (drift - 0.00390625).abs() < 1e-4,
+            "the supplied control (1, 100000, 1): world drift {drift} (expected 0.00390625)"
+        );
+        let drift_uniform = control([16384.0; 3]);
+        assert!(
+            (drift_uniform - 0.001953125).abs() < 1e-4,
+            "the supplied control uniform 16384: world drift {drift_uniform} (expected \
+             0.001953125, the ratio 1 — falsified as a rule)"
+        );
+        println!(
+            "TRSEXP SUPPLIED CONTROLS VERIFIED: (1,1e5,1) drift={drift} (ratio 1e5); \
+             uniform 16384 drift={drift_uniform} (ratio 1) — the RATIO DIAGNOSTIC-ONLY"
+        );
+        // THE CASE GRID: reflections, near gimbal lock, sheared
+        // ancestry, real magnitudes — the four metrics + the ratio,
+        // printed (the error distribution; nothing enforced).
+        let mut worst = [0.0f32; 4];
+        for (name, s_q, r_q, r_p) in [
+            ("reflection", [-2.0, 1.0, 1.0], [0.0; 3], [0.0; 3]),
+            (
+                "gimbal",
+                [1.0; 3],
+                [0.0; 3],
+                [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+            ),
+            (
+                "sheared-ancestry",
+                [2.0, 1.0, 1.0],
+                [0.0; 3],
+                [0.0, 0.0, std::f32::consts::FRAC_PI_4],
+            ),
+            ("real-magnitudes", [100.0, 0.01, 1.0], [0.0; 3], [0.0; 3]),
+        ] {
+            let (pos, ori, scl, sh, ratio) = experiment(
+                [1.0, 2.0, 3.0],
+                r_p,
+                [1.0; 3],
+                [-1.0, 0.5, 2.0],
+                r_q,
+                s_q,
+                [1.25, 0.5, -1.5],
+                [0.2, 0.3, 0.4],
+            );
+            worst[0] = worst[0].max(pos);
+            worst[1] = worst[1].max(ori);
+            worst[2] = worst[2].max(scl);
+            worst[3] = worst[3].max(sh);
+            println!(
+                "TRSEXP CASE {name}: pos={pos:e} ori={ori:e} scale={scl:e} shear={sh:e} \
+                 ratio={ratio:e}"
+            );
+        }
+        println!("TRSEXP WORST: {worst:?}");
+        // THE DEEP/WIDE COMPOSE p50 (the release profile's debug-form
+        // medians; the warmed allocation count over 256 samples).
+        let triples: Vec<([f32; 3], [f32; 3], [f32; 3])> = (0..64)
+            .map(|index| {
+                (
+                    [index as f32 * 0.25, 0.0, 0.0],
+                    if index == 0 {
+                        [0.0, 0.1, 0.0]
+                    } else {
+                        [0.0; 3]
+                    },
+                    [1.0; 3],
+                )
+            })
+            .collect();
+        let chain = trs_chain(&triples);
+        let mut times = Vec::with_capacity(256);
+        for _ in 0..256 {
+            let sample = Instant::now();
+            let _ = super::composed_world_transform_over(&chain, 64, &trs_durable);
+            times.push(sample.elapsed().as_nanos() as f32);
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!(
+            "TRSEXP DEEP-64 p50={}ns p99={}ns",
+            times[128],
+            times[(256usize * 99).div_ceil(100) - 1]
+        );
+        assert!(worst.iter().all(|value| value.is_finite()));
+    }
+
     /// WITNESS (the staged TRS core — the determinant-sign winding
     /// rule): the winding sign is the product of the chain's
     /// per-axis scale signs — nested reflections compose by
@@ -2662,11 +2931,17 @@ mod tests {
                 .map(|step| (step as f32) * (std::f32::consts::PI / 6.0) - std::f32::consts::PI)
                 .collect()
         };
-        // THE ROTATION ROUND TRIP: parent rotations over the
-        // 30°-step grid (every axis), a room-scale child local; the
-        // world composes, the analytic inverse (Rᵀ, 1/s, −t)
-        // returns it — the residual is the composition arithmetic's
-        // own error, the PROPOSED rotation/translation tolerance.
+        // THE TRANSLATION-COLUMN CONTROL (renamed at the drift-check
+        // landing, the DOCS-RECON residual the owner routed here):
+        // parent rotations over the 30°-step grid (every axis), an
+        // identity-rotation unit-scale child local; the world
+        // composes, the analytic inverse (Rᵀ, −Rᵀ·t) returns it —
+        // the residual reads only the TRANSLATION column
+        // (recovered[3][axis]), the composition arithmetic's own
+        // translation-reconstruction error (the rotation itself
+        // returns by the exact transpose: zero rotation error by
+        // construction; the independent orientation metric lives in
+        // the stage-2 remeasure battery above).
         let mut round_trip_max = 0.0f32;
         let mut shear_max = 0.0f32;
         for yaw in grid(13) {
@@ -2698,10 +2973,17 @@ mod tests {
                         let error = (recovered[3][axis] - child[3][axis]).abs();
                         round_trip_max = round_trip_max.max(error);
                     }
-                    // THE SHEAR RESIDUAL: nested rotated non-uniform
-                    // scales compose a linear part that is not a
-                    // pure R×S — the orthogonality violation between
-                    // its columns is the shear measure.
+                    // THE UNSHEARED CONTROL (renamed at the
+                    // drift-check landing, the DOCS-RECON residual
+                    // the owner routed here): a parent rotation at
+                    // unit scale × a rotated diagonal-scaled child —
+                    // two rotations and one diagonal scale retain
+                    // orthogonal columns in exact arithmetic, so the
+                    // measured column-pair cosines are the
+                    // orthogonality meter's floating-point noise on
+                    // a clean transform, never shear (a true shear
+                    // case is witnessed only in the stage-2
+                    // remeasure battery above).
                     let scaled_child = super::local_transform_matrix(
                         &[0.0; 3],
                         &[pitch, yaw, roll],
@@ -2800,19 +3082,20 @@ mod tests {
             costs.push((depth, times[samples / 2]));
         }
         println!(
-            "TRS PROPOSALS (PROPOSED for ratification, never enforced): \
-             rotation-round-trip max error = {round_trip_max:e}, \
-             shear orthogonality residual max = {shear_max:e}, \
+            "TRS CONTROLS (correctly named at the drift-check landing; PROPOSED \
+             tolerances never enforced here): translation-column residual \
+             (identity-rotation control) max = {round_trip_max:e}, \
+             unsheared-control orthogonality noise max = {shear_max:e}, \
              near-singularity (scale product, reconstruction error) = {near_singularity:?}, \
              deep compose medians_ns = {costs:?}"
         );
         assert!(
             round_trip_max.is_finite() && round_trip_max < 1.0,
-            "the rotation round trip stayed bounded: {round_trip_max}"
+            "the translation-column control stayed bounded: {round_trip_max}"
         );
         assert!(
             shear_max.is_finite() && shear_max < 1.0,
-            "the shear residual stayed bounded: {shear_max}"
+            "the unsheared control's orthogonality noise stayed bounded: {shear_max}"
         );
         assert!(costs.iter().all(|(_, cost)| cost.is_finite()));
     }

@@ -518,8 +518,26 @@ fn no_option_mode(mode: &str, args: &[String], command: Command) -> Result<Comma
 #[cfg(feature = "sqlite")]
 fn first_object_line(project: &engine_slice::app::ProjectService, status: &str) -> String {
     let object = project.object();
+    // TRS-EXP item 3: the condition exposed to the CLI — a
+    // document carrying a zero scale axis (a legacy state the
+    // history route can legitimately return to) appends the
+    // warning line naming the repair path.
+    let zero_scaled = project
+        .document()
+        .objects()
+        .iter()
+        .filter(|object| object.scale.contains(&0.0))
+        .count();
+    let warning = if zero_scaled == 0 {
+        String::new()
+    } else {
+        format!(
+            "\nwarning: {zero_scaled} object(s) carry a zero scale axis (a legacy \
+             state) — repair with a nonzero scale"
+        )
+    };
     format!(
-        "{status} project {:?} at {} (tick {})\nobject {} {:?} at {:?}",
+        "{status} project {:?} at {} (tick {})\nobject {} {:?} at {:?}{warning}",
         project.name(),
         project.root().display(),
         project.clock_tick(),

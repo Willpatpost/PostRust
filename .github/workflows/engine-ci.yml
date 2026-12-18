@@ -44,7 +44,9 @@ on:
       - "docs/engineering-excellence/ALPHA-PORTABLE.md"
       - "docs/engineering-excellence/DECISIONS.md"
       - "docs/engineering-excellence/DEVELOPMENT-PLAN.md"
+      - "docs/engineering-excellence/DRIFT-CHECK-PROPOSAL.md"
       - "docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md"
+      - "docs/engineering-excellence/G01-COOK-BOUNDARY.md"
       - "docs/engineering-excellence/PROGRAM-REGISTER.md"
       - "docs/engineering-excellence/RULINGS.md"
       - "docs/depelim-e6-brief.md"
@@ -3121,19 +3123,60 @@ jobs:
           # Windows 1064 + 10 = 1074 (the CI-measured Windows actual;
           # the census prose's -7+3 holds: 1078-7+3=1074); the heavy
           # sum 1431 -> 1441.
-          # (inputdet, 2026-12-18) The editor input-determinism
-          # witnesses +9 platform-uniform (the aim/projection/pick
-          # path onto the portable arithmetic): MEASURED 1087/55/64
-          # at 9ee202ef off base 520e3d57 (the workflow's verbatim
-          # command + awk — the command copied FROM THE BRANCH
-          # WORKFLOW FILE, render_mip_levels verified present in the
-          # log; the log retained at
-          # inputdet-evidence/g1-measured-at-9ee202ef.log); Windows
-          # composes 1074 -> 1083; the heavy sum 1441 -> 1450. NOTE:
-          # this branch composes from ITS base 520e3d57 — #305's +1,
-          # #306's +9, and #307/#308's movements chain-hop at this
-          # branch's merge window per the standing law.
-          expected=1087
+          # (inputdet chain hop, 2026-12-18) The editor
+          # input-determinism witnesses +9 platform-uniform composed
+          # onto post-#308 main 877c1353 at this hop: g1 1092 + 9 =
+          # 1101 / Win 1086 + 9 = 1095 / the heavy sum 1455 + 9 =
+          # 1464 — the lease-law MEASUREMENT at the merged tree (the
+          # command from the MERGED workflow file; the log retained
+          # at inputdet-evidence/g1-measured-at-chainhop.log; the
+          # core shard composes UNCHANGED at 816/745 [main 807/736 +
+          # the +9]; renderer unmoved).
+          # (drift-check, 2026-12-17) The register-drift witness +1
+          # (the Tier-2 replay sweep's worst-seek check) composed on
+          # main 520e3d57: MEASURED 1079/55/64 at the lane head
+          # 89273efe (the workflow's verbatim command + awk, the log
+          # retained at drift-evidence/g1-measured-at-lane-head.log);
+          # platform-uniform, Windows composes 1074 -> 1075; the
+          # heavy sum 1441 -> 1442. The sqlite lib's +1 (324 -> 325)
+          # rides the unpinned E10 leg — disclosed movement, no
+          # census home.
+          # (rebound, 2026-12-17) The one-handle matrix +9 Linux /
+          # +7 Windows (the two fifo arms cfg(unix), the seam arms
+          # cross-platform) composed on main 520e3d57: MEASURED
+          # 1087/55/64 at ce08038a (the amended head 2076810c
+          # docs-only above it, crates byte-identical; the workflow's
+          # verbatim command + awk, the log retained at
+          # rebound-evidence/g1-measured-at-ce08038a.log); the heavy
+          # sum's rebound share +9. The sqlite headless lib's +9
+          # (324 -> 333) rides the unpinned E10 leg — disclosed
+          # movement, no census home.
+          # (chain hop, 2026-12-18) The #305 merge composition on
+          # main 43942a54: the drift-check witness +1 composed with
+          # the rebound matrix +9 — g1 1079 + 9 = 1088 / Win
+          # 1075 + 7 = 1082 / the heavy sum 1442 + 9 = 1451 —
+          # MEASURED at the merged tree per the standing
+          # merge-time composition law (the log retained at
+          # rebound-evidence/g1-measured-at-chainhop.log).
+          # (rebound chain hop, 2026-12-18) The one-handle matrix +9
+          # composed onto post-#305 main: MEASURED 1088/55/64 at the
+          # merged tree 2a0da722 (main's 1079 + the +9; the workflow's
+          # verbatim command + awk); Windows composes 1074 -> 1082;
+          # the heavy sum 1441 -> 1451. The sqlite headless lib's +9
+          # (325 -> 334) rides the unpinned E10 leg — disclosed
+          # movement, no census home.
+          # (trsexp hop, 2026-12-18) The items-2+3 witnesses +4
+          # (slice-lib, platform-uniform) composed onto post-#306
+          # main 4aff7468 at the hop aba98aee: MEASURED 1092/55/64
+          # at the merged tree (the workflow's verbatim command +
+          # awk — re-derived by the orchestrator; the log retained at
+          # p0e2-evidence/trsexp-g1-at-merged-tree.log; the
+          # command-shape hazard closed — render_mip_levels verified
+          # present); Windows composes 1082 -> 1086; the heavy sum
+          # 1451 -> 1455. The sqlite lib's +1 (325 -> 326 off the
+          # lane's base) rides the unpinned E10 leg. The core shard +
+          # renderer unmoved (the movement is slice-lib alone).
+          expected=1101
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3152,7 +3195,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1083 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1095 ;;
           esac
           expected_ignored=55
           expected_results=64

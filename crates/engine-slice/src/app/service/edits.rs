@@ -780,6 +780,38 @@ impl ProjectService {
         Self::require_accepted(outcome)
     }
 
+    /// The HISTORY-ONLY restoration (TRS-EXP item 3, the ratified
+    /// brief's repair-i): applies an EXISTING validated history
+    /// entry for the SAME object verbatim — the recorded
+    /// before/after scale, including a zero axis — with NO general
+    /// bypass: this path is reachable ONLY from the history
+    /// application (an undo/redo of a `SceneOp::Scale` op the
+    /// history itself recorded for this object), never a public
+    /// setter. The value door (`set_object_scale_inner`'s zero
+    /// refusal) stands for every NEW edit; the zero-scale and
+    /// inverse-dependent refusals are preserved everywhere else.
+    /// Finiteness still gates (a recorded value a store could not
+    /// hold refuses typed).
+    #[cfg(feature = "presentation")]
+    fn apply_history_scale(&mut self, id: u64, scale: [f32; 3]) -> ServiceResult<SaveOutcome> {
+        self.ensure_writable()?;
+        if !scale.iter().all(|axis| axis.is_finite()) {
+            return Err(ServiceError::Refusal(
+                "a scale axis cannot be non-finite".to_owned(),
+            ));
+        }
+        let Some(mut object) = self.settable_object(id) else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        object.scale = scale;
+        let edited = self.document.with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        self.save_document(&edited)
+    }
+
     /// Records one completed reparent in the undo history (the
     /// hub's parent-entry commit gesture — the M3
     /// `record_completed_edit` pattern): the ONE atomic reversible
@@ -1179,9 +1211,9 @@ impl ProjectService {
             SceneOp::Rotate { object, before, .. } => self
                 .set_object_rotation_inner(*object, *before, false)
                 .map(|_| None),
-            SceneOp::Scale { object, before, .. } => self
-                .set_object_scale_inner(*object, *before, false)
-                .map(|_| None),
+            SceneOp::Scale { object, before, .. } => {
+                self.apply_history_scale(*object, *before).map(|_| None)
+            }
             SceneOp::Reparent {
                 object,
                 parent_before,
@@ -1217,9 +1249,9 @@ impl ProjectService {
             SceneOp::Rotate { object, after, .. } => self
                 .set_object_rotation_inner(*object, *after, false)
                 .map(|_| None),
-            SceneOp::Scale { object, after, .. } => self
-                .set_object_scale_inner(*object, *after, false)
-                .map(|_| None),
+            SceneOp::Scale { object, after, .. } => {
+                self.apply_history_scale(*object, *after).map(|_| None)
+            }
             SceneOp::Reparent {
                 object,
                 parent_after,
