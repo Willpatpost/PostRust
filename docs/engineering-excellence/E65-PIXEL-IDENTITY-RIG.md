@@ -173,6 +173,30 @@ empty) per tree before ANY leg.
     two #292 files are runtime texture/sampler creation (the
     emissions cannot move through them — L-A re-proves it live
     before any capture runs).
+  - **(E9, the owner's extension) THE NEWER RENDERER DELTAS + THE
+    DEFAULT ATTACHMENT ROUTE**: main's landings since the last
+    freeze (#292's sampler fix; E1's cook experiments + the default
+    attachment route) move further render+capture files at the
+    candidate — measured `git diff --numstat` vs the reference:
+    `src/textures.rs` +156/−25, `src/vulkan/context.rs` +2/−1,
+    `src/vulkan/passes/corner.rs` +87/−5,
+    `src/vulkan/passes/reflection_draw.rs` +29/−8,
+    `src/vulkan/passes/shadow_draw.rs` +28/−8,
+    `src/vulkan/passes/skinned_draw.rs` +45/−14, the new
+    `src/cook.rs`, `engine-slice/src/corner_demo.rs` +10/−7,
+    `engine-slice/src/main.rs` +74/−15 — production renderer code,
+    NOT confined to comments/tests. **The disambiguation discipline
+    (the owner's ruling)**: the compiler proof (L-A — the embedded
+    bytes vs the pin digests) is UNAFFECTED (the shader sources and
+    the emitter are untouched; the battery at the synced head
+    re-proves 20/20); a capture-leg divergence on the paired trees
+    therefore isolates to [a renderer delta (the E1/#292 landings'
+    own qualification surface — reviewed per-route by the owner) |
+    a protocol defect] — NEVER silently to the emitter, and NEVER a
+    pin adjustment. The session runs the SAME capture routes on
+    both trees; where the newer renderer surfaces participate (the
+    attachment route's draws), the route's result is read with
+    this extension in view.
   - The rendered-byte delta is therefore EXACTLY the emitter switch
     (`engine-renderer/build.rs` + `engine-wgslc`'s spv backend) and E6-5's
     naga retirement (dev-deps/lock/test-oracle arms — no embedded byte
@@ -556,6 +580,18 @@ conditions the session MUST carry:
    target across moved checkouts stamps "unknown" (build.rs embeds
    the manifest dir; a fresh target stamps correctly). Record the
    printed revision for both trees in the evidence archive.
+
+## 5C. The four-SHA manifest (E9; the freeze records the pair it runs)
+
+| Leg | Tree | SHA |
+| --- | --- | --- |
+| A/B (the compiler pair — reference) | main, naga-emitting, `f30aeea0^1` | `8f4cb3d944a6cd26a7c97f102a08a02003b899e8` |
+| A/B (the compiler pair — candidate) | this PR's head at the owner's freeze confirmation | the orchestrator's relay names the exact final SHA |
+| C/D (the port pair — pre-port GLSL) | `eda8bb1d` | `eda8bb1d8a20a09feffdaef62ea62b9e20f1a2fa` |
+| C/D (the port pair — post-port) | `9df501ac` | `9df501ac106d3174d234c812301b6f5ce1957701` |
+
+The candidate census at the E9 synced head: **4/4/0/12/18** (all
+five dep-census scopes green; the register-drift-check green).
 
 ## 6. Scope note — and the absolute rule
 

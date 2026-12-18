@@ -81,10 +81,12 @@ engine-wgslc           no dependencies (the WGSL frontend; engine-renderer build
 ```
 
 The measured dependency census (five scopes, `scripts/dep-census.sh`,
-re-run 2026-12-19 at `7bc43b19`): <!-- drift-check: census --> **4/4/0/12/50** —
-default (sqlite + presentation) **4** external crates, presentation
-without sqlite **4**, local-only **0**, default including build-deps
-**12**, Cargo.lock unique externals **50**.
+re-run 2026-12-20 at this E-6 candidate head): <!-- drift-check: census --> **4/4/0/12/18** —
+default (sqlite + presentation) **4** external
+crates, presentation without sqlite **4**, local-only **0**, default
+including build-deps **12**, Cargo.lock unique externals **18** (the
+E6-5 naga removal, branch-side; main remains **50** at `7bc43b19`
+until #291's merge moves it to the same 18).
 Production is the SDL3 boundary (`bitflags`, `libc`, `sdl3`, `sdl3-sys`);
 the build-inclusive shape adds the vendored-SDL C toolchain (`cc`,
 `cmake`, `find-msvc-tools`, `pkg-config`, `rpkg-config`, `sdl3-src`,
