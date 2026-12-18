@@ -3158,7 +3158,6 @@ jobs:
           # MEASURED at the merged tree per the standing
           # merge-time composition law (the log retained at
           # rebound-evidence/g1-measured-at-chainhop.log).
-          expected=1088
           # (cook chain hop, 2026-12-18) The graphics-B first slice
           # composed on main 4aff7468: +2 passed (the two pure
           # witnesses in the already-listed render_mip_levels
