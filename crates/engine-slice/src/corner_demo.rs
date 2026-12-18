@@ -561,13 +561,16 @@ pub fn route_poses() -> impl ExactSizeIterator<Item = RouteWaypoint> {
 /// matrix-identical to the route's first frame; the two paths share
 /// the conversion, never re-derive it).
 ///
-/// Residual host trig (recorded): `atan2` and `hypot` have no
-/// engine-core counterpart — LLVM lowers `f32::hypot` to libm
-/// `hypotf` — so this offset→yaw/pitch derivation stays on host
-/// libm. It feeds the editor pick ray (`pointer_ray`), whose
-/// rotation basis is bit-portable; the ray's remaining
-/// cross-platform stability is therefore conditional on these host
-/// calls agreeing.
+/// Host trig (recorded, scoped since the INPUTDET landing): `atan2`
+/// and `hypot` have no engine-core counterpart ON THIS ROUTE — the
+/// SCRIPTED ROUTE's camera keeps them (the game-camera class the
+/// input-determinism charter leaves untouched, its view bits
+/// presentation-only). The EDITOR path no longer reads this
+/// conversion: `app::viewport::editor_aim` is the same expression
+/// on the bit-portable `engine_core::atan2`/`hypot` routes (the
+/// editor's pick ray, projection and navigation convert there —
+/// never a second derivation of the aim bits), so this function's
+/// host calls no longer condition any authored byte.
 pub fn waypoint_orientation(offset: [f32; 3]) -> (f32, f32) {
     let [x, y, z] = offset;
     ((-x).atan2(-z), y.atan2(x.hypot(z)))
