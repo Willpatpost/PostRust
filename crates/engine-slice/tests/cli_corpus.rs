@@ -638,6 +638,39 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
         String::from_utf8_lossy(&unchanged.stderr)
     );
 
+    // (TRS-EXP item 3) THE CLI EXPOSURE: opening a document that
+    // carries a zero scale axis (a legacy state) appends the
+    // warning line naming the repair path; a clean document
+    // appends nothing.
+    {
+        let legacy = root.join("Legacy Zero CLI");
+        let legacy_path = legacy.to_str().unwrap();
+        let mut service = engine_slice::app::ProjectService::create(&legacy).unwrap();
+        let id = service.object().id;
+        let zero = {
+            let mut object = service.object_with(id).unwrap().clone();
+            object.scale = [0.0, 1.0, 1.0];
+            object
+        };
+        let edited = service.document().with_object(zero).unwrap();
+        service.save_document(&edited).unwrap();
+        service.close().unwrap();
+        let opened = run_binary(&["--app", "open", legacy_path]);
+        assert!(opened.status.success());
+        let stdout = String::from_utf8_lossy(&opened.stdout);
+        assert!(
+            stdout.contains("warning: 1 object(s) carry a zero scale axis"),
+            "the CLI exposes the legacy condition: {stdout}"
+        );
+        let clean = run_binary(&["--app", "open", path]);
+        let clean_stdout = String::from_utf8_lossy(&clean.stdout);
+        assert!(
+            !clean_stdout.contains("zero scale axis"),
+            "a clean document appends no warning"
+        );
+        let _ = std::fs::remove_dir_all(&legacy);
+    }
+
     // (P0-EDITOR-2 stage 2, E03) THE MOVE SUCCESS LINE REPORTS THE
     // CHANGED OBJECT: after `--app move` names a NON-FIRST object,
     // the line names that object's stable ID, name and committed

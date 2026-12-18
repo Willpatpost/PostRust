@@ -5523,6 +5523,86 @@ pub(super) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// WITNESS (TRS-EXP item 3 — the VISIBLE repair warning): the
+    /// editor's undo of a repair surfaces the legacy-state warning
+    /// in the screen's refusal slot (the history route
+    /// legitimately returned to a recorded zero axis; the value
+    /// door still refuses new zeroes — the repair path named).
+    #[test]
+    fn trsexp_i3_the_editor_warns_on_the_restored_zero_scale() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Repair Warning");
+        hub.apply(Action::CreateObject);
+        // The legacy zero on the held object through the raw door,
+        // then the repair through the numeric door.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let id = state.edit.held();
+            let zero = {
+                let mut object = state.service.object_with(id).unwrap().clone();
+                object.scale = [0.0, 1.0, 1.0];
+                object
+            };
+            let edited = state.service.document().with_object(zero).unwrap();
+            state.service.save_document(&edited).unwrap();
+        }
+        // Reload the machine's working triple from the legacy
+        // durable state (the raw save left the held machine's
+        // working scale stale at the pre-zero value — a reselection
+        // reloads it, so the repair's op records the TRUE [0, 1, 1]
+        // preimage).
+        assert!(matches!(
+            hub.project_press(None, Some(0), None, false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(None, Some(1), None, false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(None, None, Some(TransformGroup::Scale), false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2.5");
+        hub.commit_inspector_entry();
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The undo: the repair's inverse restores the recorded
+        // zero axis — the VISIBLE warning surfaces.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.undo(), "the repair's undo applied");
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state
+                    .refusal
+                    .as_deref()
+                    .is_some_and(|text| text.contains("restored a recorded zero scale axis")),
+                "the editor surfaces the legacy-state warning: {:?}",
+                state.refusal
+            );
+            assert_eq!(
+                state.edit.scale(),
+                [0.0, 1.0, 1.0],
+                "the history route restored the recorded preimage (the working scale \
+                 follows)"
+            );
+        }
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// WITNESS (the audit's FAILED-SAVE leg, every transform
     /// group): a refused save preserves the pending edits — the
     /// real sqlite commit-failure fault closes the service's write
