@@ -1637,14 +1637,14 @@ fn corpus_digest(bytes: &[u8]) -> String {
 fn fa23_membership_preserves_the_scan_acceptance_corpus() {
     let sample = include_bytes!("../../../../../sample/crate-mesh.glb");
     let cases: Vec<(&str, Vec<u8>, &str)> = vec![
-        // (COOK, 2026-12-18) The two asset-bearing corpus digests
-        // moved with TextureAsset's OPTIONAL pre-cooked-chain field
-        // (the Debug render now carries `cooked: None`; the
-        // acceptance semantics, member order and typed refusals are
-        // UNCHANGED — the pure-JSON and refusal cases below keep
-        // their base digests exactly). MEASURED at this tree; the
-        // old pins: quad 4984b03f…, triangle f2131645…,
-        // sample 27f00002….
+        // (COOK, 2026-12-18) FOUR asset-bearing corpus cases moved
+        // with TextureAsset's OPTIONAL pre-cooked-chain field (THREE
+        // distinct old pins — quad-glb and quad-text shared
+        // 4984b03f…, triangle f2131645…, sample 27f00002…; the Debug
+        // render now carries `cooked: None`; the acceptance
+        // semantics, member order and typed refusals are UNCHANGED —
+        // the pure-JSON and refusal cases below keep their base
+        // digests exactly). MEASURED at this tree.
         (
             "quad-glb",
             glb(QUAD_GLB_JSON, &quad_payload()),

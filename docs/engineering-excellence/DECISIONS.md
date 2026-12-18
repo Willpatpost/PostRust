@@ -6290,9 +6290,10 @@ those stays owner-gated (the G01 §8/§9 law). The rulings:
    counts per family code-derived and stated in the battery);
    texture memory identical (51,968 B); sampler census identical
    (3 — both policies created at the canonical order); attach
-   9.77 vs 9.73 ms; the four passes' first-frame times and the
-   12-pose sweep p50/p99 within run noise (1.73/2.11 vs
-   1.66/2.13 ms); validation clean on every leg under both
+   8.64 vs 9.05 ms; the four passes' first-frame times and the
+   12-pose sweep p50/p99 within run noise (1.70/2.00 vs
+   2.05/2.55 ms — the RETAINED all-device-lavapipe.log's values);
+   validation clean on every leg under both
    designs; the policy difference VISIBLE through all four passes
    (shadowed 17,038 / wet 2,742 / populated 1,557 differing
    pixels); the OLD failure reproduction preserved whole (the G01

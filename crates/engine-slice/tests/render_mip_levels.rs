@@ -2355,7 +2355,7 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
                       wet: bool,
                       population: bool,
                       run: &mut DesignRun| {
-        let population = population.then(|| ProxyPopulation {
+        let population = population.then_some(ProxyPopulation {
             npc: &npcs,
             npc_poses: &rest_blocks,
             npc_material: 1,
@@ -2519,7 +2519,6 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
 
 /// The count of pixels differing (any channel ≥ 8) between two
 /// captures, within a rectangular region.
-
 fn region_diff_count(
     a: &[u8],
     b: &[u8],
