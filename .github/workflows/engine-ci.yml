@@ -3132,7 +3132,24 @@ jobs:
           # heavy sum 1441 -> 1442. The sqlite lib's +1 (324 -> 325)
           # rides the unpinned E10 leg — disclosed movement, no
           # census home.
-          expected=1079
+          # (rebound, 2026-12-17) The one-handle matrix +9 Linux /
+          # +7 Windows (the two fifo arms cfg(unix), the seam arms
+          # cross-platform) composed on main 520e3d57: MEASURED
+          # 1087/55/64 at ce08038a (the amended head 2076810c
+          # docs-only above it, crates byte-identical; the workflow's
+          # verbatim command + awk, the log retained at
+          # rebound-evidence/g1-measured-at-ce08038a.log); the heavy
+          # sum's rebound share +9. The sqlite headless lib's +9
+          # (324 -> 333) rides the unpinned E10 leg — disclosed
+          # movement, no census home.
+          # (chain hop, 2026-12-18) The #305 merge composition on
+          # main 43942a54: the drift-check witness +1 composed with
+          # the rebound matrix +9 — g1 1079 + 9 = 1088 / Win
+          # 1075 + 7 = 1082 / the heavy sum 1442 + 9 = 1451 —
+          # MEASURED at the merged tree per the standing
+          # merge-time composition law (the log retained at
+          # rebound-evidence/g1-measured-at-chainhop.log).
+          expected=1088
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3151,7 +3168,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1075 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1082 ;;
           esac
           expected_ignored=55
           expected_results=64
