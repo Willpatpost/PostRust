@@ -4558,10 +4558,10 @@ unreachable, only slower). **[DOCS-RECON event-time annotation
 (2026-12-19, `7bc43b19`, PR #298):]** the 29-tick figure above holds
 only for seeks at or above the first retained boundary; on the
 canonical 210-tick fixture (boundaries {90, 120, 150, 180, 210} —
-{30, 60} pruned) the worst seek BELOW the window is 89: seeking tick
+{30, 60} pruned) the worst seek BELOW the window is <!-- drift-check: worst-seek-below --> 89: seeking tick
 89 anchors at the tick-0 snapshot and replays 89 ticks
 (`from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0; the
-in-window worst stays 29 — seek 119 anchors at checkpoint 90; both
+in-window worst stays <!-- drift-check: worst-seek-in-window --> 29 — seek 119 anchors at checkpoint 90; both
 re-measured at `7bc43b19`, evidence
 `~/.local/state/opencode/docsrecon-evidence/replay-seek-89.log`).
 See [DOCS-RECON](#docs-recon--the-2026-12-19-documentation-reconciliation-m01).
@@ -5761,11 +5761,11 @@ verbatim — pre-e6-4 figures stay dated by tree).**
 2. **THE 29-TICK WORST-SEEK CLAIM CORRECTED** (the
    REPLAY-CHECKPOINTS Trade 2 annotation above): 29 holds only at
    or above the first retained boundary; below the window the
-   canonical fixture's worst seek is 89 replayed ticks
+   canonical fixture's worst seek is <!-- drift-check: worst-seek-below --> 89 replayed ticks
    (from-checkpoint 0). Measured at `7bc43b19` on a freshly recorded
    canonical package (210 ticks, 5 checkpoints): seek 89 →
    `from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0;
-   seek 119 → `from-checkpoint 90, replayed-ticks 29`, exit 0.
+   seek 119 → `from-checkpoint 90, replayed-ticks <!-- drift-check: worst-seek-in-window --> 29`, exit 0.
 3. **THE TRS MEASUREMENT DESCRIPTIONS RENAMED** (the
    P0-EDITOR-2-PHASE-2 ruling-5 annotations above): the 1.91e-6
    figure is a TRANSLATION-COLUMN residual (the grid's child is
@@ -6182,6 +6182,103 @@ orientation batteries green at the fixture's tree (the unchanged
 proof); the gates in the PR body; the count lease (the new binary
 +5 passed / +2 ignored / +1 result line, platform-uniform) relayed
 for the orchestrator's listing + pins.
+
+
+## DRIFT-CHECK — the register-drift enforcement + the AGENTS.md priority-10 correction (2026-12-20, lane-recorded on `ee/drift-check`; the owner's 2026-12-19 brief items 6+8)
+
+**The ratification.** The owner's brief item 6 authorizes "the
+proposed per-site check and the necessary docs-watch and workflow
+wiring only" (the [DRIFT-CHECK proposal](DRIFT-CHECK-PROPOSAL.md),
+M01's design-only deliverable); item 8 authorizes "correcting only
+priority 10's stale dependency count" in AGENTS.md. This entry is
+the enforcement lane that landed both, RED-first per the D2-F-24
+precedent the proposal itself names.
+
+**Ruling 1 — the check is per-site and enumerated.**
+`scripts/register-drift-check.sh` verifies the MARKED current-truth
+claims against the tree: five census sites (the root README, the
+engineering index, the register's determinism-pins row, its E-6
+row, its scoreboard row) against `dep-census.sh` at the working
+tree; the root README's crate graph and the index's crate table
+against the member manifests' registry sections (direct names,
+production/build/dev classified, target-gated normal); the
+worst-seek markers' grammar. Losing a marked claim, duplicating one,
+or an unknown marker kind each fail (the ENTRY_DOCS discipline —
+the expected `doc|kind|count` multiset is explicit in the script);
+a failed or missing tool (cargo, dep-census) aborts before any
+comparison — an unmeasurable claim can never parse as a pass. Only
+CURRENT-truth claims are marked: dated records and branch-side
+candidate figures stay unmarked by law, and AGENTS.md stays
+outside the check (owner-owned, the proposal's disclosed blind
+spot).
+
+**Ruling 2 — the wiring is the minimum the coverage demands.**
+The check rides `ci-docs-gate.sh`'s tail (no new workflow leg, no
+scheduler): the docs gate already runs on every PR that touches
+code, manifests, the lockfile, scripts, or an entry document — the
+item-6 coverage exactly. The docs-watch inventory grew by the two
+design documents the #298 review named as the no-checks residual:
+[DRIFT-CHECK-PROPOSAL.md](DRIFT-CHECK-PROPOSAL.md) and
+[G01-COOK-BOUNDARY.md](G01-COOK-BOUNDARY.md) joined ENTRY_DOCS and
+the workflow's pull_request paths together (the docs gate's check 3
+enforces the two sets stay mirrored).
+
+**Ruling 3 — the worst-seek windows are derived from ALL targets.**
+The replay battery's new witness
+(`the_worst_seek_windows_match_the_marked_documented_claims`,
+engine-slice `src/replay_checkpoint.rs`) records the canonical
+210-tick package and seeks EVERY target 1..=210 through the same
+`verify_seek` the CLI drives, deriving the below-window worst (89)
+and the in-window worst (29) from the whole fixture — not sampled
+ticks — and comparing both against the marked claims in this file
+(two sites per figure, both must agree). The figures live in the
+documents, never in the witness: a format change that moves the
+windows and a doc edit that moves a claim each fail until both move
+together (the count-gate forced-touchpoint shape). The sweep runs
+in ~0.5 s (library-surface, no process spawns).
+
+**Ruling 4 — the TRS figures stay unmarked (the amendment).** The
+proposal's Tier-2 TRS row (magnitude-band comparison of 1.91e-6 /
+2.31e-7) is NOT implemented: the owner's item 6 closes with "Do
+not pin machine timings or turn unapproved numbers into tests", and
+those figures' tolerances sit unratified with the owner (the
+P0-EDITOR-2-STAGE-2 package). What item 6's "correct the residual
+TRS labels" DID land: the two mislabeled in-source comments and the
+battery's print labels in `scene.rs` renamed to their true names
+(the TRANSLATION-COLUMN control; the UNSHEARED control) — the
+DOCS-RECON-disclosed residual, closed. No tolerance is enforced
+anywhere; no timing is pinned anywhere.
+
+**Ruling 5 — the AGENTS.md correction (item 8, narrow).** Priority
+10's "the whole engine carries six direct" replaced with the counts
+referred to the checked source: engine-core zero external (kept),
+two direct production registry names (`sdl3`, `sdl3-sys`; four
+declarations across engine-renderer and engine-shell), four crates
+transitive in the default tree, `naga` dev-side, the C toolchain
+build-transitive — `scripts/dep-census.sh` named as the checked
+source (five scopes, exit-gated in CI). All ten priorities kept;
+the approval rule kept; nothing else in the file moved.
+
+**A drift the check caught before landing.** Its first full run
+failed on a REAL omission: the engineering index's crate table had
+no `engine-wgslc` row (the crate joined the workspace at E6-1 and
+the table was never extended — exactly the silent-drift class this
+gate exists for). The row landed with the check (one line, its
+registry column `None`).
+
+**The evidence.** RED-first, all three doors: a doctored census
+claim (`4/4/0/12/52`) fails `DRIFT MISMATCH: README.md:84 …` exit 1
+and restores green; a deleted marker fails MISSING (found 2 of 3)
+and restores green; a doctored worst-seek figure (89→90) fails the
+witness (`0.52s`, the marked-claim assertion) and restores green —
+logs at `~/.local/state/opencode/drift-evidence/`. Gates at the
+lane head: fmt 0; clippy ×3 0; docs gate 0 (the two new ENTRY_DOCS
+link-check green — DRIFT-CHECK-PROPOSAL.md carries one local link
+[the DECISIONS anchor, resolving], G01-COOK-BOUNDARY.md none); dep-census
+4/4/0/12/50 exit 0; count selftest 0; both RUSTDOCFLAGS doc legs 0;
+the full lib green (+1 witness, 668); the replay batteries green;
+the g1 lease measured with the workflow's verbatim command + awk
+and relayed (the pin the orchestrator's, never this lane's).
 
 
 ## REBOUND-REPLAY-ONE-HANDLE — the replay checkpoint reader's one-handle capped read (2026-12-17, at `354ba6ab`/`2076810c` on `ee/replay-bound`; the owner's ratified item 7 "Replay file bound → A", dispatching R02's ruling-5 TOCTOU spec)

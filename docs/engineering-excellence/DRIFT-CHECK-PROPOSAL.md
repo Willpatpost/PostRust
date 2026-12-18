@@ -1,12 +1,24 @@
 # The register-drift-check proposal (M01, 2026-12-19)
 
-**Status: PROPOSAL — design only, presented for the owner's
-ratification. Nothing here is implemented, enforced, or wired; no CI,
-workflow, or automation change lands with this document (all three are
-explicitly owner decisions, out of this lane's scope). On ratification
-the enforcement is its own lane, RED-first, per the D2-F-24 precedent
-(proposal → owner ratification with amendments → a separate staged
-enforcement lane).**
+**Status: RATIFIED 2026-12-19 (the owner's brief item 6) and
+IMPLEMENTED 2026-12-20 — the enforcement lane landed as
+[DRIFT-CHECK](DECISIONS.md#drift-check--the-register-drift-enforcement--the-agentsmd-priority-10-correction-2026-12-20-lane-recorded-on-eedrift-check-the-owners-2026-12-19-brief-items-68)
+(`scripts/register-drift-check.sh` riding the docs gate's tail, the
+worst-seek witness riding the replay battery). ONE AMENDMENT over
+this design, the owner's own closing rule: the Tier-2 TRS
+figure row is NOT implemented (unapproved numbers are never
+tests); the TRS residual LABELS were corrected instead. The
+original proposal text follows unchanged, as the ratified design
+of record.**
+
+**Original status (2026-12-19, superseded above): PROPOSAL — design
+only, presented for the owner's ratification. Nothing here was
+implemented, enforced, or wired at that tree; no CI, workflow, or
+automation change landed with that document (all three are
+explicitly owner decisions, out of that lane's scope). On
+ratification the enforcement is its own lane, RED-first, per the
+D2-F-24 precedent (proposal → owner ratification with amendments →
+a separate staged enforcement lane).**
 
 ## 1. The defect class this answers
 

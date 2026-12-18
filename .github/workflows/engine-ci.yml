@@ -44,7 +44,9 @@ on:
       - "docs/engineering-excellence/ALPHA-PORTABLE.md"
       - "docs/engineering-excellence/DECISIONS.md"
       - "docs/engineering-excellence/DEVELOPMENT-PLAN.md"
+      - "docs/engineering-excellence/DRIFT-CHECK-PROPOSAL.md"
       - "docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md"
+      - "docs/engineering-excellence/G01-COOK-BOUNDARY.md"
       - "docs/engineering-excellence/PROGRAM-REGISTER.md"
       - "docs/engineering-excellence/RULINGS.md"
       - "docs/depelim-e6-brief.md"
@@ -3136,14 +3138,18 @@ jobs:
           # 1087/55/64 at ce08038a (the amended head 2076810c
           # docs-only above it, crates byte-identical; the workflow's
           # verbatim command + awk, the log retained at
-          # rebound-evidence/g1-measured-at-ce08038a.log); Windows
-          # composes 1074 -> 1081; the heavy sum 1441 -> 1450. The
-          # sqlite headless lib's +9 (324 -> 333) rides the unpinned
-          # E10 leg — disclosed movement, no census home. NOTE: the
-          # drift-check pin (1079) composes ON TOP at #305's merge —
-          # this branch's chain hop re-measures +1 (expected 1088)
-          # per the standing merge-time composition law.
-          expected=1087
+          # rebound-evidence/g1-measured-at-ce08038a.log); the heavy
+          # sum's rebound share +9. The sqlite headless lib's +9
+          # (324 -> 333) rides the unpinned E10 leg — disclosed
+          # movement, no census home.
+          # (chain hop, 2026-12-18) The #305 merge composition on
+          # main 43942a54: the drift-check witness +1 composed with
+          # the rebound matrix +9 — g1 1079 + 9 = 1088 / Win
+          # 1075 + 7 = 1082 / the heavy sum 1442 + 9 = 1451 —
+          # MEASURED at the merged tree per the standing
+          # merge-time composition law (the log retained at
+          # rebound-evidence/g1-measured-at-chainhop.log).
+          expected=1088
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3162,7 +3168,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1081 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1082 ;;
           esac
           expected_ignored=55
           expected_results=64
