@@ -10,7 +10,8 @@
 //! graphics/presentation queues, swapchain with out-of-date/suboptimal/
 //! minimization handling; a depth-correct 3D scene with a 6-DoF camera
 //! (camera policy lives in the application, not here); a minimal
-//! GLSL→SPIR-V path (naga at build time, T-05); GPU timestamps, CPU-side
+//! WGSL→SPIR-V path (the hand-rolled engine-wgslc at build time, depelim
+//! E-6); GPU timestamps, CPU-side
 //! stats, validation-layer routing through engine-core's Diagnostics
 //! tradition, and a minimal bitmap-font debug overlay.
 //!

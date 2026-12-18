@@ -4,8 +4,8 @@
 //! Why these exist: `engine-renderer`'s own
 //! [`PresentModePreference`]/[`ValidationPreference`] are the
 //! historical option types, but that crate resolves through the
-//! `presentation` feature (E10: SDL, ash, and the naga shader build
-//! ride its edge). A headless consumer —
+//! `presentation` feature (E10: SDL and the renderer's shader build
+//! ride its edge; ash left at E-5, naga at E-6). A headless consumer —
 //! `--demo-persist <dir> --headless`, the `--sim` battery, the save/replay
 //! selftests — still PARSES the same command lines (the typed CLI's
 //! refusals are byte-identical in every configuration), and the

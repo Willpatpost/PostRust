@@ -71,21 +71,38 @@ engine-animation = { path = "../engine-animation" }
 # SPIR-V emitter — byte-identical to the pinned naga 29.0.4's spv-out
 # for the corpus (the E6-4 digest ledger + the oracle's byte-equality
 # leg hold the proof at every head). build.rs parses and emits every
-# shader through it. naga RETIRED from the build path here (its last
-# build-graph role); it remains a dev-dependency below as the oracle's
-# reference emitter and the spv-in re-parse of the orientation and
-# invariance witnesses, until the E6-5 removal.
+# shader through it. naga RETIRED from the build path at E6-4 and from
+# the whole dependency graph at E6-5 (the dev-side oracle arms retired
+# or converted to the recorded-digest form — see [dev-dependencies]).
 engine-wgslc = { path = "../engine-wgslc" }
 
 [dev-dependencies]
-# The frontend is exercised by its own crate tests; the cross-validation
-# oracle in tests/wgslc_oracle.rs consumes it here without adding naga
-# to any new dependency graph.
+# The frontend + emitter are exercised by their own crate tests; the
+# recorded-digest byte-equality oracle (tests/wgslc_spv_oracle.rs)
+# consumes the crate here. The E6-2 cross-validation oracle
+# (tests/wgslc_oracle.rs) RETIRED at E6-5 with naga — its contract
+# moved to the build-time layout_pins byte-identity (build.rs asserts
+# it on every build) and the host mirrors in vulkan.rs that assert
+# against the generated constants.
 engine-wgslc = { path = "../engine-wgslc" }
-# Test-side re-parse of the build-emitted SPIR-V (the orientation
-# corrective's A4 pin) and the E6-3 oracle's reference emission: the
-# SAME pinned naga, with the spv-in and spv-out frontends/backends.
-naga = { version = "=29.0.4", features = ["spv-in", "spv-out", "wgsl-in"] }
+# (depelim E-6, phase E6-5) naga is REMOVED: the build emits through
+# engine-wgslc (E6-4, byte-identical — the digest pins in
+# tests/wgslc_spv_oracle.rs carry the contract at every head), and the
+# E6-5 disposition retired the remaining naga-consuming arms: the
+# oracle's live-compare + structural legs (the recorded-digest leg
+# stays) and the orientation/invariance witnesses' spv-in re-parse
+# preludes (their raw word-scan pins ARE the semantics). The lock
+# drops naga and its remaining tree with this removal.
+
+# (depelim E-6, phase E6-1) The cross-validation oracle ran as a
+# harness=false test target: it executed during `cargo test -p
+# engine-renderer` but emitted no `test result:` line, so the renderer
+# shard's pinned counts held. The wgslc_spv_oracle target keeps that
+# form (the recorded-digest byte-equality gate).
+[[test]]
+name = "wgslc_spv_oracle"
+path = "tests/wgslc_spv_oracle.rs"
+harness = false
 
 [target.'cfg(unix)'.dependencies]
 # The same console-build enabler engine-shell carries (Stage 1's
@@ -97,16 +114,4 @@ naga = { version = "=29.0.4", features = ["spv-in", "spv-out", "wgsl-in"] }
 # must be carried here too. Inert on Windows.
 sdl3-sys = { version = "=0.7.2", default-features = false, features = ["sdl-unix-console-build"] }
 
-# (depelim E-6, phase E6-1) The cross-validation oracle runs as a
-# harness=false test target: it executes during `cargo test -p
-# engine-renderer` but emits no `test result:` line, so the renderer
-# shard's pinned counts hold.
-[[test]]
-name = "wgslc_oracle"
-path = "tests/wgslc_oracle.rs"
-harness = false
 
-[[test]]
-name = "wgslc_spv_oracle"
-path = "tests/wgslc_spv_oracle.rs"
-harness = false

@@ -23,7 +23,8 @@
 #   3. local-only (the headless local-only product shape):
 #      cargo tree -p engine-slice -e normal --prefix none \
 #        --no-default-features
-#   4. default incl. build-deps (the naga shader-compiler shape):
+#   4. default incl. build-deps (the shader-compiler build shape —
+#      engine-wgslc since E6-4; formerly naga):
 #      cargo tree -p engine-slice -e normal,build --prefix none
 #   5. Cargo.lock unique externals (every platform's resolution —
 #      the lock is the registry footprint of record).
@@ -235,8 +236,9 @@ expected_local=0
 # (e6-4 lease, 2026-12-17) naga retired from [build-dependencies] (dev-only
 # until E6-5): the build-tree shape drops 43 -> 12 (MEASURED at d77bdd7f).
 expected_builddeps=12
-# (e6-4 lease, 2026-12-17) two glsl-in-only transitives leave the lock: 52 -> 50.
-expected_lock=50
+# (e6-5 lease, 2026-12-17) NAGA ITSELF LEAVES the lock (the arc's
+# final removal; the transitives follow): 50 -> 18 (MEASURED at 439c6aa0).
+expected_lock=18
 
 echo "dependency census (depelim E-4):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"

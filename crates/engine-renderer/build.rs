@@ -16,11 +16,13 @@
 //! head equals the pins in both profiles (the difference is debug
 //! names, semantically inert — the release battery and the lavapipe
 //! legs stay green).
-//! naga remains a DEV-dependency of this crate only, as the oracle's
-//! reference emitter and the spv-in re-parse of the orientation and
-//! invariance witnesses; its removal from the dev graph is E6-5's
-//! (with the owner's physical pixel-identity rig gate before any
-//! merge). The permanent shader-toolchain decision remains deferred.
+//! (E6-5) naga is REMOVED entirely: the dev-side oracle arms retired
+//! or converted to the recorded-digest form (the digest pins carry
+//! the byte contract), and the witnesses' raw word-scan pins stand
+//! alone. The owner's physical pixel-identity rig gate
+//! (docs/engineering-excellence/E65-PIXEL-IDENTITY-RIG.md) precedes
+//! that removal's merge. The permanent shader-toolchain decision
+//! remains deferred.
 //!
 //! P4 S5 — shader build-time composition (design §6.3): the pinned
 //! naga's wgsl-in has no include/preprocessor facility, so the nine

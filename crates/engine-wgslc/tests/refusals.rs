@@ -306,3 +306,35 @@ fn errors_name_the_file_and_the_source_line() {
     assert_eq!(error.rule, "refuse/switch");
     assert_eq!((error.line, error.column), (2, 3));
 }
+
+/// (E6-5, the #290 review's tracked item) Integer `/` and `%` refuse
+/// at EMISSION with a located rule — the corpus never reaches them,
+/// and naga's own shape wraps them in synthesized helper functions
+/// (`naga_div`/`naga_mod`) that are outside the mapped surface. This
+/// witness pins the refusal so a silent `OpSDiv`/`OpUDiv`/`OpSRem`
+/// emission cannot regress in unnoticed: an integer divide that
+/// starts emitting plain SPIR-V division changes semantics on the
+/// min/max clamp contract and must be a reviewed decision, never an
+/// accident.
+#[test]
+fn integer_division_and_remainder_refuse_at_emission() {
+    let source = "fn f(a: i32, b: i32) -> i32 {\n    return a / b;\n}\n";
+    let module = engine_wgslc::parse(source).expect("the frontend accepts integer division");
+    let error = engine_wgslc::emit(&module, source)
+        .expect_err("integer division must refuse at emission, not emit OpSDiv");
+    assert_eq!(error.rule, "emit/invalid-ir", "{error}");
+    assert!(
+        error.message.contains("integer division"),
+        "the refusal names the construct: {error}"
+    );
+
+    let source = "fn f(a: u32, b: u32) -> u32 {\n    return a % b;\n}\n";
+    let module = engine_wgslc::parse(source).expect("the frontend accepts integer remainder");
+    let error = engine_wgslc::emit(&module, source)
+        .expect_err("integer remainder must refuse at emission, not emit OpSRem");
+    assert_eq!(error.rule, "emit/invalid-ir", "{error}");
+    assert!(
+        error.message.contains("integer remainder"),
+        "the refusal names the construct: {error}"
+    );
+}

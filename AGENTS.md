@@ -53,10 +53,15 @@ OWNER-RATIFICATION marker - never proceed silently.
     registry names (`sdl3`, `sdl3-sys` — four declarations across
     engine-renderer and engine-shell, the SDL3 owner carve) resolving to
     four crates transitive (`bitflags` and `libc` ride the SDL chain);
-    `naga` stays dev-side only (the E-6 oracle) and the vendored-SDL C
+    `naga` is fully removed at the E-6 candidate (#291 — the E6-5
+    removal; the byte-identity proof retired its last graph role, the
+    dev-side oracle) and the vendored-SDL C
     toolchain rides the build transitively. The checked source is
     `scripts/dep-census.sh` (five scopes, exit-gated in CI — currently
-    4/4/0/12/50, re-measured 2026-12-20): direct names, declarations and
+    4/4/0/12/18 at this E-6 candidate head, re-measured 2026-12-18
+    (the E6-5 naga removal, branch-side; main reads 4/4/0/12/50 at
+    `7bc43b19` until #291's merge moves it to the same 18)): direct
+    names, declarations and
     transitive scope are different counts and the census distinguishes
     them; a NEW dependency is an owner decision, never a lane's
     convenience (the hand-roll precedents: the engine has hand-rolled

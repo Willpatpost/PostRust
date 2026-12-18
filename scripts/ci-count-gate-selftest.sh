@@ -922,7 +922,8 @@ n=$(printf '%s\n' "$listed" | grep -c .)
 # 51e6e861. The literals must stay present + aligned in the workflow.
 # (E6-3, 2026-12-17) The emitter battery: 30 -> 39 passed, 6 -> 7 result lines.
 # (E6-4 lease, 2026-12-17) The hash-order witness: 39 -> 40.
-for lit in 'WGLSC COUNT MISMATCH: $passed != 40' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 7'; do
+# (E6-5 lease, 2026-12-17) The div/rem refusal witness: 40 -> 41.
+for lit in 'WGLSC COUNT MISMATCH: $passed != 41' 'WGLSC IGNORED MISMATCH: $ignored != 0' 'WGLSC RESULT-LINE MISMATCH: $results != 7'; do
   if grep -qF "$lit" "$wf"; then note "the wgslc census literal present: $lit"
   else failed "the wgslc census literal ABSENT from the workflow: $lit"; fi
 done
