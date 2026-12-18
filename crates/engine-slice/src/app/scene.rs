@@ -2435,11 +2435,17 @@ mod tests {
     /// behind this test boundary; NO live semantics change, NOTHING
     /// enforced): the reparent's own calculation — old world under
     /// the old parent, the world-preserving local under the new
-    /// parent, DECOMPOSED to stored Euler + signed scales, the world
-    /// REBUILT, and the four INDEPENDENT metrics compared (position
-    /// [the ∞-norm per axis], orientation [the rotation-matrix
-    /// cell-max], scale [the per-axis column-norm difference], shear
-    /// [the normalized column-dot]) — local vs world separated. The
+    /// parent, DECOMPOSED to a signed scale (the column norms signed
+    /// by the dominant entry) + the rotation MATRIX (no Euler
+    /// extraction — the orientation metric compares the matrix
+    /// directly; the rebuild's Euler arm is the identity by
+    /// construction), the recomposed world computed, and the four
+    /// INDEPENDENT metrics compared (position [the ∞-norm per
+    /// axis], orientation [the rotation-matrix cell-max], scale
+    /// [the per-axis column-norm difference], shear [the normalized
+    /// column-dot]) — the local frame's residual partially separated
+    /// (the supplied-controls closure's local metric; the grid
+    /// reports the world frame). The
     /// case grid: reflections (a negative axis), near gimbal lock
     /// (pitch ±π/2), sheared ancestry (a scaled parent × a rotated
     /// child), real scene magnitudes, AND the owner's supplied
