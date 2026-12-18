@@ -65,6 +65,7 @@ docs/engineering-excellence/ALPHA-PORTABLE.md docs/engineering-excellence/DECISI
 docs/engineering-excellence/DEVELOPMENT-PLAN.md docs/engineering-excellence/DRIFT-CHECK-PROPOSAL.md
 docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md docs/engineering-excellence/G01-COOK-BOUNDARY.md
 docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md
+docs/engineering-excellence/STREET-PLANNING.md
 docs/depelim-e6-brief.md"
 # Reviewed NON-ENTRY pull_request triggers (code, build, and fixture
 # inputs). Every path outside ENTRY_DOCS must appear here or the

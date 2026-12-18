@@ -49,6 +49,10 @@ on:
       - "docs/engineering-excellence/G01-COOK-BOUNDARY.md"
       - "docs/engineering-excellence/PROGRAM-REGISTER.md"
       - "docs/engineering-excellence/RULINGS.md"
+      # (e5, 2026-12-18) The street planning package joins the
+      # watched entry documents with its landing (the drift lane's
+      # #298 lesson: an entry doc lands watched, never retrofitted).
+      - "docs/engineering-excellence/STREET-PLANNING.md"
       - "docs/depelim-e6-brief.md"
   workflow_dispatch:
 
