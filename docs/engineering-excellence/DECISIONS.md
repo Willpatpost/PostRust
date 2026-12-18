@@ -6335,12 +6335,14 @@ closure would be an owner dispatch in the DEAUTH-INPUTDET line:
 
 **Counts (the lease, relayed — never self-pinned):** engine-core
 lib 528/0/2 → **537/0/2** (+9: the tan/hypot/powf contracts,
-budgets and pins); engine-slice lib 663/0/3 → **673/0/3** (+10:
+budgets and pins); engine-slice lib 664/0/3 → **673/0/3** (+9:
 the input_math comparison battery — the aim seam, the sweep
 census, the case-33 free drag, the inverted snap, the case-33
 document, the encoded-documents undo walk, the pose literals, the
-zoom ratio seam, the tie neighborhoods, plus the reshaped zoom
-clamp witness); the headless sqlite leg **unmoved at 324/0/2**
+zoom ratio seam, and the tie neighborhoods; the reshaped zoom
+clamp witness is a pre-existing test, net zero in the count — the
+review's LOW-1 fold, the base re-measured 664); the headless
+sqlite leg **unmoved at 324/0/2**
 (the input_math module is presentation-gated; verified at the base
 too). The g1 composition is MEASURED with the workflow's verbatim
 command and relayed (the log retained with the lane's evidence).
