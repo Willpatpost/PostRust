@@ -3195,7 +3195,16 @@ jobs:
           # 1101 -> 1103 / Win 1095 -> 1097 / heavy 1464 -> 1466,
           # the ignored sum 76 -> 79 — PENDING THE MEASUREMENT at
           # the merged tree per the lease law.
-          expected=1103
+          # (e1 authored-repair, 2026-12-18) The three handoff-21814363
+          # blockers' witnesses +14 platform-uniform (presentation-
+          # gated slice-lib: 3 RED + 4 hub battery + 7 service,
+          # name-exact): MEASURED 1117/58/64 at 64490447 off main
+          # 21814363 (the workflow's verbatim command + awk,
+          # render_mip_levels present; the log retained at
+          # e1-evidence/g1-part1.log); Windows composes +14
+          # (1097 -> 1111); the heavy sum 1466 -> 1480. The core
+          # shard + renderer + sqlite unmoved (slice-lib alone).
+          expected=1117
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3214,7 +3223,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1097 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1111 ;;
           esac
           expected_ignored=58
           expected_results=64

@@ -6691,6 +6691,211 @@ arena, the garage — the charter's untouched class); the WGSL
 Windows/macOS protocol legs (MARKED OPEN, the commands in the
 banner).
 
+## E1-AUTHORED-WORK-REPAIR — the baseline reconciliation + the history durability propagation + the zoom-clamp restoration (2026-12-18, lane-recorded on `ee/authored-repair` off main `21814363`; the owner-adopted handoff-21814363's first lane, brief "First protect authored work")
+
+**The scope.** The handoff's three new decisions as ONE lane,
+RED-first from `evidence/diagnostics.patch` (verified applying
+clean at `21814363`; its three failing witnesses —
+`review218_repeat`, `review218_repeat_repair`,
+`review218_scale_fault` — captured BEFORE any fix, the logs at
+`~/.local/state/opencode/e1-evidence/red-at-21814363*.log`): N1
+the baseline-skip release blocker (a repeated edit disappears
+after Save: Undo updates the working value while the saved
+baseline keeps the pre-undo value, the re-entry compares clean
+against the STALE baseline, the Save flush's clean-skip pushes
+nothing, the durable object reverts to the undo's write), N2 the
+uncertain-commit blocker (a SQLite commit failure DURING a scale
+Undo returned `applied=true`, dropped depth 1→0 and left
+`recovery_required` — the durability result was discarded on the
+Rotate/Scale history arms), N3 the zoom-clamp test-strength
+restoration (the #309 reshape replaced the exact clamp assertions
+with one-ulp tolerances — SUPERSEDES the pr309 reviewer's
+"no teeth lost" judgment; the owner rules the strict checks return
+in exact-parameter form).
+
+**Ruling 1 — N1, the affected-field baseline reconciliation.**
+On every ACCEPTED history update the saved baseline of exactly the
+AFFECTED field follows the working value the step restored
+(`edit.rs` gains `mark_rotation_saved`/`mark_scale_saved` beside
+the reparent's existing `mark_translation_saved`; the hub's
+`absorb_history_outcome` calls them beside the per-field restores).
+The service made the restored value durable (the step is only
+reported applied on a confirmed acceptance or a VERIFIED no-op —
+ruling 2), so the baseline always names the value the journal head
+stores for the field; the re-entry that follows compares honestly
+DIRTY and the Save flush's clean-skip (`hub/project.rs` — needed
+NO change: the reconciliation restores its honesty) flushes it.
+The reconcile touches ONLY the affected field — the other fields'
+pending drafts survive the step (the owner's
+affected-fields-only law; a whole `mark_saved` at the absorb would
+lie clean over a still-pending draft — the wrong-fix shape the
+`e1_history_reconcile_touches_only_the_affected_field` witness's
+teeth pin, FAILING under a whole-`mark_saved` mutation probe). The
+non-held object's stash arm already reconciled honestly (the
+entry's field reverts; an entry equal to the durable document
+retires) — the defect was exclusively the HELD object's
+`saved_*` baselines.
+
+**Ruling 2 — N2, the durability propagation + the advancement
+law.** EVERY history arm of `apply_history_inverse`/
+`apply_history_forward` returns the append's durability result:
+`None` ONLY for a VERIFIED no-op (the journal head already stores
+the value the step restores — `same_encoding` under
+`head_stores_document`), `Some(AppendOutcome)` for a real append
+(Move already carried it through `require_accepted`; Rotate and
+Scale gained it — the `.map(|_| None)` discards removed; Reparent
+already carried it; the structural Create/Remove arms gained the
+accepted-receipt threading through `remove_object_inner`/
+`restore_object_inner`, their non-accepted outcomes having always
+refused through `require_accepted` BEFORE any advance could claim
+them). The `undo()`/`redo()` advancement law: the stacks move ONLY
+on `None` or `Some(Accepted)` — an uncertain or stale append
+returns `ServiceError::Durability` carrying the raw outcome (the
+step is never reported applied on an outcome the journal did not
+confirm), the op is RETAINED exactly where it was, the write
+channel stays closed (`absorb_outcome`'s existing law: `Unknown`
+marks the recovery obligation, both close until reopen), and
+reopen is the only exit: the journal's head IS the reconciliation,
+the recovered tail serves the same op, and the retried step
+applies. The hub surfaces the explicit uncertainty in the error
+line ("the scene save outcome is uncertain (…). Reopen the project
+to recover it") and never calls the absorb on a refused step — the
+machine, its pending stash, and the visible value stay
+bit-identical across the failed call (no draft loss; a LIFO
+derivation recorded at the hub witness: the Save that makes an op
+real flushes every pending entry, and any later draft's own newer
+op pops first as a verified no-op — so at the moment a mid-undo
+fault can fire the machine provably holds no pending draft ABOVE
+it, and the failed step itself changes nothing).
+
+**Ruling 3 — N3, the zoom-clamp restoration (the arithmetic
+reason).** `NavCamera::zoom` now RETURNS the clamped distance it
+placed at — the clamp's own output, bit-exact at the budget's
+bounds — and the witness pins THREE exactnesses: (a) the CLAMPED
+PARAMETER exactly (`MIN_ORBIT_DISTANCE`/`MAX_ORBIT_DISTANCE` by
+bits — no tolerance), (b) the POST-PLACEMENT POSE bit-exactly
+against the placement's own inputs (the aim captured at the caller
+BEFORE the zoom, re-composed through `place`'s own fixed-order
+arithmetic over `camera_forward`'s bit-portable FDLIBM `sin_cos` —
+no aim round-trip, no host bit-luck), and (c) the post-placement
+SEPARATION enumerated over the honest set — the bound AND BOTH ITS
+NEIGHBORS. The arithmetic reason (the owner's own ruling
+grounding): at 0.5 — a power-of-two binade boundary — the f32
+spacing below (2⁻²⁵) is HALF the spacing above (2⁻²⁴), so "one ulp
+of 0.5" measured upward covers TWO representable steps below the
+boundary; `place` puts the eye at `target − forward · clamped`
+with one rounding per axis, so the recomputed separation can land
+one representable step off the clamped parameter in either
+direction — which is why #309's one-ulp tolerance read as weakened
+(its ulp admits both neighbors around the boundary asymmetry) and
+why the exactness lives on the PARAMETER with the separation
+enumerated ({0.5−2⁻²⁵, 0.5, 0.5+2⁻²⁴} at the near bound; both
+neighbors ±2⁻¹⁸ at 48). A removed or inverted clamp saturates
+orders of magnitude away and fails every pin. Never adjusted to
+hide a regression: the pins were run and confirmed before landing
+(the witness green at the head, the separation values measured,
+not assumed).
+
+**Ruling 4 — the superseded dirty-flag assertions (three existing
+witnesses truthed, ZERO weakened).** The pre-N1 semantics the M3/
+M4/working-flow witnesses asserted — "the dirty flag tracks the
+SAVE gesture," dirty=true over a value the journaled inverse had
+already made durable — was the stale-baseline observable the
+release blocker rode (`the_m3_exit_demonstration…`'s post-redo
+`assert!(dirty)`, `the_m4_undo_history_survives_the_restart`'s two
+post-inverse `assert!(dirty)`s, and
+`the_translation_field_edits_the_selected_object…`'s post-undo
+`assert!(dirty)` — the last's own comment recording "the deeper
+'dirty tracks the journal head' question" as an open residual:
+N1 IS that ruling landing). Each flipped to the honest clean
+assertion with the N1 reason at the site; every other assertion in
+those witnesses unchanged. The `consequence_key…should_panic`
+release-profile failure in the lane's first (non-canonical)
+release runs is the witness's own documented DEBUG-ONLY design
+(`debug_assert!` compiles out in release) — a measurement
+composition note, not a defect; the canonical g1 composition is
+debug.
+
+**Ruling 5 — the seams actually touched (a charter disclosure).**
+The chartered seam list named `edit.rs`, `hub/project.rs`,
+`service/edits.rs`, `nav.rs`, and the two test files. The ruled
+fix shapes required two adjacent composition points the list did
+not enumerate: `hub.rs` (the `absorb_history_outcome` call site —
+the per-field reconciles are edit.rs law but the hub is the one
+composition place that knows a history step was accepted) and
+`hub/run/editor_input.rs` (the ruling-4 truth-up alone).
+`hub/project.rs` needed NO change (ruling 1). One writer per file
+held throughout; no sibling lane's seam list includes either file
+(E2–E8 are queued behind the sync pause; E9 is orchestrator-level).
+
+**The teeth (the owner's "design the batteries accordingly").**
+Mutation probes at the worktree, logs retained at
+`~/.local/state/opencode/e1-teeth/`: (A) the three reconciles
+removed → `e1_repeated_edits…`, `e1_redo_reconciles…`,
+`review218_repeat`, `review218_repeat_repair` all FAIL; (A2) the
+whole-`mark_saved` wrong fix → `e1_history_reconcile_touches_only_
+the_affected_field` FAILS (the held rotation draft dropped,
+reopened [0,0,0] vs [0.3,0,0]); (B) the Rotate/Scale threading +
+advancement law reverted to the base defect → `review218_scale_
+fault` + all six uncertain/stale/no-op service witnesses FAIL
+while the reparent/structural witnesses stay green (they pin the
+pre-existing fail-closed arms — their passing under the probe is
+the proof they never depended on the new law). The N1 and N2
+witness sets fail independently under their own probes (no
+cross-carried vacuity).
+
+**The coverage.** N1: translation/rotation/scale (the per-group
+repeat matrix `e1_repeated_edits_survive_save_undo_reentry_for_
+every_group`) + undo AND redo (`e1_redo_reconciles_the_saved_
+baseline`) + multi-selection and the affected-fields-only law
+(`e1_history_reconcile_touches_only_the_affected_field` — the held
+draft AND the stashed draft both survive a translation undo's
+reconcile) + ACTUAL reopen (every witness's oracle) + ordinary
+editing (`review218_repeat`) + legacy repair
+(`review218_repeat_repair`, the zero-scale history restoration and
+its visible warning untouched — the TRS-EXP item-3 law rides). N2:
+accepted / verified-no-op / uncertain / stale-rejected appends
+(`e1_accepted_and_verified_noop…`, `review218_scale_fault` +
+`e1_uncertain_commit_during_scale_undo_recovers_and_retries` /
+`e1_uncertain_commit_during_{rotate,reparent,structural,scale-
+redo}…` / `e1_stale_parent_during_scale_undo…`), each with the
+recovery (close → reopen → the head's truth) and the retry (the
+recovered tail serves the same op; the redo branch re-arms); the
+hub composition witness `e1_uncertain_commit_during_undo_reports_
+recovery_and_keeps_the_machine` drives the REAL writer fault
+through the hub's own undo gesture (the new test-only
+`arm_writer_commit_fault_for_test` seam, the
+`enter_uncertain_commit_for_test` precedent's own shape).
+
+**The gates + the count lease (all MEASURED at the fix head, the
+logs at `~/.local/state/opencode/e1-evidence/`).** fmt 0; clippy ×3
+0 (workspace all-targets / slice no-default+sqlite all-targets /
+slice no-default+presentation lib+bins — the sqlite leg required
+the new service witnesses to take the house's
+`#[cfg(feature = "presentation")]` gate and the structural inner
+paths' `AppendOutcome` import to lose its presentation-only
+cfg); engine-core lib **537/0/2 unmoved** (one
+`witness_query_cost` pod-observational timing flake in the first
+full-suite run, the pr294 npc_memory class — 3/3 green isolated,
+zero engine-core bytes in the diff); slice lib **701/0/3** (base
+687 + the 14 name-exact); slice sqlite headless **335/0/2**
+(movement 0 — the new witnesses are presentation-gated); both
+RUSTDOCFLAGS="-D warnings" doc legs 0; docs gate 0;
+count selftest 0. **g1 with the workflow's VERBATIM command + its
+own awk (render_mip_levels present): 1117 passed / 58 ignored /
+64 result lines, ZERO failures, both cargo legs exit 0** — main
+21814363's 1103/58/64 + **14 passed / 0 ignored / 0 result lines**,
+the 14 name-exact new lib witnesses (3 RED + 4 hub battery + 7
+service), platform-uniform (all presentation-gated, no cfg(unix)
+arms; Windows composes from its own base +14; the heavy sum keys
+on the Linux leg). The log retained (`g1-part1.log`); the pin is
+the ORCHESTRATOR's from these numbers, never the lane's. A
+measurement-composition note for the reviewers: the lane's first
+lib runs were `--release`, where the
+`consequence_key…should_panic` witness's documented DEBUG-ONLY
+design (a `debug_assert!` guard) reads as a failure — the
+canonical g1 composition is debug, where it passes.
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

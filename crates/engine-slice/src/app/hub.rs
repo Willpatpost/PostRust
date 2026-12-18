@@ -559,6 +559,13 @@ impl ProjectScreen {
         if let Some(pose) = outcome.translation {
             if outcome.object == Some(self.edit.held()) {
                 self.edit.restore(pose);
+                // N1 (the baseline reconciliation, handoff-21814363):
+                // the accepted step made this translation durable, so
+                // the field's saved baseline follows it — ONLY this
+                // field (the owner's affected-fields-only law: the
+                // rotation and scale drafts keep their own
+                // working-vs-saved state across a translation step).
+                self.edit.mark_translation_saved();
             }
         } else if let Some(id) = outcome.object {
             match self.service.object_with(id) {
@@ -599,21 +606,31 @@ impl ProjectScreen {
         {
             self.composition.stale = true;
         }
-        // GIZMO-2: the per-field machine restores — a Rotate step
+        // GIZMO-2 + N1: the per-field machine restores — a Rotate step
         // restores the working rotation when it names the held
         // object, a Scale step the working scale (a step restores
-        // exactly the field its op recorded; the durable revision
-        // the service applied is already the machine's new saved
-        // value, so no staleness and no dirty residue follow).
+        // exactly the field its op recorded). The service applied
+        // the same value durably, so the restored field's saved
+        // BASELINE reconciles to it (the field-wise N1 law — the
+        // baseline always names the value the journal head stores
+        // for the field; without the reconcile a repeated edit
+        // compares clean against the STALE pre-step baseline and
+        // the save gesture's clean-skip silently drops it, the
+        // release blocker's own shape). The step is only reported
+        // applied on a confirmed acceptance or a VERIFIED no-op
+        // (the service's N2 advancement law), so the reconcile
+        // never adopts an uncertain value.
         if let Some(rotation) = outcome.rotation
             && outcome.object == Some(self.edit.held())
         {
             self.edit.restore_rotation(rotation);
+            self.edit.mark_rotation_saved();
         }
         if let Some(scale) = outcome.scale
             && outcome.object == Some(self.edit.held())
         {
             self.edit.restore_scale(scale);
+            self.edit.mark_scale_saved();
         }
         // TRS-EXP item 3: the VISIBLE repair warning — a history
         // step that restored a recorded ZERO scale axis (a legacy

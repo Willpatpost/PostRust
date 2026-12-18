@@ -8,7 +8,9 @@ use crate::app::scene::{
     AssetRef, SceneDefinition, SceneObject, composed_winding_sign, composed_world_translation_over,
     triples_bit_identical,
 };
-#[cfg(feature = "presentation")]
+// N2 (handoff-21814363): the append receipt is no longer a
+// presentation-only concern — the structural inner paths carry it
+// in every composition the service compiles in.
 use engine_persist::AppendOutcome;
 
 /// The reparent's world-preservation tolerance (the owner's
@@ -177,7 +179,7 @@ impl ProjectService {
     /// decode refuses — so the caller detaches the children first
     /// (`set_object_parent` to `None`).
     pub fn remove_object(&mut self, id: u64) -> ServiceResult<SceneObject> {
-        let object = self.remove_object_inner(id)?;
+        let (object, _outcome) = self.remove_object_inner(id)?;
         // (Phase 1, slice e) The forgetting retires the history a
         // RECORD-LESS removal orphans (an undo step for an object
         // that is not there can only refuse); the editor's delete
@@ -197,8 +199,13 @@ impl ProjectService {
 
     /// The removal's inner path (Phase 1, slice e): the structural
     /// append with NO history side effects — the undo machinery's
-    /// application (the op itself moves between the stacks).
-    fn remove_object_inner(&mut self, id: u64) -> ServiceResult<SceneObject> {
+    /// application (the op itself moves between the stacks). N2
+    /// (handoff-21814363): the accepted append's receipt returns
+    /// with the removed value, so the history application carries
+    /// the durability result like every other arm (a non-accepted
+    /// outcome already refuses through `require_accepted` before
+    /// any stack advance could claim it).
+    fn remove_object_inner(&mut self, id: u64) -> ServiceResult<(SceneObject, AppendOutcome)> {
         self.ensure_writable()?;
         let Some(object) = self
             .document
@@ -225,8 +232,8 @@ impl ProjectService {
         successor.remove(id).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
-        Self::require_accepted(self.append_structural_document(&successor)?)?;
-        Ok(object)
+        let outcome = Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok((object, outcome))
     }
 
     /// D3: restores a previously-removed object at its ORIGINAL id —
@@ -239,6 +246,14 @@ impl ProjectService {
     /// restored id cannot collide with any id minted in between
     /// (the undo-of-a-removal-after-a-later-allocation guarantee).
     pub fn restore_object(&mut self, object: SceneObject) -> ServiceResult<()> {
+        self.restore_object_inner(object).map(|_| ())
+    }
+
+    /// The restoration's inner path (N2, handoff-21814363): the
+    /// accepted append's receipt returns for the history
+    /// application's durability propagation (a non-accepted outcome
+    /// refuses through `require_accepted` before any advance).
+    fn restore_object_inner(&mut self, object: SceneObject) -> ServiceResult<AppendOutcome> {
         self.ensure_writable()?;
         let successor = self
             .document
@@ -246,8 +261,7 @@ impl ProjectService {
             .map_err(|error| {
                 ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
             })?;
-        Self::require_accepted(self.append_structural_document(&successor)?)?;
-        Ok(())
+        Self::require_accepted(self.append_structural_document(&successor)?)
     }
 
     /// D3: selects one object by its stable ID — the outliner's row
@@ -1043,6 +1057,37 @@ impl ProjectService {
         }
     }
 
+    /// TEST-ONLY (N2, handoff-21814363 — the uncertain-commit DURING
+    /// a history operation): swaps the service's OWN writer for a
+    /// commit-failure-armed medium, so the NEXT append any history
+    /// arm drives (an undo/redo's inverse or forward application)
+    /// hits the real `Unknown{CommitUncertain}` seam exactly as the
+    /// release blocker's probe armed it — the append absorbs
+    /// honestly (recovery obligation set, write channel closed) and
+    /// the step's advancement law gets the raw outcome to refuse
+    /// on. The old writer is dropped (its connection closes before
+    /// the faulted handle takes the journal's lock). The
+    /// presentation composition alone (the hub battery is its
+    /// consumer; the service battery arms the same fault directly).
+    #[cfg(all(test, feature = "presentation"))]
+    pub(crate) fn arm_writer_commit_fault_for_test(&mut self) -> ServiceResult<()> {
+        use engine_persist::{
+            SqliteFaultAction, SqliteFaultControl, SqliteFaultPoint, SqliteMedium,
+            SqliteMediumConfig,
+        };
+        let fault = SqliteFaultControl::new().arm(
+            SqliteFaultPoint::CommitFailure,
+            SqliteFaultAction::InjectError,
+        );
+        self.writer = SqliteMedium::open_with(
+            self.root().join("store.db"),
+            &SqliteMediumConfig::default(),
+            Some(fault),
+        )
+        .map_err(|error| ServiceError::Refusal(format!("open project database: {error}")))?;
+        Ok(())
+    }
+
     /// The offerable undo depth (in-session stack + recovered tail).
     #[cfg(feature = "presentation")]
     pub fn undo_depth(&self) -> usize {
@@ -1085,6 +1130,17 @@ impl ProjectService {
     /// op's before-value becomes a new authored revision, then the
     /// in-memory stack/tail advances. A refused append retains the
     /// history exactly as it was.
+    ///
+    /// N2 (the uncertain-commit repair, handoff-21814363): the
+    /// stacks advance ONLY on a confirmed acceptance or a VERIFIED
+    /// no-op — an uncertain or stale append returns
+    /// [`ServiceError::Durability`] carrying the raw outcome (the
+    /// step is never reported applied on an outcome the journal did
+    /// not confirm), the op is RETAINED exactly where it was, the
+    /// write channel stays closed (`Unknown` additionally marks the
+    /// recovery obligation), and reopen is the only exit: the
+    /// journal's head is the reconciliation, and the recovered tail
+    /// serves the same op again once the session reopens clean.
     #[cfg(feature = "presentation")]
     pub fn undo(&mut self) -> ServiceResult<HistoryOutcome> {
         self.ensure_writable()?;
@@ -1104,6 +1160,14 @@ impl ProjectService {
             });
         };
         let durability = self.apply_history_inverse(&op)?;
+        // The N2 advancement law: confirmed acceptance or verified
+        // no-op alone moves the history — anything else is a
+        // durability outcome the caller must reconcile, never a
+        // claimed step.
+        match durability {
+            None | Some(AppendOutcome::Accepted { .. }) => {}
+            Some(other) => return Err(ServiceError::Durability(other)),
+        }
         if self.ops.can_undo() {
             let popped = self.ops.undo().expect("the peeked undo op is present");
             debug_assert_eq!(popped, op);
@@ -1143,7 +1207,11 @@ impl ProjectService {
 
     /// One journaled redo step — the forward transaction over the
     /// op-stack's one redo branch (a recovered tail served onto it
-    /// by undo included).
+    /// by undo included). N2: the same advancement law as
+    /// [`Self::undo`] — a confirmed acceptance or a verified no-op
+    /// alone re-applies the step; an uncertain or stale append
+    /// returns the durability outcome with the redo branch
+    /// untouched.
     #[cfg(feature = "presentation")]
     pub fn redo(&mut self) -> ServiceResult<HistoryOutcome> {
         self.ensure_writable()?;
@@ -1158,6 +1226,11 @@ impl ProjectService {
             });
         };
         let durability = self.apply_history_forward(&op)?;
+        // The N2 advancement law (undo's own record).
+        match durability {
+            None | Some(AppendOutcome::Accepted { .. }) => {}
+            Some(other) => return Err(ServiceError::Durability(other)),
+        }
         let popped = self.ops.redo().expect("the peeked redo op is present");
         debug_assert_eq!(popped, op);
         let object = op.object();
@@ -1196,6 +1269,17 @@ impl ProjectService {
     /// guarantees any later parenting was already undone, so the
     /// in-use refusal cannot fire); a removal's inverse RESTORES the
     /// recorded value verbatim at its original id.
+    ///
+    /// N2 (the durability propagation, handoff-21814363): EVERY arm
+    /// returns the append's durability result — `None` only for a
+    /// VERIFIED no-op (the journal head already stores the value the
+    /// step restores, so nothing appended and nothing is owed),
+    /// `Some(AppendOutcome)` for a real append. A non-accepted
+    /// outcome (stale or uncertain) surfaces through
+    /// [`ServiceError::Durability`] or the raw receipt, and the
+    /// caller's advancement law refuses to move the stacks on it —
+    /// the step is never reported applied on an outcome the journal
+    /// did not confirm.
     #[cfg(feature = "presentation")]
     fn apply_history_inverse(&mut self, op: &SceneOp) -> ServiceResult<Option<AppendOutcome>> {
         match op {
@@ -1210,10 +1294,10 @@ impl ProjectService {
                 .map(|outcome| outcome.durability),
             SceneOp::Rotate { object, before, .. } => self
                 .set_object_rotation_inner(*object, *before, false)
-                .map(|_| None),
-            SceneOp::Scale { object, before, .. } => {
-                self.apply_history_scale(*object, *before).map(|_| None)
-            }
+                .map(|outcome| outcome.durability),
+            SceneOp::Scale { object, before, .. } => self
+                .apply_history_scale(*object, *before)
+                .map(|outcome| outcome.durability),
             SceneOp::Reparent {
                 object,
                 parent_before,
@@ -1222,8 +1306,10 @@ impl ProjectService {
             } => self
                 .restore_reparent_outcome(*object, *parent_before, *local_before)
                 .map(Some),
-            SceneOp::Create { object } => self.remove_object_inner(object.id).map(|_| None),
-            SceneOp::Remove { object } => self.restore_object(object.clone()).map(|_| None),
+            SceneOp::Create { object } => self
+                .remove_object_inner(object.id)
+                .map(|(_, outcome)| Some(outcome)),
+            SceneOp::Remove { object } => self.restore_object_inner(object.clone()).map(Some),
         }
     }
 
@@ -1233,7 +1319,9 @@ impl ProjectService {
     /// Reparent op's recorded forward pair re-applies verbatim; a
     /// mint's forward RESTORES the recorded value verbatim; a
     /// removal's forward removes again (the LIFO order guarantees
-    /// the in-use refusal cannot fire).
+    /// the in-use refusal cannot fire). N2: every arm carries the
+    /// append's durability result —
+    /// [`Self::apply_history_inverse`]'s own law.
     #[cfg(feature = "presentation")]
     fn apply_history_forward(&mut self, op: &SceneOp) -> ServiceResult<Option<AppendOutcome>> {
         match op {
@@ -1248,10 +1336,10 @@ impl ProjectService {
                 .map(|outcome| outcome.durability),
             SceneOp::Rotate { object, after, .. } => self
                 .set_object_rotation_inner(*object, *after, false)
-                .map(|_| None),
-            SceneOp::Scale { object, after, .. } => {
-                self.apply_history_scale(*object, *after).map(|_| None)
-            }
+                .map(|outcome| outcome.durability),
+            SceneOp::Scale { object, after, .. } => self
+                .apply_history_scale(*object, *after)
+                .map(|outcome| outcome.durability),
             SceneOp::Reparent {
                 object,
                 parent_after,
@@ -1260,8 +1348,10 @@ impl ProjectService {
             } => self
                 .restore_reparent_outcome(*object, *parent_after, *local_after)
                 .map(Some),
-            SceneOp::Create { object } => self.restore_object(object.clone()).map(|_| None),
-            SceneOp::Remove { object } => self.remove_object_inner(object.id).map(|_| None),
+            SceneOp::Create { object } => self.restore_object_inner(object.clone()).map(Some),
+            SceneOp::Remove { object } => self
+                .remove_object_inner(object.id)
+                .map(|(_, outcome)| Some(outcome)),
         }
     }
 }
