@@ -17,6 +17,7 @@ also preserves the historical setup and orchestration instructions.
 | What did the owner authorize? | [Dated rulings](RULINGS.md) |
 | What could a non-destructive asset collector do, and what may it never touch? | [Asset GC design](DECISIONS.md#asset-gc--the-non-destructive-asset-inventory-and-retention-policy-design-2026-12-15) |
 | Where does the source → offline cook → runtime boundary stand, and what did the rendered mip fixture measure? | [G01 cook boundary](G01-COOK-BOUNDARY.md) and [its rulings](DECISIONS.md#g01-cook-boundary--the-sourceoffline-cookruntime-design--the-rendered-mip-fixture--the-one-shop-experiment-2026-12-17-lane-recorded-on-eeg01-cook-the-owners-ruling-6-choose-b) |
+| What did the experimental cook + load path and the per-material sampler prototype deliver, and what do they return for the owner's approval? | [G01 cook boundary §10](G01-COOK-BOUNDARY.md) and [the COOK-EXPERIMENT rulings](DECISIONS.md#cook-experiment--the-experimental-rgba8-cook--load-path--the-per-material-combined-sampler-prototype-2026-12-18-lane-recorded-on-eegraphics-cook-the-pod-brief-item-4--graphics-b-first-slice-the-owners-graphics--b-the-first-cook-and-sampler-slice-authorization) |
 | Which dependencies may change? | [Elimination order, census and Vulkan migration](FUTURE-SCRIPTING-AND-DEPS.md) |
 | How do we qualify a build? | [Portable distribution](ALPHA-PORTABLE.md) and [hardware checklist](ALPHA-PORTABLE.md#windows-and-gpu-checklist) |
 | How do I use the editor? | [Editor roadmap](../EDITOR-ROADMAP.md) and [user guides](../README.md) |

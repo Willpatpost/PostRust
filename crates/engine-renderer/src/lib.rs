@@ -54,6 +54,12 @@
 
 pub mod animation;
 pub mod config;
+// COOK (the graphics-B first slice): the EXPERIMENTAL, in-tree,
+// dependency-free RGBA8 cook + load path — the on-disk layout it
+// emits is a PROPOSAL returned for owner approval (never persisted
+// as project data; no public contract). See the module's doc for
+// the format and the fail-closed bounded-read law.
+pub mod cook;
 pub use vulkan::{descriptors, textures};
 // The embedded 8x8 font table (depelim E-1): the generated const that
 // replaced the font8x8 registry dependency — pub(crate), consumed by
@@ -112,9 +118,9 @@ pub use population_snapshot::{
     write_pose_region_sparse,
 };
 pub use renderer::{
-    AllocationStats, FrameResult, GeometryStats, ProxyDrawMode, ProxyPopulation,
-    RIPPLE_ROUGHEN_GAIN, RIPPLE_UV_GAIN, RenderStats, Renderer, RippleDebugMode, SceneLayer,
-    ShadowMapReadback, SkyFrame,
+    AllocationStats, ExperimentalScenePolicy, FrameResult, GeometryStats, ProxyDrawMode,
+    ProxyPopulation, RIPPLE_ROUGHEN_GAIN, RIPPLE_UV_GAIN, RenderStats, Renderer, RippleDebugMode,
+    SceneLayer, ShadowMapReadback, SkyFrame,
 };
 pub use scene_description::{
     AdmittedPrimitive, AdmittedRegionStatics, AdmittedScene, DrawTable, GroundPlan, GroundRole,

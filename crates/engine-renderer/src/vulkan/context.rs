@@ -1085,6 +1085,7 @@ impl VulkanContext {
     pub(crate) fn attach_scene_resources(
         &mut self,
         program: &crate::scene_description::SceneProgram,
+        policy: crate::renderer::ExperimentalScenePolicy,
     ) -> Result<Option<super::staging::UploadTicketAggregate>, RendererError> {
         if self.corner.is_some() {
             return Err(RendererError::Vulkan(
@@ -1093,7 +1094,7 @@ impl VulkanContext {
                     .into(),
             ));
         }
-        let (resources, ticket) = corner::CornerResources::new(self, program)?;
+        let (resources, ticket) = corner::CornerResources::new(self, program, policy)?;
         self.corner = Some(resources);
         Ok(ticket)
     }

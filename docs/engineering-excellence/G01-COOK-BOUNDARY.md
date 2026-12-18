@@ -266,3 +266,45 @@ separate authorization, NOT this PR's work)
 - Whether the migration ladder's steps dispatch (each its own lane, RED
   first).
 - The street charter's authorization (§8).
+
+## 10. The experimental implementation status (COOK, 2026-12-18 —
+the Pod-brief item 4 slice; see DECISIONS `COOK-EXPERIMENT`)
+
+The owner's "Graphics — B" authorization landed the first executable
+slice of this design, EXPERIMENTAL and in-tree (nothing below is a
+default change or a public contract):
+
+- **The cook + load path** (the ladder's steps 1–2):
+  `engine_renderer::cook` — the offline cook IS the runtime's own
+  pure functions relocated (the central invariant pinned
+  byte-for-byte through a real file, and by the device battery's
+  loaded-vs-re-authored byte-equal captures); `TextureAsset`'s
+  OPTIONAL pre-cooked chain (`None` = the generate-at-attach
+  grandfather, byte-identical — every existing attach unchanged);
+  the bounded fail-closed loader (the #293 law's shape:
+  metadata-first ceiling, capped read, every structural contract
+  typed, the digest + manifest identity checks). **The proposed
+  on-disk layout (the module doc's full `PRCOOK01` specification)
+  is RETURNED FOR OWNER APPROVAL — nothing persisted as project
+  data, no public contract until ratified** (§9's second decision,
+  now concretely before the owner).
+- **The per-material combined-sampler prototype** (§4's option-(b)
+  shape): `Renderer::attach_program_experimental` with
+  `ExperimentalScenePolicy::PerMaterialSamplers` — each material's
+  set carrying its OWN texture's policy sampler, selected once at
+  attachment from the material's texture index, every pass family
+  (main/shadowed/reflection/skinned) following the same table; the
+  landed design byte-identical under `ImmutableFirstAsset`
+  (witnessed). The comparison vs the immutable design (descriptor
+  counts identical, the writes' sampler payload the sole structural
+  delta; memory identical; timing within noise on the software
+  rasterizer) + the residual it surfaced — **the sibling families'
+  shared nearest sampler strands every chain under the LANDED
+  design regardless of storage order** (§1's boundary, one level
+  deeper than the first-asset law) — are the owner's evidence for
+  the §4 ruling.
+- The old failure reproduction (§5's order-B strand law) is
+  PRESERVED whole and green; the legacy corner + orientation
+  captures green at the cook tree; the cross-platform sRGB
+  rounding-boundary byte pins now ride the CI's every-platform
+  batteries (the color_contract byte-pin class).

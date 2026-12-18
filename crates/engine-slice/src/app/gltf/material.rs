@@ -238,6 +238,7 @@ pub(super) fn map_material(factors: &Factors) -> (Material, TextureAsset) {
                 bytes_per_texel: 4,
             },
             role: TextureRole::ProceduralSceneAlbedo,
+            cooked: None,
         },
     )
 }

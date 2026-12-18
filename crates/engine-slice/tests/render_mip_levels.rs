@@ -82,14 +82,17 @@
 //! same functions the runtime uses, which is exactly the boundary
 //! the cook design documents.
 use engine_renderer::lit_scene::{LightParams, Material, lit_surface_color};
+use engine_renderer::proxy_instances::{InstanceTransform, ProxyInstance};
+use engine_renderer::shadows::ShadowBias;
 use engine_renderer::textures::{
     AssetSamplerPolicy, ColorSemantics, Extent2D, MipLevel, TextureRole, generate_mip_chain,
     plan_texture_upload,
 };
 use engine_renderer::{
-    CapturedFrame, DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, LitVertex,
-    OutputTarget, RenderConfig, Renderer, SceneBounds, SceneFrame, SceneMesh, SceneProgram,
-    TextureAsset, TextureExtent, ValidationPreference,
+    CapturedFrame, DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, GroundPlan,
+    GroundRole, LitVertex, OutputTarget, ProxyPopulation, RenderConfig, Renderer, SceneBounds,
+    SceneFrame, SceneMesh, SceneProgram, ShadowFrame, TextureAsset, TextureExtent,
+    ValidationPreference, WetFrame,
 };
 use engine_shell::{DriverPreference, ShellApp, ShellConfig};
 use engine_slice::math::{Mat4, camera_rotation, camera_view, mul, percentile, perspective};
@@ -227,6 +230,7 @@ fn fixture_asset(role: TextureRole, extent: (u32, u32)) -> TextureAsset {
             bytes_per_texel: 4,
         },
         role,
+        cooked: None,
     }
 }
 
@@ -1430,6 +1434,1332 @@ fn one_shop_scene_from_generated_swatches_measures_the_cook_artifacts() {
     );
 }
 
+// ---- the material-specific combined-sampler prototype (COOK, item 4) ----
+
+/// The fixture's REMAPPED storage swap: the SAME three assets with
+/// the pixel art stored FIRST (the G01 fixture's order B storage),
+/// and every material's texture index remapped so EACH WALL KEEPS
+/// ITS MATERIAL — wall 0 keeps world A, wall 1 keeps world B, wall 2
+/// keeps the pixel art (the brief's "swap asset storage order while
+/// remapping references" form). Under a per-material sampler policy
+/// this program renders IDENTICALLY to the canonical storage order;
+/// under the landed first-asset design the swap changes every wall's
+/// filtering (the residual this witness pins).
+const SWAPPED_MATERIAL_TEXTURES: [u32; 3] = [1, 2, 0];
+
+/// The fixture program with EXPLICIT material→texture references
+/// (the remapped-references form; the canonical fixture's
+/// `material i textures asset i` is the identity remap).
+fn fixture_program_remapped(assets: &[TextureAsset], remap: &[u32; 3]) -> SceneProgram {
+    let mut vertices = Vec::new();
+    let mut draws = Vec::new();
+    for material in 0..3 {
+        let start = vertices.len() as u32;
+        vertices.extend(wall_vertices(wall_center(material)));
+        draws.push(start..vertices.len() as u32);
+    }
+    SceneProgram {
+        mesh: SceneMesh { vertices, draws },
+        indexed: None,
+        materials: (0..3)
+            .map(|material| Material {
+                texture: remap[material],
+                specular: [0.05, 0.05, 0.05],
+                shininess: 4,
+            })
+            .collect(),
+        textures: assets.to_vec(),
+        bounds: SceneBounds {
+            min: [-WALL_SPACING - WALL_HALF, -WALL_HALF, 0.0],
+            max: [WALL_SPACING + WALL_HALF, WALL_HALF, 0.0],
+        },
+        ground: None,
+    }
+}
+
+/// The attach seam the corrected-path witness exercises (COOK item
+/// 4's prototype): `per_material = true` selects the EXPERIMENTAL
+/// material-specific combined-sampler attach — each material's set
+/// carrying the sampler its OWN texture's plan asks for, selected
+/// once at attachment from the material's texture index; `false` is
+/// the landed immutable first-asset design.
+///
+/// RED NOTE (this charter's RED commit — the no-op seam, now
+/// CLOSED): at the RED commit both arms routed through the landed
+/// `attach_program` and the witness below failed on exactly the
+/// first-asset law's arms (the stranded deep poses under the
+/// pixel-art-first storage, the bilinear-straddled pixel art under
+/// the world-first storage, and the storage-swap capture divergence
+/// — red-at-legacy-attach.log). THIS commit routes the `true` arm
+/// through `Renderer::attach_program_experimental`; the witness's
+/// LAW (every assertion) is byte-identical across the two commits.
+fn attach_mixed(
+    renderer: &mut Renderer,
+    program: SceneProgram,
+    per_material: bool,
+) -> Result<(), engine_renderer::RendererError> {
+    let policy = if per_material {
+        engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers
+    } else {
+        engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset
+    };
+    renderer
+        .attach_program_experimental(program, policy)
+        .map(|_| ())
+}
+
+/// Selects the pixel-art wall's POLICY-STRADDLING close-pose pixel:
+/// a pixel whose bilinear taps straddle a block-COLOR boundary of
+/// the three-texel block mosaic with near-half weights (the left tap
+/// in one block, the right tap in the next, both rows inside one
+/// block ROW so exactly TWO colors mix), so the NEAREST policy picks
+/// the right block's texel exactly while a LINEAR filter blends the
+/// pair — the discriminant that separates the pixel art's OWN
+/// nearest policy from a first-asset trilinear policy at level 0.
+/// The pure battery pins the pair's actual lit margin on the actual
+/// generated bytes.
+fn select_policy_straddle_pixel(
+    aim: Aim,
+    wall: usize,
+    extent: (u32, u32),
+    base: &[u8],
+) -> Option<((u32, u32), [f32; 2])> {
+    let mut best: Option<(f64, (u32, u32), [f32; 2])> = None;
+    for y in 24..FRAME_SIZE.1 - 24 {
+        for x in 24..FRAME_SIZE.0 - 24 {
+            let Some(uv) = pixel_uv(aim, (x, y), wall) else {
+                continue;
+            };
+            if uv[0] < 0.5 || uv[0] > UV_REPEATS - 0.5 || uv[1] < 0.5 || uv[1] > UV_REPEATS - 0.5 {
+                continue;
+            }
+            let tx = uv[0] as f64 * extent.0 as f64 - 0.5;
+            let ty = uv[1] as f64 * extent.1 as f64 - 0.5;
+            let x0 = tx.floor() as i64;
+            let y0 = ty.floor() as i64;
+            let fx = tx - x0 as f64;
+            // The right tap must start a block (a color boundary),
+            // the weights near half, and the rows inside one block
+            // row (both y taps the same block row).
+            if (x0 + 1) % 3 != 0 || !(0.4..=0.6).contains(&fx) || y0.rem_euclid(3) == 2 {
+                continue;
+            }
+            let left = texel_at(base, extent, x0 as u32, y0 as u32);
+            let right = texel_at(base, extent, x0 as u32 + 1, y0 as u32);
+            if channel_distance(left, right) < 40 {
+                continue;
+            }
+            let score = (fx - 0.5).abs();
+            if best.is_none_or(|(best_score, _, _)| score < best_score) {
+                best = Some((score, (x, y), uv));
+            }
+        }
+    }
+    best.map(|(_, pixel, uv)| (pixel, uv))
+}
+
+/// COOK item 4 — the corrected-path witness: with a material-specific
+/// combined sampler selected once at attachment from the material's
+/// texture index, EACH WALL KEEPS ITS OWN POLICY under BOTH storage
+/// orders — the world walls' chains SERVED at the deep pose under the
+/// pixel-art-first storage too (the #292 strand law flipped), the
+/// pixel-art wall NEAREST at its own block-boundary straddle under
+/// the world-first storage (its own policy, never the first asset's
+/// trilinear), and the two storage forms of the SAME scene content
+/// rendering BYTE-IDENTICAL captures (the storage order is not
+/// visible through per-material selection). The OLD failure
+/// reproduction stays whole in this binary's first device test (the
+/// order-B strand law under the landed immutable design).
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn per_material_sampler_policies_serve_each_wall_under_both_storage_orders() {
+    let _guard = sdl_lock();
+    // The walls' materials are FIXED across both storage forms (the
+    // remap law): wall 0 world A, wall 1 world B, wall 2 pixel art.
+    let wall_assets = [
+        fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT),
+        fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT),
+        fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT),
+    ];
+    let wall_chains: Vec<Vec<MipLevel>> = wall_assets
+        .iter()
+        .map(|asset| {
+            let plan = plan_texture_upload(asset.role, extent_of(asset));
+            if plan.mip_levels > 1 {
+                generate_mip_chain(plan.semantics, ffi_extent(extent_of(asset)), &asset.bytes)
+                    .expect("the generated base is tightly packed")
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    let mut form_captures: Vec<Vec<u8>> = Vec::new();
+    for (form, (assets, remap)) in [
+        ("canonical", (fixture_assets(false), [0u32, 1, 2])),
+        (
+            "swapped+remapped",
+            (fixture_assets(true), SWAPPED_MATERIAL_TEXTURES),
+        ),
+    ] {
+        let mut app = ShellApp::new(ShellConfig {
+            title: "COOK sampler witness".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+        let mut renderer = Renderer::new(
+            app.window(),
+            RenderConfig {
+                demo_scene: DemoScenePreference::Omitted,
+                validation: ValidationPreference::On,
+                replace_pipelines: true,
+                ..Default::default()
+            },
+        )
+        .expect("the renderer constructs");
+        let program = fixture_program_remapped(&assets, &remap);
+        attach_mixed(&mut renderer, program, true).expect("the mixed scene attaches");
+        let census = renderer.allocations();
+        assert_eq!(
+            census.samplers, 3,
+            "form {form}: a mixed per-material scene creates both policy samplers \
+             beside the atlas one"
+        );
+        let _ = app.frame();
+
+        // CLOSE POSE, every wall under its OWN policy: the world
+        // walls bilinear (trilinear at negative LOD), the pixel art
+        // NEAREST at its block-boundary straddle.
+        for (wall, (asset, _)) in wall_assets.iter().zip(&wall_chains).enumerate() {
+            let aim = aim_at([wall_center(wall), 0.0, 0.8], [wall_center(wall), 0.0, 0.0]);
+            let extent = extent_of(asset);
+            let frame = submit_frame_at(&mut renderer, &mut app, aim);
+            let (pixel, uv, expected) = if asset.role == TextureRole::PixelArt {
+                let (pixel, uv) = select_policy_straddle_pixel(aim, wall, extent, &asset.bytes)
+                    .unwrap_or_else(|| {
+                        panic!("form {form}: wall {wall} has no policy-straddle pixel")
+                    });
+                let nearest = nearest_texel(&asset.bytes, extent, uv);
+                (
+                    pixel,
+                    uv,
+                    lit_pixel(decode_rgb(nearest), uv_world(uv, wall), aim.eye),
+                )
+            } else {
+                let (pixel, uv) = select_safe_pixel(aim, wall, extent)
+                    .unwrap_or_else(|| panic!("form {form}: wall {wall} has no safe pixel"));
+                (
+                    pixel,
+                    uv,
+                    lit_pixel(
+                        bilinear_texel(&asset.bytes, extent, uv),
+                        uv_world(uv, wall),
+                        aim.eye,
+                    ),
+                )
+            };
+            let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+            assert!(
+                channel_distance(sampled, expected) <= 2,
+                "form {form} close wall {wall} pixel {pixel:?} uv {uv:?}: the wall's \
+                 OWN policy must sample it (sampled {sampled:?}, expected {expected:?})"
+            );
+            println!(
+                "COOK: form {form} close wall {wall}: sampled {sampled:?} == the wall's \
+                 own-policy oracle"
+            );
+        }
+
+        // DEEP POSE: every WORLD wall's chain SERVED (the 1×1 level)
+        // — under the pixel-art-first storage too (the strand law
+        // flipped by per-material selection).
+        let deep = aim_at([0.0, 0.0, DEEP_DISTANCE], [0.0, 0.0, 0.0]);
+        let frame = submit_frame_at(&mut renderer, &mut app, deep);
+        for (wall, (asset, chain)) in wall_assets.iter().zip(&wall_chains).enumerate() {
+            if asset.role != TextureRole::WorldMaterial {
+                continue;
+            }
+            let Some(pixel) = wall_center_pixel(deep, wall) else {
+                continue;
+            };
+            let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+            let deep_texel = chain
+                .last()
+                .expect("a chain-bearing asset")
+                .texels
+                .as_chunks::<4>()
+                .0[0];
+            let expected = lit_pixel(
+                decode_rgb(deep_texel),
+                uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], wall),
+                deep.eye,
+            );
+            assert!(
+                channel_distance(sampled, expected) <= 2,
+                "form {form} deep wall {wall}: per-material selection must SERVE the \
+                 chain's 1×1 level (sampled {sampled:?}, expected {expected:?})"
+            );
+            println!(
+                "COOK: form {form} deep wall {wall}: sampled {sampled:?} == the 1×1 \
+                 chain level (the strand law flipped)"
+            );
+        }
+        // The deep-pose capture joins the cross-form byte-identity
+        // comparison (plus one mid-sweep pose below).
+        form_captures.push(frame.bytes.clone());
+        let mid = sweep_poses()[4];
+        let frame = submit_frame_at(&mut renderer, &mut app, mid);
+        form_captures.push(frame.bytes.clone());
+        assert_eq!(renderer.stats().validation_errors, 0, "form {form}");
+    }
+    // THE STORAGE-SWAP LAW: the SAME scene content under the swapped
+    // storage renders BYTE-IDENTICAL captures (each wall kept its
+    // material; per-material selection makes the storage order
+    // invisible).
+    assert_eq!(
+        form_captures[0], form_captures[2],
+        "the deep-pose capture must be byte-identical across the storage forms"
+    );
+    assert_eq!(
+        form_captures[1], form_captures[3],
+        "the mid-sweep capture must be byte-identical across the storage forms"
+    );
+    println!(
+        "COOK: corrected-path witness complete — both storage forms byte-identical \
+         ({} B captures)",
+        form_captures[0].len()
+    );
+}
+
+/// The witness's frame submission (the fixture's own shape, named for
+/// this section's reuse).
+fn submit_frame_at(renderer: &mut Renderer, app: &mut ShellApp, aim: Aim) -> CapturedFrame {
+    renderer.request_frame_capture().expect("capture requested");
+    let presented = renderer
+        .submit_frame(FrameSubmission {
+            camera: FrameCamera {
+                view_proj: aim_view_proj(aim),
+                eye: aim.eye,
+            },
+            output: OutputTarget {
+                window_size: FRAME_SIZE,
+            },
+            layers: DynamicLayers::default(),
+            scene: Some(SceneFrame {
+                light: fixture_light(),
+                shadows: None,
+                population_snapshot: None,
+                population: None,
+                sky: None,
+                post: false,
+                wet: None,
+            }),
+        })
+        .expect("the frame presents")
+        .presented;
+    assert!(presented);
+    let _ = app.frame();
+    renderer
+        .take_frame_capture()
+        .expect("the capture is read back")
+        .expect("one capture per request")
+}
+
+// ---- the cook device test (COOK item 1 — the runtime half) ----
+
+/// COOK item 1 — the runtime half with SOURCE ACCESS REMOVED: the
+/// authoring half cooks the fixture's three swatches to REAL files
+/// (artifact + manifest, under the test runner's temp dir — never
+/// project data) and DROPS the sources; the runtime half builds its
+/// scene ONLY from the loaded artifacts (each manifest's digest row
+/// the only identity input — the runtime never sees a manifest, a
+/// license or a source hash), attaches through the ordinary public
+/// entry, and DRAWS the loaded chains: the close-pose exact oracles
+/// (bilinear under the world walls' trilinear, nearest under the
+/// pixel art) and the deep-pose 1×1-level oracle, all sourced from
+/// the LOADED chain's own bytes, plus the byte-identity witness (the
+/// loaded chain == what the runtime's generator produces from the
+/// loaded base — the central invariant, drawn).
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn cooked_artifacts_load_without_source_access_and_draw_their_chains() {
+    let _guard = sdl_lock();
+    // ---- THE AUTHORING HALF (scoped: the sources die at the block's
+    // end — the runtime half below has NO access to them) ----
+    let cooked_files: Vec<(std::path::PathBuf, [u8; 32])> = {
+        let sources = [
+            fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT),
+            fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT),
+            fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT),
+        ];
+        let dir = std::env::temp_dir();
+        sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let identity = engine_renderer::cook::SourceIdentity {
+                    name: format!("fixture swatch {index}"),
+                    license: "generated — no acquired content (the fixture's \
+                              own swatch class)"
+                        .into(),
+                    source_sha256: engine_core::sha256::digest(&source.bytes),
+                };
+                let cooked =
+                    engine_renderer::cook::cook_asset(source, &identity).expect("the source cooks");
+                let artifact_path = dir.join(format!("cook-device-{index}.bin"));
+                let manifest_path = dir.join(format!("cook-device-{index}.manifest"));
+                let disk = engine_renderer::cook::write_cooked_artifact(&artifact_path, &cooked)
+                    .expect("the artifact writes");
+                engine_renderer::cook::write_cooked_manifest(&manifest_path, &cooked)
+                    .expect("the manifest writes");
+                assert_eq!(disk, cooked.artifact.len() as u64);
+                println!(
+                    "COOK: authored asset {index} ({}×{} {}): artifact {} B on disk, \
+                     manifest {} B",
+                    source.extent.width,
+                    source.extent.height,
+                    role_name(source.role),
+                    cooked.artifact.len(),
+                    cooked.manifest.len()
+                );
+                // The authoring side hands the runtime ONLY the
+                // manifest's digest row — the identity contract's
+                // whole surface.
+                let digest = engine_renderer::cook::manifest_artifact_digest(&cooked.manifest)
+                    .expect("the manifest's digest row parses");
+                (artifact_path, digest)
+            })
+            .collect()
+        // `sources` and every `cooked` value die HERE — the runtime
+        // half holds only the artifact PATHS and the expected
+        // DIGESTS.
+    };
+
+    // ---- THE RUNTIME HALF (no source bytes anywhere in scope) ----
+    let mut loaded_assets = Vec::new();
+    let mut loaded_chains: Vec<Vec<MipLevel>> = Vec::new();
+    let mut disk_total = 0_u64;
+    for (path, expected) in &cooked_files {
+        let loaded = engine_renderer::cook::load_cooked_artifact(path, Some(*expected))
+            .expect("the cooked artifact loads through the bounded validation");
+        // THE BYTE-IDENTITY WITNESS, drawn-side: the loaded chain is
+        // exactly what the runtime's own generator produces from the
+        // LOADED base (the cook's central invariant — the runtime
+        // never needs the source to check it).
+        if let Some(chain) = &loaded.asset.cooked {
+            let runtime_chain = generate_mip_chain(
+                loaded.plan.semantics,
+                ffi_extent((loaded.asset.extent.width, loaded.asset.extent.height)),
+                &loaded.asset.bytes,
+            )
+            .expect("the loaded base generates");
+            for (level, (cooked_level, runtime_level)) in
+                chain.iter().zip(&runtime_chain).enumerate()
+            {
+                assert_eq!(
+                    cooked_level.texels, runtime_level.texels,
+                    "the loaded chain's level {level} == the runtime generator's own \
+                     bytes (the central invariant, drawn)"
+                );
+            }
+            loaded_chains.push(chain.clone());
+        } else {
+            loaded_chains.push(Vec::new());
+        }
+        println!(
+            "COOK: loaded asset {}×{} {} ({} levels, artifact {} B, digest {})",
+            loaded.asset.extent.width,
+            loaded.asset.extent.height,
+            role_name(loaded.asset.role),
+            loaded.plan.mip_levels,
+            loaded.artifact_bytes,
+            loaded
+                .digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .take(8)
+                .collect::<String>()
+        );
+        disk_total += loaded.artifact_bytes;
+        loaded_assets.push(loaded.asset);
+    }
+    assert_eq!(
+        loaded_assets.len(),
+        3,
+        "the three cooked artifacts load (the pixel art through the grandfathered \
+         single-level shape)"
+    );
+    assert!(
+        loaded_assets[2].cooked.is_none(),
+        "the pixel-art artifact loads to the grandfathered single-level shape"
+    );
+
+    // THE DRAW: the ordinary public attach over the loaded assets
+    // (the corner attach consumes the pre-cooked chains instead of
+    // generating), the same fixture walls and oracles as the
+    // generated-source battery — every oracle sourced from the
+    // LOADED bytes.
+    let mut app = ShellApp::new(ShellConfig {
+        title: "COOK load+draw".into(),
+        width: FRAME_SIZE.0,
+        height: FRAME_SIZE.1,
+        target_fps: 60,
+        driver: DriverPreference::Real,
+    })
+    .expect("the offscreen shell opens");
+    let mut renderer = Renderer::new(
+        app.window(),
+        RenderConfig {
+            demo_scene: DemoScenePreference::Omitted,
+            validation: ValidationPreference::On,
+            replace_pipelines: true,
+            ..Default::default()
+        },
+    )
+    .expect("the renderer constructs");
+    let attach_started = std::time::Instant::now();
+    renderer
+        .attach_program(fixture_program_remapped(&loaded_assets, &[0, 1, 2]))
+        .expect("the loaded scene attaches");
+    let attach_ms = attach_started.elapsed().as_secs_f64() * 1000.0;
+    let census = renderer.allocations();
+    assert_eq!(
+        census.samplers, 3,
+        "the world-first loaded scene creates both policy samplers beside the atlas one"
+    );
+    let _ = app.frame();
+
+    // The close-pose exact oracles — the SAME oracles the G01
+    // fixture's world-first order asserts on the GENERATED sources:
+    // under the landed immutable design the loaded scene's first
+    // asset (a world material) governs binding 0, so every wall
+    // samples bilinear at the close pose (the per-material
+    // corrected-path witness lives in this binary's prototype test;
+    // THIS test's law is loaded == generated, drawn).
+    for (wall, asset) in loaded_assets.iter().enumerate() {
+        let aim = aim_at([wall_center(wall), 0.0, 0.8], [wall_center(wall), 0.0, 0.0]);
+        let extent = extent_of(asset);
+        let frame = submit_frame_at(&mut renderer, &mut app, aim);
+        let (pixel, uv) = select_safe_pixel(aim, wall, extent)
+            .unwrap_or_else(|| panic!("cook wall {wall} has no safe pixel"));
+        let expected = lit_pixel(
+            bilinear_texel(&asset.bytes, extent, uv),
+            uv_world(uv, wall),
+            aim.eye,
+        );
+        let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "cook close wall {wall} pixel {pixel:?} uv {uv:?}: the loaded wall must \
+             sample exactly as the generated-source fixture does (sampled {sampled:?}, \
+             expected {expected:?})"
+        );
+        println!(
+            "COOK: loaded close wall {wall}: sampled {sampled:?} == the generated-source \
+             fixture's own oracle"
+        );
+    }
+
+    // THE CONTROL, part 1: the loaded scene's deep + mid captures.
+    let mut loaded_captures: Vec<Vec<u8>> = Vec::new();
+    let deep = aim_at([0.0, 0.0, DEEP_DISTANCE], [0.0, 0.0, 0.0]);
+    let deep_frame = submit_frame_at(&mut renderer, &mut app, deep);
+    loaded_captures.push(deep_frame.bytes.clone());
+    let mid = sweep_poses()[4];
+    loaded_captures.push(submit_frame_at(&mut renderer, &mut app, mid).bytes);
+
+    // The deep-pose oracle: the world walls' LOADED chains served at
+    // their 1×1 level (the chain the artifact carried — drawn).
+    let frame = &deep_frame;
+    for (wall, (asset, chain)) in loaded_assets.iter().zip(&loaded_chains).enumerate() {
+        if asset.role != TextureRole::WorldMaterial {
+            continue;
+        }
+        let Some(pixel) = wall_center_pixel(deep, wall) else {
+            continue;
+        };
+        let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+        let deep_texel = chain
+            .last()
+            .expect("a chain-bearing loaded asset")
+            .texels
+            .as_chunks::<4>()
+            .0[0];
+        let expected = lit_pixel(
+            decode_rgb(deep_texel),
+            uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], wall),
+            deep.eye,
+        );
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "cook deep wall {wall}: the LOADED chain's 1×1 level must be the sample \
+             (sampled {sampled:?}, expected {expected:?})"
+        );
+        println!(
+            "COOK: loaded deep wall {wall}: sampled {sampled:?} == the loaded \
+             chain's 1×1 level (the artifact's chain, drawn)"
+        );
+    }
+    assert_eq!(
+        renderer.stats().validation_errors,
+        0,
+        "the loaded-scene draw is validation-clean"
+    );
+    let stats = renderer.stats();
+    println!(
+        "COOK: load+draw census: texture_bytes {}, samplers {}, upload_submits {}, \
+         staging pool {} B, upload blocking wait {} ns",
+        census.texture_bytes,
+        census.samplers,
+        census.upload_submits,
+        census.staging_pool_bytes,
+        census.upload_blocking_wait_ns
+    );
+    println!(
+        "COOK: load+draw attach {} ms; disk total {} B across 3 artifacts; \
+         hardware {} ({}, Vulkan {})",
+        attach_ms, disk_total, stats.gpu_name, stats.device_type, stats.api_version
+    );
+    // THE CONTROL, part 2: a SECOND renderer over the freshly
+    // RE-AUTHORED fixture (the deterministic generator's same three
+    // swatches — the runtime half above never touched these bytes;
+    // this is the experiment's control arm, not a runtime input)
+    // must render BYTE-IDENTICAL captures at the same poses —
+    // loaded == generated, drawn end to end.
+    drop(renderer);
+    drop(app);
+    let mut control_app = ShellApp::new(ShellConfig {
+        title: "COOK control".into(),
+        width: FRAME_SIZE.0,
+        height: FRAME_SIZE.1,
+        target_fps: 60,
+        driver: DriverPreference::Real,
+    })
+    .expect("the offscreen shell opens");
+    let mut control_renderer = Renderer::new(
+        control_app.window(),
+        RenderConfig {
+            demo_scene: DemoScenePreference::Omitted,
+            validation: ValidationPreference::On,
+            replace_pipelines: true,
+            ..Default::default()
+        },
+    )
+    .expect("the control renderer constructs");
+    control_renderer
+        .attach_program(fixture_program(&fixture_assets(false)))
+        .expect("the generated-source control attaches");
+    let _ = control_app.frame();
+    let control_deep = submit_frame_at(&mut control_renderer, &mut control_app, deep);
+    let control_mid = submit_frame_at(&mut control_renderer, &mut control_app, mid);
+    assert_eq!(
+        control_deep.bytes, loaded_captures[0],
+        "the deep-pose capture: the LOADED scene == the generated-source control, \
+         byte for byte"
+    );
+    assert_eq!(
+        control_mid.bytes, loaded_captures[1],
+        "the mid-sweep capture: the LOADED scene == the generated-source control, \
+         byte for byte"
+    );
+    assert_eq!(control_renderer.stats().validation_errors, 0);
+    println!(
+        "COOK: loaded == generated, drawn: the deep + mid-sweep captures are \
+         byte-identical ({} B each) against the re-authored control",
+        loaded_captures[0].len()
+    );
+    for (path, _) in &cooked_files {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path.with_extension("manifest"));
+    }
+}
+
+// ---- the four-pass comparison fixture (COOK item 2) ----
+
+/// The comparison scene's constants: a ground plate (world A) + a
+/// world-material wall + a pixel-art wall (THREE materials — the
+/// shadowed/reflection/skinned families' compiled boundary), the wet
+/// plan mirroring the wall in the ground, and a rest-pose npc placed
+/// in front of the wall (the populated leg's skinned draw).
+const CMP_GROUND_HALF: f32 = 6.0;
+const CMP_WALL_X0: f32 = -3.4;
+const CMP_WALL_X1: f32 = -0.4;
+const CMP_WALL_TOP: f32 = 3.0;
+const CMP_WALL_Z: f32 = 0.5;
+const CMP_PIXEL_X0: f32 = 0.4;
+const CMP_PIXEL_X1: f32 = 3.4;
+const CMP_WALL_REPEATS: f32 = 6.0;
+
+fn quad_into(
+    vertices: &mut Vec<LitVertex>,
+    corners: [[f32; 3]; 4],
+    normal: [f32; 3],
+    uv: impl Fn([f32; 3]) -> [f32; 2],
+) {
+    for index in [0, 1, 2, 0, 2, 3] {
+        let pos = corners[index];
+        vertices.push(LitVertex {
+            pos,
+            normal,
+            uv: uv(pos),
+        });
+    }
+}
+
+/// The comparison program: ground (material 0, world A), the wall
+/// (material 1, world B), the pixel-art wall (material 2) — the wet
+/// plan's receiver the ground, the reflected role the world wall.
+fn comparison_program() -> SceneProgram {
+    let assets = vec![
+        fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT),
+        fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT),
+        fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT),
+    ];
+    let mut vertices = Vec::new();
+    let mut draws = Vec::new();
+    let mut start = vertices.len() as u32;
+    quad_into(
+        &mut vertices,
+        [
+            [-CMP_GROUND_HALF, 0.0, CMP_GROUND_HALF],
+            [CMP_GROUND_HALF, 0.0, CMP_GROUND_HALF],
+            [CMP_GROUND_HALF, 0.0, -CMP_GROUND_HALF],
+            [-CMP_GROUND_HALF, 0.0, -CMP_GROUND_HALF],
+        ],
+        [0.0, 1.0, 0.0],
+        |pos| [pos[0] * 2.0, pos[2] * 2.0],
+    );
+    draws.push(start..vertices.len() as u32);
+    start = vertices.len() as u32;
+    quad_into(
+        &mut vertices,
+        [
+            [CMP_WALL_X0, 0.0, CMP_WALL_Z],
+            [CMP_WALL_X1, 0.0, CMP_WALL_Z],
+            [CMP_WALL_X1, CMP_WALL_TOP, CMP_WALL_Z],
+            [CMP_WALL_X0, CMP_WALL_TOP, CMP_WALL_Z],
+        ],
+        [0.0, 0.0, 1.0],
+        |pos| {
+            [
+                (pos[0] - CMP_WALL_X0) / (CMP_WALL_X1 - CMP_WALL_X0) * CMP_WALL_REPEATS,
+                pos[1] / CMP_WALL_TOP * CMP_WALL_REPEATS,
+            ]
+        },
+    );
+    draws.push(start..vertices.len() as u32);
+    start = vertices.len() as u32;
+    quad_into(
+        &mut vertices,
+        [
+            [CMP_PIXEL_X0, 0.0, CMP_WALL_Z],
+            [CMP_PIXEL_X1, 0.0, CMP_WALL_Z],
+            [CMP_PIXEL_X1, CMP_WALL_TOP, CMP_WALL_Z],
+            [CMP_PIXEL_X0, CMP_WALL_TOP, CMP_WALL_Z],
+        ],
+        [0.0, 0.0, 1.0],
+        |pos| {
+            [
+                (pos[0] - CMP_PIXEL_X0) / (CMP_PIXEL_X1 - CMP_PIXEL_X0) * CMP_WALL_REPEATS,
+                pos[1] / CMP_WALL_TOP * CMP_WALL_REPEATS,
+            ]
+        },
+    );
+    draws.push(start..vertices.len() as u32);
+    let wall_range = draws[1].clone();
+    SceneProgram {
+        mesh: SceneMesh { vertices, draws },
+        indexed: None,
+        materials: (0..3)
+            .map(|texture| Material {
+                texture,
+                specular: [0.05, 0.05, 0.05],
+                shininess: 4,
+            })
+            .collect(),
+        textures: assets,
+        bounds: SceneBounds {
+            min: [-CMP_GROUND_HALF, 0.0, -CMP_GROUND_HALF],
+            max: [CMP_GROUND_HALF, CMP_WALL_TOP, CMP_WALL_Z + 0.1],
+        },
+        ground: Some(GroundPlan {
+            receiver: GroundRole {
+                primitive: 0,
+                range: 0..6,
+            },
+            receiver_plane_y: 0.0,
+            reflected: vec![GroundRole {
+                primitive: 1,
+                range: wall_range,
+            }],
+        }),
+    }
+}
+
+/// The comparison pose: sees the wall face-on and the wet ground
+/// before it (the reflection leg's mirror image of the wall).
+fn comparison_aim() -> Aim {
+    aim_at([0.0, 1.7, 10.0], [0.0, 1.5, CMP_WALL_Z])
+}
+
+/// The uv of a pixel's center ray on the comparison WALL (the same
+/// projection math, against the wall's own quad mapping).
+fn comparison_wall_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+    let ndc_x = 2.0 * (pixel.0 as f32 + 0.5) / FRAME_SIZE.0 as f32 - 1.0;
+    let ndc_y = 1.0 - 2.0 * (pixel.1 as f32 + 0.5) / FRAME_SIZE.1 as f32;
+    let ray_camera = [ndc_x * ASPECT / focal(), ndc_y / focal(), -1.0];
+    let rotation = camera_rotation(aim.yaw, aim.pitch, 0.0);
+    let ray = [
+        rotation[0][0] * ray_camera[0]
+            + rotation[1][0] * ray_camera[1]
+            + rotation[2][0] * ray_camera[2],
+        rotation[0][1] * ray_camera[0]
+            + rotation[1][1] * ray_camera[1]
+            + rotation[2][1] * ray_camera[2],
+        rotation[0][2] * ray_camera[0]
+            + rotation[1][2] * ray_camera[1]
+            + rotation[2][2] * ray_camera[2],
+    ];
+    if ray[2] >= 0.0 {
+        return None;
+    }
+    let distance = (CMP_WALL_Z - aim.eye[2]) / ray[2];
+    if distance <= 0.0 {
+        return None;
+    }
+    let hit_x = aim.eye[0] + distance * ray[0];
+    let hit_y = aim.eye[1] + distance * ray[1];
+    let u = (hit_x - CMP_WALL_X0) / (CMP_WALL_X1 - CMP_WALL_X0) * CMP_WALL_REPEATS;
+    let v = hit_y / CMP_WALL_TOP * CMP_WALL_REPEATS;
+    ((0.0..=CMP_WALL_REPEATS).contains(&u) && (0.0..=CMP_WALL_TOP).contains(&v)).then_some([u, v])
+}
+
+/// The pixel whose ray hits the comparison wall's center (the
+/// shadowed strand-flip witness's sample point).
+fn comparison_wall_center_pixel(aim: Aim) -> Option<(u32, u32)> {
+    let target = [CMP_WALL_REPEATS / 2.0, CMP_WALL_TOP / 2.0];
+    let mut best: Option<(f32, (u32, u32))> = None;
+    for y in 0..FRAME_SIZE.1 {
+        for x in 0..FRAME_SIZE.0 {
+            let Some(uv) = comparison_wall_uv(aim, (x, y)) else {
+                continue;
+            };
+            let distance = (uv[0] - target[0]).hypot(uv[1] - target[1]);
+            if best.is_none_or(|(best_distance, _)| distance < best_distance) {
+                best = Some((distance, (x, y)));
+            }
+        }
+    }
+    best.filter(|(distance, _)| *distance < 1.0)
+        .map(|(_, pixel)| pixel)
+}
+
+fn comparison_world(uv: [f32; 2]) -> [f32; 3] {
+    [
+        CMP_WALL_X0 + uv[0] / CMP_WALL_REPEATS * (CMP_WALL_X1 - CMP_WALL_X0),
+        uv[1] / CMP_WALL_TOP * CMP_WALL_TOP,
+        CMP_WALL_Z,
+    ]
+}
+
+/// One design's four-pass run: attach, the census, the four legs
+/// (plain, shadowed, wet, populated — each a captured frame at the
+/// comparison pose with the family armed), the shadowed deep-pose
+/// strand-flip witness, and the plain 12-pose sweep's timings.
+struct DesignRun {
+    name: &'static str,
+    attach_ms: f64,
+    census_samplers: u64,
+    census_pools: u64,
+    census_sets: u64,
+    census_texture_bytes: u64,
+    leg_ms: Vec<(&'static str, f64)>,
+    leg_pools: Vec<(&'static str, u64)>,
+    leg_sets: Vec<(&'static str, u64)>,
+    captures: Vec<(&'static str, Vec<u8>)>,
+    sweep_cpu_ms: Vec<f64>,
+}
+
+fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> DesignRun {
+    let name = match policy {
+        engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset => "immutable",
+        engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers => "per-material",
+    };
+    let mut app = ShellApp::new(ShellConfig {
+        title: "COOK comparison".into(),
+        width: FRAME_SIZE.0,
+        height: FRAME_SIZE.1,
+        target_fps: 60,
+        driver: DriverPreference::Real,
+    })
+    .expect("the offscreen shell opens");
+    let mut renderer = Renderer::new(
+        app.window(),
+        RenderConfig {
+            demo_scene: DemoScenePreference::Omitted,
+            validation: ValidationPreference::On,
+            replace_pipelines: true,
+            ..Default::default()
+        },
+    )
+    .expect("the renderer constructs");
+    let program = comparison_program();
+    let attach_started = std::time::Instant::now();
+    renderer
+        .attach_program_experimental(program, policy)
+        .expect("the comparison scene attaches");
+    let attach_ms = attach_started.elapsed().as_secs_f64() * 1000.0;
+    let census = renderer.allocations();
+    let _ = app.frame();
+
+    // The four legs, each at the comparison pose: plain (the main
+    // pass alone), shadowed (the shadow map + the shadowed lit
+    // pipeline), wet (the planar reflection families), populated
+    // (the skinned npc draw). Each leg's FIRST frame arms its family
+    // (measured); the captured frame joins the cross-design diff.
+    let bias = ShadowBias {
+        constant: 0.0015,
+        slope_scale: 0.002,
+    };
+    let npc = ProxyInstance {
+        transform: InstanceTransform {
+            pos: [-1.9, 0.0, 2.2],
+            turn: 0,
+            scale: 1.0,
+        },
+        tint: [0.9, 0.9, 0.9],
+        alpha: 1.0,
+        pose_index: 0,
+    };
+    let rest_blocks = [engine_animation::rest_pose_block()];
+    let npcs = [npc];
+    let mut run = DesignRun {
+        name,
+        attach_ms,
+        census_samplers: census.samplers,
+        census_pools: census.descriptor_pools,
+        census_sets: census.descriptor_sets,
+        census_texture_bytes: census.texture_bytes,
+        leg_ms: Vec::new(),
+        leg_pools: Vec::new(),
+        leg_sets: Vec::new(),
+        captures: Vec::new(),
+        sweep_cpu_ms: Vec::new(),
+    };
+    let submit_leg = |renderer: &mut Renderer,
+                      app: &mut ShellApp,
+                      leg: &'static str,
+                      shadows: bool,
+                      wet: bool,
+                      population: bool,
+                      run: &mut DesignRun| {
+        let population = population.then_some(ProxyPopulation {
+            npc: &npcs,
+            npc_poses: &rest_blocks,
+            npc_material: 1,
+            vehicle: &[],
+            vehicle_material: 1,
+            rain: &[],
+            rain_material: 2,
+            instance_generation: 0,
+            pose_generation: 0,
+        });
+        renderer.request_frame_capture().expect("capture requested");
+        let started = std::time::Instant::now();
+        let presented = renderer
+            .submit_frame(FrameSubmission {
+                camera: FrameCamera {
+                    view_proj: aim_view_proj(comparison_aim()),
+                    eye: comparison_aim().eye,
+                },
+                output: OutputTarget {
+                    window_size: FRAME_SIZE,
+                },
+                layers: DynamicLayers::default(),
+                scene: Some(SceneFrame {
+                    light: fixture_light(),
+                    shadows: shadows.then_some(ShadowFrame {
+                        bias,
+                        bounds: SceneBounds {
+                            min: [-CMP_GROUND_HALF, 0.0, -CMP_GROUND_HALF],
+                            max: [CMP_GROUND_HALF, CMP_WALL_TOP, CMP_WALL_Z + 0.1],
+                        },
+                    }),
+                    population_snapshot: None,
+                    population,
+                    sky: None,
+                    post: false,
+                    wet: wet.then_some(WetFrame { ripple: None }),
+                }),
+            })
+            .expect("the leg frame presents")
+            .presented;
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        assert!(presented);
+        let _ = app.frame();
+        let frame = renderer
+            .take_frame_capture()
+            .expect("the capture is read back")
+            .expect("one capture per request");
+        let census = renderer.allocations();
+        run.leg_ms.push((leg, elapsed));
+        run.leg_pools.push((leg, census.descriptor_pools));
+        run.leg_sets.push((leg, census.descriptor_sets));
+        run.captures.push((leg, frame.bytes));
+    };
+    submit_leg(
+        &mut renderer,
+        &mut app,
+        "plain",
+        false,
+        false,
+        false,
+        &mut run,
+    );
+    submit_leg(
+        &mut renderer,
+        &mut app,
+        "shadowed",
+        true,
+        false,
+        false,
+        &mut run,
+    );
+    submit_leg(&mut renderer, &mut app, "wet", false, true, false, &mut run);
+    submit_leg(
+        &mut renderer,
+        &mut app,
+        "populated",
+        false,
+        false,
+        true,
+        &mut run,
+    );
+
+    // The shadowed deep-pose STRAND-FLIP witness: the shadowed lit
+    // pipeline samples binding 0 through the per-material table under
+    // the prototype — the world wall's deep sample must be FAR from
+    // every base texel (the chain served), where the landed design's
+    // families share the pool's NEAREST sampler (the G01 fixture's
+    // law). The legacy arm's value is REPORTED (the same metric), not
+    // asserted — its strand is the old failure this comparison
+    // documents.
+    let deep = aim_at([0.0, 1.7, DEEP_DISTANCE], [0.0, 1.5, CMP_WALL_Z]);
+    renderer.request_frame_capture().expect("capture requested");
+    renderer
+        .submit_frame(FrameSubmission {
+            camera: FrameCamera {
+                view_proj: aim_view_proj(deep),
+                eye: deep.eye,
+            },
+            output: OutputTarget {
+                window_size: FRAME_SIZE,
+            },
+            layers: DynamicLayers::default(),
+            scene: Some(SceneFrame {
+                light: fixture_light(),
+                shadows: Some(ShadowFrame {
+                    bias,
+                    bounds: SceneBounds {
+                        min: [-CMP_GROUND_HALF, 0.0, -CMP_GROUND_HALF],
+                        max: [CMP_GROUND_HALF, CMP_WALL_TOP, CMP_WALL_Z + 0.1],
+                    },
+                }),
+                population_snapshot: None,
+                population: None,
+                sky: None,
+                post: false,
+                wet: None,
+            }),
+        })
+        .expect("the deep shadowed frame presents");
+    let _ = app.frame();
+    let deep_frame = renderer
+        .take_frame_capture()
+        .expect("the deep capture is read back")
+        .expect("one capture per request");
+    let wall_base = world_swatch_base(WORLD_B_EXTENT.0, WORLD_B_EXTENT.1);
+    if let Some(pixel) = comparison_wall_center_pixel(deep) {
+        let sampled = deep_frame.pixel_rgba(pixel.0, pixel.1);
+        let best = base_set_best_distance(
+            &wall_base,
+            sampled,
+            comparison_world([CMP_WALL_REPEATS / 2.0, CMP_WALL_TOP / 2.0]),
+            deep.eye,
+        );
+        if policy == engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers {
+            assert!(
+                best >= 8,
+                "the SHADOWED pass must serve the chain under per-material selection \
+                 (best base-texel distance {best}, sampled {sampled:?})"
+            );
+        }
+        println!(
+            "COOK: comparison {name} shadowed deep wall: sampled {sampled:?}, best \
+             base-texel distance {best} (served ≥ 8 under the prototype)"
+        );
+    }
+
+    // The plain 12-pose sweep (the timing series).
+    for aim in sweep_poses() {
+        let started = std::time::Instant::now();
+        let _ = submit_frame_at(&mut renderer, &mut app, aim);
+        run.sweep_cpu_ms
+            .push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    assert_eq!(
+        renderer.stats().validation_errors,
+        0,
+        "the {name} design's four-pass run is validation-clean"
+    );
+    run
+}
+
+/// The count of pixels differing (any channel ≥ 8) between two
+/// captures, within a rectangular region.
+fn region_diff_count(
+    a: &[u8],
+    b: &[u8],
+    region: (std::ops::Range<u32>, std::ops::Range<u32>),
+) -> usize {
+    let mut count = 0;
+    for y in region.1.clone() {
+        for x in region.0.clone() {
+            let index = ((y * FRAME_SIZE.0 + x) * 4) as usize;
+            let differs =
+                (0..4).any(|channel| a[index + channel].abs_diff(b[index + channel]) >= 8);
+            count += usize::from(differs);
+        }
+    }
+    count
+}
+
+/// COOK item 2 — the prototype vs the immutable design, compared on
+/// DESCRIPTOR COUNTS, WRITES, MEMORY and TIMING across the main,
+/// shadowed, reflection and skinned passes (each leg's first frame
+/// arming its family), with the corrected-path sampling witnessed on
+/// the shadowed pass (the strand flip) and the policy difference
+/// made VISIBLE through the reflection and skinned passes (the
+/// cross-design region diffs — the reflected wall's image in the wet
+/// ground and the npc's textured body, both stranded under the
+/// landed families' shared nearest sampler). The equivalence law:
+/// the experimental entry under `ImmutableFirstAsset` IS the landed
+/// `attach_program` (byte-equal plain captures).
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn per_material_sampler_prototype_vs_immutable_design() {
+    let _guard = sdl_lock();
+    let immutable =
+        run_comparison_design(engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset);
+    let per_material =
+        run_comparison_design(engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers);
+
+    // THE EQUIVALENCE LAW: the experimental entry's legacy arm IS
+    // the landed attach — a third renderer attached through the plain
+    // `attach_program` renders the plain leg BYTE-EQUAL to the
+    // immutable run (the same T03 transaction, the same layout; the
+    // per-material run's plain frame DIFFERS on the pixel-art wall —
+    // its own nearest policy, the corrected-path witness's law).
+    fn plain_capture_of(run: &DesignRun) -> &[u8] {
+        run.captures
+            .iter()
+            .find(|(leg, _)| *leg == "plain")
+            .map(|(_, bytes)| bytes.as_slice())
+            .expect("the plain leg captured")
+    }
+    {
+        let mut app = ShellApp::new(ShellConfig {
+            title: "COOK equivalence".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+        let mut renderer = Renderer::new(
+            app.window(),
+            RenderConfig {
+                demo_scene: DemoScenePreference::Omitted,
+                validation: ValidationPreference::On,
+                replace_pipelines: true,
+                ..Default::default()
+            },
+        )
+        .expect("the renderer constructs");
+        renderer
+            .attach_program(comparison_program())
+            .expect("the landed attach runs");
+        let _ = app.frame();
+        renderer.request_frame_capture().expect("capture requested");
+        let presented = renderer
+            .submit_frame(FrameSubmission {
+                camera: FrameCamera {
+                    view_proj: aim_view_proj(comparison_aim()),
+                    eye: comparison_aim().eye,
+                },
+                output: OutputTarget {
+                    window_size: FRAME_SIZE,
+                },
+                layers: DynamicLayers::default(),
+                scene: Some(SceneFrame {
+                    light: fixture_light(),
+                    shadows: None,
+                    population_snapshot: None,
+                    population: None,
+                    sky: None,
+                    post: false,
+                    wet: None,
+                }),
+            })
+            .expect("the frame presents")
+            .presented;
+        assert!(presented);
+        let _ = app.frame();
+        let landed = renderer
+            .take_frame_capture()
+            .expect("the capture is read back")
+            .expect("one capture per request");
+        assert_eq!(
+            landed.bytes,
+            plain_capture_of(&immutable),
+            "the experimental entry under ImmutableFirstAsset == the landed \
+             attach_program (the plain leg byte-equal)"
+        );
+        assert_ne!(
+            landed.bytes,
+            plain_capture_of(&per_material),
+            "the per-material plain frame DIFFERS on the pixel-art wall (its own \
+             nearest policy — the corrected-path law)"
+        );
+        assert_eq!(renderer.stats().validation_errors, 0);
+        println!(
+            "COOK: equivalence — the experimental legacy arm renders byte-equal to \
+             the landed attach; the per-material plain frame differs (the \
+             pixel-art wall's own policy)"
+        );
+    }
+
+    // THE FOUR-PASS COVERAGE WITNESSES: the policy difference is
+    // VISIBLE through the shadowed, reflection and skinned passes
+    // (each family's binding-0 sets follow the corner's table under
+    // the prototype — the stranded-vs-served sampling differs in the
+    // drawn output), while the main pass's plain captures are
+    // byte-equal (the canonical world-first order's first asset IS a
+    // world material — the landed design serves the same policy for
+    // the wall... and the pixel-art wall's own policy differs, which
+    // the close-pose straddle oracle in the corrected-path witness
+    // pins exactly).
+    for leg in ["shadowed", "wet", "populated"] {
+        let legacy = immutable
+            .captures
+            .iter()
+            .find(|(name, _)| *name == leg)
+            .map(|(_, bytes)| bytes)
+            .expect("the legacy leg captured");
+        let prototype = per_material
+            .captures
+            .iter()
+            .find(|(name, _)| *name == leg)
+            .map(|(_, bytes)| bytes)
+            .expect("the prototype leg captured");
+        // The wall + the pixel-art wall occupy the middle band of the
+        // frame at the comparison pose; the wet leg's difference lives
+        // in the ground (the lower band — the reflected wall's image);
+        // the populated leg's in the npc's region (a wide band around
+        // the wall — the npc stands before it).
+        let region = match leg {
+            "wet" => (0..FRAME_SIZE.0, FRAME_SIZE.1 / 2..FRAME_SIZE.1),
+            _ => (0..FRAME_SIZE.0, 0..FRAME_SIZE.1),
+        };
+        let diffs = region_diff_count(legacy, prototype, region);
+        assert!(
+            diffs > 20,
+            "the {leg} pass must make the policy difference visible ({diffs} differing \
+             pixels in its region — the prototype's per-material selection reaches \
+             this family)"
+        );
+        println!(
+            "COOK: comparison leg {leg}: {diffs} pixels differ between the designs \
+             (the policy reaches this pass)"
+        );
+    }
+
+    // THE COMPARISON TABLE (the charter's metrics, reported
+    // SEPARATELY per design).
+    for run in [&immutable, &per_material] {
+        println!(
+            "COOK: design {}: attach {:.2} ms; census samplers {}, descriptor pools \
+             {}, sets {}, texture_bytes {}",
+            run.name,
+            run.attach_ms,
+            run.census_samplers,
+            run.census_pools,
+            run.census_sets,
+            run.census_texture_bytes
+        );
+        for ((leg, ms), (_, pools), (_, sets)) in run
+            .leg_ms
+            .iter()
+            .zip(&run.leg_pools)
+            .zip(&run.leg_sets)
+            .map(|((a, b), c)| (a, b, c))
+        {
+            println!(
+                "COOK: design {} leg {}: first frame {:.2} ms; pools {}, sets {}",
+                run.name, leg, ms, pools, sets
+            );
+        }
+        println!(
+            "COOK: design {} plain sweep CPU ms p50/p99: {:.2}/{:.2}",
+            run.name,
+            percentile(&run.sweep_cpu_ms, 0.50),
+            percentile(&run.sweep_cpu_ms, 0.99)
+        );
+    }
+    // The descriptor-count law: both designs allocate the SAME
+    // descriptor pools and sets at attach and per leg (the binding's
+    // type/count/stages identical; only the immutable bake and the
+    // writes' sampler payload differ — the structural write counts
+    // are code-derived: the corner attach writes 3 descriptors per
+    // material set either way, the prototype's binding-0 writes
+    // carrying a sampler handle (8 B) each; the shadowed family 4
+    // per material×slot; the reflection family 3; the skinned
+    // families 4-6 — IDENTICAL counts, +8 B per binding-0 write
+    // under the prototype).
+    assert_eq!(
+        immutable.census_pools, per_material.census_pools,
+        "the attach-time descriptor POOL count is identical"
+    );
+    assert_eq!(
+        immutable.census_sets, per_material.census_sets,
+        "the attach-time descriptor SET count is identical"
+    );
+    for ((leg, legacy_pools), (_, prototype_pools)) in
+        immutable.leg_pools.iter().zip(&per_material.leg_pools)
+    {
+        assert_eq!(
+            legacy_pools, prototype_pools,
+            "the {leg} leg's descriptor pool count is identical"
+        );
+    }
+    assert_eq!(
+        immutable.census_texture_bytes, per_material.census_texture_bytes,
+        "the texture memory is identical (the same uploads)"
+    );
+    // The sampler-count law at the canonical order: both designs
+    // create both policy samplers (world-first: the landed
+    // first-asset policy IS trilinear; the prototype's per-material
+    // table asks for both).
+    assert_eq!(immutable.census_samplers, per_material.census_samplers);
+    println!(
+        "COOK: comparison complete — descriptor counts identical ({} pools / {} sets \
+         at attach), the writes' sampler payload the sole structural delta",
+        per_material.census_pools, per_material.census_sets
+    );
+}
+
 // ---- the pure battery (device-free, runs on every platform) ----
 
 /// The odd-extent floor-rule chains: the levels the planner promises
@@ -1574,6 +2904,88 @@ fn both_orders_admit_the_same_fixture_content() {
         first_plan(&order_b),
         AssetSamplerPolicy::Nearest,
         "order B's first asset asks for the nearest sampler"
+    );
+}
+
+/// The remapped storage forms admit the SAME wall materials: both
+/// programs admit, carry the same residency, and every wall's
+/// material resolves to the SAME texture bytes under the identity
+/// and the swapped+remapped references (the remap law the
+/// corrected-path witness renders).
+#[test]
+fn the_swapped_storage_programs_admit_identical_wall_materials() {
+    let canonical = fixture_program_remapped(&fixture_assets(false), &[0, 1, 2]);
+    let swapped = fixture_program_remapped(&fixture_assets(true), &SWAPPED_MATERIAL_TEXTURES);
+    let admitted_a = canonical.admit().expect("the canonical form admits");
+    let admitted_b = swapped.admit().expect("the swapped+remapped form admits");
+    assert_eq!(
+        admitted_a.resident_device_bytes(),
+        admitted_b.resident_device_bytes(),
+        "the same asset set carries the same residency under both storage forms"
+    );
+    for wall in 0..3 {
+        let bytes_a = &canonical.textures[canonical.materials[wall].texture as usize].bytes;
+        let bytes_b = &swapped.textures[swapped.materials[wall].texture as usize].bytes;
+        assert_eq!(
+            bytes_a, bytes_b,
+            "wall {wall} keeps its material under the swapped+remapped storage"
+        );
+        assert_eq!(
+            canonical.textures[canonical.materials[wall].texture as usize].role,
+            swapped.textures[swapped.materials[wall].texture as usize].role,
+            "wall {wall} keeps its material's ROLE under the swap"
+        );
+    }
+}
+
+/// The pixel-art straddle pairs DISCRIMINATE the policies: every
+/// block-boundary pair the straddle selector can pick (channel
+/// distance ≥ 40, near-half weights) has its LIT bilinear blend far
+/// (≥ 8/255) from the nearest policy's texel — the close-pose
+/// oracle's teeth on the actual generated bytes.
+#[test]
+fn the_pixel_art_straddle_pairs_discriminate_the_policies() {
+    let base = pixel_art_base(PIXEL_C_EXTENT.0);
+    let eye = [wall_center(2), 0.0, 0.8];
+    let mut pairs = 0;
+    for y in 0..PIXEL_C_EXTENT.1 {
+        // Both y taps inside one block row (the selector's own rule).
+        if y % 3 == 2 {
+            continue;
+        }
+        for x in 0..PIXEL_C_EXTENT.0 - 1 {
+            if (x + 1) % 3 != 0 {
+                continue;
+            }
+            let left = texel_at(&base, PIXEL_C_EXTENT, x, y);
+            let right = texel_at(&base, PIXEL_C_EXTENT, x + 1, y);
+            if channel_distance(left, right) < 40 {
+                continue;
+            }
+            pairs += 1;
+            // The 0.45/0.55 horizontal blend the straddle pixel's
+            // bilinear taps produce (both rows the same block row —
+            // two colors only), against the NEAREST policy's pick.
+            let l = decode_rgb(left);
+            let r = decode_rgb(right);
+            let blend = [
+                0.45 * l[0] + 0.55 * r[0],
+                0.45 * l[1] + 0.55 * r[1],
+                0.45 * l[2] + 0.55 * r[2],
+            ];
+            let pos = uv_world([0.5, 0.5], 2);
+            let blended = lit_pixel(blend, pos, eye);
+            let nearest = lit_pixel(r, pos, eye);
+            assert!(
+                channel_distance(blended, nearest) >= 8,
+                "the straddle pair at ({x},{y}) must discriminate the policies \
+                 (blend {blended:?} vs nearest {nearest:?})"
+            );
+        }
+    }
+    assert!(
+        pairs >= 8,
+        "the swatch must supply straddle pairs (got {pairs})"
     );
 }
 

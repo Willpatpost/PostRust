@@ -415,14 +415,31 @@ impl SkinnedRetained {
         // first binding's descriptor_count comes from the samplers'
         // own length (§4b); its pointer rides the same slice.
         let samplers = [corner.nearest_sampler()];
-        let bindings = [
-            ftypes::DescriptorSetLayoutBinding {
+        // COOK item 4 (EXPERIMENTAL): under the prototype attach the
+        // skinned sets follow the SAME per-material table the scene
+        // sets carry (binding 0 NON-immutable, each material's write
+        // carrying its own texture's policy sampler — selected once
+        // at attachment); every legacy attach keeps the immutable
+        // binding byte-identical.
+        let per_material = corner.per_material_samplers();
+        let skinned_albedo_binding = match per_material {
+            Some(_) => ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
+            None => ftypes::DescriptorSetLayoutBinding {
                 binding: 0,
                 descriptor_type: combined,
                 descriptor_count: samplers.len() as u32,
                 stage_flags: frag,
                 p_immutable_samplers: samplers.as_ptr(),
             },
+        };
+        let bindings = [
+            skinned_albedo_binding,
             ftypes::DescriptorSetLayoutBinding {
                 binding: 2,
                 descriptor_type: uniform_dynamic,
@@ -465,7 +482,9 @@ impl SkinnedRetained {
             let image = [ftypes::DescriptorImageInfo {
                 image_view: corner.texture_view(material),
                 image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                ..Default::default()
+                // COOK item 4: the prototype's per-material write
+                // (null under the landed immutable binding).
+                sampler: per_material.map_or(ftypes::Sampler::null(), |table| table[material]),
             }];
             let frame = [ftypes::DescriptorBufferInfo {
                 buffer: uniform_buffer,
@@ -1356,14 +1375,30 @@ impl ShadowedProxyResources {
         // now. Binding 0's count comes from the samplers' own length
         // (§4b); its pointer rides the same slice.
         let samplers = [corner.nearest_sampler()];
-        let skinned_bindings = [
-            ftypes::DescriptorSetLayoutBinding {
+        // COOK item 4 (EXPERIMENTAL): the shadowed skinned + plain
+        // families follow the corner's per-material table under the
+        // prototype (binding 0 NON-immutable, the writes carrying
+        // each material's own policy sampler); legacy attaches keep
+        // the immutable binding byte-identical.
+        let per_material = corner.per_material_samplers();
+        let shadowed_albedo_binding = match per_material {
+            Some(_) => ftypes::DescriptorSetLayoutBinding {
+                binding: 0,
+                descriptor_type: combined,
+                descriptor_count: 1,
+                stage_flags: frag,
+                ..Default::default()
+            },
+            None => ftypes::DescriptorSetLayoutBinding {
                 binding: 0,
                 descriptor_type: combined,
                 descriptor_count: samplers.len() as u32,
                 stage_flags: frag,
                 p_immutable_samplers: samplers.as_ptr(),
             },
+        };
+        let skinned_bindings = [
+            shadowed_albedo_binding,
             binding(2, uniform_dynamic, both),
             binding(3, uniform, frag),
             binding(4, sampled, frag),
@@ -1399,7 +1434,8 @@ impl ShadowedProxyResources {
                 let image = [ftypes::DescriptorImageInfo {
                     image_view: view,
                     image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                    ..Default::default()
+                    // COOK item 4: the prototype's per-material write.
+                    sampler: per_material.map_or(ftypes::Sampler::null(), |table| table[material]),
                 }];
                 let map = [ftypes::DescriptorImageInfo {
                     image_view: shadows.map_view(slot),
@@ -1494,13 +1530,7 @@ impl ShadowedProxyResources {
         // PLAIN vehicle shader (instanced_proxy_shadowed.spv,
         // locations 0-7) is the pipeline's own input.
         let plain_bindings = [
-            ftypes::DescriptorSetLayoutBinding {
-                binding: 0,
-                descriptor_type: combined,
-                descriptor_count: samplers.len() as u32,
-                stage_flags: frag,
-                p_immutable_samplers: samplers.as_ptr(),
-            },
+            shadowed_albedo_binding,
             binding(2, uniform_dynamic, both),
             binding(3, uniform, frag),
             binding(4, sampled, frag),
@@ -1529,7 +1559,8 @@ impl ShadowedProxyResources {
                 let image = [ftypes::DescriptorImageInfo {
                     image_view: view,
                     image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-                    ..Default::default()
+                    // COOK item 4: the prototype's per-material write.
+                    sampler: per_material.map_or(ftypes::Sampler::null(), |table| table[material]),
                 }];
                 let map = [ftypes::DescriptorImageInfo {
                     image_view: shadows.map_view(slot),
