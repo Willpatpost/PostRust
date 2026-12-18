@@ -71,8 +71,7 @@ use engine_renderer::{
 };
 
 use crate::app::scene::SceneObject;
-use crate::corner_demo::waypoint_orientation;
-use crate::math::{Mat4, camera_view, mul, perspective};
+use crate::math::{Mat4, camera_view, mul};
 
 /// Six vertices per quad — two complete triangles, the lit mesh's
 /// triangle-list emission unit (every draw boundary the room's
@@ -507,6 +506,54 @@ pub(super) fn pick_object(
     best.map(|(_, id)| id)
 }
 
+/// The EDITOR AIM — the one tested place the editor's
+/// offset-to-(yaw, pitch) derivation lives (the INPUTDET landing):
+/// the SAME expression `waypoint_orientation` authors, on the
+/// bit-portable routes — [`engine_core::atan2`] for both angles and
+/// [`engine_core::hypot`] for the horizontal factor. The editor's
+/// pick ray, projection and navigation all convert through THIS
+/// seam (never re-deriving it), so the aim bits are identical on
+/// every platform; the scripted route's own camera keeps the host
+/// `waypoint_orientation` (the game-camera class the charter
+/// leaves untouched — see `corner_demo`'s record there).
+pub(in crate::app) fn editor_aim(offset: [f32; 3]) -> (f32, f32) {
+    let [x, y, z] = offset;
+    (
+        engine_core::atan2(-x, -z),
+        engine_core::atan2(y, engine_core::hypot(x, z)),
+    )
+}
+
+/// The editor's half-FOV factor — `tan(fov/2)` on the bit-portable
+/// [`engine_core::tan`] (the `sin_cos` pair's quotient). The pick
+/// ray, the editor projection, the pan scale and the frame distance
+/// all read THIS one value (the projection/pick identity the host
+/// `tan` used to carry, now portable: one tested place, one set of
+/// bits on every platform).
+pub(in crate::app) fn editor_half_fov() -> f32 {
+    engine_core::tan((EDITOR_VERTICAL_FOV_DEGREES / 2.0).to_radians())
+}
+
+/// The editor's perspective — the portable twin of
+/// [`crate::math::perspective`] for the EDITOR path alone: the same
+/// y-UP NDC, [0, 1] depth and cell layout, with the focal factor
+/// from [`editor_half_fov`] (the projection/pick identity: the
+/// projection's focal and the pick ray's half-FOV are the SAME
+/// bits, exactly as they were when both rode one host `tan` call).
+/// `math::perspective` itself stays on the host `tan` for the
+/// scripted route, encounter and garage cameras — the game-camera
+/// class the input-determinism charter leaves untouched.
+pub(in crate::app) fn editor_perspective(aspect: f32, near: f32, far: f32) -> Mat4 {
+    let focal = 1.0 / editor_half_fov();
+    let mut matrix = [[0.0f32; 4]; 4];
+    matrix[0][0] = focal / aspect;
+    matrix[1][1] = focal;
+    matrix[2][2] = far / (near - far);
+    matrix[2][3] = -1.0;
+    matrix[3][2] = near * far / (near - far);
+    matrix
+}
+
 /// The world-space pick ray through a renderer PIXEL under a
 /// NAVIGATED editor camera — the inverse of that camera's
 /// projection, built from the SAME basis and half-FOV the
@@ -522,12 +569,12 @@ pub(super) fn pick_object(
 /// nonzero (the callers guard it); the ray is UNNORMALIZED (the
 /// pick's slab test and the plane intersection are scale-invariant
 /// in the direction's magnitude). Deterministic: the same pixel
-/// yields the same ray bits. The rotation basis is bit-portable
-/// (engine-core's `sin_cos` through `math::camera_rotation`); the
-/// half-FOV `tan` and `waypoint_orientation`'s `atan2`/`hypot`
-/// remain host libm (LLVM lowers `f32::hypot` to libm `hypotf`) —
-/// the recorded residual, so cross-platform ray bits are stable only
-/// where all three host calls agree.
+/// yields the same ray bits on EVERY platform — the aim and the
+/// half-FOV both ride the bit-portable routes ([`editor_aim`],
+/// [`editor_half_fov`]; the INPUTDET landing closing the DEAUTH
+/// trace's open residual class), and the rotation basis was already
+/// bit-portable (engine-core's `sin_cos` through
+/// `math::camera_rotation`).
 ///
 /// NAV-3: the edit machine casts through the camera the router
 /// pushes per event, so the pick follows the navigated pose exactly
@@ -543,22 +590,15 @@ pub(in crate::app) fn pointer_ray_for(
     let eye = camera.eye();
     let target = camera.target();
     let offset = std::array::from_fn(|axis| target[axis] - eye[axis]);
-    let (yaw, pitch) = waypoint_orientation(offset);
+    let (yaw, pitch) = editor_aim(offset);
     let right = crate::math::camera_right(yaw, pitch, 0.0);
     let forward = crate::math::camera_forward(yaw, pitch, 0.0);
     let rotation = crate::math::camera_rotation(yaw, pitch, 0.0);
     let up = [rotation[1][0], rotation[1][1], rotation[1][2]];
-    // The same host `tan` route `math::perspective` uses: the two
-    // half-angle spellings (`(deg/2).to_radians()` here,
-    // `deg.to_radians()/2` there) are bit-identical for f32, so both
-    // sites call the same host `tan` on the same bits — the
-    // projection/pick identity is the shared host call. It stays on
-    // host libm deliberately: engine-core's route exposes `sin`/`cos`
-    // only, and an `s/c` quotient is not bit-identical to libm `tan`;
-    // changing it would move the projection and the pick together for
-    // no determinism gain unless both moved, a semantic change beyond
-    // this lane.
-    let half = (EDITOR_VERTICAL_FOV_DEGREES / 2.0).to_radians().tan();
+    // The projection's own focal factor (the identity the portable
+    // half-FOV carries: the pick and the projection read ONE value,
+    // exactly as they did when both rode the same host `tan`).
+    let half = editor_half_fov();
     let aspect = extent.0 as f32 / extent.1 as f32;
     let ndc_x = pixel[0] / (extent.0 as f32 * 0.5) - 1.0;
     let ndc_y = 1.0 - pixel[1] / (extent.1 as f32 * 0.5);
@@ -603,10 +643,12 @@ pub(super) fn ground_point(origin: [f32; 3], direction: [f32; 3]) -> Option<[f32
 }
 
 /// The editor camera's view-projection for a window aspect under a
-/// NAVIGATED pose — the aim orientation from
-/// `corner_demo::waypoint_orientation` (the one tested place the
-/// offset-to-yaw/pitch derivation lives: the pick and the
-/// projection share the conversion, never re-derive it).
+/// NAVIGATED pose — the aim orientation from [`editor_aim`] (the
+/// one tested place the editor's offset-to-yaw/pitch derivation
+/// lives: the pick and the projection share the conversion, never
+/// re-derive it) and the projection from [`editor_perspective`]
+/// (the portable twin: the pick's half-FOV and the projection's
+/// focal are the same bits).
 pub(in crate::app) fn view_projection_for(
     camera: &crate::app::nav::NavCamera,
     aspect: f32,
@@ -614,14 +656,9 @@ pub(in crate::app) fn view_projection_for(
     let eye = camera.eye();
     let target = camera.target();
     let offset = std::array::from_fn(|axis| target[axis] - eye[axis]);
-    let (yaw, pitch) = waypoint_orientation(offset);
+    let (yaw, pitch) = editor_aim(offset);
     mul(
-        &perspective(
-            EDITOR_VERTICAL_FOV_DEGREES.to_radians(),
-            aspect,
-            EDITOR_NEAR,
-            EDITOR_FAR,
-        ),
+        &editor_perspective(aspect, EDITOR_NEAR, EDITOR_FAR),
         &camera_view(eye, yaw, pitch, 0.0),
     )
 }
@@ -932,12 +969,12 @@ mod tests {
             "the restart-check crate stays framed: {center:?}"
         );
         let offset = std::array::from_fn(|axis| EDITOR_TARGET[axis] - EDITOR_EYE[axis]);
-        let (yaw, pitch) = crate::corner_demo::waypoint_orientation(offset);
+        let (yaw, pitch) = editor_aim(offset);
         let rotation = crate::math::camera_rotation(yaw, pitch, 0.0);
         let up = [rotation[1][0], rotation[1][1], rotation[1][2]];
         let forward = normalize(offset);
         let distance = 8.0;
-        let half = (EDITOR_VERTICAL_FOV_DEGREES / 2.0).to_radians().tan();
+        let half = editor_half_fov();
         let edge = std::array::from_fn(|axis| {
             EDITOR_EYE[axis] + distance * forward[axis] + distance * half * up[axis]
         });
@@ -1379,18 +1416,17 @@ mod tests {
         }
     }
 
-    /// The pick ray's movable part is the bit-portable rotation
-    /// basis: the yaw/pitch frame `pointer_ray` builds is exactly
-    /// engine-core's `sin_cos` pair. The half-FOV `tan` and
-    /// `waypoint_orientation`'s `atan2`/`hypot` stay host libm (the
-    /// recorded residual; `f32::hypot` lowers to libm `hypotf`), so
-    /// this pins the basis, not the whole ray; the lane's scripted
-    /// pick/drag before/after probe pins the consequence — zero
-    /// save-byte movement on the editor's actual orientation.
+    /// The pick ray rides the bit-portable routes end to end: the
+    /// yaw/pitch frame `pointer_ray` builds is exactly engine-core's
+    /// `sin_cos` pair, the aim is [`editor_aim`]'s `atan2`/`hypot`
+    /// pair, and the half-FOV is [`editor_half_fov`]'s `tan` — no
+    /// host trig remains on the editor pick path (the INPUTDET
+    /// landing; the seam witnesses in `app::input_math` pin the
+    /// whole route against the portable construction).
     #[test]
     fn pointer_ray_basis_pins_the_bit_portable_pair() {
         let offset = std::array::from_fn(|axis| EDITOR_TARGET[axis] - EDITOR_EYE[axis]);
-        let (yaw, pitch) = crate::corner_demo::waypoint_orientation(offset);
+        let (yaw, pitch) = editor_aim(offset);
         let (sin_yaw, cos_yaw) = engine_core::sin_cos(yaw);
         let (sin_pitch, cos_pitch) = engine_core::sin_cos(pitch);
         // R = Ry(yaw)·Rx(pitch)·Rz(0), column-major (Rz(0) is the
@@ -1403,19 +1439,10 @@ mod tests {
         ];
         assert_eq!(crate::math::camera_rotation(yaw, pitch, 0.0), expected);
         // The half-FOV is the projection's focal identity, computed
-        // through the same host `tan` route — the residual this lane
-        // documented and deliberately kept. The two half-angle
-        // spellings are bit-identical for f32, so both sites call the
-        // same host `tan` on the same bits; the identity is the
-        // shared host call, not a difference in the expressions.
-        let projection = crate::math::perspective(
-            EDITOR_VERTICAL_FOV_DEGREES.to_radians(),
-            16.0 / 9.0,
-            EDITOR_NEAR,
-            EDITOR_FAR,
-        );
-        let projection_half = (EDITOR_VERTICAL_FOV_DEGREES.to_radians() / 2.0).tan();
-        assert_eq!(projection[1][1], 1.0 / projection_half);
+        // through the SAME portable route the projection reads (the
+        // identity is the shared value, never a second derivation).
+        let projection = editor_perspective(16.0 / 9.0, EDITOR_NEAR, EDITOR_FAR);
+        assert_eq!(projection[1][1], 1.0 / editor_half_fov());
     }
 
     /// WITNESS (Phase 1, slice a — the multi-object visible

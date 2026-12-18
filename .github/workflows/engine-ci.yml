@@ -1745,11 +1745,11 @@ jobs:
           # +6 passed / +1 ignored platform-uniform (the exhaustive
           # protocol leg #[ignore]d): MEASURED 807/3/25 Linux,
           # 736/2/18 Darwin at 0e4dbb08.
-          expected=807
+          expected=816
           expected_ignored=3
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=736
+            expected=745
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
@@ -3123,6 +3123,15 @@ jobs:
           # Windows 1064 + 10 = 1074 (the CI-measured Windows actual;
           # the census prose's -7+3 holds: 1078-7+3=1074); the heavy
           # sum 1431 -> 1441.
+          # (inputdet chain hop, 2026-12-18) The editor
+          # input-determinism witnesses +9 platform-uniform composed
+          # onto post-#308 main 877c1353 at this hop: g1 1092 + 9 =
+          # 1101 / Win 1086 + 9 = 1095 / the heavy sum 1455 + 9 =
+          # 1464 — the lease-law MEASUREMENT at the merged tree (the
+          # command from the MERGED workflow file; the log retained
+          # at inputdet-evidence/g1-measured-at-chainhop.log; the
+          # core shard composes UNCHANGED at 816/745 [main 807/736 +
+          # the +9]; renderer unmoved).
           # (drift-check, 2026-12-17) The register-drift witness +1
           # (the Tier-2 replay sweep's worst-seek check) composed on
           # main 520e3d57: MEASURED 1079/55/64 at the lane head
@@ -3167,7 +3176,7 @@ jobs:
           # 1451 -> 1455. The sqlite lib's +1 (325 -> 326 off the
           # lane's base) rides the unpinned E10 leg. The core shard +
           # renderer unmoved (the movement is slice-lib alone).
-          expected=1092
+          expected=1101
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3186,7 +3195,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1086 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1095 ;;
           esac
           expected_ignored=55
           expected_results=64

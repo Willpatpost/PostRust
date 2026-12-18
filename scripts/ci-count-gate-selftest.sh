@@ -508,7 +508,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2181
+aggregate_passed=2190
+# (inputdet, 2026-12-18) The editor input-determinism witnesses +9 core-shard: 816 + 935 + 439 = 2190 (MEASURED 816/3/25 Linux + 745/2/18 Darwin at 9ee202ef).
 # (deauth combined repair, 2026-12-19) The core shard's +6: 807 + 935 + 439 = 2181.
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # pin, named per the accepted precedent: the lane's F3 core-shard +1
@@ -599,10 +600,11 @@ mac_pins=0
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # Darwin pin: spineperf's 729 + the lane's F3 +1 = 730.
 # (deauth combined repair, 2026-12-19) The atan2 battery: Darwin 730 -> 736, ignored 1 -> 2.
-for lit in 'expected=736' 'expected_ignored=2' 'expected_results=18'; do
+# (inputdet, 2026-12-18) The editor input-determinism witnesses +9: Darwin 736 -> 745 (MEASURED at 9ee202ef).
+for lit in 'expected=745' 'expected_ignored=2' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 736/2/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 745/2/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 # COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
@@ -890,7 +892,8 @@ done
 # (rebound, 2026-12-17) The one-handle matrix +9 Linux / +7 Windows composed on main 520e3d57: g1 1078 + 9 -> the chain-hop composition below (MEASURED 1087/55/64 at ce08038a, the workflow's verbatim command + awk). The sqlite headless lib's +9 (324 -> 333) rides the unpinned E10 leg — disclosed movement, no census home.
 # (rebound chain hop, 2026-12-18) The #305 merge composition on main 43942a54: the drift-check +1 composed with the rebound +9 — the heavy sum 1442 + 9 = 1451 (g1 1088 / Win 1082), MEASURED at the merged tree (the log retained at rebound-evidence/g1-measured-at-chainhop.log).
 # (trsexp hop, 2026-12-18) The items-2+3 witnesses +4 (slice-lib, platform-uniform) composed onto post-#306 main at the hop aba98aee: g1 1088 -> 1092 / Win 1082 -> 1086; the heavy sum 1451 -> 1455 (MEASURED 1092/55/64 at the merged tree, the workflow's verbatim command + awk, the log retained at p0e2-evidence/trsexp-g1-at-merged-tree.log; the core shard + renderer unmoved).
-[ "$heavy_sum_p" -eq 1455 ] && note "the three heavy-group passed pins sum to the current aggregate (1455)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1455"
+[ "$heavy_sum_p" -eq 1464 ] && note "the three heavy-group passed pins sum to the current aggregate (1464)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1464"
+# (inputdet chain hop, 2026-12-18) The editor input-determinism witnesses +9 composed onto post-#308 main 877c1353 at this hop: g1 1092 -> 1101 / Win 1086 -> 1095; the heavy sum 1455 -> 1464 (the lease-law MEASUREMENT at the merged tree, the command from the MERGED workflow file; the log retained at inputdet-evidence/g1-measured-at-chainhop.log); the core shard composes UNCHANGED at 816/745 (the shard aggregate 2190); renderer unmoved.
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
 [ "$heavy_sum_i" -eq 76 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (76)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 76"
