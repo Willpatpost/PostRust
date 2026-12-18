@@ -6273,7 +6273,8 @@ and restores green; a doctored worst-seek figure (89→90) fails the
 witness (`0.52s`, the marked-claim assertion) and restores green —
 logs at `~/.local/state/opencode/drift-evidence/`. Gates at the
 lane head: fmt 0; clippy ×3 0; docs gate 0 (the two new ENTRY_DOCS
-link-check green — both carry no local links); dep-census
+link-check green — DRIFT-CHECK-PROPOSAL.md carries one local link
+[the DECISIONS anchor, resolving], G01-COOK-BOUNDARY.md none); dep-census
 4/4/0/12/50 exit 0; count selftest 0; both RUSTDOCFLAGS doc legs 0;
 the full lib green (+1 witness, 668); the replay batteries green;
 the g1 lease measured with the workflow's verbatim command + awk
