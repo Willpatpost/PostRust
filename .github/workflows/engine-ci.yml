@@ -3149,7 +3149,25 @@ jobs:
           # MEASURED at the merged tree per the standing
           # merge-time composition law (the log retained at
           # rebound-evidence/g1-measured-at-chainhop.log).
-          expected=1088
+          # (rebound chain hop, 2026-12-18) The one-handle matrix +9
+          # composed onto post-#305 main: MEASURED 1088/55/64 at the
+          # merged tree 2a0da722 (main's 1079 + the +9; the workflow's
+          # verbatim command + awk); Windows composes 1074 -> 1082;
+          # the heavy sum 1441 -> 1451. The sqlite headless lib's +9
+          # (325 -> 334) rides the unpinned E10 leg — disclosed
+          # movement, no census home.
+          # (trsexp hop, 2026-12-18) The items-2+3 witnesses +4
+          # (slice-lib, platform-uniform) composed onto post-#306
+          # main 4aff7468 at the hop aba98aee: MEASURED 1092/55/64
+          # at the merged tree (the workflow's verbatim command +
+          # awk — re-derived by the orchestrator; the log retained at
+          # p0e2-evidence/trsexp-g1-at-merged-tree.log; the
+          # command-shape hazard closed — render_mip_levels verified
+          # present); Windows composes 1082 -> 1086; the heavy sum
+          # 1451 -> 1455. The sqlite lib's +1 (325 -> 326 off the
+          # lane's base) rides the unpinned E10 leg. The core shard +
+          # renderer unmoved (the movement is slice-lib alone).
+          expected=1092
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3168,7 +3186,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1082 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1086 ;;
           esac
           expected_ignored=55
           expected_results=64
