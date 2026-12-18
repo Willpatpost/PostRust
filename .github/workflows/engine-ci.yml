@@ -44,7 +44,9 @@ on:
       - "docs/engineering-excellence/ALPHA-PORTABLE.md"
       - "docs/engineering-excellence/DECISIONS.md"
       - "docs/engineering-excellence/DEVELOPMENT-PLAN.md"
+      - "docs/engineering-excellence/DRIFT-CHECK-PROPOSAL.md"
       - "docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md"
+      - "docs/engineering-excellence/G01-COOK-BOUNDARY.md"
       - "docs/engineering-excellence/PROGRAM-REGISTER.md"
       - "docs/engineering-excellence/RULINGS.md"
       - "docs/depelim-e6-brief.md"
@@ -3121,7 +3123,16 @@ jobs:
           # Windows 1064 + 10 = 1074 (the CI-measured Windows actual;
           # the census prose's -7+3 holds: 1078-7+3=1074); the heavy
           # sum 1431 -> 1441.
-          expected=1078
+          # (drift-check, 2026-12-17) The register-drift witness +1
+          # (the Tier-2 replay sweep's worst-seek check) composed on
+          # main 520e3d57: MEASURED 1079/55/64 at the lane head
+          # 89273efe (the workflow's verbatim command + awk, the log
+          # retained at drift-evidence/g1-measured-at-lane-head.log);
+          # platform-uniform, Windows composes 1074 -> 1075; the
+          # heavy sum 1441 -> 1442. The sqlite lib's +1 (324 -> 325)
+          # rides the unpinned E10 leg — disclosed movement, no
+          # census home.
+          expected=1079
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3140,7 +3151,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1074 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1075 ;;
           esac
           expected_ignored=55
           expected_results=64
