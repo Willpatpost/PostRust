@@ -2931,11 +2931,17 @@ mod tests {
                 .map(|step| (step as f32) * (std::f32::consts::PI / 6.0) - std::f32::consts::PI)
                 .collect()
         };
-        // THE ROTATION ROUND TRIP: parent rotations over the
-        // 30°-step grid (every axis), a room-scale child local; the
-        // world composes, the analytic inverse (Rᵀ, 1/s, −t)
-        // returns it — the residual is the composition arithmetic's
-        // own error, the PROPOSED rotation/translation tolerance.
+        // THE TRANSLATION-COLUMN CONTROL (renamed at the drift-check
+        // landing, the DOCS-RECON residual the owner routed here):
+        // parent rotations over the 30°-step grid (every axis), an
+        // identity-rotation unit-scale child local; the world
+        // composes, the analytic inverse (Rᵀ, −Rᵀ·t) returns it —
+        // the residual reads only the TRANSLATION column
+        // (recovered[3][axis]), the composition arithmetic's own
+        // translation-reconstruction error (the rotation itself
+        // returns by the exact transpose: zero rotation error by
+        // construction; the independent orientation metric lives in
+        // the stage-2 remeasure battery above).
         let mut round_trip_max = 0.0f32;
         let mut shear_max = 0.0f32;
         for yaw in grid(13) {
@@ -2967,10 +2973,17 @@ mod tests {
                         let error = (recovered[3][axis] - child[3][axis]).abs();
                         round_trip_max = round_trip_max.max(error);
                     }
-                    // THE SHEAR RESIDUAL: nested rotated non-uniform
-                    // scales compose a linear part that is not a
-                    // pure R×S — the orthogonality violation between
-                    // its columns is the shear measure.
+                    // THE UNSHEARED CONTROL (renamed at the
+                    // drift-check landing, the DOCS-RECON residual
+                    // the owner routed here): a parent rotation at
+                    // unit scale × a rotated diagonal-scaled child —
+                    // two rotations and one diagonal scale retain
+                    // orthogonal columns in exact arithmetic, so the
+                    // measured column-pair cosines are the
+                    // orthogonality meter's floating-point noise on
+                    // a clean transform, never shear (a true shear
+                    // case is witnessed only in the stage-2
+                    // remeasure battery above).
                     let scaled_child = super::local_transform_matrix(
                         &[0.0; 3],
                         &[pitch, yaw, roll],
@@ -3069,19 +3082,20 @@ mod tests {
             costs.push((depth, times[samples / 2]));
         }
         println!(
-            "TRS PROPOSALS (PROPOSED for ratification, never enforced): \
-             rotation-round-trip max error = {round_trip_max:e}, \
-             shear orthogonality residual max = {shear_max:e}, \
+            "TRS CONTROLS (correctly named at the drift-check landing; PROPOSED \
+             tolerances never enforced here): translation-column residual \
+             (identity-rotation control) max = {round_trip_max:e}, \
+             unsheared-control orthogonality noise max = {shear_max:e}, \
              near-singularity (scale product, reconstruction error) = {near_singularity:?}, \
              deep compose medians_ns = {costs:?}"
         );
         assert!(
             round_trip_max.is_finite() && round_trip_max < 1.0,
-            "the rotation round trip stayed bounded: {round_trip_max}"
+            "the translation-column control stayed bounded: {round_trip_max}"
         );
         assert!(
             shear_max.is_finite() && shear_max < 1.0,
-            "the shear residual stayed bounded: {shear_max}"
+            "the unsheared control's orthogonality noise stayed bounded: {shear_max}"
         );
         assert!(costs.iter().all(|(_, cost)| cost.is_finite()));
     }

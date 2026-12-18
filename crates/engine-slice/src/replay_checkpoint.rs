@@ -78,6 +78,7 @@
 //! files; the same package produces byte-identical seek verdicts
 //! at every location (the black-box battery pins both).
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use engine_core::MoveIntent;
@@ -320,13 +321,21 @@ pub enum CheckpointRefusal {
     Malformed { file: String, reason: String },
     /// The file's byte length exceeds the boundary-consistent
     /// ceiling `342 + 26·boundary` (the owner's ratified L2): a
-    /// padded or foreign artifact, refused before any walk — and,
-    /// on the seek path, before the file is read at all.
+    /// padded or foreign artifact, refused before any walk. `len`
+    /// is the length the refusing observation saw — the handle's
+    /// own stat at the fast refusal (the file is then not read at
+    /// all), or the capped read's observed length, the ceiling
+    /// plus the one overflow byte, when content outgrew the stat
+    /// under the one pinned handle (the item-7 amendment).
     OverBudget { file: String, len: u64, max: u64 },
     /// The closed-form ceiling itself is not representable for the
     /// boundary the file names (checked arithmetic refusing a
     /// near-u64::MAX boundary tick — the typed overflow refusal the
-    /// owner's L2 amendment requires; never a wrap into acceptance).
+    /// owner's L2 amendment requires; never a wrap into
+    /// acceptance). The one-handle read extends the same class to
+    /// its own derived bound: a read cap (`ceiling + 1`, or its
+    /// `usize` conversion on a 32-bit target) that cannot be
+    /// represented refuses here too — never an unchecked length.
     Overflow { file: String, boundary: u64 },
 }
 
@@ -358,33 +367,124 @@ pub fn seek_anchor(
         .and_then(|name| name.to_str())
         .unwrap_or("checkpoint")
         .to_owned();
-    // THE BOUNDED FILE READ (the owner's ratified L2 amendment,
-    // closing the whole-file-read defect): the ceiling is decided
-    // from the boundary FIRST — with checked arithmetic and a typed
-    // overflow refusal — and only an in-budget file is read. The
-    // stat is metadata only; no content is allocated for a file the
-    // ceiling already refuses.
+    // THE ONE-HANDLE BOUNDED READ (the owner's item-7 amendment —
+    // R02's TOCTOU ruling 5 dispatching on the ratified word): the
+    // file is opened ONCE and the HANDLE's own metadata decides the
+    // fast refusal — never a second stat on the path, which the
+    // read would not honor anyway (a grow-or-replace between a path
+    // stat and a fresh-path read escapes the intended allocation
+    // bound; the handle pins the inode against replacement, and the
+    // read is capped at the ceiling plus exactly ONE overflow byte,
+    // so no content the ceiling refuses is ever read or allocated).
     let Some(ceiling) = checkpoint_byte_ceiling(boundary) else {
         return Ok(Err(CheckpointRefusal::Overflow {
             file: file.clone(),
             boundary,
         }));
     };
-    let len = std::fs::metadata(&path)?.len();
-    if len > ceiling {
+    let mut handle = std::fs::File::open(&path)?;
+    let stat_len = handle.metadata()?.len();
+    Ok(
+        read_bounded(&mut handle, stat_len, boundary, ceiling, &file)?.and_then(|bytes| {
+            restore_checkpoint(boundary, &bytes, &file).map(|session| SeekAnchor {
+                session,
+                from_tick: boundary,
+            })
+        }),
+    )
+}
+
+/// The one-handle capped read (the owner's item-7 shape, R02's
+/// ruling-5 spec): `handle` is the ONE opened checkpoint file — its
+/// inode is pinned for the read's whole lifetime, so a replacement
+/// of the path cannot swap content under it — and `stat_len` is the
+/// length the HANDLE's own metadata reported. The read takes at
+/// most `ceiling + 1` bytes: the budget plus exactly ONE overflow
+/// byte, whose arrival refuses `OverBudget` at the OBSERVED read
+/// length (the ceiling plus one — the read consumed nothing past
+/// it). The buffer is pre-bounded by the stat and grows only by
+/// bytes that actually arrive (a huge-boundary ceiling over a small
+/// file allocates only the small file), never by an unchecked
+/// length: the cap and the pre-bound are computed with checked
+/// arithmetic and `usize::try_from` — a target whose word cannot
+/// hold the cap refuses typed, never a wrap into acceptance. A
+/// short read (EOF before the stat's length — the file shrank
+/// under the handle) proceeds with the prefix actually present and
+/// stays the decoder's own truncation class.
+fn read_bounded(
+    handle: &mut std::fs::File,
+    stat_len: u64,
+    boundary: u64,
+    ceiling: u64,
+    file: &str,
+) -> std::io::Result<Result<Vec<u8>, CheckpointRefusal>> {
+    // The fast refusal, PRESERVED (the owner's clause): the length
+    // the handle's own metadata reported already exceeds the budget
+    // — the file is not read at all, and no content is allocated
+    // for it. The `len` diagnostic keeps the stat's own value (the
+    // padded-file battery's contract).
+    if stat_len > ceiling {
         return Ok(Err(CheckpointRefusal::OverBudget {
-            file,
-            len,
+            file: file.to_owned(),
+            len: stat_len,
             max: ceiling,
         }));
     }
-    let bytes = std::fs::read(&path)?;
-    Ok(
-        restore_checkpoint(boundary, &bytes, &file).map(|session| SeekAnchor {
-            session,
-            from_tick: boundary,
-        }),
-    )
+    // The read's hard cap: the budget plus exactly one overflow
+    // byte, checked end-to end (the `usize` conversion included —
+    // a 32-bit target whose word cannot hold a huge boundary's cap
+    // refuses typed through the existing Overflow class).
+    let Some(cap) = ceiling
+        .checked_add(1)
+        .and_then(|cap| usize::try_from(cap).ok())
+    else {
+        return Ok(Err(CheckpointRefusal::Overflow {
+            file: file.to_owned(),
+            boundary,
+        }));
+    };
+    // The stat's pre-bound plus the overflow slot: unreachable past
+    // the cap conversion (stat_len ≤ ceiling < cap), checked
+    // regardless — fail closed, never an unchecked length.
+    let Some(prebound) = stat_len
+        .checked_add(1)
+        .and_then(|bound| usize::try_from(bound).ok())
+    else {
+        return Ok(Err(CheckpointRefusal::Overflow {
+            file: file.to_owned(),
+            boundary,
+        }));
+    };
+    let mut bytes = Vec::with_capacity(prebound);
+    let mut scratch = [0u8; 4096];
+    let mut filled = 0usize;
+    while filled < cap {
+        let wants = (cap - filled).min(scratch.len());
+        let read = handle.read(&mut scratch[..wants])?;
+        if read == 0 {
+            // EOF on the pinned inode: the file shrank under the
+            // stat (or matched it exactly) — the prefix actually
+            // present proceeds to the decoder's own classes.
+            break;
+        }
+        // Growth only by bytes that arrived, in exact increments:
+        // the buffer's capacity never exceeds the cap.
+        bytes.reserve_exact(read);
+        bytes.extend_from_slice(&scratch[..read]);
+        filled += read;
+    }
+    if filled == cap {
+        // THE ONE EXTRA BYTE: content arrived past the budget — the
+        // file outgrew the stat under the handle (or the stat
+        // under-reported a stream). Refused at the observed read
+        // length, the ceiling plus the one overflow byte.
+        return Ok(Err(CheckpointRefusal::OverBudget {
+            file: file.to_owned(),
+            len: cap as u64,
+            max: ceiling,
+        }));
+    }
+    Ok(Ok(bytes))
 }
 
 /// Restores the session a checkpoint file carries, validating its
@@ -874,6 +974,7 @@ mod tests {
         CANONICAL_CRATE_TRANSLATION, TOTAL_TICKS, canonical_intent_at, dynamics_digest,
     };
     use engine_core::{DynamicsConfig, DynamicsWorld};
+    use std::io::Write as _;
 
     /// One scratch root per witness (the black-box batteries'
     /// convention, in-tree).
@@ -1910,5 +2011,579 @@ mod tests {
             "the honest anchor verifies forward: {:?}",
             verdict.output_lines()
         );
+    }
+
+    /// THE PEAK-ALLOCATION WITNESS (the item-7 matrix's "peak
+    /// allocation" arm): the crate's own `test_allocations`
+    /// counting-allocator facility, extended with the live-bytes
+    /// watermark — `measure_peak` (see `test_allocations.rs`; the
+    /// engine-animation crowd-census and engine-persist
+    /// hash-stream precedents). The harness's parallel tests run on
+    /// other threads and never pollute the window; a free of
+    /// pre-window memory can only deflate the count, never inflate
+    /// it, so the watermark bounds exactly what the measured call
+    /// itself allocated at its peak.
+    use crate::test_allocations::measure_peak;
+
+    /// The item-7 battery's shared fixture: a checkpoint STREAM —
+    /// a fifo standing in for `checkpoints/checkpoint-90.bin` whose
+    /// stat is always empty while a connected writer delivers
+    /// `stream` bytes past the ceiling. This is the deterministic
+    /// PUBLIC-DOOR growth shape (the R02 review's stat→read escape:
+    /// the stat under-reports, the content arrives under the read);
+    /// the open handshake synchronizes reader and writer, so no
+    /// timing race exists. `stream` stays under the pipe's 64 KiB
+    /// buffer so the writer never blocks when the capped reader
+    /// stops early (its unread remainder is refused with EPIPE —
+    /// deliberately ignored). cfg(unix): the Windows arm is OPEN
+    /// (the marker convention); the seam battery's growth and
+    /// replacement arms below cover the behavior there.
+    #[cfg(unix)]
+    fn stream_checkpoint(
+        root: &Path,
+        boundary: u64,
+        stream: Vec<u8>,
+    ) -> std::thread::JoinHandle<()> {
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        let fifo = checkpoint_path(root, boundary);
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("mkfifo runs on the unix leg");
+        assert!(status.success(), "the stream fixture exists");
+        let writer_path = fifo.clone();
+        std::thread::spawn(move || {
+            let mut writer = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&writer_path)
+                .expect("the stream's writer end connects");
+            let _ = writer.write_all(&stream);
+        })
+    }
+
+    /// ITEM 7, the growth arm at the PUBLIC door: a stream that
+    /// outgrows the stat the reader trusted is refused `OverBudget`
+    /// at the OBSERVED READ LENGTH — the ceiling plus exactly ONE
+    /// overflow byte — never read whole. At the pre-fix tree the
+    /// read was `std::fs::read` to EOF: the whole 60,000-byte
+    /// stream was consumed and allocated before the (correct)
+    /// over-budget refusal — the allocation escape this fix closes
+    /// (the gap's shape per the R02 review; RED at `520e3d57`,
+    /// rebound-evidence/red-*.log).
+    #[cfg(unix)]
+    #[test]
+    fn a_stream_that_outgrows_its_stat_is_refused_at_the_ceiling_plus_one() {
+        let root = fresh_dir("r07-fifo-shape");
+        let writer = stream_checkpoint(&root, 90, vec![0xD5u8; 60_000]);
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+
+        let refusal = match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 105)
+            .expect("the scratch root reads")
+        {
+            Err(refusal) => refusal,
+            Ok(anchor) => panic!(
+                "the grown stream refuses (anchored at {})",
+                anchor.from_tick
+            ),
+        };
+        match refusal {
+            CheckpointRefusal::OverBudget { file, len, max } => {
+                assert!(
+                    file.ends_with("checkpoint-90.bin"),
+                    "the refusal names the file: {file}"
+                );
+                assert_eq!(
+                    len,
+                    ceiling + 1,
+                    "the observed read length: the ceiling plus the one overflow byte"
+                );
+                assert_eq!(
+                    max, ceiling,
+                    "the budget is the boundary-consistent ceiling"
+                );
+            }
+            other => panic!("the grown stream refuses over-budget (got {other:?})"),
+        }
+        writer.join().expect("the stream's writer completes");
+    }
+
+    /// ITEM 7, the peak-allocation arm at the PUBLIC door: reading
+    /// a stream far past the ceiling allocates no more than the
+    /// capped bound — the stat-prebounded buffer grown by arriving
+    /// bytes, at worst two cap-sized buffers transiently (the vec's
+    /// exact-reserve growth reallocates the stat-sized initial
+    /// buffer away) — never the stream's own 60,000 bytes. At the
+    /// pre-fix tree `std::fs::read` allocated the whole stream
+    /// (read-to-EOF growth) — the escape witnessed RED at
+    /// `520e3d57`.
+    #[cfg(unix)]
+    #[test]
+    fn a_stream_that_outgrows_its_stat_is_read_without_allocating_its_content() {
+        let root = fresh_dir("r07-fifo-peak");
+        let writer = stream_checkpoint(&root, 90, vec![0xD5u8; 60_000]);
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+
+        let (refusal, peak) = measure_peak(|| {
+            match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 105)
+                .expect("the scratch root reads")
+            {
+                Err(refusal) => refusal,
+                Ok(anchor) => panic!(
+                    "the grown stream refuses (anchored at {})",
+                    anchor.from_tick
+                ),
+            }
+        });
+        assert!(
+            matches!(refusal, CheckpointRefusal::OverBudget { .. }),
+            "the grown stream refuses over-budget: {refusal:?}"
+        );
+        assert!(
+            peak <= 2 * (ceiling as i64 + 1) + 512,
+            "the capped read's peak live bytes {peak} stay within the ceiling-derived bound \
+             (two cap-sized buffers at worst, plus name-scale locals) — never the stream's \
+             own 60,000 bytes"
+        );
+        writer.join().expect("the stream's writer completes");
+    }
+
+    /// ITEM 7, the PRESERVED fast refusal (the brief's clause): a
+    /// file the ceiling already refuses — a padded boundary-90
+    /// artifact of 60,000 bytes — refuses `OverBudget` on the STAT
+    /// alone, with ZERO content allocation (the peak stays at the
+    /// name-and-path scale, an order below the 2,682-byte content
+    /// bound the ceiling names). The `len` diagnostic keeps the
+    /// stat's own value (the padded-file battery's contract, R02's
+    /// residual note).
+    #[test]
+    fn the_oversized_checkpoint_refusal_allocates_no_content() {
+        let root = fresh_dir("r07-oversized");
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        std::fs::write(checkpoint_path(&root, 90), vec![0x5Au8; 60_000]).unwrap();
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+
+        let (refusal, peak) = measure_peak(|| {
+            match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 105)
+                .expect("the scratch root reads")
+            {
+                Err(refusal) => refusal,
+                Ok(anchor) => panic!(
+                    "the oversized file refuses (anchored at {})",
+                    anchor.from_tick
+                ),
+            }
+        });
+        match refusal {
+            CheckpointRefusal::OverBudget { file, len, max } => {
+                assert!(
+                    file.ends_with("checkpoint-90.bin"),
+                    "the refusal names the file: {file}"
+                );
+                assert_eq!(len, 60_000, "the len diagnostic keeps the stat's own value");
+                assert_eq!(
+                    max, ceiling,
+                    "the budget is the boundary-consistent ceiling"
+                );
+            }
+            other => panic!("the oversized file refuses over-budget (got {other:?})"),
+        }
+        assert!(
+            peak <= 2048,
+            "the fast refusal allocates names and paths only: {peak} live bytes at peak \
+             (the 60,000-byte content is never allocated)"
+        );
+    }
+
+    /// ITEM 7, the overflow arm at the PUBLIC door (the existing
+    /// typed refusal, pinned): a boundary whose closed-form ceiling
+    /// is not representable — a near-u64::MAX tick the file-name
+    /// parser admits — refuses `Overflow` through the checked
+    /// arithmetic, never a wrap into acceptance.
+    #[test]
+    fn a_boundary_whose_ceiling_is_unrepresentable_refuses_typed_at_the_seek() {
+        let root = fresh_dir("r07-ceiling-overflow");
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        std::fs::write(checkpoint_path(&root, u64::MAX), b"anything at all").unwrap();
+
+        let refusal = match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, u64::MAX)
+            .expect("the scratch root reads")
+        {
+            Err(refusal) => refusal,
+            Ok(anchor) => panic!(
+                "the unrepresentable ceiling refuses (anchored at {})",
+                anchor.from_tick
+            ),
+        };
+        assert!(
+            matches!(refusal, CheckpointRefusal::Overflow { boundary, .. } if boundary == u64::MAX),
+            "the overflow arm refuses typed: {refusal:?}"
+        );
+    }
+
+    /// ITEM 7, the replacement arm (the seam the R3 relay named —
+    /// stat one file, replace the path, read the pinned handle): a
+    /// longer foreign file that takes the checkpoint's path CANNOT
+    /// swap content under the ONE opened handle — the read returns
+    /// the original inode's bytes whole (the exact-fit read), they
+    /// still restore (the valid continuation of the pinned
+    /// content), and a FRESH open of the path re-resolves to the
+    /// replacement and refuses it at the fast refusal (the stat's
+    /// own 60,000 in the `len` diagnostic). At the pre-fix tree the
+    /// path was re-opened for the read, so the replacement's whole
+    /// content was read and allocated instead — the other half of
+    /// the stat→read escape.
+    #[test]
+    fn the_one_handle_read_pins_the_inode_against_replacement() {
+        let root = fresh_dir("r07-replacement");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let path = checkpoint_path(&root, 90);
+        let good = std::fs::read(&path).unwrap();
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+        assert_eq!(
+            good.len() as u64,
+            ceiling,
+            "the honest file is the exact fit"
+        );
+
+        // The one handle, opened BEFORE the replacement: its inode
+        // is pinned for the read's whole lifetime.
+        let mut handle = std::fs::File::open(&path).unwrap();
+        let stat_len = handle.metadata().unwrap().len();
+        assert_eq!(stat_len, good.len() as u64);
+
+        // The replacement: a 60,000-byte foreign file renamed over
+        // the path (a fresh inode at the same name).
+        let staging = root.join(CHECKPOINT_DIR).join("replacement.tmp");
+        std::fs::write(&staging, vec![0x5Au8; 60_000]).unwrap();
+        std::fs::rename(&staging, &path).unwrap();
+
+        let (bytes, peak) = measure_peak(|| {
+            read_bounded(&mut handle, stat_len, 90, ceiling, "checkpoint-90.bin")
+                .expect("the pinned inode reads")
+        });
+        let bytes = bytes.expect("the pinned inode's content is in budget");
+        assert_eq!(
+            bytes, good,
+            "the replacement cannot swap content under the one handle"
+        );
+        assert!(
+            peak <= ceiling as i64 + 1 + 512,
+            "the pinned read's peak live bytes {peak} stay at the cap plus name-scale \
+             locals (the stat-prebounded buffer never grows past the cap)"
+        );
+        assert!(
+            restore_checkpoint(90, &bytes, "checkpoint-90.bin").is_ok(),
+            "the pinned original content still restores (the valid continuation)"
+        );
+
+        // The path-level view re-resolves on a fresh open: the
+        // replacement's own stat refuses it before any read.
+        let refusal = match seek_anchor(&root, CANONICAL_CRATE_TRANSLATION, 105)
+            .expect("the scratch root reads")
+        {
+            Err(refusal) => refusal,
+            Ok(anchor) => panic!("the replacement refuses (anchored at {})", anchor.from_tick),
+        };
+        match refusal {
+            CheckpointRefusal::OverBudget { file, len, max } => {
+                assert!(
+                    file.ends_with("checkpoint-90.bin"),
+                    "the refusal names the file"
+                );
+                assert_eq!(
+                    len, 60_000,
+                    "the fresh open's stat is the replacement's own"
+                );
+                assert_eq!(max, ceiling);
+            }
+            other => panic!("the replacement refuses over-budget (got {other:?})"),
+        }
+    }
+
+    /// ITEM 7, the growth arm at the seam (cross-platform — the
+    /// Windows coverage for the cfg(unix) public-door witness): a
+    /// file that GROWS under the one handle after its stat was
+    /// taken (content appended to the pinned inode) is read only to
+    /// the ceiling plus exactly ONE overflow byte, refusing
+    /// `OverBudget` at that OBSERVED read length — never the grown
+    /// file's whole content.
+    #[test]
+    fn a_file_that_grows_under_the_handle_is_capped_at_the_ceiling_plus_one() {
+        let root = fresh_dir("r07-growth");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let path = checkpoint_path(&root, 90);
+        let good = std::fs::read(&path).unwrap();
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+
+        let mut handle = std::fs::File::open(&path).unwrap();
+        let stat_len = handle.metadata().unwrap().len();
+        assert_eq!(stat_len, good.len() as u64);
+
+        // The growth: 4,000 bytes appended to the SAME inode, after
+        // the handle's stat, before its read.
+        let mut appender = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        appender.write_all(&[0xAAu8; 4_000]).unwrap();
+        drop(appender);
+
+        let (outcome, peak) = measure_peak(|| {
+            read_bounded(&mut handle, stat_len, 90, ceiling, "checkpoint-90.bin")
+                .expect("the grown file reads to its cap")
+        });
+        match outcome {
+            Err(CheckpointRefusal::OverBudget { file, len, max }) => {
+                assert!(
+                    file.ends_with("checkpoint-90.bin"),
+                    "the refusal names the file"
+                );
+                assert_eq!(len, ceiling + 1, "the observed read length: the cap");
+                assert_eq!(
+                    max, ceiling,
+                    "the budget is the boundary-consistent ceiling"
+                );
+            }
+            other => panic!("the grown file refuses over-budget (got {other:?})"),
+        }
+        assert!(
+            peak <= ceiling as i64 + 1 + 512,
+            "the capped read's peak live bytes {peak} stay at the cap plus name-scale \
+             locals (the stat-prebounded buffer never grows past the cap)"
+        );
+    }
+
+    /// ITEM 7, the truncation arm: a file that SHRINKS under the
+    /// one handle after its stat was taken reads only the prefix
+    /// actually present, and the short prefix stays the decoder's
+    /// OWN truncation class (`Malformed`) — the ceiling never
+    /// short-circuits a length a legitimate form could carry, and
+    /// no behavior changes for the shrunk file (R02's spec clause).
+    #[test]
+    fn a_file_that_shrinks_under_the_handle_keeps_the_decoders_truncation_class() {
+        let root = fresh_dir("r07-shrink");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let path = checkpoint_path(&root, 90);
+        let good = std::fs::read(&path).unwrap();
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+
+        let mut handle = std::fs::File::open(&path).unwrap();
+        let stat_len = handle.metadata().unwrap().len();
+        assert_eq!(stat_len, good.len() as u64);
+
+        // The shrink: the same inode truncated to 2,000 bytes,
+        // after the handle's stat, before its read.
+        let shrinker = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        shrinker.set_len(2_000).unwrap();
+        drop(shrinker);
+
+        let bytes = read_bounded(&mut handle, stat_len, 90, ceiling, "checkpoint-90.bin")
+            .expect("the shrunk file reads its prefix")
+            .expect("the shrunk prefix is in budget");
+        assert_eq!(
+            bytes,
+            good[..2_000],
+            "the read returns exactly the prefix actually present"
+        );
+        let refusal = restore_checkpoint(90, &bytes, "checkpoint-90.bin")
+            .err()
+            .expect("the truncated prefix refuses");
+        assert!(
+            matches!(refusal, CheckpointRefusal::Malformed { .. }),
+            "truncation stays the decode's own class: {refusal:?}"
+        );
+    }
+
+    /// ITEM 7, the exact-fit arm: the honest checkpoint — whose
+    /// length IS the boundary-consistent ceiling — reads WHOLE
+    /// through the one handle (every byte present, none invented,
+    /// none dropped) with the peak allocation at exactly the
+    /// stat-prebounded buffer (the cap; the read never grows past
+    /// it), and restores. The valid-continuation arm rides the
+    /// public batteries (the oracle's every-tick resume, and the
+    /// ceiling battery's honest-anchor-verifies-forward tail).
+    #[test]
+    fn an_exact_fit_checkpoint_reads_whole_through_the_one_handle() {
+        let root = fresh_dir("r07-exact-fit");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let path = checkpoint_path(&root, 90);
+        let good = std::fs::read(&path).unwrap();
+        let ceiling = CHECKPOINT_FIXED_WIRE_BYTES + CHECKPOINT_TRACE_BYTES_PER_TICK * 90;
+        assert_eq!(
+            good.len() as u64,
+            ceiling,
+            "the honest file is the exact fit"
+        );
+
+        let mut handle = std::fs::File::open(&path).unwrap();
+        let stat_len = handle.metadata().unwrap().len();
+        let (bytes, peak) = measure_peak(|| {
+            read_bounded(&mut handle, stat_len, 90, ceiling, "checkpoint-90.bin")
+                .expect("the exact-fit file reads")
+        });
+        let bytes = bytes.expect("the exact-fit file is in budget");
+        assert_eq!(bytes, good, "the whole file, byte-identical");
+        assert!(
+            peak <= ceiling as i64 + 1,
+            "the read's peak live bytes {peak} stay at the stat-prebounded buffer (the \
+             vec is the window's only allocation)"
+        );
+        let session = restore_checkpoint(90, &bytes, "checkpoint-90.bin")
+            .expect("the exact-fit content restores");
+        assert_eq!(
+            session.readout().tick,
+            90,
+            "the restored session stands at the boundary it is filed under"
+        );
+    }
+
+    /// ITEM 7, the overflow arm at the read's OWN derived bound
+    /// (the matrix's checked-arithmetic clause): a cap the word
+    /// cannot hold — `ceiling + 1` past u64::MAX — refuses typed
+    /// through the existing `Overflow` class, never a wrap into
+    /// acceptance. The `usize`-conversion half of the arm is the
+    /// 32-bit target's defense-in-depth (unreachable on this
+    /// 64-bit leg; the checked conversion stands at the source).
+    #[test]
+    fn a_read_cap_the_word_cannot_hold_refuses_typed() {
+        let root = fresh_dir("r07-cap-overflow");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let path = checkpoint_path(&root, 90);
+        let mut handle = std::fs::File::open(&path).unwrap();
+        let stat_len = handle.metadata().unwrap().len();
+
+        let refusal = read_bounded(&mut handle, stat_len, 90, u64::MAX, "checkpoint-90.bin")
+            .expect("the scratch root reads")
+            .expect_err("the unrepresentable cap refuses");
+        assert!(
+            matches!(refusal, CheckpointRefusal::Overflow { boundary, .. } if boundary == 90),
+            "the read-cap overflow arm refuses typed: {refusal:?}"
+        );
+    }
+
+    /// THE REGISTER-DRIFT WITNESS (Tier 2 of the drift check — the
+    /// owner's 2026-12-19 brief item 6 ratifying the DRIFT-CHECK
+    /// proposal): the worst-seek windows the entry documents claim
+    /// are derived from ALL targets on the canonical fixture —
+    /// every tick 1..=210 of a freshly recorded canonical package
+    /// sought through the same `verify_seek` the CLI drives, the
+    /// `replayed-ticks` read from the same `SeekVerdict::Match`
+    /// fields the printed verdict lines carry — and compared
+    /// against the marked claims in DECISIONS.md (the marked docs
+    /// are the claims table: the figures live in the documents,
+    /// never in this witness — the count-gate forced-touchpoint
+    /// shape, so a format change that moves the windows and a doc
+    /// edit that moves a claim each fail HERE until both move
+    /// together). Machine timings are never pinned (this witness
+    /// asserts window arithmetic alone); unapproved numbers are
+    /// never tests (no tolerance, no TRS figure — the marked
+    /// worst-seek spans are the owner's item-6 derivation, the only
+    /// claims read).
+    #[test]
+    fn the_worst_seek_windows_match_the_marked_documented_claims() {
+        let root = fresh_dir("drift-worst-seek");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let retained = retained_checkpoints(&root);
+        let first_retained = *retained.first().expect("the package retains checkpoints");
+
+        // The all-target sweep: EVERY tick of the canonical fixture,
+        // both sides of the retained window, every verdict a Match
+        // (the seek verifier validates on every use — this rides the
+        // same #293 G law; a divergence anywhere is a failure, never
+        // a skip).
+        let mut worst_below = 0;
+        let mut worst_in_window = 0;
+        for target in 1..=TOTAL_TICKS {
+            let verdict = verify_seek(&root, target).expect("the package reads");
+            match verdict {
+                SeekVerdict::Match { replayed_ticks, .. } => {
+                    if target < first_retained {
+                        worst_below = worst_below.max(replayed_ticks);
+                    } else {
+                        worst_in_window = worst_in_window.max(replayed_ticks);
+                    }
+                }
+                other => panic!(
+                    "every canonical target seeks to a match (target {target} got {:?})",
+                    other.output_lines()
+                ),
+            }
+        }
+
+        // The marked claims (DECISIONS.md's drift-check markers —
+        // the same enumeration scripts/register-drift-check.sh
+        // checks metadata-side: two sites per figure, both must
+        // agree with the sweep).
+        let (claim_below, claim_in_window) = marked_worst_seek_claims();
+        assert_eq!(
+            worst_below, claim_below,
+            "the below-window worst seek over ALL {TOTAL_TICKS} canonical targets equals the \
+             marked documented claim"
+        );
+        assert_eq!(
+            worst_in_window, claim_in_window,
+            "the in-window worst seek over ALL {TOTAL_TICKS} canonical targets equals the \
+             marked documented claim"
+        );
+        println!(
+            "drift-check worst-seek sweep (all {TOTAL_TICKS} targets): below-window worst \
+             {worst_below}, in-window worst {worst_in_window} — both equal the marked claims"
+        );
+    }
+
+    /// The marked worst-seek claims in DECISIONS.md: every
+    /// `<!-- drift-check: worst-seek-below -->` /
+    /// `<!-- drift-check: worst-seek-in-window -->` marker's line,
+    /// the first integer after the marker (the same grammar
+    /// `scripts/register-drift-check.sh` checks metadata-side). A
+    /// missing marker, a wrong site count, or a figure-free claim
+    /// line panics — the enumeration is the contract, a lost or
+    /// garbled claim is a failure, never a silent pass.
+    fn marked_worst_seek_claims() -> (u64, u64) {
+        let doc = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/engineering-excellence/DECISIONS.md"
+        );
+        let text = std::fs::read_to_string(doc)
+            .unwrap_or_else(|error| panic!("read the marked decisions doc {doc}: {error}"));
+        let claim = |marker: &str, expected_sites: usize| -> u64 {
+            let mut claims = Vec::new();
+            for line in text.lines() {
+                let Some(position) = line.find(marker) else {
+                    continue;
+                };
+                let rest = &line[position + marker.len()..];
+                let figure = rest
+                    .split(|c: char| !c.is_ascii_digit())
+                    .find(|text| !text.is_empty())
+                    .unwrap_or_else(|| {
+                        panic!("the marked claim carries no integer: {marker} on {rest:?}")
+                    });
+                claims.push(figure.parse::<u64>().unwrap_or_else(|error| {
+                    panic!("the marked claim's figure parses: {figure} ({error})")
+                }));
+            }
+            assert_eq!(
+                claims.len(),
+                expected_sites,
+                "exactly {expected_sites} {marker} sites (the drift check's enumeration)"
+            );
+            let first = claims[0];
+            assert!(
+                claims.iter().all(|figure| *figure == first),
+                "every {marker} site claims the same figure: {claims:?}"
+            );
+            first
+        };
+        (
+            claim("<!-- drift-check: worst-seek-below -->", 2),
+            claim("<!-- drift-check: worst-seek-in-window -->", 2),
+        )
     }
 }

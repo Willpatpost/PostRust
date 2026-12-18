@@ -4558,10 +4558,10 @@ unreachable, only slower). **[DOCS-RECON event-time annotation
 (2026-12-19, `7bc43b19`, PR #298):]** the 29-tick figure above holds
 only for seeks at or above the first retained boundary; on the
 canonical 210-tick fixture (boundaries {90, 120, 150, 180, 210} —
-{30, 60} pruned) the worst seek BELOW the window is 89: seeking tick
+{30, 60} pruned) the worst seek BELOW the window is <!-- drift-check: worst-seek-below --> 89: seeking tick
 89 anchors at the tick-0 snapshot and replays 89 ticks
 (`from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0; the
-in-window worst stays 29 — seek 119 anchors at checkpoint 90; both
+in-window worst stays <!-- drift-check: worst-seek-in-window --> 29 — seek 119 anchors at checkpoint 90; both
 re-measured at `7bc43b19`, evidence
 `~/.local/state/opencode/docsrecon-evidence/replay-seek-89.log`).
 See [DOCS-RECON](#docs-recon--the-2026-12-19-documentation-reconciliation-m01).
@@ -5761,11 +5761,11 @@ verbatim — pre-e6-4 figures stay dated by tree).**
 2. **THE 29-TICK WORST-SEEK CLAIM CORRECTED** (the
    REPLAY-CHECKPOINTS Trade 2 annotation above): 29 holds only at
    or above the first retained boundary; below the window the
-   canonical fixture's worst seek is 89 replayed ticks
+   canonical fixture's worst seek is <!-- drift-check: worst-seek-below --> 89 replayed ticks
    (from-checkpoint 0). Measured at `7bc43b19` on a freshly recorded
    canonical package (210 ticks, 5 checkpoints): seek 89 →
    `from-checkpoint 0, replayed-ticks 89, verdict match`, exit 0;
-   seek 119 → `from-checkpoint 90, replayed-ticks 29`, exit 0.
+   seek 119 → `from-checkpoint 90, replayed-ticks <!-- drift-check: worst-seek-in-window --> 29`, exit 0.
 3. **THE TRS MEASUREMENT DESCRIPTIONS RENAMED** (the
    P0-EDITOR-2-PHASE-2 ruling-5 annotations above): the 1.91e-6
    figure is a TRANSLATION-COLUMN residual (the grid's child is
@@ -6182,6 +6182,209 @@ orientation batteries green at the fixture's tree (the unchanged
 proof); the gates in the PR body; the count lease (the new binary
 +5 passed / +2 ignored / +1 result line, platform-uniform) relayed
 for the orchestrator's listing + pins.
+
+
+## DRIFT-CHECK — the register-drift enforcement + the AGENTS.md priority-10 correction (2026-12-20, lane-recorded on `ee/drift-check`; the owner's 2026-12-19 brief items 6+8)
+
+**The ratification.** The owner's brief item 6 authorizes "the
+proposed per-site check and the necessary docs-watch and workflow
+wiring only" (the [DRIFT-CHECK proposal](DRIFT-CHECK-PROPOSAL.md),
+M01's design-only deliverable); item 8 authorizes "correcting only
+priority 10's stale dependency count" in AGENTS.md. This entry is
+the enforcement lane that landed both, RED-first per the D2-F-24
+precedent the proposal itself names.
+
+**Ruling 1 — the check is per-site and enumerated.**
+`scripts/register-drift-check.sh` verifies the MARKED current-truth
+claims against the tree: five census sites (the root README, the
+engineering index, the register's determinism-pins row, its E-6
+row, its scoreboard row) against `dep-census.sh` at the working
+tree; the root README's crate graph and the index's crate table
+against the member manifests' registry sections (direct names,
+production/build/dev classified, target-gated normal); the
+worst-seek markers' grammar. Losing a marked claim, duplicating one,
+or an unknown marker kind each fail (the ENTRY_DOCS discipline —
+the expected `doc|kind|count` multiset is explicit in the script);
+a failed or missing tool (cargo, dep-census) aborts before any
+comparison — an unmeasurable claim can never parse as a pass. Only
+CURRENT-truth claims are marked: dated records and branch-side
+candidate figures stay unmarked by law, and AGENTS.md stays
+outside the check (owner-owned, the proposal's disclosed blind
+spot).
+
+**Ruling 2 — the wiring is the minimum the coverage demands.**
+The check rides `ci-docs-gate.sh`'s tail (no new workflow leg, no
+scheduler): the docs gate already runs on every PR that touches
+code, manifests, the lockfile, scripts, or an entry document — the
+item-6 coverage exactly. The docs-watch inventory grew by the two
+design documents the #298 review named as the no-checks residual:
+[DRIFT-CHECK-PROPOSAL.md](DRIFT-CHECK-PROPOSAL.md) and
+[G01-COOK-BOUNDARY.md](G01-COOK-BOUNDARY.md) joined ENTRY_DOCS and
+the workflow's pull_request paths together (the docs gate's check 3
+enforces the two sets stay mirrored).
+
+**Ruling 3 — the worst-seek windows are derived from ALL targets.**
+The replay battery's new witness
+(`the_worst_seek_windows_match_the_marked_documented_claims`,
+engine-slice `src/replay_checkpoint.rs`) records the canonical
+210-tick package and seeks EVERY target 1..=210 through the same
+`verify_seek` the CLI drives, deriving the below-window worst (89)
+and the in-window worst (29) from the whole fixture — not sampled
+ticks — and comparing both against the marked claims in this file
+(two sites per figure, both must agree). The figures live in the
+documents, never in the witness: a format change that moves the
+windows and a doc edit that moves a claim each fail until both move
+together (the count-gate forced-touchpoint shape). The sweep runs
+in ~0.5 s (library-surface, no process spawns).
+
+**Ruling 4 — the TRS figures stay unmarked (the amendment).** The
+proposal's Tier-2 TRS row (magnitude-band comparison of 1.91e-6 /
+2.31e-7) is NOT implemented: the owner's item 6 closes with "Do
+not pin machine timings or turn unapproved numbers into tests", and
+those figures' tolerances sit unratified with the owner (the
+P0-EDITOR-2-STAGE-2 package). What item 6's "correct the residual
+TRS labels" DID land: the two mislabeled in-source comments and the
+battery's print labels in `scene.rs` renamed to their true names
+(the TRANSLATION-COLUMN control; the UNSHEARED control) — the
+DOCS-RECON-disclosed residual, closed. No tolerance is enforced
+anywhere; no timing is pinned anywhere.
+
+**Ruling 5 — the AGENTS.md correction (item 8, narrow).** Priority
+10's "the whole engine carries six direct" replaced with the counts
+referred to the checked source: engine-core zero external (kept),
+two direct production registry names (`sdl3`, `sdl3-sys`; four
+declarations across engine-renderer and engine-shell), four crates
+transitive in the default tree, `naga` dev-side, the C toolchain
+build-transitive — `scripts/dep-census.sh` named as the checked
+source (five scopes, exit-gated in CI). All ten priorities kept;
+the approval rule kept; nothing else in the file moved.
+
+**A drift the check caught before landing.** Its first full run
+failed on a REAL omission: the engineering index's crate table had
+no `engine-wgslc` row (the crate joined the workspace at E6-1 and
+the table was never extended — exactly the silent-drift class this
+gate exists for). The row landed with the check (one line, its
+registry column `None`).
+
+**The evidence.** RED-first, all three doors: a doctored census
+claim (`4/4/0/12/52`) fails `DRIFT MISMATCH: README.md:84 …` exit 1
+and restores green; a deleted marker fails MISSING (found 2 of 3)
+and restores green; a doctored worst-seek figure (89→90) fails the
+witness (`0.52s`, the marked-claim assertion) and restores green —
+logs at `~/.local/state/opencode/drift-evidence/`. Gates at the
+lane head: fmt 0; clippy ×3 0; docs gate 0 (the two new ENTRY_DOCS
+link-check green — DRIFT-CHECK-PROPOSAL.md carries one local link
+[the DECISIONS anchor, resolving], G01-COOK-BOUNDARY.md none); dep-census
+4/4/0/12/50 exit 0; count selftest 0; both RUSTDOCFLAGS doc legs 0;
+the full lib green (+1 witness, 668); the replay batteries green;
+the g1 lease measured with the workflow's verbatim command + awk
+and relayed (the pin the orchestrator's, never this lane's).
+
+
+## REBOUND-REPLAY-ONE-HANDLE — the replay checkpoint reader's one-handle capped read (2026-12-17, at `354ba6ab`/`2076810c` on `ee/replay-bound`; the owner's ratified item 7 "Replay file bound → A", dispatching R02's ruling-5 TOCTOU spec)
+
+**The defect.** R02's item-3 review (ruling 5 above) named the gap
+and left the implementation to the owner's word: the L2 bounded
+read was stat (`fs::metadata` on the path) → ceiling → refuse →
+`std::fs::read` — and the read re-opened the path fresh, allocating
+by the file's ACTUAL size at read time. A grow-or-replace between
+the stat and the read therefore escaped the intended allocation
+bound (the verdict was never wrong — `restore_checkpoint` re-checks
+the read bytes against the same ceiling — the escape was the
+allocation, never the classification). The item-7 ratification
+("Replay file bound → A") authorized the one-handle fix this entry
+records: check the HANDLE metadata, compute the bound with checked
+arithmetic, cap the bytes read, detect one extra byte, never
+allocate by an unchecked length — the format, the typed failures,
+and the fast refusal for an oversized file preserved.
+
+**The rulings (lane-level, within the charter's granted scope):**
+
+1. **ONE OPENED HANDLE, ITS OWN METADATA.** `seek_anchor` opens the
+   checkpoint file ONCE (`File::open`) and the fast refusal reads
+   the HANDLE's `metadata()` — never a second stat on the path,
+   which the read would not honor anyway. The pinned inode closes
+   the replacement half of the escape: content swapped under the
+   path after the open cannot reach the read (the seam battery
+   witnesses the original inode's bytes returned whole after a
+   60,000-byte file takes the path).
+2. **THE READ CAP IS `ceiling + 1` — THE BUDGET PLUS EXACTLY ONE
+   OVERFLOW BYTE.** The read loop takes at most the ceiling plus
+   one byte; the overflow byte's ARRIVAL (the read filled the cap)
+   refuses `OverBudget` at the OBSERVED read length — the ceiling
+   plus one — so a file that grew under the handle (or a stream
+   whose stat under-reported, the fifo witness) is refused with
+   nothing past the cap read or allocated. The buffer is
+   PRE-BOUNDED by the stat (a huge-boundary ceiling over a small
+   file allocates only the small file) and grows only by bytes that
+   actually arrive, in exact `reserve_exact` increments: the
+   capacity never exceeds the cap. The worst-case peak live
+   allocation is two cap-sized buffers transiently (the realloc
+   that grows past the stat-sized pre-bound) — O(ceiling), never
+   O(file); the matrix's peak-allocation arm pins it (the
+   `test_allocations` facility gained a live-bytes watermark,
+   `measure_peak`, for exactly this witness — the crowd-census
+   precedent extended, no second global allocator).
+3. **NO UNCHECKED LENGTH, END TO END.** The cap (`ceiling +
+   1`), the stat pre-bound (`stat_len + 1`), and the final
+   `usize` conversions are all checked; a bound the word cannot
+   hold refuses through the EXISTING `Overflow` class (never a
+   wrap into acceptance). The ceiling's own unrepresentable-
+   boundary arm (R02's L2) is unchanged; the read-cap arm is
+   defense-in-depth for 32-bit targets and for a `ceiling ==
+   u64::MAX` shape the closed form cannot actually produce
+   (`26·b + 342 ≡ 342 mod 26 ≠ u64::MAX`).
+4. **THE PRESERVED CLASSES, UNMOVED BY CONSTRUCTION.** The fast
+   refusal keeps the STAT's own `len` (the padded-file battery's
+   contract — its stat already refuses pre-open); a file that
+   SHRANK under the handle reads the prefix actually present and
+   stays the decoder's own `Malformed` truncation class; the
+   restore's internal ceiling re-check stands for direct callers.
+   The wire format, the verdict classes, the output lines, and
+   the exit codes change NOT AT ALL (format-free, as R02's review
+   confirmed); the only observable changes are on the escape
+   shapes themselves (a grown/replaced file's `OverBudget` `len`
+   becomes the capped observed length; a replaced file's content
+   becomes the pinned original's).
+5. **THE TEST MATRIX, AS THE BRIEF NAMES IT.** Exact fit (the
+   honest file reads whole, peak == the stat pre-bound, restores);
+   growth (the public-door fifo witness, deterministic through the
+   open handshake — cfg(unix), the Windows arm OPEN with the
+   cross-platform seam arm covering the behavior; plus the
+   same-inode append arm at the seam); replacement (the pinned
+   inode returns the original bytes, and a fresh open's stat
+   refuses the newcomer); truncation (the shrunk file's prefix
+   keeps `Malformed`); overflow (the boundary arm at the seek door
+   + the read-cap arm at the seam); valid continuation (the pinned
+   original restores; the public oracle and the honest-anchor-
+   verifies-forward tails); peak allocation (the live-bytes
+   watermark: the capped read ≤ the ceiling-derived bound, the
+   fast refusal ≤ name scale — never the 60,000 escaped bytes the
+   RED witnessed at `520e3d57`).
+
+**The evidence.** RED `354ba6ab` (test-only, production ≡
+`520e3d57`): the growth witness FAILED with the refusal's observed
+length 60,000 (the whole stream read) vs the capped 2,683, and the
+peak-allocation witness FAILED with 98,407 peak live bytes vs the
+5,878 ceiling-derived bound — the gap's shape exactly as the R02
+review recorded it; the two passing pins (the oversized fast
+refusal's zero content allocation, the boundary-overflow arm)
+carry the preserved clauses. The fix `2076810c`; the gate logs at the
+head in `~/.local/state/opencode/rebound-evidence/` (fmt, clippy
+×3, core lib, sqlite lib, the replay batteries, docs gate, count
+selftest, both doc legs, the g1 lease measurement). Count
+movement: engine-slice lib 664→673 (+9 Linux; +7 Windows — the
+two fifo arms are cfg(unix)); the g1 lease
+**1087/55/64 ZERO failures** at the fix tree's crates (main's 1078 +
+the +9 exact; Windows composes 1074 + 7 = 1081 — the two fifo arms
+are cfg(unix)); the sqlite headless leg
+324→333 (+9, base measured at the detached `520e3d57` tree);
+engine-core unmoved. The g1 log is retained under its own name
+`g1-measured-at-ce08038a.log` — the pre-amend tree the measurement
+ran at: the commit `ce08038a` was amended into the head `2076810c`
+(this entry's numbers + the register row folded in), an amend that
+touched docs only — the crates bytes are identical across it
+(review-verified), so the measurement stands for the head.
 
 
 ## Engineering charter

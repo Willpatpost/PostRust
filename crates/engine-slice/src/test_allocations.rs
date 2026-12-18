@@ -14,6 +14,8 @@ thread_local! {
     static IN_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WINDOW_EVENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static WINDOW_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static WINDOW_LIVE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    static WINDOW_PEAK: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 fn count_measured(size: usize) {
@@ -21,6 +23,26 @@ fn count_measured(size: usize) {
         if measured.get() {
             WINDOW_EVENTS.with(|events| events.set(events.get() + 1));
             WINDOW_BYTES.with(|bytes| bytes.set(bytes.get() + size as u64));
+            // The live-bytes watermark (signed: a free of memory
+            // allocated before the window opens deflates the count,
+            // never below truth; the watermark itself only rises).
+            WINDOW_LIVE.with(|live| {
+                let now = live.get() + size as i64;
+                live.set(now);
+                WINDOW_PEAK.with(|peak| {
+                    if now > peak.get() {
+                        peak.set(now);
+                    }
+                });
+            });
+        }
+    });
+}
+
+fn release_measured(size: usize) {
+    IN_WINDOW.with(|measured| {
+        if measured.get() {
+            WINDOW_LIVE.with(|live| live.set(live.get() - size as i64));
         }
     });
 }
@@ -54,11 +76,13 @@ unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
         count_measured(new_size);
+        release_measured(layout.size());
         // SAFETY: forwarded unchanged to the system allocator.
         unsafe { std::alloc::System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        release_measured(layout.size());
         // SAFETY: forwarded unchanged to the system allocator.
         unsafe { std::alloc::System.dealloc(ptr, layout) }
     }
@@ -91,4 +115,25 @@ pub(crate) fn measure<T>(reps: u32, mut run: impl FnMut() -> T) -> (u64, u64, f6
         WINDOW_BYTES.with(|bytes| bytes.get()),
         elapsed * 1e3,
     )
+}
+
+/// One measured window for the PEAK-ALLOCATION form (the item-7
+/// one-handle fix's matrix arm): runs `probe` ONCE on this thread
+/// and returns its value together with the window's PEAK LIVE
+/// BYTES — the high-water mark of bytes allocated-and-not-yet-
+/// freed during the window. The thread attribution keeps the mark
+/// true amid the binary's other tests (their allocations run on
+/// other threads); a free of pre-window memory can only deflate
+/// the live count, never inflate the mark, so the watermark bounds
+/// exactly what the probe itself allocated at its peak. Growth by
+/// `realloc` counts the new block before releasing the old one, so
+/// an alloc-copy-free transient raises the mark conservatively (a
+/// ceiling witness wants the upper bound).
+pub(crate) fn measure_peak<T>(probe: impl FnOnce() -> T) -> (T, i64) {
+    WINDOW_LIVE.with(|live| live.set(0));
+    WINDOW_PEAK.with(|peak| peak.set(0));
+    IN_WINDOW.with(|measured| measured.set(true));
+    let value = probe();
+    IN_WINDOW.with(|measured| measured.set(false));
+    (value, WINDOW_PEAK.with(|peak| peak.get()))
 }

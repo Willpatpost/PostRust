@@ -886,7 +886,10 @@ done
 # (nav3, 2026-12-17) The Phase-3 navigation arc: g1 986 -> 1005 / Win 982 -> 1001 (+19 platform-uniform); the heavy sum 1349 -> 1368. The remediation +2 -> 1007/1003/1370.
 # (gizmo2, 2026-12-17) The Phase-2 transform tooling composed on #288: g1 1007 -> 1026 / Win 1003 -> 1022 (+19 platform-uniform); the heavy sum 1370 -> 1389. The headless-sqlite battery rides the unpinned E10 leg (its +3 movement disclosed, no census home).
 # (nav3 remediation, 2026-12-16) The pr288 review's two remediation witnesses: g1 1005 -> 1007 / Win 1001 -> 1003 (MEASURED 1007/53/63 at b4d4e75a, platform-uniform); the heavy sum 1368 -> 1370.
-[ "$heavy_sum_p" -eq 1441 ] && note "the three heavy-group passed pins sum to the current aggregate (1441)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1441"
+# (drift-check, 2026-12-17) The register-drift witness +1 composed on main 520e3d57: g1 1078 -> 1079 / Win 1074 -> 1075 (MEASURED 1079/55/64 at the lane head 89273efe, platform-uniform); the heavy sum 1441 -> 1442. The sqlite lib's +1 (324 -> 325) rides the unpinned E10 leg — disclosed movement, no census home.
+# (rebound, 2026-12-17) The one-handle matrix +9 Linux / +7 Windows composed on main 520e3d57: g1 1078 + 9 -> the chain-hop composition below (MEASURED 1087/55/64 at ce08038a, the workflow's verbatim command + awk). The sqlite headless lib's +9 (324 -> 333) rides the unpinned E10 leg — disclosed movement, no census home.
+# (rebound chain hop, 2026-12-18) The #305 merge composition on main 43942a54: the drift-check +1 composed with the rebound +9 — the heavy sum 1442 + 9 = 1451 (g1 1088 / Win 1082), MEASURED at the merged tree (the log retained at rebound-evidence/g1-measured-at-chainhop.log).
+[ "$heavy_sum_p" -eq 1451 ] && note "the three heavy-group passed pins sum to the current aggregate (1451)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1451"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
 [ "$heavy_sum_i" -eq 76 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (76)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 76"
