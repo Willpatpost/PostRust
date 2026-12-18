@@ -2700,6 +2700,169 @@ mod tests {
         assert!(worst.iter().all(|value| value.is_finite()));
     }
 
+    /// RED (the reparent-experiment redo — the owner-adopted brief
+    /// of 2026-12-18 ruled the prior experiment's methodology
+    /// wrong): the owner's three analytic controls, asserted through
+    /// the PRIOR experiment's own metric shapes. The uniform and
+    /// quarter-turn controls pass under either methodology; the
+    /// SHEAR control — a 45°-rolled child under a (2,1,1)-scaled
+    /// parent, the owner's constructed 0.6 — FAILS HERE: the prior
+    /// metric reads shear in the WORLD frame after the new parent's
+    /// scale re-applies, and the (2,1,1) parent cancels the
+    /// candidate local's own (0.5,1,1) shear exactly (the measured
+    /// 0.0), so the mixed-frame methodology cannot reproduce the
+    /// owner's control at all. The redo moves the shear reading to
+    /// the CANDIDATE LOCAL BEFORE recomposition, where the
+    /// constructed 0.6 lives.
+    #[test]
+    fn trsexp_redo_the_owners_three_analytic_controls() {
+        // The prior experiment's metric shapes, verbatim (the
+        // methodology under test): the analytic inverse, the
+        // column-norm signed-scale decomposition, and the WORLD-frame
+        // shear read on parent_q × local_prime — the un-rebuilt local
+        // the discarded `let _ = rebuilt;` bypassed.
+        let prior = |rotation_p: [f32; 3],
+                     rotation_q: [f32; 3],
+                     scale_q: [f32; 3],
+                     child_rotation: [f32; 3]|
+         -> (f32, f32, f32) {
+            let parent_p =
+                super::local_transform_matrix(&[10.0, -5.0, 3.0], &rotation_p, &[1.0; 3]);
+            let parent_q = super::local_transform_matrix(&[10.0, -5.0, 3.0], &rotation_q, &scale_q);
+            let child =
+                super::local_transform_matrix(&[1.25, 0.5, -1.5], &child_rotation, &[1.0; 3]);
+            let world = crate::math::mul(&parent_p, &child);
+            // The analytic inverse of the new parent T·R·S (the
+            // prior experiment's own construction).
+            let rotation_qm = crate::math::camera_rotation(rotation_q[1], rotation_q[0], rotation_q[2]);
+            let mut inverse = crate::math::identity();
+            for column in 0..3 {
+                for row in 0..3 {
+                    inverse[column][row] = rotation_qm[row][column] / scale_q[row];
+                }
+            }
+            for row in 0..3usize {
+                let mut back = 0.0;
+                for (column, axis) in inverse.iter().zip([10.0f32, -5.0, 3.0]) {
+                    back += column[row] * axis;
+                }
+                inverse[3][row] = -back;
+            }
+            let local_prime = crate::math::mul(&inverse, &world);
+            // The decomposition: the signed column norms (the prior
+            // experiment's dominant-entry sign rule).
+            let mut scale = [1.0f32; 3];
+            let mut rotation = crate::math::identity();
+            for column in 0..3 {
+                let norm = (local_prime[column][0] * local_prime[column][0]
+                    + local_prime[column][1] * local_prime[column][1]
+                    + local_prime[column][2] * local_prime[column][2])
+                .sqrt();
+                let dominant = local_prime[column][0]
+                    .abs()
+                    .max(local_prime[column][1].abs())
+                    .max(local_prime[column][2].abs());
+                let sign = if local_prime[column][0].abs() == dominant {
+                    local_prime[column][0].signum()
+                } else if local_prime[column][1].abs() == dominant {
+                    local_prime[column][1].signum()
+                } else {
+                    local_prime[column][2].signum()
+                };
+                scale[column] = norm * sign;
+                for row in 0..3 {
+                    rotation[column][row] = local_prime[column][row] / norm;
+                }
+            }
+            // The prior SCALE metric: the local decomposition against
+            // the WORLD column norms (the mixed-frame comparison).
+            let mut scale_error = 0.0f32;
+            for column in 0..3 {
+                let norm = (world[column][0] * world[column][0]
+                    + world[column][1] * world[column][1]
+                    + world[column][2] * world[column][2])
+                .sqrt();
+                scale_error = scale_error.max((scale[column] - norm).abs());
+            }
+            // The prior ORIENTATION metric: the old parent's rotation
+            // composed with the decomposed local rotation, against
+            // the child's own rotation (the cell-max).
+            let rotation_p = crate::math::camera_rotation(rotation_p[1], rotation_p[0], rotation_p[2]);
+            let composed = crate::math::mul(&rotation_p, &rotation);
+            let expected = crate::math::camera_rotation(child_rotation[1], child_rotation[0], child_rotation[2]);
+            let mut orientation = 0.0f32;
+            for column in 0..4 {
+                for row in 0..4 {
+                    orientation = orientation.max((composed[column][row] - expected[column][row]).abs());
+                }
+            }
+            // The prior SHEAR metric: the WORLD frame after the
+            // parent's scale re-applies (parent_q × local_prime).
+            let rebuilt_world = crate::math::mul(&parent_q, &local_prime);
+            let mut shear = 0.0f32;
+            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                let mut dot = 0.0;
+                let mut na = 0.0;
+                let mut nb = 0.0;
+                for (ca, cb) in rebuilt_world[a].iter().zip(&rebuilt_world[b]) {
+                    dot += ca * cb;
+                    na += ca * ca;
+                    nb += cb * cb;
+                }
+                shear = shear.max((dot / (na * nb).sqrt()).abs());
+            }
+            (scale_error, orientation, shear)
+        };
+        // CONTROL 1 (the owner's uniform control): an EXACT uniform
+        // scale change on the parent (1 → 2, the rotation held)
+        // reads the 0.5 local scale error — a legitimate reparent
+        // the local scale error cannot threshold below.
+        let (uniform_scale, _, _) =
+            prior([0.3, 0.4, 0.5], [0.3, 0.4, 0.5], [2.0; 3], [0.2, 0.3, 0.4]);
+        assert!(
+            (uniform_scale - 0.5).abs() < 1e-5,
+            "the owner's uniform control: the local scale error reads {uniform_scale} \
+             (the constructed 0.5)"
+        );
+        // CONTROL 2 (the owner's quarter-turn control): an EXACT
+        // quarter-turn rotation change on the parent reads the 1
+        // orientation error — a legitimate reparent the orientation
+        // error cannot threshold below.
+        let (_, quarter_turn, _) = prior(
+            [0.0; 3],
+            [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+            [1.0; 3],
+            [0.0; 3],
+        );
+        assert!(
+            (quarter_turn - 1.0).abs() < 1e-6,
+            "the owner's quarter-turn control: the orientation error reads {quarter_turn} \
+             (the constructed 1)"
+        );
+        // CONTROL 3 (the owner's shear control — THE RED): the
+        // 45°-rolled child under the (2,1,1)-scaled parent. The
+        // candidate local IS sheared by the constructed 3/5; the
+        // prior world-frame metric reads 0.0 (the parent's scale
+        // cancels it), so this assertion FAILS until the redo moves
+        // the reading to the candidate local.
+        let (_, _, shear) = prior(
+            [0.0; 3],
+            [0.0; 3],
+            [2.0, 1.0, 1.0],
+            [0.0, 0.0, std::f32::consts::FRAC_PI_4],
+        );
+        println!(
+            "TRSEXP-REDO CONTROLS (prior methodology): uniform scale {uniform_scale:e}, \
+             quarter-turn orientation {quarter_turn:e}, shear {shear:e}"
+        );
+        assert!(
+            (shear - 0.6).abs() < 1e-5,
+            "the owner's shear control (the 45° child under the (2,1,1) parent): the prior \
+             world-frame metric reads {shear} — the constructed candidate-local shear is 0.6, \
+             the mixed-frame methodology the owner ruled wrong cannot reproduce it"
+        );
+    }
+
     /// WITNESS (the staged TRS core — the determinant-sign winding
     /// rule): the winding sign is the product of the chain's
     /// per-axis scale signs — nested reflections compose by
