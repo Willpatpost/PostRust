@@ -3206,7 +3206,16 @@ jobs:
           # e1-evidence/g1-part1.log); Windows composes +14
           # (1097 -> 1111); the heavy sum 1466 -> 1480. The core
           # shard + renderer + sqlite unmoved (slice-lib alone).
-          expected=1117
+          # (e8 input-evidence, 2026-12-18) The navigated 216-byte
+          # document witness +1 (pure-CPU, platform-uniform):
+          # MEASURED 1118/58/64 at e5336c76 off main 40c77918 (the
+          # workflow's verbatim command + awk, render_mip_levels
+          # present; the log retained at
+          # atan2-evidence/g1-measured-at-lane-head.log); Windows
+          # composes 1111 -> 1112; the heavy sum 1480 -> 1481. The
+          # sqlite/core/renderer shards unmoved (the module is
+          # presentation-gated).
+          expected=1118
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3225,7 +3234,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1111 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1112 ;;
           esac
           expected_ignored=58
           expected_results=64
