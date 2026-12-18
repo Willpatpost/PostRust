@@ -661,7 +661,15 @@ pub(super) mod tests {
             assert!(state.redo());
             assert_eq!(state.edit.translation(), numeric);
             assert!(!state.redo(), "the branch is empty");
-            assert!(state.edit.dirty());
+            // N1 (handoff-21814363): the redo's baseline reconcile
+            // leaves the machine HONESTLY CLEAN — the re-applied
+            // value is durable the moment the step accepted, so a
+            // dirty flag over it would be the stale-baseline lie the
+            // repair closes (the release blocker's own face).
+            assert!(
+                !state.edit.dirty(),
+                "the redo's re-applied value is durable — the flag reads clean honestly"
+            );
         }
 
         // SAVE: the working translation becomes durable.
@@ -1811,16 +1819,24 @@ pub(super) mod tests {
                 dragged,
                 "the inverse transaction committed the before-value durably"
             );
+            // N1 (handoff-21814363): the baseline reconciles at the
+            // accepted history step — the restored value IS the
+            // journal head's, so the machine reads honestly CLEAN
+            // (the old save-gesture marker semantics was the stale
+            // baseline that manufactured the release blocker: a
+            // later re-entry compared clean against it and the save
+            // gesture's clean-skip dropped the edit).
             assert!(
-                state.edit.dirty(),
-                "the dirty flag tracks the SAVE gesture — the journaled \
-                 inverse made the state durable, the gesture has not happened"
+                !state.edit.dirty(),
+                "the journaled inverse made the restored value durable — the flag \
+                 reads clean honestly (the baseline reconciled)"
             );
         }
 
         // SAVE: the working translation is already durable (the
-        // inverse committed it); the gesture writes nothing new and
-        // clears the flag.
+        // inverse committed it); the flush set is honestly EMPTY
+        // (the clean-skip is truthful — the value at the journal
+        // head is the working one), so the gesture writes nothing.
         hub.apply(Action::Save);
         assert!(hub.error.is_none(), "{:?}", hub.error);
         {
@@ -1891,10 +1907,15 @@ pub(super) mod tests {
                 "the further undo restores the pre-edit value"
             );
             assert_eq!(state.service.object().translation, [0.0; 3]);
+            // N1 (handoff-21814363): the second inverse's restored
+            // value is durable and the baseline reconciled to it —
+            // the machine reads honestly clean (the save-gesture
+            // marker semantics this asserted was the stale baseline
+            // the release blocker rode).
             assert!(
-                state.edit.dirty(),
-                "the second inverse made the born pose durable; the save \
-                 gesture has not happened"
+                !state.edit.dirty(),
+                "the second inverse made the born pose durable — the flag \
+                 reads clean honestly (the baseline reconciled)"
             );
             // The recovered depth was exactly the journaled
             // transitions — one pair: the next undo refuses.
@@ -6444,5 +6465,424 @@ pub(super) mod tests {
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
         assert_eq!(durable, [2.5, 1., 1.]);
+    }
+
+    /// WITNESS (N1, handoff-21814363 — the baseline-reconciliation
+    /// repair's per-group coverage): the release blocker's own
+    /// shape for EVERY transform group — enter a value, Save, Undo,
+    /// re-enter the SAME value, Save — the repeated edit must
+    /// survive to the ACTUAL reopen (at the base the re-entry
+    /// compared clean against the STALE pre-undo baseline, the save
+    /// gesture's clean-skip flushed nothing, and the durable object
+    /// kept the UNDO's write). Ordinary editing, the whole matrix.
+    #[test]
+    fn e1_repeated_edits_survive_save_undo_reentry_for_every_group() {
+        for (group, value, born) in [
+            (TransformGroup::Translation, "1.5", [0.0, 0.0, 0.0]),
+            (TransformGroup::Rotation, "0.75", [0.0, 0.0, 0.0]),
+            (TransformGroup::Scale, "2.5", [1.0, 1.0, 1.0]),
+        ] {
+            let (root, mut hub) = editor_probe_project();
+            hub.project_press(None, Some(0), None, false);
+            for pass in 0..2 {
+                assert!(matches!(
+                    hub.project_press(None, None, Some(group), false),
+                    ProjectPress::Hud
+                ));
+                assert!(matches!(
+                    hub.project_press(Some(0), None, None, false),
+                    ProjectPress::BeginEntry
+                ));
+                hub.text(value);
+                hub.commit_inspector_entry();
+                let dirty = editor_probe_state(&mut hub).edit.dirty();
+                assert!(dirty, "pass {pass}: the edit is pending before the save");
+                hub.apply(Action::Save);
+                let state = editor_probe_state(&mut hub);
+                assert!(
+                    !state.edit.dirty(),
+                    "pass {pass}: the save cleared the dirty flag"
+                );
+                let durable = match group {
+                    TransformGroup::Translation => {
+                        state.service.object_with(1).unwrap().translation
+                    }
+                    TransformGroup::Rotation => state.service.object_with(1).unwrap().rotation,
+                    TransformGroup::Scale => state.service.object_with(1).unwrap().scale,
+                };
+                let working = match group {
+                    TransformGroup::Translation => state.edit.translation(),
+                    TransformGroup::Rotation => state.edit.rotation(),
+                    TransformGroup::Scale => state.edit.scale(),
+                };
+                assert_eq!(
+                    working, durable,
+                    "pass {pass}: the working value is durable"
+                );
+                if pass == 0 {
+                    // THE UNDO: the working value reverts AND the
+                    // field's saved baseline reconciles to it (the
+                    // affected-field repair) — the re-entry that
+                    // follows must compare honestly DIRTY.
+                    assert!(state.undo(), "pass {pass}: the undo applied");
+                    let state = editor_probe_state(&mut hub);
+                    let working = match group {
+                        TransformGroup::Translation => state.edit.translation(),
+                        TransformGroup::Rotation => state.edit.rotation(),
+                        TransformGroup::Scale => state.edit.scale(),
+                    };
+                    assert_eq!(
+                        working, born,
+                        "pass {pass}: the undo restored the born value"
+                    );
+                    assert!(
+                        !state.edit.dirty(),
+                        "pass {pass}: the undo's baseline reconcile left the field clean"
+                    );
+                }
+            }
+            // THE ACTUAL REOPEN: the repeated edit survived.
+            hub.close_project().unwrap();
+            let service = crate::app::ProjectService::open(&root.join("Lab")).unwrap();
+            let reopened = match group {
+                TransformGroup::Translation => service.object_with(1).unwrap().translation,
+                TransformGroup::Rotation => service.object_with(1).unwrap().rotation,
+                TransformGroup::Scale => service.object_with(1).unwrap().scale,
+            };
+            service.close().unwrap();
+            fs::remove_dir_all(root).unwrap();
+            let expected = match group {
+                TransformGroup::Translation => [1.5, 0.0, 0.0],
+                TransformGroup::Rotation => [0.75, 0.0, 0.0],
+                TransformGroup::Scale => [2.5, 1.0, 1.0],
+            };
+            assert_eq!(
+                reopened, expected,
+                "{group:?}: the repeated edit survived the save-undo-reentry cycle"
+            );
+        }
+    }
+
+    /// WITNESS (N1 — the REDO side's own coverage): a redo that
+    /// re-applies a saved value reconciles the field's baseline
+    /// (without the repair the machine stays falsely DIRTY over a
+    /// durable value), and the undo-redo-undo-reenter cycle that
+    /// traverses BOTH history directions keeps the repeated edit
+    /// surviving to the reopen.
+    #[test]
+    fn e1_redo_reconciles_the_saved_baseline() {
+        let (root, mut hub) = editor_probe_project();
+        hub.project_press(None, Some(0), None, false);
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("1.5");
+        hub.commit_inspector_entry();
+        hub.apply(Action::Save);
+        let state = editor_probe_state(&mut hub);
+        assert!(state.undo(), "the undo applied");
+        assert!(state.redo(), "the redo re-applied the edit");
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(state.edit.translation(), [1.5, 0.0, 0.0]);
+        assert_eq!(
+            state.service.object_with(1).unwrap().translation,
+            [1.5, 0.0, 0.0],
+            "the redo's value is durable"
+        );
+        assert!(
+            !state.edit.held_transform_dirty(),
+            "the redo's baseline reconcile left the machine honestly clean (a falsely \
+             dirty machine over a durable value is the same defect's redo face)"
+        );
+        // The cycle through BOTH directions: undo again, re-enter,
+        // save — the repeated edit must survive.
+        assert!(state.undo(), "the second undo applied");
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("1.5");
+        hub.commit_inspector_entry();
+        assert!(
+            editor_probe_state(&mut hub).edit.dirty(),
+            "the re-entry after the undo-redo-undo cycle is honestly dirty"
+        );
+        hub.apply(Action::Save);
+        let state = editor_probe_state(&mut hub);
+        assert_eq!(
+            state.service.object_with(1).unwrap().translation,
+            [1.5, 0.0, 0.0]
+        );
+        hub.close_project().unwrap();
+        let service = crate::app::ProjectService::open(&root.join("Lab")).unwrap();
+        let x = service.object_with(1).unwrap().translation[0];
+        service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(x, 1.5);
+    }
+
+    /// WITNESS (N1 — the affected-fields-only law, multi-selection):
+    /// a translation undo's baseline reconcile touches ONLY the
+    /// translation field — a PENDING ROTATION draft on the held
+    /// object (entered before the translation draft, so the
+    /// translation's own op is the one the undo pops) AND a pending
+    /// rotation draft stashed on ANOTHER object both survive the
+    /// step untouched and flush at the next save. A whole
+    /// `mark_saved` at the history absorb would reset the held
+    /// object's rotation baseline too — lying clean over the draft
+    /// and silently dropping it (the wrong-fix shape this witness's
+    /// teeth pin).
+    #[test]
+    fn e1_history_reconcile_touches_only_the_affected_field() {
+        let root = scratch_root();
+        let (project, mut hub) = p0e2_fresh_project(&root, "Fields Apart");
+        hub.apply(Action::CreateObject);
+        // Object 2 (selected, held): a pending ROTATION draft that
+        // will STASH when the selection moves.
+        p0e2_enter_pending(&mut hub, TransformGroup::Rotation);
+        // Select object 1 — object 2's draft stashes by stable id.
+        assert!(matches!(
+            hub.project_press(None, Some(0), None, false),
+            ProjectPress::Hud
+        ));
+        // Object 1 (selected, held): a pending ROTATION draft first
+        // (below the translation draft's op in the stack)…
+        assert!(matches!(
+            hub.project_press(None, None, Some(TransformGroup::Rotation), false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("0.3");
+        hub.commit_inspector_entry();
+        // …then the pending TRANSLATION draft (the NEWEST op — the
+        // one the undo pops).
+        assert!(matches!(
+            hub.project_press(None, None, Some(TransformGroup::Translation), false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("1.5");
+        hub.commit_inspector_entry();
+        // THE UNDO of object 1's translation draft (its own newest
+        // op — a verified no-op step): the absorb reconciles object
+        // 1's TRANSLATION baseline ALONE.
+        assert!(editor_probe_state(&mut hub).undo());
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.edit.dirty(),
+                "the held object's ROTATION draft survived the translation undo's \
+                 reconcile (a whole mark_saved would lie clean over it)"
+            );
+            assert_eq!(state.edit.rotation(), [0.3, 0.0, 0.0]);
+            assert_eq!(state.edit.translation(), [0.0, 0.0, 0.0]);
+            let (_, rotation, _) = state
+                .edit
+                .pending_entry(2)
+                .expect("object 2's stash entry survived the translation undo");
+            assert_eq!(
+                rotation,
+                [0.75, 0.0, 0.0],
+                "the stashed rotation draft survived the translation undo's reconcile \
+                 (the affected-fields-only law)"
+            );
+        }
+        // The save flushes BOTH surviving drafts; the reopen carries
+        // them (and object 1's translation stays at its born value —
+        // the undone draft never flushes).
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.close_project().unwrap();
+        assert_eq!(
+            p0e2_reopened_triple(&project, 1, TransformGroup::Rotation),
+            [0.3, 0.0, 0.0],
+            "the held object's surviving rotation draft flushed to the durable document"
+        );
+        assert_eq!(
+            p0e2_reopened_triple(&project, 2, TransformGroup::Rotation),
+            [0.75, 0.0, 0.0],
+            "the stashed rotation draft flushed to the durable document"
+        );
+        assert_eq!(
+            p0e2_reopened_triple(&project, 1, TransformGroup::Translation),
+            [0.0, 0.0, 0.0],
+            "the undone translation draft never flushed"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (N2 at the composition — the uncertain commit DURING
+    /// a hub undo): a real commit failure armed on the service's
+    /// own writer fires inside the undo of a SAVED scale edit. The
+    /// hub never reports the step applied, surfaces the EXPLICIT
+    /// recovery state (the uncertainty and the reopen instruction
+    /// in the error line), keeps the machine's working values and
+    /// pending stash bit-identical (no draft loss — the visible
+    /// value stays the last known-good one), retains the history
+    /// depth, refuses every further write through the closed
+    /// channel, and the reopen reconciles: the head keeps the saved
+    /// edit, the recovered tail serves the same op, and the RETRY
+    /// applies it.
+    ///
+    /// (The LIFO order guarantees the machine holds no pending
+    /// draft above the faulting op at this moment: the save that
+    /// made the op real flushed every pending entry, and any later
+    /// draft's own newer op would pop first as a verified no-op —
+    /// the rotation draft below is exactly that shape, undone by
+    /// its own step before the fault can fire.)
+    #[test]
+    fn e1_uncertain_commit_during_undo_reports_recovery_and_keeps_the_machine() {
+        let (root, mut hub) = editor_probe_project();
+        hub.project_press(None, Some(0), None, false);
+        // A SAVED scale edit — the op the fault will hit.
+        assert!(matches!(
+            hub.project_press(None, None, Some(TransformGroup::Scale), false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("2.5");
+        hub.commit_inspector_entry();
+        hub.apply(Action::Save);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.service.object_with(1).unwrap().scale, [2.5, 1.0, 1.0]);
+            assert_eq!(state.undo_depth(), 1, "the saved edit minted its op");
+        }
+        // A rotation draft ABOVE it (the newest op): its own undo is
+        // a verified no-op that never reaches the writer.
+        assert!(matches!(
+            hub.project_press(None, None, Some(TransformGroup::Rotation), false),
+            ProjectPress::Hud
+        ));
+        assert!(matches!(
+            hub.project_press(Some(0), None, None, false),
+            ProjectPress::BeginEntry
+        ));
+        hub.text("0.4");
+        hub.commit_inspector_entry();
+        // Arm the REAL commit failure on the service's own writer.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state
+                .service
+                .arm_writer_commit_fault_for_test()
+                .expect("the fault armed");
+        }
+        // Undo 1: the rotation draft's own step — a verified no-op
+        // (the value was never journaled), no append, no fault.
+        assert!(
+            editor_probe_state(&mut hub).undo(),
+            "the draft's own undo applied (a verified no-op step)"
+        );
+        // Capture the whole machine state the fault must preserve.
+        let before = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            (
+                state.edit.translation(),
+                state.edit.rotation(),
+                state.edit.scale(),
+                state.edit.pending_poses().to_vec(),
+                state.undo_depth(),
+            )
+        };
+        // Undo 2: the SAVED scale op — the inverse append hits the
+        // armed commit fault. THE EXPLICIT UNCERTAINTY.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                !state.undo(),
+                "the uncertain step is never reported applied"
+            );
+            assert!(
+                state
+                    .refusal
+                    .as_deref()
+                    .is_some_and(|text| text.contains("uncertain") && text.contains("Reopen")),
+                "the uncertainty and the recovery instruction surface explicitly: {:?}",
+                state.refusal
+            );
+        }
+        let after = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            (
+                state.edit.translation(),
+                state.edit.rotation(),
+                state.edit.scale(),
+                state.edit.pending_poses().to_vec(),
+                state.undo_depth(),
+            )
+        };
+        assert_eq!(
+            before, after,
+            "the failed step changed nothing (no draft loss; the visible scale stays \
+             the last known-good value)"
+        );
+        assert_eq!(after.4, 1, "the history depth retained the op");
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state.service.recovery_required(),
+                "the recovery obligation set"
+            );
+        }
+        // STOP WRITES: the closed channel refuses the retry.
+        assert!(
+            !editor_probe_state(&mut hub).undo(),
+            "the retry refuses while recovery is owed"
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(
+                state
+                    .refusal
+                    .as_deref()
+                    .is_some_and(|text| text.contains("uncertain")),
+                "the refusal names the uncertainty: {:?}",
+                state.refusal
+            );
+        }
+        // RECONCILE ON REOPEN: the head keeps the saved edit (the
+        // uncertain inverse never installed); the recovered tail
+        // serves the same op; the RETRY applies it.
+        hub.close_project().unwrap();
+        let mut recovered = crate::app::ProjectService::open(&root.join("Lab")).unwrap();
+        assert!(!recovered.recovery_required());
+        assert_eq!(
+            recovered.object_with(1).unwrap().scale,
+            [2.5, 1.0, 1.0],
+            "the journal head kept the saved edit"
+        );
+        assert_eq!(recovered.undo_depth(), 1, "the tail recovered the op");
+        let step = recovered.undo().unwrap();
+        assert!(step.applied, "the retried undo applied");
+        assert_eq!(recovered.object_with(1).unwrap().scale, [1.0, 1.0, 1.0]);
+        recovered.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 }

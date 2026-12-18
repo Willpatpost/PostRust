@@ -2927,18 +2927,19 @@ mod tests {
                 [10.0, 0.0, 0.0],
                 "the undo restored the machine's working pose (the held object)"
             );
-            // The flag's own law: it compares the working pose
-            // against the LAST SAVE GESTURE's (the m3/m4 demos pin
-            // this marker semantics), so an undo that returns PAST
-            // a mid-flight save point honestly reads dirty even
-            // though the journaled inverse made the restored value
-            // durable — the following Save is a no-op append. (The
-            // deeper "dirty tracks the journal head" question is a
-            // recorded residual for the Phase-1 undo slice, not
-            // this witness's to change.)
+            // N1 (handoff-21814363) — the recorded residual LANDED:
+            // the baseline now tracks the journal head (it
+            // reconciles at every accepted history step), so an
+            // undo whose restored value the inverse committed
+            // durably leaves the machine HONESTLY CLEAN — the
+            // working pose is the durable pose. (The pre-N1
+            // save-gesture marker semantics was the stale baseline
+            // the release blocker rode: a re-entry comparing clean
+            // against it was silently dropped by the save gesture's
+            // clean-skip.)
             assert!(
-                state.edit.dirty(),
-                "the flag names the save-gesture boundary (the m3/m4 marker law)"
+                !state.edit.dirty(),
+                "the flag names the journal head's value (the N1 baseline law)"
             );
         }
         // The reopen carries the honest post-undo state: the

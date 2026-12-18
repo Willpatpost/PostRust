@@ -679,8 +679,52 @@ impl EditMachine {
     /// keep their own working-vs-saved state (a whole `mark_saved`
     /// here would lie clean over a still-pending rotation or scale,
     /// the same-parent no-op's own defect shape).
+    ///
+    /// N1 (the baseline-reconciliation repair, handoff-21814363):
+    /// the HISTORY absorb calls this same field-scoped seam when an
+    /// accepted undo/redo step restored the held object's
+    /// translation — the service made the restored value durable,
+    /// so the translation baseline follows it (see
+    /// [`Self::mark_rotation_saved`] for the law's own record).
     pub(super) fn mark_translation_saved(&mut self) {
         self.saved_translation = self.translation;
+    }
+
+    /// The HISTORY reconcile for the ROTATION field (N1, the
+    /// baseline-reconciliation repair): an accepted undo/redo step
+    /// that restored the held object's rotation made that value
+    /// durable through the service's append, so the rotation
+    /// BASELINE follows the working value — exactly the affected
+    /// field, nothing else. Without this, a repeated edit can
+    /// disappear after Save: Undo updates the working value while
+    /// the saved baseline keeps the pre-undo value, so re-entering
+    /// the edited value compares bit-identical against the STALE
+    /// baseline, the save gesture's clean-skip flushes nothing, and
+    /// the durable object keeps the UNDO's write (the release
+    /// blocker's own shape — the baseline must always name the
+    /// value the journal head stores for the field).
+    ///
+    /// The OTHER fields keep their own working-vs-saved state (a
+    /// whole `mark_saved` here would lie clean over a
+    /// still-pending translation or scale draft — the owner's
+    /// affected-fields-only law: an undo of one field's history
+    /// never erases another field's pending edit).
+    pub(super) fn mark_rotation_saved(&mut self) {
+        self.saved_rotation = self.rotation;
+    }
+
+    /// The HISTORY reconcile for the SCALE field (N1 —
+    /// [`Self::mark_rotation_saved`]'s own law on the scale triple:
+    /// an accepted history step that restored the held object's
+    /// scale made it durable, so the scale baseline follows and the
+    /// other fields' drafts survive untouched). This is the seam
+    /// the legacy repair's repeat shape rides: the repair's undo
+    /// restores the recorded zero preimage durably, and without the
+    /// reconcile the following repair re-entry compares clean
+    /// against the stale pre-undo baseline — the durable object
+    /// keeps the restored zero.
+    pub(super) fn mark_scale_saved(&mut self) {
+        self.saved_scale = self.scale;
     }
 
     /// Inserts or replaces the pending entry for `id` (the stash's

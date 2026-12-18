@@ -214,15 +214,22 @@ impl NavCamera {
     /// hold the camera. The ratio rides the bit-portable
     /// `engine_core::powf` (the FDLIBM route — the fractional
     /// notches trackpads send were the last host-libm call on the
-    /// editor's input path).
-    pub(in crate::app) fn zoom(&mut self, notches: f32) {
+    /// editor's input path). Returns the CLAMPED distance the zoom
+    /// placed at — the clamp's own output, bit-exact at the budget's
+    /// bounds (N3, handoff-21814363: the exact-parameter pin the
+    /// zoom witness asserts; the caller ignores it today, the
+    /// battery is its consumer).
+    pub(in crate::app) fn zoom(&mut self, notches: f32) -> f32 {
         if !notches.is_finite() || notches == 0.0 {
-            return;
+            return self
+                .distance()
+                .clamp(MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE);
         }
         let (yaw, pitch) = self.aim();
         let distance = (self.distance() * engine_core::powf(ZOOM_STEP_PER_NOTCH, notches))
             .clamp(MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE);
         self.place(yaw, pitch, distance);
+        distance
     }
 
     /// FRAMES `bounds`: the target moves to the bounds' center and
@@ -736,42 +743,110 @@ mod tests {
     }
 
     /// ZOOM scales the orbit distance multiplicatively and clamps at
-    /// the budget's ends; wheel-up pulls IN. The clamp assertions
-    /// read the separation through ONE ulp of arithmetic residue:
-    /// `place` puts the eye at `target − forward · clamped`, and
-    /// the forward vector's sin/cos products carry the route's own
-    /// ulp, so the recomputed separation at the clamp is the clamped
-    /// value ± one ulp (the base's exactly-0.5 read was the host
-    /// route's bit-luck; the widened distance route moved it one ulp
-    /// — the recorded view-state residue, never an authored byte).
+    /// the budget's ends; wheel-up pulls IN. N3 (handoff-21814363 —
+    /// the #309 test-strength restoration, superseding the "no
+    /// teeth lost" judgment): the CLAMPED PARAMETER is pinned
+    /// EXACTLY (`zoom` returns the clamp's own output — the bound's
+    /// bits, never a tolerance), the POST-PLACEMENT POSE is pinned
+    /// bit-exactly against the placement's own inputs (the aim the
+    /// zoom read BEFORE placing, captured at the caller, and the
+    /// returned clamped parameter, re-composed through `place`'s own
+    /// fixed-order arithmetic — `camera_forward` rides the
+    /// bit-portable FDLIBM `sin_cos`, so the expected pose is
+    /// deterministic on every platform with no aim round-trip and no
+    /// host bit-luck), and the post-placement SEPARATION is pinned
+    /// to the honest value set INCLUDING BOTH NEIGHBORS of the
+    /// bound: `place` puts the eye at `target − forward · clamped`
+    /// with one rounding per axis, so the recomputed separation can
+    /// land one representable step off the clamped parameter in
+    /// either direction. At 0.5 — a power-of-two binade boundary —
+    /// the spacing below (2⁻²⁵) is HALF the spacing above (2⁻²⁴):
+    /// one ulp upward covers TWO representable steps below the
+    /// boundary, which is why a one-ulp tolerance reads as weakened
+    /// and why the exactness lives on the parameter (the clamp's
+    /// output) with the separation enumerated over its honest set
+    /// (the arithmetic reason is recorded in DECISIONS; a removed or
+    /// inverted clamp saturates orders of magnitude away and fails
+    /// every pin below).
     #[test]
     fn zoom_scales_the_distance_and_clamps_at_the_budget() {
-        let ulp_of = |value: f32| f32::from_bits(value.to_bits() + 1) - value;
-        let separation = |camera: &NavCamera| {
-            let offset: [f32; 3] =
-                std::array::from_fn(|axis| camera.target()[axis] - camera.eye()[axis]);
-            (offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]).sqrt()
+        // The pose a `place` at `distance` on THIS aim produces —
+        // place's own arithmetic, recomposed on the placement's own
+        // inputs (bit-identical by construction: the same ops in the
+        // same order over the same values).
+        let placed_pose = |camera: &NavCamera, aim: (f32, f32), distance: f32| {
+            let forward = camera_forward(aim.0, aim.1, 0.0);
+            std::array::from_fn(|axis| camera.target()[axis] - forward[axis] * distance)
+        };
+        let neighbors = |value: f32| {
+            [
+                f32::from_bits(value.to_bits() - 1),
+                value,
+                f32::from_bits(value.to_bits() + 1),
+            ]
         };
         let mut camera = NavCamera::default();
-        let base = separation(&camera);
-        camera.zoom(1.0);
-        let pulled = separation(&camera);
+        let base = camera.distance();
+        let pulled = camera.zoom(1.0);
         assert!(pulled < base, "wheel-up pulls in");
+        // THE NEAR CLAMP: saturate, then pin the parameter, the
+        // pose, and the separation's honest set.
+        let mut parameter = pulled;
         for _ in 0..256 {
-            camera.zoom(1.0);
+            parameter = camera.zoom(1.0);
         }
-        let closest = separation(&camera);
-        assert!(
-            (closest - MIN_ORBIT_DISTANCE).abs() <= ulp_of(MIN_ORBIT_DISTANCE),
-            "the near clamp holds (within the place arithmetic's ulp): {closest}"
+        assert_eq!(
+            parameter.to_bits(),
+            MIN_ORBIT_DISTANCE.to_bits(),
+            "the near clamp's parameter is exactly 0.5 (the clamp's own output)"
         );
-        for _ in 0..512 {
-            camera.zoom(-1.0);
-        }
-        let farthest = separation(&camera);
+        let aim = camera.aim();
+        parameter = camera.zoom(1.0);
+        assert_eq!(
+            parameter.to_bits(),
+            MIN_ORBIT_DISTANCE.to_bits(),
+            "the saturated zoom keeps returning the bound exactly"
+        );
+        assert_eq!(
+            bits(camera.eye()),
+            bits(placed_pose(&camera, aim, MIN_ORBIT_DISTANCE)),
+            "the near-clamped eye is the exact clamped parameter's placement"
+        );
+        let closest = camera.distance();
         assert!(
-            (farthest - MAX_ORBIT_DISTANCE).abs() <= ulp_of(MAX_ORBIT_DISTANCE),
-            "the far clamp holds (within the place arithmetic's ulp): {farthest}"
+            neighbors(MIN_ORBIT_DISTANCE)
+                .map(f32::to_bits)
+                .contains(&closest.to_bits()),
+            "the near-clamped separation is the bound or one of its two neighbors: {closest}"
+        );
+        // THE FAR CLAMP: saturate outward, then the same three pins.
+        let mut parameter = camera.zoom(-1.0);
+        for _ in 0..512 {
+            parameter = camera.zoom(-1.0);
+        }
+        assert_eq!(
+            parameter.to_bits(),
+            MAX_ORBIT_DISTANCE.to_bits(),
+            "the far clamp's parameter is exactly 48.0"
+        );
+        let aim = camera.aim();
+        parameter = camera.zoom(-1.0);
+        assert_eq!(
+            parameter.to_bits(),
+            MAX_ORBIT_DISTANCE.to_bits(),
+            "the saturated zoom keeps returning the bound exactly"
+        );
+        assert_eq!(
+            bits(camera.eye()),
+            bits(placed_pose(&camera, aim, MAX_ORBIT_DISTANCE)),
+            "the far-clamped eye is the exact clamped parameter's placement"
+        );
+        let farthest = camera.distance();
+        assert!(
+            neighbors(MAX_ORBIT_DISTANCE)
+                .map(f32::to_bits)
+                .contains(&farthest.to_bits()),
+            "the far-clamped separation is the bound or one of its two neighbors: {farthest}"
         );
     }
 
