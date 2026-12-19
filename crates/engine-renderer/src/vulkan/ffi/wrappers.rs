@@ -293,6 +293,7 @@
 use core::ffi::{CStr, c_void};
 use core::fmt;
 use core::ptr::{NonNull, null, null_mut};
+use std::cell::Cell;
 
 use super::platform::{LibraryHandle, LoadError};
 use super::tables::{
@@ -868,7 +869,12 @@ impl Instance {
                     return Err(error);
                 }
             };
-        Ok(Device { handle, table })
+        Ok(Device {
+            handle,
+            table,
+            descriptor_writes: Cell::new(0),
+            descriptor_write_payload_bytes: Cell::new(0),
+        })
     }
 
     /// `vkDestroyInstance` — the ONE instance destruction (NO Drop on this
@@ -895,6 +901,17 @@ impl Instance {
 pub(crate) struct Device {
     handle: types::Device,
     table: DeviceTable,
+    /// E3 (the sampler-validation census): monotonic count of
+    /// descriptor WRITES submitted through this wrapper — the
+    /// write-cost half of the descriptor story, counted at the ONE
+    /// choke point every family's writes ride. Descriptor COUNTS
+    /// (pools, sets) cannot establish write-cost parity on their
+    /// own; this counter makes the writes a measured quantity.
+    descriptor_writes: Cell<u64>,
+    /// E3: those writes' PAYLOAD bytes — every write's
+    /// `descriptor_count` times the size of the info array its
+    /// pointer rides (image info, buffer info, or buffer view).
+    descriptor_write_payload_bytes: Cell<u64>,
 }
 
 impl Device {
@@ -1317,6 +1334,31 @@ impl Device {
         descriptor_writes: &[types::WriteDescriptorSet],
         descriptor_copies: &[types::CopyDescriptorSet],
     ) {
+        // E3 (the sampler-validation census): the write-cost half of
+        // the descriptor story, counted HERE — the single choke point
+        // every family's writes ride. The payload is each write's
+        // `descriptor_count` times the size of the info array its
+        // pointer rides; a write carrying no pointer (a structural
+        // impossibility in this engine's usage, but defended) counts
+        // its descriptor count against the buffer-view size so the
+        // total never silently drops to zero.
+        let payload = descriptor_writes
+            .iter()
+            .map(|write| {
+                let count = u64::from(write.descriptor_count);
+                if !write.p_image_info.is_null() {
+                    count * size_of::<types::DescriptorImageInfo>() as u64
+                } else if !write.p_buffer_info.is_null() {
+                    count * size_of::<types::DescriptorBufferInfo>() as u64
+                } else {
+                    count * size_of::<types::BufferView>() as u64
+                }
+            })
+            .sum::<u64>();
+        self.descriptor_writes
+            .set(self.descriptor_writes.get() + descriptor_writes.len() as u64);
+        self.descriptor_write_payload_bytes
+            .set(self.descriptor_write_payload_bytes.get() + payload);
         // SAFETY: the live device's table command (loaded through this
         // device's GDPA); the registry's vkUpdateDescriptorSets takes no
         // allocator; `descriptor_writes.len()`/`descriptor_copies.len()`
@@ -1333,6 +1375,18 @@ impl Device {
                 descriptor_copies.as_ptr(),
             )
         };
+    }
+
+    /// E3: the descriptor-write census — `(write count, payload
+    /// bytes)` monotonic over this device's whole lifetime. The
+    /// renderer's allocation census surfaces it; batteries read
+    /// DELTAS around the phases they compare (the counter is
+    /// session-wide, never per frame).
+    pub fn descriptor_write_census(&self) -> (u64, u64) {
+        (
+            self.descriptor_writes.get(),
+            self.descriptor_write_payload_bytes.get(),
+        )
     }
 
     /// `vkDestroyShaderModule` — the shader module's ONE destruction
