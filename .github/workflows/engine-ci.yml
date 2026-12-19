@@ -885,6 +885,7 @@ jobs:
                   assert row["sign_oracles"] == row["far_envelopes"] == row["lots"] == 5, row
           PY
           SDL_VIDEODRIVER=offscreen cargo run --locked -p engine-slice --example night_market -- --check "$STREET_EVIDENCE_DIR/night"
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test cook_storage -- --ignored --nocapture --test-threads=1
       # (Cycle 6-E, the merge-blocking equivalence gate) The N-vs-1
       # instanced-draw proof: the SAME population as N single-instance
       # draws vs ONE instanced draw per kind must produce byte-equal
