@@ -6495,6 +6495,18 @@ those stays owner-gated (the G01 §8/§9 law). The rulings:
    prototype is the correction; whether it (or G01 §4's option (a)
    per-material immutable shape) becomes the default is the owner's
    ruling on this comparison.
+   **[E3 disposition, 2026-12-19 — the owner's handoff-21814363
+   item-4 ruling] The residual is DISPOSITIONED UNDER B: the owner
+   ruled B (`PerMaterialSamplers`) the implementation DIRECTION —
+   under which every pass family follows the per-material table and
+   the strand defect is corrected (the E3 battery's pass-specific
+   witnesses: the shadowed deep wall SERVES under B, best ≥ 8,
+   while the landed default keeps the stranded best 0) — with the
+   production-default promotion DEFERRED to a separate sign-off, so
+   the LANDED design's residual STANDS as the shipped behavior
+   until that sign-off. Option (a) was never implemented and was
+   never the measured comparator; the comparator is B vs the landed
+   first-asset default. See `E3-SAMPLER-VALIDATION`.
 7. **THE COMPARISON'S MEASURED SHAPE (llvmpipe, correctness-class —
    never owner-hardware performance):** descriptor counts IDENTICAL
    (2 pools / 4 sets at attach; 7 pools / 22 sets after all four
@@ -6518,11 +6530,207 @@ those stays owner-gated (the G01 §8/§9 law). The rulings:
 on-disk artifact layout's ratification (ruling 1 — before ANY
 persistence or public contract); whether the per-material sampler
 shape becomes the default and in which form (option (b) as landed
-vs option (a) — ruling 6's comparison is the evidence); the
+vs option (a) — ruling 6's comparison is the evidence)
+**[E3 truth-up, 2026-12-19: RULED — B the direction, the promotion
+deferred + separate; option (a) never implemented, never the
+measured comparator — see `E3-SAMPLER-VALIDATION`]**; the
 migration ladder's remaining steps (the cooked-artifact READER's
 integration beyond the experimental entry; step 4's
 sampler-policy boundary); the street charter's authorization (G01
 §8 — untouched).
+
+
+## E3-SAMPLER-VALIDATION — B as the DIRECTION: the comparator relabeled, the pass-specific expected sampling, the forced-nearest negative controls, the cooked reload, and the separately-measured costs (2026-12-19, lane-recorded on `ee/sampler-validation`; the owner's handoff-21814363 item-4 ruling)
+
+**The directive** (the handoff's PART 2 E3, verbatim scope): "B as
+direction; default unchanged through compiler qualification; the
+comparator relabeled (B vs the actual first-asset default; option
+(a) named unimplemented); pass-specific expected sampling for
+plain/shadowed/reflected/skinned; stable assignments across
+reordered asset tables; forced-nearest negative controls; a real
+cooked reload; descriptor writes / live table storage / attachment
+cost / CPU+GPU frame tails measured separately." Owner-gated: the
+default promotion sign-off; the physical/owner-hardware evidence
+class. The arc: the measurement surface (the descriptor-write
+census + the live-table census as `AllocationStats` fields) → the
+RED (the forced-nearest negative control + the full battery) → the
+fix (the pre-RED corner.rs byte-identical) → this record.
+
+**Ruling 1 — THE COMPARATOR RELABELED.** The comparison's measured
+comparator is B (`PerMaterialSamplers`) against the LANDED
+first-asset default (`ImmutableFirstAsset`) — both in-tree since
+the COOK landing. G01 §4's option (a) (per-material immutable
+samplers baked at layout creation) was NEVER IMPLEMENTED and was
+never the measured comparator; §4, §9 and §10 now carry the E3
+truth-up, and the COOK entry's ruling 6 + owner-decisions
+paragraph carry the disposition brackets (originals preserved).
+The owner's ruling governs: B is the implementation DIRECTION, the
+production default promotion is a SEPARATE sign-off, and the
+landed default is unchanged by this lane (zero bytes of the
+default route moved — `attach_program` still delegates to
+`ImmutableFirstAsset`).
+
+**Ruling 2 — PASS-SPECIFIC EXPECTED SAMPLING, all four families,
+each at a COMPUTED pixel with the landed design's expectation
+carried as the negative arm or control** (the battery
+`sampler_b_pass_specific_expected_sampling_per_family`):
+- PLAIN (magnified): the pixel-art wall's straddle pixel samples
+  its OWN nearest policy EXACTLY under B (the lit oracle ±2;
+  measured [9,9,9,255] at the straddle, pair distance 160) while
+  the landed design BLENDS it (the first asset's trilinear) — and
+  wherever the policies coincide (the whole world-wall half of the
+  plain leg) the designs' plain captures agree with ZERO
+  differing pixels.
+- SHADOWED (deep, chain-clamped): B serves the chain (best
+  base-texel distance 9, asserted ≥ 8 in the runner) and the
+  landed family's shared nearest STRANDS it (best distance 0,
+  asserted ≤ 2 — the negative arm).
+- REFLECTED (wet, minified): the mirrored world-wall image
+  discriminates through the Schlick blend (B far from the landed
+  level-0 nearest — the captured pixel differs ≥ 8; the selector's
+  expected delta is the Schlick factor × the LOD-ROBUST margin,
+  floor 16, measured 0.37 × 105) while the mirrored PIXEL wall —
+  whose own policy IS nearest under both designs — agrees (≤ 4,
+  the control).
+- POPULATED (skinned, magnified): the npc torso's face straddles
+  discriminate (≥ 8; margin 49) and the STRUCTURAL control holds:
+  a texel-interior 3×3 neighborhood renders FLAT under the landed
+  nearest (spread [0,0,0,0]) while B's filtered sampling VARIES
+  across it (spread [24,35,24]) — the exact proxy-shaded value is
+  deliberately NOT pinned (the proxy skinned shader's own shading
+  terms are not this battery's oracle; the flat-vs-varying pair is
+  the sampling witness). The selector machinery (the straddle
+  fractions ≥ 0.52 for deterministic nearest picks, the wrap-correct
+  REPEAT tap indices, the LOD-robust margin sweep over the
+  generated chain) is pinned device-free by the pure battery
+  `the_pass_family_straddle_selectors_supply_discriminating_pixels`
+  (8 pure tests green).
+
+**Ruling 3 — STABLE ASSIGNMENTS ACROSS REORDERED ASSET TABLES.**
+The same comparison content under the swapped storage (pixel art
+first) with remapped material references renders BYTE-IDENTICAL
+captures through ALL FOUR pass families under B (262,144 B each,
+asserted per leg), with the census identical (samplers 3 — both
+policy samplers created; pools/sets/uploads/writes identical; the
+3-entry live table) and the deep strand law holding under both
+forms. The assignment is by MATERIAL (the texture's own plan),
+never by storage position — the storage order is invisible under
+B, where the landed design's swap changes every wall's filtering
+(the G01 order-B witness's law, unchanged).
+
+**Ruling 4 — THE FORCED-NEAREST NEGATIVE CONTROLS (the teeth).**
+The nearest-only mutation (the table selection ignoring each
+plan's filtering) FAILS EVERY APPLICABLE TEST: at the lane's RED
+commit (`487a7148`) the full render_mip_levels device suite exits
+101 with 5 failed / 3 passed — the TWO pre-existing per-material
+tests (the corrected-path witness's deep chain-served arm; the
+four-pass comparison's shadowed strand-flip) plus all three NEW E3
+witnesses fail; the three passing tests are the ordinary-attach
+tests that never exercise B (inapplicable by construction). The
+same probe at BASE main `1bd9fd6f` (a detached scratch clone, the
+one-hunk mutation, the log retained) fails the same two existing
+per-material tests — the teeth predate this lane and the new
+witnesses extend them to every family. The fix commit reverted
+the mutation (the pre-RED corner.rs byte-identical); the
+battery's ASSERTIONS are byte-identical across the RED and the
+fix (the fix additionally carries the clippy-driven selector
+plumbing refactor — no assertion moved).
+
+**Ruling 5 — A REAL COOKED RELOAD UNDER B.** The authoring half
+cooks the fixture's three swatches to real files (the E2-hardened
+v2 loader's digest-checked artifacts, temp-dir only — nothing
+persists as project data) and DROPS the sources; the runtime half
+loads from disk, attaches through the experimental per-material
+entry, and draws the own-policy oracles from the LOADED bytes
+(the world walls' bilinear close poses, the pixel art's nearest
+straddle, the deep poses' 1×1 chain levels — all ±2 exact); then
+everything drops and a SECOND fresh load from the same files (the
+reload) renders BYTE-IDENTICAL captures (262,144 B, asserted).
+The cooked round trip + the per-material selection are
+reload-stable.
+
+**Ruling 6 — THE COSTS MEASURED SEPARATELY (descriptor counts
+alone cannot establish cost parity — the owner's words), each its
+own census row, all MEASURED at the fix head on the pod lavapipe
+stack (llvmpipe LLVM 19.1.7, Vulkan 1.4.305 — correctness-class,
+never owner-hardware performance):**
+- DESCRIPTOR WRITES (the new census at the device wrapper's
+  single choke point): attach 10 writes / 240 payload bytes;
+  plain-leg arming 0; shadowed 25 / 600; wet 26 / 624; populated
+  12 / 288 — IDENTICAL between the designs at every phase
+  (asserted). The COOK record's "+8 B per binding-0 write" is
+  truthed by this measurement: the image-info struct carries the
+  sampler field either way, so the write count AND payload are
+  identical — the sole structural delta is the field's VALUE (a
+  live handle under B), whose cost surfaces only as the
+  non-immutable binding's per-draw sampler resolution (the
+  attachment and frame-tail rows below, never conflated with
+  byte counts).
+- LIVE TABLE STORAGE (the new census fields): the landed design
+  retains NO table (0 entries / 0 bytes, asserted); B's table
+  carries one 8-byte sampler handle per material (3 / 24 B,
+  asserted).
+- ATTACHMENT COST: 12.68 vs 11.92 ms (single-run wall time on the
+  software rasterizer — run-noise class; the first attach in a
+  process pays the pipeline-cache warm-up, observed 23.20 vs
+  12.02 in an earlier run — reported, never gated).
+- CPU FRAME TAILS (the 12-pose sweep's submit wall time): p50
+  1.50 / p99 2.00 / max 2.00 ms vs p50 1.50 / p99 1.96 / max
+  1.96 ms.
+- GPU FRAME TAILS (the sweep frames' timestamp-derived render
+  ms, 12 samples): p50 0.98 / p99 14.39 / max 14.39 vs p50 1.04 /
+  p99 12.66 / max 12.66 ms (the p99 single-spike is the sweep's
+  first-tick outlier — reported, not gated).
+All five rows are printed separately per design by the battery
+(`E3: design …` lines, the retained fix-device-green.log) and the
+write/table laws are ASSERTED; no row is derived from another.
+
+**Ruling 7 — THE PRODUCTION SURFACE (additive, measured).** The
+default route is untouched (zero bytes moved on any
+`attach_program` path); the new census fields are additive
+`AllocationStats` members counted at the `vkUpdateDescriptorSets`
+wrapper (every family's writes ride the same choke point — the
+count is exact by construction, not sampled); the battery's
+fixture changes are confined to the experimental comparison
+runner (the npc moved to [0,0,8] — the populated leg alone draws
+it, the MAGNIFIED regime the skinned oracle requires; every other
+leg runs population-free, verified by the byte-equal
+cross-leg agreements) and the wrap-correct sampling helpers
+(behavior-identical for every pre-existing caller — their uvs
+kept the tap indices nonnegative; the E3 selectors reach wrapped
+uv's the old `as u32` casts overflowed on, now `rem_euclid` — the
+npc face spans the REPEAT seam and the deep chain levels shrink
+below one uv).
+
+**The gates** (all at the fix head, the logs retained in
+`~/.local/state/opencode/e3-evidence/`): fmt clean; clippy ×3
+clean (workspace all-targets / slice no-default+sqlite
+all-targets / slice no-default+presentation lib+bins — every leg
+run); the render_mip_levels battery 8 device tests + 8 pure
+tests green on the pod lavapipe stack; renderer debug and release
+suites green (the workflow's own awk); both RUSTDOCFLAGS
+`-D warnings` doc legs clean; the docs gate + the count selftest
+clean; g1 measured with the workflow's verbatim command + its own
+awk (the lease below).
+
+**The count lease (the pins the orchestrator's):** the
+render_mip_levels binary gains +1 pure test (platform-uniform,
+default composition) and +3 ignored device tests; g1 measured
+**1128 passed / 62 ignored / 65 result lines** off main's 1127
+(the workflow's verbatim command, render_mip_levels present) —
+Windows composes +1 (1121 → 1122); the heavy sum +1 (1490 →
+1491); renderer lib tests unmoved (459). The lane touches NO
+workflow/scripts bytes.
+
+**The owner decisions this returns (nothing decided here):** the
+DEFAULT PROMOTION sign-off — B becomes the production default
+only on this validation's correctness evidence PLUS the physical
+class (the owner-hardware rig; the pod's llvmpipe rows are
+correctness-class only, never performance claims); the promotion's
+timing relative to the #291 sync window; whether option (a)'s
+immutable-per-material shape is worth a competing implementation
+before the promotion (it remains unimplemented — this lane's
+evidence is B-only).
 
 
 ## INPUTDET-INPUTDETERMINISM — the whole editor input path on portable arithmetic + CASE 33 closed + the encounter look-at investigation (the owner's Dec-17 handoff brief item 5, choose-B; lane-recorded on `ee/input-determinism`)
@@ -7650,6 +7858,134 @@ boundary's product disposition (the measured world error 0.26/0.25
 for the sheared-local class is the figure a future ruling would
 threshold on).
 
+## E4-INTERNAL-INTEGRATION — the migration ladder's INTERNAL step: manifest-from-disk → evict → reload → compare, rendered through sampler policy B (2026-12-19, lane-recorded on `ee/internal-integration` off main `1bd9fd6f`; the owner-adopted handoff-21814363's item-5 ruling — the INTERNAL integration experiment dispatched NOW, only project save/load compatibility and public persistence staying gated)
+
+**What this is**: the owner's item-5 ruling dispatches the migration
+ladder's middle rung ahead of format ratification — load the
+manifest from DISK, remove source access, load validated cooked
+assets, render using **B** (PerMaterialSamplers, the owner's
+"B as direction" ruling; the shipped default stays
+ImmutableFirstAsset), evict, reload and compare. This landing is
+that experiment as PERMANENT witnesses: one device test
+(`render_mip_levels`' `cooked_manifests_from_disk_evict_reload…`,
+the established cook device home — no new binary, so no g1
+result-line movement) driving the whole ladder on the pod's
+lavapipe stack, plus two pure cook-reader witnesses (the disk-pair
+round-trip + reload identity; the typed tampering refusals with
+last-good retention). NOTHING persists as project data (every test
+write is a throwaway temp file, removed); the OUTER rungs —
+project save/load compatibility and public persistence — remain
+OWNER-GATED exactly as the brief rules them.
+
+**The RED discipline, honestly**: no defect shape exists at this
+base. The lane's scratch probe ran the whole ladder green at
+`1bd9fd6f` (manifest-from-disk loads; reloads byte-equal; the
+in-renderer replacement after a drawn frame retires the drawn
+generation through the fence-waited retirement gate; the re-render
+byte-exact; the tampered artifact refusing typed; the live scene
+untouched) — the probe's retained log is
+`~/.local/state/opencode/e4-evidence/probe-at-base.log`. The
+witnesses therefore land as the ladder's PERMANENT law (the
+charter's "RED-first WHERE DEFECT SHAPES EXIST" is conditional; the
+E5/E6 lanes had shapes, this one does not — disclosed, not papered
+over).
+
+1. **MANIFEST FROM DISK, SOURCE ACCESS REMOVED.** The authoring
+   half cooks the fixture's three swatches to real artifact +
+   manifest files and DIES (a scoped block — the runtime half holds
+   only the disk PATHS). Each generation reads the manifest FILE
+   and derives its identity check from the manifest's own
+   `artifact-sha256` row (`manifest_artifact_digest` over the
+   read-back text) — no in-memory digest handoff anywhere on the
+   runtime path. The pure witness pins the metadata rows' agreement
+   with the loaded artifact's facts (role, extent, levels — a disk
+   pair whose rows disagreed with its artifact would be a pair
+   defect, not a runtime discrepancy).
+
+2. **RENDER VIA B + THE BYTE-EXACT RELOAD COMPARISON.** The loaded
+   assets attach through the ordinary public experimental entry
+   (`attach_program_experimental`, policy
+   `PerMaterialSamplers`); the close-pose oracles assert each
+   wall's OWN policy over the LOADED bytes (the world walls
+   bilinear, the pixel art nearest at its block-boundary straddle)
+   and the deep-pose oracle asserts the loaded chains' 1×1 level —
+   validation-clean. **EVICT**: the second attach on the live
+   renderer is the ledger's REPLACEMENT — the retirement gate waits
+   the drawn generation's last referencing fences, then releases
+   its device residency (the probe verified a plain lit scene
+   carries none of the five blocking pass families, so the swap
+   after a drawn frame is the SUPPORTED machinery, not luck).
+   **RELOAD**: a second disk generation loads; the witness asserts
+   the assets byte-identical (extent, role, bytes, chain, digest)
+   BEFORE the re-attach. **COMPARE**: all three pose captures
+   (close, mid-sweep, deep) BYTE-IDENTICAL across the evict/reload
+   boundary — the charter's verify-item, drawn end to end.
+
+3. **THE EVICTION'S RELEASE LAW (the LIVE census).** After the
+   replacement the device texture census returns EXACTLY the
+   pre-eviction value (no accumulation across generations) and the
+   staging pool is REUSED (capacity and growth events unchanged) —
+   both live, content-relative laws, platform-uniform. The
+   replacement's creation cost is printed as MONOTONIC deltas
+   (samplers +2, descriptor pools +1, sets +3, device memories
+   +5/+6 run-to-run — the retired objects destroyed, the counters
+   creation-only by design); the CPU-side peak-residency estimate
+   (the admitted generation's `resident_device_bytes` at BOTH
+   sides of the swap — 67,360 B for this fixture) prints as the
+   ledger's own peak-resident-generations census surface.
+
+4. **SAFE REFUSAL + LAST-GOOD RETENTION.** A tampered payload byte
+   refuses `DigestMismatch` typed (corruption named, never a wrong
+   render); the pure witness adds the manifest digest-row tamper
+   refusing `IdentityMismatch` (the registry no longer vouches for
+   the intact artifact) and the restore closing the loop (the
+   healed pair loads again, byte-identical to the last good).
+   The failed reload displaces NOTHING: the LIVE scene renders on,
+   byte-exact, after the refusal — the retention the charter's
+   "continued access to the last good asset" names, drawn.
+
+5. **THE RESIDENCY MEASUREMENTS (AGENTS priority 6, the charter's
+   witness set).** The duplicate-chain census, exact and asserted:
+   the PAYLOAD is the level set the device receives (level 0 IS
+   the base); the parsed host form retains the base TWICE for
+   chain-bearing assets (`asset.bytes` beside the chain's own
+   level 0 — 21,760 B duplicated on this fixture; the
+   single-level asset is not duplicated); the artifact bytes
+   equal payload + 72 B header + 24 B per level row (33,608 B on
+   disk — the cold copy). The attach census: device texture bytes
+   51,968 (floor 8,192 + scene-side 43,776 = payload 33,056 + the
+   device's own image padding and staging tails 10,720 — printed,
+   never pinned: driver-territory), exactly one texture allocation
+   per asset (asserted), staging pool 65,536 B power-of-two
+   covering the 33,056 B batch (asserted), permanent staging tail
+   0 B (the pooled batch). The host peak prints as VmHWM at the
+   ladder's points (3,072 → 4,608 after the loads → 107,520 KiB at
+   the tail — the software rasterizer's device copies are host
+   memory, so the peak includes every duplicate chain form;
+   run-order movable, never asserted).
+
+**Counts (the lease relayed, the pins the ORCHESTRATOR's)**: the
+renderer lib 377 → **379** (+2 name-exact: the disk-pair round
+trip + the typed tampering refusals; platform-uniform, zero cfg
+gates) — the workflow's two renderer package pins compose
+459 → **461**. The device ladder rides `render_mip_levels`'s
+existing `#[ignore]`d device set: **g1's ignored 59 → 60**
+(+1 platform-uniform; passed and result lines UNMOVED — no new
+binary, no new pure test in the g1 surface). The heavy aggregate
+(the passed sum) UNMOVED at 1490. All measured with the workflow's
+verbatim g1 command + its own awk (`render_mip_levels` present in
+the leg; the log retained at
+`~/.local/state/opencode/e4-evidence/g1-measured-at-head.log`).
+
+**The owner-gated next decisions**: the ladder's OUTER rungs —
+project save/load compatibility and public persistence (the
+brief's exact gate: conditional on the corrected format, itself
+awaiting the E2 layout ratification); the sampler default
+promotion (E3's separate sign-off); any residency budget derived
+from these figures (the read-cap ruling's "until measured
+residency and peak allocations justify a change" — these are the
+internal-step measurements; the owner rigs the physical class).
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
@@ -7930,6 +8266,161 @@ is the living spec; a new shape lands with its frontend tests, and
 any emitted-module digest pin moves only from a measured actual on a
 reviewed lane (the recorded-digest oracle fails loudly on divergence;
 a pin adjustment is never the fix).
+
+## B3-EDITOR-NUMERICS — the reparent diagnostic's scale-safe repair (2026-12-19, lane-recorded on `ee/editor-numerics` off main `1bd9fd6f`; the owner-adopted overnight handoff `HANDOFF.md` §3 B3 — "Repair the diagnostic before proposing any live rule": test/diagnostic corrections ONLY, no new live threshold, hierarchy semantics, storage change or scale-ratio cutoff)
+
+**The record's purpose.** The overnight review's three findings on the
+reparent diagnostic (Review.md §B3, the desktop's retained
+`scale-debug.log`/`scale-release.log`) are closed as EXPERIMENT
+corrections: the diagnostic's figures are now units-invariant and its
+winding rule magnitude-robust, with explicit non-finite and degenerate
+intermediate checks. NOTHING here is a production rule — the whole
+crates diff sits inside `cfg(test)` in
+`crates/engine-slice/src/app/scene.rs`; the production reparent keeps
+its translation recompute and every existing door (the 1e-3 descendant
+world-position tolerance, the singular-parent and non-finite refusals)
+byte-untouched.
+
+**The RED (first commit `70310e10`, at main `1bd9fd6f` exactly).** The
+desktop's three observed failures converted into the experiment's own
+assertions, the desktop probe's accumulator shape (one run enumerates
+every miss; logs `num-evidence/red-at-1bd9fd6f-{debug,release}.log`,
+exit 101 in both profiles, 4 misses — the desktop's 3 with the
+reflection miss counted once for the lost axis and once for the
+rebuild divergence):
+
+1. the 45°-rolled child under a parent scaled `(2k, k, k)`: the
+   normalized shear must stay 0.6 for ALL k; the prior metric
+   multiplied the two squared norms in f32 BEFORE the square root, so
+   at `k = 2⁻³⁴` the product overflows to ∞ (shear reads **0**) and at
+   `k = 2⁴⁰` it underflows to 0 (shear reads **∞**) — digit-exact the
+   desktop's figures on this pod, both profiles;
+2. the reflected `(−s, s, s)` at `s = 2⁻⁵⁵` LOSES its negative axis:
+   the raw determinant `−(2⁻⁵⁵)³ = −2⁻¹⁶⁵` rounds to `−0.0` and
+   `−0.0 < 0.0` is false — stored `[s, s, s]`, the rebuild silently
+   un-reflects; at `s = 2⁵⁵` the raw determinant overflows to `−∞`
+   and the sign survives only by accident;
+3. the world orientation residue stays `0.260` at EVERY k — the
+   already-known T·R·S representability boundary, k-invariant even at
+   the broken base (witnessed, never "fixed": it is the true behavior
+   the diagnostic exists to measure).
+
+**The repair (second commit `b5bfca26`).** The whole experiment
+calculation now runs on max-abs-normalized columns — `column_max_abs`,
+`scale_safe_norm` (`max_abs·‖column/max_abs‖`, the squared sum on
+entries in [-1, 1]), `scale_safe_cosine` (both columns normalized by
+their own max-abs: the dot in [-3, 3], the squared sums in [1, 3],
+their product in [1, 9]), `scale_safe_winding` (the determinant of
+the normalized columns — every cofactor product bounded by 2, so the
+SIGN survives at units whose raw determinant would underflow to ±0 or
+overflow to ±∞). Every helper and the decomposition check entries
+finite and columns non-degenerate EXPLICITLY (a corrupt or singular
+matrix panics with a named message — a diagnostic never launders it
+into figures; the singular local remains the production refusal door's
+own class). `trs_decompose_to_stored` reads its winding sign and
+column norms through the helpers; the controls closure and the i2
+experiment closures are UNIFIED onto the same helpers (one
+methodology, no fragile twin left in the file); the same-frame world
+comparison gains the SHEAR figure.
+
+**Measured at the fix head (both profiles; the structural figures
+bit-identical across profiles — the determinism law held):**
+
+- the units sweep: local shear **0.6** at `k = 2⁻³⁴, 2²⁰, 2⁴⁰` (was
+  0/∞); the world residue ori `2.5989324e-1` / scale `2.5000006e-1` /
+  shear `0.6` at EVERY k (k-invariant; the scale figure ulp-shifted
+  from the prior `2.4999994e-1` by the scale-safe rounding — the same
+  boundary, re-measured);
+- the reflection sweep: exactly ONE negative stored axis and an exact
+  (bit-identical) rebuild at `s = 1, 2⁻⁵⁵, 2⁵⁵` (2⁻⁵⁵ was lost);
+- the full-path reflected parent at `s = 2⁻⁵⁵` (the whole derivation:
+  analytic inverse → candidate local at 2⁵⁵ magnitudes → saved-form
+  decomposition → rebuild → same-frame comparison): world preserved
+  EXACTLY 0/0/0/0 — the 2⁻⁵⁵ cancellation compounds only the
+  mantissa's 2⁻²⁴ relative precision;
+- the owner's three controls unchanged: uniform → local scale error
+  0.5 (world pos `9.536743e-7`, ori/scale `1.7881393e-7`, shear
+  `3.3350048e-8`); quarter-turn → local orientation 1.0 (world exact
+  0/0/0/0); 45°-under-(2,1,1) → candidate-local shear 0.6 with the
+  world through storage NOT preserved (the boundary, now in three
+  figures: ori 0.26, scale 0.25, shear 0.6 — the un-holdable local
+  shear REAPPEARS in the world through the non-uniform parent scale);
+- the i2 census WORST (both profiles digit-identical):
+  `[0.9999647, 89.27058, 1.2259228, 0.9667069, 1.1920929e-7,
+  0.9026964, 6362.634, 0.99980044]`;
+- release p50/p99: depth (1/4/16/64) `177/501`, `437/726`,
+  `1717/2103`, `6992/9846` ns; width per-compose FLAT
+  `258 → 260 ns` across 1..64 (the 3× flatness law);
+- the allocation census: compose **1280 events / 253952 B over 256
+  calls** (exactly the desktop's 1,280 — 5 events/992 B per call,
+  deterministic, debug ≡ release); the reparent service op
+  494 events / 52598 B over 8 ops (the run-movable class, tilde-read).
+
+**The pre-continuous-drag finding (ruling).** The compose walk's 5
+events/992 B per call is the chain-Vec growth ladder: a future
+continuous-drag path that composes per pointer-event would pay it per
+event. Any cached/reused-chain redesign is OWNER-GATED — B3 changes
+zero production bytes (the census is the recorded input, not a
+permission slip).
+
+**The options returned for the future reparent rule (each with its
+counterexample — the charter's RETURN; NONE ratified here):**
+
+- **Option A — no magnitude threshold (the status quo).** The
+  legitimate range reaches 0.5 local scale / 1.0 local orientation;
+  any magnitude cutoff below those refuses legitimate reparents.
+  Counterexample: the owner's uniform control (an exact 1→2 uniform
+  change, world preserved) and quarter-turn control (exact, world
+  preserved exactly) both read as "large errors".
+- **Option B — a scale-ratio cutoff.** REJECTED BY MEASUREMENT: the
+  units sweep proves the diagnostic's normalized figures are
+  units-INVARIANT (0.6 at every k; the boundary residue k-invariant),
+  so scale magnitude carries NO representability signal. A ratio
+  cutoff refuses legitimate unit changes (an mm↔m scene pair at
+  k = 2⁻³⁴ reparents with the world preserved exactly) while missing
+  the true boundary at ratio 1 (the (2,1,1) parent). The prior
+  condition-table witness already falsified the determinant-floor
+  variant of the same idea (a well-conditioned uniform 0.2 scale,
+  det 0.008, falsely refused).
+- **Option C — the shear predicate (the true boundary).** The
+  non-representable class is exactly the sheared candidate local:
+  T·R·S cannot hold shear, and the un-holdable shear reappears in the
+  world through any non-uniform ancestor scale (measured 0.6 → world
+  0.26/0.25/0.6). A future rule would bound the candidate-local shear
+  at an owner-ruled tolerance; the calibration inputs are these
+  measured figures (0.6 = the boundary's face; the representable
+  controls and the actual pitch singularities read ≤ f32 noise
+  ~2e-7). Counterexample bounding any threshold near zero: the actual
+  pitch singularities and their 1e-3 neighbors round-trip at f32
+  noise — a tolerance below ~1e-3 would refuse legitimate
+  near-singular reparents.
+
+**Recommendation (for the owner's later ruling, not implemented):**
+Option C at a tolerance well above the f32 noise floor and well below
+the measured 0.6 boundary, fed by these figures; until ruled, Option
+A stands (no threshold — the production reparent recomputes
+translation only, exactly as before).
+
+**Gates (all at the lane head `b5bfca26`, jobs=4, target
+`/tmp/opencode/target-num`).** `cargo fmt --check` clean; clippy ×3
+the workflow's verbatim legs (`--workspace --all-targets` /
+`-p engine-slice --no-default-features --features sqlite
+--all-targets` / `-p engine-slice --no-default-features --features
+presentation --lib --bins`, all `-D warnings`) all 0; slice lib
+709/0/3 (count UNMOVED — the new arms extend the existing
+`trsexp_redo_the_owners_three_analytic_controls`); the trs battery
+18/18 debug AND release; the sqlite headless leg 0 failures; both
+RUSTDOCFLAGS=`-D warnings` doc legs 0; the docs gate all green; the
+count selftest all green.
+
+**Counts (the lease, MEASURED with the workflow's verbatim g1 command
+pair + its own awk at the lane head; log
+`num-evidence/g1-measured-at-head.log`): g1 1127 passed / 59 ignored
+/ 65 result lines, ZERO failures, both cargo legs exit 0,
+render_mip_levels present — UNMOVED against main's 1127/59/65 (Win
+1121 / heavy 1490 unchanged; #317/#318 compose separately as
+measured by their own lanes).** No pin move required; the workflow is
+untouched by this lane.
 
 ---
 

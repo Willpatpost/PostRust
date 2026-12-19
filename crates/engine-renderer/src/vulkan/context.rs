@@ -1465,6 +1465,18 @@ impl VulkanContext {
             corner_pipeline_object_frees: self.corner_pipeline_object_frees.get(),
             arena_replacements: self.arena_replacements.get(),
             arena_replacement_frees: self.arena_replacement_frees.get(),
+            descriptor_writes: self.ffi_device.descriptor_write_census().0,
+            descriptor_write_payload_bytes: self.ffi_device.descriptor_write_census().1,
+            per_material_sampler_entries: self
+                .corner
+                .as_ref()
+                .and_then(|corner| corner.per_material_samplers())
+                .map_or(0, |table| table.len() as u64),
+            per_material_sampler_table_bytes: self
+                .corner
+                .as_ref()
+                .and_then(|corner| corner.per_material_samplers())
+                .map_or(0, |table| std::mem::size_of_val(table) as u64),
         }
     }
 
