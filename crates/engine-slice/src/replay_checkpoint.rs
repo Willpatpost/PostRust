@@ -166,7 +166,7 @@ pub fn checkpoint_path(root: &Path, tick: u64) -> PathBuf {
 
 /// The retained boundaries, ascending (the listing sorts by tick —
 /// directory iteration order is never trusted). ONLY the engine-owned
-/// EXACT spellings are selected ([`checkpoint_tick_of`]): the alias
+/// EXACT spellings are selected (`checkpoint_tick_of`): the alias
 /// forms the loose grammar admits (`checkpoint-+90.bin`,
 /// `checkpoint-0090.bin`) are IGNORED by discovery, PRESERVED by
 /// cleanup, and DETECTED as ambiguity when two names loose-parse to
