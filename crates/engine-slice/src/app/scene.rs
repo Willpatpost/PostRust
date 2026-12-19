@@ -2632,15 +2632,13 @@ mod tests {
     /// forms differing exactly when the pairs' cosines diverge
     /// non-uniformly).
     fn trs_world_shear_between(a: &crate::math::Mat4, b: &crate::math::Mat4) -> f32 {
-        let column = |m: &crate::math::Mat4, index: usize| {
-            [m[index][0], m[index][1], m[index][2]]
-        };
+        let column = |m: &crate::math::Mat4, index: usize| [m[index][0], m[index][1], m[index][2]];
         let mut worst = 0.0f32;
         for (i, j) in [(0, 1), (0, 2), (1, 2)] {
             worst = worst.max(
                 (scale_safe_cosine(&column(a, i), &column(a, j))
                     - scale_safe_cosine(&column(b, i), &column(b, j)))
-                    .abs(),
+                .abs(),
             );
         }
         worst
@@ -2672,26 +2670,52 @@ mod tests {
         parent_q: crate::math::Mat4,
     }
 
-    /// One saved-form reconstruction measurement. Both parents'
-    /// translations, rotations and scales are caller-authored; the
-    /// child carries unit scale (the correction-local convention the
-    /// redo batteries use — the local scale the rule cares about lives
-    /// in the candidate local, not the child's).
+    /// One parent's authored TRS — the three fields in the storage's
+    /// own order (the saved-form measurement's parent-pair unit: the
+    /// pair is the argument, the bundle keeps every call site legible
+    /// and a swapped axis triple impossible to typo silently past the
+    /// compiler).
+    struct TrsParent {
+        translation: [f32; 3],
+        rotation: [f32; 3],
+        scale: [f32; 3],
+    }
+
+    /// The parent-pair constructor (the call sites' own shorthand).
+    fn trs_parent(translation: [f32; 3], rotation: [f32; 3], scale: [f32; 3]) -> TrsParent {
+        TrsParent {
+            translation,
+            rotation,
+            scale,
+        }
+    }
+
+    /// One saved-form reconstruction measurement. Both parents ride as
+    /// [`TrsParent`] units; the child carries unit scale (the
+    /// correction-local convention the redo batteries use — the local
+    /// scale the rule cares about lives in the candidate local, not
+    /// the child's).
     fn trs_saved_form_rebuild(
-        p_p: &[f32; 3],
-        r_p: &[f32; 3],
-        s_p: &[f32; 3],
-        p_q: &[f32; 3],
-        r_q: &[f32; 3],
-        s_q: &[f32; 3],
+        parent_p: &TrsParent,
+        parent_q: &TrsParent,
         child_t: &[f32; 3],
         child_r: &[f32; 3],
     ) -> TrsRebuildFigures {
-        let parent_p = super::local_transform_matrix(p_p, r_p, s_p);
-        let parent_q = super::local_transform_matrix(p_q, r_q, s_q);
+        // The inverse first — the parameter bindings it reads are
+        // shadowed by the matrix bindings below.
+        let inverse = trs_inverse(&parent_q.translation, &parent_q.rotation, &parent_q.scale);
+        let parent_p = super::local_transform_matrix(
+            &parent_p.translation,
+            &parent_p.rotation,
+            &parent_p.scale,
+        );
+        let parent_q = super::local_transform_matrix(
+            &parent_q.translation,
+            &parent_q.rotation,
+            &parent_q.scale,
+        );
         let child = super::local_transform_matrix(child_t, child_r, &[1.0; 3]);
         let world = crate::math::mul(&parent_p, &child);
-        let inverse = trs_inverse(p_q, r_q, s_q);
         let local_prime = crate::math::mul(&inverse, &world);
         let local_shear = trs_shear_of(&local_prime);
         let (stored_t, stored_euler, stored_scale, _) = trs_decompose_to_stored(&local_prime);
@@ -2701,11 +2725,11 @@ mod tests {
             .abs()
             .max((rebuilt_world[3][1] - world[3][1]).abs())
             .max((rebuilt_world[3][2] - world[3][2]).abs());
-        let world_orientation =
-            trs_cell_max(&trs_normalize_columns(&rebuilt_world), &trs_normalize_columns(&world));
-        let column = |m: &crate::math::Mat4, index: usize| {
-            [m[index][0], m[index][1], m[index][2]]
-        };
+        let world_orientation = trs_cell_max(
+            &trs_normalize_columns(&rebuilt_world),
+            &trs_normalize_columns(&world),
+        );
+        let column = |m: &crate::math::Mat4, index: usize| [m[index][0], m[index][1], m[index][2]];
         let mut world_scale = 0.0f32;
         let mut world_scale_relative = 0.0f32;
         for index in 0..3 {
@@ -4033,12 +4057,8 @@ mod tests {
     #[test]
     fn trsexp_d3_the_owner_scale_1000_witness_falsifies_the_window() {
         let figures = trs_saved_form_rebuild(
-            &[10.0, -5.0, 3.0],
-            &[0.0; 3],
-            &[1.0; 3],
-            &[10.0, -5.0, 3.0],
-            &[0.0; 3],
-            &[1000.0, 1.0, 1.0],
+            &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1000.0, 1.0, 1.0]),
             &[1.25, 0.5, -1.5],
             &[0.0, 0.0, 1e-5],
         );
@@ -4171,12 +4191,8 @@ mod tests {
             for shear in [1e-4f32, 1e-3, 1e-2] {
                 let theta = shear / ratio;
                 let figures = trs_saved_form_rebuild(
-                    &[10.0, -5.0, 3.0],
-                    &[0.0; 3],
-                    &[1.0; 3],
-                    &[10.0, -5.0, 3.0],
-                    &[0.0; 3],
-                    &[ratio, 1.0, 1.0],
+                    &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [ratio, 1.0, 1.0]),
                     &[1.25, 0.5, -1.5],
                     &[0.0, 0.0, theta],
                 );
@@ -4234,12 +4250,8 @@ mod tests {
         // construction — the dimensionless figures are the law).
         for k in [2.0f32.powi(-34), 2.0f32.powi(40)] {
             let figures = trs_saved_form_rebuild(
-                &[10.0 * k, -5.0 * k, 3.0 * k],
-                &[0.0; 3],
-                &[1.0; 3],
-                &[10.0 * k, -5.0 * k, 3.0 * k],
-                &[0.0; 3],
-                &[1000.0 * k, k, k],
+                &trs_parent([10.0 * k, -5.0 * k, 3.0 * k], [0.0; 3], [1.0; 3]),
+                &trs_parent([10.0 * k, -5.0 * k, 3.0 * k], [0.0; 3], [1000.0 * k, k, k]),
                 &[1.25 * k, 0.5 * k, -1.5 * k],
                 &[0.0, 0.0, 1e-5],
             );
@@ -4276,42 +4288,37 @@ mod tests {
         // POSITION compounding (radius × error) the translation-only
         // door measures as zero.
         let owner = trs_saved_form_rebuild(
-            &[10.0, -5.0, 3.0],
-            &[0.0; 3],
-            &[1.0; 3],
-            &[10.0, -5.0, 3.0],
-            &[0.0; 3],
-            &[1000.0, 1.0, 1.0],
+            &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1000.0, 1.0, 1.0]),
             &[1.25, 0.5, -1.5],
             &[0.0, 0.0, 1e-5],
         );
         // The same-frame descendant figures between a rebuilt chord
         // and the original chord — the child cell's four-figure suite
         // applied to the chord pair.
-        let chord_figures =
-            |rebuilt_chord: &crate::math::Mat4, original_chord: &crate::math::Mat4| {
-                let position = (rebuilt_chord[3][0] - original_chord[3][0])
-                    .abs()
-                    .max((rebuilt_chord[3][1] - original_chord[3][1]).abs())
-                    .max((rebuilt_chord[3][2] - original_chord[3][2]).abs());
-                let orientation = trs_cell_max(
-                    &trs_normalize_columns(rebuilt_chord),
-                    &trs_normalize_columns(original_chord),
+        let chord_figures = |rebuilt_chord: &crate::math::Mat4,
+                             original_chord: &crate::math::Mat4| {
+            let position = (rebuilt_chord[3][0] - original_chord[3][0])
+                .abs()
+                .max((rebuilt_chord[3][1] - original_chord[3][1]).abs())
+                .max((rebuilt_chord[3][2] - original_chord[3][2]).abs());
+            let orientation = trs_cell_max(
+                &trs_normalize_columns(rebuilt_chord),
+                &trs_normalize_columns(original_chord),
+            );
+            let column =
+                |m: &crate::math::Mat4, index: usize| [m[index][0], m[index][1], m[index][2]];
+            let mut scale = 0.0f32;
+            for index in 0..3 {
+                scale = scale.max(
+                    (scale_safe_norm(&column(rebuilt_chord, index))
+                        - scale_safe_norm(&column(original_chord, index)))
+                    .abs(),
                 );
-                let column = |m: &crate::math::Mat4, index: usize| {
-                    [m[index][0], m[index][1], m[index][2]]
-                };
-                let mut scale = 0.0f32;
-                for index in 0..3 {
-                    scale = scale.max(
-                        (scale_safe_norm(&column(rebuilt_chord, index))
-                            - scale_safe_norm(&column(original_chord, index)))
-                            .abs(),
-                    );
-                }
-                let shear = trs_world_shear_between(rebuilt_chord, original_chord);
-                (position, orientation, scale, shear)
-            };
+            }
+            let shear = trs_world_shear_between(rebuilt_chord, original_chord);
+            (position, orientation, scale, shear)
+        };
         let descendant_rebuilt = |g: &crate::math::Mat4, owner: &TrsRebuildFigures| {
             crate::math::mul(&crate::math::mul(&owner.parent_q, &owner.rebuilt), g)
         };
@@ -4403,12 +4410,8 @@ mod tests {
         // proposed rule refuses nothing legitimate, descendants
         // included, at every offset).
         let uniform = trs_saved_form_rebuild(
-            &[10.0, -5.0, 3.0],
-            &[0.0; 3],
-            &[1.0; 3],
-            &[10.0, -5.0, 3.0],
-            &[0.0; 3],
-            &[2.0; 3],
+            &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [2.0; 3]),
             &[1.25, 0.5, -1.5],
             &[0.3, 0.4, 0.5],
         );
@@ -4504,16 +4507,15 @@ mod tests {
             legitimate_worst = legitimate_worst.max(dimensionless);
         };
         let uniform_control = trs_saved_form_rebuild(
-            &[10.0, -5.0, 3.0],
-            &[0.3, 0.4, 0.5],
-            &[1.0; 3],
-            &[10.0, -5.0, 3.0],
-            &[0.3, 0.4, 0.5],
-            &[2.0; 3],
+            &trs_parent([10.0, -5.0, 3.0], [0.3, 0.4, 0.5], [1.0; 3]),
+            &trs_parent([10.0, -5.0, 3.0], [0.3, 0.4, 0.5], [2.0; 3]),
             &[1.25, 0.5, -1.5],
             &[0.2, 0.3, 0.4],
         );
-        note("uniform-2 (the B3 control's own construction)", &uniform_control);
+        note(
+            "uniform-2 (the B3 control's own construction)",
+            &uniform_control,
+        );
         // The hoisted helper's INTEGRITY CHECK (first): the uniform
         // control's recorded figures (the B3 repair's measured set —
         // "world pos 9.536743e-7, ori/scale 1.7881393e-7, shear
@@ -4538,12 +4540,12 @@ mod tests {
         // cell below (the absolute class is NOT units-invariant).
         for k in [2.0f32.powi(-34), 2.0f32.powi(40)] {
             let figures = trs_saved_form_rebuild(
-                &[10.0 * k, -5.0 * k, 3.0 * k],
-                &[0.3, 0.4, 0.5],
-                &[1.0; 3],
-                &[10.0 * k, -5.0 * k, 3.0 * k],
-                &[0.3, 0.4, 0.5],
-                &[2.0 * k, 2.0 * k, 2.0 * k],
+                &trs_parent([10.0 * k, -5.0 * k, 3.0 * k], [0.3, 0.4, 0.5], [1.0; 3]),
+                &trs_parent(
+                    [10.0 * k, -5.0 * k, 3.0 * k],
+                    [0.3, 0.4, 0.5],
+                    [2.0 * k, 2.0 * k, 2.0 * k],
+                ),
                 &[1.25 * k, 0.5 * k, -1.5 * k],
                 &[0.2, 0.3, 0.4],
             );
@@ -4592,12 +4594,12 @@ mod tests {
         note(
             "quarter-turn",
             &trs_saved_form_rebuild(
-                &[10.0, -5.0, 3.0],
-                &[0.0; 3],
-                &[1.0; 3],
-                &[10.0, -5.0, 3.0],
-                &[0.0, std::f32::consts::FRAC_PI_2, 0.0],
-                &[1.0; 3],
+                &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                &trs_parent(
+                    [10.0, -5.0, 3.0],
+                    [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+                    [1.0; 3],
+                ),
                 &[1.25, 0.5, -1.5],
                 &[0.0; 3],
             ),
@@ -4611,12 +4613,8 @@ mod tests {
             note(
                 &format!("the actual pitch singularity {name}"),
                 &trs_saved_form_rebuild(
-                    &[10.0, -5.0, 3.0],
-                    &[0.0; 3],
-                    &[1.0; 3],
-                    &[10.0, -5.0, 3.0],
-                    &[0.0; 3],
-                    &[1.0; 3],
+                    &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
                     &[1.25, 0.5, -1.5],
                     &[child_pitch, 0.3, 0.4],
                 ),
@@ -4625,30 +4623,20 @@ mod tests {
         note(
             "reflection-clean",
             &trs_saved_form_rebuild(
-                &[10.0, -5.0, 3.0],
-                &[0.0; 3],
-                &[1.0; 3],
-                &[10.0, -5.0, 3.0],
-                &[0.0; 3],
-                &[-2.0, 1.0, 1.0],
+                &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [-2.0, 1.0, 1.0]),
                 &[1.25, 0.5, -1.5],
                 &[0.0; 3],
             ),
         );
-        println!(
-            "TRSEXP-D3 LEGITIMATE CORRIDOR worst across every cell: {legitimate_worst:e}"
-        );
+        println!("TRSEXP-D3 LEGITIMATE CORRIDOR worst across every cell: {legitimate_worst:e}");
         // (D) THE BROKEN SIDE — the B3 boundary class through the
         // hoisted helper (the pin against the recorded figures is the
         // helper's first integrity check) and the owner's witness
         // beside it.
         let boundary = trs_saved_form_rebuild(
-            &[10.0, -5.0, 3.0],
-            &[0.0; 3],
-            &[1.0; 3],
-            &[10.0, -5.0, 3.0],
-            &[0.0; 3],
-            &[2.0, 1.0, 1.0],
+            &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            &trs_parent([10.0, -5.0, 3.0], [0.0; 3], [2.0, 1.0, 1.0]),
             &[1.25, 0.5, -1.5],
             &[0.0, 0.0, std::f32::consts::FRAC_PI_4],
         );
