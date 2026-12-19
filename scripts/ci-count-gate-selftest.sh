@@ -556,6 +556,25 @@ for s in core persist renderer; do
   ep=$(printf '%s\n' "$blk" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   ei=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_ignored=\([0-9][0-9]*\)$/\1/p' | head -1)
   er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
+  # (The CORE shard is EXCLUDED by design: its legitimate Darwin if/else override set
+  # (expected=816 Linux / 745 Darwin) is a two-path structure — bash executes exactly one
+  # (path per OS and a line-census cannot see branch semantics. The artifact class this
+  # (census guards — the #328 both-keeps duplicate — is the SINGLE-assignment structure:
+  # (the heavy groups and persist/renderer. The historical split-Darwin orphan-override
+  # (pathology is a different class [bash syntax — recorded in the yml repair comment]
+  # (and was never the census's target.)
+  if [ "$s" != "core" ]; then
+  nb=$(printf '%s\n' "$blk" | grep -cE '^ *expected=[0-9]+$' || true)
+  ni=$(printf '%s\n' "$blk" | grep -cE '^ *expected_ignored=[0-9]+$' || true)
+  nr=$(printf '%s\n' "$blk" | grep -cE '^ *expected_results=[0-9]+$' || true)
+  nm=$(printf '%s\n' "$blk" | grep -cF 'MINGW*|MSYS*|CYGWIN*)' || true)
+  if [ "$nb" -le 1 ] && [ "$ni" -le 1 ] && [ "$nr" -le 1 ] && [ "$nm" -le 1 ]; then
+    note "shard-$s carries no duplicate gate literals (census $nb/$ni/$nr/$nm)"
+  else
+    failed "shard-$s DUPLICATE gate literals (bare expected=$nb ignored=$ni results=$nr MINGW=$nm — want <=1 each: bash last-assignment-wins vs the head -1 mirrors read GREEN while the live gate runs the stale duplicate)"
+  fi
+  fi
+  er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
   if [ -n "$ep" ] && [ -n "$ei" ] && [ -n "$er" ]; then
     note "shard-$s Linux pins: $ep passed / $ei ignored / $er result lines"
     shard_sum_p=$((shard_sum_p + ep))
@@ -832,6 +851,24 @@ for g in g1 g2 g3; do
   ep=$(printf '%s\n' "$blk" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   ei=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_ignored=\([0-9][0-9]*\)$/\1/p' | head -1)
   er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
+  # (duplicate-expected census — the #328 light-confirmation's LOW-1 hardening:
+  # bash honors the LAST assignment while this mirror reads head -1 (FIRST match),
+  # so a duplicated gate literal inside a block reads GREEN here while the live
+  # CI gate runs the stale value [measured: run 50548187392's two g1 reds — the
+  # re-hop both-keeps artifact left expected=1152 under the correct 1173]. Each
+  # gate block carries at most ONE bare expected=/expected_ignored=/
+  # expected_results= assignment and at most ONE MINGW case arm. Both pin loops
+  # carry it — the class is general.)
+  nb=$(printf '%s\n' "$blk" | grep -cE '^ *expected=[0-9]+$' || true)
+  ni=$(printf '%s\n' "$blk" | grep -cE '^ *expected_ignored=[0-9]+$' || true)
+  nr=$(printf '%s\n' "$blk" | grep -cE '^ *expected_results=[0-9]+$' || true)
+  nm=$(printf '%s\n' "$blk" | grep -cF 'MINGW*|MSYS*|CYGWIN*)' || true)
+  if [ "$nb" -le 1 ] && [ "$ni" -le 1 ] && [ "$nr" -le 1 ] && [ "$nm" -le 1 ]; then
+    note "heavy-shard $g carries no duplicate gate literals (census $nb/$ni/$nr/$nm)"
+  else
+    failed "heavy-shard $g DUPLICATE gate literals (bare expected=$nb ignored=$ni results=$nr MINGW=$nm — want <=1 each: bash last-assignment-wins vs the head -1 mirrors read GREEN while the live gate runs the stale duplicate)"
+  fi
+  er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
   if [ -n "$ep" ] && [ -n "$ei" ] && [ -n "$er" ]; then
     note "heavy-shard $g Linux pins: $ep passed / $ei ignored / $er result lines"
     heavy_sum_p=$((heavy_sum_p + ep))
@@ -917,13 +954,19 @@ done
 # (e1 authored-repair, 2026-12-18) The three blockers' witnesses +14 platform-uniform: g1 1103 -> 1117 / Win 1097 -> 1111; the heavy sum 1466 -> 1480 (MEASURED 1117/58/64 at 64490447 off main 21814363; the core shard + renderer unmoved).
 # (e6 reparent-redo, 2026-12-19) The redo witnesses +4: g1 1117 -> 1121 / Win 1111 -> 1115; the heavy sum 1480 -> 1484 (MEASURED 1121/58/64 at 3c5d3a02; the sqlite +3 rides the unpinned E10 leg).
 # (cook2-p2, 2026-12-19) cook_storage joins g1 (+3p/+1i/+1r): g1 1133 -> 1136 / Win 1123 -> 1127; the heavy sum 1495 -> 1496; the ignored-sum 83 -> 84; the result-sum 99 -> 100; the census 87 -> 88 (MEASURED 1136/64/66 by the orchestrator at the list-edited tree).
-[ "$heavy_sum_p" -eq 1513 ] && note "the three heavy-group passed pins sum to the current aggregate (1513)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1513"
+# (a3 joined-path hop, 2026-12-19) The joined-path matrix inside the ALREADY-LISTED cook_storage binary: +2 passed / +1 ignored platform-uniform, result lines unmoved — g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515; the ignored sum 88 -> 89; the result sum 101 unmoved (MEASURED 1152/68/67 at the lane head 2fde2bfd by the lane's verbatim-pair run, RUNNER-EXIT=0, the log retained at a3-evidence/g1-measured-at-a3-head.log; the lease law — the pin moves from the measured actuals; the orchestrator's pin commit at the hop carries the workflow mirrors in the SAME commit; CI + the review re-derive).
+# (d3 reparent hop, 2026-12-19) the two diagnostic battery witnesses (+2 passed, lib, platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at d5119372 by the lane's verbatim pair, EXIT 0, ZERO FAILED-lines — raw log + scripts retained at d3-evidence/gates-final/; the record head 550f236b is docs-only — the #322 pin-exclusion precedent carries it mechanically; the orchestrator's pin commit at the hop moves the workflow mirrors in the SAME commit; CI + the review re-derive).
+# (d3 composed hop, 2026-12-19) the re-hop measurement at the merged tree e539f93d (the orchestrator's re-run of the lane's verbatim pair; the stagger guard CLEAR — the contamination lesson): MEASURED 1154/68/67 FAILED 0 chain-exit 0 (d3-evidence/orch-hop-g1-composed.log) — main's 1152 + the D3's +2 platform-uniform: g1 1152 -> 1154 / Win 1146 -> 1148; the heavy sum 1515 -> 1517 (the ignored sum 89 + the result sum 101 UNMOVED — the measurement); the lease law: the measurement governs, never the arithmetic.
+# (street-product re-hop, 2026-12-19) the composed LISTED measurement at a75494fe (the orchestrator's run of the verbatim pair; wall 230s; FAILED 0; the raw log at c-evidence/orch-hop-g1-composed.log): g1 1171/70/69 — the heavy sums 1517->1534 / 89->91 / 101->103 in the SAME commit as the workflow pins (the lease law; Win 1165 via the standing −6 delta — the CI windows leg empirical); the groups census 91 moved with the listing (a75494fe).
+# (d2 storage re-hop, 2026-12-19) the composed measurement at the re-hop tree (the orchestrator's verbatim-pair run; wall 149s warm after the 88s full-surface compile; FAILED 0; d2-evidence/orch-hop-g1-composed.log): g1 1173/70/69 — the heavy sum 1534->1536 (the ignored 91 + result 103 sums UNMOVED) in the SAME commit as the workflow pins (the lease law; Win 1167 via the standing −6 delta — the CI windows leg empirical). THE DOC-TRUTH CORRECTION RIDES HERE: the street hop left this line a text chimera (-eq 1534 with the stale 1517 note/failed strings — cosmetic, CIgreen because the selftest validates structure not note text); the strings now match the check value.
+[ "$heavy_sum_p" -eq 1536 ] && note "the three heavy-group passed pins sum to the current aggregate (1536)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1536"
+# (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
-[ "$heavy_sum_i" -eq 88 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (88)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 88"
+[ "$heavy_sum_i" -eq 91 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (91)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 91"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
-[ "$heavy_sum_r" -eq 101 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (101)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 101"
+[ "$heavy_sum_r" -eq 103 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (103)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 103"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -953,7 +996,9 @@ done
 # (e5 street-planning, 2026-12-19) render_street_module joins: the census 86 -> 87.
 # (street demo, 2026-12-19) render_street_scene joins: the census 87 -> 88.
 
-[ "$n" -eq 89 ] && note "the three groups list 88 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 89)"
+# (street-product hop, 2026-12-19) street_product + render_street_product join g1 NAME-SORTED: the groups list 89 -> 91 = the tree enumeration (the E5 listing — the orchestrator's re-hop commit; the lane-head selftest's unlisted-binary class CLEARS with it; the note text's historic '88'-vs-check-89 drift corrected to match the check — cosmetic, the check value is the functional literal; the pins + the heavy mirrors move separately from the composed MEASUREMENT per the lease law).
+
+[ "$n" -eq 91 ] && note "the three groups list 91 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 91)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"

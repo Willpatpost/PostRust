@@ -19,6 +19,10 @@ pub mod app {
     #[cfg(feature = "presentation")]
     pub mod gltf;
     pub mod play;
+    // The D6 street play core (bigzip Lane C): pure CPU like `play`
+    // (engine-core surfaces only, no renderer, no persistence) — the
+    // no-sqlite composition keeps it, exactly as it keeps `play`.
+    pub mod street_play;
 }
 #[cfg(feature = "sqlite")]
 pub mod app;

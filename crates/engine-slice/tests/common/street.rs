@@ -41,7 +41,23 @@
 //! street-scene battery measures the real cooked files), the
 //! whole-chain payload arithmetic, and the SDL process-global setup
 //! lock plus the one-frame capture submission.
+//!
+//! **The cook round trip** (moved here from `render_street_scene.rs`
+//! at the D6 product lane): the real PRCOOK02 file set the demo's
+//! sharing controls AND the product battery's residency ladder both
+//! cook through — ONE implementation, both batteries.
+//!
+//! `#![allow(dead_code)]` for the same reason `tests/common/mod.rs`
+//! carries it: each test binary is its own crate and includes only
+//! the subset of this machinery it uses; the unused subset in a given
+//! binary is not dead code, it is the other battery's working set.
 
+#![allow(dead_code)]
+
+use engine_renderer::cook::{
+    CookError, SourceIdentity, cook_asset, load_cooked_artifact, manifest_artifact_digest,
+    write_cooked_artifact, write_cooked_manifest,
+};
 use engine_renderer::lit_scene::{LightParams, Material, lit_surface_color};
 use engine_renderer::textures::{
     ColorSemantics, Extent2D, TextureRole, generate_mip_chain, plan_texture_upload,
@@ -166,27 +182,22 @@ pub fn ffi_extent(extent: (u32, u32)) -> Extent2D {
 
 // ---- the street module (the planning package's repeating unit) ----
 
-/// The module's shop lot: an 8 m frontage, the G01 one-shop's own
-/// front geometry (the calibration point the plan scales from).
-pub const SHOP_FRONT_HALF_WIDTH: f32 = 4.0;
-pub const SHOP_FRONT_HEIGHT: f32 = 3.0;
-pub const SHOP_SIGN_BOTTOM: f32 = 3.2;
-pub const SHOP_SIGN_HEIGHT: f32 = 0.8;
+// The PHYSICAL layout constants: the single source of truth is the
+// PRODUCTION module (`engine_slice::app::street_play` — the D6 street
+// play core), so the collision world and the rendered geometry are cut
+// from the SAME dimensions; the production module's drift-gate test
+// pins each value against the render module's own numbers.
+pub use engine_slice::app::street_play::{
+    CURB_DEPTH, CURB_HEIGHT, DOOR_HALF_WIDTH, DOOR_HEIGHT, DOOR_Z, ROAD_FAR_Z,
+    SHOP_FRONT_HALF_WIDTH, SHOP_FRONT_HEIGHT, SHOP_SIGN_BOTTOM, SHOP_SIGN_HEIGHT, SIDEWALK_DEPTH,
+};
+
+/// The awning's projection constants — the RENDER geometry's own (the
+/// collision world models the awning as walk-under clearance: its
+/// underside sits above the player's head, so no collider).
 pub const AWNING_TOP_Y: f32 = 3.0;
 pub const AWNING_OUT_Y: f32 = 2.6;
 pub const AWNING_OUT_Z: f32 = 1.2;
-pub const DOOR_HALF_WIDTH: f32 = 0.5;
-pub const DOOR_HEIGHT: f32 = 2.2;
-pub const DOOR_Z: f32 = 0.02;
-
-/// The module's street half: a 2.5 m sidewalk plate at curb height,
-/// a beveled curb edge, and a 6.2 m road half with a painted
-/// centerline — the dimensions the planning package's layout
-/// section documents as HYPOTHESES.
-pub const SIDEWALK_DEPTH: f32 = 2.5;
-pub const CURB_HEIGHT: f32 = 0.12;
-pub const CURB_DEPTH: f32 = 0.3;
-pub const ROAD_FAR_Z: f32 = 9.0;
 pub const MARKING_Z0: f32 = 5.8;
 pub const MARKING_WIDTH: f32 = 0.45;
 pub const MARKING_Y: f32 = 0.02;
@@ -512,11 +523,13 @@ pub fn pixel_ray(aim: Aim, pixel: (u32, u32)) -> [f32; 3] {
     ]
 }
 
-/// The analytic UV of one pixel's center ray on the SIGN band (the
-/// vertical z = 0 plane between the sign's bottom and top, two
-/// repeats across the band and two of its height). Returns `None`
-/// when the ray misses the band.
-pub fn sign_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+/// The analytic UV of one pixel's center ray on the SIGN band of the
+/// lot whose front centre sits at `lot_x` (the vertical z = 0 plane
+/// between the sign's bottom and top, two repeats across the band and
+/// two of its height). Returns `None` when the ray misses the band.
+/// `sign_uv` is this solver at lot 0 — the batteries' existing pins
+/// are the same math, delegated.
+pub fn sign_uv_lot(lot_x: f32, aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
     let ray = pixel_ray(aim, pixel);
     if ray[2] >= 0.0 {
         return None;
@@ -527,9 +540,62 @@ pub fn sign_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
     }
     let hit_x = aim.eye[0] + distance * ray[0];
     let hit_y = aim.eye[1] + distance * ray[1];
-    let u = (hit_x + SHOP_FRONT_HALF_WIDTH) * 0.25;
+    let u = (hit_x - (lot_x - SHOP_FRONT_HALF_WIDTH)) * 0.25;
     let v = (hit_y - SHOP_SIGN_BOTTOM) * 2.5;
     ((0.0..=2.0).contains(&u) && (0.0..=2.0).contains(&v)).then_some([u, v])
+}
+
+/// The analytic UV of one pixel's center ray on the SIGN band of the
+/// street's lot 0 (the original solver — delegated to
+/// [`sign_uv_lot`] at lot 0, bit-identical).
+pub fn sign_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+    sign_uv_lot(0.0, aim, pixel)
+}
+
+/// The world position of a UV point on the SIGN band of the lot whose
+/// front centre sits at `lot_x` (the mirror of [`sign_uv_lot`]).
+pub fn sign_world_lot(lot_x: f32, uv: [f32; 2]) -> [f32; 3] {
+    [
+        lot_x - SHOP_FRONT_HALF_WIDTH + uv[0] / 0.25,
+        SHOP_SIGN_BOTTOM + uv[1] / 2.5,
+        0.0,
+    ]
+}
+
+/// The world position of a UV point on the street's lot 0 sign band
+/// (the original helper — delegated, bit-identical).
+pub fn sign_world(uv: [f32; 2]) -> [f32; 3] {
+    sign_world_lot(0.0, uv)
+}
+
+/// The analytic UV of one pixel's center ray on the DOOR of the lot
+/// whose front centre sits at `lot_x` (the vertical z = [`DOOR_Z`]
+/// plane inside the door's span; the module geometry's own UV mapping:
+/// two u repeats across the metre-wide door, 1.5 v per metre of its
+/// height). Returns `None` when the ray misses the door.
+pub fn door_uv_lot(lot_x: f32, aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+    let ray = pixel_ray(aim, pixel);
+    if ray[2] >= 0.0 {
+        return None;
+    }
+    let distance = (DOOR_Z - aim.eye[2]) / ray[2];
+    if distance <= 0.0 {
+        return None;
+    }
+    let hit_x = aim.eye[0] + distance * ray[0];
+    let hit_y = aim.eye[1] + distance * ray[1];
+    if !(0.0..=DOOR_HEIGHT).contains(&hit_y) {
+        return None;
+    }
+    let u = (hit_x - (lot_x - DOOR_HALF_WIDTH)) * 2.0;
+    let v = hit_y * 1.5;
+    ((0.0..=2.0).contains(&u) && (0.0..=3.3).contains(&v)).then_some([u, v])
+}
+
+/// The world position of a UV point on the DOOR of the lot whose
+/// front centre sits at `lot_x` (the mirror of [`door_uv_lot`]).
+pub fn door_world_lot(lot_x: f32, uv: [f32; 2]) -> [f32; 3] {
+    [lot_x - DOOR_HALF_WIDTH + uv[0] / 2.0, uv[1] / 1.5, DOOR_Z]
 }
 
 /// The analytic UV of one pixel's center ray on the CENTERLINE
@@ -593,16 +659,6 @@ pub fn select_safe_pixel<F: Fn((u32, u32)) -> Option<[f32; 2]>>(
             (pixel, uv)
         },
     )
-}
-
-/// The world position of a UV point on the sign band (the oracle's
-/// view vector source — the mirror of [`sign_uv`]).
-pub fn sign_world(uv: [f32; 2]) -> [f32; 3] {
-    [
-        uv[0] / 0.25 - SHOP_FRONT_HALF_WIDTH,
-        SHOP_SIGN_BOTTOM + uv[1] / 2.5,
-        0.0,
-    ]
 }
 
 /// The world position of a UV point on the centerline marking (the
@@ -738,6 +794,183 @@ pub fn module_chain_bytes(program: &SceneProgram) -> u64 {
         }
     }
     total
+}
+
+// ---- the cook round trip (real PRCOOK02 files on disk) ----
+
+/// One cooked entry's disk facts: the artifact file, its manifest,
+/// the retained content digest (the load's identity check) and the
+/// source digest (provenance).
+pub struct CookedEntry {
+    /// The artifact's disk path.
+    pub artifact: std::path::PathBuf,
+    /// The manifest's disk path.
+    pub manifest: std::path::PathBuf,
+    /// The retained content digest (the load's identity check).
+    pub digest: [u8; 32],
+    /// The source digest (provenance).
+    pub source_sha256: [u8; 32],
+}
+
+/// A whole program's cooked file set: every texture cooked to a
+/// real PRCOOK02 artifact + manifest pair on disk (in a run-local
+/// temp directory this set owns and removes), plus the measured
+/// byte totals. [`cook_program_textures`] builds it and REPLACES
+/// the program's texture table with the loaded assets, so the
+/// attached scene is backed by the real cooked files. Shared by the
+/// street-scene battery (the demo's sharing controls) and the street
+/// product battery (the residency ladder's failed-replacement leg).
+pub struct CookedSet {
+    /// The run-local root directory (removed on drop).
+    pub root: std::path::PathBuf,
+    /// The per-texture cooked entries.
+    pub entries: Vec<CookedEntry>,
+    /// The AUTHORED assets (before the cook) — the byte-identity
+    /// witness's reference.
+    pub authored: Vec<TextureAsset>,
+    /// The measured artifact bytes total.
+    pub artifact_bytes: u64,
+    /// The measured manifest bytes total.
+    pub manifest_bytes: u64,
+}
+
+impl CookedSet {
+    /// The number of DISTINCT cooked identities in the set.
+    pub fn unique_identities(&self) -> usize {
+        self.entries
+            .iter()
+            .map(|entry| entry.digest)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+
+    /// A FRESH disk generation: every artifact loaded again against
+    /// its retained digest (the reload path the eviction/reload
+    /// traversal uses).
+    pub fn reload_all(&self) -> Vec<TextureAsset> {
+        self.entries
+            .iter()
+            .map(|entry| {
+                load_cooked_artifact(&entry.artifact, Some(entry.digest))
+                    .expect("the retained-digest reload succeeds")
+                    .asset
+            })
+            .collect()
+    }
+
+    /// The duplicated base bytes across the set's entries: the total
+    /// authored base bytes MINUS the bytes of the UNIQUE identities
+    /// (what sharing saves on the host side).
+    pub fn duplicated_base_bytes(&self) -> u64 {
+        let mut total = 0_u64;
+        let mut unique: std::collections::BTreeSet<[u8; 32]> = Default::default();
+        for (asset, entry) in self.authored.iter().zip(&self.entries) {
+            total += asset.bytes.len() as u64;
+            unique.insert(entry.digest);
+        }
+        let unique_bytes: u64 = unique
+            .iter()
+            .filter_map(|digest| {
+                self.entries
+                    .iter()
+                    .zip(&self.authored)
+                    .find(|(entry, _)| entry.digest == *digest)
+                    .map(|(_, asset)| asset.bytes.len() as u64)
+            })
+            .sum();
+        total - unique_bytes
+    }
+
+    /// Corrupts one artifact's LAST payload byte on disk, proves the
+    /// typed refusal against the retained digest, restores the good
+    /// bytes and proves the heal. Returns the typed refusal.
+    pub fn corrupt_refusal_then_heal(&self, index: usize) -> CookError {
+        let entry = &self.entries[index];
+        let good_bytes = std::fs::read(&entry.artifact).expect("the artifact reads");
+        let mut corrupt = good_bytes.clone();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 0xFF;
+        std::fs::write(&entry.artifact, &corrupt).expect("the corruption writes");
+        let refusal = load_cooked_artifact(&entry.artifact, Some(entry.digest))
+            .expect_err("the corrupted artifact must refuse");
+        std::fs::write(&entry.artifact, &good_bytes).expect("the heal writes");
+        load_cooked_artifact(&entry.artifact, Some(entry.digest))
+            .expect("the healed artifact reloads");
+        refusal
+    }
+}
+
+impl Drop for CookedSet {
+    fn drop(&mut self) {
+        for entry in &self.entries {
+            let _ = std::fs::remove_file(&entry.artifact);
+            let _ = std::fs::remove_file(&entry.manifest);
+        }
+        let _ = std::fs::remove_dir(&self.root);
+    }
+}
+
+/// Cooks every texture of the program to REAL PRCOOK02 files on
+/// disk, verifies each manifest's artifact-digest row against its
+/// retained digest, reloads each artifact through the validated
+/// reader, and REPLACES the program's texture table with the loaded
+/// assets (the scene becomes backed by the cooked files). Returns
+/// the file set with the authored assets retained for the
+/// byte-identity witness.
+pub fn cook_program_textures(program: &mut SceneProgram, tag: &str) -> CookedSet {
+    let root = std::env::temp_dir().join(format!("street-cook-{tag}-{}", std::process::id()));
+    std::fs::create_dir(&root).expect("the cook root creates");
+    let authored: Vec<TextureAsset> = std::mem::take(&mut program.textures);
+    let mut entries = Vec::new();
+    let mut artifact_bytes = 0_u64;
+    let mut manifest_bytes = 0_u64;
+    for (index, asset) in authored.iter().enumerate() {
+        let source = SourceIdentity {
+            name: format!("street-{tag}-{index:02}"),
+            license: "generated — no acquired content".into(),
+            source_sha256: engine_core::sha256::digest(&asset.bytes),
+        };
+        let cooked = cook_asset(asset, &source).expect("the generated asset cooks");
+        let artifact = root.join(format!("{index:02}.prcook"));
+        let manifest = root.join(format!("{index:02}.prcook.txt"));
+        write_cooked_artifact(&artifact, &cooked).expect("the artifact writes");
+        write_cooked_manifest(&manifest, &cooked).expect("the manifest writes");
+        assert_eq!(
+            manifest_artifact_digest(
+                &std::fs::read_to_string(&manifest).expect("the manifest reads")
+            )
+            .expect("the manifest parses"),
+            cooked.digest,
+            "the manifest's artifact-digest row must name the artifact's own digest"
+        );
+        artifact_bytes += std::fs::metadata(&artifact)
+            .expect("the artifact stats")
+            .len();
+        manifest_bytes += std::fs::metadata(&manifest)
+            .expect("the manifest stats")
+            .len();
+        entries.push(CookedEntry {
+            artifact,
+            manifest,
+            digest: cooked.digest,
+            source_sha256: source.source_sha256,
+        });
+    }
+    let mut loaded = Vec::new();
+    for entry in &entries {
+        let texture = load_cooked_artifact(&entry.artifact, Some(entry.digest))
+            .expect("the retained-digest load succeeds")
+            .asset;
+        loaded.push(texture);
+    }
+    program.textures = loaded;
+    CookedSet {
+        root,
+        entries,
+        authored,
+        artifact_bytes,
+        manifest_bytes,
+    }
 }
 
 // ---- the device plumbing (the G01 pattern) ----
