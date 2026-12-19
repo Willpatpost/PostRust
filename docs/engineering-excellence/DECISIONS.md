@@ -9323,20 +9323,21 @@ the options, the recommendation, and the no-crossing proof.
 ### 3. C3 — sign-edit survival after A1: READY-BLOCKED, the dependency named
 
 The charter sequences C3 behind the D2-storage lane's A1 delivery.
-A1 HAS been delivered ON BRANCH (`ee/d2-storage` @ `7bba86b9` off
-main `3f6d7ff1` — `register_cooked_texture` validates the envelope
-BEFORE the store is touched; six refusal classes tested; the six
-charter refusals all preserved) but is NOT yet on main, and the C3
-matrix exercises the registration path inside that tree. The
-reproducer is preserved here per the handoff's own law (a pending
-decision never stops the other items): the full disposable-data
-matrix — one sign edit survives reopen; neighbours and shared assets
-verified by identity AND pixels; undo, redo, backup, clean restore,
-an unloaded lot; disposable data only; never freeze new project
-data. The orchestrator sequences: either the D2-storage PR lands on
-main first (this lane rebases and runs C3 against it) or a disposable
-composition of this head + `7bba86b9` is directed for the C3 run.
-The matrix spec above IS the reproducer.
+A1 HAS been delivered and is ON REVIEW as PR #328 (`ee/d2-storage` @
+`7bba86b9`, push head `83552a02`, off main `3f6d7ff1` —
+`register_cooked_texture` validates the envelope BEFORE the store is
+touched; six refusal classes tested; every refusal carries the
+preservation rule) but is NOT yet on main, and the C3 matrix
+exercises the registration path inside that tree. The reproducer is
+preserved here per the handoff's own law (a pending decision never
+stops the other items): the full disposable-data matrix — one sign
+edit survives reopen; neighbours and shared assets verified by
+identity AND pixels; undo, redo, backup, clean restore, an unloaded
+lot; disposable data only; never freeze new project data. The
+orchestrator sequences: either PR #328 lands on main first (this lane
+takes main and runs C3 against it) or a disposable composition of
+this head + the D2 branch is directed for the C3 run. The matrix spec
+above IS the reproducer.
 
 ### 4. C4 — the check expansion (device battery on the pod lavapipe)
 
@@ -9366,33 +9367,59 @@ The matrix spec above IS the reproducer.
   capture-free loop; CPU p50 3.66 ms / p99 5.75 ms, GPU p50 2.49 ms /
   p99 14.80 ms — SOFTWARE-DEVICE, debug build). Validation 0.
 
-### 5. The gates, the counts, the evidence
+### 5. The gates, the counts, the evidence (the delivery head)
 
-- **Gates** (at the lane head; the full matrix — fmt, clippy ×3
-  workflow-verbatim legs + workspace, feature builds, the batteries,
-  dep census, register drift, docs — is measured at the delivery head
-  and reported in the lane's wake): fmt 0; clippy
-  `engine-slice --all-targets -D warnings` 0; the pure legs green
-  (product 12/0/2; the frozen module + scene batteries unmoved); the
-  device legs green on the pod lavapipe (ladder 2/2 passes + checks
-  1/1).
-- **The counts**: slice lib 724/0/3 at base `5e287380` (RE-MEASURED
-  by this lane in a scratch worktree — the platform-class figure the
-  intake session reported; Windows 722 per the per-OS pin law) → 729
-  at this head (+5 platform-uniform `street_play` module tests, no
-  cfg). The new test binary `render_street_product` is UNLISTED in g1
-  by design (the E5 precedent — the orchestrator's listing + pin at
-  the hop; posted here for the lease law: the binary measures 14
-  passed / 2 ignored / 1 result line platform-uniform).
-- **The evidence**: `/tmp/opencode/c-evidence/` — baseline logs
+- **The gates** (all measured at the delivery head, the rebased tree
+  off main `3f6d7ff1`; the E10 split committed as the final code
+  commit): fmt 0; clippy ×3 workflow-verbatim legs + the workspace
+  all-targets leg 0/0/0/0 (the #307 lesson — every leg run by this
+  lane); the THREE feature compositions verified (default /
+  sqlite-headless / presentation-only): the pure battery
+  (`tests/street_product.rs`) runs under ALL THREE — the E10
+  discipline satisfied by the split (the device battery
+  `tests/render_street_product.rs` carries
+  `#![cfg(feature = "presentation")]`; the headless build of it is
+  EMPTY — the demo battery's own pattern; the no-sqlite inline `app`
+  fallback in `lib.rs` exposes `street_play` beside `play`, the pure
+  core's precedent). The merged demo batteries green at the rebased
+  tree (module 2/0/1i + scene 4/0/3i pure; scene 3/0 device); the
+  device legs green on the pod lavapipe AT THE DELIVERY TREE (figures
+  identical to the pre-rebase runs: ladder pass A == pass B on the 20
+  facts, checks 1/1, validation 0); the Night Market visual reference
+  ALIVE on the composed head (`--check` exit 0 — "validation complete,
+  wet return identical", 16,140 triangles, 27,269 brightened, font
+  cells 320/256/256/256/320 min_ink 227 — the #325 record's class
+  exact); dep census 4/4/0/12/18; register drift 0; docs gate 0; the
+  count selftest exit 1 = EXACTLY the standing unlisted-binary class
+  (the two new binaries: "NO heavy group lists render_street_product,
+  street_product" + the 91-vs-89 enumeration consequence — the
+  orchestrator's listing + pin at the hop, the E5 precedent,
+  disclosed).
+- **The counts** (the lease law — measured, relayed): slice lib
+  724/0/3 at base `5e287380` (RE-MEASURED by this lane in a scratch
+  worktree — the platform-class figure; Windows 722 per the per-OS pin
+  law) → 729/0/3 at this head (+5 platform-uniform `street_play`
+  module tests, no cfg). **g1 VERBATIM pair + the workflow's own awk
+  at this head: 1155 passed / 67 ignored / 67 result lines, zero
+  FAILED, exit 0** = main `3f6d7ff1`'s 1150/67/67 + this lane's +5
+  lib tests (the unlisted binaries add nothing to g1 — the E5
+  precedent). The projection at the orchestrator's listing hop (the
+  two new binaries join the list): 1167/69/69 Linux (street_product
+  +12p/0i/1 line; render_street_product +0p/2i/1 line); Win +5
+  platform-uniform — the pins the orchestrator's per the lease law.
+- **The evidence**: `/tmp/opencode/c-evidence/` — the baseline logs
   (pure + device at base), `red-c1-absence.log`, the C2/C4 device run
-  log + the result JSONs + the five PPMs + the post-departure captures
-  (PVC copy at delivery). Every figure in this record traces to a
-  retained log or a re-derivation from the battery's own print.
+  logs (pre-rebase + delivery tree), the result JSONs, the five PPMs,
+  the post-departure captures, the clippy + selftest + g1 logs (PVC
+  copy at delivery). Every figure in this record traces to a retained
+  log or a re-derivation from the battery's own print.
 - **The boundary laws** (mechanically verifiable): ZERO renderer
-  bytes (the diff is engine-slice's new pure module + one `app.rs`
-  module line + tests + these records); the sampler default UNFLIPPED
-  (every attach explicit `PerMaterialSamplers` — the D1 held candidate
-  untouched); nothing persists (every cook write is the run-local temp
-  set, removed on drop; no project data touched); the frozen demo
-  batteries byte-unmoved; the Night Market example untouched.
+  bytes (the diff is engine-slice's new pure module + TWO shared-file
+  lines — `app.rs`'s module line and `lib.rs`'s no-sqlite fallback
+  exposure — + the test files + these records); the sampler default
+  UNFLIPPED (every attach explicit `PerMaterialSamplers` — the D1 held
+  candidate untouched); nothing persists (every cook write is the
+  run-local temp set, removed on drop; no project data touched); the
+  frozen demo batteries byte-unmoved; the Night Market example
+  untouched (its visual-reference run on this head is a witness, not a
+  change).
