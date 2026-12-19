@@ -7,6 +7,18 @@ handoff-21814363 item 6 ruling: planning + a generated one-shop fixture ONLY,
 every enforcement and purchase decision owner-gated. The corner stays the
 FROZEN reference scene; the street is a SECOND scene beside it.**
 
+**B4 UPDATE (2026-12-19, the overnight directive's street lane): THE
+FIVE-SHOP STREET DEMO IS DELIVERED** — `render_street_scene.rs` beside the
+module fixture: the identical-content control (forty repeated entries vs
+eight shared surface entries vs SEVEN shared cooked identities — all
+byte-for-byte on 46 views), the varied art (five original generated
+storefronts), the fixed traversal (reload/evict/return + the failed-reload
+last-good law), and the separate measured reporting with a machine-readable
+result — see §8. The byte-label correction this update carries: the
+96,508 B one-shop figure below is the RAW packed base+chain payload, NOT
+the cooked artifact form; the PRCOOK02 files for the same eight assets
+measure 98,380 B of artifacts plus 2,433 B of manifests (§3.1, measured).
+
 - The charter: the handoff-21814363 ANALYSIS.md PART 2 E5 lane (the owner's
   item 6: "planning + a generated one-shop fixture ONLY; the corner frozen as
   the reference scene"; the 40 m production scene, purchases, codecs, final
@@ -78,7 +90,7 @@ actual bytes (measured: every lit interior signage texel stays more than
 measured minimum is far above the bound — see the fixture's
 `the_street_bands_discriminate_signage_from_structure`).
 
-| Surface | Extent | Band | Role | Levels (`1+ilog2(max)`) | Cooked bytes (base+chain) |
+| Surface | Extent | Band | Role | Levels (`1+ilog2(max)`) | RAW payload (base+chain) |
 | --- | --- | --- | --- | --- | --- |
 | Brick front | 97×33 | structure | WorldMaterial | 7 | 16,900 |
 | Sign band | 65×9 | signage | WorldMaterial | 7 | 3,040 |
@@ -88,7 +100,21 @@ measured minimum is far above the bound — see the fixture's
 | Curb bevel | 33×5 | structure | WorldMaterial | 6 | 848 |
 | Road asphalt | 129×65 | structure | WorldMaterial | 8 | 44,464 |
 | Centerline marking | 65×9 | signage | WorldMaterial | 7 | 3,040 |
-| **Module total** | 8 assets | | | | **96,508** |
+| **Module total** | 8 assets | | | | **96,508 (RAW)** |
+
+### 3.1 RAW payload vs the cooked file form (the label correction, measured)
+
+The 96,508 B figure is the RAW payload — the packed base+chain blob the
+offline cook design assembles BEFORE the PRCOOK02 envelope. The real
+PRCOOK02 artifact files for the same eight assets measure **98,380 B**
+(header + level table + payload), plus **2,433 B** of manifests with the
+G01-swatch names (the manifest bytes are name-length dependent; the
+street-scene battery's longer names measure 2,769 B). Both figures are
+MEASURED on real files (`render_street_scene.rs`'s
+`the_control_forms_cook_to_real_v2_files_and_share_identities_exactly`,
+device-independent — file bytes, not device counters). The earlier drafts'
+use of "cook artifact disk bytes" for the raw figure is corrected here;
+the fixture's own print now labels it the raw payload.
 
 The purchase path (acquired art for the production street) is OWNER-GATED
 and is NOT required for the planning calibration: the cooked-artifact
@@ -105,7 +131,8 @@ only, NEVER owner-hardware performance and never a budget):
 
 | Metric | Measured (the fixture, `f0bb1c1d`) |
 | --- | --- |
-| Cook artifact disk bytes (the packed base+chain blob, a real file) | **96,508 B** across 8 assets |
+| RAW payload (the packed base+chain blob, a real file) | **96,508 B** across 8 assets |
+| PRCOOK02 artifact files (the real cooked form) | **98,380 B** + 2,433 B manifests (§3.1) |
 | Chain payload (every level of every asset) | 96,508 B |
 | Residency (the admission's CPU estimate) | **98,172 B** (96,508 + 1,536 mesh + 128 materials) |
 | Attach census | texture_bytes 134,912 (device-aligned), samplers 3 (atlas + scene nearest + trilinear), staging pool 131,072 B (1 growth event — the module's batch exceeds the 64 KiB floor), upload submits 2, blocking wait ~210 µs |
@@ -127,7 +154,8 @@ calibration point, NOT a budget):
 
 | Figure | 5-module hypothesis | Derivation |
 | --- | --- | --- |
-| Cook artifact disk bytes | ≈ 482,540 B | 5 × 96,508 (shrinks if lots SHARE swatches — the manifest dedupes by digest; grows with lot variety) |
+| RAW payload | ≈ 482,540 B | 5 × 96,508 (shrinks if lots SHARE swatches — the identity dedup drops the marking's copy; grows with lot variety) |
+| PRCOOK02 files | ≈ 491,900 B + manifests | 5 × 98,380 — MEASURED exactly by the B4 control (§8) |
 | Residency (admission estimate) | ≈ 490,860 B | 5 × 98,172 |
 | Staging pool at attach | 131,072 B (the same quantum) | the pool is shared per attach batch; 5 modules in ONE scene attach one batch |
 | Sampler census | 3 | unchanged by lot count (the pooled samplers) |
@@ -187,3 +215,127 @@ class: measure before adopting (the G01 §8.3 law, unchanged).
   threshold.
 - PRCOOK01's ratification and the sampler default promotion (E2/E3's owner
   gates, the street's prerequisites).
+
+## 8. The five-shop street demo (B4, DELIVERED 2026-12-19 — test-only)
+
+`crates/engine-slice/tests/render_street_scene.rs` (the street lane's second
+battery, on the shared machinery in `tests/common/street.rs`): the
+overnight directive's street deliverable — a separate runnable scene using
+generated assets and EXPLICIT per-material sampling
+(`attach_program_experimental(PerMaterialSamplers)` only; NO default flip),
+the corner FROZEN (the module battery and the corner batteries are
+untouched, re-verified byte-identical at this tree).
+
+### 8.1 The identical-content control (the sharing laws, MEASURED)
+
+The same five-lot row (the module's own geometry translated along X)
+rendered three ways, every form cooked to REAL PRCOOK02 files and reloaded
+against retained digests before attach; FIVE close sign views + the FORTY
+moving views of the canonical path + one marking close view compared
+BYTE FOR BYTE:
+
+| Five shops | Texture entries | Unique cooked identities | RAW payload | Artifact files | Manifests | Staging | Pod texture bytes (floor 8,192) | RTX texture bytes | Radeon texture bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Repeated copies | 40 | 7 | 482,540 | 491,900 | 13,805 | 524,288 | 641,792 | 1,062,912 | 740,352 |
+| Shared by surface | 8 | 7 | 96,508 | 98,380 | 2,761 | 131,072 | 134,912 | 219,136 | 154,624 |
+| Shared by identity | 7 | 7 | 93,468 | 95,100 | 2,424 | 131,072 | 129,280 | 210,432 | 146,688 |
+| Distinct stress | 40 | 40 | 482,540 | 491,900 | 13,805 | 524,288 | 641,792 | 1,062,912 | 740,352 |
+
+- **All 46 views agreed byte for byte within each device** for the two
+  sharing forms against the repeated form (the pod's llvmpipe MEASURED by
+  this battery; the RTX/Radeon columns are the desktop review's reference
+  observations — device counters stay OUT of universal pins, which is why
+  the battery asserts the equalities and the structural laws, never the
+  device bytes).
+- The sign band and the road marking share IDENTICAL generated bytes and
+  cook to the SAME digest (asserted on the actual files) — the
+  seven-identity dedup's premise.
+- The five independent sets required the LARGER staging pool: 524,288 B
+  against the shared forms' 131,072 B (the pool's power-of-two growth law,
+  asserted).
+- The distinct-content control intentionally changes one byte per entry
+  (forty unique identities) and carries NO equality claim; it draws under
+  its own oracles (the residency stress case).
+- Duplicated base bytes (the host-side duplication sharing saves):
+  294,628 B (repeated) / 2,340 B (surface-shared) / 0 (identity).
+
+### 8.2 The varied art (original generated content, SEPARATE from the control)
+
+Five distinct storefronts on the same 8 m pitch and the module's street
+half VERBATIM under every lot: per-lot silhouettes (front heights
+2.7–3.6 m), parapet caps and flanking pilasters, awning shapes with
+stripe patterns, glyph-bearing sign faces (per-lot extents 49×9 to
+81×13, 3–5 glyph cells), single/double/transomed entrances, per-lot UV
+densities and material response (specular 0.04–0.08, power-of-two
+shininess). The pure battery pins: every extent odd; five distinct sign
+and brick identities; the signage-vs-structure band margin on the actual
+bytes; the street scale (the module's street vertices, translated, under
+every lot); and the EDIT LAW — respraying one lot's sign leaves every
+other lot byte-identical. The device battery proves each lot's sign
+close-pose EXACTLY (the analytic bilinear + lit oracle under the lot's
+own material), every lot's sign serving its chain's lit envelope at the
+street's full 40 m, and the marking oracle at three lots (clear
+navigation).
+
+### 8.3 The fixed traversal (the streaming ladder's first rung, at fixture scope)
+
+The canonical forty-pose camera path — `street_camera_path`, pure and
+reproducible bit for bit — covers entry, approach, lateral, far LOD,
+reversal, teleport and return (the return pose is EXACTLY the entry
+pose). Over the seven-identity scene: the return capture reproduces the
+entry capture byte for byte; a SECOND disk reload replaces the drawn
+generation through the attach transaction's retirement path (the
+eviction this fixture supports — the whole 40 m street stays resident,
+no distance-based streaming eviction exists here) with texture bytes
+preserved exactly across the swap, and the path re-runs byte-identical;
+a CORRUPTED artifact refuses typed (DigestMismatch) with the last-good
+scene still drawing the same bytes; the healed file reloads. Edits are
+proven at the fixture level (the respray battery); collision and replay
+have no application path for a static render scene — all labeled
+fixture-only in the battery's own output.
+
+### 8.4 The reporting + the machine-readable result
+
+Every device test prints its `STREET:` rows and ONE
+`STREET-RESULT-*: {json}` line — workload, adapter, resolution, build,
+warm-up, sample counts, capture overhead, per-form files/payload/
+admission/duplicated bases/device counters/staging/descriptor sets/
+upload waits/frame tails, the traversal's eviction and refusal verdicts.
+With `STREET_EVIDENCE_DIR` set, the representative captures (raw
+tightly-packed frame bytes, 262,144 B each) and the `result-*.json`
+files land there for agents. Measured on this pod's llvmpipe (debug,
+256×256, 2 warm-up frames, 46 or 40 captured frames per form, capture
+overhead ~0.4 ms/frame interleaved-measured): CPU frame p50 ≈ 2.9–4.5 ms
+across forms; GPU p50 ≈ 1.9–2.4 ms; host peak 142,440 KiB. Correctness-
+class evidence only — never owner-hardware performance, never a budget.
+
+### 8.5 One-command launch (the deliverable)
+
+```bash
+STREET_EVIDENCE_DIR=/tmp/street-run SDL_VIDEODRIVER=offscreen \
+LD_LIBRARY_PATH=/tmp/opencode/vulkan-trixie/root/usr/lib/x86_64-linux-gnu \
+VK_ICD_FILENAMES=/tmp/opencode/vulkan-trixie/lvp-local-icd.json \
+VK_LAYER_PATH=/tmp/opencode/vulkan-trixie/layers-local \
+CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=/tmp/opencode/target-street \
+cargo test --locked -p engine-slice --test render_street_scene -- \
+  --ignored --nocapture --test-threads=1
+```
+
+(the wrapper `launch.sh` in the lane's evidence directory carries the
+same command; the pure batteries run without the Vulkan environment via
+the same command without `--ignored`). The camera path, every pose's
+phase and eye, is printed by
+`the_camera_path_is_reproducible_and_covers_every_traversal_phase`.
+
+### 8.6 The RED record (the discipline the battery came from)
+
+Both desktop probes were re-run at the exact base `1bd9fd6f` on the pod
+BEFORE the battery was written (the lane's evidence directory retains
+both logs): every observed behavior already held, so — like the
+internal-integration lane — no engine defect shape existed at the base.
+The battery's own teeth then caught two defects in the lane's own shared
+test machinery, both fixed in-tree with the batteries re-verified: the
+bilinear oracle's left-edge REPEAT wrap (a debug overflow / an
+accidental release wrap at texel −1) and the varied lots' per-lot
+material response the oracles must light with. The one defect the probes
+DID find is documentary — §3.1's raw-vs-cooked label correction.
