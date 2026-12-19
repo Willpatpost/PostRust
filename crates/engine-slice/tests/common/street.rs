@@ -41,7 +41,23 @@
 //! street-scene battery measures the real cooked files), the
 //! whole-chain payload arithmetic, and the SDL process-global setup
 //! lock plus the one-frame capture submission.
+//!
+//! **The cook round trip** (moved here from `render_street_scene.rs`
+//! at the D6 product lane): the real PRCOOK02 file set the demo's
+//! sharing controls AND the product battery's residency ladder both
+//! cook through — ONE implementation, both batteries.
+//!
+//! `#![allow(dead_code)]` for the same reason `tests/common/mod.rs`
+//! carries it: each test binary is its own crate and includes only
+//! the subset of this machinery it uses; the unused subset in a given
+//! binary is not dead code, it is the other battery's working set.
 
+#![allow(dead_code)]
+
+use engine_renderer::cook::{
+    CookError, SourceIdentity, cook_asset, load_cooked_artifact, manifest_artifact_digest,
+    write_cooked_artifact, write_cooked_manifest,
+};
 use engine_renderer::lit_scene::{LightParams, Material, lit_surface_color};
 use engine_renderer::textures::{
     ColorSemantics, Extent2D, TextureRole, generate_mip_chain, plan_texture_upload,
@@ -733,6 +749,183 @@ pub fn module_chain_bytes(program: &SceneProgram) -> u64 {
         }
     }
     total
+}
+
+// ---- the cook round trip (real PRCOOK02 files on disk) ----
+
+/// One cooked entry's disk facts: the artifact file, its manifest,
+/// the retained content digest (the load's identity check) and the
+/// source digest (provenance).
+pub struct CookedEntry {
+    /// The artifact's disk path.
+    pub artifact: std::path::PathBuf,
+    /// The manifest's disk path.
+    pub manifest: std::path::PathBuf,
+    /// The retained content digest (the load's identity check).
+    pub digest: [u8; 32],
+    /// The source digest (provenance).
+    pub source_sha256: [u8; 32],
+}
+
+/// A whole program's cooked file set: every texture cooked to a
+/// real PRCOOK02 artifact + manifest pair on disk (in a run-local
+/// temp directory this set owns and removes), plus the measured
+/// byte totals. [`cook_program_textures`] builds it and REPLACES
+/// the program's texture table with the loaded assets, so the
+/// attached scene is backed by the real cooked files. Shared by the
+/// street-scene battery (the demo's sharing controls) and the street
+/// product battery (the residency ladder's failed-replacement leg).
+pub struct CookedSet {
+    /// The run-local root directory (removed on drop).
+    pub root: std::path::PathBuf,
+    /// The per-texture cooked entries.
+    pub entries: Vec<CookedEntry>,
+    /// The AUTHORED assets (before the cook) — the byte-identity
+    /// witness's reference.
+    pub authored: Vec<TextureAsset>,
+    /// The measured artifact bytes total.
+    pub artifact_bytes: u64,
+    /// The measured manifest bytes total.
+    pub manifest_bytes: u64,
+}
+
+impl CookedSet {
+    /// The number of DISTINCT cooked identities in the set.
+    pub fn unique_identities(&self) -> usize {
+        self.entries
+            .iter()
+            .map(|entry| entry.digest)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+
+    /// A FRESH disk generation: every artifact loaded again against
+    /// its retained digest (the reload path the eviction/reload
+    /// traversal uses).
+    pub fn reload_all(&self) -> Vec<TextureAsset> {
+        self.entries
+            .iter()
+            .map(|entry| {
+                load_cooked_artifact(&entry.artifact, Some(entry.digest))
+                    .expect("the retained-digest reload succeeds")
+                    .asset
+            })
+            .collect()
+    }
+
+    /// The duplicated base bytes across the set's entries: the total
+    /// authored base bytes MINUS the bytes of the UNIQUE identities
+    /// (what sharing saves on the host side).
+    pub fn duplicated_base_bytes(&self) -> u64 {
+        let mut total = 0_u64;
+        let mut unique: std::collections::BTreeSet<[u8; 32]> = Default::default();
+        for (asset, entry) in self.authored.iter().zip(&self.entries) {
+            total += asset.bytes.len() as u64;
+            unique.insert(entry.digest);
+        }
+        let unique_bytes: u64 = unique
+            .iter()
+            .filter_map(|digest| {
+                self.entries
+                    .iter()
+                    .zip(&self.authored)
+                    .find(|(entry, _)| entry.digest == *digest)
+                    .map(|(_, asset)| asset.bytes.len() as u64)
+            })
+            .sum();
+        total - unique_bytes
+    }
+
+    /// Corrupts one artifact's LAST payload byte on disk, proves the
+    /// typed refusal against the retained digest, restores the good
+    /// bytes and proves the heal. Returns the typed refusal.
+    pub fn corrupt_refusal_then_heal(&self, index: usize) -> CookError {
+        let entry = &self.entries[index];
+        let good_bytes = std::fs::read(&entry.artifact).expect("the artifact reads");
+        let mut corrupt = good_bytes.clone();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 0xFF;
+        std::fs::write(&entry.artifact, &corrupt).expect("the corruption writes");
+        let refusal = load_cooked_artifact(&entry.artifact, Some(entry.digest))
+            .expect_err("the corrupted artifact must refuse");
+        std::fs::write(&entry.artifact, &good_bytes).expect("the heal writes");
+        load_cooked_artifact(&entry.artifact, Some(entry.digest))
+            .expect("the healed artifact reloads");
+        refusal
+    }
+}
+
+impl Drop for CookedSet {
+    fn drop(&mut self) {
+        for entry in &self.entries {
+            let _ = std::fs::remove_file(&entry.artifact);
+            let _ = std::fs::remove_file(&entry.manifest);
+        }
+        let _ = std::fs::remove_dir(&self.root);
+    }
+}
+
+/// Cooks every texture of the program to REAL PRCOOK02 files on
+/// disk, verifies each manifest's artifact-digest row against its
+/// retained digest, reloads each artifact through the validated
+/// reader, and REPLACES the program's texture table with the loaded
+/// assets (the scene becomes backed by the cooked files). Returns
+/// the file set with the authored assets retained for the
+/// byte-identity witness.
+pub fn cook_program_textures(program: &mut SceneProgram, tag: &str) -> CookedSet {
+    let root = std::env::temp_dir().join(format!("street-cook-{tag}-{}", std::process::id()));
+    std::fs::create_dir(&root).expect("the cook root creates");
+    let authored: Vec<TextureAsset> = std::mem::take(&mut program.textures);
+    let mut entries = Vec::new();
+    let mut artifact_bytes = 0_u64;
+    let mut manifest_bytes = 0_u64;
+    for (index, asset) in authored.iter().enumerate() {
+        let source = SourceIdentity {
+            name: format!("street-{tag}-{index:02}"),
+            license: "generated — no acquired content".into(),
+            source_sha256: engine_core::sha256::digest(&asset.bytes),
+        };
+        let cooked = cook_asset(asset, &source).expect("the generated asset cooks");
+        let artifact = root.join(format!("{index:02}.prcook"));
+        let manifest = root.join(format!("{index:02}.prcook.txt"));
+        write_cooked_artifact(&artifact, &cooked).expect("the artifact writes");
+        write_cooked_manifest(&manifest, &cooked).expect("the manifest writes");
+        assert_eq!(
+            manifest_artifact_digest(
+                &std::fs::read_to_string(&manifest).expect("the manifest reads")
+            )
+            .expect("the manifest parses"),
+            cooked.digest,
+            "the manifest's artifact-digest row must name the artifact's own digest"
+        );
+        artifact_bytes += std::fs::metadata(&artifact)
+            .expect("the artifact stats")
+            .len();
+        manifest_bytes += std::fs::metadata(&manifest)
+            .expect("the manifest stats")
+            .len();
+        entries.push(CookedEntry {
+            artifact,
+            manifest,
+            digest: cooked.digest,
+            source_sha256: source.source_sha256,
+        });
+    }
+    let mut loaded = Vec::new();
+    for entry in &entries {
+        let texture = load_cooked_artifact(&entry.artifact, Some(entry.digest))
+            .expect("the retained-digest load succeeds")
+            .asset;
+        loaded.push(texture);
+    }
+    program.textures = loaded;
+    CookedSet {
+        root,
+        entries,
+        authored,
+        artifact_bytes,
+        manifest_bytes,
+    }
 }
 
 // ---- the device plumbing (the G01 pattern) ----
