@@ -3301,7 +3301,8 @@ jobs:
           # CI count gates caught it on all three platforms; MEASURED
           # by the orchestrator's own run — the log retained; the lease
           # law vindicated)
-          expected=1150
+          # (d3 reparent hop, 2026-12-19) composed onto post-#325 main 3f6d7ff1 (main's 1150/67/67 + the D3's OWN +2 passed lib witnesses — the two diagnostic batteries in scene.rs cfg(test); ignored 67 + result lines 67 UNMOVED; platform-uniform): MEASURED 1152/67/67 at d5119372 by the lane's verbatim pair + own awk (EXIT 0, ZERO FAILED-lines; the raw g1 log + the run scripts retained at d3-evidence/gates-final/; the record head 550f236b is docs-only on top — the #322 pin-exclusion precedent carries the measurement mechanically); Win composes 1144 + 2 = 1146; the CI count gates verify; the selftest heavy-sum mirror 1513->1515 moves in the SAME commit per the lease law.
+          expected=1152
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3320,7 +3321,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1144 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1146 ;;
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
