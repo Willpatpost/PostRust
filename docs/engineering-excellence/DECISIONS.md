@@ -7241,6 +7241,150 @@ argument, scoped exactly so); any encounter-camera or
 benchmark-mirror change (E7's lane); any fingerprint or baseline
 movement (none).
 
+## E7-BENCHMARK-GENERATOR — the portable benchmark input generator + the per-tick aim fingerprint (2026-12-18, lane-recorded on `ee/benchmark-generator` off main `40c77918`; the owner-adopted handoff-21814363 item 8 / the E7 lane)
+
+**The authorization and the motivation.** The adopted brief ruled
+(item 8, the `[Δ]` over the standing accept-as-authored): leave the
+encounter camera alone; AUTHORIZE the portable benchmark input
+generator on the EXISTING core functions, with a labeled legacy
+comparison, raw look/yaw/pitch/fire/counters PER-TICK fingerprints
+compared across hosts (not just finals — the digest misses aim
+differences), a versioned workload if results differ, and NO silent
+baseline or fingerprint reset (any re-baseline owner-gated). The
+motivating evidence: the 4,800-tick controlled substitution (Windows
+host vs Linux glibc `atan2f`/`hypotf`) measured **806 differing
+raw-look ticks / 1,354 yaw-or-pitch ticks / 0 fire / 0 counters /
+0 per-tick world fingerprints, final digests matching** — the
+benchmark aim script's host math manufactures real aim differences
+that every digest the rig compares is structurally blind to
+(`encounter_fingerprint_hex` folds no camera field — the INPUTDET
+ruling-5 trace). This lane's RED reproduced that evidence
+**digit-exact natively on Linux glibc** (host route vs the engine's
+pair, same 4,800 ticks: 806/1,354/0/0/0 — the log
+`e7-evidence/red-at-40c77918.log`), which is also a corroboration
+of the handoff's measurement: glibc's f32 `atan2f`/`hypotf` produce
+the same bits on both rigs, and both diverge from the engine's
+FDLIBM-construction routes at the same knife-edge population.
+
+**Ruling 1 — the generator (the seam closure INPUTDET ruling 5b
+deferred to this dispatch).** `Workload::inputs` — the benchmark's
+aim script, the mirror `encounter_frame`'s presentation-only
+look-at records — now computes its look deltas on
+`engine_core::atan2(-dx, -dz)` and
+`engine_core::atan2(dy, engine_core::hypot(dx, dz))` (the
+DEAUTH-ATAN2 construction the editor aim seam and the gizmo ring
+already consume). With the encounter sim already byte-portable
+(the FA-04 adversary work, the case-33 closure), the whole scripted
+route — generator inputs, authoritative aim, fire rays, counters,
+world digest — is now host-independent bits, and the rig's
+cross-host comparisons sit on construction instead of the host
+libm's knife edge. The fire decision (`Workload::fire_decision`)
+reads only the tick index and the selected weapon's cooldown, so
+it was already host-independent by construction (pinned by the
+battery's census). On this host the swap leaves every world digest
+UNCHANGED (measured: per-tick world fingerprints equal and finals
+identical across all eight workload cells, generator vs legacy —
+the printed rig fingerprints are the same values at the head as at
+the base); on other hosts the rig's world digests now converge to
+the portable values instead of following the host libm. The rig's
+paired halves (`Outcome`) additionally compare the full-run aim
+chain (ruling 3) — the paired match previously could not see an
+aim difference between halves for exactly the digest-blindness
+reason this lane closes.
+
+**Ruling 2 — the labeled legacy comparison.** The pre-E7 host-math
+route is retained VERBATIM as `Workload::legacy_inputs`,
+test-only and labeled LEGACY at every print, never used by the
+rig. The battery's
+`legacy_host_math_divergence_is_labeled_and_counted` drives
+generator vs legacy over the full 4,800-tick workload and prints
+the census (this host: 806/1,354/0/0/0, first differing tick 610;
+the RED's enduring form). The divergence counts are HOST-LIBM
+FACTS, printed and never pinned (they differ per platform by
+nature); the pinned classes are the structural ones — the fire
+census is exactly 0 (fire reads no aim state), and the aim chains
+differ exactly when the raw look bits do (a chain that ignored its
+inputs could not pass the coupling).
+
+**Ruling 3 — the per-tick aim fingerprint (the cross-host
+comparison artifact).** `AimChain` folds, for every scripted tick,
+the raw `MoveIntent.look` input bits, the fire decision, the
+post-tick authoritative yaw/pitch bits and the six counters, in
+fixed order on the engine's own `Fingerprinter` (domain
+`engine-slice/encounter-aim-workload/v{INPUT_WORKLOAD_VERSION}` +
+a per-tick domain for localization; test builds retain the per-tick
+digests and locate the first difference). The charter's core claim
+is pinned STRUCTURALLY by
+`aim_chain_catches_aim_differences_the_world_digest_misses`: a
+controlled ulp-class substitution (every tick's yaw delta shifted
+one representable step — the motivating evidence's substitution
+class, made deterministic on the portable route) leaves EVERY
+per-tick world fingerprint and both finals equal while the aim
+chains differ. That witness doubles as the no-silent-reset guard:
+if camera fields ever enter `encounter_fingerprint_hex`, its
+per-tick-equal assertions fail — a world-digest scope change is an
+owner-gated re-baseline, never a silent one. The full-workload
+chain is pinned to the measured digest
+`294d41058f3de5f8` (`generator_aim_chain_is_reproducible_and_pinned`
+— byte-identical across repeated runs first): every CI leg runs
+this pin, which IS the charter's cross-host per-tick comparison
+(a platform whose generator chain differs fails there; the
+difference is investigated and versioned per ruling 4, never
+re-pinned). Scope: the chain is the INPUT-WORKLOAD's own evidence
+artifact (rig + battery) — it adds no product surface, no save
+format, and no change to any existing fingerprint or pin.
+
+**Ruling 4 — the workload version.** `INPUT_WORKLOAD_VERSION = 1`
+is stamped into both chain domains and the rig's banner/outcome
+lines. The bump law: the version moves — and the movement is
+recorded here — whenever the workload's RESULTS differ from the
+prior version's (a cross-host generator-chain difference included,
+which would be a determinism defect to investigate first). v1 is
+this landing: the host-math script with the aim deltas moved onto
+the engine's bit-portable pair.
+
+**Counts (the lease, relayed — never self-pinned):** slice lib
+701/0/3 → **704/0/3** (+3 name-exact: the reproducibility+pin
+witness, the blindness witness, the labeled legacy census — all
+presentation-gated, platform-uniform, no cfg(unix) arms); the
+headless sqlite leg **unmoved** (the module is presentation-gated);
+engine-core unmoved (zero engine-core bytes in the diff). The g1
+composition is MEASURED with the workflow's verbatim command
+(incl. `--test render_mip_levels`) + the workflow's own awk and
+relayed (the log retained with the lane's evidence); the pin is
+the ORCHESTRATOR's from these numbers.
+
+**Ruling 5 — the native-Linux execution of the expanded benchmark
+(measured, the log retained
+`e7-evidence/benchmark-native-linux-lavapipe.log`).** The full rig
+(`--benchmark-encounter`) ran natively on this pod on the rebuilt
+user-local lavapipe stack (Debian trixie `libvulkan1` 1.4.309 +
+`mesa-vulkan-drivers` 25.0.7 + `libllvm19` + the X11/xcb/drm/wayland
+deps, unpacked to `/tmp/opencode/vulkan-e7/root`;
+`SDL_VIDEODRIVER=offscreen`, `VK_ICD_FILENAMES=lvp_icd.json`):
+llvmpipe (LLVM 19.1.7, 256 bits), Vulkan 1.4.305, 1280×720, all
+eight cells × both halves, exit 0. Every paired match holds WITH
+the aim chain in `Outcome` ("matched logical outcomes at tick
+781" ×8); the per-cell `aim_workload_v1` digests print
+(Rest `aec46d02364e8d8d`, Precision `47e0d00775ea7952`, Spread
+`059e481924fda565`, Stress `9890faf0e72229a5` — identical across
+paired halves and across cameras: the script drives the same
+authoritative aim regardless of camera mode, the presentation
+half differs only in rendering), and every world fingerprint
+equals the battery's and the base's values exactly (the generator
+leaves the rig's world digests unchanged on this host, measured
+end to end). Correctness-class software-renderer evidence, never
+owner-hardware performance (the standing rig law).
+
+**Out of scope, named:** the encounter camera look-at
+(`encounter_frame`'s presentation-only residual — UNTOUCHED, its
+boundary note truthed to the closure only); the world digest's
+scope (owner-gated; guarded, not changed); the CI workflow (the
+orchestrator-held lease — the pin composes through the standing
+count law); the macOS/Windows legs of the chain pin (they run as
+this candidate's own CI legs; corrected from actuals on any
+mismatch, the t01 discipline).
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
