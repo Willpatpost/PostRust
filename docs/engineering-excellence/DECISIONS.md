@@ -8096,9 +8096,16 @@ engine-slice/engine-core bytes in the diff); g1 (the workflow's
 verbatim two-command leg + its own awk, `--locked --offline`)
 **1127 passed / 59 ignored / 65 result lines, zero failures, both
 legs exit 0** — unmoved (the renderer lib is not in g1's target
-set; `render_mip_levels` present in the leg, 14/14). **The
+set; `render_mip_levels` present in the leg, 12 tests / 7 passed
+/ 5 ignored — the pr320 review's LOW-1 fold: the earlier "14/14"
+was this tree's pre-#317 binary figure; the hopped tree's own log
+reads 12/7/5). **The
 composition hop onto post-#318 main `230a9a82` (#317 +2 renderer,
-#318 +1 g1)**: the #317 `cook.rs` call sites take the asset argument
+#318 +1 g1)**: the TWO #317-appended `cook.rs` source_identity call
+sites (:1713/:1784; the base test's :1645 site unchanged) take the
+asset argument — the pr320 review's LOW-2 fold: the earlier
+"four call sites" wording overcounted; the pins 465/383 unaffected
+(test-count arithmetic exact)
 (the provenance law's helper signature — the mechanical both-keep
 named above, resolved in the hop); the COMPOSED renderer lease
 RE-MEASURED at the hopped head: **465/0/0/9** (main's 461 + this
