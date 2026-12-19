@@ -974,3 +974,337 @@ fn doctor_snapshot_word(report: &str, axis: usize, word: &str) -> String {
     assert!(replaced, "the snapshot line was found");
     doctored
 }
+
+/// THE BATCH DOOR (the D5 ruling): several targets on ONE package
+/// open, the generation identity printed exactly once. Fresh-process
+/// form — the same spawn surface the battery's other arms drive.
+#[test]
+fn the_batch_door_verifies_several_targets_on_one_open() {
+    let package = record_canonical("batch-honest");
+    let output = run_binary(&[
+        "--replay-batch",
+        package.to_str().unwrap(),
+        "90",
+        "119",
+        "210",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the honest batch exits 0 (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert_eq!(
+        stdout.matches("replay-batch: generation ").count(),
+        1,
+        "the identity prints once (one admission per open):\n{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("replay-batch: target ").count(),
+        3,
+        "one banner per target:\n{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("verdict match").count(),
+        3,
+        "every target matches:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-batch: targets 3"),
+        "the target count is echoed:\n{stdout}"
+    );
+
+    // The identity is deterministic across processes: same package,
+    // same identity (the cross-process determinism witness).
+    let again = run_binary(&["--replay-batch", package.to_str().unwrap(), "90"]);
+    let again_stdout = String::from_utf8_lossy(&again.stdout);
+    let first_gen = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("replay-batch: generation "))
+        .expect("the generation identity prints");
+    let second_gen = again_stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("replay-batch: generation "))
+        .expect("the generation identity prints");
+    assert_eq!(
+        first_gen, second_gen,
+        "the generation identity is deterministic across processes"
+    );
+    assert_eq!(first_gen.len(), 64, "the identity is 64 lowercase hex");
+}
+
+/// THE BATCH DOOR's exit law: the FIRST non-zero verdict among the
+/// targets (0 when every target matched — the targets after a refusal
+/// still run; the law is the first non-zero, not the first failure).
+#[test]
+fn the_batch_door_exit_code_is_the_first_non_zero_verdict() {
+    let package = record_canonical("batch-refusal");
+    let output = run_binary(&[
+        "--replay-batch",
+        package.to_str().unwrap(),
+        "90",
+        "211",
+        "210",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "the out-of-range target's refusal is the first non-zero exit:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-batch: target 90"),
+        "the targets before the refusal run:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("divergence seek-target 211 outside"),
+        "the refusal text is precise:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-batch: target 210"),
+        "the targets after the refusal also run:\n{stdout}"
+    );
+}
+
+/// THE BATCH DOOR at OPEN time: an admission refusal ends the batch
+/// before the target list (the open IS the one admission — the targets
+/// never run; the verdict's own exit code stands).
+#[test]
+fn the_batch_door_stops_when_the_open_refuses() {
+    let package = record_canonical("batch-admission");
+    // The swap: the copied asset's bytes change — the admission's
+    // digest check refuses at OPEN.
+    let asset = package
+        .join("inputs")
+        .join("reference-room")
+        .join("layout.json");
+    std::fs::write(&asset, b"swapped bytes, different content\n").unwrap();
+    let output = run_binary(&["--replay-batch", package.to_str().unwrap(), "90", "210"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(5),
+        "the asset admission refusal is exit 5:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("verdict asset"),
+        "the admission verdict prints:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("replay-batch: target "),
+        "the target list never runs after the open refuses:\n{stdout}"
+    );
+}
+
+/// The timeline door's spawn: the binary reads its key script from
+/// stdin (the D5 ruling's B6 — the keyboard timeline on the one
+/// verdict path, capture-shaped).
+fn run_binary_with_stdin(args: &[&str], script: &str) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the engine-slice binary");
+    child
+        .stdin
+        .as_mut()
+        .expect("the piped stdin")
+        .write_all(script.as_bytes())
+        .expect("write the key script");
+    child.wait_with_output().expect("wait for the binary")
+}
+
+/// THE TIMELINE DOOR (the D5 ruling's B6): the keyboard script drives
+/// the controller over the shared session (the ONE verdict path); the
+/// opened line carries the generation identity, total, and markers;
+/// every press answers with the machine-checkable state + the
+/// fixed-width strip; refusals carry precise text; the run is
+/// deterministic (two runs, byte-identical output).
+#[test]
+fn the_timeline_door_drives_the_keyboard_script_on_one_verdict_path() {
+    let package = record_canonical("timeline-honest");
+    let script = "home\nfwd\nfwd\nfwd\nfwd\nmarker\ngoto 119\ngoto 180\nesc\nend\nback\ngoto 211\ngoto 18446744073709551615\nbogus-key\n";
+    let output = run_binary_with_stdin(&["--replay-timeline", package.to_str().unwrap()], script);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the timeline door exits 0 (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+
+    // The opened line: the identity, the report-derived length, the
+    // readable markers.
+    let opened = stdout
+        .lines()
+        .find(|line| line.starts_with("replay-timeline: opened "))
+        .expect("the opened line prints");
+    let generation = opened
+        .split("generation ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("the generation identity");
+    assert_eq!(generation.len(), 64, "the identity is 64 lowercase hex");
+    assert!(opened.contains("total 210"), "the length from the report");
+    assert!(
+        opened.contains("markers 90,120,150,180,210"),
+        "the readable markers: {opened}"
+    );
+
+    // The machine-checkable state sequence (post-run state per key):
+    // home 1/1, the step walk 2-5, the marker hop 90, the scrub 119,
+    // the 180 seek, the esc after execution a no-op, End 210, the
+    // StepBack: displayed 209 vs verified 210 — the state distinction
+    // made visible; the refusals carry precise text and leave the
+    // position standing.
+    let states: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains("replay-timeline: requested="))
+        .map(|line| line.split("replay-timeline: requested=").nth(1).unwrap())
+        .collect();
+    assert_eq!(states.len(), 13, "one state line per key: {stdout}");
+    // The state law per key: the displayed/verified pair (extracted
+    // ahead of the divergence/verdict/refusal fields the line carries).
+    let pairs: Vec<String> = states
+        .iter()
+        .map(|state| {
+            let (_, rest) = state.split_once("displayed=").unwrap();
+            let (displayed, rest) = rest.split_once(' ').unwrap();
+            let (_, rest) = rest.split_once("verified=").unwrap();
+            let verified = rest.split(' ').next().unwrap();
+            format!("displayed={displayed} verified={verified}")
+        })
+        .collect();
+    let want_pairs = [
+        "displayed=1 verified=1", // home
+        "displayed=2 verified=2", // fwd x4
+        "displayed=3 verified=3",
+        "displayed=4 verified=4",
+        "displayed=5 verified=5",
+        "displayed=90 verified=90",   // marker hop
+        "displayed=119 verified=119", // the scrub
+        "displayed=180 verified=180", // the 180 seek (synchronous)
+        "displayed=180 verified=180", // esc after execution: no-op
+        "displayed=210 verified=210", // End
+        "displayed=209 verified=210", // StepBack: displayed vs verified
+        "displayed=209 verified=210", // the 211 refusal: position stands
+        "displayed=209 verified=210", // the u64::MAX refusal: position stands
+    ];
+    assert_eq!(pairs, want_pairs, "the state law holds per key: {stdout}");
+    // The refusals carry precise text.
+    assert!(states[11].contains("refusal=goto 211 is outside the report's ticks 1..=210"));
+    assert!(states[12].contains("refusal=goto 18446744073709551615 is outside"));
+
+    // The fixed-size strips: every strip line is exactly the width.
+    let strips: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.starts_with("replay-timeline: strip |"))
+        .map(|line| {
+            let body = line.trim_start_matches("replay-timeline: strip ");
+            // Strip EXACTLY one leading and one trailing pipe (the
+            // frame) — trim_matches would eat the marker `|` at the
+            // last cell too (tick 210 lands there).
+            body.strip_prefix('|').unwrap().strip_suffix('|').unwrap()
+        })
+        .collect();
+    assert_eq!(strips.len(), 13, "one strip per key: {stdout}");
+    for strip in &strips {
+        assert_eq!(strip.chars().count(), 71, "the strip is fixed-width");
+    }
+
+    // The unknown key refuses precisely (the door's line; the script
+    // continues).
+    assert!(
+        stdout.contains("replay-timeline: refusal: unknown key \"bogus-key\""),
+        "the unknown key refuses precisely: {stdout}"
+    );
+
+    // Determinism: the same script, byte-identical output.
+    let again = run_binary_with_stdin(&["--replay-timeline", package.to_str().unwrap()], script);
+    assert_eq!(
+        stdout,
+        String::from_utf8_lossy(&again.stdout),
+        "the timeline run is deterministic"
+    );
+}
+
+/// THE TIMELINE DOOR's divergence laws: the first divergence pins at
+/// the known failure, the next position never crosses it, and a
+/// matching window after it leaves the capped position standing (the
+/// doctoring precedes the run — the session holds the admitted
+/// generation, zero disk contact after open).
+#[test]
+fn the_timeline_door_pins_the_first_divergence_and_the_stop_law() {
+    let package = record_canonical("timeline-divergent");
+    // Doctor tick 91's dynamics row (valid shape, wrong value).
+    let report_path = package.join("report.txt");
+    let text = read_report(&package);
+    let needle = "tick: 91 ";
+    let mut doctored = String::with_capacity(text.len());
+    let mut found = false;
+    for line in text.lines() {
+        if !found && line.starts_with(needle) {
+            found = true;
+            let trace = line
+                .split(" trace=")
+                .nth(1)
+                .and_then(|rest| rest.split(" dynamics=").next())
+                .expect("the tick row carries its fields");
+            doctored.push_str(&format!(
+                "tick: 91 trace={trace} dynamics=0000000000000000\n"
+            ));
+        } else {
+            doctored.push_str(line);
+            doctored.push('\n');
+        }
+    }
+    assert!(found, "the tick 91 row was found");
+    std::fs::write(&report_path, doctored.as_bytes()).unwrap();
+
+    let script = "goto 90\ngoto 91\ngoto 120\n";
+    let output = run_binary_with_stdin(&["--replay-timeline", package.to_str().unwrap()], script);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "the door exits 0: {stdout}");
+
+    let states: Vec<String> = stdout
+        .lines()
+        .filter(|line| line.contains("replay-timeline: requested="))
+        .map(|line| line.to_owned())
+        .collect();
+    assert_eq!(states.len(), 3);
+    // The failure at 91: divergence pinned, position capped, verdict 6.
+    assert!(
+        states[1].contains("displayed=90")
+            && states[1].contains("divergence=91")
+            && states[1].contains("verdict=6"),
+        "the failure at 91 pins + caps: {}",
+        states[1]
+    );
+    // The divergence's domains carry for display (the verdict lines).
+    assert!(
+        stdout.contains("replay-verify: first-divergent-tick 91"),
+        "the divergence verdict rides: {stdout}"
+    );
+    assert!(
+        stdout.contains("replay-verify: divergence-domains crate-dynamics"),
+        "the domain is named: {stdout}"
+    );
+    // The X marker renders.
+    assert!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("replay-timeline: strip |"))
+            .any(|line| line.contains('X')),
+        "the strip pins the divergence marker: {stdout}"
+    );
+    // The honest 120 window matches — but the position stays capped
+    // at 90 (the known failure stands).
+    assert!(
+        states[2].contains("displayed=90") && states[2].contains("verdict=0"),
+        "the matching window cannot advance past the known failure: {}",
+        states[2]
+    );
+}

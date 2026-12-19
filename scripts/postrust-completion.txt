@@ -28,8 +28,10 @@ mode --playable-headless
 mode --player --fps --frames --no-overlay --present --validation
 mode --player-headless --script --ticks
 mode --render --fps --frames --no-overlay --present --validation --regions --replace-pipelines --sim-budget --sim-near-reserve --simulate-resize
+mode --replay-batch
 mode --replay-record
 mode --replay-seek
+mode --replay-timeline
 mode --replay-verify
 mode --save-selftest
 mode --scene --frames --present --validation --wet
@@ -57,8 +59,10 @@ arg --park-publication-at-tick word
 arg --presence word stationary tour walk
 arg --present word auto fifo immediate mailbox
 arg --rate word
+arg --replay-batch directory
 arg --replay-record directory
 arg --replay-seek directory
+arg --replay-timeline directory
 arg --replay-verify directory
 arg --ripple-decimation word
 arg --scenario word stage6-v1 stage6-v1-short

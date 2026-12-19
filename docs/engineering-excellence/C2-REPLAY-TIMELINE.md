@@ -1,5 +1,18 @@
 # C2 — the read-only replay timeline (design + integration plan, RETURNED BEFORE BROAD LIVE UI WORK)
 
+> **ADOPTION NOTE (the bigzip handoff's D5 ruling, 2026-12-20 — the
+> owner-adopted directive; implemented by LANE B on
+> `ee/replay-reliability`):** §7.1's session seam is ADOPTED — the
+> production `ReplaySession` (shared read-only, one admission per
+> open, the generation identity exposed) and the batch CLI land in
+> `replay_checkpoint.rs` / `main.rs`; §7's owner-gated list is
+> discharged for the session, the CLI batch form, and the keyboard
+> timeline (the CLI-driven, capture-shaped door). The live editor-hub
+> wiring (§7.3) remains the FUTURE integration the design describes —
+> the captures and machine-checkable state are for the desktop review
+> that precedes it. The rest of this document is the frozen design
+> record the implementation stands on.
+
 **Status: DESIGN + DISPOSABLE PROTOTYPE — no live UI work, no production
 surface.** This document delivers the owner's 2026-12-19 overnight handoff
 §4's second Replay row: "design a read-only timeline over the same seek and
