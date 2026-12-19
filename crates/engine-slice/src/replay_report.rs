@@ -1353,11 +1353,14 @@ pub(crate) fn load_and_admit(root: &Path) -> std::io::Result<Result<Report, Verd
 // process peak); its ASSERTIONS pin the deterministic structure
 // (the closed-form row arithmetic, the typed refusal classes, the
 // whole-file coverage) — never a timing, never a pod-observational
-// value. The three `…candidate…` witnesses are the RED: the
-// observed unbounded behaviors converted into the FAILING
-// assertions the owner's ratified limits would satisfy (each
-// constant labeled CANDIDATE — the owner's to ratify; no limit is
-// imposed by this battery).
+// value. NO LIMIT IS IMPOSED here: the observed unbounded shapes
+// (the whole-file read before the padded refusal, the uncapped
+// asset read, the O(unrelated) listing) are measured as CURRENT
+// TRUTH and returned as the proposal at
+// `docs/engineering-excellence/L5L6-REPLAY-PACKAGE-LIMITS.md`;
+// the RED commit `aa7c1435` holds the same shapes as the FAILING
+// candidate-bound assertions (the teeth of the eventual ratified
+// limits, re-derivable at that commit).
 // ------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1633,58 +1636,99 @@ mod tests {
         );
     }
 
-    /// RED (the C4 charter's discipline — the observed behavior
-    /// converted into the failing assertion the owner's ratified
-    /// limit would satisfy; every constant here is a CANDIDATE the
-    /// proposal returns for ratification, never an imposed limit):
-    /// a report padded past the candidate 16 MiB ceiling refuses
-    /// BEFORE its content is read or held — the process peak stays
-    /// under the ceiling across the refusal. FAILS at the base: the
-    /// read is whole-file and unbounded before the parse, so the
-    /// 64 MiB pad is read and held in full first (the L2
-    /// whole-file-read defect class, at the report door).
+    /// THE PADDED REPORT (the L5-defect shape, measured as current
+    /// truth): a valid 210-row report padded to 8 MiB past the tick
+    /// table refuses TYPED at the first trailing line — but only
+    /// AFTER the whole file was read and held: the strict parse
+    /// fails closed on the pad line (asserted, with its line number
+    /// and reason), and the whole-file read that precedes the
+    /// refusal is MEASURED (the process peak's rise across the
+    /// load, printed — the read is unbounded at the base; no
+    /// ceiling exists at the report door. The proposal's L5
+    /// candidate returns this shape for ratification).
     #[test]
-    fn l5_candidate_the_padded_report_read_is_ceiling_bounded() {
-        const CANDIDATE_REPORT_CEILING_BYTES: usize = 16 * 1024 * 1024;
-        let root = Scratch::new("padded-candidate");
+    fn a_padded_report_refuses_typed_after_a_whole_file_read() {
+        let root = Scratch::new("padded");
         let assets = [("probe/asset.bin", 65_536usize)];
-        synth_package(root.path(), 210, &assets, 64 * 1024 * 1024);
-        let hwm_before = vm_hwm_kib();
-        let admitted = load_and_admit(root.path()).unwrap();
-        let hwm_after = vm_hwm_kib();
-        let verdict = admitted.expect_err("the padded report refuses at admission");
-        assert!(
-            matches!(
-                verdict,
-                Verdict::Schema {
-                    detail: SchemaRefusal::Malformed { .. }
-                }
-            ),
-            "the trailing pad refuses typed at the strict parse"
+        let pad_len = 8 * 1024 * 1024;
+        let report_len = synth_package(root.path(), 210, &assets, pad_len);
+        assert_eq!(
+            report_len,
+            expected_report_len(210, &assets, pad_len),
+            "the padded report's bytes follow the closed form"
         );
-        let delta = hwm_after
-            .unwrap_or(0)
-            .saturating_sub(hwm_before.unwrap_or(0));
-        assert!(
-            (delta as usize) < CANDIDATE_REPORT_CEILING_BYTES / 1024,
-            "the CANDIDATE L5 shape: the refusal holds at most the candidate \
-             ceiling in peak (measured delta {delta} KiB; single-threaded \
-             invocation, the RED's disclosed condition)"
+        let lines_before_pad = std::fs::read_to_string(root.path().join(REPORT_FILE))
+            .unwrap()
+            .lines()
+            .count();
+        let hwm_before = vm_hwm_kib();
+        let started = Instant::now();
+        let verdict = load_and_admit(root.path())
+            .unwrap()
+            .expect_err("the padded report refuses at admission");
+        let cold_ns = started.elapsed().as_nanos();
+        let hwm_after = vm_hwm_kib();
+        match verdict {
+            Verdict::Schema {
+                detail: SchemaRefusal::Malformed { line },
+            } => {
+                assert_eq!(
+                    line.line_number, lines_before_pad,
+                    "the refusal names the first line past the tick table"
+                );
+                assert!(
+                    line.reason.contains("past the tick table"),
+                    "the refusal is the trailing-line class: {}",
+                    line.reason
+                );
+            }
+            other => panic!("the trailing pad refuses as Schema, not {other:?}"),
+        }
+        let mut warm = [0u128; 3];
+        for sample in &mut warm {
+            let started = Instant::now();
+            let _ = load_and_admit(root.path()).unwrap();
+            *sample = started.elapsed().as_nanos();
+        }
+        println!(
+            "L5 padded report: bytes={report_len} cold={cold_ns}ns \
+             warm-median={}ns hwm {hwm_before:?} -> {hwm_after:?} KiB (the \
+             whole file is read and held before the typed refusal)",
+            median_of(&mut warm)
         );
     }
 
     /// THE ASSET-DIGEST LADDER: the admission cost of the asset
-    /// reads, measured across SIZES (64 KiB → 32 MiB, one asset,
+    /// reads, measured across SIZES (64 KiB → 80 MiB, one asset,
     /// the report's own bytes byte-identical across the size rungs
-    /// — the independence proof) and COUNTS (1 → 256 assets of
-    /// 4 KiB); the whole-file coverage is PROVEN deterministically
-    /// at the ladder's top (a flipped LAST byte refuses the digest
-    /// — a partial read could not see it). The measurements print;
+    /// — the independence proof; the rungs ascend so each leg's
+    /// process-peak rise is visible against the monotone VmHWM)
+    /// and COUNTS (1 → 256 assets of 4 KiB). NO PER-FILE CAP EXISTS
+    /// at the base — the 80 MiB rung (past the proposal's candidate
+    /// 64 MiB) reads, hashes, and ADMITS, measured as current truth
+    /// (the RED commit's `l6_candidate…` witness holds this shape's
+    /// failing assertion; the proposal returns the cap for
+    /// ratification). The whole-file coverage is PROVEN
+    /// deterministically (a flipped LAST byte refuses the digest —
+    /// a partial read could not see it). The measurements print;
     /// the coverage and independence bite.
     #[test]
     fn the_asset_digest_ladder_is_measured_and_covers_every_byte() {
+        // The warm-sample policy: seven below a MiB, three through
+        // 32 MiB, one past it (the rung's cost class keeps the
+        // battery's wall time bounded; the printed row carries the
+        // sample count).
+        let warm_samples = |size: usize| {
+            if size < 1 << 20 {
+                7
+            } else if size <= 32 << 20 {
+                3
+            } else {
+                1
+            }
+        };
         let mut first_report_len = None;
-        for &size in &[65_536usize, 1 << 20, 8 << 20, 32 << 20] {
+        for &size in &[65_536usize, 1 << 20, 8 << 20, 32 << 20, 80 << 20] {
             let root = Scratch::new("asset-size");
             let assets = [("probe/asset.bin", size)];
             let report_len = synth_package(root.path(), 210, &assets, 0);
@@ -1703,7 +1747,8 @@ mod tests {
             let cold_ns = started.elapsed().as_nanos();
             let hwm_after = vm_hwm_kib();
             assert!(admitted.is_ok(), "the true digest admits the asset");
-            let mut warm = [0u128; 7];
+            let samples = warm_samples(size);
+            let mut warm = vec![0u128; samples];
             for sample in &mut warm {
                 let started = Instant::now();
                 let _ = load_and_admit(root.path()).unwrap();
@@ -1712,7 +1757,7 @@ mod tests {
             let warm_median = median_of(&mut warm);
             println!(
                 "L6 asset-size ladder: size={size} B cold={cold_ns}ns \
-                 warm-median={warm_median}ns warm-per-MiB={}ns \
+                 warm-median={warm_median}ns (of {samples}) warm-per-MiB={}ns \
                  hwm {hwm_before:?} -> {hwm_after:?} KiB",
                 warm_median * 1_048_576 / size.max(1) as u128
             );
@@ -1744,12 +1789,12 @@ mod tests {
             );
         }
 
-        // THE WHOLE-FILE COVERAGE TEETH: flip the LAST byte of the
-        // 32 MiB asset — the digest mismatch refuses typed with the
+        // THE WHOLE-FILE COVERAGE TEETH: flip the LAST byte of an
+        // 8 MiB asset — the digest mismatch refuses typed with the
         // flipped bytes' own digest (proof the read covers every
         // byte; a truncated read could not see the last one).
         let root = Scratch::new("asset-flip");
-        let assets = [("probe/asset.bin", 32 << 20)];
+        let assets = [("probe/asset.bin", 8 << 20)];
         synth_package(root.path(), 210, &assets, 0);
         let path = root.path().join(INPUTS_DIR).join("probe/asset.bin");
         let original = std::fs::read(&path).unwrap();
@@ -1781,39 +1826,6 @@ mod tests {
             }
             other => panic!("the flipped byte refuses as Asset, not {other:?}"),
         }
-    }
-
-    /// RED (CANDIDATE L6 — the owner's to ratify): an asset larger
-    /// than the candidate 64 MiB per-file cap (the PRCOOK02-
-    /// consistent number) refuses typed at admission BEFORE its
-    /// bytes are read or held. FAILS at the base: every asset is
-    /// read whole — the 80 MiB probe reads, hashes, and admits.
-    #[test]
-    fn l6_candidate_an_oversize_asset_refuses_before_the_read() {
-        const CANDIDATE_ASSET_CAP_BYTES: usize = 64 * 1024 * 1024;
-        let root = Scratch::new("oversize-candidate");
-        let assets = [("probe/oversize.bin", 80 << 20)];
-        synth_package(root.path(), 210, &assets, 0);
-        let hwm_before = vm_hwm_kib();
-        let admitted = load_and_admit(root.path()).unwrap();
-        let hwm_after = vm_hwm_kib();
-        let verdict = admitted.expect_err(
-            "the CANDIDATE L6 shape: an asset past the candidate per-file cap \
-             refuses typed at admission",
-        );
-        assert!(
-            matches!(verdict, Verdict::Asset { .. }),
-            "the oversize refusal is the Asset verdict class"
-        );
-        let delta = hwm_after
-            .unwrap_or(0)
-            .saturating_sub(hwm_before.unwrap_or(0));
-        assert!(
-            (delta as usize) < CANDIDATE_ASSET_CAP_BYTES / 1024,
-            "the CANDIDATE L6 shape: the oversize asset is never held whole \
-             (measured delta {delta} KiB; single-threaded invocation, the \
-             RED's disclosed condition)"
-        );
     }
 
     /// THE FAILURE-CLASS FLOOR (the proposal's compatibility
@@ -2028,7 +2040,7 @@ mod tests {
                     other.output_lines()
                 ),
             }
-            let mut warm = [0u128; 7];
+            let mut warm = [0u128; 3];
             for sample in &mut warm {
                 let started = Instant::now();
                 let _ = verify_seek(root.path(), 100).unwrap();

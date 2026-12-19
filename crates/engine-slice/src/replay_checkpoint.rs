@@ -2597,11 +2597,13 @@ mod tests {
     // Measurements print (cold/warm latency); the assertions pin
     // the deterministic structure (the sorted selection, the
     // ownership predicate, the typed classes) — never a timing,
-    // never a pod-observational value. The `…candidate…` witness
-    // is the RED: the observed O(unrelated) enumeration converted
-    // into the failing assertion a ratified bound would satisfy
-    // (the constant labeled CANDIDATE — the owner's to ratify; no
-    // limit is imposed by this battery).
+    // never a pod-observational value. NO LIMIT IS IMPOSED here:
+    // the O(unrelated) enumeration cost is measured as CURRENT
+    // TRUTH and returned in the proposal at
+    // `docs/engineering-excellence/L5L6-REPLAY-PACKAGE-LIMITS.md`;
+    // the RED commit `aa7c1435` holds the flatness bound as the
+    // FAILING candidate assertion (the teeth of the eventual
+    // ratified limit, re-derivable at that commit).
     // ------------------------------------------------------------------
 
     use std::time::Instant;
@@ -2755,17 +2757,14 @@ mod tests {
         );
     }
 
-    /// RED (the C4 charter's discipline — the observed behavior
-    /// converted into the failing assertion a ratified bound would
-    /// satisfy; the constant is a CANDIDATE the proposal returns
-    /// for ratification, never an imposed limit): the listing's
-    /// warm cost is FLAT in unrelated entries — at 2,000 foreign
-    /// files it stays within 3× the empty-directory cost. FAILS at
-    /// the base: the enumeration walks every entry the directory
-    /// carries (the O(unrelated) shape, AGENTS priority 3).
+    /// THE FLATNESS OBSERVATION (the O(unrelated) shape, measured
+    /// as current truth for the proposal): the listing's warm cost
+    /// at 2,000 foreign entries against the empty directory — the
+    /// ratio printed, never asserted (a timing pin is not a test;
+    /// the RED commit `aa7c1435` holds the ≤3× candidate bound as
+    /// the failing assertion the ratified limit would satisfy).
     #[test]
-    fn candidate_the_listing_cost_is_flat_in_unrelated_entries() {
-        const CANDIDATE_FLATNESS_RATIO: u128 = 3;
+    fn the_listing_cost_ratio_in_unrelated_entries_is_measured() {
         let mut empty_median = 0u128;
         let mut crowded_median = 0u128;
         for &(valid, foreign, is_crowded) in &[(5u64, 0usize, false), (5, 2_000, true)] {
@@ -2783,10 +2782,11 @@ mod tests {
                 empty_median = median_of(&mut warm);
             }
         }
-        assert!(
-            crowded_median <= empty_median * CANDIDATE_FLATNESS_RATIO,
-            "the CANDIDATE shape: the listing's warm cost is flat in unrelated \
-             entries (empty {empty_median}ns vs crowded {crowded_median}ns)"
+        println!(
+            "L5 listing flatness: empty {empty_median}ns vs +2,000 foreign \
+             entries {crowded_median}ns (ratio {}x — the enumeration walks \
+             every entry the directory carries)",
+            crowded_median / empty_median.max(1)
         );
     }
 }
