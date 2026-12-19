@@ -8577,3 +8577,105 @@ render_mip_levels present — UNMOVED against main's 1127/59/65 (Win
 1121 / heavy 1490 unchanged; #317/#318 compose separately as
 measured by their own lanes).** No pin move required; the workflow is
 untouched by this lane.
+
+---
+
+## RL5-L56-REPLAY-INVENTORY — the L5/L6 follow-up measured inventory + the returned proposal, no limit imposed (2026-12-19, lane-recorded on `ee/replay-l5l6` off main `1bd9fd6f`; the owner's 2026-12-19 overnight handoff §4's C4 charter — "measure … RETURN a separate L5/L6 proposal BEFORE imposing any limits; keep L1, L2, the anchor checks, and compaction behavior; do NOT silently cap accepted packages")
+
+**What this is**: the D2-F-24 ratification's named follow-up duty
+("the full-report reads, the asset reads, and the checkpoint-dir
+growth — measured proposals before new numbers") delivered as the C4
+charter wrote it: the measured inventory of the replay package's
+three admission surfaces — report ingestion (`load_and_admit`'s
+whole-file `read_to_string` + the strict linear parse,
+`replay_report.rs:1228`), asset digest reads (the whole-file
+`fs::read` + hand-rolled SHA-256 per manifest row, `:1320`), and the
+checkpoint directory's enumeration + sort (`retained_checkpoints`'s
+`read_dir` over the WHOLE population incl. unrelated entries,
+`replay_checkpoint.rs:160`) — with report lengths, asset sizes,
+asset counts, valid names, and unrelated entries varied
+INDEPENDENTLY, and missing / malformed / truncated / growing inputs
+witnessed. **ZERO production bytes changed** (the battery is
+`#[cfg(test)]`-only, both files' diffs inside their test mods); L1,
+L2, the anchor checks, and the compaction behavior untouched; NO
+accepted package capped — every candidate number in the proposal
+returns for ratification.
+
+**The RED (the charter's discipline, converted at the head)**: the
+lane's first commit `aa7c1435` (test-only) holds the three observed
+unbounded behaviors as FAILING candidate-bound assertions — the
+padded report (64 MiB past a valid table) read whole before its
+typed refusal (measured peak rise 67,584 KiB vs the candidate 16 MiB
+ceiling); the 80 MiB manifest asset read, hashed (~5.4 s), and
+ADMITTED (no per-file cap exists); the listing at 2,000 foreign
+entries measuring 59–64× the empty-directory cost (the ≤3× candidate
+failing). The retained run `red-at-base.log`: 5 passed / 3 failed,
+exit 101, single-threaded (the VmHWM witnesses' disclosed condition).
+The head converts the three candidates into measured CURRENT-TRUTH
+witnesses (the padded refusal's class asserted with its line number;
+the 80 MiB rung admitted and printed inside the asset ladder; the
+flatness ratio printed, never asserted) — the enforcement is the
+OWNER-GATED follow-up lane the proposal's §4 plans, and the RED
+stays re-derivable at `aa7c1435` for that lane's teeth.
+
+**The measured headline** (commands + logs in the proposal's §6;
+cold = first-touch on a synced file, warm = median repeats — the pod
+cannot force cache eviction, disclosed): the report is
+`56 + digits(t)` B/row exactly (12,800 B at 210 rows; 1,270,416 B at
+21,000; the canonical record 13,540 B) with admission
+asset-dominated at canonical scale (the 64 KiB asset's ~4.9 ms digest
+vs the 210-row report's ~0.5 ms parse share); the asset digests cost
+~67 ms/MiB (the hand-rolled SHA-256's ~15.5 MiB/s) and ~294 µs per
+4 KiB asset by count, with NO per-file or total cap (80 MiB admits)
+and whole-file coverage PROVEN by the flipped-last-byte teeth; the
+listing walks every entry at ~0.7 µs each (O(unrelated), 59–64× at
+2,000 foreign); every `verify_seek` re-runs the whole admission (a
+32 MiB-asset package's every seek costs ~2.07 s in re-hash alone —
+the C2 repeated-work inventory); the duplicate-tick name ambiguity
+(`checkpoint-7.bin` + `checkpoint-007.bin` both enumerate) observed
+for its own owner decision; VmHWM printed-never-pinned with a
+retained probe proving this pod's VmHWM unreliable for read-buffer
+residency (the whole-file evidence rests on the deterministic teeth
++ timing + the RED's own failure).
+
+**The proposal** (returned, nothing enforced): L5(a) the L2
+one-handle metadata-decided byte ceiling at the report door
+(candidate 16 MiB, additive typed refusal — the already-ratified
+checkpoint shape, consistency being the argument); L6(a) FIRST a
+streaming chunk-fed SHA-256 (bit-identical digest — bounded
+residency with NO acceptance change, the directive's no-silent-cap
+law honored), then L6(b)/(c) the per-file (candidate 64 MiB) and
+total-manifest budgets as the owner's explicit acceptance decisions;
+dir(b) an engine-owned-name bound (candidate 64 = 12× retention)
+with the foreign walk documented as the OS contract. The full
+options, trades, implementation plan, and compatibility law:
+[`L5L6-REPLAY-PACKAGE-LIMITS.md`](L5L6-REPLAY-PACKAGE-LIMITS.md).
+
+**The count lease** (measured, the pins the orchestrator's): the
+battery adds **+7 engine-slice lib tests** (5 in `replay_report.rs`'s
+NEW tests mod, 2 in `replay_checkpoint.rs`'s existing mod),
+platform-uniform, zero cfg gates, no new test binaries — composing
+main's g1 1127 → **1134** (Windows 1121 → 1128; the heavy aggregate
++7 from 1490; result lines unmoved at 65; ignored unmoved at 59).
+The lease measured with the workflow's verbatim g1 command + its own
+awk at the lane head (the log retained
+`replayl5-evidence/g1-measured-at-head.log`): 1134 passed / 59
+ignored / 65 result lines, ZERO failed lines, both cargo legs exit 0,
+`render_mip_levels` present, the lib leg 716/0/3 (base 709 + the +7),
+the replay trio unmoved (fixture 5 / seek 12 / transfer 14). The
+sqlite headless lib composes the same +7 (338 → 345, the unpinned
+E10 leg — disclosed movement, no census home). The battery's wall
+time rides the lib leg (~48 s single-threaded; the rungs' warm-sample
+policy bounds it).
+
+**[Chain hop, 2026-12-19]** main advanced to `9286c876` (#319
+editor-numerics absorbed; the DECISIONS/register both-keeps; the
+lane's crates files untouched by the merge). The composed lease
+RE-MEASURED at the hopped tree per the law: **g1 1135 passed / 63
+ignored / 65 result lines, ZERO failed lines, both legs exit 0** —
+main's post-#317/#318/#319 1128 + the +7 (Windows composes 1122 →
+1129; the heavy sum 1491 → 1498; ignored + result lines unmoved;
+the sqlite headless lib the same +7, the unpinned E10 leg). The log
+`replayl5-evidence/g1-measured-at-hop.log`; the pin + the selftest's
+heavy-aggregate mirror landed same-commit (the strict chain: YAML +
+bash -n + selftest + docs gate green before the commit).
