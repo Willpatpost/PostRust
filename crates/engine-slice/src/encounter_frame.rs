@@ -230,12 +230,13 @@ impl EncounterFrame {
                 // host `atan2`/`hypot` here are therefore a
                 // cross-platform RENDERED-PIXEL residual only. The
                 // MIRROR of this expression in `encounter_benchmark`'s
-                // aim script is the different, real exposure recorded
-                // there: that one computes a `MoveIntent` LOOK DELTA
-                // that `tick` folds into the authoritative yaw/pitch —
-                // state and fingerprint territory, the runtime
-                // determinism program's question (no runtime change
-                // proposed by the input-determinism landing).
+                // aim script closed at E7 (the portable input
+                // generator): that script now computes its look
+                // deltas on the engine's bit-portable
+                // `engine_core::atan2`/`hypot`, with the host route
+                // retained as its labeled legacy comparison — the
+                // authoritative-state exposure recorded by INPUTDET
+                // ruling 5b no longer exists there.
                 let [x, y, z] = std::array::from_fn(|i| p[i] - pose.position[i]);
                 let horizontal = x.hypot(z);
                 if horizontal > 1.0e-5 {
