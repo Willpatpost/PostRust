@@ -2602,7 +2602,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_mip_levels --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_skin_admission --test render_sky --test render_street_module --test render_street_scene --test replay_fixture --test replay_seek --test replay_transfer --test sample_alpha --test session --test sim_determinism --test skin_admission --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
+
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test cook_storage --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_mip_levels --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_skin_admission --test render_sky --test render_street_module --test render_street_scene --test replay_fixture --test replay_seek --test replay_transfer --test sample_alpha --test session --test sim_determinism --test skin_admission --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
           cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --doc 2>&1 | tee -a tests-heavy-g1.log
           # (the astra integration merge, 2026-11-29) +1 passed: the
           # pp_b1_backup backup-source refusal test (189c755,
@@ -3256,18 +3257,24 @@ jobs:
           # composes 1111 -> 1115; the heavy sum 1480 -> 1484. The
           # sqlite headless +3 (335 -> 338) rides the unpinned E10 leg.
           # (e6 chain hop, 2026-12-19) The redo witnesses +4 composed onto post-E5 main d18c8c57 (main's 1123 [E8+1, E7+3, E5+2] + the +4): the composed pin 1127 / Win 1121 / heavy 1490 (both sides MEASURED — the e6 lease 1121/58/64 + main's composed 1123; the CI count gates verify).
-          # (street demo, 2026-12-19) render_street_scene joins
-          # the g1 list (the E5 unlisted-binary precedent):
-          # MEASURED 1131/62/66 at the list-edited tree (the
-          # ORCHESTRATOR'S OWN MEASUREMENT — the lane's binary
-          # 4p/3i/1r composing exactly as projected; the log
-          # retained at street-evidence/g1-verbatim-with-scene-ORCH.log);
-          # Windows composes 1121 -> 1125; the heavy sum 1490 -> 1494;
-          # the ignored-sum 80 -> 83; the result-sum 99 -> 100; the
-          # target census 87 -> 88.
-          # (street chain hop, 2026-12-19) composed onto post-#320 main 8ad0fbb9 (main's 1128 [the E8 +1] + the street's +4): the composed pin 1132 / Win 1126; the ignored 63+3 = 66; the results 66 composes (both sides measured; the CI count gates verify).
-          # (street cascade hop 2, 2026-12-19) onto post-#321 main e779a488 (main's 1135 + the street's +4): the composed pin 1139 / Win 1133; the ignored 63+3 = 66; the results 66 composes (both sides measured; the CI count gates verify).
-          expected=1139
+          # (e3 sampler-validation, 2026-12-19) The validation
+          # witnesses +1 passed / +3 ignored platform-uniform
+          # (the negative-control device tests #[ignore]d): MEASURED
+          # 1128/62/65 at 7f079879 off main 1bd9fd6f (the workflow's
+          # verbatim command + awk, render_mip_levels present; the
+          # retained lane evidence carries it); Windows
+          # composes 1121 -> 1122; the heavy sum 1490 -> 1491; the
+          # ignored-sum 80 -> 83. Renderer unmoved (459).
+          # (cook2-p2, 2026-12-19) cook_storage joins the g1 list
+          # (the E5 unlisted-binary precedent): MEASURED 1136/64/66
+          # at the list-edited tree (the ORCHESTRATOR'S OWN
+          # MEASUREMENT — the lane's binary 3p/1i/1r composing its
+          # 1133/63/65 lease exactly as projected; the log retained
+          # at the retained lane evidence);
+          # Windows composes 1127; the heavy sum 1496; the
+          # ignored-sum 84; the result-sum 100; the target census 88.
+          # (p2 cascade hop, 2026-12-19) onto post-#322 main d33308cf (main's 1139 + the p2's +8 [5 lib + 3 binary]): the composed pin 1147 / Win 1141; the ignored 66+1 = 67; the results 66+1 = 67 (both sides measured; the CI count gates verify).
+          expected=1147
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3286,10 +3293,12 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1133 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1141 ;;
           esac
-          expected_ignored=66
-          expected_results=66
+          # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
+          # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
+          expected_ignored=67
+          expected_results=67
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           results=$(grep -o 'test result:' tests-heavy-g1.log | wc -l)

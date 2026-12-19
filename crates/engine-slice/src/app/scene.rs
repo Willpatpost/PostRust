@@ -567,6 +567,19 @@ pub(in crate::app) fn composed_world_translation_with(
 /// skinned path. Fail-closed both ways: a reader that does not know
 /// the discriminant refuses it typed, and this build refuses every
 /// value past 1.
+///
+/// The overnight B2+B7 phase 2 mints the third kind:
+/// [`AssetKind::CookedTexture`] (discriminant 2) names the
+/// COOK-TEXTURE envelope pipeline (the isolated round-trip
+/// prototype, owner-gated for any live wire) — a PRCOOK02 artifact
+/// and its authoring manifest wrapped in the
+/// `postrust/cook-texture/1` domain envelope the asset store
+/// publishes (see `assets`). NOT a mesh kind: the bytes feed the
+/// renderer's validated-texture boundary
+/// (`engine_renderer::cook`'s hardened reader), never a mesh
+/// pipeline; the reference's hash is the WHOLE envelope's content
+/// identity, DISTINCT from the embedded cook digest the manifest's
+/// row carries (two identities, never conflated).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssetKind {
     /// A static mesh (positions/normals/uv + one material) — the
@@ -578,14 +591,21 @@ pub enum AssetKind {
     /// engine-animation's typed boundary, evaluated onto the
     /// renderer's pose palette.
     SkinnedMesh,
+    /// A cooked texture (PRCOOK02 artifact + manifest in the
+    /// tagged envelope) — the overnight B2+B7 prototype's admitted
+    /// pipeline: the bytes feed the renderer's validated-texture
+    /// boundary, not a mesh pipeline.
+    CookedTexture,
 }
 
 impl AssetKind {
-    /// The wire discriminant (`StaticMesh` is 0, `SkinnedMesh` is 1).
+    /// The wire discriminant (`StaticMesh` is 0, `SkinnedMesh` is
+    /// 1, `CookedTexture` is 2).
     const fn discriminant(self) -> u64 {
         match self {
             AssetKind::StaticMesh => 0,
             AssetKind::SkinnedMesh => 1,
+            AssetKind::CookedTexture => 2,
         }
     }
 
@@ -595,6 +615,7 @@ impl AssetKind {
         match value {
             0 => Ok(AssetKind::StaticMesh),
             1 => Ok(AssetKind::SkinnedMesh),
+            2 => Ok(AssetKind::CookedTexture),
             discriminant => Err(SaveError::Enum {
                 section: ASSETS_SECTION_DOMAIN,
                 discriminant,
