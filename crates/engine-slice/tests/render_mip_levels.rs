@@ -2101,6 +2101,547 @@ fn cooked_artifacts_load_without_source_access_and_draw_their_chains() {
     }
 }
 
+// ---- the migration ladder's INTERNAL step (E4, handoff-21814363 item 5) ----
+
+/// E4 — the INTERNAL integration experiment the owner dispatched
+/// ahead of ratification (the migration ladder's middle rung; the
+/// OUTER rungs — project save/load compatibility and public
+/// persistence — stay OWNER-GATED and nothing here persists as
+/// project data): the manifest comes from DISK, the sources are
+/// gone, the cooked artifacts load through the E2-hardened reader
+/// (the manifest's digest row the only identity input), the scene
+/// renders through the EXPERIMENTAL per-material sampler policy B
+/// ([`ExperimentalScenePolicy::PerMaterialSamplers`] — the owner's
+/// "B as direction" ruling; the shipped default stays the immutable
+/// first-asset design), then the drawn generation is EVICTED (the
+/// attach replacement's retirement — the ledger's fence-waited
+/// release of the live generation's device residency), the assets
+/// RELOAD from the same disk pair, and the re-rendered frames must
+/// be BYTE-IDENTICAL. A tampered artifact must refuse TYPED while
+/// the last-good scene keeps rendering byte-exact (safe refusal +
+/// last-good retention), and the ladder's residency is MEASURED:
+/// the host peak (VmHWM, printed never pinned — pod-observational),
+/// the staging pool, the device texture census, and the DUPLICATE
+/// CHAIN COPIES enumerated (the parsed host chain, the staging
+/// batch, and the device copy — three simultaneous forms of the
+/// same chain bytes during the upload window).
+///
+/// RED DISCIPLINE: no defect shape exists at this base — the lane's
+/// scratch probe ran the whole ladder green at `1bd9fd6f` (the
+/// retained log `e4-evidence/probe-at-base.log`), so this witness
+/// lands as the ladder's PERMANENT law, not as a repair.
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn cooked_manifests_from_disk_evict_reload_and_compare_byte_exact_via_policy_b() {
+    let _guard = sdl_lock();
+    let peak_at_start = peak_resident_kib();
+
+    // ---- THE AUTHORING HALF (scoped: the sources die at the
+    // block's end — the runtime half below has NO access to them) —
+    // the same three swatches the fixture's other cook tests use ----
+    let cooked_paths: Vec<(std::path::PathBuf, std::path::PathBuf)> = {
+        let sources = [
+            fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT),
+            fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT),
+            fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT),
+        ];
+        let dir = std::env::temp_dir();
+        sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let identity = engine_renderer::cook::SourceIdentity {
+                    name: format!("E4 internal-step swatch {index}"),
+                    license: "generated — no acquired content (the fixture's \
+                              own swatch class)"
+                        .into(),
+                    source_sha256: engine_core::sha256::digest(&source.bytes),
+                };
+                let cooked =
+                    engine_renderer::cook::cook_asset(source, &identity).expect("the source cooks");
+                let artifact_path = dir.join(format!("e4-internal-{index}.bin"));
+                let manifest_path = dir.join(format!("e4-internal-{index}.manifest"));
+                engine_renderer::cook::write_cooked_artifact(&artifact_path, &cooked)
+                    .expect("the artifact writes");
+                engine_renderer::cook::write_cooked_manifest(&manifest_path, &cooked)
+                    .expect("the manifest writes");
+                (artifact_path, manifest_path)
+            })
+            .collect()
+        // `sources` and every `cooked` value die HERE — the runtime
+        // half holds only the artifact and manifest PATHS on disk.
+    };
+
+    // ---- THE RUNTIME HALF: MANIFEST FROM DISK, SOURCE ACCESS
+    // REMOVED. Each generation reads the manifest FILE and derives
+    // its expected digest from the manifest's own `artifact-sha256`
+    // row — the disk pair is the whole runtime input ----
+    let load_generation = |label: &str| -> Vec<engine_renderer::cook::LoadedCookedTexture> {
+        cooked_paths
+            .iter()
+            .map(|(artifact_path, manifest_path)| {
+                let manifest = std::fs::read_to_string(manifest_path)
+                    .expect("the manifest file reads from disk");
+                let expected = engine_renderer::cook::manifest_artifact_digest(&manifest)
+                    .expect("the manifest's digest row parses");
+                engine_renderer::cook::load_cooked_artifact(artifact_path, Some(expected))
+                    .unwrap_or_else(|error| panic!("generation {label}: {error}"))
+            })
+            .collect()
+    };
+    let first = load_generation("first");
+    assert_eq!(first.len(), 3, "the three cooked disk pairs load");
+    // THE BYTE-IDENTITY WITNESS (the central invariant, runtime-side
+    // — the runtime never needs the source to check it): every
+    // loaded chain is exactly what the runtime's own generator
+    // produces from the LOADED base.
+    for loaded in &first {
+        if let Some(chain) = &loaded.asset.cooked {
+            let runtime_chain = generate_mip_chain(
+                loaded.plan.semantics,
+                ffi_extent((loaded.asset.extent.width, loaded.asset.extent.height)),
+                &loaded.asset.bytes,
+            )
+            .expect("the loaded base generates");
+            for (level, (cooked_level, runtime_level)) in
+                chain.iter().zip(&runtime_chain).enumerate()
+            {
+                assert_eq!(
+                    cooked_level.texels, runtime_level.texels,
+                    "the loaded chain's level {level} == the runtime generator's own \
+                     bytes (the central invariant)"
+                );
+            }
+        } else {
+            assert_eq!(
+                loaded.plan.mip_levels, 1,
+                "a chainless load is the grandfathered single-level shape"
+            );
+        }
+    }
+    assert!(
+        first[2].asset.cooked.is_none(),
+        "the pixel-art pair loads to the grandfathered single-level shape"
+    );
+    // THE DUPLICATE-CHAIN HOST CENSUS: what each loaded asset holds
+    // and what the artifact packed. The PAYLOAD is the level set the
+    // device receives (the chain's own levels — level 0 IS the base
+    // — or the single-level base); the PARSED host form retains the
+    // base TWICE for chain-bearing assets (`asset.bytes` beside the
+    // chain's own level 0) — the duplicate copy this census counts,
+    // with the cold disk copy beside them both.
+    let mut artifact_total = 0_u64;
+    let mut payload_total = 0_u64;
+    let mut parsed_total = 0_u64;
+    let mut level_count = 0_u32;
+    for loaded in &first {
+        artifact_total += loaded.artifact_bytes;
+        parsed_total += loaded.asset.bytes.len() as u64;
+        if let Some(chain) = &loaded.asset.cooked {
+            for level in chain {
+                payload_total += level.texels.len() as u64;
+                parsed_total += level.texels.len() as u64;
+                level_count += 1;
+            }
+        } else {
+            payload_total += loaded.asset.bytes.len() as u64;
+            level_count += 1;
+        }
+    }
+    assert_eq!(
+        artifact_total,
+        payload_total + 72 * 3 + 24 * u64::from(level_count),
+        "the artifact bytes == the payload + the header and level-table overhead \
+         (the exact accounting: 72 B header + 24 B per level row)"
+    );
+    let duplicated_base = parsed_total - payload_total;
+    assert_eq!(
+        duplicated_base,
+        first[0].asset.bytes.len() as u64 + first[1].asset.bytes.len() as u64,
+        "the duplicate copy is exactly the chain-bearing assets' base level (held \
+         both as `asset.bytes` and as the chain's level 0; the single-level asset \
+         is not duplicated)"
+    );
+    let peak_after_load = peak_resident_kib();
+    println!(
+        "E4: host residency after the disk loads — payload {payload_total} B across \
+         {level_count} levels, parsed host form {parsed_total} B (the duplicated base \
+         {duplicated_base} B), packed artifacts {artifact_total} B on disk (the cold \
+         copy), peak resident {} → {} KiB (VmHWM where the OS exposes it)",
+        peak_at_start
+            .map(|kib| kib.to_string())
+            .unwrap_or_else(|| "unavailable".into()),
+        peak_after_load
+            .map(|kib| kib.to_string())
+            .unwrap_or_else(|| "unavailable".into()),
+    );
+
+    // ---- RENDER VIA POLICY B (the experimental per-material
+    // sampler direction; the default promotion stays owner-gated) —
+    // the ordinary public experimental attach over the loaded assets ----
+    let mut app = ShellApp::new(ShellConfig {
+        title: "E4 internal step".into(),
+        width: FRAME_SIZE.0,
+        height: FRAME_SIZE.1,
+        target_fps: 60,
+        driver: DriverPreference::Real,
+    })
+    .expect("the offscreen shell opens");
+    let mut renderer = Renderer::new(
+        app.window(),
+        RenderConfig {
+            demo_scene: DemoScenePreference::Omitted,
+            validation: ValidationPreference::On,
+            replace_pipelines: true,
+            ..Default::default()
+        },
+    )
+    .expect("the renderer constructs");
+    let floor = renderer.allocations();
+    let first_assets: Vec<TextureAsset> = first.iter().map(|loaded| loaded.asset.clone()).collect();
+    attach_mixed(
+        &mut renderer,
+        fixture_program_remapped(&first_assets, &[0, 1, 2]),
+        true,
+    )
+    .expect("the loaded scene attaches through policy B");
+    let census_attach = renderer.allocations();
+    assert_eq!(
+        census_attach.samplers, 3,
+        "the per-material scene creates both policy samplers beside the atlas one"
+    );
+    assert!(
+        census_attach.texture_bytes - floor.texture_bytes >= payload_total,
+        "the device holds at least the scene's whole payload (delta {}, payload \
+         {payload_total})",
+        census_attach.texture_bytes - floor.texture_bytes
+    );
+    assert_eq!(
+        census_attach.texture_memory,
+        floor.texture_memory + 3,
+        "the attach makes exactly one texture allocation per asset (the pooled-image \
+         census law)"
+    );
+    assert!(
+        census_attach.staging_pool_bytes.is_power_of_two(),
+        "the staging pool's backing must be a power of two (got {})",
+        census_attach.staging_pool_bytes
+    );
+    assert!(
+        census_attach.staging_pool_bytes >= payload_total,
+        "the staging pool must cover the whole upload batch (pool {}, batch \
+         {payload_total})",
+        census_attach.staging_pool_bytes
+    );
+    println!(
+        "E4: attach census (policy B) — device texture bytes {} (floor {} + scene-side \
+         {} = the payload {} + the device's own image padding and staging tails {}), \
+         texture allocations {} (+{}), staging pool {} B in {} growth events, upload \
+         submits {}, permanent staging tail {} B — the duplicate chain forms at the \
+         upload window: parsed host copy + staging batch + device image",
+        census_attach.texture_bytes,
+        floor.texture_bytes,
+        census_attach.texture_bytes - floor.texture_bytes,
+        payload_total,
+        census_attach.texture_bytes - floor.texture_bytes - payload_total,
+        census_attach.texture_memory,
+        census_attach.texture_memory - floor.texture_memory,
+        census_attach.staging_pool_bytes,
+        census_attach.staging_pool_growth_events,
+        census_attach.upload_submits,
+        census_attach.texture_staging_tail_bytes
+    );
+    let _ = app.frame();
+
+    // THE CLOSE-POSE ORACLES under each wall's OWN policy (B's law —
+    // the world walls bilinear, the pixel art nearest at its
+    // block-boundary straddle), every oracle sourced from the
+    // LOADED bytes.
+    for (wall, loaded) in first.iter().enumerate() {
+        let asset = &loaded.asset;
+        let aim = aim_at([wall_center(wall), 0.0, 0.8], [wall_center(wall), 0.0, 0.0]);
+        let extent = extent_of(asset);
+        let frame = submit_frame_at(&mut renderer, &mut app, aim);
+        let (pixel, uv, expected) = if asset.role == TextureRole::PixelArt {
+            let (pixel, uv) = select_policy_straddle_pixel(aim, wall, extent, &asset.bytes)
+                .unwrap_or_else(|| panic!("E4 wall {wall} has no policy-straddle pixel"));
+            (
+                pixel,
+                uv,
+                lit_pixel(
+                    decode_rgb(nearest_texel(&asset.bytes, extent, uv)),
+                    uv_world(uv, wall),
+                    aim.eye,
+                ),
+            )
+        } else {
+            let (pixel, uv) = select_safe_pixel(aim, wall, extent)
+                .unwrap_or_else(|| panic!("E4 wall {wall} has no safe pixel"));
+            (
+                pixel,
+                uv,
+                lit_pixel(
+                    bilinear_texel(&asset.bytes, extent, uv),
+                    uv_world(uv, wall),
+                    aim.eye,
+                ),
+            )
+        };
+        let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "E4 close wall {wall} pixel {pixel:?} uv {uv:?}: the wall's OWN policy must \
+             sample it through the loaded chain (sampled {sampled:?}, expected {expected:?})"
+        );
+        println!(
+            "E4: close wall {wall}: sampled {sampled:?} == the wall's own-policy oracle \
+             over the loaded bytes"
+        );
+    }
+
+    // THE CAPTURE SET at three poses (close wall 0, the mid-sweep
+    // pose, the deep pose) — the pre-eviction reference the reload
+    // must reproduce byte for byte.
+    let poses = [
+        aim_at([wall_center(0), 0.0, 0.8], [wall_center(0), 0.0, 0.0]),
+        sweep_poses()[4],
+        aim_at([0.0, 0.0, DEEP_DISTANCE], [0.0, 0.0, 0.0]),
+    ];
+    let close_frame = submit_frame_at(&mut renderer, &mut app, poses[0]);
+    let mid_frame = submit_frame_at(&mut renderer, &mut app, poses[1]);
+    let deep_frame = submit_frame_at(&mut renderer, &mut app, poses[2]);
+    let before: Vec<Vec<u8>> = vec![
+        close_frame.bytes.clone(),
+        mid_frame.bytes.clone(),
+        deep_frame.bytes.clone(),
+    ];
+    // THE DEEP-PULSE ORACLE: the world walls' LOADED chains served
+    // at their 1×1 level (policy B serves every chain at depth).
+    let deep = poses[2];
+    for (wall, loaded) in first.iter().enumerate() {
+        if loaded.asset.role != TextureRole::WorldMaterial {
+            continue;
+        }
+        let Some(pixel) = wall_center_pixel(deep, wall) else {
+            continue;
+        };
+        let deep_texel = loaded
+            .asset
+            .cooked
+            .as_ref()
+            .and_then(|chain| chain.last())
+            .expect("a chain-bearing loaded asset")
+            .texels
+            .as_chunks::<4>()
+            .0[0];
+        let sampled = deep_frame.pixel_rgba(pixel.0, pixel.1);
+        let expected = lit_pixel(
+            decode_rgb(deep_texel),
+            uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], wall),
+            deep.eye,
+        );
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "E4 deep wall {wall}: the LOADED chain's 1×1 level must be the sample \
+             (sampled {sampled:?}, expected {expected:?})"
+        );
+        println!(
+            "E4: deep wall {wall}: sampled {sampled:?} == the loaded chain's 1×1 level \
+             (the artifact's chain, served through policy B)"
+        );
+    }
+    assert_eq!(
+        renderer.stats().validation_errors,
+        0,
+        "the loaded-scene draw through policy B is validation-clean"
+    );
+
+    // ---- EVICT + RELOAD: the second attach on the live renderer is
+    // a REPLACEMENT — the ledger retires the DRAWN generation (the
+    // retirement gate waits its last referencing fences, then
+    // releases its device residency); the fresh generation uploads
+    // from a SECOND disk load of the same manifest+artifact pairs ----
+    let second = load_generation("reload");
+    for (before_load, after_load) in first.iter().zip(&second) {
+        assert_eq!(
+            before_load.asset, after_load.asset,
+            "the reload's asset is byte-identical to the first load (extent, role, \
+             bytes, chain)"
+        );
+        assert_eq!(
+            before_load.digest, after_load.digest,
+            "the reload's digest is identical"
+        );
+    }
+    let second_assets: Vec<TextureAsset> =
+        second.iter().map(|loaded| loaded.asset.clone()).collect();
+    attach_mixed(
+        &mut renderer,
+        fixture_program_remapped(&second_assets, &[0, 1, 2]),
+        true,
+    )
+    .expect("the reloaded scene attaches (the replacement retires the drawn generation)");
+    let census_reload = renderer.allocations();
+    // THE EVICTION'S RELEASE LAW (the LIVE census — driver-relative,
+    // content-equal, so platform-uniform): after the replacement the
+    // retired generation's device texture residency is GONE — the
+    // census returns to exactly the pre-eviction value, no
+    // accumulation across generations.
+    assert_eq!(
+        census_reload.texture_bytes, census_attach.texture_bytes,
+        "the eviction released the retired generation's device residency (the LIVE \
+         texture census returns to the pre-eviction value)"
+    );
+    assert_eq!(
+        census_reload.staging_pool_bytes, census_attach.staging_pool_bytes,
+        "the reload reuses the grown staging pool (no second growth)"
+    );
+    assert_eq!(
+        census_reload.staging_pool_growth_events,
+        census_attach.staging_pool_growth_events
+    );
+    println!(
+        "E4: evict+reload census — LIVE texture bytes {} (== the pre-eviction value; \
+         the release law), staging pool {} B unchanged; the replacement's creation \
+         cost (MONOTONIC counts, the retired objects destroyed): samplers +{}, \
+         descriptor pools +{}, sets +{}, device memories +{}",
+        census_reload.texture_bytes,
+        census_reload.staging_pool_bytes,
+        census_reload.samplers - census_attach.samplers,
+        census_reload.descriptor_pools - census_attach.descriptor_pools,
+        census_reload.descriptor_sets - census_attach.descriptor_sets,
+        census_reload.device_memory - census_attach.device_memory
+    );
+    // THE PEAK-STAGING WITNESS (the documented estimate the ledger's
+    // peak-resident-generations census surfaces): during the swap
+    // the retiring and the publishing generation are BOTH resident —
+    // two full copies of the scene's device bytes.
+    let admitted = fixture_program_remapped(&second_assets, &[0, 1, 2])
+        .admit()
+        .expect("the reloaded program admits (device-free)");
+    println!(
+        "E4: the replacement's peak-residency estimate (the ledger's \
+         peak-resident-generations census surface, CPU-side): {} device bytes — \
+         the admitted generation's {} B counted at BOTH sides of the swap",
+        admitted.resident_device_bytes() * 2,
+        admitted.resident_device_bytes()
+    );
+
+    // ---- THE RELOAD COMPARISON, byte-exact at every pose ----
+    for (pose_index, (&aim, before_bytes)) in poses.iter().zip(&before).enumerate() {
+        let after = submit_frame_at(&mut renderer, &mut app, aim);
+        assert_eq!(
+            after.bytes, *before_bytes,
+            "pose {pose_index}: the reloaded generation's capture must be byte-identical \
+             to the pre-eviction capture (the reload comparison)"
+        );
+    }
+    assert_eq!(
+        renderer.stats().validation_errors,
+        0,
+        "the reloaded-scene draw through policy B is validation-clean"
+    );
+    println!(
+        "E4: evict → reload → compare: all {} captures byte-identical ({} B each)",
+        poses.len(),
+        before[0].len()
+    );
+
+    // ---- SAFE REFUSAL + LAST-GOOD RETENTION: a tampered payload
+    // byte must refuse TYPED at the digest check, and the LIVE
+    // scene (the last good) must keep rendering byte-exact — the
+    // failed reload displaces nothing ----
+    let (tamper_artifact, _) = &cooked_paths[0];
+    let original_artifact =
+        std::fs::read(tamper_artifact).expect("the artifact reads for the tamper");
+    let mut tampered = original_artifact.clone();
+    let tamper_offset = tampered.len() - 1;
+    tampered[tamper_offset] ^= 0xff;
+    std::fs::write(tamper_artifact, &tampered).expect("the tampered artifact writes");
+    let refusal = {
+        let manifest = std::fs::read_to_string(&cooked_paths[0].1).expect("the manifest reads");
+        let expected = engine_renderer::cook::manifest_artifact_digest(&manifest)
+            .expect("the manifest's digest row parses");
+        engine_renderer::cook::load_cooked_artifact(tamper_artifact, Some(expected))
+    };
+    match refusal {
+        Err(engine_renderer::cook::CookError::DigestMismatch { embedded, computed }) => {
+            assert_ne!(
+                embedded, computed,
+                "the tampered payload's recomputed digest differs from the embedded one"
+            );
+            println!(
+                "E4: the tampered artifact refuses typed (DigestMismatch — corruption \
+                 named, never a wrong render)"
+            );
+        }
+        other => panic!("the tampered artifact must refuse DigestMismatch (got {other:?})"),
+    }
+    // LAST-GOOD: the live scene renders on, byte-exact, untouched.
+    let last_good = submit_frame_at(&mut renderer, &mut app, poses[2]);
+    assert_eq!(
+        last_good.bytes, before[2],
+        "the last-good scene renders byte-exact after the failed reload"
+    );
+    // The restore closes the loop: the healed disk pair loads again.
+    std::fs::write(tamper_artifact, &original_artifact).expect("the artifact restores");
+    let healed = {
+        let manifest = std::fs::read_to_string(&cooked_paths[0].1).expect("the manifest reads");
+        let expected = engine_renderer::cook::manifest_artifact_digest(&manifest)
+            .expect("the manifest's digest row parses");
+        engine_renderer::cook::load_cooked_artifact(tamper_artifact, Some(expected))
+    };
+    assert!(
+        healed.is_ok(),
+        "the restored artifact loads again (the refusal was \
+         the corruption, never a permanent lockout)"
+    );
+
+    // ---- THE LADDER'S TAIL MEASUREMENTS ----
+    let peak_at_end = peak_resident_kib();
+    let stats = renderer.stats();
+    println!(
+        "E4: ladder tail — peak resident {} → {} → {} KiB (VmHWM where the OS exposes \
+         it; the software rasterizer's device copies are host memory — the peak \
+         includes every duplicate chain form), validation errors {}",
+        peak_at_start
+            .map(|kib| kib.to_string())
+            .unwrap_or_else(|| "unavailable".into()),
+        peak_after_load
+            .map(|kib| kib.to_string())
+            .unwrap_or_else(|| "unavailable".into()),
+        peak_at_end
+            .map(|kib| kib.to_string())
+            .unwrap_or_else(|| "unavailable".into()),
+        stats.validation_errors
+    );
+    println!(
+        "E4: hardware {} ({}, Vulkan {})",
+        stats.gpu_name, stats.device_type, stats.api_version
+    );
+    for (artifact_path, manifest_path) in &cooked_paths {
+        let _ = std::fs::remove_file(artifact_path);
+        let _ = std::fs::remove_file(manifest_path);
+    }
+}
+
+/// The process's current peak resident set (KiB), where the OS
+/// exposes it (Linux /proc/self/status; `None` elsewhere). A
+/// PRINTED measurement for the ladder's host-peak witness — never
+/// an asserted pin, and deliberately UNGATED (no cfg attribute: the
+/// renderer battery's platform-uniformity law, the E2 residency
+/// witness's own shape).
+fn peak_resident_kib() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
 // ---- the four-pass comparison fixture (COOK item 2) ----
 
 /// The comparison scene's constants: a ground plate (world A) + a

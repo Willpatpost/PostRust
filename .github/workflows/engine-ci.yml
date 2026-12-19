@@ -703,7 +703,11 @@ jobs:
           # (platform-uniform, zero cfg gates): MEASURED 459/0/9 at
           # 645d79e9 debug AND release (the workflow's verbatim awk,
           # the logs retained at e2-evidence/renderer-battery-*-final.log).
-          expected=459
+          # (e4 internal-integration, 2026-12-19) The integration
+          # witnesses +2 renderer (name-exact, platform-uniform):
+          # MEASURED 461/0/9-equivalent at 93b537dd both profiles
+          # (the logs retained at e4-evidence/).
+          expected=461
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2180,7 +2184,11 @@ jobs:
           # (platform-uniform, zero cfg gates): MEASURED 459/0/9 at
           # 645d79e9 debug AND release (the workflow's verbatim awk,
           # the logs retained at e2-evidence/renderer-battery-*-final.log).
-          expected=459
+          # (e4 internal-integration, 2026-12-19) The integration
+          # witnesses +2 renderer (name-exact, platform-uniform):
+          # MEASURED 461/0/9-equivalent at 93b537dd both profiles
+          # (the logs retained at e4-evidence/).
+          expected=461
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
@@ -3260,7 +3268,8 @@ jobs:
             MINGW*|MSYS*|CYGWIN*) expected=1122 ;;
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
-          expected_ignored=62
+          # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
+          expected_ignored=63
           expected_results=65
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)

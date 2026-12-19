@@ -508,7 +508,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2210
+aggregate_passed=2212
+# (e4 internal-integration, 2026-12-19) The integration witnesses renderer +2: 816 + 935 + 461 = 2212 (MEASURED at 93b537dd both profiles).
 # (e2 cook-hardening, 2026-12-19) The hardening controls' renderer +9: 816 + 935 + 459 = 2210 (MEASURED 459/0/9 both profiles at 645d79e9).
 # (cook further hop, 2026-12-18) The graphics-B first slice's renderer +11 composed on post-#309 main 76ce2c4b: 816 + 935 + 450 = 2201 (the renderer lease MEASURED 450/0/9 debug+release at 9704183e, re-verified at both hops; the renderer-release leg same lease; the core shard's inputdet 816/745 and persist 935 carried from main).
 # (deauth combined repair, 2026-12-19) The core shard's +6: 807 + 935 + 439 = 2181.
@@ -909,7 +910,7 @@ done
 [ "$heavy_sum_p" -eq 1491 ] && note "the three heavy-group passed pins sum to the current aggregate (1491)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1491"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
-[ "$heavy_sum_i" -eq 83 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (83)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 83"
+[ "$heavy_sum_i" -eq 84 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (84)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 84"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
 [ "$heavy_sum_r" -eq 99 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (99)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 99"

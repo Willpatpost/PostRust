@@ -7858,6 +7858,134 @@ boundary's product disposition (the measured world error 0.26/0.25
 for the sheared-local class is the figure a future ruling would
 threshold on).
 
+## E4-INTERNAL-INTEGRATION — the migration ladder's INTERNAL step: manifest-from-disk → evict → reload → compare, rendered through sampler policy B (2026-12-19, lane-recorded on `ee/internal-integration` off main `1bd9fd6f`; the owner-adopted handoff-21814363's item-5 ruling — the INTERNAL integration experiment dispatched NOW, only project save/load compatibility and public persistence staying gated)
+
+**What this is**: the owner's item-5 ruling dispatches the migration
+ladder's middle rung ahead of format ratification — load the
+manifest from DISK, remove source access, load validated cooked
+assets, render using **B** (PerMaterialSamplers, the owner's
+"B as direction" ruling; the shipped default stays
+ImmutableFirstAsset), evict, reload and compare. This landing is
+that experiment as PERMANENT witnesses: one device test
+(`render_mip_levels`' `cooked_manifests_from_disk_evict_reload…`,
+the established cook device home — no new binary, so no g1
+result-line movement) driving the whole ladder on the pod's
+lavapipe stack, plus two pure cook-reader witnesses (the disk-pair
+round-trip + reload identity; the typed tampering refusals with
+last-good retention). NOTHING persists as project data (every test
+write is a throwaway temp file, removed); the OUTER rungs —
+project save/load compatibility and public persistence — remain
+OWNER-GATED exactly as the brief rules them.
+
+**The RED discipline, honestly**: no defect shape exists at this
+base. The lane's scratch probe ran the whole ladder green at
+`1bd9fd6f` (manifest-from-disk loads; reloads byte-equal; the
+in-renderer replacement after a drawn frame retires the drawn
+generation through the fence-waited retirement gate; the re-render
+byte-exact; the tampered artifact refusing typed; the live scene
+untouched) — the probe's retained log is
+`~/.local/state/opencode/e4-evidence/probe-at-base.log`. The
+witnesses therefore land as the ladder's PERMANENT law (the
+charter's "RED-first WHERE DEFECT SHAPES EXIST" is conditional; the
+E5/E6 lanes had shapes, this one does not — disclosed, not papered
+over).
+
+1. **MANIFEST FROM DISK, SOURCE ACCESS REMOVED.** The authoring
+   half cooks the fixture's three swatches to real artifact +
+   manifest files and DIES (a scoped block — the runtime half holds
+   only the disk PATHS). Each generation reads the manifest FILE
+   and derives its identity check from the manifest's own
+   `artifact-sha256` row (`manifest_artifact_digest` over the
+   read-back text) — no in-memory digest handoff anywhere on the
+   runtime path. The pure witness pins the metadata rows' agreement
+   with the loaded artifact's facts (role, extent, levels — a disk
+   pair whose rows disagreed with its artifact would be a pair
+   defect, not a runtime discrepancy).
+
+2. **RENDER VIA B + THE BYTE-EXACT RELOAD COMPARISON.** The loaded
+   assets attach through the ordinary public experimental entry
+   (`attach_program_experimental`, policy
+   `PerMaterialSamplers`); the close-pose oracles assert each
+   wall's OWN policy over the LOADED bytes (the world walls
+   bilinear, the pixel art nearest at its block-boundary straddle)
+   and the deep-pose oracle asserts the loaded chains' 1×1 level —
+   validation-clean. **EVICT**: the second attach on the live
+   renderer is the ledger's REPLACEMENT — the retirement gate waits
+   the drawn generation's last referencing fences, then releases
+   its device residency (the probe verified a plain lit scene
+   carries none of the five blocking pass families, so the swap
+   after a drawn frame is the SUPPORTED machinery, not luck).
+   **RELOAD**: a second disk generation loads; the witness asserts
+   the assets byte-identical (extent, role, bytes, chain, digest)
+   BEFORE the re-attach. **COMPARE**: all three pose captures
+   (close, mid-sweep, deep) BYTE-IDENTICAL across the evict/reload
+   boundary — the charter's verify-item, drawn end to end.
+
+3. **THE EVICTION'S RELEASE LAW (the LIVE census).** After the
+   replacement the device texture census returns EXACTLY the
+   pre-eviction value (no accumulation across generations) and the
+   staging pool is REUSED (capacity and growth events unchanged) —
+   both live, content-relative laws, platform-uniform. The
+   replacement's creation cost is printed as MONOTONIC deltas
+   (samplers +2, descriptor pools +1, sets +3, device memories
+   +5/+6 run-to-run — the retired objects destroyed, the counters
+   creation-only by design); the CPU-side peak-residency estimate
+   (the admitted generation's `resident_device_bytes` at BOTH
+   sides of the swap — 67,360 B for this fixture) prints as the
+   ledger's own peak-resident-generations census surface.
+
+4. **SAFE REFUSAL + LAST-GOOD RETENTION.** A tampered payload byte
+   refuses `DigestMismatch` typed (corruption named, never a wrong
+   render); the pure witness adds the manifest digest-row tamper
+   refusing `IdentityMismatch` (the registry no longer vouches for
+   the intact artifact) and the restore closing the loop (the
+   healed pair loads again, byte-identical to the last good).
+   The failed reload displaces NOTHING: the LIVE scene renders on,
+   byte-exact, after the refusal — the retention the charter's
+   "continued access to the last good asset" names, drawn.
+
+5. **THE RESIDENCY MEASUREMENTS (AGENTS priority 6, the charter's
+   witness set).** The duplicate-chain census, exact and asserted:
+   the PAYLOAD is the level set the device receives (level 0 IS
+   the base); the parsed host form retains the base TWICE for
+   chain-bearing assets (`asset.bytes` beside the chain's own
+   level 0 — 21,760 B duplicated on this fixture; the
+   single-level asset is not duplicated); the artifact bytes
+   equal payload + 72 B header + 24 B per level row (33,608 B on
+   disk — the cold copy). The attach census: device texture bytes
+   51,968 (floor 8,192 + scene-side 43,776 = payload 33,056 + the
+   device's own image padding and staging tails 10,720 — printed,
+   never pinned: driver-territory), exactly one texture allocation
+   per asset (asserted), staging pool 65,536 B power-of-two
+   covering the 33,056 B batch (asserted), permanent staging tail
+   0 B (the pooled batch). The host peak prints as VmHWM at the
+   ladder's points (3,072 → 4,608 after the loads → 107,520 KiB at
+   the tail — the software rasterizer's device copies are host
+   memory, so the peak includes every duplicate chain form;
+   run-order movable, never asserted).
+
+**Counts (the lease relayed, the pins the ORCHESTRATOR's)**: the
+renderer lib 377 → **379** (+2 name-exact: the disk-pair round
+trip + the typed tampering refusals; platform-uniform, zero cfg
+gates) — the workflow's two renderer package pins compose
+459 → **461**. The device ladder rides `render_mip_levels`'s
+existing `#[ignore]`d device set: **g1's ignored 59 → 60**
+(+1 platform-uniform; passed and result lines UNMOVED — no new
+binary, no new pure test in the g1 surface). The heavy aggregate
+(the passed sum) UNMOVED at 1490. All measured with the workflow's
+verbatim g1 command + its own awk (`render_mip_levels` present in
+the leg; the log retained at
+`~/.local/state/opencode/e4-evidence/g1-measured-at-head.log`).
+
+**The owner-gated next decisions**: the ladder's OUTER rungs —
+project save/load compatibility and public persistence (the
+brief's exact gate: conditional on the corrected format, itself
+awaiting the E2 layout ratification); the sampler default
+promotion (E3's separate sign-off); any residency budget derived
+from these figures (the read-cap ruling's "until measured
+residency and peak allocations justify a change" — these are the
+internal-step measurements; the owner rigs the physical class).
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
