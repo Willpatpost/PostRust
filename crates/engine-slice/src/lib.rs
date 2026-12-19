@@ -117,6 +117,7 @@ pub mod store;
 pub mod sustained_load;
 #[cfg(test)]
 mod test_allocations;
+pub mod timeline;
 #[cfg(feature = "presentation")]
 pub mod window_demo;
 pub mod worker;
