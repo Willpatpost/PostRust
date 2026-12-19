@@ -3266,7 +3266,8 @@ jobs:
           # the ignored-sum 80 -> 83; the result-sum 99 -> 100; the
           # target census 87 -> 88.
           # (street chain hop, 2026-12-19) composed onto post-#320 main 8ad0fbb9 (main's 1128 [the E8 +1] + the street's +4): the composed pin 1132 / Win 1126; the ignored 63+3 = 66; the results 66 composes (both sides measured; the CI count gates verify).
-          expected=1132
+          # (street cascade hop 2, 2026-12-19) onto post-#321 main e779a488 (main's 1135 + the street's +4): the composed pin 1139 / Win 1133; the ignored 63+3 = 66; the results 66 composes (both sides measured; the CI count gates verify).
+          expected=1139
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3285,7 +3286,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1126 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1133 ;;
           esac
           expected_ignored=66
           expected_results=66
