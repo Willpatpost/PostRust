@@ -2575,6 +2575,161 @@ mod tests {
         )
     }
 
+    /// The cell-max over two matrices (the orientation metric's own
+    /// form — the redo batteries' local closure, hoisted to the helper
+    /// level so the D3 lane's batteries measure through the SAME
+    /// methodology as the trsexp batteries' inline closures (one
+    /// methodology, no divergent twins; the fold order is the redo
+    /// closure's own: columns outer, rows inner — the hoisted form is
+    /// bit-identical to it, pinned by the boundary integrity check in
+    /// the D3 grid battery).
+    fn trs_cell_max(a: &crate::math::Mat4, b: &crate::math::Mat4) -> f32 {
+        let mut worst = 0.0f32;
+        for column in 0..4 {
+            for row in 0..4 {
+                worst = worst.max((a[column][row] - b[column][row]).abs());
+            }
+        }
+        worst
+    }
+
+    /// The linear part's per-pair normalized column-dot (the shear
+    /// metric's own form, SCALE-SAFE through `scale_safe_cosine`; the
+    /// hoisted redo closure's exact fold — the affine w row
+    /// contributes zeros and is excluded).
+    fn trs_shear_of(m: &crate::math::Mat4) -> f32 {
+        let column = |index: usize| [m[index][0], m[index][1], m[index][2]];
+        [(0, 1), (0, 2), (1, 2)]
+            .iter()
+            .fold(0.0f32, |worst, (a, b)| {
+                worst.max(scale_safe_cosine(&column(*a), &column(*b)).abs())
+            })
+    }
+
+    /// The linear part's normalized-column matrix (the orientation
+    /// metric's world-frame form, SCALE-SAFE norms — the hoisted redo
+    /// closure's own construction; the translation column stays the
+    /// identity's, so the cell-max over the normalized pair carries
+    /// the LINEAR part's orientation exactly — the redo closures'
+    /// own linear-only loop and this form read the same nine values).
+    fn trs_normalize_columns(m: &crate::math::Mat4) -> crate::math::Mat4 {
+        let mut normalized = crate::math::identity();
+        for column in 0..3 {
+            let norm = scale_safe_norm(&[m[column][0], m[column][1], m[column][2]]);
+            for row in 0..3 {
+                normalized[column][row] = m[column][row] / norm;
+            }
+        }
+        normalized
+    }
+
+    /// The same-frame shear divergence between two matrices — the
+    /// per-pair absolute difference, max over the three column pairs
+    /// (the controls closure's own form: the un-holdable shear
+    /// REAPPEARS in the world per pair, never cancelling across
+    /// pairs; the i2 battery's max-then-difference form —
+    /// `|shear(a) − shear(b)|` — stays in its own closure, the two
+    /// forms differing exactly when the pairs' cosines diverge
+    /// non-uniformly).
+    fn trs_world_shear_between(a: &crate::math::Mat4, b: &crate::math::Mat4) -> f32 {
+        let column = |m: &crate::math::Mat4, index: usize| {
+            [m[index][0], m[index][1], m[index][2]]
+        };
+        let mut worst = 0.0f32;
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            worst = worst.max(
+                (scale_safe_cosine(&column(a, i), &column(a, j))
+                    - scale_safe_cosine(&column(b, i), &column(b, j)))
+                    .abs(),
+            );
+        }
+        worst
+    }
+
+    /// The same-frame saved-form reconstruction figures for ONE
+    /// reparent case (the D3 lane's measurement unit — the redo
+    /// batteries' calculation, hoisted): the old world W = P_p·L, the
+    /// candidate local L′ = P_q⁻¹·W under the analytic inverse (the
+    /// matrix-recompute stage's own arithmetic), the ACTUAL saved-form
+    /// decomposition + rebuild through `local_transform_matrix`, and
+    /// the rebuilt world P_q·rebuilt against the original — position
+    /// (∞-norm), orientation (normalized-column cell-max), scale
+    /// (per-axis column-norm, absolute and relative), shear
+    /// (the per-pair normalized column-dot divergence —
+    /// [`trs_world_shear_between`]). The matrices ride along so a
+    /// DESCENDANT measurement can compose through the same rebuilt
+    /// chord without recomputation. All diagnostic-only; NOTHING
+    /// enforced.
+    struct TrsRebuildFigures {
+        local_shear: f32,
+        world_position: f32,
+        world_orientation: f32,
+        world_scale: f32,
+        world_scale_relative: f32,
+        world_shear: f32,
+        world: crate::math::Mat4,
+        rebuilt: crate::math::Mat4,
+        parent_q: crate::math::Mat4,
+    }
+
+    /// One saved-form reconstruction measurement. Both parents'
+    /// translations, rotations and scales are caller-authored; the
+    /// child carries unit scale (the correction-local convention the
+    /// redo batteries use — the local scale the rule cares about lives
+    /// in the candidate local, not the child's).
+    fn trs_saved_form_rebuild(
+        p_p: &[f32; 3],
+        r_p: &[f32; 3],
+        s_p: &[f32; 3],
+        p_q: &[f32; 3],
+        r_q: &[f32; 3],
+        s_q: &[f32; 3],
+        child_t: &[f32; 3],
+        child_r: &[f32; 3],
+    ) -> TrsRebuildFigures {
+        let parent_p = super::local_transform_matrix(p_p, r_p, s_p);
+        let parent_q = super::local_transform_matrix(p_q, r_q, s_q);
+        let child = super::local_transform_matrix(child_t, child_r, &[1.0; 3]);
+        let world = crate::math::mul(&parent_p, &child);
+        let inverse = trs_inverse(p_q, r_q, s_q);
+        let local_prime = crate::math::mul(&inverse, &world);
+        let local_shear = trs_shear_of(&local_prime);
+        let (stored_t, stored_euler, stored_scale, _) = trs_decompose_to_stored(&local_prime);
+        let rebuilt = super::local_transform_matrix(&stored_t, &stored_euler, &stored_scale);
+        let rebuilt_world = crate::math::mul(&parent_q, &rebuilt);
+        let world_position = (rebuilt_world[3][0] - world[3][0])
+            .abs()
+            .max((rebuilt_world[3][1] - world[3][1]).abs())
+            .max((rebuilt_world[3][2] - world[3][2]).abs());
+        let world_orientation =
+            trs_cell_max(&trs_normalize_columns(&rebuilt_world), &trs_normalize_columns(&world));
+        let column = |m: &crate::math::Mat4, index: usize| {
+            [m[index][0], m[index][1], m[index][2]]
+        };
+        let mut world_scale = 0.0f32;
+        let mut world_scale_relative = 0.0f32;
+        for index in 0..3 {
+            let rebuilt_norm = scale_safe_norm(&column(&rebuilt_world, index));
+            let world_norm = scale_safe_norm(&column(&world, index));
+            let difference = (rebuilt_norm - world_norm).abs();
+            world_scale = world_scale.max(difference);
+            world_scale_relative =
+                world_scale_relative.max(difference / world_norm.max(f32::MIN_POSITIVE));
+        }
+        let world_shear = trs_world_shear_between(&rebuilt_world, &world);
+        TrsRebuildFigures {
+            local_shear,
+            world_position,
+            world_orientation,
+            world_scale,
+            world_scale_relative,
+            world_shear,
+            world,
+            rebuilt,
+            parent_q,
+        }
+    }
+
     /// WITNESS (the staged TRS core — the local matrix form):
     /// local = T × R × S — the rotation's basis columns scaled by
     /// their per-axis factors, the translation in the fourth
@@ -3840,6 +3995,688 @@ mod tests {
         assert_eq!(reapply.translation, [-9.0, 0.0, 0.0]);
         service.close().unwrap();
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// WITNESS (the D3 lane — the owner's 2026-12-19 desktop
+    /// falsification reproduced as executable measurement; the
+    /// handoff's D3 record verbatim: "Add the scale-1,000 parent with
+    /// child roll 0.00001 rad to diagnostics. Local shear near 0.01
+    /// produced orientation component error 0.995 and scale error 9.05
+    /// despite zero translation error. Reject the proposed 0.1–0.3 and
+    /// ratio guards."). The proposed shear window is FALSIFIED at its
+    /// own lower bound — the breakage lives at shear ≈ 0.01, ten times
+    /// below the window's 0.1 floor — and the amplification (the world
+    /// error ≈ the local shear × the parent's own axis ratio R) kills
+    /// the window AND the ratio predicate together: at fixed shear the
+    /// error grows ×10 per ×10 of R (the amplification grid in
+    /// `trsexp_d3_the_amplification_grid_bounds_and_descendants`
+    /// measures it), so no (shear, ratio) magnitude pair is safe.
+    ///
+    /// THE MECHANISM the witness pins (the analytic derivation; every
+    /// figure below is measured, never quoted): θ = 1e-5 (the child's
+    /// roll), R = 1000 (the new parent's X axis). The candidate local
+    /// L′ = P_q⁻¹·W carries the roll SHEARED by the non-uniform scale
+    /// — the columns (cosθ/R, sinθ) and (−sinθ/R, cosθ); the
+    /// normalized column-dot reads θR = 0.01 (the local shear). The
+    /// YXZ Euler extraction reads that shear as a ROLL of ≈ 0.01 rad
+    /// (the atan2 on the shear-contaminated column-0 y entry); the
+    /// rebuild re-amplifies the roll through the
+    /// parent's 1000× axis — the world's column 1 becomes
+    /// (−R·sin ρ, cos ρ) ≈ (−9.9998, 0.99995) where the original world
+    /// carried (−θ, 1): the normalized orientation error
+    /// 9.9998/√(9.9998² + 0.99995²) ≈ 0.995, the per-axis scale error
+    /// √(9.9998² + 0.99995²) − 1 ≈ 9.05, and the translation column
+    /// EXACT (S·S⁻¹ = I on the translation path — the owner's "zero
+    /// translation error"). A window predicate at 0.1 ADMITS this
+    /// reparent with its world three orders past the ratified 1e-3
+    /// tolerance.
+    #[test]
+    fn trsexp_d3_the_owner_scale_1000_witness_falsifies_the_window() {
+        let figures = trs_saved_form_rebuild(
+            &[10.0, -5.0, 3.0],
+            &[0.0; 3],
+            &[1.0; 3],
+            &[10.0, -5.0, 3.0],
+            &[0.0; 3],
+            &[1000.0, 1.0, 1.0],
+            &[1.25, 0.5, -1.5],
+            &[0.0, 0.0, 1e-5],
+        );
+        println!(
+            "TRSEXP-D3 OWNER WITNESS (scale-1000 parent, roll 1e-5): local shear={:e} \
+             | world pos={:e} ori={:e} scale={:e} (rel {:e}) shear={:e}",
+            figures.local_shear,
+            figures.world_position,
+            figures.world_orientation,
+            figures.world_scale,
+            figures.world_scale_relative,
+            figures.world_shear
+        );
+        // The owner's digits, reproduced. The pins carry a
+        // half-unit-at-the-reported-digit margin: the owner's figures
+        // are three significant digits (0.01 / 0.995 / 9.05); the
+        // battery measures theirs and pins within the reported
+        // precision — the derivation above predicts each to the last
+        // reported digit, and the run either confirms or corrects.
+        assert!(
+            (figures.local_shear - 0.01).abs() < 1e-6,
+            "the owner's witness: the candidate-local shear reads {} (θR = 1e-5 × 1000 = \
+             0.01 — the construction's own figure)",
+            figures.local_shear
+        );
+        assert!(
+            (figures.world_orientation - 0.995).abs() < 5e-4,
+            "the owner's witness: the orientation component error reads {} (the reported \
+             0.995 — the derivation's 9.9998/√100.996)",
+            figures.world_orientation
+        );
+        assert!(
+            (figures.world_scale - 9.05).abs() < 5e-3,
+            "the owner's witness: the per-axis scale error reads {} (the reported 9.05 — \
+             the derivation's √100.996 − 1)",
+            figures.world_scale
+        );
+        assert!(
+            figures.world_position < 1e-5,
+            "the owner's witness: the translation column survives (S·S⁻¹ = I; measured \
+             f32-noise {} — the owner's \"zero translation error\")",
+            figures.world_position
+        );
+        // THE FALSIFICATION ITSELF (the owner's rejection, made
+        // executable): the breakage lives BELOW the proposed 0.1–0.3
+        // window's own lower bound — the shear 0.01 is a tenth of the
+        // floor, yet the rebuilt world diverges at least a hundredfold
+        // past the ratified 1e-3 per-axis class. The window predicate
+        // at 0.1 admits this reparent.
+        assert!(
+            figures.local_shear < 0.1,
+            "the falsified window: the shear {} sits BELOW the proposed 0.1 lower bound — \
+             the window's exclusion zone misses the breakage entirely",
+            figures.local_shear
+        );
+        assert!(
+            figures.world_orientation.max(figures.world_scale) > 100.0e-3,
+            "the falsified window: the rebuilt world diverges at least 100× the ratified \
+             1e-3 per-axis class (ori {}, scale {}) despite the shear sitting below the \
+             window's floor",
+            figures.world_orientation,
+            figures.world_scale
+        );
+    }
+
+    /// MEASUREMENT (the D3 lane — the rule inputs the owner's charter
+    /// demands BEFORE any enforcement: "Measure saved-form
+    /// reconstruction at bounds and descendants. Return a measured
+    /// rule before enforcement."). Four arms, all diagnostic-only,
+    /// NOTHING enforced — the DECISIONS record names the measured rule
+    /// for the owner's ratification:
+    ///
+    /// (A) THE AMPLIFICATION GRID — the falsification of BOTH rejected
+    ///     predicates as ONE law: the world reconstruction error
+    ///     tracks x = shear × R (the parent's own axis ratio),
+    ///     saturating at orientation x/√(1+x²) and scale √(1+x²)−1. At
+    ///     FIXED shear the error grows with R (no ratio predicate
+    ///     carries signal — the owner's falsified axis); the owner's
+    ///     own cell (R = 1000, shear 0.01) gates the top corner
+    ///     digit-exact against the witness battery's pins, and the
+    ///     construction re-measured at k = 2⁻³⁴ and 2⁴⁰ pins the
+    ///     UNITS-INVARIANCE of the breakage (the B3 units law extended
+    ///     to the owner's witness — a magnitude predicate of any kind
+    ///     misses it).
+    ///
+    /// (B) THE DESCENDANTS — the production door's 1e-3 subtree
+    ///     tolerance covers the members' TRANSLATION today; the
+    ///     saved-form measurement extends to the full linear part: the
+    ///     grandchild's world through the rebuilt chord
+    ///     (P_q·rebuilt·G) against the original (world·G), at BOTH
+    ///     offsets — an X-offset grandchild (reading column 0, the
+    ///     column the spurious roll leaves intact: the position stays
+    ///     exact while the linear breakage compounds verbatim) and a
+    ///     Y-offset grandchild (reading column 1, the broken column:
+    ///     the position swings by radius × error — the breakage the
+    ///     translation-only door measures as ZERO reaches the
+    ///     descendants as macroscopic displacement). The legitimate
+    ///     descendant control (a uniform (2,2,2) parent, the rotated
+    ///     child, translation-only grandchildren at both offsets): the
+    ///     child AND both descendants' worlds preserved through the
+    ///     saved form under the anchor 1e-3.
+    ///
+    /// (C) THE CORRIDOR — the legitimate classes re-measured through
+    ///     the SAME saved-form comparison (the bounds the measured
+    ///     rule will bound): the uniform change (the B3 control's own
+    ///     construction at k = 1 — digit-pinned against the recorded
+    ///     figures, the hoisted helper's integrity check — and at the
+    ///     mm↔m extremes 2⁻³⁴/2⁴⁰, the ratio-guard falsification's
+    ///     legitimate side), the quarter-turn, the pitch singularities
+    ///     ±π/2 and their 1e-3 neighbours, the clean reflection. Every
+    ///     legitimate cell must read under the anchor 1e-3 on the
+    ///     DIMENSIONLESS figures — the proposed rule's teeth: it
+    ///     refuses NOTHING measured legitimate, at every unit. The
+    ///     mm↔m arm additionally pins the bounds' own FINDING: the
+    ///     absolute POSITION class is NOT units-invariant (at
+    ///     k = 2⁴⁰ the coordinate magnitudes carry ~ulp(coord) ≈ 1e6
+    ///     into the position difference while the dimensionless figures
+    ///     stay at the noise floor) — a future rule's position bound
+    ///     must be relative or scoped to the ratified coordinate class.
+    ///
+    /// (D) THE BROKEN SIDE — the (2,1,1)×45° boundary class through
+    ///     the hoisted helper (digit-pinned against the baseline's own
+    ///     figures — the second integrity check), and the owner's
+    ///     witness beside it: both read orders past the anchor.
+    #[test]
+    fn trsexp_d3_the_amplification_grid_bounds_and_descendants() {
+        // (A) THE AMPLIFICATION GRID.
+        for ratio in [10.0f32, 100.0, 1000.0] {
+            let mut previous_orientation = None;
+            for shear in [1e-4f32, 1e-3, 1e-2] {
+                let theta = shear / ratio;
+                let figures = trs_saved_form_rebuild(
+                    &[10.0, -5.0, 3.0],
+                    &[0.0; 3],
+                    &[1.0; 3],
+                    &[10.0, -5.0, 3.0],
+                    &[0.0; 3],
+                    &[ratio, 1.0, 1.0],
+                    &[1.25, 0.5, -1.5],
+                    &[0.0, 0.0, theta],
+                );
+                let amplification = shear * ratio;
+                println!(
+                    "TRSEXP-D3 GRID ratio={ratio:e} shear={shear:e} (theta={theta:e}, \
+                     shear×ratio={amplification:e}): world pos={:e} ori={:e} scale={:e} \
+                     (rel {:e}) shear={:e}",
+                    figures.world_position,
+                    figures.world_orientation,
+                    figures.world_scale,
+                    figures.world_scale_relative,
+                    figures.world_shear
+                );
+                assert!(
+                    figures.world_orientation.is_finite() && figures.world_scale.is_finite(),
+                    "the grid cell ratio={ratio:e} shear={shear:e} produced non-finite \
+                     figures (the scale-safe helpers' own contract)"
+                );
+                // The owner's top corner: the (ratio 1000, shear 0.01)
+                // cell IS the witness battery's construction — gated
+                // digit-exact against the same pins (the two batteries
+                // measure ONE witness).
+                if ratio == 1000.0 && (shear - 1e-2).abs() < 1e-12 {
+                    assert!(
+                        (figures.world_orientation - 0.995).abs() < 5e-4
+                            && (figures.world_scale - 9.05).abs() < 5e-3,
+                        "the grid's top corner is the owner's witness cell: ori {}, scale {}",
+                        figures.world_orientation,
+                        figures.world_scale
+                    );
+                }
+                // Monotonicity along the RATIO axis at fixed shear: the
+                // error grows with the parent's own axis ratio — no
+                // ratio predicate carries signal (the owner's
+                // falsified axis, measured).
+                if let Some(previous) = previous_orientation {
+                    assert!(
+                        figures.world_orientation > previous,
+                        "the grid at shear={shear:e}: the orientation error must grow with \
+                         the ratio ({} after {previous:e})",
+                        figures.world_orientation
+                    );
+                }
+                previous_orientation = Some(figures.world_orientation);
+            }
+        }
+        // THE UNITS-INVARIANCE OF THE FALSIFICATION: the owner's
+        // construction with the whole configuration scaled by k — the
+        // shear, the orientation and the scale errors are
+        // dimensionless; a change of units must not move them (the B3
+        // units law extended to the owner's witness: the breakage is
+        // the boundary's own at EVERY unit). The position figure is
+        // deliberately NOT pinned here (world units scale with k by
+        // construction — the dimensionless figures are the law).
+        for k in [2.0f32.powi(-34), 2.0f32.powi(40)] {
+            let figures = trs_saved_form_rebuild(
+                &[10.0 * k, -5.0 * k, 3.0 * k],
+                &[0.0; 3],
+                &[1.0; 3],
+                &[10.0 * k, -5.0 * k, 3.0 * k],
+                &[0.0; 3],
+                &[1000.0 * k, k, k],
+                &[1.25 * k, 0.5 * k, -1.5 * k],
+                &[0.0, 0.0, 1e-5],
+            );
+            println!(
+                "TRSEXP-D3 OWNER WITNESS k={k:e}: local shear={:e} | world ori={:e} \
+                 scale={:e} (rel {:e}) shear={:e}",
+                figures.local_shear,
+                figures.world_orientation,
+                figures.world_scale,
+                figures.world_scale_relative,
+                figures.world_shear
+            );
+            assert!(
+                (figures.local_shear - 0.01).abs() < 1e-6
+                    && (figures.world_orientation - 0.995).abs() < 5e-4
+                    && (figures.world_scale - 9.05).abs() < 5e-3,
+                "the owner's witness at k={k:e} must reproduce the boundary's own figures \
+                 (shear {}, ori {}, scale {}) — the breakage is units-invariant",
+                figures.local_shear,
+                figures.world_orientation,
+                figures.world_scale
+            );
+        }
+        // (B) THE DESCENDANTS — the owner's construction with a
+        // grandchild under the reparented child: the saved-form
+        // measurement of the descendant's composed world through the
+        // rebuilt chord (P_q·rebuilt·G) against the original
+        // (world·G) — the shape the parent edge's breakage reaches the
+        // rest of the subtree in. TWO cells: an X-offset grandchild
+        // (its offset reads column 0 — the column the spurious roll
+        // leaves intact) and a Y-offset grandchild (its offset reads
+        // column 1 — the broken column): the first shows the
+        // linear-part breakage compounding verbatim, the second the
+        // POSITION compounding (radius × error) the translation-only
+        // door measures as zero.
+        let owner = trs_saved_form_rebuild(
+            &[10.0, -5.0, 3.0],
+            &[0.0; 3],
+            &[1.0; 3],
+            &[10.0, -5.0, 3.0],
+            &[0.0; 3],
+            &[1000.0, 1.0, 1.0],
+            &[1.25, 0.5, -1.5],
+            &[0.0, 0.0, 1e-5],
+        );
+        // The same-frame descendant figures between a rebuilt chord
+        // and the original chord — the child cell's four-figure suite
+        // applied to the chord pair.
+        let chord_figures =
+            |rebuilt_chord: &crate::math::Mat4, original_chord: &crate::math::Mat4| {
+                let position = (rebuilt_chord[3][0] - original_chord[3][0])
+                    .abs()
+                    .max((rebuilt_chord[3][1] - original_chord[3][1]).abs())
+                    .max((rebuilt_chord[3][2] - original_chord[3][2]).abs());
+                let orientation = trs_cell_max(
+                    &trs_normalize_columns(rebuilt_chord),
+                    &trs_normalize_columns(original_chord),
+                );
+                let column = |m: &crate::math::Mat4, index: usize| {
+                    [m[index][0], m[index][1], m[index][2]]
+                };
+                let mut scale = 0.0f32;
+                for index in 0..3 {
+                    scale = scale.max(
+                        (scale_safe_norm(&column(rebuilt_chord, index))
+                            - scale_safe_norm(&column(original_chord, index)))
+                            .abs(),
+                    );
+                }
+                let shear = trs_world_shear_between(rebuilt_chord, original_chord);
+                (position, orientation, scale, shear)
+            };
+        let descendant_rebuilt = |g: &crate::math::Mat4, owner: &TrsRebuildFigures| {
+            crate::math::mul(&crate::math::mul(&owner.parent_q, &owner.rebuilt), g)
+        };
+        // CELL 1: the X offset (column 0 — intact under the spurious
+        // roll). The column-0 law: the child's position is exact and
+        // the spurious roll's sin·s reproduces the original sin θ to
+        // the ulp in column 0 — the X-offset descendant's position
+        // stays exact while the linear-part breakage compounds
+        // verbatim through the chord.
+        let grandchild_x = super::local_transform_matrix(&[0.5, 0.0, 0.0], &[0.0; 3], &[1.0; 3]);
+        let (
+            descendant_x_position,
+            descendant_x_orientation,
+            descendant_x_scale,
+            descendant_x_shear,
+        ) = chord_figures(
+            &descendant_rebuilt(&grandchild_x, &owner),
+            &crate::math::mul(&owner.world, &grandchild_x),
+        );
+        println!(
+            "TRSEXP-D3 DESCENDANT X-OFFSET (grandchild [0.5,0,0] — the offset reads \
+             column 0, the column the spurious roll leaves intact): pos={:e} ori={:e} \
+             scale={:e} shear={:e} (the child's own pos={:e} ori={:e} scale={:e} \
+             shear={:e})",
+            descendant_x_position,
+            descendant_x_orientation,
+            descendant_x_scale,
+            descendant_x_shear,
+            owner.world_position,
+            owner.world_orientation,
+            owner.world_scale,
+            owner.world_shear
+        );
+        assert!(
+            descendant_x_position < 1e-5
+                && (descendant_x_orientation - owner.world_orientation).abs() < 1e-6
+                && (descendant_x_scale - owner.world_scale).abs() < 1e-6
+                && (descendant_x_shear - owner.world_shear).abs() < 1e-6,
+            "the X-offset descendant: the position stays exact ({}) while the linear \
+             breakage compounds verbatim (ori {} vs {}, scale {} vs {}, shear {} vs {})",
+            descendant_x_position,
+            descendant_x_orientation,
+            owner.world_orientation,
+            descendant_x_scale,
+            owner.world_scale,
+            descendant_x_shear,
+            owner.world_shear
+        );
+        // CELL 2: the Y offset (column 1 — the broken column). The
+        // descendant's world position swings by radius × error: the
+        // breakage the translation-only door measures as ZERO reaches
+        // the descendants as macroscopic displacement (the handoff's
+        // "descendants" item, measured in its strongest form).
+        let grandchild_y = super::local_transform_matrix(&[0.0, 0.5, 0.0], &[0.0; 3], &[1.0; 3]);
+        let (
+            descendant_y_position,
+            descendant_y_orientation,
+            descendant_y_scale,
+            descendant_y_shear,
+        ) = chord_figures(
+            &descendant_rebuilt(&grandchild_y, &owner),
+            &crate::math::mul(&owner.world, &grandchild_y),
+        );
+        println!(
+            "TRSEXP-D3 DESCENDANT Y-OFFSET (grandchild [0,0.5,0] — the offset reads \
+             column 1, the broken column): pos={:e} ori={:e} scale={:e} shear={:e} (the \
+             child's own pos={:e})",
+            descendant_y_position,
+            descendant_y_orientation,
+            descendant_y_scale,
+            descendant_y_shear,
+            owner.world_position
+        );
+        assert!(
+            descendant_y_position > 1.0
+                && (descendant_y_orientation - owner.world_orientation).abs() < 1e-6,
+            "the Y-offset descendant's position swings by radius × error ({}) — the \
+             breakage the translation-only door sees as ZERO (the child's own pos {}) \
+             reaches the descendants as macroscopic displacement; the orientation \
+             carries verbatim ({})",
+            descendant_y_position,
+            owner.world_position,
+            descendant_y_orientation
+        );
+        // THE LEGITIMATE DESCENDANT CONTROL: a uniform (2,2,2) parent,
+        // the rotated child [0.3,0.4,0.5], translation-only grandchildren
+        // at BOTH offsets — the child AND both descendants' worlds
+        // preserved through the saved form under the anchor 1e-3 (the
+        // proposed rule refuses nothing legitimate, descendants
+        // included, at every offset).
+        let uniform = trs_saved_form_rebuild(
+            &[10.0, -5.0, 3.0],
+            &[0.0; 3],
+            &[1.0; 3],
+            &[10.0, -5.0, 3.0],
+            &[0.0; 3],
+            &[2.0; 3],
+            &[1.25, 0.5, -1.5],
+            &[0.3, 0.4, 0.5],
+        );
+        let uniform_grandchild_x =
+            super::local_transform_matrix(&[0.5, 0.0, 0.0], &[0.0; 3], &[1.0; 3]);
+        let uniform_grandchild_y =
+            super::local_transform_matrix(&[0.0, 0.5, 0.0], &[0.0; 3], &[1.0; 3]);
+        let (
+            uniform_descendant_x_position,
+            uniform_descendant_x_orientation,
+            uniform_descendant_x_scale,
+            uniform_descendant_x_shear,
+        ) = chord_figures(
+            &descendant_rebuilt(&uniform_grandchild_x, &uniform),
+            &crate::math::mul(&uniform.world, &uniform_grandchild_x),
+        );
+        let (
+            uniform_descendant_y_position,
+            uniform_descendant_y_orientation,
+            uniform_descendant_y_scale,
+            uniform_descendant_y_shear,
+        ) = chord_figures(
+            &descendant_rebuilt(&uniform_grandchild_y, &uniform),
+            &crate::math::mul(&uniform.world, &uniform_grandchild_y),
+        );
+        println!(
+            "TRSEXP-D3 LEGITIMATE DESCENDANT CONTROL (uniform (2,2,2), rotated child, \
+             translation-only grandchildren at both offsets): child pos={:e} ori={:e} | \
+             X-descendant pos={:e} ori={:e} | Y-descendant pos={:e} ori={:e}",
+            uniform.world_position,
+            uniform.world_orientation,
+            uniform_descendant_x_position,
+            uniform_descendant_x_orientation,
+            uniform_descendant_y_position,
+            uniform_descendant_y_orientation
+        );
+        assert!(
+            uniform.world_position < 1e-3
+                && uniform.world_orientation < 1e-3
+                && uniform.world_scale < 1e-3
+                && uniform.world_shear < 1e-3
+                && uniform_descendant_x_position < 1e-3
+                && uniform_descendant_x_orientation < 1e-3
+                && uniform_descendant_x_scale < 1e-3
+                && uniform_descendant_x_shear < 1e-3
+                && uniform_descendant_y_position < 1e-3
+                && uniform_descendant_y_orientation < 1e-3
+                && uniform_descendant_y_scale < 1e-3
+                && uniform_descendant_y_shear < 1e-3,
+            "the legitimate descendant control must preserve the child AND both \
+             descendants' worlds through the saved form under the anchor 1e-3: child \
+             ({}, {}, {}, {}), X-descendant ({}, {}, {}, {}), Y-descendant ({}, {}, {}, \
+             {})",
+            uniform.world_position,
+            uniform.world_orientation,
+            uniform.world_scale,
+            uniform.world_shear,
+            uniform_descendant_x_position,
+            uniform_descendant_x_orientation,
+            uniform_descendant_x_scale,
+            uniform_descendant_x_shear,
+            uniform_descendant_y_position,
+            uniform_descendant_y_orientation,
+            uniform_descendant_y_scale,
+            uniform_descendant_y_shear
+        );
+        // (C) THE CORRIDOR — the legitimate classes through the SAME
+        // saved-form comparison. The corridor's assertion is on the
+        // DIMENSIONLESS figures (orientation, per-axis absolute scale,
+        // shear) at EVERY unit — the units-invariant law; the POSITION
+        // component's unit-dependence is its own measured arm below
+        // (the bounds' own finding).
+        let mut legitimate_worst = 0.0f32;
+        let mut note = |name: &str, figures: &TrsRebuildFigures| {
+            let dimensionless = figures
+                .world_orientation
+                .max(figures.world_scale)
+                .max(figures.world_shear);
+            println!(
+                "TRSEXP-D3 LEGITIMATE {name}: dimensionless worst={dimensionless:e} (pos \
+                 {:e} ori {:e} scale {:e} shear {:e})",
+                figures.world_position,
+                figures.world_orientation,
+                figures.world_scale,
+                figures.world_shear
+            );
+            assert!(
+                dimensionless < 1e-3,
+                "the legitimate class {name} must stay under the anchor 1e-3 on the \
+                 dimensionless figures — the proposed rule refuses nothing measured \
+                 legitimate, at every unit: worst {dimensionless:e}",
+            );
+            legitimate_worst = legitimate_worst.max(dimensionless);
+        };
+        let uniform_control = trs_saved_form_rebuild(
+            &[10.0, -5.0, 3.0],
+            &[0.3, 0.4, 0.5],
+            &[1.0; 3],
+            &[10.0, -5.0, 3.0],
+            &[0.3, 0.4, 0.5],
+            &[2.0; 3],
+            &[1.25, 0.5, -1.5],
+            &[0.2, 0.3, 0.4],
+        );
+        note("uniform-2 (the B3 control's own construction)", &uniform_control);
+        // The hoisted helper's INTEGRITY CHECK (first): the uniform
+        // control's recorded figures (the B3 repair's measured set —
+        // "world pos 9.536743e-7, ori/scale 1.7881393e-7, shear
+        // 3.3350048e-8") must reproduce through the helper to the
+        // ulp — the helper IS the closure's methodology, pinned.
+        assert!(
+            (uniform_control.world_position - 9.536743e-7).abs() < 1e-9
+                && (uniform_control.world_orientation - 1.7881393e-7).abs() < 1e-9
+                && (uniform_control.world_scale - 1.7881393e-7).abs() < 1e-9
+                && (uniform_control.world_shear - 3.3350048e-8).abs() < 1e-9,
+            "the hoisted helper must reproduce the recorded uniform-control figures to \
+             the ulp (pos {}, ori {}, scale {}, shear {} — the recorded 9.536743e-7 / \
+             1.7881393e-7 / 1.7881393e-7 / 3.3350048e-8)",
+            uniform_control.world_position,
+            uniform_control.world_orientation,
+            uniform_control.world_scale,
+            uniform_control.world_shear
+        );
+        // THE mm↔m PAIR at the two unit extremes: the dimensionless
+        // figures carry the corridor (the note's own assertion); the
+        // POSITION component is the bounds' own FINDING — measured per
+        // cell below (the absolute class is NOT units-invariant).
+        for k in [2.0f32.powi(-34), 2.0f32.powi(40)] {
+            let figures = trs_saved_form_rebuild(
+                &[10.0 * k, -5.0 * k, 3.0 * k],
+                &[0.3, 0.4, 0.5],
+                &[1.0; 3],
+                &[10.0 * k, -5.0 * k, 3.0 * k],
+                &[0.3, 0.4, 0.5],
+                &[2.0 * k, 2.0 * k, 2.0 * k],
+                &[1.25 * k, 0.5 * k, -1.5 * k],
+                &[0.2, 0.3, 0.4],
+            );
+            note(
+                &format!(
+                    "uniform-2k={k:e} (the mm↔m unit change — the ratio guard's \
+                     legitimate side)"
+                ),
+                &figures,
+            );
+            if k < 1.0 {
+                // The small-unit extreme: the absolute position class
+                // holds (coordinates ~1e-10 — the rounded difference is
+                // sub-normal-scale noise).
+                assert!(
+                    figures.world_position < 1e-3,
+                    "the mm↔m cell at k={k:e}: the unit-scale absolute position class \
+                     holds (pos {})",
+                    figures.world_position
+                );
+            } else {
+                // THE BOUNDS' OWN FINDING (recorded for the rule): the
+                // absolute position class is NOT units-invariant — at
+                // k = 2⁴⁰ the coordinate magnitudes (~1.2e13) carry
+                // f32 rounding of ~ulp(coord) ≈ 1.4e6 into the absolute
+                // position difference even though every DIMENSIONLESS
+                // figure stays at the noise floor (1.7881393e-7). The
+                // measured class is pinned (the arithmetic is fixed-order
+                // pure f32 + the bit-portable sin_cos pair — identical on
+                // every platform): the position error of a LEGITIMATE
+                // reparent at huge units reaches the ulp-of-coordinates
+                // scale. Any future rule's POSITION bound must therefore
+                // be relative (or scoped to the ratified coordinate
+                // class); the dimensionless trio is the units-invariant
+                // law.
+                assert!(
+                    figures.world_position > 1e5 && figures.world_position < 1e7,
+                    "the mm↔m cell at k={k:e} pins the measured unit-dependence of the \
+                     absolute position class: the legitimate reparent's position error \
+                     reads {e} (the coordinate-magnitude ulp class, ~1.4e6 — the \
+                     dimensionless figures beside it stay at 1.7881393e-7)",
+                    e = figures.world_position
+                );
+            }
+        }
+        note(
+            "quarter-turn",
+            &trs_saved_form_rebuild(
+                &[10.0, -5.0, 3.0],
+                &[0.0; 3],
+                &[1.0; 3],
+                &[10.0, -5.0, 3.0],
+                &[0.0, std::f32::consts::FRAC_PI_2, 0.0],
+                &[1.0; 3],
+                &[1.25, 0.5, -1.5],
+                &[0.0; 3],
+            ),
+        );
+        for (name, child_pitch) in [
+            ("pitch+pi/2", std::f32::consts::FRAC_PI_2),
+            ("pitch-pi/2", -std::f32::consts::FRAC_PI_2),
+            ("pitch+pi/2-1e-3", std::f32::consts::FRAC_PI_2 - 1e-3),
+            ("pitch-pi/2+1e-3", -std::f32::consts::FRAC_PI_2 + 1e-3),
+        ] {
+            note(
+                &format!("the actual pitch singularity {name}"),
+                &trs_saved_form_rebuild(
+                    &[10.0, -5.0, 3.0],
+                    &[0.0; 3],
+                    &[1.0; 3],
+                    &[10.0, -5.0, 3.0],
+                    &[0.0; 3],
+                    &[1.0; 3],
+                    &[1.25, 0.5, -1.5],
+                    &[child_pitch, 0.3, 0.4],
+                ),
+            );
+        }
+        note(
+            "reflection-clean",
+            &trs_saved_form_rebuild(
+                &[10.0, -5.0, 3.0],
+                &[0.0; 3],
+                &[1.0; 3],
+                &[10.0, -5.0, 3.0],
+                &[0.0; 3],
+                &[-2.0, 1.0, 1.0],
+                &[1.25, 0.5, -1.5],
+                &[0.0; 3],
+            ),
+        );
+        println!(
+            "TRSEXP-D3 LEGITIMATE CORRIDOR worst across every cell: {legitimate_worst:e}"
+        );
+        // (D) THE BROKEN SIDE — the B3 boundary class through the
+        // hoisted helper (the pin against the recorded figures is the
+        // helper's first integrity check) and the owner's witness
+        // beside it.
+        let boundary = trs_saved_form_rebuild(
+            &[10.0, -5.0, 3.0],
+            &[0.0; 3],
+            &[1.0; 3],
+            &[10.0, -5.0, 3.0],
+            &[0.0; 3],
+            &[2.0, 1.0, 1.0],
+            &[1.25, 0.5, -1.5],
+            &[0.0, 0.0, std::f32::consts::FRAC_PI_4],
+        );
+        println!(
+            "TRSEXP-D3 BOUNDARY (2,1,1)×45°: world pos={:e} ori={:e} scale={:e} shear={:e} \
+             (the recorded figures: ori 2.5989324e-1, scale 2.5000006e-1)",
+            boundary.world_position,
+            boundary.world_orientation,
+            boundary.world_scale,
+            boundary.world_shear
+        );
+        assert!(
+            (boundary.world_orientation - 2.5989324e-1).abs() < 1e-6
+                && (boundary.world_scale - 2.5000006e-1).abs() < 1e-6,
+            "the (2,1,1)×45° boundary must reproduce the recorded figures through the \
+             hoisted helper (ori {}, scale {} — the recorded 2.5989324e-1 / 2.5000006e-1; \
+             the helper's integrity check)",
+            boundary.world_orientation,
+            boundary.world_scale
+        );
+        assert!(
+            owner.world_orientation > 100.0e-3 && owner.world_scale > 100.0e-3,
+            "the owner's witness must read orders past the anchor on the broken side \
+             (ori {}, scale {})",
+            owner.world_orientation,
+            owner.world_scale
+        );
+        assert!(legitimate_worst < 1e-3 && boundary.world_orientation > 100.0e-3);
     }
 
     /// WITNESS (the staged TRS core — the determinant-sign winding
