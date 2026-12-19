@@ -3206,7 +3206,16 @@ jobs:
           # e1-evidence/g1-part1.log); Windows composes +14
           # (1097 -> 1111); the heavy sum 1466 -> 1480. The core
           # shard + renderer + sqlite unmoved (slice-lib alone).
-          expected=1117
+          # (e6 reparent-redo, 2026-12-19) The redo's witnesses
+          # +4 platform-uniform (the controls, the drafts, the refusal
+          # doors, the reopen reversal — all in the default g1
+          # composition): MEASURED 1121/58/64 at 3c5d3a02 off main
+          # 40c77918 (the workflow's verbatim command + awk,
+          # render_mip_levels present; the log retained at
+          # reparent-redo-evidence/g1-measured-at-head.log); Windows
+          # composes 1111 -> 1115; the heavy sum 1480 -> 1484. The
+          # sqlite headless +3 (335 -> 338) rides the unpinned E10 leg.
+          expected=1121
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3225,7 +3234,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1111 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1115 ;;
           esac
           expected_ignored=58
           expected_results=64
