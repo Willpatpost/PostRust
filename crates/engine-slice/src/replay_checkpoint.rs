@@ -78,10 +78,12 @@
 //! files; the same package produces byte-identical seek verdicts
 //! at every location (the black-box battery pins both).
 
+use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use engine_core::MoveIntent;
+use engine_core::sha256;
 
 use crate::app::play::PlaySession;
 use crate::player_demo::DEMO_TICK_HZ;
@@ -529,31 +531,41 @@ fn seek_anchor_from_boundaries(
         .and_then(|name| name.to_str())
         .unwrap_or("checkpoint")
         .to_owned();
-    // THE ONE-HANDLE BOUNDED READ (the owner's item-7 amendment —
-    // R02's TOCTOU ruling 5 dispatching on the ratified word): the
-    // file is opened ONCE and the HANDLE's own metadata decides the
-    // fast refusal — never a second stat on the path, which the
-    // read would not honor anyway (a grow-or-replace between a path
-    // stat and a fresh-path read escapes the intended allocation
-    // bound; the handle pins the inode against replacement, and the
-    // read is capped at the ceiling plus exactly ONE overflow byte,
-    // so no content the ceiling refuses is ever read or allocated).
-    let Some(ceiling) = checkpoint_byte_ceiling(boundary) else {
-        return Ok(Err(CheckpointRefusal::Overflow {
-            file: file.clone(),
-            boundary,
-        }));
-    };
-    let mut handle = std::fs::File::open(&path)?;
-    let stat_len = handle.metadata()?.len();
     Ok(
-        read_bounded(&mut handle, stat_len, boundary, ceiling, &file)?.and_then(|bytes| {
+        read_checkpoint_file(&path, boundary, &file)?.and_then(|bytes| {
             restore_checkpoint(boundary, &bytes, &file).map(|session| SeekAnchor {
                 session,
                 from_tick: boundary,
             })
         }),
     )
+}
+
+/// The ONE-HANDLE bounded read for a checkpoint file at `boundary`
+/// (the owner's item-7 amendment — R02's TOCTOU ruling 5 dispatching
+/// on the ratified word — shared by the door's resume and the replay
+/// session's held read, so both doors read the file the same way):
+/// the file is opened ONCE and the HANDLE's own metadata decides the
+/// fast refusal — never a second stat on the path, which the read
+/// would not honor anyway (a grow-or-replace between a path stat and
+/// a fresh-path read escapes the intended allocation bound; the
+/// handle pins the inode against replacement, and the read is capped
+/// at the ceiling plus exactly ONE overflow byte, so no content the
+/// ceiling refuses is ever read or allocated).
+fn read_checkpoint_file(
+    path: &Path,
+    boundary: u64,
+    file: &str,
+) -> std::io::Result<Result<Vec<u8>, CheckpointRefusal>> {
+    let Some(ceiling) = checkpoint_byte_ceiling(boundary) else {
+        return Ok(Err(CheckpointRefusal::Overflow {
+            file: file.to_owned(),
+            boundary,
+        }));
+    };
+    let mut handle = std::fs::File::open(path)?;
+    let stat_len = handle.metadata()?.len();
+    read_bounded(&mut handle, stat_len, boundary, ceiling, file)
 }
 
 /// The one-handle capped read (the owner's item-7 shape, R02's
@@ -931,11 +943,11 @@ impl SeekVerdict {
 
 /// Verifies a seek to `target`: the fail-closed admission checks
 /// (the verifier's own order — format, build, assets), the target's
-/// range against the report's own ticks, then the anchor resume and
-/// the forward replay comparing every per-tick digest; the first
-/// mismatch is the first divergent tick with the state domains that
-/// differ there (a corrupted checkpoint state surfaces at the first
-/// replayed tick — the divergence the package carries).
+/// range against the report's own ticks, the bounded directory
+/// inspection, the anchor resume, then the shared verdict core (the
+/// anchor validation + the forward replay comparing every per-tick
+/// digest — the SAME core the replay session drives, so the agent
+/// door and any session answer byte for byte).
 ///
 /// Reads NOTHING outside the package (the same offline contract as
 /// the report verifier).
@@ -982,6 +994,45 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         Ok(anchor) => anchor,
         Err(detail) => return Ok(SeekVerdict::Checkpoint { detail }),
     };
+    match seek_core(&report, anchor, target, &|_| false) {
+        SeekOutcome::Verdict(verdict) => Ok(verdict),
+        // The uncancellable door passes a constant-false hook: the
+        // Cancelled arm is structurally unreachable here.
+        SeekOutcome::Cancelled => {
+            unreachable!("the uncancellable door never observes cancellation")
+        }
+    }
+}
+
+/// The shared verdict core's outcome (ONE verdict path — the D5
+/// ruling): a verdict, or the cancellation's NO-verdict (never a
+/// partial Match — the in-flight cancellation law).
+enum SeekOutcome {
+    Verdict(SeekVerdict),
+    Cancelled,
+}
+
+/// The shared verdict core (the D5 ruling's one verdict path): the
+/// anchor validation + the forward replay over the report's own rows,
+/// driving BOTH doors — the uncancellable [`verify_seek`] and the
+/// replay session (whose held generation feeds the same core, so its
+/// answers are the same bytes at every target). The cancellation hook
+/// is consulted at the request door and per replay batch (the tick):
+/// a cancellation mid-replay yields NO verdict — never a partial
+/// Match. The engine-core free functions (`fingerprint_hex`, the
+/// dynamics digest) are pure over the session state; the core reads
+/// nothing from the filesystem.
+fn seek_core(
+    report: &Report,
+    anchor: SeekAnchor,
+    target: u64,
+    cancelled: &dyn Fn(u64) -> bool,
+) -> SeekOutcome {
+    // The request-door cancellation check (a cancelled request yields
+    // no verdict before any work).
+    if cancelled(target) {
+        return SeekOutcome::Cancelled;
+    }
 
     // THE ANCHOR VALIDATION (the review round's finding B): the
     // restored checkpoint is checked against the report's OWN row at
@@ -1003,7 +1054,7 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         let trace_diverged = trace != row.trace;
         let dynamics_diverged = dynamics != row.dynamics;
         if trace_diverged || dynamics_diverged {
-            return Ok(SeekVerdict::Execution {
+            return SeekOutcome::Verdict(SeekVerdict::Execution {
                 first_tick: anchor.from_tick,
                 trace: trace_diverged.then(|| (row.trace.clone(), trace)),
                 dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
@@ -1038,7 +1089,7 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         let Some(expected) = continuation_at(&report, anchor.from_tick) else {
             // The same unreachable-for-an-admitted-report coverage
             // guard the forward replay uses — fail closed.
-            return Ok(SeekVerdict::Admission(Verdict::Schema {
+            return SeekOutcome::Verdict(SeekVerdict::Admission(Verdict::Schema {
                 detail: crate::replay_report::SchemaRefusal::Malformed {
                     line: crate::replay_report::MalformedLine {
                         line_number: 0,
@@ -1056,7 +1107,7 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
             || actual.hold_scripted_pose != expected.hold_scripted_pose
             || actual.record_trace != expected.record_trace;
         if look_diverged {
-            return Ok(SeekVerdict::Execution {
+            return SeekOutcome::Verdict(SeekVerdict::Execution {
                 first_tick: anchor.from_tick,
                 trace: None,
                 dynamics: None,
@@ -1073,11 +1124,17 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
     let from = anchor.from_tick as usize;
     let to = target as usize;
     for row in &report.ticks[from..to] {
+        // THE IN-FLIGHT CANCELLATION LAW (the D5 ruling): the hook is
+        // consulted per replay batch (the tick) — a cancellation
+        // mid-replay yields NO verdict, never a partial Match.
+        if cancelled(row.tick) {
+            return SeekOutcome::Cancelled;
+        }
         let Some(intent) = intent_at(&report, row.tick - 1) else {
             // The parse pinned the segment table to the total, so
             // this is unreachable for an admitted report; fail
             // closed regardless rather than guess an intent.
-            return Ok(SeekVerdict::Admission(Verdict::Schema {
+            return SeekOutcome::Verdict(SeekVerdict::Admission(Verdict::Schema {
                 detail: crate::replay_report::SchemaRefusal::Malformed {
                     line: crate::replay_report::MalformedLine {
                         line_number: 0,
@@ -1092,7 +1149,7 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         let trace_diverged = trace != row.trace;
         let dynamics_diverged = dynamics != row.dynamics;
         if trace_diverged || dynamics_diverged {
-            return Ok(SeekVerdict::Execution {
+            return SeekOutcome::Verdict(SeekVerdict::Execution {
                 first_tick: row.tick,
                 trace: trace_diverged.then(|| (row.trace.clone(), trace)),
                 dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
@@ -1101,8 +1158,8 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         }
     }
 
-    Ok(SeekVerdict::Match {
-        build_version: report.build_version,
+    SeekOutcome::Verdict(SeekVerdict::Match {
+        build_version: report.build_version.clone(),
         revision_line: format!(
             "revision: commit={} tree={} provenance={}",
             report.commit, report.tree, report.provenance
@@ -1156,6 +1213,294 @@ fn continuation_hex(state: &engine_core::DriverContinuation) -> String {
     text.push_str(if state.hold_scripted_pose { "h1" } else { "h0" });
     text.push_str(if state.record_trace { "t1" } else { "t0" });
     text
+}
+
+// ------------------------------------------------------------------
+// The shared read-only replay session (the D5 ruling's adopted
+// seam — C2 §7.1's proposed production surface)
+// ------------------------------------------------------------------
+
+/// The generation identity's domain tag — new and separate; it
+/// reinterprets no historical fingerprint or save domain (the house
+/// law's tag discipline).
+const REPLAY_GENERATION_DOMAIN: &str = "engine-slice/replay-generation/1";
+
+/// One held checkpoint boundary's open-time state: the bytes read
+/// (the generation's boundary state), the door's typed refusal the
+/// boundary produced at open (replays as the same verdict when a
+/// seek anchors on it — the door-parity law), or the open-time io
+/// failure (the door's io error class, replayed at the anchor).
+#[derive(Debug)]
+enum HeldCheckpoint {
+    Bytes(Vec<u8>),
+    Refused(CheckpointRefusal),
+    Unreadable(std::io::ErrorKind, String),
+}
+
+/// The shared read-only replay session (the D5 ruling: "Build a
+/// shared, read-only replay session with a batch CLI. Admit a
+/// coherent immutable generation or explicitly invalidate on
+/// change."). ONE admission per open — the ceiling-bounded report
+/// read, the streaming asset digests, the bounded ambiguity-checked
+/// listing, and every owned checkpoint's bytes — then every seek
+/// answers from the HELD generation with ZERO filesystem contact:
+/// the COHERENT IMMUTABLE GENERATION arm of the ruling. All data
+/// sources (the report, the verified asset digests, the checkpoints)
+/// ride the same open; no mixing between generations is possible;
+/// the generation identity is exposed ([`ReplaySession::
+/// generation_hex`]) so a session's answers are attributed to it.
+///
+/// The ruling's other arm (explicit invalidation on change) would
+/// require re-reading the sources per seek to detect a change —
+/// exactly the repeated work the session exists to remove (the C4/C2
+/// measurement: the admission share is ~99.8% of a seek at a 32 MiB
+/// asset). The trade is recorded in DECISIONS: a session that
+/// disagrees with a fresh door reports the disk's CURRENT generation
+/// — reconcile by re-opening; the identity makes the discrepancy
+/// checkable, and the answers never silently straddle generations.
+///
+/// The held bytes' bound composes from the ratified ceilings: owned
+/// names ≤ [`CHECKPOINT_OWNED_BOUND`] (B3) × the boundary-consistent
+/// L2 ceiling per file (`342 + 26·boundary`), and every boundary ≤
+/// the report's own tick count, itself bounded by the 16 MiB report
+/// ceiling (the M1 line guard) — worst case ≈ 490 MB for a hostile
+/// package at the composed bounds; the canonical package ≈ 29 KB.
+/// Flat in the directory's population; nothing unbounded rides it.
+#[derive(Debug)]
+pub struct ReplaySession {
+    report: Report,
+    boundaries: Vec<u64>,
+    held: BTreeMap<u64, HeldCheckpoint>,
+    generation: String,
+}
+
+impl ReplaySession {
+    /// Opens the package: the ONE admission (the verifier's own
+    /// sequence — the same door the agent CLI drives), the bounded
+    /// ambiguity-checked listing (the same inspection the seek door
+    /// runs), and every owned checkpoint's bytes held through the
+    /// door's own one-handle bounded read. A checkpoint read failure
+    /// is DEFERRED to the anchor — the door-parity law: the door
+    /// only touches a checkpoint when a seek anchors on it, so the
+    /// recorded open-time failure replays there (same class), and a
+    /// boundary no seek would anchor on never fails the open.
+    ///
+    /// # Errors
+    ///
+    /// Only filesystem errors reaching the report or the checkpoint
+    /// directory itself; every admission divergence the package
+    /// carries is the returned [`SeekVerdict`], never an error.
+    pub fn open(root: &Path) -> std::io::Result<Result<ReplaySession, SeekVerdict>> {
+        let report = match load_and_admit(root)? {
+            Ok(report) => report,
+            Err(verdict) => return Ok(Err(SeekVerdict::Admission(verdict))),
+        };
+        let boundaries = match inspect_checkpoint_dir(root)? {
+            ListingInspection::Ok { boundaries } => boundaries,
+            ListingInspection::Ambiguous { tick, files } => {
+                return Ok(Err(SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::Ambiguous { tick, files },
+                }));
+            }
+            ListingInspection::OwnedFlood { count } => {
+                return Ok(Err(SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::OwnedFlood {
+                        count,
+                        max: CHECKPOINT_OWNED_BOUND,
+                    },
+                }));
+            }
+        };
+        let mut held = BTreeMap::new();
+        for &boundary in &boundaries {
+            let path = checkpoint_path(root, boundary);
+            let file = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("checkpoint")
+                .to_owned();
+            let state = match read_checkpoint_file(&path, boundary, &file) {
+                Ok(Ok(bytes)) => HeldCheckpoint::Bytes(bytes),
+                Ok(Err(refusal)) => HeldCheckpoint::Refused(refusal),
+                Err(error) => HeldCheckpoint::Unreadable(error.kind(), error.to_string()),
+            };
+            held.insert(boundary, state);
+        }
+        let generation = generation_identity(&report, &held);
+        Ok(Ok(ReplaySession {
+            report,
+            boundaries,
+            held,
+            generation,
+        }))
+    }
+
+    /// The report's own tick count — the timeline's length (the D5
+    /// ruling: "derive length from the report"; the controller never
+    /// infers it from the markers or the last verdict).
+    #[must_use]
+    pub fn total_ticks(&self) -> u64 {
+        self.report.total_ticks
+    }
+
+    /// The retained boundaries, ascending (the readable markers).
+    #[must_use]
+    pub fn boundaries(&self) -> &[u64] {
+        &self.boundaries
+    }
+
+    /// The generation identity (the ruling's "expose its identity"):
+    /// the deterministic digest over the admitted state. Two opens
+    /// of the same package produce the same identity (the
+    /// cross-process determinism witness pins it); a changed package
+    /// re-opened yields a different one.
+    #[must_use]
+    pub fn generation_hex(&self) -> &str {
+        &self.generation
+    }
+
+    /// Seeks to `target` over the held generation (the
+    /// uncancellable convenience form of [`ReplaySession::
+    /// seek_cancellable`]).
+    ///
+    /// # Errors
+    ///
+    /// Only the replayed open-time checkpoint failure for an anchor
+    /// the session could not hold (the door-parity class); every
+    /// divergence the generation carries is the returned verdict.
+    pub fn seek(&self, target: u64) -> std::io::Result<SeekVerdict> {
+        match self.seek_cancellable(target, |_| false)? {
+            Some(verdict) => Ok(verdict),
+            None => unreachable!("the constant-false hook never cancels"),
+        }
+    }
+
+    /// The cancellable seek (the D5 ruling's in-flight cancellation):
+    /// `cancelled` is consulted at the request door and per replay
+    /// batch (the tick) — a cancellation mid-replay yields NO verdict
+    /// (`None`), never a partial Match; the caller's position stands.
+    ///
+    /// # Errors
+    ///
+    /// Only the replayed open-time checkpoint failure for an anchor
+    /// the session could not hold (the door-parity class).
+    pub fn seek_cancellable(
+        &self,
+        target: u64,
+        cancelled: impl Fn(u64) -> bool,
+    ) -> std::io::Result<Option<SeekVerdict>> {
+        if target == 0 || target > self.report.total_ticks {
+            return Ok(Some(SeekVerdict::Target {
+                requested: target,
+                total: self.report.total_ticks,
+            }));
+        }
+        let Some(boundary) = self.boundaries.iter().copied().rfind(|b| *b <= target) else {
+            let anchor = SeekAnchor {
+                session: PlaySession::start(self.report.snapshot),
+                from_tick: 0,
+            };
+            return Ok(Some(
+                match seek_core(&self.report, anchor, target, &cancelled) {
+                    SeekOutcome::Verdict(verdict) => verdict,
+                    SeekOutcome::Cancelled => return Ok(None),
+                },
+            ));
+        };
+        let anchor = match self.held.get(&boundary) {
+            Some(HeldCheckpoint::Bytes(bytes)) => {
+                // The refusal's file name rides the writer's exact
+                // spelling (the same string the door's path carries).
+                let file = format!("checkpoint-{boundary}.bin");
+                match restore_checkpoint(boundary, bytes, &file) {
+                    Ok(session) => SeekAnchor {
+                        session,
+                        from_tick: boundary,
+                    },
+                    Err(detail) => return Ok(Some(SeekVerdict::Checkpoint { detail })),
+                }
+            }
+            Some(HeldCheckpoint::Refused(detail)) => {
+                return Ok(Some(SeekVerdict::Checkpoint {
+                    detail: detail.clone(),
+                }));
+            }
+            Some(HeldCheckpoint::Unreadable(kind, message)) => {
+                return Err(std::io::Error::new(*kind, message.clone()));
+            }
+            None => unreachable!("every inspected boundary is held at open"),
+        };
+        Ok(Some(
+            match seek_core(&self.report, anchor, target, &cancelled) {
+                SeekOutcome::Verdict(verdict) => verdict,
+                SeekOutcome::Cancelled => return Ok(None),
+            },
+        ))
+    }
+}
+
+/// The generation identity (the ruling's "expose its identity"): a
+/// deterministic digest over the ADMITTED state — the report's own
+/// fields in fixed order (the Encoder's wire discipline: f32 axes as
+/// bit patterns, i8 axes as their two's-complement bits, no float
+/// formatting, no clocks, no paths) + every owned boundary's held
+/// state (bytes digest / typed refusal / io failure, ascending by
+/// tick). Two opens of the same package produce the byte-identical
+/// identity (the determinism witness pins it across processes); the
+/// identity names the admitted generation a session's answers are
+/// attributed to.
+fn generation_identity(report: &Report, held: &BTreeMap<u64, HeldCheckpoint>) -> String {
+    let mut encoder = engine_core::Encoder::new();
+    encoder.write_str(REPLAY_GENERATION_DOMAIN);
+    encoder.write_u32(report.format);
+    encoder.write_str(&report.build_version);
+    encoder.write_str(&report.trace_algo);
+    encoder.write_str(&report.dynamics_algo);
+    encoder.write_str(&report.commit);
+    encoder.write_str(&report.tree);
+    encoder.write_str(&report.provenance);
+    encoder.write_u32(report.tick_hz);
+    encoder.write_u64(report.total_ticks);
+    for axis in report.snapshot {
+        encoder.write_u32(axis.to_bits());
+    }
+    for asset in &report.assets {
+        encoder.write_str(&asset.name);
+        encoder.write_str(&asset.sha256_hex);
+    }
+    for segment in &report.segments {
+        encoder.write_u64(segment.ticks);
+        encoder.write_u8(segment.intent.forward as u8);
+        encoder.write_u8(segment.intent.strafe as u8);
+        encoder.write_u8(u8::from(segment.intent.jump_pressed));
+        encoder.write_u8(u8::from(segment.intent.sprint));
+        encoder.write_u32(segment.intent.look.0.to_bits());
+        encoder.write_u32(segment.intent.look.1.to_bits());
+    }
+    for row in &report.ticks {
+        encoder.write_u64(row.tick);
+        encoder.write_str(&row.trace);
+        encoder.write_str(&row.dynamics);
+    }
+    for (boundary, state) in held {
+        encoder.write_u64(*boundary);
+        match state {
+            HeldCheckpoint::Bytes(bytes) => {
+                encoder.write_u8(1);
+                encoder.write_bytes(&sha256::digest(bytes));
+            }
+            HeldCheckpoint::Refused(detail) => {
+                encoder.write_u8(2);
+                encoder.write_str(&format!("{detail:?}"));
+            }
+            HeldCheckpoint::Unreadable(kind, message) => {
+                encoder.write_u8(3);
+                encoder.write_str(&format!("{kind:?} {message}"));
+            }
+        }
+    }
+    let digest = sha256::digest(&encoder.into_bytes());
+    crate::replay_report::sha256_hex_of_digest(&digest)
 }
 
 #[cfg(test)]
@@ -3576,47 +3921,326 @@ mod tests {
         std::fs::write(root.join(crate::replay_report::REPORT_FILE), out.as_bytes()).unwrap();
     }
 
-    /// B4's defect witness (GREEN at this tree — the incoherent pair
-    /// the D4/D5 ruling names, documented before the landing): a
-    /// session that admitted once keeps answering Match after the
-    /// package's copied asset is swapped, while a fresh door refuses
-    /// exit 5 over the same package. The ruling: admit a coherent
-    /// immutable generation OR explicitly invalidate on change — the
-    /// DECISIONS record carries the chosen arm and the evidence.
+    /// THE SESSION ATTRIBUTES ITS ANSWERS TO THE EXPOSED GENERATION
+    /// (the D5 ruling's coherent-immutable-generation arm — the
+    /// asset-swap case the RED witness recorded, now closed): after
+    /// open, swapping the package's asset leaves the session answering
+    /// about the admitted generation (its identity unchanged, its
+    /// verdicts unchanged — ZERO filesystem contact after open), while
+    /// a FRESH open and the fresh door report the disk's CURRENT
+    /// generation (the swap refuses). The pair is no longer incoherent:
+    /// the session never claimed the disk, and the exposed identity
+    /// makes the discrepancy checkable.
     #[test]
-    fn b4_witness_the_asset_swap_cached_success_and_fresh_exit_five_pair() {
-        let root = fresh_dir("b4-swap-witness");
+    fn the_session_attributes_its_answers_to_the_exposed_generation() {
+        let root = fresh_dir("b4-generation");
         crate::replay_report::record_canonical_package(&root).unwrap();
-        let report = crate::replay_report::load_and_admit(&root)
+        let session = ReplaySession::open(&root)
             .unwrap()
             .expect("the package admits");
-        let before = verify_seek(&root, 200).unwrap();
-        assert_eq!(before.exit_code(), 0, "the honest package matches");
+        let generation = session.generation_hex().to_owned();
+        assert_eq!(generation.len(), 64, "the identity is 64 lowercase hex");
+        assert_eq!(session.seek(200).unwrap().exit_code(), 0);
 
-        // The swap: the copied asset's bytes change under the session
-        // (same name, same manifest row — different content).
+        // The swap: the copied asset's bytes change under the session.
         let asset = root
             .join(crate::replay_report::INPUTS_DIR)
             .join(crate::replay_report::CANONICAL_ASSET_NAME);
         std::fs::write(&asset, b"swapped bytes, different content\n").unwrap();
 
+        // The session: the held generation's answers stand — the
+        // identity names the admitted generation, not the disk.
+        assert_eq!(
+            session.generation_hex(),
+            generation,
+            "the identity names the admitted generation"
+        );
+        assert_eq!(
+            session.seek(200).unwrap().exit_code(),
+            0,
+            "the held generation's answers stand"
+        );
+
+        // The fresh door AND a fresh open: the disk's CURRENT
+        // generation refuses the swap.
         let fresh = verify_seek(&root, 200).unwrap();
         assert_eq!(
             fresh.exit_code(),
             5,
             "the fresh door refuses the swapped package"
         );
-        let cached = TimelineMockup::cached_seek(&root, &report, 200);
-        assert_eq!(
-            cached.exit_code(),
-            0,
-            "the admitted-once spec keeps answering Match — THE DEFECT pair \
-             (cached success beside fresh exit 5)"
+        let reopened = ReplaySession::open(&root).unwrap();
+        assert!(
+            matches!(reopened, Err(SeekVerdict::Admission(Verdict::Asset { .. }))),
+            "a fresh open refuses the swapped package: {reopened:?}"
         );
-        assert_ne!(
-            fresh.exit_code(),
-            cached.exit_code(),
-            "the pair is incoherent"
+
+        // ZERO filesystem contact after open: the package REMOVED —
+        // the session still answers (the held generation), a fresh
+        // open reports the io error.
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            session.seek(200).unwrap().exit_code(),
+            0,
+            "the held generation answers with the disk gone"
+        );
+        assert_eq!(session.generation_hex(), generation);
+        assert!(
+            ReplaySession::open(&root).is_err(),
+            "a fresh open of the removed package is the io error"
+        );
+    }
+
+    /// THE ANTI-DRIFT PIN (the C2 prototype's acceptance test, mounted
+    /// onto the production session — its verdict-equality law carries
+    /// over): the session answers IDENTICALLY to the real door at
+    /// every target — the Match path (all 210, under the shared
+    /// verdict core) and the refused targets — byte for byte. The
+    /// session can never silently drift from the surface it shares
+    /// its core with.
+    #[test]
+    fn the_session_answers_identically_to_the_door_at_every_target() {
+        let root = fresh_dir("b4-anti-drift");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package admits");
+        for target in 1..=TOTAL_TICKS {
+            let door = verify_seek(&root, target).unwrap();
+            let held = session.seek(target).unwrap();
+            assert_eq!(
+                door.output_lines(),
+                held.output_lines(),
+                "the session answers identically at target {target}"
+            );
+            assert_eq!(door.exit_code(), held.exit_code());
+        }
+        for refused in [0u64, TOTAL_TICKS + 1, u64::MAX] {
+            assert_eq!(
+                verify_seek(&root, refused).unwrap().output_lines(),
+                session.seek(refused).unwrap().output_lines(),
+                "the refused targets answer identically at {refused}"
+            );
+        }
+    }
+
+    /// THE ANTI-DRIFT PIN, EXECUTION PATH: the doctored anchor (the
+    /// R02 policy byte at checkpoint-90's offset 333 — the C2 design's
+    /// witness site) — the session answers IDENTICALLY to the real
+    /// door on the divergence path at every target the anchor serves.
+    #[test]
+    fn the_session_answers_identically_on_the_divergence_path() {
+        let root = fresh_dir("b4-divergence-drift");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        let at = wire_offsets(&good).driver_start + 145;
+        assert_eq!(at, 333, "the R02 policy byte's computed site");
+        let mut doctored = good.clone();
+        doctored[at] = 0;
+        std::fs::write(checkpoint_path(&root, 90), &doctored).unwrap();
+
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the doctored package still admits (the anchor is post-admission)");
+        for target in [90u64, 91, 100, 119] {
+            let door = verify_seek(&root, target).unwrap();
+            let held = session.seek(target).unwrap();
+            assert_eq!(
+                door.output_lines(),
+                held.output_lines(),
+                "the session answers identically on the divergence path at target {target}"
+            );
+            assert_eq!(door.exit_code(), 6);
+        }
+    }
+
+    /// THE DOOR-PARITY LAW under a corrupt anchor: a doctored
+    /// checkpoint's bytes ride the session's held state; a seek that
+    /// anchors on it gets the door's own refusal (the shared
+    /// restore_checkpoint), verdict byte-for-byte — and the held-
+    /// REFUSAL arm (the over-ceiling padding) replays the door's own
+    /// typed class. A boundary no seek anchors on never fails the open
+    /// or the seeks above it.
+    #[test]
+    fn the_session_replays_the_door_s_refusal_on_a_corrupt_anchor() {
+        // The truncated anchor: the decoder's truncation class.
+        let root = fresh_dir("b4-corrupt-anchor");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let path = checkpoint_path(&root, 90);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the truncated anchor still holds (its bytes read)");
+        for target in [90u64, 95, 100] {
+            let door = verify_seek(&root, target).unwrap();
+            let held = session.seek(target).unwrap();
+            assert_eq!(
+                door.output_lines(),
+                held.output_lines(),
+                "the corrupt anchor's refusal is byte-identical at target {target}"
+            );
+            assert_eq!(door.exit_code(), 3, "the wire refusal is the schema family");
+        }
+        // 120's window is honest and matches on both doors.
+        let door = verify_seek(&root, 120).unwrap();
+        let held = session.seek(120).unwrap();
+        assert_eq!(door.output_lines(), held.output_lines());
+        assert_eq!(held.exit_code(), 0);
+
+        // The held-REFUSAL arm: a padded checkpoint (over its
+        // boundary-consistent ceiling) refuses at the held read — the
+        // door's own OverBudget class replays at the anchor.
+        let root = fresh_dir("b4-padded-anchor");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let path = checkpoint_path(&root, 90);
+        let bytes = std::fs::read(&path).unwrap();
+        let ceiling = crate::replay_checkpoint::checkpoint_byte_ceiling(90).unwrap();
+        let mut padded = bytes.clone();
+        padded.resize(ceiling as usize + 1, 0);
+        std::fs::write(&path, &padded).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the padded anchor's refusal is held");
+        let door = verify_seek(&root, 90).unwrap();
+        let held = session.seek(90).unwrap();
+        assert_eq!(
+            door.output_lines(),
+            held.output_lines(),
+            "the held refusal replays the door's OverBudget class byte-identically"
+        );
+        assert_eq!(held.exit_code(), 3);
+        assert!(
+            held.output_lines()
+                .iter()
+                .any(|line| line.contains("checkpoint-over-budget")),
+            "the class is named: {:?}",
+            held.output_lines()
+        );
+    }
+
+    /// THE DOOR-PARITY LAW on a directory standing where a checkpoint
+    /// belongs: the directory's OWN stat (4096 B) exceeds the
+    /// boundary-consistent ceiling, so the L2 fast refusal catches it
+    /// BEFORE any read — both doors answer the same typed verdict
+    /// (parity as a verdict, stronger than an io escape), and the
+    /// windows anchoring above it are untouched.
+    #[test]
+    fn the_session_matches_the_door_on_a_directory_standing_for_a_checkpoint() {
+        let root = fresh_dir("b4-directory-anchor");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let path = checkpoint_path(&root, 90);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the open stands (the directory's stat refuses at the anchor)");
+        // Anchoring on it: the same typed refusal on both doors.
+        for target in [90u64, 95, 100] {
+            let door = verify_seek(&root, target).unwrap();
+            let held = session.seek(target).unwrap();
+            assert_eq!(
+                door.output_lines(),
+                held.output_lines(),
+                "parity at target {target}"
+            );
+            assert_eq!(held.exit_code(), 3);
+        }
+        assert!(
+            verify_seek(&root, 95)
+                .unwrap()
+                .output_lines()
+                .iter()
+                .any(|line| line.contains("checkpoint-over-budget")),
+            "the L2 fast refusal names its class"
+        );
+        // Windows anchoring above it: untouched, parity Match.
+        for target in [120u64, 200] {
+            assert_eq!(
+                verify_seek(&root, target).unwrap().output_lines(),
+                session.seek(target).unwrap().output_lines(),
+                "parity at target {target}"
+            );
+        }
+    }
+
+    /// THE GENERATION'S DETERMINISM: two independent recordings of
+    /// the canonical package (byte-identical packages — the transfer
+    /// battery's own double-record law) open to the SAME identity;
+    /// re-opening the same package yields it unchanged.
+    #[test]
+    fn the_generation_identity_is_deterministic_across_opens_and_packages() {
+        let first = fresh_dir("b4-gen-first");
+        crate::replay_report::record_canonical_package(&first).unwrap();
+        let second = fresh_dir("b4-gen-second");
+        crate::replay_report::record_canonical_package(&second).unwrap();
+        let a = ReplaySession::open(&first)
+            .unwrap()
+            .expect("admits")
+            .generation_hex()
+            .to_owned();
+        let b = ReplaySession::open(&second)
+            .unwrap()
+            .expect("admits")
+            .generation_hex()
+            .to_owned();
+        assert_eq!(
+            a, b,
+            "two identical recordings share the generation identity"
+        );
+        let reopened = ReplaySession::open(&first)
+            .unwrap()
+            .expect("admits")
+            .generation_hex()
+            .to_owned();
+        assert_eq!(a, reopened, "re-opening yields the identity unchanged");
+    }
+
+    /// THE IN-FLIGHT CANCELLATION LAW (the D5 ruling): the hook is
+    /// consulted at the request door and per replay batch — a
+    /// cancellation mid-replay yields NO verdict (never a partial
+    /// Match); an entry cancellation yields none before any work; the
+    /// empty replay window (the exact-boundary seek) completes with
+    /// its verdict (nothing is in flight).
+    #[test]
+    fn the_cancellable_seek_yields_no_verdict_when_cancelled_mid_replay() {
+        let root = fresh_dir("b4-cancel");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package admits");
+        // Mid-replay: anchor 90, rows 91..=100 — cancel at tick 95.
+        assert!(
+            session
+                .seek_cancellable(100, |tick| tick == 95)
+                .unwrap()
+                .is_none(),
+            "the mid-replay cancellation yields no verdict"
+        );
+        // Entry: cancelled before any work.
+        assert!(
+            session.seek_cancellable(100, |_| true).unwrap().is_none(),
+            "the entry cancellation yields no verdict"
+        );
+        // The constant-false form equals the plain seek.
+        let plain = session.seek(100).unwrap();
+        let hooked = session
+            .seek_cancellable(100, |_| false)
+            .unwrap()
+            .expect("the uncancellable form answers");
+        assert_eq!(plain.output_lines(), hooked.output_lines());
+        // The empty replay window completes (nothing in flight).
+        let exact = session
+            .seek_cancellable(90, |tick| tick == 95)
+            .unwrap()
+            .expect("the empty window completes");
+        assert_eq!(exact.exit_code(), 0);
+        // The entry check reaches the exact-boundary target too.
+        assert!(
+            session
+                .seek_cancellable(90, |tick| tick == 90)
+                .unwrap()
+                .is_none()
         );
     }
 

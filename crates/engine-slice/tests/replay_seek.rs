@@ -974,3 +974,124 @@ fn doctor_snapshot_word(report: &str, axis: usize, word: &str) -> String {
     assert!(replaced, "the snapshot line was found");
     doctored
 }
+
+/// THE BATCH DOOR (the D5 ruling): several targets on ONE package
+/// open, the generation identity printed exactly once. Fresh-process
+/// form — the same spawn surface the battery's other arms drive.
+#[test]
+fn the_batch_door_verifies_several_targets_on_one_open() {
+    let package = record_canonical("batch-honest");
+    let output = run_binary(&[
+        "--replay-batch",
+        package.to_str().unwrap(),
+        "90",
+        "119",
+        "210",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the honest batch exits 0 (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert_eq!(
+        stdout.matches("replay-batch: generation ").count(),
+        1,
+        "the identity prints once (one admission per open):\n{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("replay-batch: target ").count(),
+        3,
+        "one banner per target:\n{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("verdict match").count(),
+        3,
+        "every target matches:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-batch: targets 3"),
+        "the target count is echoed:\n{stdout}"
+    );
+
+    // The identity is deterministic across processes: same package,
+    // same identity (the cross-process determinism witness).
+    let again = run_binary(&["--replay-batch", package.to_str().unwrap(), "90"]);
+    let again_stdout = String::from_utf8_lossy(&again.stdout);
+    let first_gen = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("replay-batch: generation "))
+        .expect("the generation identity prints");
+    let second_gen = again_stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("replay-batch: generation "))
+        .expect("the generation identity prints");
+    assert_eq!(
+        first_gen, second_gen,
+        "the generation identity is deterministic across processes"
+    );
+    assert_eq!(first_gen.len(), 64, "the identity is 64 lowercase hex");
+}
+
+/// THE BATCH DOOR's exit law: the FIRST non-zero verdict among the
+/// targets (0 when every target matched — the targets after a refusal
+/// still run; the law is the first non-zero, not the first failure).
+#[test]
+fn the_batch_door_exit_code_is_the_first_non_zero_verdict() {
+    let package = record_canonical("batch-refusal");
+    let output = run_binary(&[
+        "--replay-batch",
+        package.to_str().unwrap(),
+        "90",
+        "211",
+        "210",
+    ]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "the out-of-range target's refusal is the first non-zero exit:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-batch: target 90"),
+        "the targets before the refusal run:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("divergence seek-target 211 outside"),
+        "the refusal text is precise:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("replay-batch: target 210"),
+        "the targets after the refusal also run:\n{stdout}"
+    );
+}
+
+/// THE BATCH DOOR at OPEN time: an admission refusal ends the batch
+/// before the target list (the open IS the one admission — the targets
+/// never run; the verdict's own exit code stands).
+#[test]
+fn the_batch_door_stops_when_the_open_refuses() {
+    let package = record_canonical("batch-admission");
+    // The swap: the copied asset's bytes change — the admission's
+    // digest check refuses at OPEN.
+    let asset = package
+        .join("inputs")
+        .join("reference-room")
+        .join("layout.json");
+    std::fs::write(&asset, b"swapped bytes, different content\n").unwrap();
+    let output = run_binary(&["--replay-batch", package.to_str().unwrap(), "90", "210"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(5),
+        "the asset admission refusal is exit 5:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("verdict asset"),
+        "the admission verdict prints:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("replay-batch: target "),
+        "the target list never runs after the open refuses:\n{stdout}"
+    );
+}

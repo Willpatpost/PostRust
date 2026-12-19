@@ -235,6 +235,7 @@ fn mode_keyword(token: &str) -> Option<&str> {
         | "--replay-record"
         | "--replay-verify"
         | "--replay-seek"
+        | "--replay-batch"
         | "--stdin"
         | "--sim"
         | "--demo-persist"
@@ -397,6 +398,15 @@ enum Command {
     ReplaySeek {
         root: PathBuf,
         tick: u64,
+    },
+    /// The D5 ruling's batch door: ONE package open (the shared
+    /// read-only session — the generation identity prints once), then
+    /// every target's verdict over the held generation; the exit code
+    /// is the first non-zero among the seeks' (0 when every target
+    /// matched).
+    ReplayBatch {
+        root: PathBuf,
+        ticks: Vec<u64>,
     },
     Benchmark(Benchmark),
     PerfSweep {
@@ -639,6 +649,7 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--replay-record" => parse_package_mode(mode, args, true),
         "--replay-verify" => parse_package_mode(mode, args, false),
         "--replay-seek" => parse_seek_mode(mode, args),
+        "--replay-batch" => parse_batch_mode(mode, args),
         "--benchmark-persistence" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::Persistence))
         }
@@ -807,6 +818,39 @@ fn parse_seek_mode(mode: &str, args: &[String]) -> Result<Command, String> {
     Ok(Command::ReplaySeek {
         root: PathBuf::from(dir),
         tick,
+    })
+}
+
+/// `--replay-batch <package-dir> <tick> [<tick>...]` — the D5 ruling's
+/// batch door: a package directory through the shared value-take, then
+/// ONE OR MORE tick NUMBERs (every token after the directory is a
+/// target — a flag-shaped or non-numeric token refuses loudly, never a
+/// silent ignore; the package modes' own discipline, N-value edition).
+/// At least one target is required. The directory and the targets all
+/// go through the shared value rules; nothing else is accepted.
+fn parse_batch_mode(mode: &str, args: &[String]) -> Result<Command, String> {
+    let position = args
+        .iter()
+        .position(|arg| arg == mode)
+        .expect("the batch mode was selected");
+    let dir = engine_slice::soak_scenario::value_after(mode, args, position)?;
+    let mut ticks = Vec::new();
+    for token in &args[position + 2..] {
+        if token.starts_with("--") {
+            return Err(format!("{mode} requires tick numbers (got flag {token})"));
+        }
+        ticks.push(
+            token
+                .parse::<u64>()
+                .map_err(|_| format!("{mode} requires tick numbers (got {token})"))?,
+        );
+    }
+    if ticks.is_empty() {
+        return Err(format!("{mode} requires at least one tick"));
+    }
+    Ok(Command::ReplayBatch {
+        root: PathBuf::from(dir),
+        ticks,
     })
 }
 
@@ -1742,6 +1786,11 @@ Headless modes
                                   checkpoint at or below it, replay forward exactly, and report
                                   (exit 0 match; 3 schema/target/checkpoint; 4 build; 5 asset;
                                   6 execution — the first divergent tick and its domain)
+  --replay-batch <package-dir> <tick> [<tick>...]
+                                  Verify several targets on ONE package open: the shared read-only
+                                  session admits once (the generation identity prints once) and
+                                  every target rides the held generation (exit 0 when every target
+                                  matched; otherwise the first non-zero verdict code)
 
 Benchmarks
   --benchmark-render | --benchmark-encounter | --benchmark-persistence
@@ -1867,6 +1916,51 @@ fn main() {
         Command::ReplaySeek { root, tick } => {
             match engine_slice::replay_checkpoint::verify_seek(&root, tick) {
                 Ok(verdict) => {
+                    for line in verdict.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
+                    std::process::exit(verdict.exit_code());
+                }
+                Err(error) => {
+                    eprintln!("error: reading the package failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::ReplayBatch { root, ticks } => {
+            // ONE admission per open (the D5 ruling's batch door): the
+            // generation identity prints once; every target's verdict
+            // rides the held generation; the exit code is the FIRST
+            // non-zero among the seeks' (0 when every target matched).
+            match engine_slice::replay_checkpoint::ReplaySession::open(&root) {
+                Ok(Ok(session)) => {
+                    println!("replay-batch: generation {}", session.generation_hex());
+                    println!("replay-batch: targets {}", ticks.len());
+                    let mut exit = 0i32;
+                    for target in &ticks {
+                        match session.seek(*target) {
+                            Ok(verdict) => {
+                                println!("replay-batch: target {target}");
+                                for line in verdict.output_lines() {
+                                    println!("replay-verify: {line}");
+                                }
+                                let code = verdict.exit_code();
+                                if exit == 0 && code != 0 {
+                                    exit = code;
+                                }
+                            }
+                            Err(error) => {
+                                eprintln!("error: reading the package failed: {error}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                    std::process::exit(exit);
+                }
+                Ok(Err(verdict)) => {
+                    // The open itself refused (admission or the
+                    // directory inspection) — the target list never
+                    // runs; the verdict's own exit code stands.
                     for line in verdict.output_lines() {
                         println!("replay-verify: {line}");
                     }
@@ -3041,6 +3135,37 @@ mod tests {
         assert!(
             refusal(&["--replay-seek", "pkg", "105", "--extra"])
                 .contains("--replay-seek takes exactly one package directory and one tick")
+        );
+    }
+
+    /// The batch door (the D5 ruling): one directory, one or more tick
+    /// NUMBERs, nothing else — every token after the directory is a
+    /// target (a flag-shaped or non-numeric token refuses, naming the
+    /// mode), and at least one target is required.
+    #[test]
+    fn replay_batch_takes_one_directory_and_one_or_more_ticks() {
+        match parse(&["--replay-batch", "some-package", "90", "119", "210"]) {
+            Ok(Command::ReplayBatch { root, ticks }) => {
+                assert_eq!(root, std::path::PathBuf::from("some-package"));
+                assert_eq!(ticks, vec![90, 119, 210]);
+            }
+            Ok(_) => panic!("the batch mode must resolve to its command"),
+            Err(message) => panic!("the batch mode must parse: {message}"),
+        }
+        // Missing directory, zero targets, a flag-shaped or
+        // non-numeric target: each refuses, naming the mode.
+        assert!(refusal(&["--replay-batch"]).contains("--replay-batch requires a value"));
+        assert!(
+            refusal(&["--replay-batch", "pkg"])
+                .contains("--replay-batch requires at least one tick")
+        );
+        assert!(
+            refusal(&["--replay-batch", "pkg", "--extra"])
+                .contains("--replay-batch requires tick numbers (got flag --extra)")
+        );
+        assert!(
+            refusal(&["--replay-batch", "pkg", "later"])
+                .contains("--replay-batch requires tick numbers (got later)")
         );
     }
 
