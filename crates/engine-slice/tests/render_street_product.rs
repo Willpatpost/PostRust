@@ -2266,6 +2266,24 @@ mod sign_edit_matrix {
         set
     }
 
+    /// The FULL sign-band set at a pose: every pixel whose center ray
+    /// hits the band (the 8px ring margin of the C4 `sign_pixels`
+    /// sampler is right for legibility sampling — the containment law
+    /// is a CONTAINMENT claim and uses every hit, ring included; a
+    /// pixel the solver hits at the frame edge may legitimately show
+    /// the respray).
+    fn band_pixels(lot_x: f32, aim: street::Aim) -> Vec<((u32, u32), [f32; 2])> {
+        let mut pixels = Vec::new();
+        for y in 0..FRAME_SIZE.1 {
+            for x in 0..FRAME_SIZE.0 {
+                if let Some(uv) = sign_uv_lot(lot_x, aim, (x, y)) {
+                    pixels.push(((x, y), uv));
+                }
+            }
+        }
+        pixels
+    }
+
     /// THE DEVICE LEG — the pixel half of the matrix: the edit's
     /// changed pixels are CONTAINED to the edited lots' sign bands
     /// (the neighbours' and shared surfaces stand byte-identical);
@@ -2376,8 +2394,8 @@ mod sign_edit_matrix {
         drop(renderer);
 
         // ---- the laws ----
-        let sign2 = dilate(&sign_pixels(STREET_LOT_PITCH * 2.0, overview));
-        let sign4 = dilate(&sign_pixels(STREET_LOT_PITCH * 4.0, overview));
+        let sign2 = dilate(&band_pixels(STREET_LOT_PITCH * 2.0, overview));
+        let sign4 = dilate(&band_pixels(STREET_LOT_PITCH * 4.0, overview));
         let changed = changed_pixels(&pre, &post);
         assert!(
             !changed.is_empty(),
@@ -2398,7 +2416,7 @@ mod sign_edit_matrix {
              are byte-identical ({outside:?})"
         );
         for neighbour in [0usize, 1, 3] {
-            let band = sign_pixels(STREET_LOT_PITCH * neighbour as f32, overview);
+            let band = band_pixels(STREET_LOT_PITCH * neighbour as f32, overview);
             assert!(
                 !band.is_empty(),
                 "the neighbour's sign is visible in the pose"
@@ -2415,15 +2433,23 @@ mod sign_edit_matrix {
         }
         // The unloaded lot's close-pose pair: its band changes where
         // seen; everything else in the frame stands.
-        let band4 = dilate(&sign_pixels(STREET_LOT_PITCH * 4.0, close4));
+        let band4 = dilate(&band_pixels(STREET_LOT_PITCH * 4.0, close4));
         let changed4 = changed_pixels(&pre4, &post4);
         assert!(
             changed4.iter().any(|p| band4.contains(p)),
             "the close pose witnesses lot 4's respray"
         );
+        let outside4: Vec<(u32, u32)> = changed4
+            .iter()
+            .copied()
+            .filter(|p| !band4.contains(p))
+            .collect();
         assert!(
-            changed4.iter().all(|p| band4.contains(p)),
-            "the containment law at the close pose: only lot 4's band changed"
+            outside4.is_empty(),
+            "the containment law at the close pose: only lot 4's sign band \
+             changed (outside {} pixels {:?})",
+            outside4.len(),
+            &outside4[..outside4.len().min(8)],
         );
         // The restored state draws BYTE-IDENTICAL pixels (the backup
         // reproduces the drawable truth, not merely the records).
