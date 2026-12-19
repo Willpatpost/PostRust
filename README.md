@@ -81,20 +81,19 @@ engine-wgslc           no dependencies (the WGSL frontend; engine-renderer build
 ```
 
 The measured dependency census (five scopes, `scripts/dep-census.sh`,
-re-run 2026-12-18 at this E-6 candidate head): <!-- drift-check: census --> **4/4/0/12/18** —
+re-run 2026-12-18 at main `40c77918` — #291's merge, the official naga deletion): <!-- drift-check: census --> **4/4/0/12/18** —
 default (sqlite + presentation) **4** external
 crates, presentation without sqlite **4**, local-only **0**, default
-including build-deps **12**, Cargo.lock unique externals **18** (the
-E6-5 naga removal, branch-side; main remains **50** at `7bc43b19`
-until #291's merge moves it to the same 18).
+including build-deps **12**, Cargo.lock unique externals **18** (the E6-5 naga removal
+at #291's merge — the owner's signed pixel-identity verdict the gate;
+the dated pre-merge figures stay in the register's history rows).
 Production is the SDL3 boundary (`bitflags`, `libc`, `sdl3`, `sdl3-sys`);
 the build-inclusive shape adds the vendored-SDL C toolchain (`cc`,
 `cmake`, `find-msvc-tools`, `pkg-config`, `rpkg-config`, `sdl3-src`,
-`shlex`, `vcpkg`); the lock's remaining 38 are dev-side — the 32-crate
-naga oracle chain (the renderer's test-only reference emitter, until the
-E-6 removal) and six SDL satellite source crates no current resolution
-reaches. The in-flight naga elimination (PR #291) measures
-**4/4/0/12/18** at its candidate head. Historical census figures stay
+`shlex`, `vcpkg`); the E-6 elimination (PR #291, merged `40c77918`)
+removed the 32-crate naga oracle chain — the lock now carries **18**
+externals: the six SDL satellite source crates no current resolution
+reaches beside the production surface. Historical census figures stay
 dated by tree in the [program register](docs/engineering-excellence/PROGRAM-REGISTER.md).
 
 Every crate is consumable through its public API; the measured

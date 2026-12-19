@@ -41,14 +41,15 @@ and [count self-test](../../scripts/ci-count-gate-selftest.sh) own CI counts.
 | engine-slice | engine-core, engine-animation, engine-persist, optional engine-renderer and engine-shell | None |
 
 The renderer's shader build uses the in-tree `engine-wgslc` compiler (its
-build-dependency); `naga` 29.0.4 remains a dev-side oracle only (the
-byte-identity reference until the E-6 removal). The direct declarations
+build-dependency); `naga` is REMOVED entirely (E-6 complete at #291's
+merge — the byte-identity proof retired its last graph role, the
+dev-side oracle). The direct declarations
 and the transitive registry census use different counting rules. The
-measured census at this E-6 candidate head (2026-12-18, the git/GitHub clock):
+measured census at main `40c77918` (2026-12-18, #291's merge):
 <!-- drift-check: census --> 4/4/0/12/18 — default /
 presentation / local-only / build-inclusive / Cargo.lock unique
-externals (the E6-5 naga removal, branch-side; main measures
-4/4/0/12/50 at `7bc43b19` until #291's merge)
+externals (the E6-5 naga deletion; the dated pre-merge figures stay
+in the register's history rows)
 ([census and elimination order](FUTURE-SCRIPTING-AND-DEPS.md#census-baseline)).
 
 ## Verification
