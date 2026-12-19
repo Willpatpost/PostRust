@@ -556,6 +556,25 @@ for s in core persist renderer; do
   ep=$(printf '%s\n' "$blk" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   ei=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_ignored=\([0-9][0-9]*\)$/\1/p' | head -1)
   er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
+  # (The CORE shard is EXCLUDED by design: its legitimate Darwin if/else override set
+  # (expected=816 Linux / 745 Darwin) is a two-path structure — bash executes exactly one
+  # (path per OS and a line-census cannot see branch semantics. The artifact class this
+  # (census guards — the #328 both-keeps duplicate — is the SINGLE-assignment structure:
+  # (the heavy groups and persist/renderer. The historical split-Darwin orphan-override
+  # (pathology is a different class [bash syntax — recorded in the yml repair comment]
+  # (and was never the census's target.)
+  if [ "$s" != "core" ]; then
+  nb=$(printf '%s\n' "$blk" | grep -cE '^ *expected=[0-9]+$' || true)
+  ni=$(printf '%s\n' "$blk" | grep -cE '^ *expected_ignored=[0-9]+$' || true)
+  nr=$(printf '%s\n' "$blk" | grep -cE '^ *expected_results=[0-9]+$' || true)
+  nm=$(printf '%s\n' "$blk" | grep -cF 'MINGW*|MSYS*|CYGWIN*)' || true)
+  if [ "$nb" -le 1 ] && [ "$ni" -le 1 ] && [ "$nr" -le 1 ] && [ "$nm" -le 1 ]; then
+    note "shard-$s carries no duplicate gate literals (census $nb/$ni/$nr/$nm)"
+  else
+    failed "shard-$s DUPLICATE gate literals (bare expected=$nb ignored=$ni results=$nr MINGW=$nm — want <=1 each: bash last-assignment-wins vs the head -1 mirrors read GREEN while the live gate runs the stale duplicate)"
+  fi
+  fi
+  er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
   if [ -n "$ep" ] && [ -n "$ei" ] && [ -n "$er" ]; then
     note "shard-$s Linux pins: $ep passed / $ei ignored / $er result lines"
     shard_sum_p=$((shard_sum_p + ep))
@@ -831,6 +850,24 @@ for g in g1 g2 g3; do
   fi
   ep=$(printf '%s\n' "$blk" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   ei=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_ignored=\([0-9][0-9]*\)$/\1/p' | head -1)
+  er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
+  # (duplicate-expected census — the #328 light-confirmation's LOW-1 hardening:
+  # bash honors the LAST assignment while this mirror reads head -1 (FIRST match),
+  # so a duplicated gate literal inside a block reads GREEN here while the live
+  # CI gate runs the stale value [measured: run 50548187392's two g1 reds — the
+  # re-hop both-keeps artifact left expected=1152 under the correct 1173]. Each
+  # gate block carries at most ONE bare expected=/expected_ignored=/
+  # expected_results= assignment and at most ONE MINGW case arm. Both pin loops
+  # carry it — the class is general.)
+  nb=$(printf '%s\n' "$blk" | grep -cE '^ *expected=[0-9]+$' || true)
+  ni=$(printf '%s\n' "$blk" | grep -cE '^ *expected_ignored=[0-9]+$' || true)
+  nr=$(printf '%s\n' "$blk" | grep -cE '^ *expected_results=[0-9]+$' || true)
+  nm=$(printf '%s\n' "$blk" | grep -cF 'MINGW*|MSYS*|CYGWIN*)' || true)
+  if [ "$nb" -le 1 ] && [ "$ni" -le 1 ] && [ "$nr" -le 1 ] && [ "$nm" -le 1 ]; then
+    note "heavy-shard $g carries no duplicate gate literals (census $nb/$ni/$nr/$nm)"
+  else
+    failed "heavy-shard $g DUPLICATE gate literals (bare expected=$nb ignored=$ni results=$nr MINGW=$nm — want <=1 each: bash last-assignment-wins vs the head -1 mirrors read GREEN while the live gate runs the stale duplicate)"
+  fi
   er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
   if [ -n "$ep" ] && [ -n "$ei" ] && [ -n "$er" ]; then
     note "heavy-shard $g Linux pins: $ep passed / $ei ignored / $er result lines"
