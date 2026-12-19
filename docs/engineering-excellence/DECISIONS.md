@@ -9170,3 +9170,674 @@ to `attach_program(scene)`, removing the unused import, produced scratch
 tree `9ad7efda773926cc1967d0b7d20dab75c9bd8b03`. The example's debug
 `--check` command (omit `--release` above) matched all eight release PPMs
 per adapter. This temporary composition does not promote the default.
+
+## A3-JOINED-PATH-MATRIX — the joined-path matrix on the actual authoring path + the ratification return (2026-12-19, lane-recorded on `ee/a3-joinedpath` off main `3f6d7ff1`; the bigzip handoff's D2 A3 charter — disposable projects only, no valuable projects, no automatic migrations, no public format promises)
+
+**The scope.** The bigzip handoff's D2 ruling authorized the joined-path
+repairs A1/A2/A3. A1 (the publication bypass) and A2 (the memory bound)
+ride the D2-storage lane — the envelope/validation production code. This
+lane (A3, the owner-adopted charter verbatim): "Retain the fresh draw
+test. Extend the disposable-project matrix to the actual authoring path,
+multiple textures, missing original files, edited shared materials and
+backup recovery. Keep PRCOOK02. Reserve `postrust/cook-texture/1` as the
+candidate envelope. Use a new domain for incompatible changes. Return the
+exact layout, risks to already-written kind-2 projects, migration and
+rollback plan for ratification. No valuable projects, automatic
+migrations or public format promises." This lane's diff is the
+disposable-project matrix in `crates/engine-slice/tests/cook_storage.rs`
+(APPENDED — the p2 ladder and the #325 fresh-draw tests byte-untouched;
+the branch rebased onto `3f6d7ff1` so the fresh-draw test is IN the base
+and retained) + this record + the register row. ZERO production-code
+bytes (the teeth probes below mutated a production seam for seconds in
+probe runs; the file was restored byte-identical, `git diff` empty — the
+diff surface stays test + records only).
+
+1. **THE AUTHORING PATH THE MATRIX FLIES.** The product flow at the
+   texture door — the sample generator's documented discipline, mined for
+   the texture kind: READ the source file (typed fail-early — a missing
+   file refuses at the read), COOK it with the honest identity over the
+   READ bytes, REGISTER the envelope through the staged/verified/atomic
+   publication, ATTACH to the named objects (not just the first-object
+   compatibility view), then the JOURNALED SAVE GESTURES (`move_object`
+   — the canonical save gesture — and `set_object_rotation`, the second
+   value-op family). The matrix authors THREE distinct generated
+   textures at odd extents (65×65, 33×33, 45×27 — the G01 fixture class,
+   nothing acquired) across TWO created objects, with ONE identity
+   SHARED across both objects (the shared material). The DEDUP law is
+   pinned on the same rail: re-cooking the same source re-registers the
+   SAME envelope identity (`AssetDurability::Reused`, one reference) —
+   reimport detection by the store's whole-object hash, never a second
+   file.
+
+2. **MISSING ORIGINAL FILES.** The import directory is DELETED after
+   authoring (stronger than the ladder's out-of-reach move — the
+   originals are GONE). Every fresh-process child asserts the imports
+   directory is absent before it opens. The runtime half reads the STORE
+   alone: every identity loads byte-identically against the SOURCE oracle
+   files (the authored bytes — never re-derived from the store under
+   test) and the embedded cook digests.
+
+3. **WHOLE-DOCUMENT EXPECTATIONS.** The matrix's expectations file covers
+   EVERY object's recorded references (the compatibility view's
+   `asset_references()` is first-object-only by design; the matrix reads
+   the real document). The journal round trip + the fresh-process reopen
+   preserve identities and canonical ascending order exactly (object
+   references compared order-sensitively).
+
+4. **EDITED SHARED MATERIALS.** After the first fresh-process leg:
+   reopen; cook a RESPRAY (a distinct generated texture — different
+   arithmetic; both the envelope identity and the cook digest asserted
+   DISTINCT from the original's); register it as its own new identity;
+   attach it to object A only (the journaled append — the one durability
+   surface). The NEIGHBOR-ISOLATION law: object B's authored reference
+   set survives the edit EXACTLY (captured at authoring, compared after);
+   the shared asset file stands verified on disk; the neighbor reloads
+   the ORIGINAL shared bytes byte-identically. (The first draft of this
+   assertion expected the neighbor to hold ONLY the shared identity — the
+   battery caught the wrong expectation against the authored two-reference
+   set; the law is authored-set equality, recorded honestly.)
+
+5. **BACKUP RECOVERY.** `backup_campaign` over the closed edited project
+   (13 records / 12 content objects at this scale — the journaled
+   authoring revisions grow the chain; the single-texture ladder's was
+   4/4) → DAMAGE the shared asset file in the live project (the truncate
+   — the tamper class) → the store refuses TYPED (`AssetError::Corrupt`,
+   evidence preserved, never repaired) → `verify_backup` green BEFORE
+   the restore → the damaged project moves out of reach (the write-once
+   journal-root binding — the restore rebuilds at the project's OWN
+   now-clean path) → `restore_backup` → the shared asset HEALS → a THIRD
+   fresh process reloads the edited matrix byte-identically. The damaged
+   original stands untouched beside the restored copy.
+
+6. **THE DEVICE LEG (the joined path's render half — lavapipe,
+   software-adapter correctness class).**
+   `the_joined_path_draws_the_authored_textures_across_recovery` runs
+   the same matrix with each fresh child DRAWING the multi-texture scene
+   through the experimental per-material policy (B, the direction — the
+   default promotion stays owner-gated): one camera-facing quad per
+   distinct identity in canonical order, one draw range + material per
+   texture. The laws retained from #325's fresh-draw test: validation
+   clean (0) at every attach; the non-uniformity oracle (the full-frame
+   red span refuses the viewport-clear class); and THE FRESH-DRAW FRAME
+   EQUALITY AROUND THE RESTORE — the restored project's frame is
+   BYTE-IDENTICAL to the post-edit frame, and the post-edit frame DIFFERS
+   from the initial frame (the respray is visible — not a vacuous
+   equality). Measured at the lane head (llvmpipe, LLVM 19.1.7, 256
+   bits): texture bytes 54,272 (3 textures) → 82,432 (4 textures) over
+   the 8,192 floor; samplers 3; staging pool 65,536 B; red range (10,
+   203) initial vs (10, 202) edited/restored. The p2 fresh-draw leg
+   itself re-runs green beside it (the fresh-child match 262,144 B,
+   sha256 `eaef0452…`). All software figures — no performance claim, no
+   cross-GPU pixel claim.
+
+7. **THE TEETH PROBES (mutation; restored byte-identical; the production
+   file carries ZERO lane bytes after the probes).** Probe A — the
+   canonical insert law broken (`partition_point` ordering replaced with
+   `insert(0)`): the matrix FAILS (exit 101) and the mutation is caught
+   at TWO doors — the document admission itself ("the scene edit is
+   invalid: noncanonical collection order in
+   postrust/editor-scene/assets/1") and the matrix's own legends.
+   Probe B — dedup disabled (the exists/reuse branch never taken): the
+   matrix FAILS (exit 101) on the `AssetDurability::Reused` assertion
+   (`Published` where `Reused` is the law). `git diff` empty after both
+   probes (logs: `teeth-probe-A-canonical-order.log`,
+   `teeth-probe-B-dedup.log` in the lane's evidence dir). The residual
+   laws (typed corruption refusal, backup/restore family, fresh-process
+   machinery) are the #314/#320 RED-proven machinery the matrix consumes,
+   not new claims.
+
+8. **THE RATIFICATION RETURN — THE EXACT LAYOUT** (the owner's charter):
+   - THE ENVELOPE (`postrust/cook-texture/1` — the CANDIDATE envelope;
+     the trailing `1` is the format version):
+     `u64 tag length ‖ "postrust/cook-texture/1" ‖ u64 manifest length
+     (≤ COOK_MANIFEST_MAX_BYTES) ‖ manifest text ‖ u64 artifact length
+     (≤ COOK_ARTIFACT_MAX_BYTES, 64 MiB) ‖ PRCOOK02 artifact LAST`
+     (extracted by `split_off` — moved, never copied). Measured envelope
+     sizes in this matrix: 22,990 / 6,325 / 6,945 B (65×65 / 33×33 /
+     45×27). The manifest is self-describing (name, license, source-
+     sha256, cook-version, role, extent, levels, artifact-bytes,
+     artifact-sha256 — the closed nine-key row table).
+   - THE PROJECT DIRECTORY: `store.db` (the content-addressed record
+     store), `journal.t1` (+ its flock sidecar — the one durability
+     surface), `assets/<identity>` (ONE file per whole-envelope hash;
+     staged-verified-atomic publication — the identity name only ever
+     holds complete verified bytes), and nothing else.
+   - THE RECORDED REFERENCES: the versioned scene records
+     `AssetRef { kind: CookedTexture (wire discriminant 2, fail-closed),
+     hash = the WHOLE-envelope identity }` per object, canonically
+     ascending. THE TWO IDENTITIES NEVER CONFLATED: the whole-envelope
+     hash is the store's identity (dedup, reimport detection, the file
+     name); the embedded `artifact-sha256` is the runtime's identity
+     check inside the hardened reader.
+   - THE BACKUP: the FA-11 asset-inclusive set rides envelopes as opaque
+     content-addressed bytes; the restore law is the write-once
+     journal-root binding (the restore rebuilds at its own logical root).
+
+9. **RISKS TO ALREADY-WRITTEN KIND-2 PROJECTS.** Today the ONLY kind-2
+   records in existence are disposable test projects — the live wire is
+   absent (grep-proven at COOK-STORAGE-P2; owner-gated). For the record,
+   the risks an owner rollout would carry: (a) an OLD build refuses a
+   texture-bearing save kind TYPED (fail-closed by design — build
+   rollout must sequence); (b) an envelope version change strands `/1`
+   references typed at the parse (the domain law) — the recovery is
+   re-cook from source, never an automatic migration; (c) backup chains
+   carry the envelopes opaquely — a restore from an older backup
+   reproduces the `/1` form exactly (no silent rewrite exists on any
+   path).
+
+10. **MIGRATION.** None automatic, none possible today (no valuable
+    projects; the envelope never shipped; nothing persists outside
+    throwaway scratch the test runner removes). The policy is FIXED here
+    and returned: a future envelope change BUMPS the domain tag's
+    trailing version — `postrust/cook-texture/2` is a NEW DOMAIN, never
+    an in-place change of `/1`; old readers refuse the new form typed;
+    the v1 re-cook policy (COOK-STORAGE-P2 ruling 7(c)) extends: nothing
+    to migrate — regeneration IS the migration (the central invariant:
+    identical source bytes + identity → identical artifact → identical
+    envelope identity → identical reference).
+
+11. **ROLLBACK.** The envelope surface is additive: removing it touches
+    the store's registration surface (no live consumer exists) and the
+    kind's read interpretation; kind-2 bytes already published remain
+    inert raw bytes (a rollback build reads them raw; the cooked pipeline
+    refuses typed, naming the producer — never a reinterpretation). A
+    damaged store heals via the backup chain (the recovery leg above is
+    the demonstration). No destructive-overwrite path exists on any
+    landing (the publication law), so a rollback cannot strand a skilled
+    project's bytes: they hash-verify or refuse typed.
+
+12. **THE OWNER-GATED RETURNS (nothing decided by this lane).** The
+    envelope specification's ratification (the membership + the
+    domain/version law); the new-domain policy for incompatible changes;
+    the live wire (the editor's import wired to `register_cooked_texture`
+    behind a real gesture); the public compatibility promise (discriminant
+    2 as a surface); the valuable-project rollout; the PRCOOK02 layout's
+    own ratification (unchanged from phase 1). NO valuable projects, NO
+    automatic migrations, NO public format promises — the matrix runs
+    entirely on disposable scratch projects removed at each test's end.
+
+**THE COUNTS + GATES (measured at the lane head; the pins are the
+orchestrator's per the lease law).** fmt: `cargo fmt --check` exit 0 (the
+lane commit carries the fold). clippy ×3 = **0/0/0** — the three
+workflow verbatim legs RUN (workspace `--all-targets -- -D warnings`;
+slice no-default+sqlite `--all-targets`; slice no-default+presentation
+`--lib --bins`). Slice lib (default composition): **724 passed / 0
+failed / 3 ignored** (exit 0) — UNMOVED by construction (zero lib bytes
+on the lane's diff; the measurement matches the desktop-class Linux
+`724/0/3`). Renderer package: **465/0/9 pins UNMOVED** (zero renderer
+bytes). The cook_storage binary: pure legs **5 passed / 0 failed / 2
+ignored** exit 0 (the pre-matrix 3/0/1 + the matrix parent + the child
+no-op + the joined-path device leg); device legs BOTH exit 0 on the pod
+lavapipe (software-adapter correctness class). Doc legs ×2: exit 0, zero
+warnings at `RUSTDOCFLAGS="-D warnings"` (the FIRST run exposed a LANE
+quoting fault — `RUSTDOCFLAGS=-D warnings` unquoted set the flag to a
+bare `-D`, which rustdoc consumed as a lint operand; corrected,
+re-run, disclosed). docs gate exit 0; dep census exit 0 (**4/4/0/12/18**
+— unchanged); register-drift exit 0; count selftest exit 0. **The g1 lease — the workflow's VERBATIM command
+pair + its own awk (`set -o pipefail`), measured at the lane head:
+1152 passed / 68 ignored / 67 result lines, ZERO failed result lines,
+exit 0** — main's pin 1150/67/67 + the matrix's +2 passed / +1 ignored
+(PLATFORM-UNIFORM — no platform cfg; the presentation-gated binary rides
+the default composition on every OS, so Windows composes 1144 → 1146;
+result lines UNMOVED at 67 — cook_storage's established listing absorbs
+the new tests without a new binary line; the in-leg run shows the binary
+at 7 tests, 5 ok + the 2 device legs ignored — no Vulkan needed in-leg).
+Log retained: `a3-evidence/g1-measured-at-a3-head.log` +
+`tests-heavy-g1-at-a3-head.log`. The pins and the re-composition are the
+ORCHESTRATOR's per the lease law.**
+## D3-REPARENT-DIAGNOSTICS — the owner's scale-1,000 falsification + the measured rule return (2026-12-19, lane-recorded on `ee/d3-reparent` off main `3f6d7ff1`; the owner-adopted bigzip handoff's D3 ruling — "Keep live reparent behavior. Add the scale-1,000 parent with child roll 0.00001 rad to diagnostics. … Reject the proposed 0.1–0.3 and ratio guards. Measure saved-form reconstruction at bounds and descendants. Preserve translation tolerance, winding, finite and singular checks, atomic refusal and history. Return a measured rule before enforcement.")
+
+**What this is**: the D3 lane's deliverable — the MEASURED RULE RETURNED
+for the owner's ratification BEFORE any enforcement (the owner's explicit
+demand; the return IS the deliverable). NO enforcement, NO live threshold,
+NO production byte: the entire crates diff is the two batteries inside
+`scene.rs`'s `cfg(test)` module (commit `f745eb11`, tree
+`2b3b7b3bf0c283020a527ef027deef7b9c8bbe72`; the gate-fix commit
+`d5119372` (fmt + the parent-pair argument bundle — mechanical, the
+figures re-verified bit-identical at that head); ALL gates below at
+`d5119372`); the production reparent
+keeps its translation recompute and every existing door (the 1e-3
+descendant world-position tolerance, the sign-winding determinant rule,
+the singular-parent and non-finite refusals, the atomic refusal, the
+history's bit-exact reversal) untouched — their own witnesses green in
+the same runs.
+
+**The owner's falsification, reproduced** (the handoff's D3 record digit
+by digit; `trsexp_d3_the_owner_scale_1000_witness_falsifies_the_window`):
+the scale-1,000 parent (scale (1000, 1, 1)) with the child rolled
+0.00001 rad — measured: candidate-local shear **9.999489e-3** (the
+construction's own θR = 1e-5 × 1000 = 0.01), orientation component error
+**9.9502665e-1** (the reported 0.995), per-axis scale error
+**9.048876e0** (the reported 9.05), translation error **0e0** (the
+"zero translation error" — exact: S·S⁻¹ = I on the translation path).
+The mechanism the battery pins (the analytic derivation, every figure
+measured): the candidate local L′ = P_q⁻¹·W carries the roll SHEARED by
+the non-uniform scale (the normalized column-dot reads θR = 0.01); the
+YXZ Euler extraction reads that shear as a ROLL of ≈ 0.01 rad (the atan2
+on the shear-contaminated column-0 y entry); the rebuild re-amplifies
+the roll through the parent's 1000× axis — the world's column 1 becomes
+(−R·sin ρ, cos ρ) ≈ (−9.9998, 0.99995) where the original world carried
+(−θ, 1): the orientation error 9.9998/√(9.9998² + 0.99995²), the scale
+error √(9.9998² + 0.99995²) − 1. The window predicate at 0.1 ADMITS
+this reparent — the breakage sits BELOW the rejected window's own floor,
+at least 100× past the ratified 1e-3 per-axis class.
+
+**The amplification law** (the grid;
+`trsexp_d3_the_amplification_grid_bounds_and_descendants`'): the world
+reconstruction error tracks **x = shear × R** (R = the parent's own axis
+ratio), saturating at orientation x/√(1+x²) and scale √(1+x²)−1 —
+measured over ratio ∈ {10, 100, 1000} × shear ∈ {1e-4, 1e-3, 1e-2}:
+x = 1e-3 → ori 9.9e-4; x = 1e-1 → 9.85e-2; x = 1 → 7.07e-1 (scale
+4.14e-1); x = 10 → 9.95e-1 (scale 9.05). At FIXED shear the error grows
+with R monotonically (asserted per row) — NO ratio predicate carries
+signal; the owner's own cell (R = 1000, shear 0.01) gates the top corner
+digit-exact, and the whole construction re-measured at k = 2⁻³⁴ and
+2⁴⁰ is BIT-IDENTICAL (shear 9.999489e-3 / ori 9.9502665e-1 / scale
+9.048876e0 at every unit) — the breakage is the boundary's own at every
+unit; a magnitude predicate of any kind misses it.
+
+**The descendants** (the handoff's item, measured in its strongest
+form): the grandchild's world through the rebuilt chord (P_q·rebuilt·G)
+against the original (world·G), at BOTH offsets —
+- the X-offset grandchild ([0.5,0,0] — reading column 0, the column the
+  spurious roll leaves intact): position **0e0** while the linear
+  breakage compounds VERBATIM (ori 9.9502665e-1 / scale 9.048876e0 /
+  shear 9.9503565e-1 — the child's own figures to the last bit; the
+  column-0 law: the spurious roll's sin·s reproduces the original sin θ);
+- the Y-offset grandchild ([0,0.5,0] — reading column 1, the BROKEN
+  column): position **4.999495e0** — the breakage the translation-only
+  door measures as ZERO (the child's own pos 0e0) reaches the
+  descendants as MACROSCOPIC displacement (_the radius × the error_);
+- the legitimate descendant control (uniform (2,2,2) parent, rotated
+  child, translation-only grandchildren at both offsets): the child AND
+  both descendants' worlds preserved (pos 0e0, ori 5.9604645e-8).
+
+A rule bounding only the reparented object would miss the Y-cell
+entirely — the member set (the production door's own subtree) is
+load-bearing.
+
+**The corridor** (the bounds, re-measured through the SAME saved-form
+comparison): the DIMENSIONLESS figures (orientation, per-axis absolute
+scale, per-pair shear divergence) across every legitimate class at every
+unit — uniform (2,2,2) at k = 1, 2⁻³⁴, 2⁴⁰; the quarter-turn; the clean
+reflection; the pitch singularities ±π/2 and their 1e-3 neighbours —
+worst **1.7881393e-7** (the uniform cells' ori/scale; the singularities
+1.7136335e-7 / 1.1920929e-7 / 5.9604645e-8; the quarter-turn and
+reflection EXACTLY 0). The mm↔m arm's own FINDING: the ABSOLUTE POSITION
+class is NOT units-invariant — at k = 2⁻³⁴ the legitimate reparent reads
+5.551115e-17; at unit scale 9.536743e-7; at k = 2⁴⁰ the coordinate
+magnitudes (~1.2e13) carry ~ulp(coord) ≈ 1.4e6 into the absolute
+position difference (**1.048576e6** measured, pinned to the
+(1e5, 1e7) ulp-of-coordinates class) while the dimensionless figures
+stay at the noise floor. A future rule's POSITION bound must therefore
+be RELATIVE (or scoped to the ratified coordinate class); the
+dimensionless trio is the units-invariant law.
+
+**The methodology integrity** (the helper is the recorded methodology,
+pinned): the hoisted measurement helper reproduces the recorded figures
+BIT-EXACTLY through both recorded panels — the uniform control's
+recorded set (pos 9.536743e-7 / ori 1.7881393e-7 / scale 1.7881393e-7 /
+shear 3.3350048e-8 — pinned to the ulp) and the (2,1,1)×45° boundary's
+recorded figures (ori 2.5989324e-1 / scale 2.5000006e-1 / shear 6e-1 —
+pinned to 1e-6). The pins caught one real methodology fork en route: the
+tree carries TWO same-frame shear-difference forms — the i2 battery's
+max-then-difference (|shear(a) − shear(b)|) and the controls battery's
+PER-PAIR max (max_pair |cos_a − cos_b|) — and the recorded control
+figures are the PER-PAIR form (the helper's first cut read the
+max-then-difference 1.4004932e-8 against the recorded 3.3350048e-8 —
+the pin failed, the fork isolated). The D3 helper uses the PER-PAIR
+form (the recorded figures' own); both old closures stay untouched in
+their batteries. Debug ≡ release on every structural figure (the
+determinism law — the two batteries print bit-identical panels in both
+profiles; the arithmetic is fixed-order pure f32 + the bit-portable
+`sin_cos`/`atan2`/`hypot` pair, no host libm).
+
+**THE MEASURED RULE (returned for the owner's ratification — NOTHING
+enforced here)**: for the world-preserving candidate local L′ = P_q⁻¹·W
+the matrix-recompute stage derives, BEFORE the op is admitted — typed,
+atomic, nothing installed (the existing refusal shape) — decompose L′
+through the ACTUAL saved form (the `trs_decompose_to_stored` grammar:
+the signed column-norm scales under the determinant-sign winding, the
+YXZ-principal Euler pair), rebuild through `local_transform_matrix`,
+compose P_q·rebuilt, and compare SAME-FRAME against the original world W
+for EVERY member of the affected subtree (the reparented object AND
+every descendant — the production door's own member set). Refuse when
+any member exceeds:
+- **orientation** (normalized-column cell-max) > 1e-3;
+- **scale** (per-axis RELATIVE column-norm error) > 1e-3;
+- **shear** (per-pair normalized column-dot divergence) > 1e-3;
+- **position** — the ratified per-axis class, in RELATIVE form (or
+  scoped to the ratified coordinate class; the measured necessity above
+  — the absolute class is not units-invariant).
+
+The measured support: the legitimate class reads ≤ **1.7881393e-7**
+across every measured legitimate class at every unit (over 3 orders below
+the anchor); the broken class reads ≥ **9.85e-2** (the grid's first
+unambiguous cells, x ≥ 0.1) with the owner's witness at 9.95e-1 / 9.05
+and the (2,1,1)×45° boundary at 2.6e-1 / 2.5e-1 / 6e-1 — the corridor
+**[1.79e-7, 9.85e-2]** separates every measured class identically for
+ANY anchor inside it; 1e-3 sits inside and introduces NO new number
+(the ratified per-axis class's own continuity), admitting only damage ≤
+the ratified translation tolerance's harm class (the grid's first
+admitted damaged cell: x = 1e-3 → ori 9.9e-4). The descendants' member
+set is measured-load-bearing (the Y-cell above).
+
+**The falsified alternatives (all measured, each with its
+counterexample — the RETURN's own record):**
+- **The fixed 0.1–0.3 shear window** (the proposal the owner rejected —
+  now executable): the owner's witness — shear 9.999489e-3 sits BELOW
+  the window's own 0.1 floor, yet the world breaks 9.95e-1 / 9.05. The
+  window has no safe floor: breakage is continuous in shear × R.
+- **The ratio guards**: the legitimate side — mm↔m at ANY k (the
+  dimensionless figures identical at 2⁻³⁴ and 2⁴⁰; ratio-2 uniform) —
+  a ratio cutoff refuses them; the broken side — the (2,1,1) parent at
+  ratio 2 is legitimate under a clean reflection (EXACTLY 0) and broken
+  under a 45° child (2.6e-1) — ratio 2 carries opposite signals. The
+  amplification law explains both: R multiplies the damage, never
+  determines it.
+- **Any local-error magnitude threshold**: the uniform control's
+  LEGITIMATE local scale error 0.5 and the quarter-turn's LEGITIMATE
+  local orientation error 1.0 (the B3 record, unchanged) — a magnitude
+  cutoff below those refuses legitimate reparents.
+- **The determinant floor**: falsified by the B3 condition table (the
+  well-conditioned uniform 0.2, det 0.008, falsely refused; the
+  badly-conditioned det-1, condition 1e12, falsely admitted at 1.4e4).
+- **The local shear as a predicate at ANY fixed window**: the shear is
+  units-invariant but NOT harm-invariant — harm = shear × R (the grid);
+  and a legitimate uniform reparent reads local shear 0 while its local
+  figures reach 0.5 / 1.0. The local frame tracks neither harm nor
+  legitimacy; only the SAME-FRAME WORLD reconstruction through the
+  actual stored form separates every measured class.
+
+**The owner-gated next decisions (nothing taken here):** the rule's
+ratification (or any anchor inside the measured corridor); the position
+bound's shape (relative vs coordinate-scoped absolute — the measured
+necessity); the matrix-recompute stage itself (the staged seam this
+measurement prepares — the production reparent recomputes the
+translation alone today); the shear boundary's product disposition (the
+B3 record's open item).
+
+**Gates** (all at the lane head `d5119372`, jobs=4, target
+`/tmp/opencode/target-d3`, Linux x86-64 pod; logs
+`~/.local/state/opencode/d3-evidence/gates-final/`; the f745eb11 run's two
+findings — fmt + the too_many_arguments lint — recorded at
+`d3-evidence/gates/` and closed by the fix commit): `cargo fmt --all --
+--check` **0**; the three workflow-verbatim clippy legs **0/0/0**
+(`--workspace --all-targets` / `-p engine-slice --no-default-features
+--features sqlite --all-targets` / `-p engine-slice --no-default-features
+--features presentation --lib --bins`, all `-D warnings`); the slice lib
+(default) **726/0/3** (the baseline 724/0/3 at `3f6d7ff1` + the 2
+platform-uniform witnesses) and the headless sqlite lib **350/0/2** (+2);
+the trs family **20/0** debug AND release (the baseline 18 + 2; the
+structural figures bit-identical across profiles — the determinism law);
+both `RUSTDOCFLAGS=-D warnings` doc legs **0** (the workflow's verbatim
+pair); `ci-docs-gate.sh` **0**; `dep-census.sh` **0** (4/4/0/12/18 —
+all five green); `register-drift-check.sh` **0**;
+`ci-count-gate-selftest.sh` **0** (green at main since the #325 fixup;
+the lane adds no binary). The record commit is docs-only; the doc-side
+gates re-verified at it.
+
+**Counts** (the lease law — MEASURED with the workflow's verbatim g1
+command pair byte-extracted from `engine-ci.yml:2627-2628` (the YAML
+indent stripped, the workflow's own pipefail) + its own awk at
+`engine-ci.yml:3329-3331`, at the lane head `d5119372`; log
+`d3-evidence/gates-final/tests-heavy-g1.log`, both D3 witnesses present
+and green inside it): g1 **1152 passed / 67 ignored / 67 result lines,
+ZERO FAILED-lines, both cargo legs exit 0** — main's 1150/67/67 pin +
+the **+2 platform-uniform** lib witnesses (no cfg gates; default
+composition — the Windows pin composes 1144 → 1146 from the same +2;
+the per-OS classes are the CI's own). The pin is the ORCHESTRATOR's from
+these numbers; the lane moves no pin and touches no workflow. No new
+binary: no group-listing movement, the count selftest green unchanged.
+## STREET-PRODUCT — the D6 production street: fixed-tick route + collision, the residency ladder + the interface contract, the check expansion (2026-12-20, Lane C, off main 3f6d7ff1)
+
+**The charter** (ANALYSIS.md §2 Lane C, verbatim): C1 the fixed-tick
+route + player collision + the interpolation separation; C2 the
+independent lot-residency lane (the measured ladder + the all-resident
+reference + the renderer-interface contract documented BEFORE any
+layer crossing); C3 sign-edit survival after A1 (the full
+disposable-data matrix — HELD until the D2-storage lane delivers); C4
+the check expansion (occluding props, door access, adjacent lots;
+structured counters by pose/quality; PPMs; timings separate). The
+reserved list is untouched throughout: NO purchases, NO codecs, NO new
+dependencies, NO binding hardware targets, NO larger district. The
+Night Market example stays the presentation-only visual reference (on
+the working branch; this lane's production surface is new code beside
+it, never inside it). Every timing in this record is labelled
+SOFTWARE-DEVICE (the pod's lavapipe: llvmpipe LLVM 19.1.7, Vulkan
+1.4.305); no physical-GPU claim is made anywhere.
+
+### 1. C1 — the street play core (`crates/engine-slice/src/app/street_play.rs`, NEW)
+
+The production street's physical surface, pure CPU beside `play.rs`
+(E10 headless-safe, no renderer seam — the layering holds; nothing
+here touches the renderer or persistence):
+
+- **The layout constants, ONE source of truth**: the physical
+  dimensions (frontage, sign band, door, sidewalk, curb, road, pitch,
+  lot count) live in the production module; `tests/common/street.rs`
+  re-exports them (the frozen demo batteries' figures unmoved —
+  module 2/0/1i + scene 4/0/3i re-verified after the refactor). The
+  collision world and the rendered geometry are cut from the SAME
+  dimensions; the module's drift-gate test pins every value.
+- **The recorded route** (`street_route_segments` — the source of
+  truth): 1082 ticks — entry approach (the swept stop at lot 2's door
+  plane, the curb climbed over the config's 0.15 m step height), the
+  recorded STOP, reversal (turn + walk away), departure (turn + walk
+  the row east), the recorded TELEPORT (a scripted position write with
+  `snap_presentation` — the documented discontinuity discipline, never
+  a gliding substitute), return (turn + walk back), ENTRY-RESTORE snap
+  (the final authoritative state equals the entry spawn BIT FOR BIT).
+  The intent is a pure function of the tick index: cadence-independent
+  (per-tick and per-segment executions fingerprint-identical; a third
+  independent run reproduces the first).
+- **The collision**: five front walls + five sidewalk strips + the
+  seven generated PROPS (four lamp posts at the seams/row end, two
+  planters, one sandwich board) as colliders — the prop TABLE is the
+  single source of truth for BOTH the collision behavior and the
+  device battery's generated render geometry. The laws proven: the
+  swept stop lands flush at the front plane inside the door's span;
+  EVERY prop presents a real walked-into face (four compass approaches
+  each, the stop ON the swept face within 5 mm); the no-penetration
+  law over every recorded pose of the whole route (no collider
+  overlap beyond tolerance, every phase); the curb step-up; the bounds
+  clamp (outward velocity zeroed); the documented snap rule for
+  positions written outside a tick.
+- **The interpolation separation (the E9 law)**: the presentation read
+  is PURE (repeated calls agree; the authoritative fingerprint is
+  unchanged by reads); the trace is a function of the fixed tick alone;
+  `render_alpha` lives in [0,1]; the glide-without-snap is witnessed
+  as the failure mode the discipline exists to prevent (the live-path
+  test drives a fractional interpolation window deliberately).
+- **THE RED WITNESS**: the battery was committed FIRST against the
+  absent module (exit 101, `unresolved import
+  engine_slice::app::street_play`; retained
+  `red-c1-absence.log`) — then the module landed and all 12 pure legs
+  went green.
+
+### 2. C2 — the measured lot-residency ladder + the renderer-interface contract
+
+**The product row**: five lots with PER-LOT UNIQUE generated sign
+faces (an LCG glyph pass over the swatch base — deterministic,
+original) over the shared structure substrate: 12 unique identities,
+cooked to REAL PRCOOK02 files (491,900 artifact + 13,805 manifest
+bytes across the 40 entries — the demo's own file discipline; the
+shared machinery moved to `tests/common/street.rs` so the demo and
+the ladder cook through ONE implementation).
+
+**The measured ladder** (device battery; TWO full passes; pass A ==
+pass B on every deterministic fact; the printed-never-pinned class —
+attach wall-clock, fence-wait deltas, VmHWM — excluded by name per the
+E2 law):
+
+| rung | departure | texture bytes | descriptor churn | staging |
+|---|---|---|---|---|
+| reference (all-resident) | — | 641,792 (floor 8,192) | — | 524,288 pool |
+| 1 | lot 2 (unique sign) | releases 126,720 → 515,072 | +32 → churn | delta 0 |
+| 2a | lot 1 | releases 126,720 | +24 churn | delta 0 |
+| 2b | lot 3 | releases 126,720 | +16 churn | delta 0 |
+
+Every departure goes through the ONLY interface the renderer has today
+— whole-program replacement — and the numbers say exactly what the
+charter anticipated: the unique lot's bytes ARE released (126,720 =
+the sign's footprint; monotone per rung), but EVERY rung RE-UPLOADS
+the retained row (the descriptor churn 32→24→16 tracks the shrinking
+row; the upload wait and attach wall-clock are software-device
+observables, reported per rung). **The ladder IS the measured gap.**
+
+The other laws, all witnessed on the pod:
+
+- **Identical visibility**: at a pose with lot 2 GUARANTEED outside
+  the frame (all eight corners behind the camera plane — the
+  exclusion rule is conservative in both directions; a straddling box
+  is never excluded), the departure state and a fresh all-resident
+  reference capture BYTE FOR BYTE.
+- **Rapid reverse**: immediate re-admission of the full row restores
+  the all-resident overview BYTE FOR BYTE (last-good under fast
+  re-admission).
+- **Failed replacement**: corrupting lot 2's sign artifact refuses
+  TYPED (`DigestMismatch`); the last-good scene still draws the
+  overview byte for byte; the heal reloads (the retained digest proves
+  the healed artifact is the original).
+- Validation 0 throughout; the ladder's facts are deterministic
+  (pass-for-pass equality is an assertion, not a hope).
+
+**THE RENDERER-INTERFACE CONTRACT (documented BEFORE any layer
+crossing — no renderer byte has moved in this lane; the diff is
+engine-slice's new pure module + one `app.rs` module line + tests,
+mechanically verifiable).** The charter's departure law — "a single
+departure must release the unique lot after safe retirement WITHOUT
+rebuilding the entire row" — is NOT what today's interface does: the
+retirement machinery itself is sound (fence-waited, last-good, typed
+refusal, the staged transaction), but its granularity is the whole
+program. The smallest viable contract, with the measured inputs:
+
+- **Option (a) — multi-scene attach**: N simultaneously attached
+  scenes with per-scene handles and per-scene retirement. The deep
+  hammer: the context's one-scene budget, per-scene corner resources
+  and pipeline groups, and the scene-binding-family gate all widen.
+  Rejected as disproportionate to the lane's need.
+- **Option (b) — partial replacement within one scene (RECOMMENDED,
+  not ratified)**: an attach-side seam swapping a SUBSET of draw
+  ranges, materials and textures while RETAINING the rest — the
+  lots are exactly draw-range + material subsets, and the COOKED
+  DIGEST IDENTITY already gives content-addressed sharing (the demo's
+  identity form proves byte-identity across generations). The seam's
+  shape: a replacement request carrying the retained set's identities;
+  the transaction retires only the non-retained generation's unique
+  resources after the same fence-waited safe retirement; the failed
+  subset keeps the last-good whole (today's law) and the typed refusal
+  vocabulary is unchanged.
+- **Option (c) — status quo, published**: keep whole-program
+  replacement; the ladder's numbers above are the cost model;
+  residency waits for a production consumer that demands it.
+  (Lightweight-source discipline: a second real consumer is the
+  threshold for the abstraction — today the ladder is the first.)
+
+The owner gates the choice; nothing is enforced by this record. The
+contract's job before any crossing is done HERE: the measured cost,
+the options, the recommendation, and the no-crossing proof.
+
+### 3. C3 — sign-edit survival after A1: READY-BLOCKED, the dependency named
+
+The charter sequences C3 behind the D2-storage lane's A1 delivery.
+A1 HAS been delivered and is ON REVIEW as PR #328 (`ee/d2-storage` @
+`7bba86b9`, push head `83552a02`, off main `3f6d7ff1` —
+`register_cooked_texture` validates the envelope BEFORE the store is
+touched; six refusal classes tested; every refusal carries the
+preservation rule) but is NOT yet on main, and the C3 matrix
+exercises the registration path inside that tree. The reproducer is
+preserved here per the handoff's own law (a pending decision never
+stops the other items): the full disposable-data matrix — one sign
+edit survives reopen; neighbours and shared assets verified by
+identity AND pixels; undo, redo, backup, clean restore, an unloaded
+lot; disposable data only; never freeze new project data. The
+orchestrator sequences: either PR #328 lands on main first (this lane
+takes main and runs C3 against it) or a disposable composition of
+this head + the D2 branch is directed for the C3 run. The matrix spec
+above IS the reproducer.
+
+### 4. C4 — the check expansion (device battery on the pod lavapipe)
+
+- **Occluding props**: the seven props drawn FROM the collision
+  table's own extents (generated swatch textures, odd extents, the
+  chain law). At the seam witness pose (near-perpendicular to the
+  x = 12 seam from 25 m): **261 pixels change, 7 of them ON lot 2's
+  sign band** — the seam lamp occludes the sign itself; every changed
+  pixel lies inside a prop's projected bounding box (the props explain
+  EVERY pixel — the bbox law); legibility holds on 4 lots under the
+  SERVED-CHAIN ENVELOPE law (at distance the renderer serves the mip
+  chain, not level 0 — the house LOD law: distance is an envelope
+  claim with a documented 16/255 tolerance, never a pixel-exact one;
+  the exact oracle is reserved for the close poses).
+- **Door access**: lot 1's door visible from its street pose, the
+  EXACT level-0 oracle (1.3 m — close-pose law) within tolerance.
+- **Adjacent visible lots**: at the adjacent pose, lots 1 and 3 each
+  show ≥ 20 sign pixels and serve their chain envelopes (the visible
+  neighbours are checked, not assumed).
+- **Own-lot sign close**: lot 2's product-sign oracle at 1.2 m — the
+  demo's close-pose law on the product row (exact, ≤ 2).
+- **Structured counters BY POSE and BY QUALITY** (the machine-readable
+  result line carries both groupings: pose = close/door/adjacent/
+  occlusion; quality = tolerance2/envelope/bbox-law/diff-witness),
+  **PPM captures** (P6, the desktop-viewable form — five captures in
+  the evidence dir), **timings SEPARATE from validation** (a
+  capture-free loop; CPU p50 3.66 ms / p99 5.75 ms, GPU p50 2.49 ms /
+  p99 14.80 ms — SOFTWARE-DEVICE, debug build). Validation 0.
+
+### 5. The gates, the counts, the evidence (the delivery head)
+
+- **The gates** (all measured at the delivery head, the rebased tree
+  off main `3f6d7ff1`; the E10 split committed as the final code
+  commit): fmt 0; clippy ×3 workflow-verbatim legs + the workspace
+  all-targets leg 0/0/0/0 (the #307 lesson — every leg run by this
+  lane); the THREE feature compositions verified (default /
+  sqlite-headless / presentation-only): the pure battery
+  (`tests/street_product.rs`) runs under ALL THREE — the E10
+  discipline satisfied by the split (the device battery
+  `tests/render_street_product.rs` carries
+  `#![cfg(feature = "presentation")]`; the headless build of it is
+  EMPTY — the demo battery's own pattern; the no-sqlite inline `app`
+  fallback in `lib.rs` exposes `street_play` beside `play`, the pure
+  core's precedent). The merged demo batteries green at the rebased
+  tree (module 2/0/1i + scene 4/0/3i pure; scene 3/0 device); the
+  device legs green on the pod lavapipe AT THE DELIVERY TREE (figures
+  identical to the pre-rebase runs: ladder pass A == pass B on the 20
+  facts, checks 1/1, validation 0); the Night Market visual reference
+  ALIVE on the composed head (`--check` exit 0 — "validation complete,
+  wet return identical", 16,140 triangles, 27,269 brightened, font
+  cells 320/256/256/256/320 min_ink 227 — the #325 record's class
+  exact); dep census 4/4/0/12/18; register drift 0; docs gate 0; the
+  count selftest exit 1 = EXACTLY the standing unlisted-binary class
+  (the two new binaries: "NO heavy group lists render_street_product,
+  street_product" + the 91-vs-89 enumeration consequence — the
+  orchestrator's listing + pin at the hop, the E5 precedent,
+  disclosed).
+- **The counts** (the lease law — measured, relayed): slice lib
+  724/0/3 at base `5e287380` (RE-MEASURED by this lane in a scratch
+  worktree — the platform-class figure; Windows 722 per the per-OS pin
+  law) → 729/0/3 at this head (+5 platform-uniform `street_play`
+  module tests, no cfg). **g1 VERBATIM pair + the workflow's own awk
+  at this head: 1155 passed / 67 ignored / 67 result lines, zero
+  FAILED, exit 0** = main `3f6d7ff1`'s 1150/67/67 + this lane's +5
+  lib tests (the unlisted binaries add nothing to g1 — the E5
+  precedent). The projection at the orchestrator's listing hop (the
+  two new binaries join the list): 1167/69/69 Linux (street_product
+  +12p/0i/1 line; render_street_product +0p/2i/1 line); Win +5
+  platform-uniform — the pins the orchestrator's per the lease law.
+- **The evidence**: `/tmp/opencode/c-evidence/` — the baseline logs
+  (pure + device at base), `red-c1-absence.log`, the C2/C4 device run
+  logs (pre-rebase + delivery tree), the result JSONs, the five PPMs,
+  the post-departure captures, the clippy + selftest + g1 logs (PVC
+  copy at delivery). Every figure in this record traces to a retained
+  log or a re-derivation from the battery's own print.
+- **The boundary laws** (mechanically verifiable): ZERO renderer
+  bytes (the diff is engine-slice's new pure module + TWO shared-file
+  lines — `app.rs`'s module line and `lib.rs`'s no-sqlite fallback
+  exposure — + the test files + these records); the sampler default
+  UNFLIPPED (every attach explicit `PerMaterialSamplers` — the D1 held
+  candidate untouched); nothing persists (every cook write is the
+  run-local temp set, removed on drop; no project data touched); the
+  frozen demo batteries byte-unmoved; the Night Market example
+  untouched (its visual-reference run on this head is a witness, not a
+  change).
