@@ -574,7 +574,10 @@ echo "macOS sharding (bc10):"
 n=$(grep -c 'os: \[ubuntu-latest, windows-latest, macos-15\]' "$wf")
 [ "$n" -eq 2 ] && note "tests-shard and heavy-shard carry macos-15 in their os matrices" || failed "expected exactly 2 os matrix lines with macos-15 (tests-shard + heavy-shard), found $n"
 n=$(grep -c 'runs-on: macos-15' "$wf")
-[ "$n" -eq 1 ] && note "the only literal macos-15 runs-on remains the macos-arm64 job" || failed "expected exactly 1 runs-on macos-15 (macos-arm64), found $n"
+# (E8 input-evidence CI legs, 2026-12-18) The macos-atan2-exhaustive job joins
+# macos-arm64 as the second literal macos-15 runs-on (the DEAUTH protocol's
+# macOS leg, separate from every other mac surface per the owner-adopted brief).
+[ "$n" -eq 2 ] && note "the literal macos-15 runs-on jobs: macos-arm64 + the E8 atan2 exhaustive" || failed "expected exactly 2 runs-on macos-15 (macos-arm64 + the E8 exhaustive), found $n"
 
 # The core shard's macOS leg: engine-shell EXCLUDED on Darwin (its
 # battery stays in the macos-arm64 job — the SDL Apple thread
@@ -600,6 +603,12 @@ mac_pins=0
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # Darwin pin: spineperf's 729 + the lane's F3 +1 = 730.
 # (deauth combined repair, 2026-12-19) The atan2 battery: Darwin 730 -> 736, ignored 1 -> 2.
+# (E8 input-evidence CI legs, 2026-12-18) The compose-together mirrors: the
+# input-math leg-count pin + the two new job names + the cross-host diff literal.
+for lit in 'INPUT-MATH LEG COUNT MISMATCH: $legs != 6' 'INPUT-MATH PROTOCOL LEGS DIFFER ACROSS HOSTS' 'input-math cross-host (the protocol legs diffed)' 'macos-15 atan2 exhaustive (the DEAUTH protocol' ; do
+  if grep -qF "$lit" "$wf"; then note "the E8 CI-leg literal present: $lit"
+  else failed "the E8 CI-leg literal ABSENT from the workflow: $lit"; fi
+done
 # (inputdet, 2026-12-18) The editor input-determinism witnesses +9: Darwin 736 -> 745 (MEASURED at 9ee202ef).
 for lit in 'expected=745' 'expected_ignored=2' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
