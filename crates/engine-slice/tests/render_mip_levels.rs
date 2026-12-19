@@ -462,9 +462,14 @@ fn lit_pixel(albedo: [f32; 3], pos: [f32; 3], eye: [f32; 3]) -> [u8; 4] {
 /// order's hypothesis): the exact texel the GPU's nearest sampling
 /// picks at a boundary-safe UV (REPEAT wraps the modulo).
 fn nearest_texel(base: &[u8], extent: (u32, u32), uv: [f32; 2]) -> [u8; 4] {
-    let x = (uv[0] * extent.0 as f32).floor() as u32 % extent.0;
-    let y = (uv[1] * extent.1 as f32).floor() as u32 % extent.1;
-    texel_at(base, extent, x, y)
+    let x = (uv[0] * extent.0 as f32).floor() as i64;
+    let y = (uv[1] * extent.1 as f32).floor() as i64;
+    texel_at(
+        base,
+        extent,
+        x.rem_euclid(extent.0 as i64) as u32,
+        y.rem_euclid(extent.1 as i64) as u32,
+    )
 }
 
 fn texel_at(base: &[u8], extent: (u32, u32), x: u32, y: u32) -> [u8; 4] {
@@ -481,6 +486,13 @@ fn texel_at(base: &[u8], extent: (u32, u32), x: u32, y: u32) -> [u8; 4] {
 /// taps (the trilinear-served order's magnified hypothesis — Vulkan
 /// decodes each tap then filters in linear light, which is what the
 /// `_SRGB` view plus a LINEAR filter does; REPEAT wraps the taps).
+/// E3: the tap indices wrap through `rem_euclid` — a uv below one
+/// texel (or past the extent) wraps exactly as the sampler's REPEAT
+/// address mode does, where the pre-E3 `as u32` cast relied on the
+/// caller's uv keeping the index nonnegative (true for every
+/// pre-existing caller; the E3 family selectors reach wrapped uvs —
+/// the npc face spans the seam, the deep chain levels shrink the
+/// texel grid below the uv).
 fn bilinear_texel(base: &[u8], extent: (u32, u32), uv: [f32; 2]) -> [f32; 3] {
     let tx = uv[0] * extent.0 as f32 - 0.5;
     let ty = uv[1] * extent.1 as f32 - 0.5;
@@ -488,10 +500,12 @@ fn bilinear_texel(base: &[u8], extent: (u32, u32), uv: [f32; 2]) -> [f32; 3] {
     let y0 = ty.floor() as i64;
     let fx = tx - x0 as f32;
     let fy = ty - y0 as f32;
-    let c00 = decode_rgb(texel_at(base, extent, x0 as u32, y0 as u32));
-    let c10 = decode_rgb(texel_at(base, extent, x0 as u32 + 1, y0 as u32));
-    let c01 = decode_rgb(texel_at(base, extent, x0 as u32, y0 as u32 + 1));
-    let c11 = decode_rgb(texel_at(base, extent, x0 as u32 + 1, y0 as u32 + 1));
+    let wrap_x = |index: i64| index.rem_euclid(extent.0 as i64) as u32;
+    let wrap_y = |index: i64| index.rem_euclid(extent.1 as i64) as u32;
+    let c00 = decode_rgb(texel_at(base, extent, wrap_x(x0), wrap_y(y0)));
+    let c10 = decode_rgb(texel_at(base, extent, wrap_x(x0 + 1), wrap_y(y0)));
+    let c01 = decode_rgb(texel_at(base, extent, wrap_x(x0), wrap_y(y0 + 1)));
+    let c11 = decode_rgb(texel_at(base, extent, wrap_x(x0 + 1), wrap_y(y0 + 1)));
     let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
     [
         mix(mix(c00[0], c10[0], fx), mix(c01[0], c11[0], fx), fy),
@@ -1734,10 +1748,21 @@ fn per_material_sampler_policies_serve_each_wall_under_both_storage_orders() {
 }
 
 /// The witness's frame submission (the fixture's own shape, named for
-/// this section's reuse).
+/// this section's reuse). E3: the RESULT-returning form below is the
+/// timing half's source (the GPU render milliseconds ride the
+/// FrameResult); this captured-frame-only form is the battery's
+/// original shape, unchanged.
 fn submit_frame_at(renderer: &mut Renderer, app: &mut ShellApp, aim: Aim) -> CapturedFrame {
+    submit_frame_result_at(renderer, app, aim).0
+}
+
+fn submit_frame_result_at(
+    renderer: &mut Renderer,
+    app: &mut ShellApp,
+    aim: Aim,
+) -> (CapturedFrame, engine_renderer::FrameResult) {
     renderer.request_frame_capture().expect("capture requested");
-    let presented = renderer
+    let result = renderer
         .submit_frame(FrameSubmission {
             camera: FrameCamera {
                 view_proj: aim_view_proj(aim),
@@ -1757,14 +1782,14 @@ fn submit_frame_at(renderer: &mut Renderer, app: &mut ShellApp, aim: Aim) -> Cap
                 wet: None,
             }),
         })
-        .expect("the frame presents")
-        .presented;
-    assert!(presented);
+        .expect("the frame presents");
+    assert!(result.presented);
     let _ = app.frame();
-    renderer
+    let frame = renderer
         .take_frame_capture()
         .expect("the capture is read back")
-        .expect("one capture per request")
+        .expect("one capture per request");
+    (frame, result)
 }
 
 // ---- the cook device test (COOK item 1 — the runtime half) ----
@@ -2816,14 +2841,51 @@ struct DesignRun {
     census_pools: u64,
     census_sets: u64,
     census_texture_bytes: u64,
+    /// E3 (the separate-measurement duty): the attach-time
+    /// descriptor-WRITE census — the count and payload bytes MEASURED
+    /// at the device wrapper's single choke point, reported as its
+    /// own row (descriptor COUNTS above cannot establish write-cost
+    /// parity on their own).
+    attach_writes: u64,
+    attach_write_payload_bytes: u64,
+    /// E3: the live per-material sampler table's entries and RETAINED
+    /// bytes (the B-only live table storage; 0/0 under the landed
+    /// design, where no table exists).
+    table_entries: u64,
+    table_bytes: u64,
+    /// E3: the shadowed deep-pose strand metric — the best
+    /// base-texel distance at the wall-center pixel (`None` when the
+    /// pose yields no wall-center pixel; the fixture guarantees one).
+    /// `Some(0)` is the LANDED design's stranded nearest (the sampled
+    /// value IS a base texel); ≥ 8 is a served chain under B.
+    deep_best: Option<u8>,
     leg_ms: Vec<(&'static str, f64)>,
     leg_pools: Vec<(&'static str, u64)>,
     leg_sets: Vec<(&'static str, u64)>,
+    /// E3: the per-leg descriptor-write DELTAS — the writes each
+    /// family's lazy arming emitted (leg, count, payload bytes),
+    /// measured.
+    leg_writes: Vec<(&'static str, u64, u64)>,
     captures: Vec<(&'static str, Vec<u8>)>,
     sweep_cpu_ms: Vec<f64>,
+    /// E3: the GPU frame tails — the sweep frames' timestamp-derived
+    /// render milliseconds (empty when the device reports no
+    /// timestamps; the count is printed, never gated).
+    sweep_gpu_ms: Vec<f64>,
 }
 
 fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> DesignRun {
+    run_comparison_program(policy, comparison_program())
+}
+
+/// The four-pass runner over a GIVEN program (E3: the reordered
+/// asset-table stability witness runs the same legs over the
+/// swapped+remapped storage form — the runner is the shared
+/// instrument, the program the variable).
+fn run_comparison_program(
+    policy: engine_renderer::ExperimentalScenePolicy,
+    program: SceneProgram,
+) -> DesignRun {
     let name = match policy {
         engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset => "immutable",
         engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers => "per-material",
@@ -2846,13 +2908,18 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
         },
     )
     .expect("the renderer constructs");
-    let program = comparison_program();
     let attach_started = std::time::Instant::now();
     renderer
         .attach_program_experimental(program, policy)
         .expect("the comparison scene attaches");
     let attach_ms = attach_started.elapsed().as_secs_f64() * 1000.0;
     let census = renderer.allocations();
+    let attach_writes = census.descriptor_writes;
+    let attach_write_payload_bytes = census.descriptor_write_payload_bytes;
+    let table_entries = census.per_material_sampler_entries;
+    let table_bytes = census.per_material_sampler_table_bytes;
+    let mut writes_so_far = attach_writes;
+    let mut write_bytes_so_far = attach_write_payload_bytes;
     let _ = app.frame();
 
     // The four legs, each at the comparison pose: plain (the main
@@ -2865,8 +2932,16 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
         slope_scale: 0.002,
     };
     let npc = ProxyInstance {
+        // E3: the npc sits CLOSE to the camera (the populated leg
+        // alone draws it — every other leg runs population-free, so
+        // nothing else sees it). At ~1.9 m the torso's face covers
+        // ~50 px, putting the world swatch's texel grid at ~10 px per
+        // texel — the MAGNIFIED regime, where the skinned family's
+        // own-policy bilinear is discriminable from the landed
+        // family's shared nearest at exact pixel resolution (the
+        // pass-specific skinned oracle's requirement).
         transform: InstanceTransform {
-            pos: [-1.9, 0.0, 2.2],
+            pos: [0.0, 0.0, 8.0],
             turn: 0,
             scale: 1.0,
         },
@@ -2883,19 +2958,26 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
         census_pools: census.descriptor_pools,
         census_sets: census.descriptor_sets,
         census_texture_bytes: census.texture_bytes,
+        attach_writes,
+        attach_write_payload_bytes,
+        table_entries,
+        table_bytes,
+        deep_best: None,
         leg_ms: Vec::new(),
         leg_pools: Vec::new(),
         leg_sets: Vec::new(),
+        leg_writes: Vec::new(),
         captures: Vec::new(),
         sweep_cpu_ms: Vec::new(),
+        sweep_gpu_ms: Vec::new(),
     };
-    let submit_leg = |renderer: &mut Renderer,
-                      app: &mut ShellApp,
-                      leg: &'static str,
-                      shadows: bool,
-                      wet: bool,
-                      population: bool,
-                      run: &mut DesignRun| {
+    let mut submit_leg = |renderer: &mut Renderer,
+                          app: &mut ShellApp,
+                          leg: &'static str,
+                          shadows: bool,
+                          wet: bool,
+                          population: bool,
+                          run: &mut DesignRun| {
         let population = population.then_some(ProxyPopulation {
             npc: &npcs,
             npc_poses: &rest_blocks,
@@ -2948,6 +3030,13 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
         run.leg_ms.push((leg, elapsed));
         run.leg_pools.push((leg, census.descriptor_pools));
         run.leg_sets.push((leg, census.descriptor_sets));
+        run.leg_writes.push((
+            leg,
+            census.descriptor_writes - writes_so_far,
+            census.descriptor_write_payload_bytes - write_bytes_so_far,
+        ));
+        writes_so_far = census.descriptor_writes;
+        write_bytes_so_far = census.descriptor_write_payload_bytes;
         run.captures.push((leg, frame.bytes));
     };
     submit_leg(
@@ -3030,6 +3119,7 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
             comparison_world([CMP_WALL_REPEATS / 2.0, CMP_WALL_TOP / 2.0]),
             deep.eye,
         );
+        run.deep_best = Some(best);
         if policy == engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers {
             assert!(
                 best >= 8,
@@ -3043,12 +3133,18 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
         );
     }
 
-    // The plain 12-pose sweep (the timing series).
+    // The plain 12-pose sweep (the timing series). E3: the sweep
+    // collects the CPU submit wall time AND the GPU render
+    // milliseconds per frame — the CPU+GPU frame tails measured
+    // SEPARATELY (the GPU samples ride the FrameResult's
+    // timestamp-derived field; a device without timestamps leaves
+    // the series empty and the count reports zero, never gated).
     for aim in sweep_poses() {
         let started = std::time::Instant::now();
-        let _ = submit_frame_at(&mut renderer, &mut app, aim);
+        let (_, result) = submit_frame_result_at(&mut renderer, &mut app, aim);
         run.sweep_cpu_ms
             .push(started.elapsed().as_secs_f64() * 1000.0);
+        run.sweep_gpu_ms.extend(result.gpu_render_ms);
     }
     assert_eq!(
         renderer.stats().validation_errors,
@@ -3298,6 +3394,1134 @@ fn per_material_sampler_prototype_vs_immutable_design() {
         "COOK: comparison complete — descriptor counts identical ({} pools / {} sets \
          at attach), the writes' sampler payload the sole structural delta",
         per_material.census_pools, per_material.census_sets
+    );
+}
+
+// ---- the sampler-B validation battery (E3 — handoff-21814363 item 4) ----
+//
+// The owner's ruling this battery serves: B (PerMaterialSamplers) is
+// the implementation DIRECTION, the production default stays
+// ImmutableFirstAsset until a separate promotion sign-off, and the
+// comparison's claims must be PROVEN per pass family — pass-specific
+// expected sampling for the plain, shadowed, reflected and skinned
+// passes, stable assignments across reordered asset tables, a real
+// cooked reload, and the costs (descriptor writes, live table
+// storage, attachment, CPU+GPU frame tails) measured SEPARATELY.
+// The negative controls: the landed design's sibling families ARE
+// the forced-nearest reference (their shared pool sampler strands
+// every chain), and the nearest-only mutation probe (the RED commit)
+// must fail every applicable test in this battery.
+
+/// The E3 comparison fixture's npc: the torso box's local bounds
+/// (npc_proxy_mesh's middle box — the face the populated leg's
+/// camera sees) plus the instance position the runner places it at.
+const NPC_INSTANCE_POS: [f32; 3] = [0.0, 0.0, 8.0];
+const NPC_TORSO_HALF_X: f32 = 0.24;
+const NPC_TORSO_Y0: f32 = 0.85;
+const NPC_TORSO_Y1: f32 = 1.45;
+const NPC_TORSO_HALF_Z: f32 = 0.14;
+
+/// The camera ray through a pixel's center (the projection math
+/// `comparison_wall_uv` carries, factored for the family selectors —
+/// the same ndc/rotation construction every comparison uv uses).
+fn comparison_camera_ray(aim: Aim, pixel: (u32, u32)) -> [f32; 3] {
+    let ndc_x = 2.0 * (pixel.0 as f32 + 0.5) / FRAME_SIZE.0 as f32 - 1.0;
+    let ndc_y = 1.0 - 2.0 * (pixel.1 as f32 + 0.5) / FRAME_SIZE.1 as f32;
+    let ray_camera = [ndc_x * ASPECT / focal(), ndc_y / focal(), -1.0];
+    let rotation = camera_rotation(aim.yaw, aim.pitch, 0.0);
+    [
+        rotation[0][0] * ray_camera[0]
+            + rotation[1][0] * ray_camera[1]
+            + rotation[2][0] * ray_camera[2],
+        rotation[0][1] * ray_camera[0]
+            + rotation[1][1] * ray_camera[1]
+            + rotation[2][1] * ray_camera[2],
+        rotation[0][2] * ray_camera[0]
+            + rotation[1][2] * ray_camera[1]
+            + rotation[2][2] * ray_camera[2],
+    ]
+}
+
+/// The uv of a pixel's center ray on the comparison PIXEL-ART wall
+/// (the same wall-plane math as `comparison_wall_uv`, the pixel
+/// wall's own span).
+fn comparison_pixel_wall_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+    let ray = comparison_camera_ray(aim, pixel);
+    if ray[2] >= 0.0 {
+        return None;
+    }
+    let distance = (CMP_WALL_Z - aim.eye[2]) / ray[2];
+    if distance <= 0.0 {
+        return None;
+    }
+    let hit_x = aim.eye[0] + distance * ray[0];
+    let hit_y = aim.eye[1] + distance * ray[1];
+    let u = (hit_x - CMP_PIXEL_X0) / (CMP_PIXEL_X1 - CMP_PIXEL_X0) * CMP_WALL_REPEATS;
+    let v = hit_y / CMP_WALL_TOP * CMP_WALL_REPEATS;
+    ((0.0..=CMP_WALL_REPEATS).contains(&u) && (0.0..=CMP_WALL_TOP).contains(&v)).then_some([u, v])
+}
+
+/// The world position a pixel-wall uv names (the lit oracle's
+/// `pos` argument).
+fn comparison_pixel_world(uv: [f32; 2]) -> [f32; 3] {
+    [
+        CMP_PIXEL_X0 + uv[0] / CMP_WALL_REPEATS * (CMP_PIXEL_X1 - CMP_PIXEL_X0),
+        uv[1] / CMP_WALL_TOP * CMP_WALL_TOP,
+        CMP_WALL_Z,
+    ]
+}
+
+/// One captured frame's pixel (the raw-bytes form of
+/// `CapturedFrame::pixel_rgba` — the DesignRun captures are raw).
+fn frame_pixel(bytes: &[u8], pixel: (u32, u32)) -> [u8; 4] {
+    let index = ((pixel.1 * FRAME_SIZE.0 + pixel.0) * 4) as usize;
+    [
+        bytes[index],
+        bytes[index + 1],
+        bytes[index + 2],
+        bytes[index + 3],
+    ]
+}
+
+/// Wraps a uv into [0, 1)² (the REPEAT address mode's domain — the
+/// npc face's u spans the wrap seam, and the fixture's sampling
+/// helpers modulo POSITIVE texel indices only).
+fn wrap_uv(uv: [f32; 2]) -> [f32; 2] {
+    [uv[0] - uv[0].floor(), uv[1] - uv[1].floor()]
+}
+
+/// The comparison pose's pixel-art-wall straddle pixel: a pixel whose
+/// uv places its bilinear taps across a three-texel block boundary
+/// with near-half weights and the nearest pick comfortably on the
+/// right tap (fx ≥ 0.52 — the pick is deterministic against f32
+/// rounding), the pair far apart on the actual bytes. The PLAIN
+/// family's exact own-policy oracle samples this pixel.
+fn select_pixel_wall_straddle_pixel(aim: Aim, base: &[u8]) -> Option<((u32, u32), [f32; 2], u8)> {
+    struct Best {
+        score: f64,
+        pixel: (u32, u32),
+        uv: [f32; 2],
+        pair: u8,
+    }
+    let mut best: Option<Best> = None;
+    for y in 12..FRAME_SIZE.1 - 12 {
+        for x in 12..FRAME_SIZE.0 - 12 {
+            let Some(uv) = comparison_pixel_wall_uv(aim, (x, y)) else {
+                continue;
+            };
+            if uv[0] < 0.5
+                || uv[0] > CMP_WALL_REPEATS - 0.5
+                || uv[1] < 0.5
+                || uv[1] > CMP_WALL_TOP - 0.5
+            {
+                continue;
+            }
+            let tx = uv[0] as f64 * PIXEL_C_EXTENT.0 as f64 - 0.5;
+            let ty = uv[1] as f64 * PIXEL_C_EXTENT.1 as f64 - 0.5;
+            let x0 = tx.floor() as i64;
+            let fx = tx - x0 as f64;
+            // The right tap starts a block (a color boundary); the
+            // weights near half; both y taps inside one block row.
+            if (x0 + 1) % 3 != 0
+                || !(0.52..=0.68).contains(&fx)
+                || ty.floor().rem_euclid(3.0) == 2.0
+            {
+                continue;
+            }
+            let left = texel_at(base, PIXEL_C_EXTENT, x0 as u32, ty.floor() as u32);
+            let right = texel_at(base, PIXEL_C_EXTENT, x0 as u32 + 1, ty.floor() as u32);
+            let pair = channel_distance(left, right);
+            if pair < 40 {
+                continue;
+            }
+            let score = (fx - 0.52).abs();
+            if best.as_ref().is_none_or(|best| score < best.score) {
+                best = Some(Best {
+                    score,
+                    pixel: (x, y),
+                    uv,
+                    pair,
+                });
+            }
+        }
+    }
+    best.map(|best| (best.pixel, best.uv, best.pair))
+}
+
+/// The Schlick reflection blend the wet ground applies at a ground
+/// point (ground_reflect.wgsl mirrored term-for-term:
+/// b = 0.02 + 0.98·(1 − n·v)⁵, the ground's +Y normal, the eye from
+/// the aim) — pure selection math, f64.
+fn wet_schlick_blend(eye: [f32; 3], ground: [f32; 3]) -> f64 {
+    let view = [
+        eye[0] as f64 - ground[0] as f64,
+        eye[1] as f64 - ground[1] as f64,
+        eye[2] as f64 - ground[2] as f64,
+    ];
+    let length = (view[0] * view[0] + view[1] * view[1] + view[2] * view[2]).sqrt();
+    let n_dot_v = if length > 0.0 {
+        (view[1] / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let one_minus = 1.0 - n_dot_v;
+    0.02 + 0.98 * one_minus * one_minus * one_minus * one_minus * one_minus
+}
+
+/// One wet-ground candidate: the screen pixel, the Schlick blend at
+/// its ground point, and the reflected WALL uv its mirrored ray hits.
+struct ReflectedPixel {
+    pixel: (u32, u32),
+    blend: f64,
+    uv: [f32; 2],
+    wall: [f32; 3],
+}
+
+/// The reflected wall hit behind a ground pixel: the camera ray to
+/// the VISIBLE ground (in front of the wall), then the MIRRORED ray
+/// (the eye mirrored across y = 0 — planar.rs's own mirror math)
+/// extended to the wall plane, tested against the given wall's
+/// x-span (the world wall's or the pixel wall's — both quads share
+/// the plane, the top and the repeat count). `None` when the pixel
+/// misses the ground, the ground is behind the wall, or the mirrored
+/// ray misses that wall's quad.
+fn reflected_wall_quad_hit(
+    aim: Aim,
+    pixel: (u32, u32),
+    wall_x0: f32,
+    wall_x1: f32,
+) -> Option<ReflectedPixel> {
+    let ray = comparison_camera_ray(aim, pixel);
+    if ray[1] >= 0.0 {
+        return None;
+    }
+    let ground_t = -aim.eye[1] / ray[1];
+    if ground_t <= 0.0 {
+        return None;
+    }
+    let ground = [
+        aim.eye[0] + ground_t * ray[0],
+        0.0,
+        aim.eye[2] + ground_t * ray[2],
+    ];
+    if ground[0].abs() > CMP_GROUND_HALF || ground[2].abs() > CMP_GROUND_HALF {
+        return None;
+    }
+    if ground[2] <= CMP_WALL_Z + 0.05 {
+        return None;
+    }
+    let mirrored_eye = [aim.eye[0], -aim.eye[1], aim.eye[2]];
+    let direction = [
+        ground[0] - mirrored_eye[0],
+        ground[1] - mirrored_eye[1],
+        ground[2] - mirrored_eye[2],
+    ];
+    let wall_s = (CMP_WALL_Z - mirrored_eye[2]) / direction[2];
+    if wall_s <= 1.0 {
+        return None;
+    }
+    let wall = [
+        mirrored_eye[0] + wall_s * direction[0],
+        mirrored_eye[1] + wall_s * direction[1],
+        CMP_WALL_Z,
+    ];
+    if wall[0] < wall_x0 || wall[0] > wall_x1 || wall[1] < 0.0 || wall[1] > CMP_WALL_TOP {
+        return None;
+    }
+    let uv = [
+        (wall[0] - wall_x0) / (wall_x1 - wall_x0) * CMP_WALL_REPEATS,
+        wall[1] / CMP_WALL_TOP * CMP_WALL_REPEATS,
+    ];
+    Some(ReflectedPixel {
+        pixel,
+        blend: wet_schlick_blend(aim.eye, ground),
+        uv,
+        wall,
+    })
+}
+
+/// The reflected hit on the WORLD wall (the straddle selector's
+/// form).
+fn reflected_wall_hit(aim: Aim, pixel: (u32, u32)) -> Option<ReflectedPixel> {
+    reflected_wall_quad_hit(aim, pixel, CMP_WALL_X0, CMP_WALL_X1)
+}
+
+/// The reflected hit on the PIXEL wall instead (the wet family's
+/// CONTROL: the pixel art's own policy IS nearest — the landed
+/// family's shared nearest serves the identical sampling, so the
+/// mirrored pixel wall must agree between the designs).
+fn reflected_pixel_wall_hit(aim: Aim, pixel: (u32, u32)) -> Option<ReflectedPixel> {
+    reflected_wall_quad_hit(aim, pixel, CMP_PIXEL_X0, CMP_PIXEL_X1)
+}
+
+/// The trilinear reference at an explicit LOD over a generated chain
+/// (the margin machinery's model of what the B sampler serves at a
+/// given minification: the two adjacent levels' bilinear values,
+/// blended by the LOD fraction; magnification below 0 is level 0's
+/// bilinear).
+fn trilinear_at_lod(chain: &[MipLevel], uv: [f32; 2], lod: f64) -> [f32; 3] {
+    let level_extent = |level: &MipLevel| (level.extent.width, level.extent.height);
+    let level_bilinear = |level: &MipLevel| bilinear_texel(&level.texels, level_extent(level), uv);
+    let lod = lod.max(0.0);
+    let lower = lod.floor() as usize;
+    let fraction = lod - lower as f64;
+    let Some(low) = chain.get(lower) else {
+        return level_bilinear(chain.last().expect("a non-empty chain"));
+    };
+    match chain.get(lower + 1) {
+        Some(high) => {
+            let low_value = level_bilinear(low);
+            let high_value = level_bilinear(high);
+            [
+                low_value[0] + fraction as f32 * (high_value[0] - low_value[0]),
+                low_value[1] + fraction as f32 * (high_value[1] - low_value[1]),
+                low_value[2] + fraction as f32 * (high_value[2] - low_value[2]),
+            ]
+        }
+        None => level_bilinear(low),
+    }
+}
+
+/// The WET family's straddle pixel: a ground pixel whose reflected
+/// world-wall uv discriminates the policies ROBUSTLY OVER THE LOD
+/// SWEEP (the reflected image is minified — whatever level the GPU
+/// blends under B, its value stays far from the landed family's
+/// level-0 nearest pick, which the [0,0] LOD clamp of the nearest
+/// policy pins to the base texel), weighted by the Schlick blend that
+/// carries the reflection into the captured pixel. The expected wet
+/// delta is `blend × margin`; the selection requires ≥ 16 (twice the
+/// 8 gate the device witness asserts).
+fn select_reflected_straddle_pixel(
+    aim: Aim,
+    base: &[u8],
+    chain: &[MipLevel],
+) -> Option<((u32, u32), f64, u8)> {
+    let extent = (chain[0].extent.width, chain[0].extent.height);
+    let mirrored_eye = [aim.eye[0], -aim.eye[1], aim.eye[2]];
+    let mut best: Option<(f64, (u32, u32), f64, u8)> = None;
+    for y in 8..FRAME_SIZE.1 - 8 {
+        for x in 8..FRAME_SIZE.0 - 8 {
+            let Some(found) = reflected_wall_hit(aim, (x, y)) else {
+                continue;
+            };
+            if found.blend < 0.2 {
+                continue;
+            }
+            let nearest = nearest_texel(base, extent, found.uv);
+            let nearest_lit = lit_pixel(decode_rgb(nearest), found.wall, mirrored_eye);
+            let mut worst = u8::MAX;
+            for lod in [1.0, 1.5, 2.0, 2.5, 3.0] {
+                let served = trilinear_at_lod(chain, found.uv, lod);
+                let served_lit = lit_pixel(served, found.wall, mirrored_eye);
+                worst = worst.min(channel_distance(served_lit, nearest_lit));
+                if worst == 0 {
+                    break;
+                }
+            }
+            if worst < 16 {
+                continue;
+            }
+            let expected = found.blend * worst as f64;
+            if best
+                .as_ref()
+                .is_none_or(|(best_expected, _, _, _)| expected > *best_expected)
+            {
+                best = Some((expected, found.pixel, found.blend, worst));
+            }
+        }
+    }
+    best.map(|(_expected, pixel, blend, worst)| (pixel, blend, worst))
+}
+
+/// The npc torso's +Z face hit behind a pixel (the face the camera
+/// sees — the box's front plane; the legs and head boxes sit behind
+/// it, so an unobstructed hit is the face). The face's uv is the
+/// mesh's own planar mapping (local position / 4 — npc_proxy_mesh's
+/// `face` convention), WRAPPED into [0,1)² because the negative-u
+/// half spans the REPEAT seam.
+/// One npc torso-face hit: the screen pixel, its face uv (wrapped),
+/// and the world position the lighting reference reads.
+struct NpcFace {
+    pixel: (u32, u32),
+    uv: [f32; 2],
+    world: [f32; 3],
+}
+
+fn npc_face_hit(aim: Aim, pixel: (u32, u32)) -> Option<NpcFace> {
+    let ray = comparison_camera_ray(aim, pixel);
+    if ray[2] >= 0.0 {
+        return None;
+    }
+    let face_z = NPC_INSTANCE_POS[2] + NPC_TORSO_HALF_Z;
+    let t = (face_z - aim.eye[2]) / ray[2];
+    if t <= 0.0 {
+        return None;
+    }
+    let hit_x = aim.eye[0] + t * ray[0];
+    let hit_y = aim.eye[1] + t * ray[1];
+    if !(NPC_INSTANCE_POS[0] - NPC_TORSO_HALF_X..=NPC_INSTANCE_POS[0] + NPC_TORSO_HALF_X)
+        .contains(&hit_x)
+    {
+        return None;
+    }
+    if !(NPC_TORSO_Y0..=NPC_TORSO_Y1).contains(&hit_y) {
+        return None;
+    }
+    let local_x = hit_x - NPC_INSTANCE_POS[0];
+    Some(NpcFace {
+        pixel,
+        uv: wrap_uv([local_x / 4.0, hit_y / 4.0]),
+        world: [hit_x, hit_y, face_z],
+    })
+}
+
+/// The POPULATED family's straddle pixel: a torso-face pixel whose
+/// uv straddles a swatch boundary with the nearest pick comfortably
+/// deterministic (the fraction ≥ 0.52 on the straddled axis) and the
+/// MAGNIFIED bilinear-vs-nearest margin ≥ 12 on the actual bytes (the
+/// face at ~1.9 m is magnified — level 0's bilinear is B's served
+/// value; the landed family's shared nearest clamps to the base
+/// texel). Either axis may straddle (the checker mosaic boundaries
+/// run both ways).
+fn select_npc_face_straddle_pixel(aim: Aim, base: &[u8]) -> Option<((u32, u32), [f32; 2], u8)> {
+    struct Best {
+        score: f64,
+        pixel: (u32, u32),
+        uv: [f32; 2],
+        margin: u8,
+    }
+    let mut best: Option<Best> = None;
+    for y in 8..FRAME_SIZE.1 - 8 {
+        for x in 8..FRAME_SIZE.0 - 8 {
+            let Some(face) = npc_face_hit(aim, (x, y)) else {
+                continue;
+            };
+            let NpcFace { pixel, uv, world } = face;
+            if uv[0] < 0.05 || uv[0] > 0.95 || uv[1] < 0.05 || uv[1] > 0.95 {
+                continue; // clear of the wrap seam the helpers modulo on
+            }
+            let blended = lit_pixel(bilinear_texel(base, WORLD_B_EXTENT, uv), world, aim.eye);
+            let nearest = lit_pixel(
+                decode_rgb(nearest_texel(base, WORLD_B_EXTENT, uv)),
+                world,
+                aim.eye,
+            );
+            let margin = channel_distance(blended, nearest);
+            if margin < 12 {
+                continue;
+            }
+            let tx = uv[0] as f64 * WORLD_B_EXTENT.0 as f64 - 0.5;
+            let ty = uv[1] as f64 * WORLD_B_EXTENT.1 as f64 - 0.5;
+            let straddled =
+                ((0.52..=0.68).contains(&tx.fract())) || ((0.52..=0.68).contains(&ty.fract()));
+            if !straddled {
+                continue;
+            }
+            let score = -(margin as f64); // prefer the largest margin
+            if best.as_ref().is_none_or(|best| score < best.score) {
+                best = Some(Best {
+                    score,
+                    pixel,
+                    uv,
+                    margin,
+                });
+            }
+        }
+    }
+    best.map(|best| (best.pixel, best.uv, best.margin))
+}
+
+/// The POPULATED family's CONTROL pixel: a torso-face pixel whose uv
+/// sits within 0.05 texel of a texel center on BOTH axes — the
+/// magnified bilinear equals the nearest pick there (the designs'
+/// captures must agree).
+fn select_npc_face_safe_pixel(aim: Aim) -> Option<((u32, u32), [f32; 2])> {
+    struct Best {
+        score: f64,
+        pixel: (u32, u32),
+        uv: [f32; 2],
+    }
+    let mut best: Option<Best> = None;
+    for y in 8..FRAME_SIZE.1 - 8 {
+        for x in 8..FRAME_SIZE.0 - 8 {
+            let Some(face) = npc_face_hit(aim, (x, y)) else {
+                continue;
+            };
+            let NpcFace { pixel, uv, .. } = face;
+            if uv[0] < 0.05 || uv[0] > 0.95 || uv[1] < 0.05 || uv[1] > 0.95 {
+                continue;
+            }
+            let tx = uv[0] as f64 * WORLD_B_EXTENT.0 as f64;
+            let ty = uv[1] as f64 * WORLD_B_EXTENT.1 as f64;
+            let fx = (tx - 0.5).fract().abs(); // distance from the texel center
+            let fy = (ty - 0.5).fract().abs();
+            if fx > 0.05 || fy > 0.05 {
+                continue;
+            }
+            let score = fx + fy;
+            if best.as_ref().is_none_or(|best| score < best.score) {
+                best = Some(Best { score, pixel, uv });
+            }
+        }
+    }
+    best.map(|best| (best.pixel, best.uv))
+}
+
+/// E3 — the four pass families' pass-specific expected sampling under
+/// B, each family witnessed at a COMPUTED pixel with the landed
+/// design's own expectation carried as the negative arm or control:
+///
+/// - PLAIN (magnified): the pixel-art wall's straddle pixel samples
+///   its OWN nearest policy EXACTLY under B (the lit oracle, ±2),
+///   while the landed design blends it (the first asset's trilinear)
+///   — and wherever the policies COINCIDE (the whole world-wall half
+///   of the plain leg) the two designs agree byte-for-byte.
+/// - SHADOWED (deep, chain-clamped): B serves the chain (the best
+///   base-texel distance ≥ 8 — the runner's own assert), and the
+///   landed family's shared nearest STRANDS it (the sampled value IS
+///   a base texel — the negative arm asserted here).
+/// - REFLECTED (wet, minified): the mirrored world-wall image
+///   discriminates (B's trilinear far from the landed level-0
+///   nearest, carried through the Schlick blend — ≥ 8 at the
+///   captured pixel), while the mirrored PIXEL wall — whose own
+///   policy IS nearest under both designs — agrees (the control).
+/// - POPULATED (skinned, magnified): the npc torso's face straddles
+///   discriminate (B's filtered sampling vs the landed family's
+///   shared nearest — ≥ 8), and the structural control: a
+///   texel-interior neighborhood renders FLAT under the landed
+///   nearest while B's blend VARIES across it (the exact proxy
+///   shading is deliberately not pinned — the flat-vs-varying pair
+///   is the sampling witness).
+///
+/// The costs are measured SEPARATELY (attachment wall time, the
+/// descriptor-write census at attach and per leg, the live sampler
+/// table's entries and bytes, the CPU and GPU frame-tail
+/// percentiles) — each its own row, never conflated, with the
+/// write-count laws asserted identical between the designs (the
+/// binding's type, count and stages are identical; the delta is the
+/// sampler field's VALUE, which no byte counter can see).
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn sampler_b_pass_specific_expected_sampling_per_family() {
+    let _guard = sdl_lock();
+    let immutable =
+        run_comparison_design(engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset);
+    let per_material =
+        run_comparison_design(engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers);
+
+    fn leg_bytes<'a>(run: &'a DesignRun, name: &str) -> &'a [u8] {
+        run.captures
+            .iter()
+            .find(|(leg_name, _)| *leg_name == name)
+            .map(|(_, bytes)| bytes.as_slice())
+            .unwrap_or_else(|| panic!("the {name} leg captured"))
+    }
+    let aim = comparison_aim();
+    let world_b = fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT);
+    let world_b_chain = generate_mip_chain(
+        ColorSemantics::Srgb,
+        ffi_extent(WORLD_B_EXTENT),
+        &world_b.bytes,
+    )
+    .expect("the world-B swatch generates");
+    let pixel_c = fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT);
+
+    // ---- PLAIN: the pixel-art wall's own-policy exact oracle ----
+    {
+        let (pixel, uv, pair) = select_pixel_wall_straddle_pixel(aim, &pixel_c.bytes)
+            .expect("the comparison pose supplies a pixel-wall straddle pixel");
+        let sampled = frame_pixel(leg_bytes(&per_material, "plain"), pixel);
+        let expected = lit_pixel(
+            decode_rgb(nearest_texel(&pixel_c.bytes, PIXEL_C_EXTENT, uv)),
+            comparison_pixel_world(uv),
+            aim.eye,
+        );
+        assert!(
+            channel_distance(sampled, expected) <= 2,
+            "PLAIN under B: the pixel-art wall must sample its OWN nearest policy exactly \
+             (pixel {pixel:?} uv {uv:?}: sampled {sampled:?}, expected {expected:?})"
+        );
+        let landed = frame_pixel(leg_bytes(&immutable, "plain"), pixel);
+        assert!(
+            channel_distance(sampled, landed) >= 8,
+            "PLAIN under the landed design: the first asset's trilinear policy BLENDS the \
+             pixel art (straddle pair distance {pair}: sampled-B {sampled:?} vs \
+             landed {landed:?})"
+        );
+        // The coincide control: the plain leg's world-wall half —
+        // where B's own policy and the landed first-asset policy are
+        // the SAME trilinear — renders identically.
+        let left_diffs = region_diff_count(
+            leg_bytes(&immutable, "plain"),
+            leg_bytes(&per_material, "plain"),
+            (0..FRAME_SIZE.0 / 2, 0..FRAME_SIZE.1),
+        );
+        assert_eq!(
+            left_diffs, 0,
+            "PLAIN: wherever the policies coincide (the world wall + the ground) the \
+             designs must agree exactly"
+        );
+        println!(
+            "E3: PLAIN — the pixel-art straddle {pixel:?} serves its own nearest under B \
+             ({sampled:?}, pair {pair}); the landed design blends it; the world-wall \
+             half agrees byte-for-byte"
+        );
+    }
+
+    // ---- SHADOWED: the deep chain-served / stranded pair ----
+    {
+        let served = per_material
+            .deep_best
+            .expect("the deep wall-center pixel exists");
+        let stranded = immutable
+            .deep_best
+            .expect("the deep wall-center pixel exists");
+        assert!(
+            served >= 8,
+            "SHADOWED under B: the family follows the per-material table — the chain \
+             serves (best base-texel distance {served})"
+        );
+        assert!(
+            stranded <= 2,
+            "SHADOWED under the landed design: the sibling family's shared NEAREST strands \
+             the chain (the sampled value IS a base texel — best distance {stranded})"
+        );
+        println!(
+            "E3: SHADOWED — the deep wall serves the chain under B (best {served}) and \
+             strands under the landed design (best {stranded})"
+        );
+    }
+
+    // ---- REFLECTED: the wet ground's mirrored wall ----
+    {
+        let (pixel, blend, worst) =
+            select_reflected_straddle_pixel(aim, &world_b.bytes, &world_b_chain)
+                .expect("the wet ground supplies a reflected world-wall straddle pixel");
+        let reflected_b = frame_pixel(leg_bytes(&per_material, "wet"), pixel);
+        let reflected_landed = frame_pixel(leg_bytes(&immutable, "wet"), pixel);
+        assert!(
+            channel_distance(reflected_b, reflected_landed) >= 8,
+            "REFLECTED under B: the mirrored world wall samples its own trilinear (the \
+             landed family's shared nearest strands the base texel — pixel {pixel:?}, \
+             Schlick {blend:.2}, robust margin {worst}: B {reflected_b:?} vs landed \
+             {reflected_landed:?})"
+        );
+        // The control: the mirrored PIXEL wall — nearest under both
+        // designs (the pixel art's own policy IS the landed family's
+        // shared nearest).
+        let mut control = None;
+        'control_scan: for y in 8..FRAME_SIZE.1 - 8 {
+            for x in 8..FRAME_SIZE.0 - 8 {
+                if let Some(found) =
+                    reflected_pixel_wall_hit(aim, (x, y)).filter(|found| found.blend >= 0.2)
+                {
+                    control = Some(found.pixel);
+                    break 'control_scan;
+                }
+            }
+        }
+        let control = control.expect("the wet ground supplies a reflected pixel-wall pixel");
+        let control_b = frame_pixel(leg_bytes(&per_material, "wet"), control);
+        let control_landed = frame_pixel(leg_bytes(&immutable, "wet"), control);
+        assert!(
+            channel_distance(control_b, control_landed) <= 4,
+            "REFLECTED control: the mirrored pixel wall's own policy is nearest under BOTH \
+             designs (pixel {control:?}: B {control_b:?} vs landed {control_landed:?})"
+        );
+        println!(
+            "E3: REFLECTED — the mirrored world wall discriminates at {pixel:?} (Schlick \
+             {blend:.2} × robust margin {worst}); the mirrored pixel wall agrees at \
+             {control:?}"
+        );
+    }
+
+    // ---- POPULATED: the skinned npc's textured face ----
+    {
+        let (pixel, uv, margin) = select_npc_face_straddle_pixel(aim, &world_b.bytes)
+            .expect("the npc torso's face supplies a straddle pixel");
+        let face_b = frame_pixel(leg_bytes(&per_material, "populated"), pixel);
+        let face_landed = frame_pixel(leg_bytes(&immutable, "populated"), pixel);
+        assert!(
+            channel_distance(face_b, face_landed) >= 8,
+            "POPULATED under B: the skinned family follows the per-material table (the \
+             npc's world-B face samples bilinear; the landed family's shared nearest \
+             strands — pixel {pixel:?} uv {uv:?} margin {margin}: B {face_b:?} vs \
+             landed {face_landed:?})"
+        );
+        let (control, control_uv) = select_npc_face_safe_pixel(aim)
+            .expect("the npc torso's face supplies a texel-center control pixel");
+        // THE STRUCTURAL CONTROL (the sampling law, shading-model-free):
+        // a 3×3 neighborhood around a texel-interior face pixel stays
+        // inside ONE nearest cell — the LANDED family's shared nearest
+        // renders it FLAT (the same texel nine times), while B's
+        // filtered sampling VARIES across it (the blend follows the
+        // uv). The exact per-pixel value is deliberately NOT pinned
+        // here: the proxy skinned shader's own shading terms are not
+        // this battery's oracle to model — the FLAT-vs-VARYING pair
+        // is the pass-specific sampling witness.
+        let mut landed_values = Vec::new();
+        let mut b_values = Vec::new();
+        for dy in -2_i32..=2 {
+            for dx in -2_i32..=2 {
+                let pixel = (
+                    (control.0 as i32 + dx) as u32,
+                    (control.1 as i32 + dy) as u32,
+                );
+                if npc_face_hit(aim, pixel).is_none() {
+                    continue;
+                }
+                landed_values.push(frame_pixel(leg_bytes(&immutable, "populated"), pixel));
+                b_values.push(frame_pixel(leg_bytes(&per_material, "populated"), pixel));
+            }
+        }
+        assert!(
+            landed_values.len() >= 5,
+            "the control neighborhood stays on the npc's face ({} of 9 pixels)",
+            landed_values.len()
+        );
+        let spread = |values: &[[u8; 4]]| {
+            let mut spread = [0_u8; 4];
+            for channel in 0..4 {
+                let min = values.iter().map(|value| value[channel]).min().unwrap();
+                let max = values.iter().map(|value| value[channel]).max().unwrap();
+                spread[channel] = max.abs_diff(min);
+            }
+            spread
+        };
+        let landed_spread = spread(&landed_values);
+        let b_spread = spread(&b_values);
+        assert!(
+            landed_spread.iter().all(|&delta| delta <= 2),
+            "POPULATED control: the landed family's shared NEAREST renders the \
+             texel-interior neighborhood FLAT (spread {landed_spread:?} over {} pixels)",
+            landed_values.len()
+        );
+        assert!(
+            b_spread.iter().any(|&delta| delta >= 4),
+            "POPULATED control: B's filtered sampling VARIES across the same \
+             neighborhood (spread {b_spread:?}) while the landed design is flat"
+        );
+        println!(
+            "E3: POPULATED — the npc's face discriminates at {pixel:?} (margin {margin}); \
+             the landed design renders the texel-interior neighborhood at {control:?} \
+             (uv {control_uv:?}) FLAT {landed_spread:?} while B varies {b_spread:?}"
+        );
+    }
+
+    // ---- THE SEPARATE MEASUREMENTS (each its own row) ----
+    for run in [&immutable, &per_material] {
+        println!(
+            "E3: design {} — ATTACHMENT COST: {:.2} ms",
+            run.name, run.attach_ms
+        );
+        println!(
+            "E3: design {} — DESCRIPTOR WRITES at attach: {} writes, {} payload bytes",
+            run.name, run.attach_writes, run.attach_write_payload_bytes
+        );
+        for (leg_name, writes, payload) in &run.leg_writes {
+            println!(
+                "E3: design {} — DESCRIPTOR WRITES at the {leg_name} leg's arming: \
+                 {writes} writes, {payload} payload bytes",
+                run.name
+            );
+        }
+        println!(
+            "E3: design {} — LIVE TABLE STORAGE: {} entries, {} bytes",
+            run.name, run.table_entries, run.table_bytes
+        );
+        println!(
+            "E3: design {} — CPU FRAME TAILS: p50 {:.2} ms / p99 {:.2} ms / max {:.2} ms",
+            run.name,
+            percentile(&run.sweep_cpu_ms, 0.50),
+            percentile(&run.sweep_cpu_ms, 0.99),
+            run.sweep_cpu_ms.iter().copied().fold(0.0, f64::max)
+        );
+        if run.sweep_gpu_ms.is_empty() {
+            println!(
+                "E3: design {} — GPU FRAME TAILS: no timestamp samples on this device \
+                 (reported, never gated)",
+                run.name
+            );
+        } else {
+            println!(
+                "E3: design {} — GPU FRAME TAILS: p50 {:.2} ms / p99 {:.2} ms / max \
+                 {:.2} ms over {} samples",
+                run.name,
+                percentile(&run.sweep_gpu_ms, 0.50),
+                percentile(&run.sweep_gpu_ms, 0.99),
+                run.sweep_gpu_ms.iter().copied().fold(0.0, f64::max),
+                run.sweep_gpu_ms.len()
+            );
+        }
+    }
+    // The measured write laws: the binding's type, count and stages
+    // are IDENTICAL between the designs — the writes and their
+    // payload bytes are too (the image-info struct carries the
+    // sampler field either way; the delta is the field's VALUE, a
+    // per-draw resolution cost that only the attachment and frame
+    // rows above can speak to).
+    assert_eq!(
+        immutable.attach_writes, per_material.attach_writes,
+        "the attach-time descriptor-write COUNT is identical between the designs"
+    );
+    assert_eq!(
+        immutable.attach_write_payload_bytes, per_material.attach_write_payload_bytes,
+        "the attach-time descriptor-write PAYLOAD is identical between the designs"
+    );
+    for ((leg_a, writes_a, payload_a), (leg_b, writes_b, payload_b)) in
+        immutable.leg_writes.iter().zip(&per_material.leg_writes)
+    {
+        assert_eq!(leg_a, leg_b, "the legs pair by name");
+        assert_eq!(
+            writes_a, writes_b,
+            "the {leg_a} leg's arming writes the same descriptor-write count"
+        );
+        assert_eq!(
+            payload_a, payload_b,
+            "the {leg_a} leg's arming writes the same descriptor-write payload"
+        );
+    }
+    // The live-table law: the landed design retains NO table; B's
+    // table carries one sampler handle per material.
+    assert_eq!(
+        (immutable.table_entries, immutable.table_bytes),
+        (0, 0),
+        "the landed design retains no per-material sampler table"
+    );
+    assert_eq!(
+        (per_material.table_entries, per_material.table_bytes),
+        (3, 24),
+        "B's live table carries one 8-byte sampler handle per material (3 materials)"
+    );
+    println!(
+        "E3: the separate measurements complete — writes identical ({} at attach), \
+         the table B-only ({} entries / {} bytes), attachment {:.2} vs {:.2} ms",
+        per_material.attach_writes,
+        per_material.table_entries,
+        per_material.table_bytes,
+        immutable.attach_ms,
+        per_material.attach_ms
+    );
+}
+
+/// E3 — the per-material assignments are STABLE across reordered
+/// asset tables: the SAME comparison content with the asset table
+/// swapped (pixel art stored first) and every material's texture
+/// reference remapped so each material KEEPS ITS TEXTURE renders
+/// BYTE-IDENTICAL captures through ALL FOUR pass families under B
+/// (the assignment is by MATERIAL — the texture's own plan — never
+/// by storage position), with the census laws (both policy samplers,
+/// the 3-entry live table, the same pools/sets/uploads/writes)
+/// identical across the forms and the deep strand law holding under
+/// both. Under the landed design this swap changes every wall's
+/// filtering (the first-asset law — the G01 fixture's order-B
+/// witness); under B the storage order is invisible.
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn per_material_assignments_are_stable_across_reordered_asset_tables() {
+    let _guard = sdl_lock();
+    // The swapped+remapped comparison program: the SAME three assets,
+    // the pixel art stored FIRST, every material's texture index
+    // remapped (the ground keeps world A, the wall world B, the
+    // pixel wall the pixel art — the SWAPPED_MATERIAL_TEXTURES law).
+    fn swapped_comparison_program() -> SceneProgram {
+        let mut program = comparison_program();
+        program.textures = fixture_assets(true);
+        for (material, texture) in program.materials.iter_mut().zip(SWAPPED_MATERIAL_TEXTURES) {
+            material.texture = texture;
+        }
+        program
+    }
+    let canonical = run_comparison_program(
+        engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
+        comparison_program(),
+    );
+    let swapped = run_comparison_program(
+        engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
+        swapped_comparison_program(),
+    );
+
+    // THE STABILITY LAW: every pass family's capture is byte-identical
+    // across the storage forms.
+    for (leg_name, canonical_bytes) in &canonical.captures {
+        let swapped_bytes = swapped
+            .captures
+            .iter()
+            .find(|(name, _)| name == leg_name)
+            .map(|(_, bytes)| bytes.as_slice())
+            .unwrap_or_else(|| panic!("the swapped form's {leg_name} leg captured"));
+        assert_eq!(
+            canonical_bytes, swapped_bytes,
+            "the {leg_name} pass must render byte-identically across the reordered \
+             asset table (the per-material assignment is storage-order-invisible)"
+        );
+        println!(
+            "E3: stability — the {leg_name} leg's capture is byte-identical across the \
+             storage forms ({} B)",
+            canonical_bytes.len()
+        );
+    }
+
+    // The census laws: the same uploads, the same pools and sets, the
+    // same writes, both policy samplers, the same 3-entry live table.
+    assert_eq!(
+        canonical.census_texture_bytes, swapped.census_texture_bytes,
+        "the same asset set uploads the same bytes under both storage orders"
+    );
+    assert_eq!(
+        canonical.census_pools, swapped.census_pools,
+        "the descriptor pool count is storage-order-invariant"
+    );
+    assert_eq!(
+        canonical.census_sets, swapped.census_sets,
+        "the descriptor set count is storage-order-invariant"
+    );
+    assert_eq!(
+        canonical.attach_writes, swapped.attach_writes,
+        "the attach-time descriptor writes are storage-order-invariant"
+    );
+    for ((leg_a, writes_a, payload_a), (leg_b, writes_b, payload_b)) in
+        canonical.leg_writes.iter().zip(&swapped.leg_writes)
+    {
+        assert_eq!(leg_a, leg_b, "the legs pair by name");
+        assert_eq!(
+            (writes_a, payload_a),
+            (writes_b, payload_b),
+            "the {leg_a} leg's arming writes are storage-order-invariant"
+        );
+    }
+    assert_eq!(
+        canonical.census_samplers, swapped.census_samplers,
+        "both storage orders create the same sampler census under B"
+    );
+    assert_eq!(
+        canonical.census_samplers, 3,
+        "the mixed scene creates both policy samplers beside the atlas one (the \
+         assignment serves each material's OWN plan)"
+    );
+    assert_eq!(
+        (canonical.table_entries, canonical.table_bytes),
+        (swapped.table_entries, swapped.table_bytes),
+        "the live sampler table is storage-order-invariant"
+    );
+    assert_eq!(
+        (canonical.table_entries, canonical.table_bytes),
+        (3, 24),
+        "B's live table carries one 8-byte sampler handle per material"
+    );
+    // The deep strand law holds under BOTH forms (the world wall's
+    // chain serves through the per-material table either way).
+    assert!(
+        canonical.deep_best.unwrap_or(0) >= 8 && swapped.deep_best.unwrap_or(0) >= 8,
+        "the deep shadowed strand law holds under both storage forms (canonical \
+         {:?}, swapped {:?})",
+        canonical.deep_best,
+        swapped.deep_best
+    );
+    println!(
+        "E3: stability complete — all four pass families byte-identical across the \
+         reordered asset table; census identical; the deep strand law holds under \
+         both forms"
+    );
+}
+
+/// E3 — a REAL COOKED RELOAD under B: the authoring half cooks the
+/// fixture's three swatches to real files (artifact + manifest under
+/// the runner's temp dir — never project data) and DROPS the sources;
+/// the runtime half loads the artifacts from disk, attaches through
+/// the EXPERIMENTAL per-material entry, and draws the own-policy
+/// oracles from the LOADED bytes (the world walls' bilinear close
+/// poses, the pixel art's nearest straddle, the deep poses' 1×1 chain
+/// levels); then EVERYTHING drops and a SECOND, FRESH load from the
+/// same disk files (the reload) renders BYTE-IDENTICAL captures —
+/// the per-material selection survives the cook round trip and the
+/// reload identically.
+#[test]
+#[ignore = "requires a Vulkan drawable and validation layer"]
+fn cooked_artifacts_reload_under_per_material_samplers() {
+    let _guard = sdl_lock();
+    // ---- THE AUTHORING HALF (the sources die at the block's end) ----
+    let cooked_files: Vec<(std::path::PathBuf, [u8; 32])> = {
+        let sources = [
+            fixture_asset(TextureRole::WorldMaterial, WORLD_A_EXTENT),
+            fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT),
+            fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT),
+        ];
+        let dir = std::env::temp_dir();
+        sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let identity = engine_renderer::cook::SourceIdentity {
+                    name: format!("E3 reload swatch {index}"),
+                    license: "generated — no acquired content (the fixture's \
+                              own swatch class)"
+                        .into(),
+                    source_sha256: engine_core::sha256::digest(&source.bytes),
+                };
+                let cooked = engine_renderer::cook::cook_asset(source, &identity).expect("cooks");
+                let artifact_path = dir.join(format!("e3-reload-{index}.bin"));
+                let manifest_path = dir.join(format!("e3-reload-{index}.manifest"));
+                engine_renderer::cook::write_cooked_artifact(&artifact_path, &cooked)
+                    .expect("the artifact writes");
+                engine_renderer::cook::write_cooked_manifest(&manifest_path, &cooked)
+                    .expect("the manifest writes");
+                let digest = engine_renderer::cook::manifest_artifact_digest(&cooked.manifest)
+                    .expect("the manifest's digest row parses");
+                println!(
+                    "E3: authored swatch {index} ({}×{}): {} B artifact on disk",
+                    source.extent.width,
+                    source.extent.height,
+                    cooked.artifact.len()
+                );
+                (artifact_path, digest)
+            })
+            .collect()
+    };
+
+    // ---- TWO RUNS, each from a FRESH disk load (the second is the
+    // RELOAD); the sources are gone — only the files remain ----
+    let mut run_captures: Vec<Vec<Vec<u8>>> = Vec::new();
+    for run_index in 0..2 {
+        let mut loaded_assets = Vec::new();
+        let mut loaded_chains: Vec<Vec<MipLevel>> = Vec::new();
+        for (path, expected) in &cooked_files {
+            let loaded = engine_renderer::cook::load_cooked_artifact(path, Some(*expected))
+                .expect("the cooked artifact loads through the bounded validation");
+            loaded_chains.push(loaded.asset.cooked.clone().unwrap_or_default());
+            loaded_assets.push(loaded.asset);
+        }
+        let mut app = ShellApp::new(ShellConfig {
+            title: "E3 cooked reload".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+        let mut renderer = Renderer::new(
+            app.window(),
+            RenderConfig {
+                demo_scene: DemoScenePreference::Omitted,
+                validation: ValidationPreference::On,
+                replace_pipelines: true,
+                ..Default::default()
+            },
+        )
+        .expect("the renderer constructs");
+        attach_mixed(
+            &mut renderer,
+            fixture_program_remapped(&loaded_assets, &[0, 1, 2]),
+            true,
+        )
+        .expect("the cooked scene attaches under B");
+        let census = renderer.allocations();
+        assert_eq!(
+            census.samplers, 3,
+            "run {run_index}: the cooked mixed scene creates both policy samplers \
+             beside the atlas one"
+        );
+        assert_eq!(
+            (
+                census.per_material_sampler_entries,
+                census.per_material_sampler_table_bytes
+            ),
+            (3, 24),
+            "run {run_index}: B's live table carries one sampler handle per material"
+        );
+        let _ = app.frame();
+
+        // The own-policy oracles, sourced from the LOADED bytes.
+        for (wall, asset) in loaded_assets.iter().enumerate() {
+            let extent = (asset.extent.width, asset.extent.height);
+            let aim = aim_at([wall_center(wall), 0.0, 0.8], [wall_center(wall), 0.0, 0.0]);
+            let frame = submit_frame_at(&mut renderer, &mut app, aim);
+            let (pixel, expected) = if asset.role == TextureRole::PixelArt {
+                let (pixel, uv) = select_policy_straddle_pixel(aim, wall, extent, &asset.bytes)
+                    .unwrap_or_else(|| panic!("run {run_index}: wall {wall} has no straddle"));
+                (
+                    pixel,
+                    lit_pixel(
+                        decode_rgb(nearest_texel(&asset.bytes, extent, uv)),
+                        uv_world(uv, wall),
+                        aim.eye,
+                    ),
+                )
+            } else {
+                let (pixel, uv) = select_safe_pixel(aim, wall, extent)
+                    .unwrap_or_else(|| panic!("run {run_index}: wall {wall} has no safe pixel"));
+                (
+                    pixel,
+                    lit_pixel(
+                        bilinear_texel(&asset.bytes, extent, uv),
+                        uv_world(uv, wall),
+                        aim.eye,
+                    ),
+                )
+            };
+            let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+            assert!(
+                channel_distance(sampled, expected) <= 2,
+                "run {run_index} close wall {wall}: the LOADED wall's own-policy \
+                 oracle (sampled {sampled:?}, expected {expected:?})"
+            );
+        }
+        // The deep poses: every world wall's LOADED chain serves.
+        let deep = aim_at([0.0, 0.0, DEEP_DISTANCE], [0.0, 0.0, 0.0]);
+        let frame = submit_frame_at(&mut renderer, &mut app, deep);
+        for (wall, asset) in loaded_assets.iter().enumerate() {
+            if asset.role != TextureRole::WorldMaterial {
+                continue;
+            }
+            let Some(pixel) = wall_center_pixel(deep, wall) else {
+                continue;
+            };
+            let sampled = frame.pixel_rgba(pixel.0, pixel.1);
+            let deep_texel = loaded_chains[wall]
+                .last()
+                .expect("a chain-bearing loaded asset")
+                .texels
+                .as_chunks::<4>()
+                .0[0];
+            let expected = lit_pixel(
+                decode_rgb(deep_texel),
+                uv_world([UV_REPEATS / 2.0, UV_REPEATS / 2.0], wall),
+                deep.eye,
+            );
+            assert!(
+                channel_distance(sampled, expected) <= 2,
+                "run {run_index} deep wall {wall}: the LOADED chain's 1×1 level \
+                 serves under B (sampled {sampled:?}, expected {expected:?})"
+            );
+        }
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "run {run_index} is validation-clean"
+        );
+        // The deep + mid-sweep captures join the cross-run comparison.
+        let mut captures = vec![frame.bytes.clone()];
+        let mid = sweep_poses()[4];
+        captures.push(submit_frame_at(&mut renderer, &mut app, mid).bytes.clone());
+        run_captures.push(captures);
+        println!(
+            "E3: run {run_index} — the cooked scene attaches under B, the own-policy \
+             oracles green, {} B captures",
+            run_captures[run_index][0].len()
+        );
+        // The renderer, the loaded assets and the chains all DROP here;
+        // the next iteration re-loads from the disk files alone.
+    }
+
+    // THE RELOAD LAW: the second run's captures are byte-identical.
+    assert_eq!(
+        run_captures[0], run_captures[1],
+        "the reload's captures must be byte-identical to the first load's (the \
+         cooked round trip + the per-material selection are reload-stable)"
+    );
+    println!(
+        "E3: the cooked reload complete — two fresh loads from the same disk \
+         files render byte-identical captures under B"
     );
 }
 
@@ -3566,4 +4790,129 @@ fn the_one_shop_program_admits_and_its_cook_artifact_is_exact() {
     resident += shop.mesh.vertices.len() as u64 * 32;
     resident += shop.materials.len() as u64 * 16;
     assert_eq!(admitted.resident_device_bytes(), resident);
+}
+
+/// E3 — the pass-family straddle selectors supply DISCRIMINATING
+/// pixels on the actual generated bytes (the device witnesses'
+/// teeth, verified device-free): the comparison pose's pixel-wall
+/// straddle discriminates the policies through the lit reference
+/// (≥ 8); the wet ground's reflected world-wall straddle exists with
+/// the Schlick-weighted robust margin ≥ 16 (twice the device gate),
+/// with the reflected pixel-wall control available; the npc torso's
+/// magnified face supplies both a straddle (≥ 12) and a texel-center
+/// control. The selectors are PURE — the same functions the device
+/// witnesses call — so this battery pins that their scans FIND
+/// candidates on this fixture deterministically.
+#[test]
+fn the_pass_family_straddle_selectors_supply_discriminating_pixels() {
+    let aim = comparison_aim();
+    let pixel_c = fixture_asset(TextureRole::PixelArt, PIXEL_C_EXTENT);
+    let world_b = fixture_asset(TextureRole::WorldMaterial, WORLD_B_EXTENT);
+    let world_b_chain = generate_mip_chain(
+        ColorSemantics::Srgb,
+        ffi_extent(WORLD_B_EXTENT),
+        &world_b.bytes,
+    )
+    .expect("the world-B swatch generates");
+
+    // (a) The PLAIN family's pixel-wall straddle: the blend the
+    // landed first-asset trilinear would serve is far from the
+    // nearest pick B serves (the lit margin at the straddle uv).
+    let (pixel, uv, _pair) = select_pixel_wall_straddle_pixel(aim, &pixel_c.bytes)
+        .expect("the comparison pose supplies a pixel-wall straddle pixel");
+    let blended = lit_pixel(
+        bilinear_texel(&pixel_c.bytes, PIXEL_C_EXTENT, uv),
+        comparison_pixel_world(uv),
+        aim.eye,
+    );
+    let nearest = lit_pixel(
+        decode_rgb(nearest_texel(&pixel_c.bytes, PIXEL_C_EXTENT, uv)),
+        comparison_pixel_world(uv),
+        aim.eye,
+    );
+    assert!(
+        channel_distance(blended, nearest) >= 8,
+        "the pixel-wall straddle at {pixel:?} uv {uv:?} must discriminate the \
+         policies (blend {blended:?} vs nearest {nearest:?})"
+    );
+
+    // (b) The WET family's reflected straddle: the Schlick-weighted
+    // robust margin (already floored at 16 inside the selector) plus
+    // the control's existence.
+    let (_pixel, blend, worst) =
+        select_reflected_straddle_pixel(aim, &world_b.bytes, &world_b_chain)
+            .expect("the wet ground supplies a reflected world-wall straddle pixel");
+    assert!(
+        blend * worst as f64 >= 16.0,
+        "the reflected straddle's expected wet delta must clear twice the device \
+         gate (Schlick {blend:.2} × robust margin {worst})"
+    );
+    let mut control = None;
+    'control_scan: for y in 8..FRAME_SIZE.1 - 8 {
+        for x in 8..FRAME_SIZE.0 - 8 {
+            if let Some(found) =
+                reflected_pixel_wall_hit(aim, (x, y)).filter(|found| found.blend >= 0.2)
+            {
+                control = Some(found);
+                break 'control_scan;
+            }
+        }
+    }
+    assert!(
+        control.is_some(),
+        "the wet ground supplies a reflected pixel-wall control pixel"
+    );
+
+    // (c) The POPULATED family's npc face: the straddle (floored at
+    // 12 inside the selector) and the texel-interior control anchor
+    // both exist, and the control's 5×5 neighborhood stays inside
+    // ONE nearest cell (the landed family's flatness premise) while
+    // spanning enough uv for B's blend to vary.
+    let (straddle_pixel, straddle_uv, margin) = select_npc_face_straddle_pixel(aim, &world_b.bytes)
+        .expect("the npc torso's face supplies a straddle pixel");
+    assert!(
+        margin >= 12,
+        "the npc face straddle at {straddle_pixel:?} uv {straddle_uv:?} must clear \
+         1.5× the device gate (margin {margin})"
+    );
+    let (control_pixel, control_uv) = select_npc_face_safe_pixel(aim)
+        .expect("the npc torso's face supplies a texel-center control pixel");
+    let mut cell = None;
+    let mut uv_span = 0.0_f64;
+    for dy in -2_i32..=2 {
+        for dx in -2_i32..=2 {
+            let pixel = (
+                (control_pixel.0 as i32 + dx) as u32,
+                (control_pixel.1 as i32 + dy) as u32,
+            );
+            let Some(face) = npc_face_hit(aim, pixel) else {
+                continue;
+            };
+            let uv = face.uv;
+            let texel_x = (uv[0] * WORLD_B_EXTENT.0 as f32).floor();
+            let texel_y = (uv[1] * WORLD_B_EXTENT.1 as f32).floor();
+            match cell {
+                None => cell = Some((texel_x, texel_y)),
+                Some((cx, cy)) => assert!(
+                    (cx, cy) == (texel_x, texel_y),
+                    "the control neighborhood at {control_pixel:?} must stay inside ONE \
+                     nearest cell (hit {pixel:?} at texel ({texel_x}, {texel_y}) vs \
+                     ({cx}, {cy}))"
+                ),
+            }
+            uv_span = uv_span
+                .max((uv[0] - control_uv[0]).abs() as f64)
+                .max((uv[1] - control_uv[1]).abs() as f64);
+        }
+    }
+    assert!(
+        uv_span * WORLD_B_EXTENT.0 as f64 >= 0.2,
+        "the control neighborhood spans enough texel distance for B's blend to vary \
+         (span {uv_span:.4} uv)"
+    );
+    println!(
+        "E3: the family selectors verified device-free — plain pair, reflected \
+         Schlick {blend:.2} × margin {worst}, npc straddle margin {margin} + the \
+         one-cell control neighborhood"
+    );
 }

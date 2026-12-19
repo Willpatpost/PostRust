@@ -3238,7 +3238,15 @@ jobs:
           # composes 1111 -> 1115; the heavy sum 1480 -> 1484. The
           # sqlite headless +3 (335 -> 338) rides the unpinned E10 leg.
           # (e6 chain hop, 2026-12-19) The redo witnesses +4 composed onto post-E5 main d18c8c57 (main's 1123 [E8+1, E7+3, E5+2] + the +4): the composed pin 1127 / Win 1121 / heavy 1490 (both sides MEASURED — the e6 lease 1121/58/64 + main's composed 1123; the CI count gates verify).
-          expected=1127
+          # (e3 sampler-validation, 2026-12-19) The validation
+          # witnesses +1 passed / +3 ignored platform-uniform
+          # (the negative-control device tests #[ignore]d): MEASURED
+          # 1128/62/65 at 7f079879 off main 1bd9fd6f (the workflow's
+          # verbatim command + awk, render_mip_levels present; the
+          # retained lane evidence carries it); Windows
+          # composes 1121 -> 1122; the heavy sum 1490 -> 1491; the
+          # ignored-sum 80 -> 83. Renderer unmoved (459).
+          expected=1128
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3257,12 +3265,11 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1121 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1122 ;;
           esac
-          # (e4 internal-integration, 2026-12-19) The device ladder's
-          # 1 new #[ignore]d test: ignored 59 -> 60 (platform-uniform;
-          # passed 1127 + results 65 + Win 1121 unmoved).
-          expected_ignored=60
+          # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
+          # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
+          expected_ignored=63
           expected_results=65
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
