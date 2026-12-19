@@ -8511,3 +8511,15 @@ sqlite headless lib composes the same +7 (338 → 345, the unpinned
 E10 leg — disclosed movement, no census home). The battery's wall
 time rides the lib leg (~48 s single-threaded; the rungs' warm-sample
 policy bounds it).
+
+**[Chain hop, 2026-12-19]** main advanced to `9286c876` (#319
+editor-numerics absorbed; the DECISIONS/register both-keeps; the
+lane's crates files untouched by the merge). The composed lease
+RE-MEASURED at the hopped tree per the law: **g1 1135 passed / 63
+ignored / 65 result lines, ZERO failed lines, both legs exit 0** —
+main's post-#317/#318/#319 1128 + the +7 (Windows composes 1122 →
+1129; the heavy sum 1491 → 1498; ignored + result lines unmoved;
+the sqlite headless lib the same +7, the unpinned E10 leg). The log
+`replayl5-evidence/g1-measured-at-hop.log`; the pin + the selftest's
+heavy-aggregate mirror landed same-commit (the strict chain: YAML +
+bash -n + selftest + docs gate green before the commit).

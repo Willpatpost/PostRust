@@ -3246,7 +3246,7 @@ jobs:
           # retained lane evidence carries it); Windows
           # composes 1121 -> 1122; the heavy sum 1490 -> 1491; the
           # ignored-sum 80 -> 83. Renderer unmoved (459).
-          expected=1128
+          expected=1135
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3265,10 +3265,22 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1122 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1129 ;;
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
+          # (rl5 replay-l5l6 hop, 2026-12-19) The L5/L6 inventory's
+          # +7 slice-lib witnesses (platform-uniform, zero cfg gates:
+          # 5 in replay_report's new tests mod + 2 in
+          # replay_checkpoint's) composed onto post-#319 main
+          # 9286c876: MEASURED 1135/63/65 at the hopped tree 95d5f01c
+          # (the workflow's verbatim command + its own awk, both legs
+          # exit 0, render_mip_levels present; the log retained at
+          # replayl5-evidence/g1-measured-at-hop.log) — main's
+          # 1128 + the +7; Windows composes 1122 -> 1129; the heavy
+          # sum 1491 -> 1498; ignored + result lines unmoved; the
+          # sqlite headless lib composes the same +7 (the unpinned
+          # E10 leg).
           expected_ignored=63
           expected_results=65
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
