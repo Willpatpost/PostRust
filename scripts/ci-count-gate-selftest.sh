@@ -508,7 +508,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2201
+aggregate_passed=2210
+# (e2 cook-hardening, 2026-12-19) The hardening controls' renderer +9: 816 + 935 + 459 = 2210 (MEASURED 459/0/9 both profiles at 645d79e9).
 # (cook further hop, 2026-12-18) The graphics-B first slice's renderer +11 composed on post-#309 main 76ce2c4b: 816 + 935 + 450 = 2201 (the renderer lease MEASURED 450/0/9 debug+release at 9704183e, re-verified at both hops; the renderer-release leg same lease; the core shard's inputdet 816/745 and persist 935 carried from main).
 # (deauth combined repair, 2026-12-19) The core shard's +6: 807 + 935 + 439 = 2181.
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
@@ -574,7 +575,10 @@ echo "macOS sharding (bc10):"
 n=$(grep -c 'os: \[ubuntu-latest, windows-latest, macos-15\]' "$wf")
 [ "$n" -eq 2 ] && note "tests-shard and heavy-shard carry macos-15 in their os matrices" || failed "expected exactly 2 os matrix lines with macos-15 (tests-shard + heavy-shard), found $n"
 n=$(grep -c 'runs-on: macos-15' "$wf")
-[ "$n" -eq 1 ] && note "the only literal macos-15 runs-on remains the macos-arm64 job" || failed "expected exactly 1 runs-on macos-15 (macos-arm64), found $n"
+# (E8 input-evidence CI legs, 2026-12-18) The macos-atan2-exhaustive job joins
+# macos-arm64 as the second literal macos-15 runs-on (the DEAUTH protocol's
+# macOS leg, separate from every other mac surface per the owner-adopted brief).
+[ "$n" -eq 2 ] && note "the literal macos-15 runs-on jobs: macos-arm64 + the E8 atan2 exhaustive" || failed "expected exactly 2 runs-on macos-15 (macos-arm64 + the E8 exhaustive), found $n"
 
 # The core shard's macOS leg: engine-shell EXCLUDED on Darwin (its
 # battery stays in the macos-arm64 job — the SDL Apple thread
@@ -600,6 +604,12 @@ mac_pins=0
 # (d2f24 stage-2 sync onto post-#294 main, 2026-12-19) The COMPOSED
 # Darwin pin: spineperf's 729 + the lane's F3 +1 = 730.
 # (deauth combined repair, 2026-12-19) The atan2 battery: Darwin 730 -> 736, ignored 1 -> 2.
+# (E8 input-evidence CI legs, 2026-12-18) The compose-together mirrors: the
+# input-math leg-count pin + the two new job names + the cross-host diff literal.
+for lit in 'INPUT-MATH LEG COUNT MISMATCH: $legs != 6' 'INPUT-MATH PROTOCOL LEGS DIFFER ACROSS HOSTS' 'input-math cross-host (the protocol legs diffed)' 'macos-15 atan2 exhaustive (the DEAUTH protocol' ; do
+  if grep -qF "$lit" "$wf"; then note "the E8 CI-leg literal present: $lit"
+  else failed "the E8 CI-leg literal ABSENT from the workflow: $lit"; fi
+done
 # (inputdet, 2026-12-18) The editor input-determinism witnesses +9: Darwin 736 -> 745 (MEASURED at 9ee202ef).
 for lit in 'expected=745' 'expected_ignored=2' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
@@ -896,13 +906,13 @@ done
 # (cook further hop, 2026-12-18) The graphics-B first slice composed on post-#309 main 76ce2c4b: +2 passed / +3 ignored (the lease MEASURED at base, head AND the first hop — 1090/58/64 exactly the composed prediction, the logs retained) — the heavy sum 1464 + 2 = 1466, the ignored sum 76 + 3 = 79 (g1 1103 / Win 1097, ignored 58) — PENDING THE MEASUREMENT at the merged tree per the lease law.
 # (e1 authored-repair, 2026-12-18) The three blockers' witnesses +14 platform-uniform: g1 1103 -> 1117 / Win 1097 -> 1111; the heavy sum 1466 -> 1480 (MEASURED 1117/58/64 at 64490447 off main 21814363; the core shard + renderer unmoved).
 # (e6 reparent-redo, 2026-12-19) The redo witnesses +4: g1 1117 -> 1121 / Win 1111 -> 1115; the heavy sum 1480 -> 1484 (MEASURED 1121/58/64 at 3c5d3a02; the sqlite +3 rides the unpinned E10 leg).
-[ "$heavy_sum_p" -eq 1484 ] && note "the three heavy-group passed pins sum to the current aggregate (1484)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1484"
+[ "$heavy_sum_p" -eq 1490 ] && note "the three heavy-group passed pins sum to the current aggregate (1490)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1490"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
-[ "$heavy_sum_i" -eq 79 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (79)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 79"
+[ "$heavy_sum_i" -eq 80 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (80)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 80"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
-[ "$heavy_sum_r" -eq 98 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (98)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 98"
+[ "$heavy_sum_r" -eq 99 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (99)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 99"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -929,7 +939,8 @@ for lit in 'WGLSC COUNT MISMATCH: $passed != 41' 'WGLSC IGNORED MISMATCH: $ignor
   else failed "the wgslc census literal ABSENT from the workflow: $lit"; fi
 done
 # (g01, 2026-12-19) render_mip_levels joins g1: the census 85 -> 86.
-[ "$n" -eq 86 ] && note "the three groups list 86 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 86)"
+# (e5 street-planning, 2026-12-19) render_street_module joins: the census 86 -> 87.
+[ "$n" -eq 87 ] && note "the three groups list 87 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 87)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"

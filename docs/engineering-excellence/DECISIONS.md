@@ -6078,7 +6078,9 @@ marker stands on the population evidence, and the protocol below
 carries the per-platform measurement.
 
 **Ruling 4 — the cross-platform byte-comparison protocol
-(Windows/Linux/macOS; the missing legs MARKED OPEN).** The
+(Windows/Linux/macOS; the missing legs MARKED OPEN at this
+landing — the E8 truth-up below closes the battery legs on the
+native CI record).** The
 compared artifact: the authored TRIPLES' f32 bit images a FIXED
 gesture script mints (the born fixture camera, the extent
 780×460, one selection press, a ring drag, a scale-shaft drag, a
@@ -6097,7 +6099,16 @@ bit-identical, reload identity + the no-op HOLD, the pointer-ray
 census 0/64 — **Windows and macOS are MARKED OPEN** (the pod runs
 Linux only): their legs run the same two commands and compare
 these lines; until then the cross-platform claim is exactly as
-wide as the Linux evidence.
+wide as the Linux evidence. **[E8 truth-up, 2026-12-18: the
+battery-leg half of this marker is CLOSED by the native CI record
+— CI run `50241799210` (all at `21814363`) ran every input_math
+witness green on Windows, Ubuntu and macOS ARM64, so the
+in-test-literal comparisons held cross-host; the E8 entry below
+records the run and extends the shared-literal shape to the
+complete 216-byte document. The EXHAUSTIVE-SWEEP half keeps its
+own leg state: Windows RUN and recorded (the owner's rig,
+21,390,950,400 comparisons worst 1 ulp), macOS still open pending
+the mac CI leg the E8 lane specced.]**
 
 **Counts (the lease, relayed — never self-pinned):** engine-core
 lib 522/0/1 → **528/0/2** (+6 passed, +1 ignored protocol leg —
@@ -6609,7 +6620,13 @@ OPEN** (this pod runs Linux only): the owner's rig runs the two
 protocol commands on each platform — the byte literals inside the
 witnesses make every comparison LOCAL (a divergent platform fails
 its own run), and the printed `PROTOCOL LEG: case-33 document`
-line is the cross-platform record. The pre-fix pair (the retained
+line is the cross-platform record. **[E8 truth-up, 2026-12-18:
+CLOSED with scope — CI run `50241799210` (at `21814363`) ran the
+case-33 witnesses green on Windows, Ubuntu and macOS ARM64; the
+115-byte literal with the offset-103 byte `0x64` held on every
+native host, closing exactly this regression. The macOS atan2
+exhaustive sweep is a DIFFERENT leg and remains open — see the E8
+entry.]** The pre-fix pair (the retained
 `windows-aim.bin`/`glibc-aim.bin`) stays with the review's
 evidence as the defect's measured record.
 
@@ -6637,6 +6654,9 @@ returning to the authored encoding — all printed as protocol legs.
 (f) The orbit-sweep ray census (4,000 rays, zero by construction —
 816 at the base on this libm). Linux legs RUN; **Windows and macOS
 MARKED OPEN** (the commands in `app::input_math`'s banner).
+**[E8 truth-up, 2026-12-18: the battery legs ran green on all
+three native hosts — CI run `50241799210` at `21814363`; the E8
+entry records the run and adds the 216-byte literal witness.]**
 
 **Ruling 5 — the encounter look-at investigation (the separate
 item; the investigation IS the deliverable, no runtime change
@@ -6689,7 +6709,10 @@ arena, the garage — the charter's untouched class); the WGSL
 `atan2` sites; the encounter benchmark's scripted intent (ruling
 5b — the runtime determinism program's question); the native
 Windows/macOS protocol legs (MARKED OPEN, the commands in the
-banner).
+banner) **[E8 truth-up, 2026-12-18: the battery legs ran green on
+all three native hosts (CI run `50241799210`); the macOS atan2
+exhaustive sweep remains the one open native leg — the E8
+entry]**.
 
 ## E1-AUTHORED-WORK-REPAIR — the baseline reconciliation + the history durability propagation + the zoom-clamp restoration (2026-12-18, lane-recorded on `ee/authored-repair` off main `21814363`; the owner-adopted handoff-21814363's first lane, brief "First protect authored work")
 
@@ -6895,6 +6918,593 @@ lib runs were `--release`, where the
 `consequence_key…should_panic` witness's documented DEBUG-ONLY
 design (a `debug_assert!` guard) reads as a failure — the
 canonical g1 composition is debug, where it passes.
+
+## E2-COOK-HARDENING — the experimental cook format's v2 hardening (2026-12-18, lane-recorded on `ee/cook-hardening` off main `40c77918`; the owner-adopted handoff-21814363's item-3 ruling: PRCOOK01 STAYS EXPERIMENTAL, the hardening authorized NOW)
+
+**The scope.** The owner ruled the cooked-asset layout (PRCOOK01)
+remains EXPERIMENTAL — no public contract, nothing persists as
+project data — while AUTHORIZING the hardening work package now.
+This landing is that package, wholly inside
+`engine_renderer::cook` (one writer, one file). The owner's seven
+independent controls — six defect shapes the review's diagnostics
+patch demonstrated at the base, plus the payload-byte refusal that
+already held — are pinned as PERMANENT tests; the format change is
+VERSIONED (v2); the layout ratification itself returns to the
+owner (nothing here persists anything).
+
+1. **THE DIGEST IS BOUND TO THE CANONICAL METADATA + BYTES (v2's
+   core change).** v1 computed the artifact digest over the PAYLOAD
+   bytes alone — metadata (role, extent, level table, reserved row)
+   was validated for internal consistency but NOT bound to the
+   digest, so a doctored artifact rode a foreign digest: a role
+   flip (PixelArt→GlyphAtlas, an sRGB→linear reinterpretation)
+   LOADED, an extent/row reinterpretation (2×1→1×2, every
+   structural contract holding, payload byte-identical) LOADED, a
+   nonzero reserved byte LOADED. v2 hashes the artifact's canonical
+   bytes with the digest row itself excluded — `header[0..40] ‖
+   level table ‖ payload` — so every doctored metadata byte changes
+   the recomputed digest and refuses (`DigestMismatch`). The
+   reserved row is ADDITIONALLY canonical (nonzero refuses typed at
+   the structural check — unwritten contract space a future
+   revision can rely on).
+
+2. **THE FORMAT CHANGE IS VERSIONED + THE MIGRATION POLICY.** The
+   magic becomes `PRCOOK02` and the version row `2` (the magic's
+   trailing digits and the version row move in lockstep — both
+   state the format version). A v1 artifact REFUSES at the magic,
+   typed, pinned by a hand-built golden v1 vector (a structurally
+   valid v1 artifact that LOADS under the v1 loader — that load is
+   the RED's other half). **The migration policy: RE-COOK FROM
+   SOURCE.** No v1 artifact was ever persisted (the experimental
+   law held — the batteries wrote only throwaway temp files), no
+   v1 reader ships, and the central invariant makes regeneration
+   the identity: the cook is the runtime's own pure functions over
+   the source bytes. A ratified format is a compatibility surface —
+   any future format change bumps both markers, lands golden
+   vectors with the old values retained, and records the domain
+   change here.
+
+3. **ONE CHECKED SIZE CALCULATION BEFORE COSTLY WORK, AT EVERY
+   ENTRY POINT — the budget divergence CLOSED.** v1's writer had no
+   budget: it EMITTED the 4096² single-level artifact (96 +
+   67,108,864 = 67,108,960 B — 96 B over the 64 MiB ceiling) that
+   its own FILE loader refused and its MEMORY loader accepted
+   clean. v2: the WRITER computes the artifact's exact total from
+   the plan's own floor arithmetic (checked mul/add throughout)
+   BEFORE generating the chain, and refuses `OverBudget` naming the
+   exact predicted size (the packed payload is then verified
+   against the budget — an internal divergence refuses, never a
+   silent size change); the MEMORY reader enforces the SAME ceiling
+   BEFORE any validation; the FILE reader's metadata-first refusal
+   is unchanged. The 4096² incompatibility is resolved EXPLICITLY
+   in the fail-closed direction: the writer refuses to produce what
+   the readers would refuse (the read cap STAYS at 64 MiB until
+   MEASURED residency and peak allocations justify a change — the
+   owner's ruling; ruling 8's battery is the standing measurement).
+
+4. **THE ~22.4 MiB COMMENT TRUTHED.** The v1 comment claimed "the
+   largest admissible RGBA8 chain the planner can plan is 4096×4096
+   (~22.4 MiB packed)" — WRONG twice: a complete 4096² chain
+   carries (4¹³−1)/3 = 22,369,621 TEXELS (the ~22.4M figure the
+   comment conflated with MiB) × 4 B = 89,478,484 B of payload
+   across 13 levels (+ 384 B of header + rows = 89,478,868 B — far
+   OVER the ceiling), and even a 4096² SINGLE-level artifact is
+   over (by 96 B). The truthed declaration, enforced identically at
+   all three entry points: extents 1..=16384 per axis (the
+   representable domain) SUBJECT TO the 64 MiB artifact budget;
+   the measured anchors: the largest square CHAIN-bearing extent
+   is 3547² (67,083,932 B total), a 2048² chain is 22,369,980 B,
+   the largest square SINGLE-level extent is 4095² (67,076,196 B;
+   single-level tops at 16,777,192 texels), and 4096² is over in
+   BOTH shapes. Every figure is pinned by the budget control's
+   asserted `OverBudget` totals.
+
+5. **THE INCORRECT-SOURCE + AMBIGUOUS-MANIFEST REJECTIONS.** The
+   writer now admits a source only under its own declared shape: a
+   2 B/texel declaration refuses typed (v1 cooked it silently — the
+   generator checks only bytes == width×height×4, so the
+   declaration traveled nowhere and the artifact stated 4), a base
+   whose length disagrees with the extent refuses at the cook door
+   with the cook's own message. An identity field carrying a line
+   break refuses (the manifest is line-oriented: v1 cooked a name
+   of "two lines\nartifact-sha256: <64 zeros>", injecting a FORGED
+   digest row ahead of the real one, and the parser's
+   first-match-wins read the forgery). The parser now refuses a
+   duplicate `artifact-sha256` row outright (duplicate or forged —
+   never guess which is real).
+
+6. **THE SEVEN INDEPENDENT CONTROLS, EACH A PERMANENT TEST** (the
+   owner's directive — the battery designed so each experiment
+   PROVES its claim): the role flip (accepted at the base, must
+   refuse — `DigestMismatch` both with and without the identity
+   check); the reserved byte (accepted, must refuse — typed
+   `Malformed` naming the reserved row); the extent/row
+   reinterpretation (accepted and LOADED AT 1×2, must refuse); the
+   payload byte (refused at v1 — pinned so it cannot regress while
+   the digest's DOMAIN changes around it); the 2-byte texel
+   declaration (cooked, must refuse at the WRITER); the multiline
+   name (cooked with a forged row, must refuse at the writer AND
+   the parser must refuse the duplicate); the 4096² budget
+   divergence (written-then-refused-then-accepted, now: writer
+   `OverBudget` 67,108,960 / 89,478,868, both readers refusing
+   IDENTICALLY, asserted error-for-error). RED-first: all seven
+   captured failing at `40c77918` (commit `414f3a0d`, 7 failed / 9
+   passed, exit 101, the log retained gzipped at
+   `~/.local/state/opencode/e2-evidence/red-at-40c77918.log.gz`);
+   the handoff's diagnostics patch re-derived at the same base
+   through its own two witnesses (`review218_cook_identity` /
+   `review218_cook_budget` — role/reserved/extent-and-row
+   "accepted", "2-byte source declaration … accepted true",
+   "multiline label: parsed digest matches actual false",
+   "bytes=67108960 … file=Err(OverBudget) … in_memory_ok=true";
+   the log retained; the patch file itself never lands — its
+   engine-slice vehicle is not this lane's file).
+
+7. **THE GOLDEN VECTORS + THE COUNT ARITHMETIC (all measured at
+   the lane head).** The format-level golden whole-artifact digest
+   re-pinned for v2 —
+   `27eee9912b0de1a32b8c7663731702dec474db65d8c19cd87e329ea678360d43`
+   for the 45×27 fixture, reproduced identically across two
+   independent runs (v1's payload-only-domain
+   `18be1ff8fb709edb0beb11ff1a834b7075234aa36a5edaca407105774e6d914a`
+   retained in the witness's comment — the FA-23 convention); the
+   v1-refusal golden vector (ruling 2); the sRGB
+   rounding-boundary byte pins UNMOVED (the generator is
+   untouched — byte-identical chains, the central-invariant
+   round-trip battery green throughout). The renderer battery
+   moves **450/0/9 → 459/0/9 in BOTH profiles** (+9 name-exact:
+   the seven controls + the migration pin + the residency
+   witness; all pure CPU tests, platform-uniform, no cfg gates);
+   **g1 UNMOVED** (engine-slice untouched by this lane): the
+   workflow's VERBATIM command + its own awk = **1117 passed / 58
+   ignored / 64 result lines, ZERO failures, both cargo legs exit
+   0** (render_mip_levels present; == main's pin — the logs
+   retained). The workflow's renderer pins (450, both the shard
+   and the release legs) are the ORCHESTRATOR's to move from these
+   numbers, never the lane's. Gates at the head: fmt 0; clippy ×3
+   0/0/0 (workspace all-targets / slice no-default+sqlite
+   all-targets / slice no-default+presentation lib+bins); both
+   RUSTDOCFLAGS="-D warnings" doc legs 0; docs gate 0 (the
+   drift-check tail green); count selftest 0.
+
+8. **THE MEMORY EVIDENCE (the read cap's standing measurement).**
+   The residency witness cooks + loads the largest practical
+   admissible chain (a complete 2048² WorldMaterial chain: 12
+   levels, 22,369,620 B payload, 22,369,980 B artifact) and prints
+   the process's peak resident set beside the artifact's own bytes
+   (VmHWM where the OS exposes it — a printed measurement, retained
+   in the lane's evidence log, deliberately un-asserted and
+   cfg-free under the renderer battery's platform-uniformity law).
+   MEASURED on this pod (Linux, debug, the test alone under
+   `--test-threads=1`, the log retained): peak resident 18,432 →
+   98,776 KiB — the cook+load's transient working set (source base
+   16.8 MiB + the generated chain + the packed payload + the
+   artifact, ≈ 80 MiB at peak) against the 39,146,836 B (37.3 MiB)
+   live chain+base the loaded asset holds. A budget-admissible
+   artifact at the ceiling's edge (~64 MiB) would amplify to a
+   ~3×-of-artifact transient — the measured shape the owner can
+   rule the cap's future on (any raise needs exactly this class of
+   evidence, per the ruling).
+
+**The owner decisions this returns (nothing decided here):** the
+v2 layout's ratification (before ANY persistence as project data or
+a public contract — the G01 §9 law); the read cap's future (ruling
+8's evidence is the standing input); the migration ladder's next
+steps (E4's internal integration experiment consumes this hardened
+reader).
+
+## E8-INPUT-EVIDENCE — the case-33 native closure + the 216-byte literal document + the marker scoping + the macOS-exhaustive CI leg spec (2026-12-18, lane-recorded on `ee/input-evidence` off main `40c77918`; the owner-adopted handoff-21814363's item 9)
+
+**The directive** (the adopted brief's item 9): record the native
+case-33 passes and the Windows exhaustive; correct the stale open
+markers WITH SCOPE; add the literal navigated constrained drag
+with inverted snap and fractional zoom; compare the complete
+216-byte document (or its digest) across native jobs; collect the
+macOS exhaustive SEPARATELY from the GPU session; the encounter
+view-only camera stays unchanged.
+
+**Ruling 1 — the native record (what ran, and what that closes).**
+CI run `50241799210` (2026-12-18, all three jobs at checkout
+`21814363` — Windows job `154955921369`, Ubuntu job
+`154955921473`, macOS ARM64 job `154955921609`, the heavy-shard
+g1 legs) ran EVERY input_math witness green on all three native
+hosts — including `the_camera33_unsnapped_free_drag_authors_the_
+portable_bits`, `the_camera33_document_is_the_portable_encoding`
+(the 115-byte literal, offset-103 byte `0x64`), the inverted-snap
+witness, the orbit-sweep census (zero by construction) and the
+sqlite-gated protocol legs. Because the witnesses pin their
+artifacts as IN-TEST literals, each host's green pass IS the
+cross-host comparison: **the case-33 regression is CLOSED at the
+document level on the native record** (the exact 115-byte
+document, offset 103 = `0x64`, produced on Windows, Ubuntu and
+macOS ARM64). The Windows exhaustive sweep is RECORDED from the
+owner's rig (the retained `axis.log`: 21,390,950,400 comparisons,
+worst 1 ulp vs the narrowed reference, host f32 seam divergent
+467,286, 352.57s release) beside the Linux runs already retained
+(`~/.local/state/opencode/atan2-evidence/`). **The macOS
+exhaustive remains the one open native leg** — see ruling 4.
+
+**Ruling 2 — the stale open markers corrected WITH SCOPE (the
+doc-truth defect class: a doc that lies is a defect).** The
+markers claimed "Windows, macOS — MARKED OPEN (this pod runs
+Linux only)" for legs the native CI had already run green. Every
+correction carries its scope: the INPUTDET entry's ruling 3 + 4 +
+out-of-scope list and the DEAUTH-ATAN2 entry's ruling 4 now carry
+dated E8 truth-ups (the battery legs closed by run `50241799210`;
+the macOS atan2 exhaustive sweep kept open as its OWN leg — never
+silently widened or narrowed), and `app::input_math`'s module
+banner, census print and witness docs state the same scoped truth
+(the LEGS paragraph now separates the battery legs — closed on
+the native record — from the exhaustive-sweep command's own leg
+state: Linux RUN, Windows RUN+RECORDED, macOS open). The
+`atan2-evidence` record set carries the native-run excerpts and
+the exhaustive figures (ruling 5 below).
+
+**Ruling 3 — the literal navigated constrained drag (the 216-byte
+shared artifact).** The new input_math witness
+`the_navigated_constrained_document_is_the_pinned_216_byte_form`
+drives the brief's exact gesture: the case-33 camera NAVIGATED
+(orbit (33, 0)) plus ONE FRACTIONAL wheel notch (`zoom(0.5)` — the
+`powf`-ratio class), the CONSTRAINED gesture family (the Y-ring
+rotation, the scale X-shaft, the translate X-shaft, in the
+protocol's own order), all under the INVERTED snap (the unsnapped
+route — every authored byte is the raw drag arithmetic, no grid
+to absorb a libm ulp; the authored bits `translation 3efffff4 ·
+rotation bf4907ef · scale 3fcaaaab` are one ulp-class away from
+every snap product). The press pixels aim the protocol's own
+world points projected through the navigated camera
+(`viewport::view_projection_for`, the tested per-camera seam —
+never a second derivation). The complete document — the
+transform-bearing 216-byte encoding (51-byte header + the
+165-byte object with the rotation and scale sections) — is PINNED
+as the in-test literal `PINNED_NAVIGATED_DOCUMENT`, measured on
+this pod (Linux; the measured actual, SHA-256
+`1e80742b3b9caf1e9afb0ef4f87420f5b38559349aec409fc4d500b31167fcd4`,
+the in-tree hand-rolled hash): the shared cross-host artifact the
+brief demands — before this witness the 216-byte routine
+(`encoded_documents_across_save_reopen_undo`) confirmed only a
+local round trip. The witness also asserts in-process
+repeatability (bit-identical), gesture ENGAGEMENT (a mis-aimed
+press falling to the free drag would leave the document at the
+115-byte form — caught before the literal is consulted), the
+reload round trip restoring the authored bits, re-encode identity
+and the same-encoding no-op re-save. TEETH (the mutation probe,
+measured): a one-byte doctor of the literal's scale word
+(`0x3f`→`0x40`) FAILS the witness; the restored literal passes —
+any divergent host fails its own run, which is what makes each
+native CI job the comparison. The printed leg line (length +
+SHA-256 digest + the authored bits) is each host's record for the
+CI-side comparison legs (ruling 4).
+
+**Ruling 4 — the workflow surfaces (the ORCHESTRATOR-HELD LEASE;
+this lane never edits `.github/workflows/`).** Two CI legs are
+specced exactly and relayed for the orchestrator to compose and
+land: (a) **the cross-host protocol-leg comparison** — a step in
+the heavy-shard g1 job (which already runs the input_math battery
+on all three OS) that re-runs the battery with `--nocapture`,
+tees the log, uploads it as a per-OS artifact, and a small
+follow-up job that downloads the three artifacts and diffs the
+`PROTOCOL LEG:` lines pairwise (exit 1 on any difference — the
+printed legs are the cross-platform record); (b) **the macOS
+atan2 exhaustive sweep** — a DEDICATED macos-15 job (kept
+SEPARATE from the GPU/rig session and from the other mac legs,
+per the brief) running the protocol's second command
+(`cargo test --release -p engine-core --lib atan2_full_axis --
+--ignored --nocapture`, the `#[ignore]`d release leg whose own
+assertion carries the 1-ulp budget), with the printed
+`EXHAUSTIVE AXES:` summary recorded into the run's step summary.
+The exact YAML steps live in the lane's evidence
+(`~/.local/state/opencode/atan2-evidence/e8-ci-legs-spec.md`)
+and in the relay; the lease law held — zero workflow bytes
+touched by this lane.
+
+**Ruling 5 — the evidence record.** The native-run excerpts (the
+three CI job logs), the Windows exhaustive figures and the
+measured 216-byte document (hex + SHA-256) are retained at
+`~/.local/state/opencode/atan2-evidence/` (`case-33-native-
+record.md` + the raw excerpts), beside the DEAUTH record set; the
+DEAUTH-REPORT's open markers carry the same scoped truth-ups.
+
+**The encounter camera: UNCHANGED** (the charter's own boundary —
+verified by the diff: this lane touches `app::input_math.rs` (the
+battery + the marker truth-ups) and the DECISIONS record alone;
+zero contact with `encounter_frame`, the encounter camera, the
+benchmark mirror or any production input path — the new witness
+is `cfg(test)` test-tier like the whole module).
+
+**Counts (the lease, relayed — never self-pinned):** ONE new
+engine-slice lib test (sqlite-gated, default-features
+composition, platform-uniform pure CPU): slice lib MEASURED
+**702/0/3** at the lane head, five consecutive full runs green
+(base `40c77918` composition 701/0/3, +1 = this witness; the
+first-ever run under peak sibling-lane load carried one
+pod-observational timing flake — name unretained by a tail-only
+capture, five clean re-runs green, the pr294/scaling-evidence
+precedent class, zero contact with this lane's files); the g1
+aggregate MEASURED with the workflow's verbatim command + awk
+(the log retained, render_mip_levels present): **1118/58/64** off
+main's pin 1117 — the orchestrator's pin move (+1 Linux, Windows
+composes +1, the heavy sum +1); the core shard, renderer shard,
+sqlite headless leg (335/0/2, UNMOVED — the module is
+presentation-gated, the headless composition excludes it) and
+every integration binary UNMOVED. Gates at the lane head: fmt 0,
+clippy ×3 0, both RUSTDOC doc legs 0, docs gate 0, count selftest
+0 (pre-pin green, logic-based).
+
+**Out of scope, named:** the macOS exhaustive RESULT itself (the
+CI leg must run it — this lane specced the leg, never claimed the
+result); the cross-host 216-byte comparison RESULT on
+Windows/macOS (the branch's own CI run executes the witness on
+every native host — until it runs, the 216-byte cross-host claim
+is the Linux measurement plus the case-33-class construction
+argument, scoped exactly so); any encounter-camera or
+benchmark-mirror change (E7's lane); any fingerprint or baseline
+movement (none).
+
+## E7-BENCHMARK-GENERATOR — the portable benchmark input generator + the per-tick aim fingerprint (2026-12-18, lane-recorded on `ee/benchmark-generator` off main `40c77918`; the owner-adopted handoff-21814363 item 8 / the E7 lane)
+
+**The authorization and the motivation.** The adopted brief ruled
+(item 8, the `[Δ]` over the standing accept-as-authored): leave the
+encounter camera alone; AUTHORIZE the portable benchmark input
+generator on the EXISTING core functions, with a labeled legacy
+comparison, raw look/yaw/pitch/fire/counters PER-TICK fingerprints
+compared across hosts (not just finals — the digest misses aim
+differences), a versioned workload if results differ, and NO silent
+baseline or fingerprint reset (any re-baseline owner-gated). The
+motivating evidence: the 4,800-tick controlled substitution (Windows
+host vs Linux glibc `atan2f`/`hypotf`) measured **806 differing
+raw-look ticks / 1,354 yaw-or-pitch ticks / 0 fire / 0 counters /
+0 per-tick world fingerprints, final digests matching** — the
+benchmark aim script's host math manufactures real aim differences
+that every digest the rig compares is structurally blind to
+(`encounter_fingerprint_hex` folds no camera field — the INPUTDET
+ruling-5 trace). This lane's RED reproduced that evidence
+**digit-exact natively on Linux glibc** (host route vs the engine's
+pair, same 4,800 ticks: 806/1,354/0/0/0 — the log
+`e7-evidence/red-at-40c77918.log`), which is also a corroboration
+of the handoff's measurement: glibc's f32 `atan2f`/`hypotf` produce
+the same bits on both rigs, and both diverge from the engine's
+FDLIBM-construction routes at the same knife-edge population.
+
+**Ruling 1 — the generator (the seam closure INPUTDET ruling 5b
+deferred to this dispatch).** `Workload::inputs` — the benchmark's
+aim script, the mirror `encounter_frame`'s presentation-only
+look-at records — now computes its look deltas on
+`engine_core::atan2(-dx, -dz)` and
+`engine_core::atan2(dy, engine_core::hypot(dx, dz))` (the
+DEAUTH-ATAN2 construction the editor aim seam and the gizmo ring
+already consume). With the encounter sim already byte-portable
+(the FA-04 adversary work, the case-33 closure), the whole scripted
+route — generator inputs, authoritative aim, fire rays, counters,
+world digest — is now host-independent bits, and the rig's
+cross-host comparisons sit on construction instead of the host
+libm's knife edge. The fire decision (`Workload::fire_decision`)
+reads only the tick index and the selected weapon's cooldown, so
+it was already host-independent by construction (pinned by the
+battery's census). On this host the swap leaves every world digest
+UNCHANGED (measured: per-tick world fingerprints equal and finals
+identical across all eight workload cells, generator vs legacy —
+the printed rig fingerprints are the same values at the head as at
+the base); on other hosts the rig's world digests now converge to
+the portable values instead of following the host libm. The rig's
+paired halves (`Outcome`) additionally compare the full-run aim
+chain (ruling 3) — the paired match previously could not see an
+aim difference between halves for exactly the digest-blindness
+reason this lane closes.
+
+**Ruling 2 — the labeled legacy comparison.** The pre-E7 host-math
+route is retained VERBATIM as `Workload::legacy_inputs`,
+test-only and labeled LEGACY at every print, never used by the
+rig. The battery's
+`legacy_host_math_divergence_is_labeled_and_counted` drives
+generator vs legacy over the full 4,800-tick workload and prints
+the census (this host: 806/1,354/0/0/0, first differing tick 610;
+the RED's enduring form). The divergence counts are HOST-LIBM
+FACTS, printed and never pinned (they differ per platform by
+nature); the pinned classes are the structural ones — the fire
+census is exactly 0 (fire reads no aim state), and the aim chains
+differ exactly when the raw look bits do (a chain that ignored its
+inputs could not pass the coupling).
+
+**Ruling 3 — the per-tick aim fingerprint (the cross-host
+comparison artifact).** `AimChain` folds, for every scripted tick,
+the raw `MoveIntent.look` input bits, the fire decision, the
+post-tick authoritative yaw/pitch bits and the six counters, in
+fixed order on the engine's own `Fingerprinter` (domain
+`engine-slice/encounter-aim-workload/v{INPUT_WORKLOAD_VERSION}` +
+a per-tick domain for localization; test builds retain the per-tick
+digests and locate the first difference). The charter's core claim
+is pinned STRUCTURALLY by
+`aim_chain_catches_aim_differences_the_world_digest_misses`: a
+controlled ulp-class substitution (every tick's yaw delta shifted
+one representable step — the motivating evidence's substitution
+class, made deterministic on the portable route) leaves EVERY
+per-tick world fingerprint and both finals equal while the aim
+chains differ. That witness doubles as the no-silent-reset guard:
+if camera fields ever enter `encounter_fingerprint_hex`, its
+per-tick-equal assertions fail — a world-digest scope change is an
+owner-gated re-baseline, never a silent one. The full-workload
+chain is pinned to the measured digest
+`294d41058f3de5f8` (`generator_aim_chain_is_reproducible_and_pinned`
+— byte-identical across repeated runs first): every CI leg runs
+this pin, which IS the charter's cross-host per-tick comparison
+(a platform whose generator chain differs fails there; the
+difference is investigated and versioned per ruling 4, never
+re-pinned). Scope: the chain is the INPUT-WORKLOAD's own evidence
+artifact (rig + battery) — it adds no product surface, no save
+format, and no change to any existing fingerprint or pin.
+
+**Ruling 4 — the workload version.** `INPUT_WORKLOAD_VERSION = 1`
+is stamped into both chain domains and the rig's banner/outcome
+lines. The bump law: the version moves — and the movement is
+recorded here — whenever the workload's RESULTS differ from the
+prior version's (a cross-host generator-chain difference included,
+which would be a determinism defect to investigate first). v1 is
+this landing: the host-math script with the aim deltas moved onto
+the engine's bit-portable pair.
+
+**Counts (the lease, relayed — never self-pinned):** slice lib
+701/0/3 → **704/0/3** (+3 name-exact: the reproducibility+pin
+witness, the blindness witness, the labeled legacy census — all
+presentation-gated, platform-uniform, no cfg(unix) arms); the
+headless sqlite leg **unmoved** (the module is presentation-gated);
+engine-core unmoved (zero engine-core bytes in the diff). The g1
+composition is MEASURED with the workflow's verbatim command
+(incl. `--test render_mip_levels`) + the workflow's own awk and
+relayed (the log retained with the lane's evidence); the pin is
+the ORCHESTRATOR's from these numbers.
+
+**Ruling 5 — the native-Linux execution of the expanded benchmark
+(measured, the log retained
+`e7-evidence/benchmark-native-linux-lavapipe.log`).** The full rig
+(`--benchmark-encounter`) ran natively on this pod on the rebuilt
+user-local lavapipe stack (Debian trixie `libvulkan1` 1.4.309 +
+`mesa-vulkan-drivers` 25.0.7 + `libllvm19` + the X11/xcb/drm/wayland
+deps, unpacked to `/tmp/opencode/vulkan-e7/root`;
+`SDL_VIDEODRIVER=offscreen`, `VK_ICD_FILENAMES=lvp_icd.json`):
+llvmpipe (LLVM 19.1.7, 256 bits), Vulkan 1.4.305, 1280×720, all
+eight cells × both halves, exit 0. Every paired match holds WITH
+the aim chain in `Outcome` ("matched logical outcomes at tick
+781" ×8); the per-cell `aim_workload_v1` digests print
+(Rest `aec46d02364e8d8d`, Precision `47e0d00775ea7952`, Spread
+`059e481924fda565`, Stress `9890faf0e72229a5` — identical across
+paired halves and across cameras: the script drives the same
+authoritative aim regardless of camera mode, the presentation
+half differs only in rendering), and every world fingerprint
+equals the battery's and the base's values exactly (the generator
+leaves the rig's world digests unchanged on this host, measured
+end to end). Correctness-class software-renderer evidence, never
+owner-hardware performance (the standing rig law).
+
+**Out of scope, named:** the encounter camera look-at
+(`encounter_frame`'s presentation-only residual — UNTOUCHED, its
+boundary note truthed to the closure only); the world digest's
+scope (owner-gated; guarded, not changed); the CI workflow (the
+orchestrator-held lease — the pin composes through the standing
+count law); the macOS/Windows legs of the chain pin (they run as
+this candidate's own CI legs; corrected from actuals on any
+mismatch, the t01 discipline).
+
+## E5-STREET-PLANNING — the 40 m street planning package + the generated one-shop street-module fixture (2026-12-18, lane-recorded on `ee/street-planning` off main `40c77918`; the owner-adopted handoff-21814363 item 6)
+
+**The charter.** The owner-adopted handoff's item 6 ruling: planning + a
+generated one-shop fixture ONLY; the corner FROZEN as the reference scene;
+the 40 m production scene, purchases, codecs, final hardware and performance
+budgets all owner-gated. The lane delivered (1) the planning package —
+[STREET-PLANNING.md](STREET-PLANNING.md), the 40 m production scene's design
+doc: the module layout, the asset inventory, the LOD/mip budget, the
+measurement plan, every scaled figure labeled a HYPOTHESIS — and (2) the
+generated one-shop street-module fixture —
+`crates/engine-slice/tests/render_street_module.rs` at `f0bb1c1d`, the G01
+one-shop pattern at street scale: generated swatches, the drawn verification
+on the pod lavapipe, the measured disk/residency figures. Correctness-class
+evidence only, never owner-hardware performance claims. NOTHING purchased;
+no codec; no new dependency (the dep census 4/4/0/12/18 unmoved — no
+manifest, no lockfile contact); no hardware commitment; no budget.
+
+**Ruling 1 — the module is the plan's unit and the fixture's scene.** The
+8 m street module (the shop lot + its street half: sidewalk at curb height,
+beveled curb, road half with a painted centerline) is both the planning
+doc's repeating unit and the fixture's rendered scene — the plan's figures
+are the fixture's measurements scaled, never independently asserted. The
+five-module 40 m composition is a HYPOTHESIS (disk ≈ 482,540 B, residency ≈
+490,860 B at identical swatch reuse — swatch sharing dedupes by digest in
+the cook manifest, lot variety grows it); every enforcement of a budget
+waits for the owner's rig (the measurement plan §5: the fixture's own
+workload re-run on the actual lower-tier hardware, the cook/sampler
+prerequisites E2/E3 resolved first, the streaming-before-scale ladder
+carried from G01 §8.4).
+
+**Ruling 2 — the fixture proves its claims (the owner's experiment law).**
+The drawn verification is exact where the GPU's LOD arithmetic is clamped
+(the G01 discipline): the SIGN BAND close pose (the vertical plane, the
+bilinear hypothesis under the trilinear sampler at negative LOD) and the
+ROAD CENTERLINE close pose (the street's own surface class — a horizontal
+lifted plane, the ray intersected on the marking's own y) each assert
+≤2/255 against the same public CPU lighting reference over the same decoded
+texels, on pixels selected a safe margin (≥0.25 texel) from every texel
+boundary; the FAR pose at the street's full 40 m asserts the brick chain's
+served law (the sampled pixel inside the chain's lit envelope). The census
+laws pin: samplers 3 (the world-first attach's lazy trilinear beside the
+atlas and scene-nearest samplers); the staging pool power-of-two and
+covering the whole upload batch (131,072 B ≥ the 96,508 B chain payload —
+the pool's documented quantum law, one growth event); validation clean
+across the battery. The pure batteries pin the arithmetic: the admission +
+the cook artifact exactly the sum of bases plus generated chains (96,508 B
+measured on a real file), the residency exactly the floor-rule chain sum +
+mesh + materials (98,172 B), every swatch extent ODD, and the two-band
+signage/structure discrimination on the actual generated bytes (every lit
+interior signage texel more than 8/255 from every lit interior structure
+texel under the same lighting — the margin the drawn oracles' hypotheses
+ride, deduplicated exactly over the distinct lit sets).
+
+**Ruling 3 — the corner stays the frozen reference, proven.** The lane
+touches NO production file, NO corner file, NO legacy battery (a new test
+binary only). The proof re-run at the fixture's tree on this pod's
+lavapipe, logs retained at `~/.local/state/opencode/e5-evidence/`:
+`render_corner --ignored` 1 passed (the pixel oracle 0/255 + the warmed
+census exact), `render_mip_levels --ignored` 5 passed (the G01 one-shop's
+disk/residency re-measured BYTE-IDENTICAL to the G01 record: 48,156 B /
+49,196 B — the rebuilt stack's cross-validation), `render_orientation
+--ignored` 1 passed.
+
+**Ruling 4 — the pod's lavapipe stack was REBUILT (a tooling record).**
+The prior user-local stack (`/tmp/opencode/vulkan25`) was wiped with /tmp;
+the pod has no system Vulkan. The lane rebuilt the stack user-local from
+Debian trixie packages (mesa-vulkan-drivers 25.0.7-2+deb13u1,
+libvulkan1 + vulkan-validationlayers 1.4.309.0-1, libllvm19 19.1.7-3+b1,
+libz3-4 4.13.3-1, the xcb/drm/wayland closure — extracted, never
+installed; the ICD + validation-layer manifests rewritten to the local
+library paths). The device reports llvmpipe (LLVM 19.1.7, 256 bits), cpu,
+Vulkan 1.4.305. The G01 one-shop's byte-identical re-measurement (ruling
+3) is the rebuilt stack's equivalence witness for the correctness class.
+The measured calibration (STREET-PLANNING §4's table, all from
+`e5-evidence/street-module-device-lavapipe.log`, exit 0): disk 96,508 B,
+residency 98,172 B, texture_bytes 134,912, samplers 3, staging pool
+131,072 B (1 growth event), upload submits 2, blocking wait ~210 µs, CPU
+frame ms p50/p99/max 2.29/2.53/2.53 over the 40-frame sidewalk dolly, GPU
+render ms p50/p95/p99/max 1.56/1.72/9.40/9.40 (the first-frame
+pipeline-warm-up outlier class disclosed — one earlier run showed 152.60
+at the same p99 slot), validation 0.
+
+**Ruling 5 — the docs-watch wiring rides the landing (the #298 lesson).**
+STREET-PLANNING.md lands ALREADY WATCHED: the engineering index row +
+ENTRY_DOCS (`scripts/ci-docs-gate.sh`) + the workflow's pull_request doc
+paths carry it in the same commit (the drift lane's #305 precedent; an
+entry doc landing unwatched is the no-checks residual class #298 closed).
+No count pin, no test-list entry, no workflow count surface moves in this
+lane (below).
+
+**The gates + the count lease (all MEASURED at the fixture head
+`f0bb1c1d` — the crates content of the branch head; the docs commit above
+it moves no count — and re-verified at the branch head, the logs at
+`~/.local/state/opencode/e5-evidence/`).** fmt 0 (`cargo fmt --all --
+--check`); clippy ×3 = 0/0/0 (workspace all-targets / slice
+no-default+sqlite all-targets / slice no-default+presentation lib+bins);
+both RUSTDOCFLAGS="-D warnings" doc legs 0 (workspace + slice
+no-default); the docs gate 0 (links, crate inventory, trigger
+classification, register drift — all green with the new entry doc
+watched); **g1 with the workflow's VERBATIM command + its own awk
+(render_mip_levels present in the log): 1117 passed / 58 ignored / 64
+result lines, ZERO failed result lines, both cargo legs exit 0** — the
+standing pin UNMOVED (the fixture's test binary is deliberately NOT in
+the g1 list: the listing + the count pins are the orchestrator's per the
+lease law). The count selftest's two failures are the standing
+unlisted-binary class (the G01 precedent, disclosed): "tree target(s) NO
+heavy group lists: render_street_module" + the tree enumeration 87 vs 86
+— red-until-pin, the ORCHESTRATOR's from these numbers. **The lease
+relayed for the orchestrator's pin landing: the new binary
+`render_street_module` joins the g1 list (+1 result line, +2 passed
+platform-uniform — the two pure batteries, both presentation-gated so
+Windows composes identically; the device test stays #[ignore]d like the
+G01 device tests); g1 1117 → 1119 passed / 58 ignored / 64 → 65 result
+lines; the heavy sum and the Windows pin compose from their own bases
+(+2/+1); the lavapipe CI leg for the street module joins the
+render_corner step's own command shape when the orchestrator wires it.**
+The lane's own binary measured: `cargo test -p engine-slice --test
+render_street_module` = **2 passed / 0 failed / 1 ignored**, exit 0; the
+device leg `-- --ignored --nocapture --test-threads=1` = 1 passed, exit
+0.
 
 ## REPARENT-REDO — the reparent experiment's methodology redo, diagnostic only (2026-12-19, lane-recorded on `ee/reparent-redo` off main `40c77918`; the owner-adopted handoff-21814363's E6, the brief's item-7 ruling "the ratio stays diagnostic; the condition-based cutoff NOT ratified — the experiment REDONE with correct methodology")
 
