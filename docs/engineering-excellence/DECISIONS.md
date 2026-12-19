@@ -9170,3 +9170,241 @@ to `attach_program(scene)`, removing the unused import, produced scratch
 tree `9ad7efda773926cc1967d0b7d20dab75c9bd8b03`. The example's debug
 `--check` command (omit `--release` above) matched all eight release PPMs
 per adapter. This temporary composition does not promote the default.
+## RB-D4D5-REPLAY-RELIABILITY — the adopted D4+D5 landings: the 16 MiB ceiling, the streaming digests, the exact spellings + aliases, the shared read-only session + the batch door, the timeline controller's laws, and the keyboard door on the one verdict path (2026-12-20, lane-recorded on `ee/replay-reliability` off main `5e287380`; the bigzip handoff's OWNER-ADOPTED D4+D5 rulings — ANALYSIS.md §2 Lane B's charter verbatim; the C4/L5L6 proposal + the C2 design/state this lane converts)
+
+**The charter** (ANALYSIS.md §2, Lane B, verbatim): B1 the 16 MiB
+ceiling writer+reader (with the acceptance-change record); B2 the
+streaming digests (bit-identical, no acceptance change); B3 the exact
+spellings + alias preservation + ambiguity detection + bounded
+enumeration (the duplicate-tick ruling); B4 the shared read-only
+ReplaySession + the batch CLI (admit a coherent immutable generation
+or explicitly invalidate on change); B5 the timeline controller fixes
+(the 90/91/120/121 laws, out-of-range/u64::MAX before layout, length
+from the report, cancellation/late-completion/direction changes/zero
+package writes); B6 the CLI + keyboard timeline on the one verdict
+path (requested/displayed/verified distinguished; readable markers,
+focus, cancellation, progress, precise refusal text; fixed-size
+captures + machine-checkable state).
+
+**The RED-first chain** (the #321 precedent): `1b02fe02` lands the
+eleven candidate controls FIRST — exit 101, 3 passed / 11 failed,
+single-threaded, the log retained (`rb-evidence/red-candidates-at-
+5e287380.log`): B1's two (the record-sized 16,790,733-B
+whitespace-expanded report ADMITTED, peak 16,875,392 B; the
+one-over read unbounded, peak 16,800,452 B); B2's (the 8 MiB asset
+held whole, peak 8,420,517 B) beside the GREEN API proof (the
+incremental SHA-256's chunked feed bit-identical at every size — the
+landing rides on an equivalence proven BEFORE the path switched); B3's
+four (the reset DELETING the alias forms; the listing carrying tick 7
+twice; the 65-owned flood answering silently; the alias-only directory
+ESCAPING an io NotFound past the verdict door); B4's defect witness
+(GREEN at base — the asset-swap pair: cached success beside fresh exit
+5, documented before the close); B5's four (current-90 hiding failure
+91 in the shared cell; the 120 window advancing to 120; the 121
+failure overwriting divergence 91; `u64::MAX` overflowing the layout
+arithmetic at replay_checkpoint.rs:2857 — the exact pre-layout
+refusal's target). Each candidate converts to its final
+current-truth assertion by its item's landing (the conversion audit
+below; zero lost teeth).
+
+**B1 — the 16 MiB report ceiling (the D4 ruling's L5(a), adopted as
+proposed).** `REPORT_MAX_BYTES` + `SchemaRefusal::ReportOverCeiling`
+(additive; exit 3, the Schema family); `read_report_bounded` — the
+ratified checkpoint item-7 ONE-HANDLE shape at the report door (the
+handle's own metadata decides the fast refusal BEFORE any content;
+the read capped at the ceiling plus exactly one overflow byte —
+growth under the handle refused at the observed length; growth-only-
+by-arrived-bytes; the UTF-8/InvalidData class preserved);
+`write_report_bounded` — the writer never composes past the ceiling
+(typed InvalidData BEFORE the destination is opened).
+
+**THE ACCEPTANCE-CHANGE RECORD (the ruling's clause — recorded, never
+silent):** a VALID 16,790,733-byte whitespace-expanded report passed
+before this ceiling (the desktop's passing-before figure; synthesized
+at the record's own size by the battery — zero-padded tick numbers,
+the `u64::from_str`-admitted padding the rows keep semantically
+identical) and now refuses TYPED at the ceiling, naming `len` and
+`max`. The ceiling sits ~2× above the control plane's largest
+session-class artifact (4.26 MB) and ~1,200× the canonical record's
+13,540 B. The matrix witnesses the full edge set: EXACT edge (16 MiB
+admits) / one over (refuses) / the record's size (refuses) / many
+short lines (100,000-row reports unaffected — the ceiling counts
+BYTES, not lines) / typed errors / error PRIORITY (the stat decides
+before any content: an over-ceiling malformed-pad and an over-ceiling
+non-UTF-8 report both refuse the CEILING class — the content classes
+never fire for unread content). The parser indexing measured
+separately from the read (the ruling's clause; print-only). The
+failure-class floor stays green class-for-class (missing/io,
+malformed lines, the M1 count guard, non-UTF-8 under the ceiling).
+
+**B2 — the streaming asset digests (L6(a), adopted: bit-identical, NO
+acceptance change, no cap).** `stream_asset_digest` feeds the
+engine's hand-rolled incremental API (`engine_core::sha256::Sha256` —
+the EXISTING incremental API the handoff names; zero engine-core
+change, zero new dependency) in 64 KiB chunks: the digest VALUE is
+bit-identical to the whole-file form at every size (the identity
+battery pins it, chunk boundaries included); the whole-file RESIDENCY
+is removed (the 8 MiB rung's measured peak drops from 8,420,517 B to
+the chunk + report + parse footprint — the census harness's
+`measure_peak`, asserted; VmHWM printed never pinned, the E2 law);
+every error class maps exactly as before (NotFound → `Missing`; every
+other failure → `Unreadable`); existing admissible sizes stay — the
+80 MiB rung still ADMITS (the ruling DEFERS additional caps; L6(b)/(c)
+return for their own owner decision). The whole-file coverage teeth
+(the flipped LAST byte of an 8 MiB asset) re-proven through the
+streaming path.
+
+**B3 — exact spellings + aliases + ambiguity + bounded enumeration
+(the D4 ruling; resolves the inventory's duplicate-tick sub-item).**
+`checkpoint_tick_of` is the WRITER'S EXACT SPELLING predicate only
+(canonical decimal: ASCII digits, no leading zeros except the bare
+`0`, no sign) — discovery, seek, and cleanup share it;
+loose_checkpoint_tick is the ambiguity scan's surface alone. The
+listing carries a tick ONCE; the reset deletes owned exact spellings
+only — the alias forms (`checkpoint-+90.bin`, `checkpoint-0090.bin`)
+are PRESERVED, never deleted (the finding-C law extended).
+`inspect_checkpoint_dir` — ONE walk at the decision doors: the
+owned-name flood bound (`CHECKPOINT_OWNED_BOUND` = 64, 12× retention —
+the proposal's dir(b)) refused typed BEFORE any sort (a hostile flood
+cannot force the sort surface); the duplicate-tick ambiguity (two
+names loose-parsing to one tick — owned+alias or alias+alias) DETECTED
+typed, never silently resolved (the sorted claiming files ride the
+refusal). The common case costs one O(n) pass, no sort; the foreign
+walk stays O(entries) (dir(a), documented — the OS contract). The
+at/over matrix: 5+59 owned walkable vs 5+60 typed `OwnedFlood`. The
+listing ladder's pre-ruling duplicate pin ([7,7] observed) moves to
+the ruling's resolution ([7] + the doors' typed enforcement) — a ruled
+pin move with rationale, not a weakening (the enforcement rides the
+`the_ambiguous_directory…` witness).
+
+**B4 — the shared read-only ReplaySession + the batch CLI (the D5
+ruling; the C2 design §7.1's seam converted).** `ReplaySession::open`
+— ONE admission per open (the ceiling-bounded report read, the
+streaming asset digests, the bounded ambiguity-checked listing, every
+owned checkpoint's bytes held through the door's own one-handle read —
+`read_checkpoint_file` factored out of `seek_anchor` so both doors
+read the file the same way); `seek`/`seek_cancellable` over the HELD
+generation with ZERO filesystem contact; `generation_hex` exposes the
+identity (the deterministic digest over the admitted state — the
+report's fields in fixed Encoder order, f32/i8 as bits, every held
+boundary's state ascending; two opens of the same package share it —
+the cross-process determinism witness). `seek_core` extracted from
+`verify_seek` — THE ONE VERDICT PATH: the anchor validation + forward
+replay drive BOTH doors, so the agent door and any session answer byte
+for byte (the anti-drift pins: all 210 targets + the refused targets
++ the doctored-anchor Execution path, verdict-equality asserted).
+Door-parity laws: a checkpoint read failure DEFERS to the anchor (the
+door only touches a checkpoint when a seek anchors on it — typed
+refusals replay as the same verdict, io classes as the same error;
+a boundary no seek anchors on never fails the open); the directory-
+standing-for-a-file case is caught by the L2 fast refusal (verdict
+parity, stronger than an io escape). The cancellation hook rides the
+core (request door + per replay batch; a cancelled in-flight seek
+yields NO verdict — never a partial Match); late completions discarded
+by the request generation.
+
+**THE SESSION-ARM TRADE (recorded, the ruling's "or"):** the coherent
+IMMUTABLE GENERATION arm is taken — all data sources ride the same
+open; no generation mixing is possible; the identity is exposed. The
+invalidation arm (detect a post-open change) would require re-reading
+the sources per seek — exactly the repeated work the session exists to
+remove (C2 §6: the admission share is ~99.8% of a seek at a 32 MiB
+asset; 2.07 s → ms class). The asset-swap case the ruling names is
+CLOSED under this arm: the session's answers are attributed to the
+exposed generation (witnessed: the swap leaves the held answers
+standing with the identity unchanged; a fresh open AND the fresh door
+report the disk's CURRENT generation — exit 5; the disk-gone witness
+pins zero contact); a session disagreeing with a fresh door means the
+package changed — reconcile by re-opening, the identity making the
+discrepancy checkable. The held bytes' bound composes from the
+ratified ceilings (owned ≤ 64 × the boundary-consistent L2 ceiling,
+every boundary ≤ the report's tick count, itself ≤ the 16 MiB report
+ceiling's line bound — worst case ≈ 490 MB hostile at the composed
+bounds; the canonical package ≈ 29 KB; flat in the directory's
+population).
+
+**B5 — the timeline controller's laws (the ruling's item 5; the new
+`timeline.rs` module — the C2 design's controller in production form,
+over the session).** THE LAWS, each witnessed: length from the REPORT
+(the session's report-derived total — the prototype's `TOTAL_TICKS`
+constant gone by construction; a synthetic 45-tick package witnesses
+it); current-90 must not hide a failure at 91 in the same cell (the
+divergence marker paints LAST and DOMINATES — the design's
+"divergence dominates" trade, the position carried by the
+machine-checkable state); a matching window at 120 cannot advance
+verified progress through known failure 91 (Match advances displayed
++ verified only to the pinned divergence's boundary); a later failure
+at 121 RETAINS 91 (the earliest divergence never overwritten);
+out-of-range and `u64::MAX` refuse BEFORE layout (the request-door
+gate validates against the report's own range with precise refusal
+text — no arithmetic ever runs on a rejected request; the prototype's
+`u64::MAX` overflow panic — witnessed RED at replay_checkpoint.rs:2857
+— gone by construction); in-flight cancellation (the session's
+cancellable seek, the hook at the request door + per replay batch — a
+cancelled seek yields NO verdict, the position stands; the mid-replay
+threshold form witnessed at the session, the flag form at the
+controller); late completions discarded by the request generation
+(structural — the async hub wiring arrives with the live-UI
+integration); rapid direction changes coalesce to the last; zero
+package writes (the scrubbing law pinned byte-for-byte through the
+controller — the whole-tree digest before/after a full 210-target
+scrub + the refused targets).
+
+**B6 — the CLI + keyboard door on the one verdict path (the ruling's
+item 6).** `--replay-timeline <package-dir>`: the key script from
+stdin (`fwd`/`back`/`marker`/`home`/`end`/`esc`/`goto <tick>`), the
+ONE session opened (the generation identity printed once), every press
+answer with the MACHINE-CHECKABLE state line (`requested=` /
+`displayed=` / `verified=` / `divergence=` / `verdict=` / `refusal=` —
+the three tick notions DISTINGUISHED: the StepBack witness shows
+displayed 209 vs verified 210) + the FIXED-WIDTH strip (71 chars —
+the fixed-size capture law); readable markers (the opened line + the
+strip cells); focus (`c`); cancellation (`esc` + the in-flight flag);
+progress (the verified frontier); precise refusal text (pre-layout
+goto refusals + the door's unknown-key refusal); non-Match verdicts'
+lines ride below (the divergence/refusal detail). `--replay-batch
+<dir> <tick>...` (B4's door): one admission, the identity once, every
+target over the held generation, exit = the first non-zero among the
+seeks'. The synchronous per-press execution model: a pending request
+does not survive a keypress (Esc after an executed seek is an honest
+no-op — the PENDING-cancel law is pinned at the controller's lib
+battery: press Goto + press Cancel + run → position standing).
+**SCOPE NOTE:** the live editor-hub wiring (C2 §7.3 — the hub's key
+routing + the rendered strip) remains the FUTURE integration the design
+describes; the captures + machine-checkable state are for the desktop
+review that precedes it (the ruling's own sequence: session+CLI first,
+then the keyboard timeline wired to the one verdict path — the hub
+wiring rides the owner's review of these captures).
+
+**The C2 prototype conversion** (cleanliness: the disposable spec
+becomes the production type): `TimelineMockup` + `cached_seek` + the
+test-local `TimelineKey` REMOVED from replay_checkpoint.rs; the three
+C2 batteries carried onto the production surface (the interaction
+script → timeline.rs's whole-script witness with equal-or-stronger
+assertions; the scrubbing law → the session door, the measurement
+kept; the first-divergence marker → the controller, doctoring before
+the open per the generation law). The b5 candidates' successors live
+in timeline.rs (equal-or-stronger assertions — the conversion audit:
+no witness lost; the RED log retains the pre-landing shapes).
+
+**Docs truthed:** L5L6-REPLAY-PACKAGE-LIMITS.md (the adoption note —
+L5(a)/L6(a)/dir(b) ADOPTED + implemented; the duplicate-tick
+sub-item RESOLVED; §4's post-ratification header truthed);
+C2-REPLAY-TIMELINE.md (the adoption note — §7.1's seam ADOPTED; the
+owner-gated list discharged for the session, the CLI batch form, and
+the keyboard timeline; the hub wiring the future integration).
+
+**The count lease** (measured at the lane head, for the orchestrator's
+pins at the hop): slice lib 724 → **751/0/3** (+27, platform-uniform —
+the timeline module +9, the B1/B2/B3/B4 batteries +18 net of the four
+converted candidates and the three C2 conversions; zero cfg gates, no
+new binaries — replay_seek.rs is the listed binary extended +5);
+bins 22 → **25** (+3 parse/vocabulary tests); the replay trio 5/12/14
+→ **5/17/14** (replay_seek +5: the batch door ×3 + the timeline door
+×2). g1 re-composes per the lease law at the rebase hop.
+
+**Gates at the lane head** (`030bcd18`): fmt clean; clippy ×3 = 0/0/0
+(the workflow's three verbatim legs); slice lib 751/0/3 + bins 25 +
+the trio green; headless no-default check clean; the full gate set
+(doc legs, docs gate, dep census, register drift, count selftest, g1
+verbatim) re-run at the final head after the rebase onto `3f6d7ff1`.
