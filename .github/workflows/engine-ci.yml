@@ -3274,7 +3274,13 @@ jobs:
           # Windows composes 1127; the heavy sum 1496; the
           # ignored-sum 84; the result-sum 100; the target census 88.
           # (p2 cascade hop, 2026-12-19) onto post-#322 main d33308cf (main's 1139 + the p2's +8 [5 lib + 3 binary]): the composed pin 1147 / Win 1141; the ignored 66+1 = 67; the results 66+1 = 67 (both sides measured; the CI count gates verify).
-          expected=1147
+          # (c2 pin correction, 2026-12-19) the MEASURED truth at 4c41e6fe:
+          # 1150/67/67 (main's 1139 + the p2's +8 + THE C2's OWN +3 — the
+          # first arithmetic composition missed the C2's own tests; the
+          # CI count gates caught it on all three platforms; MEASURED
+          # by the orchestrator's own run — the log retained; the lease
+          # law vindicated)
+          expected=1150
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3293,7 +3299,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1141 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1144 ;;
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
