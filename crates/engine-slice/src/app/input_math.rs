@@ -114,13 +114,25 @@
 //! this landing: the born pose is benign on every measured libm,
 //! so the Windows/Linux fixture is preserved — and the case-33
 //! document equal to the Windows-measured `windows-aim.bin`
-//! bytes); **Windows, macOS — MARKED OPEN** (this pod runs Linux
-//! only; the owner's runbook carries the commands). The
+//! bytes). **Windows, Ubuntu, macOS — RUN** (CI run `50241799210`,
+//! the heavy-shard g1 legs at `21814363`: every input_math
+//! witness GREEN on all three native hosts — Windows, Ubuntu and
+//! macOS ARM64 — so the local-literal comparisons the witnesses
+//! carry HELD cross-host, the case-33 regression CLOSED at the
+//! document level on the native record; the run's excerpts are
+//! retained with the E8 evidence). **The atan2 exhaustive-sweep
+//! command** — the protocol's second command — is a SEPARATE
+//! lease with its own leg state: Linux RUN (the retained release
+//! logs), Windows RUN and RECORDED (the owner's rig: 21,390,950,400
+//! comparisons, worst 1 ulp vs the narrowed reference, host f32
+//! seam divergent 467,286), **macOS the outstanding leg** (the mac
+//! CI leg the E8 lane specced for the orchestrator — collected
+//! separately from the GPU session; until it runs, the macOS
+//! exhaustive claim is exactly as wide as nothing). The
 //! in-platform assertions (repeatability, the reload round trip,
-//! the basis identity, the undo walk) hold on every platform;
-//! only the cross-platform COMPARISON is open.
+//! the basis identity, the undo walk) hold on every platform.
 //!
-//! ## CASE 33's native reproduction (MARKED OPEN)
+//! ## CASE 33's native reproduction (CLOSED by the native CI record)
 //!
 //! The defect the handoff review demonstrated by controlled
 //! substitution (host aim values into the Windows pointer path →
@@ -131,12 +143,15 @@
 //! route produces the Windows-measured bytes — so running this
 //! witness at the base and at the fix on ANY two platforms
 //! reproduces the difference and its closure without any
-//! substitution seam. The NATIVE Windows and macOS executions of
-//! the fix-head witness remain MARKED OPEN (the owner's rig
-//! session or a future evidence lane): run the two commands above
-//! on each platform and compare the `case-33 document` leg line —
-//! the assertion makes the comparison local, so a divergent
-//! platform fails its own run.
+//! substitution seam. The NATIVE Windows, Ubuntu and macOS
+//! executions of the fix-head witness RAN green (CI run
+//! `50241799210` at `21814363`, all three hosts): the 115-byte
+//! literal — the offset-103 byte `0x64` — held on every native
+//! host, closing that specific regression WITH SCOPE (the exact
+//! case-33 document class; the macOS exhaustive sweep below is a
+//! different, still-open leg). The E8 witness extends the same
+//! shared-literal shape to the complete 216-byte navigated
+//! constrained document (invert + fractional zoom).
 
 /// THE TRACE'S OWN SHAPE: this module's production surface is the
 /// documentation above (the census, the dispositions, the
@@ -400,7 +415,7 @@ mod tests {
             "PROTOCOL LEG: pointer-ray residual census — the production route and \
              the bit-portable counterfactual disagree on {disagreements} of {total} \
              swept pixels on THIS platform (zero by construction since the INPUTDET \
-             swap; Windows/macOS legs MARKED OPEN)"
+             swap; ran green on all three native hosts in CI run 50241799210)"
         );
     }
 
@@ -499,8 +514,11 @@ mod tests {
     /// bit-identity together with the no-op IS saved-byte
     /// stability, the encoder being platform-uniform by its own
     /// pins). The printed `PROTOCOL LEG:` lines are the artifact
-    /// each platform contributes to the comparison; Windows and
-    /// macOS are MARKED OPEN.
+    /// each platform contributes to the comparison; the witness ran
+    /// green on all three native hosts (CI run 50241799210 — the
+    /// repeatability, reload and no-op assertions held on every
+    /// one, and the E8 literal witness below now pins the complete
+    /// encoded document as the shared cross-host artifact).
     #[test]
     #[cfg(feature = "sqlite")]
     fn cross_platform_protocol_leg_is_repeatable_and_reloads() {
@@ -605,8 +623,8 @@ mod tests {
         println!(
             "PROTOCOL LEG: authored bits — translation {:08x?} rotation {:08x?} scale \
              {:08x?}; reload identity + same-encoding no-op HOLD (this platform; the \
-             cross-platform comparison of these lines is the open protocol — Windows, \
-             macOS MARKED OPEN)",
+             witness ran green on all three native hosts in CI run 50241799210 — the \
+             E8 literal witness carries the complete document as the shared artifact)",
             first.0.map(f32::to_bits),
             first.1.map(f32::to_bits),
             first.2.map(f32::to_bits),
@@ -810,10 +828,11 @@ mod tests {
     /// bytes (CASE 33's own reproduction harness: at the base this
     /// platform's host-aim route produces the `glibc-aim` document,
     /// the one-byte difference at offset 103; on the portable route
-    /// every platform produces THESE bytes). The Windows and macOS
-    /// NATIVE legs are MARKED OPEN (this pod runs Linux only): the
-    /// owner's rig runs this same witness and compares the printed
-    /// leg line — the assertion makes the comparison local.
+    /// every platform produces THESE bytes). The native legs RAN:
+    /// CI run `50241799210` executed this witness green on Windows,
+    /// Ubuntu and macOS ARM64 (all at `21814363`) — the 115-byte
+    /// literal held on every native host, the regression CLOSED
+    /// with exactly this scope.
     #[test]
     #[cfg(feature = "sqlite")]
     fn the_camera33_document_is_the_portable_encoding() {
@@ -850,8 +869,8 @@ mod tests {
         );
         println!(
             "PROTOCOL LEG: case-33 document — {} bytes, offset-103 byte {:#04x}, X \
-             bits {:08x} (the Windows-measured literal; Windows/macOS native legs \
-             MARKED OPEN)",
+             bits {:08x} (the Windows-measured literal; held on every native host — \
+             CI run 50241799210, Windows/Ubuntu/macOS green)",
             document.len(),
             document[103],
             u32::from_le_bytes([document[103], document[104], document[105], document[106]]),
@@ -922,11 +941,247 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
         println!(
             "PROTOCOL LEG: encoded documents — born {} bytes, authored {} bytes; \
-             save/reopen/undo/redo all byte-identical on this platform (the \
-             cross-platform comparison of these lengths and the case-33 witness's \
-             bytes is the open protocol — Windows, macOS MARKED OPEN)",
+             save/reopen/undo/redo all byte-identical on this platform (the witness \
+             ran green on all three native hosts in CI run 50241799210; the E8 \
+             literal witness pins the complete 216-byte authored document as the \
+             shared cross-host artifact)",
             born.len(),
             authored.len(),
+        );
+    }
+
+    /// E8: THE NAVIGATED CAMERA — case 33's own orbit plus ONE
+    /// FRACTIONAL wheel notch. Every seam the trace swapped rides in
+    /// this pose at once (the aim, the half-FOV, the orbit distance
+    /// root, the wheel's `powf` ratio), and the zoomed distance
+    /// re-scales every ray the gestures cast — the sensitive class
+    /// the born-camera protocol never reaches.
+    fn navigated_zoomed_camera() -> NavCamera {
+        let mut camera = NavCamera::default();
+        camera.orbit(33.0, 0.0);
+        camera.zoom(0.5);
+        camera
+    }
+
+    /// `pixel_of`'s own arithmetic over a NAVIGATED camera — the
+    /// per-camera projection seam (`viewport::view_projection_for`,
+    /// the tested derivation the renderer itself rides; the pick and
+    /// the projection share the conversion), never a second
+    /// derivation.
+    fn pixel_of_camera(camera: &NavCamera, point: [f32; 3]) -> [f32; 2] {
+        let aspect = EXTENT.0 as f32 / EXTENT.1 as f32;
+        let view_proj = viewport::view_projection_for(camera, aspect);
+        let mut clip = [0.0f32; 4];
+        for row in 0..4 {
+            clip[row] = view_proj[0][row] * point[0]
+                + view_proj[1][row] * point[1]
+                + view_proj[2][row] * point[2]
+                + view_proj[3][row];
+        }
+        [
+            (clip[0] / clip[3] + 1.0) * 0.5 * EXTENT.0 as f32,
+            (1.0 - clip[1] / clip[3]) * 0.5 * EXTENT.1 as f32,
+        ]
+    }
+
+    /// E8: THE NAVIGATED CONSTRAINED SCRIPT — the brief item-9
+    /// gesture. The camera is navigated (case 33's orbit + the
+    /// fractional notch); the gesture set is the CONSTRAINED family
+    /// (the Y-ring rotation, the scale X-shaft, the translate
+    /// X-shaft — the protocol's own order, the translate last
+    /// because it moves the pivot every later gesture would aim
+    /// at); and the snap config carries INVERT (the unsnapped
+    /// route: every authored byte is the raw drag arithmetic with
+    /// no grid to absorb a libm ulp). The press pixels aim the
+    /// SAME world points the born-camera protocol aims, projected
+    /// through the navigated camera.
+    fn navigated_constrained_script() -> ([f32; 3], [f32; 3], [f32; 3]) {
+        let camera = navigated_zoomed_camera();
+        let mut machine = EditMachine::new(1, [0.0; 3], [0.0; 3], [1.0; 3]);
+        machine.set_view_camera(camera, false);
+        machine.set_snap(SnapConfig {
+            translation: 0.5,
+            rotation_degrees: 15.0,
+            scale: 0.25,
+            invert: true,
+        });
+        let center = pixel_of_camera(&camera, [0.0, 0.5, 0.0]);
+        machine.frame(&press(center), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(center), EXTENT, EXTENT, &crate_scene());
+        // The rotate Y-ring drag.
+        machine.set_gizmo_mode(gizmo::GizmoMode::Rotate);
+        let ring_press = pixel_of_camera(&camera, [0.8828, 0.5, 1.1504]);
+        let ring_target = pixel_of_camera(&camera, [1.4377, 0.5, 0.1894]);
+        machine.frame(&press(ring_press), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&motion(ring_target), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(ring_target), EXTENT, EXTENT, &crate_scene());
+        // The scale X-shaft drag (the world-frame gizmo's handles
+        // stay on the world axes through the rotation).
+        machine.set_gizmo_mode(gizmo::GizmoMode::Scale);
+        let scale_shaft = pixel_of_camera(&camera, [1.2, 0.5, 0.0]);
+        let scale_target = pixel_of_camera(&camera, [1.9, 0.5, 0.0]);
+        machine.frame(&press(scale_shaft), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&motion(scale_target), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(scale_target), EXTENT, EXTENT, &crate_scene());
+        // The translate X-shaft drag, LAST (it moves the pivot).
+        machine.set_gizmo_mode(gizmo::GizmoMode::Translate);
+        let shaft = pixel_of_camera(&camera, [1.2, 0.5, 0.0]);
+        let shaft_target = pixel_of_camera(&camera, [1.7, 0.5, 0.0]);
+        machine.frame(&press(shaft), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&motion(shaft_target), EXTENT, EXTENT, &crate_scene());
+        machine.frame(&release(shaft_target), EXTENT, EXTENT, &crate_scene());
+        (machine.translation(), machine.rotation(), machine.scale())
+    }
+
+    /// E8: the navigated constrained document's measured literal
+    /// (this pod, Linux, the tree at the lane head): the complete
+    /// 216-byte transform-bearing encoding the script mints — the
+    /// shared cross-host artifact (the case-33 115-byte literal's
+    /// own shape, extended to the longer document). The authored
+    /// bits it carries: translation `3efffff4` (the raw unsnapped X
+    /// delta), rotation `bf4907ef` (the raw ring angle), scale
+    /// `3fcaaaab` (the raw shaft ratio) — the invert-zeroed route's
+    /// own values, one ulp-class away from every snap grid product.
+    const PINNED_NAVIGATED_DOCUMENT: [u8; 216] = [
+        0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x6f, 0x73, 0x74, 0x72, 0x75, 0x73,
+        0x74, 0x2f, 0x65, 0x64, 0x69, 0x74, 0x6f, 0x72, 0x2d, 0x73, 0x63, 0x65, 0x6e, 0x65, 0x2f,
+        0x32, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70,
+        0x6f, 0x73, 0x74, 0x72, 0x75, 0x73, 0x74, 0x2f, 0x65, 0x64, 0x69, 0x74, 0x6f, 0x72, 0x2d,
+        0x73, 0x63, 0x65, 0x6e, 0x65, 0x2f, 0x31, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x43, 0x72, 0x61, 0x74, 0x65, 0xf4, 0xff,
+        0xff, 0x3e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x70, 0x6f, 0x73, 0x74, 0x72, 0x75, 0x73, 0x74, 0x2f, 0x65, 0x64, 0x69,
+        0x74, 0x6f, 0x72, 0x2d, 0x73, 0x63, 0x65, 0x6e, 0x65, 0x2f, 0x72, 0x6f, 0x74, 0x61, 0x74,
+        0x69, 0x6f, 0x6e, 0x2f, 0x31, 0x00, 0x00, 0x00, 0x00, 0xef, 0x07, 0x49, 0xbf, 0x00, 0x00,
+        0x00, 0x00, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x6f, 0x73, 0x74, 0x72,
+        0x75, 0x73, 0x74, 0x2f, 0x65, 0x64, 0x69, 0x74, 0x6f, 0x72, 0x2d, 0x73, 0x63, 0x65, 0x6e,
+        0x65, 0x2f, 0x73, 0x63, 0x61, 0x6c, 0x65, 0x2f, 0x31, 0xab, 0xaa, 0xca, 0x3f, 0x00, 0x00,
+        0x80, 0x3f, 0x00, 0x00, 0x80, 0x3f,
+    ];
+
+    /// E8: THE LITERAL NAVIGATED CONSTRAINED DOCUMENT. The brief's
+    /// item-9 ADD: the navigated constrained drag with inverted snap
+    /// and fractional zoom, carried all the way to the COMPLETE
+    /// 216-byte encoded document (the transform-bearing form — the
+    /// longer document the encoded-documents leg only round-tripped
+    /// locally before this witness). The 216 bytes are pinned as the
+    /// literal EVERY native host must produce (the shared
+    /// cross-host artifact the brief demands: the in-test literal
+    /// makes the comparison local, so each host's own run is the
+    /// comparison — the case-33 document's own shape, extended from
+    /// the 115-byte to the 216-byte form). Measured on this pod
+    /// (Linux); the CI matrix executes the witness on every native
+    /// host, and the printed leg line (length + SHA-256 digest, the
+    /// in-tree hand-rolled hash) is each host's record.
+    #[test]
+    #[cfg(feature = "sqlite")]
+    fn the_navigated_constrained_document_is_the_pinned_216_byte_form() {
+        let first = navigated_constrained_script();
+        let second = navigated_constrained_script();
+        assert_eq!(
+            first.0.map(f32::to_bits),
+            second.0.map(f32::to_bits),
+            "the navigated script must repeat bit-identically (translation)"
+        );
+        assert_eq!(
+            first.1.map(f32::to_bits),
+            second.1.map(f32::to_bits),
+            "the navigated script must repeat bit-identically (rotation)"
+        );
+        assert_eq!(
+            first.2.map(f32::to_bits),
+            second.2.map(f32::to_bits),
+            "the navigated script must repeat bit-identically (scale)"
+        );
+        // The constrained gestures ENGAGED (a mis-aimed press that
+        // fell to the free drag would leave the rotation and scale
+        // at their born values and the document at the 115-byte
+        // form — caught here before the literal is consulted).
+        assert_ne!(
+            first.1.map(f32::to_bits),
+            [0.0f32; 3].map(f32::to_bits),
+            "the ring drag must author a rotation"
+        );
+        assert_ne!(
+            first.2.map(f32::to_bits),
+            [1.0f32, 1.0, 1.0].map(f32::to_bits),
+            "the scale shaft must author a scale"
+        );
+        assert_ne!(
+            first.0.map(f32::to_bits),
+            [0.0f32; 3].map(f32::to_bits),
+            "the translate shaft must author a translation"
+        );
+
+        // The service leg: the authored triples through the value
+        // ops, close, reopen — then the COMPLETE encoded document.
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "postrust-e8-navigated-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut service = crate::app::ProjectService::create(&root).unwrap();
+        service.move_object(1, first.0).unwrap();
+        service.set_object_rotation(1, first.1).unwrap();
+        service.set_object_scale(1, first.2).unwrap();
+        service.close().unwrap();
+        let mut reopened = crate::app::ProjectService::open(&root).unwrap();
+        let object = reopened.object();
+        assert_eq!(
+            object.translation.map(f32::to_bits),
+            first.0.map(f32::to_bits),
+            "the reload must restore the navigated authored translation bits"
+        );
+        assert_eq!(
+            object.rotation.map(f32::to_bits),
+            first.1.map(f32::to_bits),
+            "the reload must restore the navigated authored rotation bits"
+        );
+        assert_eq!(
+            object.scale.map(f32::to_bits),
+            first.2.map(f32::to_bits),
+            "the reload must restore the navigated authored scale bits"
+        );
+        let document = reopened.document().encode();
+        let decoded = reopened.document();
+        assert_eq!(
+            decoded.encode(),
+            document,
+            "re-encoding is the identity on bytes"
+        );
+        // The same-encoding no-op: the unchanged reopened document
+        // re-saves as the honest no-op.
+        let snapshot = reopened.document().clone();
+        let outcome = reopened.save_document(&snapshot).unwrap();
+        assert!(
+            !outcome.changed,
+            "the unchanged reopened document must re-save as the same-encoding no-op"
+        );
+        reopened.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            document.len(),
+            216,
+            "the navigated constrained document is the transform-bearing 216-byte form"
+        );
+        assert_eq!(
+            document, PINNED_NAVIGATED_DOCUMENT,
+            "the navigated constrained document is the pinned 216-byte encoding (the \
+             shared cross-host literal: every native host must produce these bytes)"
+        );
+        println!(
+            "PROTOCOL LEG: navigated constrained document (inverted snap + fractional \
+             zoom) — {} bytes, sha256 {:02x?}, authored bits translation {:08x?} rotation \
+             {:08x?} scale {:08x?}",
+            document.len(),
+            engine_core::sha256::digest(&document),
+            first.0.map(f32::to_bits),
+            first.1.map(f32::to_bits),
+            first.2.map(f32::to_bits),
         );
     }
 
