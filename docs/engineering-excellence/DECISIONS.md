@@ -6896,6 +6896,180 @@ lib runs were `--release`, where the
 design (a `debug_assert!` guard) reads as a failure — the
 canonical g1 composition is debug, where it passes.
 
+## E2-COOK-HARDENING — the experimental cook format's v2 hardening (2026-12-18, lane-recorded on `ee/cook-hardening` off main `40c77918`; the owner-adopted handoff-21814363's item-3 ruling: PRCOOK01 STAYS EXPERIMENTAL, the hardening authorized NOW)
+
+**The scope.** The owner ruled the cooked-asset layout (PRCOOK01)
+remains EXPERIMENTAL — no public contract, nothing persists as
+project data — while AUTHORIZING the hardening work package now.
+This landing is that package, wholly inside
+`engine_renderer::cook` (one writer, one file). The owner's seven
+independent controls — six defect shapes the review's diagnostics
+patch demonstrated at the base, plus the payload-byte refusal that
+already held — are pinned as PERMANENT tests; the format change is
+VERSIONED (v2); the layout ratification itself returns to the
+owner (nothing here persists anything).
+
+1. **THE DIGEST IS BOUND TO THE CANONICAL METADATA + BYTES (v2's
+   core change).** v1 computed the artifact digest over the PAYLOAD
+   bytes alone — metadata (role, extent, level table, reserved row)
+   was validated for internal consistency but NOT bound to the
+   digest, so a doctored artifact rode a foreign digest: a role
+   flip (PixelArt→GlyphAtlas, an sRGB→linear reinterpretation)
+   LOADED, an extent/row reinterpretation (2×1→1×2, every
+   structural contract holding, payload byte-identical) LOADED, a
+   nonzero reserved byte LOADED. v2 hashes the artifact's canonical
+   bytes with the digest row itself excluded — `header[0..40] ‖
+   level table ‖ payload` — so every doctored metadata byte changes
+   the recomputed digest and refuses (`DigestMismatch`). The
+   reserved row is ADDITIONALLY canonical (nonzero refuses typed at
+   the structural check — unwritten contract space a future
+   revision can rely on).
+
+2. **THE FORMAT CHANGE IS VERSIONED + THE MIGRATION POLICY.** The
+   magic becomes `PRCOOK02` and the version row `2` (the magic's
+   trailing digits and the version row move in lockstep — both
+   state the format version). A v1 artifact REFUSES at the magic,
+   typed, pinned by a hand-built golden v1 vector (a structurally
+   valid v1 artifact that LOADS under the v1 loader — that load is
+   the RED's other half). **The migration policy: RE-COOK FROM
+   SOURCE.** No v1 artifact was ever persisted (the experimental
+   law held — the batteries wrote only throwaway temp files), no
+   v1 reader ships, and the central invariant makes regeneration
+   the identity: the cook is the runtime's own pure functions over
+   the source bytes. A ratified format is a compatibility surface —
+   any future format change bumps both markers, lands golden
+   vectors with the old values retained, and records the domain
+   change here.
+
+3. **ONE CHECKED SIZE CALCULATION BEFORE COSTLY WORK, AT EVERY
+   ENTRY POINT — the budget divergence CLOSED.** v1's writer had no
+   budget: it EMITTED the 4096² single-level artifact (96 +
+   67,108,864 = 67,108,960 B — 96 B over the 64 MiB ceiling) that
+   its own FILE loader refused and its MEMORY loader accepted
+   clean. v2: the WRITER computes the artifact's exact total from
+   the plan's own floor arithmetic (checked mul/add throughout)
+   BEFORE generating the chain, and refuses `OverBudget` naming the
+   exact predicted size (the packed payload is then verified
+   against the budget — an internal divergence refuses, never a
+   silent size change); the MEMORY reader enforces the SAME ceiling
+   BEFORE any validation; the FILE reader's metadata-first refusal
+   is unchanged. The 4096² incompatibility is resolved EXPLICITLY
+   in the fail-closed direction: the writer refuses to produce what
+   the readers would refuse (the read cap STAYS at 64 MiB until
+   MEASURED residency and peak allocations justify a change — the
+   owner's ruling; ruling 8's battery is the standing measurement).
+
+4. **THE ~22.4 MiB COMMENT TRUTHED.** The v1 comment claimed "the
+   largest admissible RGBA8 chain the planner can plan is 4096×4096
+   (~22.4 MiB packed)" — WRONG twice: a complete 4096² chain
+   carries (4¹³−1)/3 = 22,369,621 TEXELS (the ~22.4M figure the
+   comment conflated with MiB) × 4 B = 89,478,484 B of payload
+   across 13 levels (+ 384 B of header + rows = 89,478,868 B — far
+   OVER the ceiling), and even a 4096² SINGLE-level artifact is
+   over (by 96 B). The truthed declaration, enforced identically at
+   all three entry points: extents 1..=16384 per axis (the
+   representable domain) SUBJECT TO the 64 MiB artifact budget;
+   the measured anchors: the largest square CHAIN-bearing extent
+   is 3547² (67,083,932 B total), a 2048² chain is 22,369,980 B,
+   the largest square SINGLE-level extent is 4095² (67,076,196 B;
+   single-level tops at 16,777,192 texels), and 4096² is over in
+   BOTH shapes. Every figure is pinned by the budget control's
+   asserted `OverBudget` totals.
+
+5. **THE INCORRECT-SOURCE + AMBIGUOUS-MANIFEST REJECTIONS.** The
+   writer now admits a source only under its own declared shape: a
+   2 B/texel declaration refuses typed (v1 cooked it silently — the
+   generator checks only bytes == width×height×4, so the
+   declaration traveled nowhere and the artifact stated 4), a base
+   whose length disagrees with the extent refuses at the cook door
+   with the cook's own message. An identity field carrying a line
+   break refuses (the manifest is line-oriented: v1 cooked a name
+   of "two lines\nartifact-sha256: <64 zeros>", injecting a FORGED
+   digest row ahead of the real one, and the parser's
+   first-match-wins read the forgery). The parser now refuses a
+   duplicate `artifact-sha256` row outright (duplicate or forged —
+   never guess which is real).
+
+6. **THE SEVEN INDEPENDENT CONTROLS, EACH A PERMANENT TEST** (the
+   owner's directive — the battery designed so each experiment
+   PROVES its claim): the role flip (accepted at the base, must
+   refuse — `DigestMismatch` both with and without the identity
+   check); the reserved byte (accepted, must refuse — typed
+   `Malformed` naming the reserved row); the extent/row
+   reinterpretation (accepted and LOADED AT 1×2, must refuse); the
+   payload byte (refused at v1 — pinned so it cannot regress while
+   the digest's DOMAIN changes around it); the 2-byte texel
+   declaration (cooked, must refuse at the WRITER); the multiline
+   name (cooked with a forged row, must refuse at the writer AND
+   the parser must refuse the duplicate); the 4096² budget
+   divergence (written-then-refused-then-accepted, now: writer
+   `OverBudget` 67,108,960 / 89,478,868, both readers refusing
+   IDENTICALLY, asserted error-for-error). RED-first: all seven
+   captured failing at `40c77918` (commit `414f3a0d`, 7 failed / 9
+   passed, exit 101, the log retained gzipped at
+   `~/.local/state/opencode/e2-evidence/red-at-40c77918.log.gz`);
+   the handoff's diagnostics patch re-derived at the same base
+   through its own two witnesses (`review218_cook_identity` /
+   `review218_cook_budget` — role/reserved/extent-and-row
+   "accepted", "2-byte source declaration … accepted true",
+   "multiline label: parsed digest matches actual false",
+   "bytes=67108960 … file=Err(OverBudget) … in_memory_ok=true";
+   the log retained; the patch file itself never lands — its
+   engine-slice vehicle is not this lane's file).
+
+7. **THE GOLDEN VECTORS + THE COUNT ARITHMETIC (all measured at
+   the lane head).** The format-level golden whole-artifact digest
+   re-pinned for v2 —
+   `27eee9912b0de1a32b8c7663731702dec474db65d8c19cd87e329ea678360d43`
+   for the 45×27 fixture, reproduced identically across two
+   independent runs (v1's payload-only-domain
+   `18be1ff8fb709edb0beb11ff1a834b7075234aa36a5edaca407105774e6d914a`
+   retained in the witness's comment — the FA-23 convention); the
+   v1-refusal golden vector (ruling 2); the sRGB
+   rounding-boundary byte pins UNMOVED (the generator is
+   untouched — byte-identical chains, the central-invariant
+   round-trip battery green throughout). The renderer battery
+   moves **450/0/9 → 459/0/9 in BOTH profiles** (+9 name-exact:
+   the seven controls + the migration pin + the residency
+   witness; all pure CPU tests, platform-uniform, no cfg gates);
+   **g1 UNMOVED** (engine-slice untouched by this lane): the
+   workflow's VERBATIM command + its own awk = **1117 passed / 58
+   ignored / 64 result lines, ZERO failures, both cargo legs exit
+   0** (render_mip_levels present; == main's pin — the logs
+   retained). The workflow's renderer pins (450, both the shard
+   and the release legs) are the ORCHESTRATOR's to move from these
+   numbers, never the lane's. Gates at the head: fmt 0; clippy ×3
+   0/0/0 (workspace all-targets / slice no-default+sqlite
+   all-targets / slice no-default+presentation lib+bins); both
+   RUSTDOCFLAGS="-D warnings" doc legs 0; docs gate 0 (the
+   drift-check tail green); count selftest 0.
+
+8. **THE MEMORY EVIDENCE (the read cap's standing measurement).**
+   The residency witness cooks + loads the largest practical
+   admissible chain (a complete 2048² WorldMaterial chain: 12
+   levels, 22,369,620 B payload, 22,369,980 B artifact) and prints
+   the process's peak resident set beside the artifact's own bytes
+   (VmHWM where the OS exposes it — a printed measurement, retained
+   in the lane's evidence log, deliberately un-asserted and
+   cfg-free under the renderer battery's platform-uniformity law).
+   MEASURED on this pod (Linux, debug, the test alone under
+   `--test-threads=1`, the log retained): peak resident 18,432 →
+   98,776 KiB — the cook+load's transient working set (source base
+   16.8 MiB + the generated chain + the packed payload + the
+   artifact, ≈ 80 MiB at peak) against the 39,146,836 B (37.3 MiB)
+   live chain+base the loaded asset holds. A budget-admissible
+   artifact at the ceiling's edge (~64 MiB) would amplify to a
+   ~3×-of-artifact transient — the measured shape the owner can
+   rule the cap's future on (any raise needs exactly this class of
+   evidence, per the ruling).
+
+**The owner decisions this returns (nothing decided here):** the
+v2 layout's ratification (before ANY persistence as project data or
+a public contract — the G01 §9 law); the read cap's future (ruling
+8's evidence is the standing input); the migration ladder's next
+steps (E4's internal integration experiment consumes this hardened
+reader).
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

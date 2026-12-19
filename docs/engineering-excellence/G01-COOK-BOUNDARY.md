@@ -284,10 +284,18 @@ default change or a public contract):
   the bounded fail-closed loader (the #293 law's shape:
   metadata-first ceiling, capped read, every structural contract
   typed, the digest + manifest identity checks). **The proposed
-  on-disk layout (the module doc's full `PRCOOK01` specification)
-  is RETURNED FOR OWNER APPROVAL — nothing persisted as project
-  data, no public contract until ratified** (§9's second decision,
-  now concretely before the owner).
+  on-disk layout (the module doc's full `PRCOOK02` specification —
+  HARDENED to v2 by the E2 lane, 2026-12-18: the digest bound to
+  the canonical metadata + level table + payload, one checked size
+  calculation before costly work at every entry point, the same
+  64 MiB ceiling on the writer AND both readers, noncanonical
+  reserved bytes / duplicate manifest rows / incorrect source
+  declarations refused; the seven defect controls pinned as
+  permanent tests; the v1→v2 migration policy = re-cook from
+  source, nothing ever persisted — see DECISIONS
+  `E2-COOK-HARDENING`) is RETURNED FOR OWNER APPROVAL — nothing
+  persisted as project data, no public contract until ratified**
+  (§9's second decision, now concretely before the owner).
 - **The per-material combined-sampler prototype** (§4's option-(b)
   shape): `Renderer::attach_program_experimental` with
   `ExperimentalScenePolicy::PerMaterialSamplers` — each material's

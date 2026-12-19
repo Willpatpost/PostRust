@@ -18,25 +18,32 @@
 //! produce. That equivalence is the design's CENTRAL INVARIANT, and
 //! this module's round-trip battery pins it byte-for-byte.
 //!
-//! # The proposed on-disk layout (RATIFICATION-GATED)
+//! # The proposed on-disk layout, VERSION 2 (RATIFICATION-GATED)
 //!
 //! One artifact file per texture asset, little-endian, fixed-width,
 //! no alignment assumptions (byte-deterministic by construction):
 //!
 //! ```text
 //! offset  size  field
-//!      0     8  magic "PRCOOK01" (the trailing 01 = format version)
-//!      8     4  version u32 = 1
+//!      0     8  magic "PRCOOK02" (the trailing 02 = format version,
+//!                        in lockstep with the version row below)
+//!      8     4  version u32 = 2
 //!     12     1  role discriminant u8 (TextureRole: 0 WorldMaterial,
 //!                                       1 PixelArt, 2 GlyphAtlas,
 //!                                       3 ProceduralSceneAlbedo)
-//!     13     3  reserved, zero
+//!     13     3  reserved, zero (CANONICAL — nonzero refuses typed)
 //!     16     4  width u32 (the BASE extent)
 //!     20     4  height u32
 //!     24     4  levels u32 (the chain depth; 1 = base only)
 //!     28     4  texel_bytes u32 = 4 (RGBA8, stated for validation)
 //!     32     8  payload_len u64
-//!     40    32  content digest: SHA-256 over the payload bytes
+//!     40    32  content digest: SHA-256 over the artifact's CANONICAL
+//!                 bytes with the digest row itself excluded —
+//!                 header[0..40] ‖ level table ‖ payload (the v2
+//!                 domain: metadata AND bytes are bound to the
+//!                 digest; v1 hashed the payload alone, which let a
+//!                 doctored role, extent or level row ride a foreign
+//!                 digest)
 //!     72  24·L level table, one row per level in chain order:
 //!                 width u32, height u32, offset u64, length u64
 //!  72+24·L   ·   payload: the levels' tightly packed RGBA8 texels,
@@ -44,18 +51,46 @@
 //!                 offset_0 = 0; NO trailing bytes after the last)
 //! ```
 //!
+//! ## Versioning + migration (a ratified format is a compatibility
+//! ## surface)
+//!
+//! - **v2 (this module):** the digest binds the canonical metadata +
+//!   level table + payload; the writer computes the artifact's
+//!   CHECKED total from the plan before any chain generation and
+//!   refuses over-budget cooks; both readers enforce the SAME 64 MiB
+//!   ceiling; the reserved row is canonical zero; the writer refuses
+//!   noncanonical identity fields and incorrect source declarations;
+//!   the manifest parser refuses duplicate digest rows.
+//! - **v1 (`PRCOOK01`, the first experimental slice):** the digest
+//!   covered the payload alone; the writer had no budget; the memory
+//!   loader had no ceiling. A v1 artifact REFUSES at the magic under
+//!   this loader, typed. **The migration policy: RE-COOK FROM
+//!   SOURCE** — no v1 artifact was ever persisted (the experimental
+//!   law held: throwaway battery files only), no v1 reader ships,
+//!   and the central invariant makes regeneration the identity (the
+//!   cook is the runtime's own pure functions over the source
+//!   bytes). The refusal is pinned by a hand-built golden v1 vector.
+//! - Any future format change bumps BOTH the magic's trailing
+//!   digits and the version row, lands golden vectors with the old
+//!   values retained in the witness's comment, and records the
+//!   domain change in DECISIONS.
+//!
 //! The artifact carries NO provenance beyond its content digest —
 //! identity, licensing and source hashes live in the AUTHORING
 //! manifest only (the charter's law: licensing + hashes stay
 //! OUTSIDE runtime data). The manifest is deterministic TEXT
-//! (std-only; no format dependency):
+//! (std-only; no format dependency), and its values are
+//! LINE-ORIENTED: the writer refuses an identity field carrying a
+//! line break (a value that could inject or shadow a row), and the
+//! parser refuses a DUPLICATE `artifact-sha256` row outright (never
+//! guesses which is real):
 //!
 //! ```text
 //! postrust-cook-manifest v1
-//! name: <the asset's authored name>
-//! license: <the source's license string>
+//! name: <the asset's authored name (one line)>
+//! license: <the source's license string (one line)>
 //! source-sha256: <SHA-256 hex of the SOURCE base bytes>
-//! cook-version: 1
+//! cook-version: 2
 //! role: WorldMaterial
 //! extent: 65x65
 //! levels: 7
@@ -66,23 +101,30 @@
 //!
 //! # The load path's law (fail-closed, bounded, device-free)
 //!
+//! The SAME 64 MiB ceiling governs all THREE entry points — the
+//! writer refuses to EMIT an over-budget artifact, and both readers
+//! refuse over-cap bytes before any validation (v1's divergence —
+//! the memory loader accepting a 67,108,960 B artifact the file
+//! loader refused — is closed).
+//!
 //! [`load_cooked_artifact`] reads ONE opened file handle, checks the
-//! metadata against a hard ceiling FIRST (the fast typed refusal for
+//! metadata against the hard ceiling FIRST (the fast typed refusal for
 //! an oversized file — the #293 law's shape), then reads at most
 //! ceiling+1 bytes (the capped read bounds a file that grows between
 //! the metadata check and the read), and validates EVERY structural
 //! contract before anything is built: the magic and version; the
-//! extent (nonzero, inside the representable domain); the level
-//! depth EXACTLY the role's planned depth ([`plan_texture_upload`]'s
-//! own table — the planner is the single source); every level's
-//! extent under Vulkan's floor rule against the BASE extent; every
-//! level's tightly packed length; the offsets (contiguous, ascending,
-//! in-bounds — checked arithmetic throughout); the total length
-//! EXACT (no trailing bytes); the recomputed SHA-256 over the payload
-//! equal to the embedded digest; and, when the caller supplies the
-//! manifest's digest, the embedded digest equal to it (the identity
-//! check). Every failure is a typed [`CookError`] — never a wrong
-//! render, never an unbounded allocation.
+//! extent (nonzero, inside the representable domain); the canonical
+//! reserved row; the level depth EXACTLY the role's planned depth
+//! ([`plan_texture_upload`]'s own table — the planner is the single
+//! source); every level's extent under Vulkan's floor rule against
+//! the BASE extent; every level's tightly packed length; the offsets
+//! (contiguous, ascending, in-bounds — checked arithmetic throughout);
+//! the total length EXACT (no trailing bytes); the recomputed SHA-256
+//! over the canonical metadata + level table + payload equal to the
+//! embedded digest; and, when the caller supplies the manifest's
+//! digest, the embedded digest equal to it (the identity check).
+//! Every failure is a typed [`CookError`] — never a wrong render,
+//! never an unbounded allocation.
 //!
 //! A SINGLE-LEVEL artifact (pixel art, the glyph atlas, the
 //! procedural grandfather) loads to the plain single-level asset
@@ -98,12 +140,15 @@ use crate::textures::{
 use core::fmt;
 use std::io::Read;
 
-/// The artifact file's magic + version (8 bytes; the trailing "01"
-/// is the format version).
-pub const COOK_MAGIC: [u8; 8] = *b"PRCOOK01";
+/// The artifact file's magic + version (8 bytes; the trailing "02"
+/// is the format version, kept in lockstep with [`COOK_VERSION`] —
+/// both markers state the version and move together).
+pub const COOK_MAGIC: [u8; 8] = *b"PRCOOK02";
 
-/// The artifact format version the cook emits and the loader accepts.
-pub const COOK_VERSION: u32 = 1;
+/// The artifact format version the cook emits and the loader accepts
+/// (v2: the digest binds the canonical metadata + level table +
+/// payload — see the module doc's versioning + migration section).
+pub const COOK_VERSION: u32 = 2;
 
 /// The fixed header size: magic(8) + version(4) + role(1) +
 /// reserved(3) + width(4) + height(4) + levels(4) + texel_bytes(4) +
@@ -113,10 +158,28 @@ pub const COOK_HEADER_BYTES: u64 = 72;
 /// One level-table row: width(4) + height(4) + offset(8) + length(8).
 pub const COOK_LEVEL_ROW_BYTES: u64 = 24;
 
-/// The hard ceiling on a cooked artifact file (the bounded-read law):
-/// the largest admissible RGBA8 chain the planner can plan is
-/// 4096×4096 (~22.4 MiB packed); 64 MiB leaves headroom for larger
-/// authored extents without ever admitting an unbounded read.
+/// The hard ceiling on a cooked artifact, enforced IDENTICALLY at
+/// all three entry points (the E2 ruling: the same cap + declared
+/// support range on the writer AND both readers): the WRITER refuses
+/// to emit an artifact whose checked total (header + level table +
+/// payload, computed from the plan BEFORE any chain generation)
+/// exceeds it; the FILE loader refuses at the metadata before any
+/// read; the IN-MEMORY loader refuses at the byte count before any
+/// validation. The read cap STAYS at 64 MiB until MEASURED residency
+/// and peak allocations justify a change (the owner's ruling — the
+/// residency battery prints the standing measurement).
+///
+/// The measured anchors (the E2 re-derivation — the prior comment's
+/// "~22.4 MiB" conflated the 4096² chain's TEXEL count with MiB): a
+/// complete 4096×4096 RGBA8 chain carries (4¹³−1)/3 = 22,369,621
+/// texels × 4 B = 89,478,484 B of payload across 13 levels (+ 384 B
+/// of header + rows) — far OVER this ceiling, as is even a 4096²
+/// SINGLE-level artifact (96 + 67,108,864 = 67,108,960 B, over by
+/// 96 B). Within it: the largest square CHAIN-bearing extent is
+/// 3547² (67,083,932 B total), a 2048² chain packs 22,369,980 B,
+/// and single-level extents top at 16,777,192 texels (a 4095²
+/// artifact: 67,076,196 B). Every figure is pinned by the budget
+/// control's asserted refusal totals.
 pub const COOK_ARTIFACT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The largest extent axis the cook admits (the planner's chain law
@@ -150,8 +213,10 @@ pub struct CookedAsset {
     pub artifact: Vec<u8>,
     /// The deterministic manifest TEXT (authoring-side).
     pub manifest: String,
-    /// SHA-256 over the artifact's payload (== the embedded digest
-    /// and the manifest's `artifact-sha256` row).
+    /// SHA-256 over the artifact's canonical bytes with the digest
+    /// row excluded (header[0..40] ‖ level table ‖ payload — the v2
+    /// domain; == the embedded digest and the manifest's
+    /// `artifact-sha256` row).
     pub digest: [u8; 32],
 }
 
@@ -160,8 +225,10 @@ pub struct CookedAsset {
 /// never a wrong render, never an unbounded allocation).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CookError {
-    /// The artifact file exceeds the hard ceiling (the metadata-first
-    /// fast refusal — nothing is read).
+    /// The artifact (or the writer's PREDICTED artifact) exceeds the
+    /// hard ceiling — refused before any read (the readers) or any
+    /// chain generation (the writer; the E2 budget law: the same cap
+    /// at every entry point).
     OverBudget { len: u64, max: u64 },
     /// A structural contract failed (magic, version, extent, level
     /// depth, floor rule, packed length, offsets, totals, trailing
@@ -191,7 +258,7 @@ impl fmt::Display for CookError {
             CookError::OverBudget { len, max } => write!(
                 f,
                 "the cooked artifact is {len} B but the cook ceiling is {max} B \
-                 (a metadata-first refusal — nothing was read)"
+                 (the budget is checked before any read or cook work)"
             ),
             CookError::Malformed(detail) => {
                 write!(f, "the cooked artifact is malformed: {detail}")
@@ -261,12 +328,18 @@ impl fmt::Debug for LoadedCookedTexture {
 /// generate at attach), packs the artifact in the PROPOSED on-disk
 /// layout, and emits the authoring manifest beside it. Pure +
 /// std-only (no codec, no dependency — RGBA8 stays the format; any
-/// std-only (no codec, no dependency — RGBA8 stays the format; any
 /// codec is an owner decision explicitly deferred).
 ///
-/// REFUSES typed when the source asset is itself malformed (the
-/// generator's own tight-packing refusal) or the role plans a chain
-/// deeper than the representable domain.
+/// REFUSES typed when: the source extent is outside the cook's
+/// admissible domain; an identity field carries a line break (the
+/// manifest is line-oriented — a multiline value could inject or
+/// shadow a row); the role plans an artifact whose CHECKED total
+/// (computed from the plan's own floor arithmetic BEFORE any chain
+/// is generated — the E2 law: one checked size calculation before
+/// costly work) exceeds [`COOK_ARTIFACT_MAX_BYTES`]; the source's
+/// own declaration is incorrect (a texel size off the RGBA8 format,
+/// or a base whose length disagrees with its extent); or the
+/// generator's own tight-packing refusal fires.
 pub fn cook_asset(
     source: &TextureAsset,
     identity: &SourceIdentity,
@@ -280,6 +353,76 @@ pub fn cook_asset(
         )));
     }
     let plan = plan_texture_upload(source.role, (width, height));
+    // The identity's fields are one line each: a line break could
+    // inject a forged manifest row ahead of a real one (the E2
+    // multiline control).
+    for (field, value) in [("name", &identity.name), ("license", &identity.license)] {
+        if value.contains('\n') || value.contains('\r') {
+            return Err(CookError::Malformed(format!(
+                "the identity's {field} carries a line break (the manifest is \
+                  line-oriented — every value must be one line)"
+            )));
+        }
+    }
+    // ONE CHECKED SIZE CALCULATION BEFORE ANY COSTLY WORK: the
+    // artifact's exact total, from the plan's own floor arithmetic
+    // (the same table the loader validates against) — an over-budget
+    // cook refuses HERE, before the chain is generated, naming the
+    // exact predicted artifact size (the E2 budget law: the same cap
+    // at every entry point).
+    let mut payload_budget = 0_u64;
+    for level in 0..plan.mip_levels {
+        let level_width = u64::from((width >> level).max(1));
+        let level_height = u64::from((height >> level).max(1));
+        let packed = level_width
+            .checked_mul(level_height)
+            .and_then(|texels| texels.checked_mul(4))
+            .ok_or_else(|| {
+                CookError::Malformed(format!("level {level}'s packed size overflows"))
+            })?;
+        payload_budget = payload_budget
+            .checked_add(packed)
+            .ok_or_else(|| CookError::Malformed("the payload budget overflows".into()))?;
+    }
+    let total = COOK_HEADER_BYTES
+        .checked_add(
+            COOK_LEVEL_ROW_BYTES
+                .checked_mul(u64::from(plan.mip_levels))
+                .ok_or_else(|| {
+                    CookError::Malformed("the level count overflows the table size".into())
+                })?,
+        )
+        .and_then(|sum| sum.checked_add(payload_budget))
+        .ok_or_else(|| CookError::Malformed("the artifact's total size overflows".into()))?;
+    if total > COOK_ARTIFACT_MAX_BYTES {
+        return Err(CookError::OverBudget {
+            len: total,
+            max: COOK_ARTIFACT_MAX_BYTES,
+        });
+    }
+    // The source's own declaration must be correct (the E2
+    // incorrect-source rejections): the cook format is RGBA8, and the
+    // base must tightly pack its extent — a 2 B/texel declaration
+    // travels nowhere and must refuse here, not cook an artifact
+    // that silently states 4.
+    if source.extent.bytes_per_texel != 4 {
+        return Err(CookError::Malformed(format!(
+            "the source declares {} B/texel but the cook's format is RGBA8 \
+              (4 B/texel — the artifact states the format, so the source must)",
+            source.extent.bytes_per_texel
+        )));
+    }
+    let tightly_packed = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|texels| texels.checked_mul(4))
+        .ok_or_else(|| CookError::Malformed("the source's packed size overflows".into()))?;
+    if source.bytes.len() as u64 != tightly_packed {
+        return Err(CookError::Malformed(format!(
+            "the source's base is {} B but {width}×{height} RGBA8 tightly packs \
+              {tightly_packed} B",
+            source.bytes.len()
+        )));
+    }
     let generated = generate_mip_chain(
         plan.semantics,
         crate::textures::Extent2D { width, height },
@@ -310,11 +453,42 @@ pub fn cook_asset(
     }
     let payload_len = payload.len() as u64;
     let level_count = rows.len();
-    let digest = engine_core::sha256::digest(&payload);
-    // The artifact: header ‖ level table ‖ payload.
-    let mut artifact = Vec::with_capacity(
-        (COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES * level_count as u64 + payload_len) as usize,
-    );
+    // The budget's honesty check: the packed payload MUST equal the
+    // pre-computed budget (the plan's floor arithmetic and the
+    // generator's agree by construction — a divergence is an internal
+    // fault that refuses, never a silent size change).
+    if payload_len != payload_budget {
+        return Err(CookError::Malformed(format!(
+            "the generator packed {payload_len} B but the plan's floor arithmetic \
+              predicts {payload_budget} B"
+        )));
+    }
+    // THE V2 DIGEST: SHA-256 over the artifact's canonical bytes with
+    // the digest row excluded — the header's first 40 bytes (magic,
+    // version, role, reserved, extent, levels, texel size,
+    // payload_len) ‖ the level table ‖ the payload. Metadata AND
+    // bytes are bound to the digest (v1 hashed the payload alone,
+    // which let a doctored role, extent or level row ride a foreign
+    // digest).
+    let mut hasher = engine_core::sha256::Sha256::new();
+    hasher.update(&COOK_MAGIC);
+    hasher.update(&COOK_VERSION.to_le_bytes());
+    hasher.update(&[role_discriminant(source.role), 0, 0, 0]);
+    hasher.update(&width.to_le_bytes());
+    hasher.update(&height.to_le_bytes());
+    hasher.update(&(level_count as u32).to_le_bytes());
+    hasher.update(&4_u32.to_le_bytes());
+    hasher.update(&payload_len.to_le_bytes());
+    for (level_width, level_height, offset, length) in rows.iter() {
+        hasher.update(&level_width.to_le_bytes());
+        hasher.update(&level_height.to_le_bytes());
+        hasher.update(&offset.to_le_bytes());
+        hasher.update(&length.to_le_bytes());
+    }
+    hasher.update(&payload);
+    let digest = hasher.finish();
+    // The artifact: header ‖ digest ‖ level table ‖ payload.
+    let mut artifact = Vec::with_capacity(total as usize);
     artifact.extend_from_slice(&COOK_MAGIC);
     artifact.extend_from_slice(&COOK_VERSION.to_le_bytes());
     artifact.push(role_discriminant(source.role));
@@ -385,22 +559,37 @@ pub fn write_cooked_manifest(
 /// read that hands the runtime its identity check (the value the
 /// caller then passes to [`load_cooked_artifact`]). The runtime
 /// artifact itself carries no provenance; this helper reads only the
-/// one row the identity contract needs.
+/// one row the identity contract needs. A manifest carrying the row
+/// MORE THAN ONCE refuses (a duplicate or forged row — never guess
+/// which is real; the E2 multiline control's parser half).
 pub fn manifest_artifact_digest(manifest: &str) -> Result<[u8; 32], CookError> {
+    let mut row: Option<&str> = None;
     for line in manifest.lines() {
         if let Some(value) = line.strip_prefix("artifact-sha256: ") {
-            return parse_hex_32(value);
+            if row.is_some() {
+                return Err(CookError::Malformed(
+                    "the manifest carries more than one artifact-sha256 row (a duplicate \
+                     or forged row — refuse, never guess which is real)"
+                        .into(),
+                ));
+            }
+            row = Some(value);
         }
     }
-    Err(CookError::Malformed(
-        "the manifest carries no artifact-sha256 row".into(),
-    ))
+    let Some(value) = row else {
+        return Err(CookError::Malformed(
+            "the manifest carries no artifact-sha256 row".into(),
+        ));
+    };
+    parse_hex_32(value)
 }
 
 // ───────────────────────── the load (runtime side) ─────────────────────────
 
 /// Loads one cooked artifact from a REAL file through the bounded,
-/// fail-closed, device-free validation (see the module doc's law):
+/// fail-closed, device-free validation (see the module doc's law —
+/// the SAME 64 MiB ceiling the writer and the in-memory loader
+/// enforce):
 ///
 /// 1. ONE opened handle; the metadata's length refuses above
 ///    [`COOK_ARTIFACT_MAX_BYTES`] BEFORE any read (the fast typed
@@ -409,9 +598,11 @@ pub fn manifest_artifact_digest(manifest: &str) -> Result<[u8; 32], CookError> {
 ///    between the metadata check and the read still cannot force an
 ///    unbounded allocation — the +1 detects it and refuses);
 /// 3. every structural contract validates (magic, version, extent
-///    domain, the plan's own level depth, the floor-rule extents,
-///    the tightly packed lengths, the contiguous in-bounds offsets,
-///    the exact total, the recomputed payload digest);
+///    domain, the canonical reserved row, the plan's own level
+///    depth, the floor-rule extents, the tightly packed lengths, the
+///    contiguous in-bounds offsets, the exact total, the recomputed
+///    v2 digest over the canonical metadata + level table +
+///    payload);
 /// 4. the embedded digest equals `expected_digest` when supplied
 ///    (the manifest/registry identity check).
 ///
@@ -463,13 +654,26 @@ pub fn load_cooked_artifact(
 /// The in-memory load: the same bounded validation over bytes the
 /// caller already holds (the file loader's core — the batteries
 /// doctor bytes through this seam). The artifact's total length is
-/// the slice's length EXACTLY (no trailing bytes).
+/// the slice's length EXACTLY (no trailing bytes), and the SAME
+/// 64 MiB ceiling the file loader and the writer enforce refuses
+/// FIRST, before any validation (the E2 budget law — v1's memory
+/// loader accepted a 67,108,960 B artifact the file loader refused).
 pub fn load_cooked_artifact_bytes(
     artifact: Vec<u8>,
     expected_digest: Option<[u8; 32]>,
 ) -> Result<LoadedCookedTexture, CookError> {
     let malformed = |detail: String| Err(CookError::Malformed(detail));
     let len = artifact.len() as u64;
+    // THE SAME CEILING AS THE FILE LOADER, FIRST (the E2 budget law:
+    // v1's memory loader had no cap, accepting a 67,108,960 B
+    // artifact the file loader refused at 67,108,864 — the budget
+    // divergence closed).
+    if len > COOK_ARTIFACT_MAX_BYTES {
+        return Err(CookError::OverBudget {
+            len,
+            max: COOK_ARTIFACT_MAX_BYTES,
+        });
+    }
     let read_u32 = |bytes: &[u8], offset: usize| -> Result<u32, CookError> {
         bytes
             .get(offset..offset + 4)
@@ -490,7 +694,7 @@ pub fn load_cooked_artifact_bytes(
         ));
     }
     if artifact[..8] != COOK_MAGIC {
-        return malformed("the magic is not PRCOOK01".into());
+        return malformed("the magic is not PRCOOK02".into());
     }
     let version = read_u32(&artifact, 8)?;
     if version != COOK_VERSION {
@@ -499,6 +703,17 @@ pub fn load_cooked_artifact_bytes(
         ));
     }
     let role = role_from_discriminant(artifact[12])?;
+    // The reserved row is CANONICAL zero (the E2 control: unwritten
+    // contract space a future revision must be able to rely on —
+    // nonzero refuses typed; the bytes are also covered by the v2
+    // digest).
+    if artifact[13..16] != [0, 0, 0] {
+        return malformed(
+            "the artifact's reserved bytes are not zero (the row is canonical — \
+              nonzero is noncanonical)"
+                .into(),
+        );
+    }
     let width = read_u32(&artifact, 16)?;
     let height = read_u32(&artifact, 20)?;
     if width == 0 || height == 0 || width > COOK_MAX_EXTENT || height > COOK_MAX_EXTENT {
@@ -604,10 +819,17 @@ pub fn load_cooked_artifact_bytes(
         .ok_or_else(|| {
             CookError::Malformed("the payload rows run past the artifact's end".into())
         })?;
-    // THE DIGEST: the recomputed SHA-256 over the payload equals the
-    // embedded value — a stale or corrupted artifact refuses, never
-    // renders wrong (the central invariant's runtime pin).
-    let computed = engine_core::sha256::digest(payload);
+    // THE V2 DIGEST: the recomputed SHA-256 over the artifact's
+    // canonical bytes with the digest row excluded — header[0..40] ‖
+    // level table ‖ payload — equals the embedded value. Metadata
+    // AND bytes are bound (v1 hashed the payload alone, which let a
+    // doctored role, extent, reserved row or level row ride a
+    // foreign digest): a stale, corrupted or METADATA-DOCTORED
+    // artifact refuses, never renders wrong.
+    let mut hasher = engine_core::sha256::Sha256::new();
+    hasher.update(&artifact[..40]);
+    hasher.update(&artifact[72..]);
+    let computed = hasher.finish();
     if computed != embedded {
         return Err(CookError::DigestMismatch { embedded, computed });
     }
@@ -907,8 +1129,8 @@ mod tests {
     /// The battery's shared refusal witness: a doctored artifact
     /// refuses TYPED as `Malformed` with the named cause.
     fn refuses_malformed(artifact: Vec<u8>, needle: &str) {
-        let error = load_cooked_artifact_bytes(artifact, None)
-            .expect_err("the doctored artifact refuses");
+        let error =
+            load_cooked_artifact_bytes(artifact, None).expect_err("the doctored artifact refuses");
         match &error {
             CookError::Malformed(detail) => assert!(
                 detail.contains(needle),
@@ -939,9 +1161,9 @@ mod tests {
         // A bad magic and a bad version.
         let mut magic = cooked.artifact.clone();
         magic[0] = b'X';
-        refuses_malformed(magic, "the magic is not PRCOOK01");
+        refuses_malformed(magic, "the magic is not PRCOOK02");
         let mut version = cooked.artifact.clone();
-        version[8..12].copy_from_slice(&2_u32.to_le_bytes());
+        version[8..12].copy_from_slice(&3_u32.to_le_bytes());
         refuses_malformed(version, "version");
         // An extent outside the admissible domain.
         let mut extent = cooked.artifact.clone();
@@ -1093,7 +1315,13 @@ mod tests {
     /// The FORMAT-LEVEL golden digest: the whole artifact file for a
     /// fixed source is byte-deterministic — the cross-platform pin
     /// at the format level (any platform that cooks the same source
-    /// differently fails this digest).
+    /// differently fails this digest). The pin is the MEASURED v2
+    /// cook (the digest domain binds the canonical metadata + level
+    /// table + payload); v1's payload-only-domain golden
+    /// `18be1ff8fb709edb0beb11ff1a834b7075234aa36a5edaca407105774e6d914a`
+    /// is retained here as the superseded value (the FA-23
+    /// convention — the format change is versioned; DECISIONS
+    /// E2-COOK-HARDENING records the migration policy).
     #[test]
     fn the_artifact_bytes_pin_a_format_level_golden_digest() {
         let source = source_asset(45, 27);
@@ -1101,11 +1329,11 @@ mod tests {
         let file_digest = engine_core::sha256::digest(&cooked.artifact);
         let hex: String = file_digest.iter().map(|b| format!("{b:02x}")).collect();
         println!("COOK: the 45×27 artifact's whole-file digest {hex}");
-        // PINNED from this pod's measured cook (see the print; a
+        // PINNED from this pod's measured v2 cook (see the print; a
         // divergence on any platform is a format-level determinism
         // failure).
         assert_eq!(
-            hex, "18be1ff8fb709edb0beb11ff1a834b7075234aa36a5edaca407105774e6d914a",
+            hex, "27eee9912b0de1a32b8c7663731702dec474db65d8c19cd87e329ea678360d43",
             "the whole-artifact digest must pin (the format-level cross-platform golden)"
         );
     }
@@ -1279,8 +1507,8 @@ mod tests {
             "a".repeat(64),
             "b".repeat(64),
         );
-        let error = manifest_artifact_digest(&manifest)
-            .expect_err("the duplicate digest row must refuse");
+        let error =
+            manifest_artifact_digest(&manifest).expect_err("the duplicate digest row must refuse");
         match &error {
             CookError::Malformed(detail) => assert!(
                 detail.contains("more than one artifact-sha256"),
