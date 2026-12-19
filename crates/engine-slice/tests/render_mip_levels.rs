@@ -464,13 +464,12 @@ fn lit_pixel(albedo: [f32; 3], pos: [f32; 3], eye: [f32; 3]) -> [u8; 4] {
 fn nearest_texel(base: &[u8], extent: (u32, u32), uv: [f32; 2]) -> [u8; 4] {
     let x = (uv[0] * extent.0 as f32).floor() as i64;
     let y = (uv[1] * extent.1 as f32).floor() as i64;
-    let texel = texel_at(
+    texel_at(
         base,
         extent,
         x.rem_euclid(extent.0 as i64) as u32,
         y.rem_euclid(extent.1 as i64) as u32,
-    );
-    texel
+    )
 }
 
 fn texel_at(base: &[u8], extent: (u32, u32), x: u32, y: u32) -> [u8; 4] {
@@ -2957,7 +2956,13 @@ fn wrap_uv(uv: [f32; 2]) -> [f32; 2] {
 /// rounding), the pair far apart on the actual bytes. The PLAIN
 /// family's exact own-policy oracle samples this pixel.
 fn select_pixel_wall_straddle_pixel(aim: Aim, base: &[u8]) -> Option<((u32, u32), [f32; 2], u8)> {
-    let mut best: Option<(f64, (u32, u32), [f32; 2], u8)> = None;
+    struct Best {
+        score: f64,
+        pixel: (u32, u32),
+        uv: [f32; 2],
+        pair: u8,
+    }
+    let mut best: Option<Best> = None;
     for y in 12..FRAME_SIZE.1 - 12 {
         for x in 12..FRAME_SIZE.0 - 12 {
             let Some(uv) = comparison_pixel_wall_uv(aim, (x, y)) else {
@@ -2989,15 +2994,17 @@ fn select_pixel_wall_straddle_pixel(aim: Aim, base: &[u8]) -> Option<((u32, u32)
                 continue;
             }
             let score = (fx - 0.52).abs();
-            if best
-                .as_ref()
-                .is_none_or(|(best_score, _, _, _)| score < *best_score)
-            {
-                best = Some((score, (x, y), uv, pair));
+            if best.as_ref().is_none_or(|best| score < best.score) {
+                best = Some(Best {
+                    score,
+                    pixel: (x, y),
+                    uv,
+                    pair,
+                });
             }
         }
     }
-    best.map(|(_, pixel, uv, pair)| (pixel, uv, pair))
+    best.map(|best| (best.pixel, best.uv, best.pair))
 }
 
 /// The Schlick reflection blend the wet ground applies at a ground
@@ -3191,7 +3198,15 @@ fn select_reflected_straddle_pixel(
 /// mesh's own planar mapping (local position / 4 — npc_proxy_mesh's
 /// `face` convention), WRAPPED into [0,1)² because the negative-u
 /// half spans the REPEAT seam.
-fn npc_face_hit(aim: Aim, pixel: (u32, u32)) -> Option<((u32, u32), [f32; 2], [f32; 3])> {
+/// One npc torso-face hit: the screen pixel, its face uv (wrapped),
+/// and the world position the lighting reference reads.
+struct NpcFace {
+    pixel: (u32, u32),
+    uv: [f32; 2],
+    world: [f32; 3],
+}
+
+fn npc_face_hit(aim: Aim, pixel: (u32, u32)) -> Option<NpcFace> {
     let ray = comparison_camera_ray(aim, pixel);
     if ray[2] >= 0.0 {
         return None;
@@ -3212,8 +3227,11 @@ fn npc_face_hit(aim: Aim, pixel: (u32, u32)) -> Option<((u32, u32), [f32; 2], [f
         return None;
     }
     let local_x = hit_x - NPC_INSTANCE_POS[0];
-    let uv = wrap_uv([local_x / 4.0, hit_y / 4.0]);
-    Some((pixel, uv, [hit_x, hit_y, face_z]))
+    Some(NpcFace {
+        pixel,
+        uv: wrap_uv([local_x / 4.0, hit_y / 4.0]),
+        world: [hit_x, hit_y, face_z],
+    })
 }
 
 /// The POPULATED family's straddle pixel: a torso-face pixel whose
@@ -3225,12 +3243,19 @@ fn npc_face_hit(aim: Aim, pixel: (u32, u32)) -> Option<((u32, u32), [f32; 2], [f
 /// texel). Either axis may straddle (the checker mosaic boundaries
 /// run both ways).
 fn select_npc_face_straddle_pixel(aim: Aim, base: &[u8]) -> Option<((u32, u32), [f32; 2], u8)> {
-    let mut best: Option<(f64, (u32, u32), [f32; 2], u8)> = None;
+    struct Best {
+        score: f64,
+        pixel: (u32, u32),
+        uv: [f32; 2],
+        margin: u8,
+    }
+    let mut best: Option<Best> = None;
     for y in 8..FRAME_SIZE.1 - 8 {
         for x in 8..FRAME_SIZE.0 - 8 {
-            let Some((pixel, uv, world)) = npc_face_hit(aim, (x, y)) else {
+            let Some(face) = npc_face_hit(aim, (x, y)) else {
                 continue;
             };
+            let NpcFace { pixel, uv, world } = face;
             if uv[0] < 0.05 || uv[0] > 0.95 || uv[1] < 0.05 || uv[1] > 0.95 {
                 continue; // clear of the wrap seam the helpers modulo on
             }
@@ -3252,28 +3277,36 @@ fn select_npc_face_straddle_pixel(aim: Aim, base: &[u8]) -> Option<((u32, u32), 
                 continue;
             }
             let score = -(margin as f64); // prefer the largest margin
-            if best
-                .as_ref()
-                .is_none_or(|(best_score, _, _, _)| score < *best_score)
-            {
-                best = Some((score, pixel, uv, margin));
+            if best.as_ref().is_none_or(|best| score < best.score) {
+                best = Some(Best {
+                    score,
+                    pixel,
+                    uv,
+                    margin,
+                });
             }
         }
     }
-    best.map(|(_, pixel, uv, margin)| (pixel, uv, margin))
+    best.map(|best| (best.pixel, best.uv, best.margin))
 }
 
 /// The POPULATED family's CONTROL pixel: a torso-face pixel whose uv
 /// sits within 0.05 texel of a texel center on BOTH axes — the
 /// magnified bilinear equals the nearest pick there (the designs'
 /// captures must agree).
-fn select_npc_face_safe_pixel(aim: Aim, base: &[u8]) -> Option<((u32, u32), [f32; 2])> {
-    let mut best: Option<(f64, (u32, u32), [f32; 2])> = None;
+fn select_npc_face_safe_pixel(aim: Aim) -> Option<((u32, u32), [f32; 2])> {
+    struct Best {
+        score: f64,
+        pixel: (u32, u32),
+        uv: [f32; 2],
+    }
+    let mut best: Option<Best> = None;
     for y in 8..FRAME_SIZE.1 - 8 {
         for x in 8..FRAME_SIZE.0 - 8 {
-            let Some((pixel, uv, _world)) = npc_face_hit(aim, (x, y)) else {
+            let Some(face) = npc_face_hit(aim, (x, y)) else {
                 continue;
             };
+            let NpcFace { pixel, uv, .. } = face;
             if uv[0] < 0.05 || uv[0] > 0.95 || uv[1] < 0.05 || uv[1] > 0.95 {
                 continue;
             }
@@ -3285,15 +3318,12 @@ fn select_npc_face_safe_pixel(aim: Aim, base: &[u8]) -> Option<((u32, u32), [f32
                 continue;
             }
             let score = fx + fy;
-            if best
-                .as_ref()
-                .is_none_or(|(best_score, _, _)| score < *best_score)
-            {
-                best = Some((score, pixel, uv));
+            if best.as_ref().is_none_or(|best| score < best.score) {
+                best = Some(Best { score, pixel, uv });
             }
         }
     }
-    best.map(|(_, pixel, uv)| (pixel, uv))
+    best.map(|best| (best.pixel, best.uv))
 }
 
 /// E3 — the four pass families' pass-specific expected sampling under
@@ -3441,11 +3471,11 @@ fn sampler_b_pass_specific_expected_sampling_per_family() {
         let mut control = None;
         'control_scan: for y in 8..FRAME_SIZE.1 - 8 {
             for x in 8..FRAME_SIZE.0 - 8 {
-                if let Some(found) = reflected_pixel_wall_hit(aim, (x, y)) {
-                    if found.blend >= 0.2 {
-                        control = Some(found.pixel);
-                        break 'control_scan;
-                    }
+                if let Some(found) =
+                    reflected_pixel_wall_hit(aim, (x, y)).filter(|found| found.blend >= 0.2)
+                {
+                    control = Some(found.pixel);
+                    break 'control_scan;
                 }
             }
         }
@@ -3477,7 +3507,7 @@ fn sampler_b_pass_specific_expected_sampling_per_family() {
              strands — pixel {pixel:?} uv {uv:?} margin {margin}: B {face_b:?} vs \
              landed {face_landed:?})"
         );
-        let (control, control_uv) = select_npc_face_safe_pixel(aim, &world_b.bytes)
+        let (control, control_uv) = select_npc_face_safe_pixel(aim)
             .expect("the npc torso's face supplies a texel-center control pixel");
         // THE STRUCTURAL CONTROL (the sampling law, shading-model-free):
         // a 3×3 neighborhood around a texel-interior face pixel stays
@@ -3865,12 +3895,11 @@ fn cooked_artifacts_reload_under_per_material_samplers() {
             let extent = (asset.extent.width, asset.extent.height);
             let aim = aim_at([wall_center(wall), 0.0, 0.8], [wall_center(wall), 0.0, 0.0]);
             let frame = submit_frame_at(&mut renderer, &mut app, aim);
-            let (pixel, uv, expected) = if asset.role == TextureRole::PixelArt {
+            let (pixel, expected) = if asset.role == TextureRole::PixelArt {
                 let (pixel, uv) = select_policy_straddle_pixel(aim, wall, extent, &asset.bytes)
                     .unwrap_or_else(|| panic!("run {run_index}: wall {wall} has no straddle"));
                 (
                     pixel,
-                    uv,
                     lit_pixel(
                         decode_rgb(nearest_texel(&asset.bytes, extent, uv)),
                         uv_world(uv, wall),
@@ -3882,7 +3911,6 @@ fn cooked_artifacts_reload_under_per_material_samplers() {
                     .unwrap_or_else(|| panic!("run {run_index}: wall {wall} has no safe pixel"));
                 (
                     pixel,
-                    uv,
                     lit_pixel(
                         bilinear_texel(&asset.bytes, extent, uv),
                         uv_world(uv, wall),
@@ -4281,11 +4309,11 @@ fn the_pass_family_straddle_selectors_supply_discriminating_pixels() {
     let mut control = None;
     'control_scan: for y in 8..FRAME_SIZE.1 - 8 {
         for x in 8..FRAME_SIZE.0 - 8 {
-            if let Some(found) = reflected_pixel_wall_hit(aim, (x, y)) {
-                if found.blend >= 0.2 {
-                    control = Some(found);
-                    break 'control_scan;
-                }
+            if let Some(found) =
+                reflected_pixel_wall_hit(aim, (x, y)).filter(|found| found.blend >= 0.2)
+            {
+                control = Some(found);
+                break 'control_scan;
             }
         }
     }
@@ -4306,7 +4334,7 @@ fn the_pass_family_straddle_selectors_supply_discriminating_pixels() {
         "the npc face straddle at {straddle_pixel:?} uv {straddle_uv:?} must clear \
          1.5× the device gate (margin {margin})"
     );
-    let (control_pixel, control_uv) = select_npc_face_safe_pixel(aim, &world_b.bytes)
+    let (control_pixel, control_uv) = select_npc_face_safe_pixel(aim)
         .expect("the npc torso's face supplies a texel-center control pixel");
     let mut cell = None;
     let mut uv_span = 0.0_f64;
@@ -4316,9 +4344,10 @@ fn the_pass_family_straddle_selectors_supply_discriminating_pixels() {
                 (control_pixel.0 as i32 + dx) as u32,
                 (control_pixel.1 as i32 + dy) as u32,
             );
-            let Some((_, uv, _world)) = npc_face_hit(aim, pixel) else {
+            let Some(face) = npc_face_hit(aim, pixel) else {
                 continue;
             };
+            let uv = face.uv;
             let texel_x = (uv[0] * WORLD_B_EXTENT.0 as f32).floor();
             let texel_y = (uv[1] * WORLD_B_EXTENT.1 as f32).floor();
             match cell {

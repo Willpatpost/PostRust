@@ -823,17 +823,8 @@ impl CornerResources {
                 materials
                     .iter()
                     .map(|mat| {
-                        // RED (the E3 forced-nearest NEGATIVE CONTROL —
-                        // reverted by the fix commit): the table
-                        // selection IGNORES each material's plan and
-                        // serves the pool's NEAREST sampler to every
-                        // material — the exact defect shape the
-                        // negative-control teeth must catch (a
-                        // nearest-only change must fail every
-                        // applicable test in the battery).
-                        let _ = mat;
-                        self.sampler
-                            .ensure_for(ctx, crate::textures::AssetSamplerPolicy::Nearest)
+                        let plan = &upload_plans[mat.texture as usize];
+                        self.sampler.ensure_for(ctx, plan.filtering)
                     })
                     .collect::<Result<Vec<_>, RendererError>>()?,
             ),
