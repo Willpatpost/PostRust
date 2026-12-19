@@ -491,3 +491,33 @@ rulings](FUTURE-SCRIPTING-AND-DEPS.md#dependency-rulings) section of
 at `4d0fd29`, amended the D-EE-13 ladder); it is noted here
 because the two rulings together fix the dependency end state the campaign
 is building toward: the SDL3 carve as the sole remaining registry surface.
+
+## 2026-12-18 — E65: THE OWNER'S PIXEL-IDENTITY VERDICT SIGNED PASS — PR #291 approved; naga officially deleted
+
+The E-6 charter's mandatory owner-rig pixel-identity gate (ruling 6 of the
+2026-12-07 dependency rulings — the DE-4 shape: "no merge before the rig
+session") is **CLOSED by the owner's signed verdict**. The decision of
+record is `E65-OWNER-DECISION.md` (the desktop rig package, preserved at
+`~/.local/state/opencode/wave-e6-evidence/e65-qualification/` on the pod;
+outer package SHA-256
+`5a9d9bfb5c37875d1a606ed11b1896e0cb1c13e2b79f5d245134a5a877343ade`, with
+the executor's inner evidence zip preserved byte-for-byte at SHA-256
+`daaa1298750014ce2f4a616922b9673b86895395ba6333ecaae4019cc5caf725`).
+
+The signed verdict line:
+
+> **E65 PIXEL-IDENTITY VERDICT: PASS** — reference `8f4cb3d9` vs candidate
+> `5918a366`; L-A..L-D green; all capture digests equal; validation 0/0 on
+> every leg — signed off Willpatpost (owner), 2026-12-18T16:56:43-05:00.
+
+The owner's directive, verbatim: "The PR 291 has my approval to merge and
+officially delete naga." PR #291 MERGED at main `40c77918` (the 98th
+landing) — **the official naga deletion**: every crate hand-rolled or
+path-internal except the SDL3 carve; the lock drops 50 → 18 (the 32-name
+naga chain leaves); the census end state 4/4/0/12/18, measured at the
+merged tree by the standing orchestrator. The rig ran on the owner's
+physical RTX 5070 Ti (driver 621.47, Vulkan 1.4.357), the four frozen
+tree SHAs verified clean at both session ends, lavapipe never the
+arbiter. The named residual (the unused legacy overlay pair — no runtime
+consumer, not qualified by the session) rides the register's open-items
+inventory for the owner's normal dispatch.
