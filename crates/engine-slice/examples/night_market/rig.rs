@@ -74,17 +74,19 @@ pub fn check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
     let dry = capture(ENTRY, false);
     save(dir, "dry", &dry);
     let ground_offset = entry.bytes.len() * 3 / 4;
-    let changed = entry.bytes[ground_offset..]
+    // Merely darkening the road passes a difference test even if an
+    // opaque surface blocks the reflected camera. Require returned light.
+    let brightened = entry.bytes[ground_offset..]
         .as_chunks::<4>()
         .0
         .iter()
         .zip(dry.bytes[ground_offset..].as_chunks::<4>().0)
-        .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 8))
+        .filter(|(a, b)| (0..3).any(|i| a[i].saturating_sub(b[i]) > 30))
         .count();
-    println!("lower quarter pixels changed by reflections: {changed}");
+    println!("lower quarter pixels brightened by reflections: {brightened}");
     assert!(
-        changed > 20_000,
-        "wet ground produced too little visible change"
+        brightened > 20_000,
+        "shop lights are missing from the wet ground"
     );
     let font = GlyphAtlas::new();
     for (lot, (name, _, _)) in SHOPS.iter().enumerate() {

@@ -246,7 +246,9 @@ pub fn program() -> SceneProgram {
     // keeps the presentation clear colour out of the mirrored skyline.
     blocks.block([16., -1., -26.], [132., 72., 1.], [37, 35, 74]);
     blocks.block([16., -1., 36.], [132., 72., 1.], [35, 37, 72]);
-    blocks.block([16., -0.24, 0.], [130., 0.21, 69.], IRON);
+    // Stop the backfill at the shop line. Extending it under the street
+    // would hide the lamps from the mirrored camera below the paving.
+    blocks.block([16., -0.24, -13.], [130., 0.21, 26.], IRON);
     blocks.block([16., 62., 6.], [130., 1., 64.], IRON);
     for (x, side) in [(-29., 1.), (61., -1.)] {
         let end = x + side * 23.;
