@@ -9916,6 +9916,48 @@ above IS the reproducer.
   untouched (its visual-reference run on this head is a witness, not a
   change).
 
+### 5a. C3 delivery — the gates, the counts (branch `ee/street-c3-signedit`, off the A1-landing main `1794810f`)
+
+- **The gates at the C3 head** (every leg run by this lane;
+  stagger-probed — a foreign heavy leg was live at dispatch and the
+  first compile deferred): fmt 0; the THREE workflow-verbatim clippy
+  legs 0/0/0 (workspace `--all-targets`; slice `--no-default-features
+  --features sqlite --all-targets`; slice `--no-default-features
+  --features presentation --lib --bins`); the three feature
+  compositions green — `street_product` 12/0 under ALL THREE (E10
+  holds unchanged), `render_street_product` 5 passed / 3 ignored
+  default, EMPTY (0/0/0) sqlite-headless, 0/0/2i presentation-only
+  (the C3 module is the sqlite-gated half inside the presentation
+  gate — the `cook_storage.rs` shape); the frozen batteries identical
+  (module 2/0/1i, scene 4/0/3i, the device legs 261/7 + ladder pass A
+  == pass B at this head); dep census 4/4/0/12/18; register drift 0;
+  docs gate 0; the count selftest ALL CASES GREEN (exit 0 — the two
+  binaries were listed at the #329 hop; C3 adds tests to a LISTED
+  binary: the partition controls stand, no re-hop listing owed).
+- **The counts** (the lease law): slice lib **733/0/3 measured at
+  this head AND unchanged through the branch — the diff is test-only,
+  zero lib bytes** (the 729 figure of the #329 era moved at the
+  #326/#327/#328 landings — the current truth, measured here). **g1
+  VERBATIM pair + the workflow's own awk: 1178 passed / 71 ignored /
+  69 result lines, ZERO FAILED, exit 0** = main `1794810f`'s
+  measured 1173/70/69 + this branch's +5 passed / +1 ignored / +0
+  result lines (the four matrix legs + the count-stable child; the
+  device leg ignored) — the projection predicted before the run and
+  confirmed exactly; the Windows-class delta is the standing −6 (the
+  contributions are platform-uniform: zero platform cfgs; the CI
+  windows leg verifies empirically). The per-OS pins move
+  1173→1178 / 1167→1172 / 70→71 / 69 UNMOVED at the orchestrator's
+  hop, per the lease law (the measurement governs; the raw log is
+  retained).
+- **The evidence**: `/tmp/opencode/c-evidence/c3-*` (compile, pure
+  runs 1–3 with the three production-truth lessons' failure
+  witnesses, the device runs incl. the containment diagnostic, the
+  compositions log, the clippy trio, census, drift, docs, selftest,
+  the g1 raw log + the verbatim pair + the awk; PVC copy
+  `~/.local/state/opencode/c-evidence/`). The matrix itself is the
+  durable record of every figure — each number above traces to a
+  retained log or to a battery print.
+
 ## D2-STORAGE-REPAIR — bigzip A1 publication bypass + A2 memory bound: validate-before-store + the zero-copy envelope parse (2026-12-19, Lane D2, recorded on ee/d2-storage; the #328 re-hop + orchestrator records fold at the hop)
 
 The owner-authorized repair scope under the D2 ruling (ANALYSIS.md §2 lanes A1+A2 + DESKTOP-HANDOFF §A): **the envelope-format ratification REMAINS THE OWNER'S GATE — this record enforces nothing beyond the authorized scope, and no acceptance surface is widened**. (The fold itself = the review's LOW-1: a production-surface landing carrying its records — the rationale previously lived only in the commit messages + the PR body; this entry + the register row are the fold, orchestrator-carried at the re-hop per the verdict's delegation.)
