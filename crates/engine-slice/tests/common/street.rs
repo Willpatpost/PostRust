@@ -523,11 +523,13 @@ pub fn pixel_ray(aim: Aim, pixel: (u32, u32)) -> [f32; 3] {
     ]
 }
 
-/// The analytic UV of one pixel's center ray on the SIGN band (the
-/// vertical z = 0 plane between the sign's bottom and top, two
-/// repeats across the band and two of its height). Returns `None`
-/// when the ray misses the band.
-pub fn sign_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+/// The analytic UV of one pixel's center ray on the SIGN band of the
+/// lot whose front centre sits at `lot_x` (the vertical z = 0 plane
+/// between the sign's bottom and top, two repeats across the band and
+/// two of its height). Returns `None` when the ray misses the band.
+/// `sign_uv` is this solver at lot 0 — the batteries' existing pins
+/// are the same math, delegated.
+pub fn sign_uv_lot(lot_x: f32, aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
     let ray = pixel_ray(aim, pixel);
     if ray[2] >= 0.0 {
         return None;
@@ -538,9 +540,62 @@ pub fn sign_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
     }
     let hit_x = aim.eye[0] + distance * ray[0];
     let hit_y = aim.eye[1] + distance * ray[1];
-    let u = (hit_x + SHOP_FRONT_HALF_WIDTH) * 0.25;
+    let u = (hit_x - (lot_x - SHOP_FRONT_HALF_WIDTH)) * 0.25;
     let v = (hit_y - SHOP_SIGN_BOTTOM) * 2.5;
     ((0.0..=2.0).contains(&u) && (0.0..=2.0).contains(&v)).then_some([u, v])
+}
+
+/// The analytic UV of one pixel's center ray on the SIGN band of the
+/// street's lot 0 (the original solver — delegated to
+/// [`sign_uv_lot`] at lot 0, bit-identical).
+pub fn sign_uv(aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+    sign_uv_lot(0.0, aim, pixel)
+}
+
+/// The world position of a UV point on the SIGN band of the lot whose
+/// front centre sits at `lot_x` (the mirror of [`sign_uv_lot`]).
+pub fn sign_world_lot(lot_x: f32, uv: [f32; 2]) -> [f32; 3] {
+    [
+        lot_x - SHOP_FRONT_HALF_WIDTH + uv[0] / 0.25,
+        SHOP_SIGN_BOTTOM + uv[1] / 2.5,
+        0.0,
+    ]
+}
+
+/// The world position of a UV point on the street's lot 0 sign band
+/// (the original helper — delegated, bit-identical).
+pub fn sign_world(uv: [f32; 2]) -> [f32; 3] {
+    sign_world_lot(0.0, uv)
+}
+
+/// The analytic UV of one pixel's center ray on the DOOR of the lot
+/// whose front centre sits at `lot_x` (the vertical z = [`DOOR_Z`]
+/// plane inside the door's span; the module geometry's own UV mapping:
+/// two u repeats across the metre-wide door, 1.5 v per metre of its
+/// height). Returns `None` when the ray misses the door.
+pub fn door_uv_lot(lot_x: f32, aim: Aim, pixel: (u32, u32)) -> Option<[f32; 2]> {
+    let ray = pixel_ray(aim, pixel);
+    if ray[2] >= 0.0 {
+        return None;
+    }
+    let distance = (DOOR_Z - aim.eye[2]) / ray[2];
+    if distance <= 0.0 {
+        return None;
+    }
+    let hit_x = aim.eye[0] + distance * ray[0];
+    let hit_y = aim.eye[1] + distance * ray[1];
+    if !(0.0..=DOOR_HEIGHT).contains(&hit_y) {
+        return None;
+    }
+    let u = (hit_x - (lot_x - DOOR_HALF_WIDTH)) * 2.0;
+    let v = hit_y * 1.5;
+    ((0.0..=2.0).contains(&u) && (0.0..=3.3).contains(&v)).then_some([u, v])
+}
+
+/// The world position of a UV point on the DOOR of the lot whose
+/// front centre sits at `lot_x` (the mirror of [`door_uv_lot`]).
+pub fn door_world_lot(lot_x: f32, uv: [f32; 2]) -> [f32; 3] {
+    [lot_x - DOOR_HALF_WIDTH + uv[0] / 2.0, uv[1] / 1.5, DOOR_Z]
 }
 
 /// The analytic UV of one pixel's center ray on the CENTERLINE
@@ -604,16 +659,6 @@ pub fn select_safe_pixel<F: Fn((u32, u32)) -> Option<[f32; 2]>>(
             (pixel, uv)
         },
     )
-}
-
-/// The world position of a UV point on the sign band (the oracle's
-/// view vector source — the mirror of [`sign_uv`]).
-pub fn sign_world(uv: [f32; 2]) -> [f32; 3] {
-    [
-        uv[0] / 0.25 - SHOP_FRONT_HALF_WIDTH,
-        SHOP_SIGN_BOTTOM + uv[1] / 2.5,
-        0.0,
-    ]
 }
 
 /// The world position of a UV point on the centerline marking (the
