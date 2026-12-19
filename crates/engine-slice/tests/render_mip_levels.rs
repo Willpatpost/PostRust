@@ -18,9 +18,9 @@
 //! RECTANGULAR 45×27 world materials, plus the 33×33 pixel-art
 //! single level), the UVs spanning EIGHT repeats of each texture
 //! (the scene pass's own REPEAT address mode). Two texture orders
-//! attach the SAME three assets — `[world, world, pixel art]` and
+//! in the explicit immutable control attach the SAME three assets — `[world, world, pixel art]` and
 //! `[pixel art, world, world]` — because the corner pass's binding 0
-//! is ONE shared IMMUTABLE sampler whose policy is the FIRST asset's
+//! in that control is ONE shared IMMUTABLE sampler whose policy is the FIRST asset's
 //! plan (the corner attach reads `upload_plans.first()` into
 //! `SamplerPool::ensure_for`). The two orders are the #292 residual
 //! rendered: with a world material first, every wall samples through
@@ -712,7 +712,10 @@ fn run_fixture_order(order_b: bool) -> OrderRun {
         })
         .collect();
     renderer
-        .attach_program(program)
+        .attach_program_experimental(
+            program,
+            engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset,
+        )
         .expect("the fixture attaches");
 
     // THE SAMPLER CENSUS LAW (the lazy-creation law, rendered): the
@@ -1491,22 +1494,8 @@ fn fixture_program_remapped(assets: &[TextureAsset], remap: &[u32; 3]) -> SceneP
     }
 }
 
-/// The attach seam the corrected-path witness exercises (COOK item
-/// 4's prototype): `per_material = true` selects the EXPERIMENTAL
-/// material-specific combined-sampler attach — each material's set
-/// carrying the sampler its OWN texture's plan asks for, selected
-/// once at attachment from the material's texture index; `false` is
-/// the landed immutable first-asset design.
-///
-/// RED NOTE (this charter's RED commit — the no-op seam, now
-/// CLOSED): at the RED commit both arms routed through the landed
-/// `attach_program` and the witness below failed on exactly the
-/// first-asset law's arms (the stranded deep poses under the
-/// pixel-art-first storage, the bilinear-straddled pixel art under
-/// the world-first storage, and the storage-swap capture divergence
-/// — red-at-legacy-attach.log). THIS commit routes the `true` arm
-/// through `Renderer::attach_program_experimental`; the witness's
-/// LAW (every assertion) is byte-identical across the two commits.
+/// Explicit policies for the frozen controls. Ordinary attachment is
+/// exercised separately against the per-material reference.
 fn attach_mixed(
     renderer: &mut Renderer,
     program: SceneProgram,
@@ -1583,7 +1572,7 @@ fn select_policy_straddle_pixel(
 /// rendering BYTE-IDENTICAL captures (the storage order is not
 /// visible through per-material selection). The OLD failure
 /// reproduction stays whole in this binary's first device test (the
-/// order-B strand law under the landed immutable design).
+/// order-B strand law under the explicit immutable control).
 #[test]
 #[ignore = "requires a Vulkan drawable and validation layer"]
 fn per_material_sampler_policies_serve_each_wall_under_both_storage_orders() {
@@ -1946,7 +1935,10 @@ fn cooked_artifacts_load_without_source_access_and_draw_their_chains() {
     .expect("the renderer constructs");
     let attach_started = std::time::Instant::now();
     renderer
-        .attach_program(fixture_program_remapped(&loaded_assets, &[0, 1, 2]))
+        .attach_program_experimental(
+            fixture_program_remapped(&loaded_assets, &[0, 1, 2]),
+            engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset,
+        )
         .expect("the loaded scene attaches");
     let attach_ms = attach_started.elapsed().as_secs_f64() * 1000.0;
     let census = renderer.allocations();
@@ -1958,7 +1950,7 @@ fn cooked_artifacts_load_without_source_access_and_draw_their_chains() {
 
     // The close-pose exact oracles — the SAME oracles the G01
     // fixture's world-first order asserts on the GENERATED sources:
-    // under the landed immutable design the loaded scene's first
+    // under the explicit immutable control the loaded scene's first
     // asset (a world material) governs binding 0, so every wall
     // samples bilinear at the close pose (the per-material
     // corrected-path witness lives in this binary's prototype test;
@@ -2074,7 +2066,10 @@ fn cooked_artifacts_load_without_source_access_and_draw_their_chains() {
     )
     .expect("the control renderer constructs");
     control_renderer
-        .attach_program(fixture_program(&fixture_assets(false)))
+        .attach_program_experimental(
+            fixture_program(&fixture_assets(false)),
+            engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset,
+        )
         .expect("the generated-source control attaches");
     let _ = control_app.frame();
     let control_deep = submit_frame_at(&mut control_renderer, &mut control_app, deep);
@@ -2110,10 +2105,8 @@ fn cooked_artifacts_load_without_source_access_and_draw_their_chains() {
 /// project data): the manifest comes from DISK, the sources are
 /// gone, the cooked artifacts load through the E2-hardened reader
 /// (the manifest's digest row the only identity input), the scene
-/// renders through the EXPERIMENTAL per-material sampler policy B
-/// ([`ExperimentalScenePolicy::PerMaterialSamplers`] — the owner's
-/// "B as direction" ruling; the shipped default stays the immutable
-/// first-asset design), then the drawn generation is EVICTED (the
+/// renders with explicit per-material sampling and reloads via ordinary
+/// attachment. The drawn generation is evicted (the
 /// attach replacement's retirement — the ledger's fence-waited
 /// release of the live generation's device residency), the assets
 /// RELOAD from the same disk pair, and the re-rendered frames must
@@ -2475,12 +2468,9 @@ fn cooked_manifests_from_disk_evict_reload_and_compare_byte_exact_via_policy_b()
     }
     let second_assets: Vec<TextureAsset> =
         second.iter().map(|loaded| loaded.asset.clone()).collect();
-    attach_mixed(
-        &mut renderer,
-        fixture_program_remapped(&second_assets, &[0, 1, 2]),
-        true,
-    )
-    .expect("the reloaded scene attaches (the replacement retires the drawn generation)");
+    renderer
+        .attach_program(fixture_program_remapped(&second_assets, &[0, 1, 2]))
+        .expect("the reloaded scene attaches (the replacement retires the drawn generation)");
     let census_reload = renderer.allocations();
     // THE EVICTION'S RELEASE LAW (the LIVE census — driver-relative,
     // content-equal, so platform-uniform): after the replacement the
@@ -2875,7 +2865,7 @@ struct DesignRun {
 }
 
 fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> DesignRun {
-    run_comparison_program(policy, comparison_program())
+    run_comparison_program(Some(policy), comparison_program())
 }
 
 /// The four-pass runner over a GIVEN program (E3: the reordered
@@ -2883,12 +2873,13 @@ fn run_comparison_design(policy: engine_renderer::ExperimentalScenePolicy) -> De
 /// swapped+remapped storage form — the runner is the shared
 /// instrument, the program the variable).
 fn run_comparison_program(
-    policy: engine_renderer::ExperimentalScenePolicy,
+    policy: Option<engine_renderer::ExperimentalScenePolicy>,
     program: SceneProgram,
 ) -> DesignRun {
     let name = match policy {
-        engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset => "immutable",
-        engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers => "per-material",
+        Some(engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset) => "immutable",
+        Some(engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers) => "per-material",
+        None => "ordinary",
     };
     let mut app = ShellApp::new(ShellConfig {
         title: "COOK comparison".into(),
@@ -2909,9 +2900,11 @@ fn run_comparison_program(
     )
     .expect("the renderer constructs");
     let attach_started = std::time::Instant::now();
-    renderer
-        .attach_program_experimental(program, policy)
-        .expect("the comparison scene attaches");
+    match policy {
+        Some(explicit) => renderer.attach_program_experimental(program, explicit),
+        None => renderer.attach_program(program),
+    }
+    .expect("the comparison scene attaches");
     let attach_ms = attach_started.elapsed().as_secs_f64() * 1000.0;
     let census = renderer.allocations();
     let attach_writes = census.descriptor_writes;
@@ -3071,7 +3064,7 @@ fn run_comparison_program(
     // The shadowed deep-pose STRAND-FLIP witness: the shadowed lit
     // pipeline samples binding 0 through the per-material table under
     // the prototype — the world wall's deep sample must be FAR from
-    // every base texel (the chain served), where the landed design's
+    // every base texel (the chain served), where the immutable control's
     // families share the pool's NEAREST sampler (the G01 fixture's
     // law). The legacy arm's value is REPORTED (the same metric), not
     // asserted — its strand is the old failure this comparison
@@ -3120,7 +3113,7 @@ fn run_comparison_program(
             deep.eye,
         );
         run.deep_best = Some(best);
-        if policy == engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers {
+        if policy != Some(engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset) {
             assert!(
                 best >= 8,
                 "the SHADOWED pass must serve the chain under per-material selection \
@@ -3181,9 +3174,8 @@ fn region_diff_count(
 /// made VISIBLE through the reflection and skinned passes (the
 /// cross-design region diffs — the reflected wall's image in the wet
 /// ground and the npc's textured body, both stranded under the
-/// landed families' shared nearest sampler). The equivalence law:
-/// the experimental entry under `ImmutableFirstAsset` IS the landed
-/// `attach_program` (byte-equal plain captures).
+/// legacy families' shared nearest sampler). The default route is
+/// checked separately against explicit B for both asset orders.
 #[test]
 #[ignore = "requires a Vulkan drawable and validation layer"]
 fn per_material_sampler_prototype_vs_immutable_design() {
@@ -3193,101 +3185,14 @@ fn per_material_sampler_prototype_vs_immutable_design() {
     let per_material =
         run_comparison_design(engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers);
 
-    // THE EQUIVALENCE LAW: the experimental entry's legacy arm IS
-    // the landed attach — a third renderer attached through the plain
-    // `attach_program` renders the plain leg BYTE-EQUAL to the
-    // immutable run (the same T03 transaction, the same layout; the
-    // per-material run's plain frame DIFFERS on the pixel-art wall —
-    // its own nearest policy, the corrected-path witness's law).
-    fn plain_capture_of(run: &DesignRun) -> &[u8] {
-        run.captures
-            .iter()
-            .find(|(leg, _)| *leg == "plain")
-            .map(|(_, bytes)| bytes.as_slice())
-            .expect("the plain leg captured")
-    }
-    {
-        let mut app = ShellApp::new(ShellConfig {
-            title: "COOK equivalence".into(),
-            width: FRAME_SIZE.0,
-            height: FRAME_SIZE.1,
-            target_fps: 60,
-            driver: DriverPreference::Real,
-        })
-        .expect("the offscreen shell opens");
-        let mut renderer = Renderer::new(
-            app.window(),
-            RenderConfig {
-                demo_scene: DemoScenePreference::Omitted,
-                validation: ValidationPreference::On,
-                replace_pipelines: true,
-                ..Default::default()
-            },
-        )
-        .expect("the renderer constructs");
-        renderer
-            .attach_program(comparison_program())
-            .expect("the landed attach runs");
-        let _ = app.frame();
-        renderer.request_frame_capture().expect("capture requested");
-        let presented = renderer
-            .submit_frame(FrameSubmission {
-                camera: FrameCamera {
-                    view_proj: aim_view_proj(comparison_aim()),
-                    eye: comparison_aim().eye,
-                },
-                output: OutputTarget {
-                    window_size: FRAME_SIZE,
-                },
-                layers: DynamicLayers::default(),
-                scene: Some(SceneFrame {
-                    light: fixture_light(),
-                    shadows: None,
-                    population_snapshot: None,
-                    population: None,
-                    sky: None,
-                    post: false,
-                    wet: None,
-                }),
-            })
-            .expect("the frame presents")
-            .presented;
-        assert!(presented);
-        let _ = app.frame();
-        let landed = renderer
-            .take_frame_capture()
-            .expect("the capture is read back")
-            .expect("one capture per request");
-        assert_eq!(
-            landed.bytes,
-            plain_capture_of(&immutable),
-            "the experimental entry under ImmutableFirstAsset == the landed \
-             attach_program (the plain leg byte-equal)"
-        );
-        assert_ne!(
-            landed.bytes,
-            plain_capture_of(&per_material),
-            "the per-material plain frame DIFFERS on the pixel-art wall (its own \
-             nearest policy — the corrected-path law)"
-        );
-        assert_eq!(renderer.stats().validation_errors, 0);
-        println!(
-            "COOK: equivalence — the experimental legacy arm renders byte-equal to \
-             the landed attach; the per-material plain frame differs (the \
-             pixel-art wall's own policy)"
-        );
-    }
+    assert!(immutable.captures[0].0 == "plain" && per_material.captures[0].0 == "plain");
+    assert!(
+        immutable.captures[0].1 != per_material.captures[0].1,
+        "the first-asset control must still blend the pixel-art wall"
+    );
 
-    // THE FOUR-PASS COVERAGE WITNESSES: the policy difference is
-    // VISIBLE through the shadowed, reflection and skinned passes
-    // (each family's binding-0 sets follow the corner's table under
-    // the prototype — the stranded-vs-served sampling differs in the
-    // drawn output), while the main pass's plain captures are
-    // byte-equal (the canonical world-first order's first asset IS a
-    // world material — the landed design serves the same policy for
-    // the wall... and the pixel-art wall's own policy differs, which
-    // the close-pose straddle oracle in the corrected-path witness
-    // pins exactly).
+    // The other three families must change visibly on the mixed scene.
+    // The world-only plain control is checked separately in the E3 test.
     for leg in ["shadowed", "wet", "populated"] {
         let legacy = immutable
             .captures
@@ -3399,15 +3304,13 @@ fn per_material_sampler_prototype_vs_immutable_design() {
 
 // ---- the sampler-B validation battery (E3 — handoff-21814363 item 4) ----
 //
-// The owner's ruling this battery serves: B (PerMaterialSamplers) is
-// the implementation DIRECTION, the production default stays
-// ImmutableFirstAsset until a separate promotion sign-off, and the
-// comparison's claims must be PROVEN per pass family — pass-specific
+// The promotion candidate checks the ordinary route against explicit
+// per-material attachment. E3 supplies independent controls for the
 // expected sampling for the plain, shadowed, reflected and skinned
 // passes, stable assignments across reordered asset tables, a real
 // cooked reload, and the costs (descriptor writes, live table
 // storage, attachment, CPU+GPU frame tails) measured SEPARATELY.
-// The negative controls: the landed design's sibling families ARE
+// The negative controls: the immutable control's sibling families ARE
 // the forced-nearest reference (their shared pool sampler strands
 // every chain), and the nearest-only mutation probe (the RED commit)
 // must fail every applicable test in this battery.
@@ -3873,7 +3776,7 @@ fn select_npc_face_safe_pixel(aim: Aim) -> Option<((u32, u32), [f32; 2])> {
 ///
 /// - PLAIN (magnified): the pixel-art wall's straddle pixel samples
 ///   its OWN nearest policy EXACTLY under B (the lit oracle, ±2),
-///   while the landed design blends it (the first asset's trilinear)
+///   while the immutable control blends it (the first asset's trilinear)
 ///   — and wherever the policies COINCIDE (the whole world-wall half
 ///   of the plain leg) the two designs agree byte-for-byte.
 /// - SHADOWED (deep, chain-clamped): B serves the chain (the best
@@ -3944,7 +3847,7 @@ fn sampler_b_pass_specific_expected_sampling_per_family() {
         let landed = frame_pixel(leg_bytes(&immutable, "plain"), pixel);
         assert!(
             channel_distance(sampled, landed) >= 8,
-            "PLAIN under the landed design: the first asset's trilinear policy BLENDS the \
+            "PLAIN under the immutable control: the first asset's trilinear policy BLENDS the \
              pixel art (straddle pair distance {pair}: sampled-B {sampled:?} vs \
              landed {landed:?})"
         );
@@ -3963,7 +3866,7 @@ fn sampler_b_pass_specific_expected_sampling_per_family() {
         );
         println!(
             "E3: PLAIN — the pixel-art straddle {pixel:?} serves its own nearest under B \
-             ({sampled:?}, pair {pair}); the landed design blends it; the world-wall \
+             ({sampled:?}, pair {pair}); the immutable control blends it; the world-wall \
              half agrees byte-for-byte"
         );
     }
@@ -3983,12 +3886,12 @@ fn sampler_b_pass_specific_expected_sampling_per_family() {
         );
         assert!(
             stranded <= 2,
-            "SHADOWED under the landed design: the sibling family's shared NEAREST strands \
+            "SHADOWED under the immutable control: the sibling family's shared NEAREST strands \
              the chain (the sampled value IS a base texel — best distance {stranded})"
         );
         println!(
             "E3: SHADOWED — the deep wall serves the chain under B (best {served}) and \
-             strands under the landed design (best {stranded})"
+             strands under the immutable control (best {stranded})"
         );
     }
 
@@ -4099,11 +4002,11 @@ fn sampler_b_pass_specific_expected_sampling_per_family() {
         assert!(
             b_spread.iter().any(|&delta| delta >= 4),
             "POPULATED control: B's filtered sampling VARIES across the same \
-             neighborhood (spread {b_spread:?}) while the landed design is flat"
+             neighborhood (spread {b_spread:?}) while the immutable control is flat"
         );
         println!(
             "E3: POPULATED — the npc's face discriminates at {pixel:?} (margin {margin}); \
-             the landed design renders the texel-interior neighborhood at {control:?} \
+             the immutable control renders the texel-interior neighborhood at {control:?} \
              (uv {control_uv:?}) FLAT {landed_spread:?} while B varies {b_spread:?}"
         );
     }
@@ -4181,12 +4084,12 @@ fn sampler_b_pass_specific_expected_sampling_per_family() {
             "the {leg_a} leg's arming writes the same descriptor-write payload"
         );
     }
-    // The live-table law: the landed design retains NO table; B's
+    // The live-table law: the immutable control retains NO table; B's
     // table carries one sampler handle per material.
     assert_eq!(
         (immutable.table_entries, immutable.table_bytes),
         (0, 0),
-        "the landed design retains no per-material sampler table"
+        "the immutable control retains no per-material sampler table"
     );
     assert_eq!(
         (per_material.table_entries, per_material.table_bytes),
@@ -4213,7 +4116,7 @@ fn sampler_b_pass_specific_expected_sampling_per_family() {
 /// by storage position), with the census laws (both policy samplers,
 /// the 3-entry live table, the same pools/sets/uploads/writes)
 /// identical across the forms and the deep strand law holding under
-/// both. Under the landed design this swap changes every wall's
+/// both. Under the immutable control this swap changes every wall's
 /// filtering (the first-asset law — the G01 fixture's order-B
 /// witness); under B the storage order is invisible.
 #[test]
@@ -4232,14 +4135,34 @@ fn per_material_assignments_are_stable_across_reordered_asset_tables() {
         }
         program
     }
-    let canonical = run_comparison_program(
-        engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
-        comparison_program(),
-    );
-    let swapped = run_comparison_program(
-        engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
-        swapped_comparison_program(),
-    );
+    let compare_default = |program: SceneProgram| {
+        let reference = run_comparison_program(
+            Some(engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers),
+            program.clone(),
+        );
+        let ordinary = run_comparison_program(None, program);
+        assert_eq!(reference.captures.len(), 4);
+        assert_eq!(ordinary.captures.len(), reference.captures.len());
+        for ((name, expected), (actual_name, actual)) in
+            reference.captures.iter().zip(&ordinary.captures)
+        {
+            assert_eq!(name, actual_name);
+            assert!(
+                actual == expected,
+                "ordinary {name} pixels differ from explicit B"
+            );
+            println!("ordinary {name} equals explicit B, {} bytes", actual.len());
+        }
+        assert_eq!(ordinary.deep_best, reference.deep_best);
+        assert_eq!(ordinary.leg_writes, reference.leg_writes);
+        assert_eq!(
+            (ordinary.table_entries, ordinary.table_bytes),
+            (reference.table_entries, reference.table_bytes)
+        );
+        reference
+    };
+    let canonical = compare_default(comparison_program());
+    let swapped = compare_default(swapped_comparison_program());
 
     // THE STABILITY LAW: every pass family's capture is byte-identical
     // across the storage forms.
