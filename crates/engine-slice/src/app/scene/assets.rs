@@ -101,6 +101,7 @@ use std::io;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "presentation")]
 use engine_core::Encoder;
 use engine_core::sha256::Sha256;
 use engine_core::wire::{MAX_BYTE_LEN, MAX_TAG_LEN};
@@ -705,6 +706,15 @@ fn write_staged_payload(staged: &mut fs::File, payload: &[u8]) -> io::Result<()>
 // change, public compatibility promise or valuable-project rollout)
 // ─────────
 //
+// GATED on `presentation`: the envelope wraps RENDERER-cooked
+// artifacts, and the crate's two graphics dependency edges
+// (engine-renderer, engine-shell) ride that feature — the E10
+// headless composition has no renderer and no textures to cook.
+// The reference KIND is renderer-free and stays ungated: a headless
+// build still reads a recorded texture reference's RAW bytes
+// (`read_asset`); only the envelope's interpretation needs the
+// renderer.
+//
 // THE ENVELOPE SPEC (version 1, the domain tag carrying the
 // version): the asset store is DOMAIN-AGNOSTIC beyond the stored
 // object's leading length-prefixed domain tag, and a raw PRCOOK02
@@ -747,11 +757,13 @@ fn write_staged_payload(staged: &mut fs::File, payload: &[u8]) -> io::Result<()>
 
 /// The cook-texture envelope's domain tag (the trailing `1` is the
 /// envelope's format version — any envelope change bumps it).
+#[cfg(feature = "presentation")]
 pub const COOK_TEXTURE_DOMAIN: &str = "postrust/cook-texture/1";
 
 /// A typed cook-texture refusal: the store's own vocabulary carried
 /// beside the envelope-shape and embedded-cook refusals (each layer
 /// names its own cause — never a panic, never a stringly error).
+#[cfg(feature = "presentation")]
 #[derive(Debug)]
 pub enum CookTextureError {
     /// The asset store refused (missing, corrupt, oversize, I/O).
@@ -764,6 +776,7 @@ pub enum CookTextureError {
     Cook(engine_renderer::cook::CookError),
 }
 
+#[cfg(feature = "presentation")]
 impl fmt::Display for CookTextureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -776,6 +789,7 @@ impl fmt::Display for CookTextureError {
     }
 }
 
+#[cfg(feature = "presentation")]
 impl std::error::Error for CookTextureError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
@@ -786,6 +800,7 @@ impl std::error::Error for CookTextureError {
     }
 }
 
+#[cfg(feature = "presentation")]
 impl From<AssetError> for CookTextureError {
     fn from(error: AssetError) -> Self {
         CookTextureError::Store(error)
@@ -797,6 +812,7 @@ impl From<AssetError> for CookTextureError {
 /// manifest, then the artifact — the artifact LAST so the read path
 /// extracts it by MOVING the tail out of the read buffer (no whole
 /// second copy; only the small manifest is copied out).
+#[cfg(feature = "presentation")]
 pub fn cook_texture_envelope(cooked: &engine_renderer::cook::CookedAsset) -> Vec<u8> {
     let mut encoder = Encoder::new();
     encoder.write_str(COOK_TEXTURE_DOMAIN);
@@ -807,6 +823,7 @@ pub fn cook_texture_envelope(cooked: &engine_renderer::cook::CookedAsset) -> Vec
 
 /// One parsed cook-texture envelope: the artifact bytes (owned —
 /// moved out of the envelope buffer) and the manifest text.
+#[cfg(feature = "presentation")]
 pub struct CookedTextureEnvelope {
     /// The PRCOOK02 artifact bytes (the validated-texture input).
     pub artifact: Vec<u8>,
@@ -821,6 +838,7 @@ pub struct CookedTextureEnvelope {
 /// same budget law, applied to the envelope's members). The
 /// artifact is extracted by moving the envelope's tail (split_off),
 /// never copied; a trailing byte after the artifact refuses.
+#[cfg(feature = "presentation")]
 pub fn parse_cook_texture_envelope(
     bytes: Vec<u8>,
 ) -> Result<CookedTextureEnvelope, CookTextureError> {
@@ -1101,6 +1119,7 @@ impl ProjectService {
     /// embedded cook digest). The returned reference is what the
     /// versioned scene records under
     /// [`AssetKind::CookedTexture`].
+    #[cfg(feature = "presentation")]
     pub fn register_cooked_texture(
         &self,
         cooked: &engine_renderer::cook::CookedAsset,
@@ -1120,6 +1139,7 @@ impl ProjectService {
     /// ([`CookTextureError`]); nothing is repaired, and a failed
     /// read displaces nothing (the last good stays loaded wherever
     /// the caller holds it).
+    #[cfg(feature = "presentation")]
     pub fn read_cooked_texture(
         &self,
         reference: &AssetRef,
@@ -2659,6 +2679,7 @@ mod tests {
     /// A generated RGBA8 swatch (the cook battery's own fixture
     /// class — no acquired content), sized small for the lib
     /// battery's speed.
+    #[cfg(feature = "presentation")]
     fn cook_swatch(width: u32, height: u32) -> engine_renderer::TextureAsset {
         let mut bytes = vec![0_u8; (width * height * 4) as usize];
         for y in 0..height {
@@ -2684,6 +2705,7 @@ mod tests {
 
     /// Cooks one swatch with an HONEST identity (the provenance law:
     /// the source digest derives from the actual base).
+    #[cfg(feature = "presentation")]
     fn cooked_swatch(width: u32, height: u32) -> engine_renderer::cook::CookedAsset {
         let source = cook_swatch(width, height);
         let identity = engine_renderer::cook::SourceIdentity {
@@ -2698,6 +2720,7 @@ mod tests {
     /// exposes it (the cook battery's own printed-measurement
     /// helper, mirrored here for the envelope census — never an
     /// asserted pin).
+    #[cfg(feature = "presentation")]
     fn peak_resident_kib() -> Option<u64> {
         std::fs::read_to_string("/proc/self/status")
             .ok()?
@@ -2717,6 +2740,7 @@ mod tests {
     /// row carries — the desktop probe's finding, now the contract);
     /// dedup rides the envelope hash; a different cook is a new
     /// identity. The memory census prints beside the assertions.
+    #[cfg(feature = "presentation")]
     #[test]
     fn a_cook_texture_envelope_round_trips_the_project_store() {
         let root = scratch_root();
@@ -2856,6 +2880,7 @@ mod tests {
     /// admission refuses it (the desktop's store probe — the reason
     /// the envelope exists). Nothing is written (the preservation
     /// rule).
+    #[cfg(feature = "presentation")]
     #[test]
     fn a_raw_prcook_artifact_refuses_admission() {
         let root = scratch_root();
@@ -2885,6 +2910,7 @@ mod tests {
     /// truncated and over-bound envelope shapes, and the last-good
     /// retention (a failed read leaves the previously loaded value
     /// usable).
+    #[cfg(feature = "presentation")]
     #[test]
     fn the_envelope_failure_matrix_refuses_typed_and_displaces_nothing() {
         let root = scratch_root();
@@ -3043,6 +3069,7 @@ mod tests {
     /// phase leaves the identity name untouched (at most an inert
     /// temp), and the RETRY publishes clean — the store's FA-06 law
     /// holds through the envelope path unchanged.
+    #[cfg(feature = "presentation")]
     #[test]
     fn an_interrupted_envelope_publication_leaves_the_identity_untouched_and_a_retry_heals() {
         let root = scratch_root();
@@ -3081,6 +3108,7 @@ mod tests {
     /// reopens with both intact, and the texture kind's wire
     /// discriminant is 2 (fail-closed on every other value, the
     /// scene decoder's own law).
+    #[cfg(feature = "presentation")]
     #[test]
     fn existing_saves_and_references_stay_readable_beside_the_texture_kind() {
         let root = scratch_root();

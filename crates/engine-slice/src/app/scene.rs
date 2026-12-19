@@ -572,7 +572,7 @@ pub(in crate::app) fn composed_world_translation_with(
 /// [`AssetKind::CookedTexture`] (discriminant 2) names the
 /// COOK-TEXTURE envelope pipeline (the isolated round-trip
 /// prototype, owner-gated for any live wire) — a PRCOOK02 artifact
-/// + its authoring manifest wrapped in the
+/// and its authoring manifest wrapped in the
 /// `postrust/cook-texture/1` domain envelope the asset store
 /// publishes (see `assets`). NOT a mesh kind: the bytes feed the
 /// renderer's validated-texture boundary

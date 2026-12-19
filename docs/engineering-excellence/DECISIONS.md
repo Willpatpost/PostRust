@@ -8142,6 +8142,167 @@ rollout riding it; any change to the 64 MiB ceiling (STAYS until
 measured residency justifies otherwise — the owner's standing
 ruling).
 
+## COOK-STORAGE-P2 — the tagged envelope + the texture kind + the isolated project round trip (2026-12-19, lane-recorded on `ee/cook-storage-p2` off the phase-1 head `870d5e4b`; the overnight handoff's B2+B7 "approved as an isolated prototype" ruling — disposable projects only, the live wire, public compatibility and valuable-project rollout OWNER-GATED)
+
+**The scope.** The desktop's store probe found a valid raw PRCOOK02
+artifact REFUSES `StoredObject::new` (no leading domain tag — its
+magic parses as a bogus u64 tag length), and its whole-file hash is
+NOT the embedded cook digest. This landing is the envelope that
+answers both, drawn end to end on disposable projects. NOTHING
+persists outside throwaway test directories; every owner-gated
+surface (live wire changes, public compatibility promises,
+valuable-project rollout) is named below, untouched.
+
+1. **THE ENVELOPE SPEC (version 1, `postrust/cook-texture/1` — the
+   domain tag carries the version; any change bumps it).** The
+   stored-object form the persistence store already admits, with
+   the cooked pair as the payload: the length-prefixed domain tag,
+   then the u64-length-prefixed MANIFEST section (bounded by
+   `COOK_MANIFEST_MAX_BYTES`), then the u64-length-prefixed ARTIFACT
+   section LAST (bounded by `COOK_ARTIFACT_MAX_BYTES` — the cook's
+   own ceilings, the budget law applied to the envelope's members;
+   the declared length must consume the remainder EXACTLY). The
+   artifact-last order is load-path economy: the parse extracts the artifact
+   by MOVING the envelope's tail (`split_off`), never copying —
+   only the small manifest is copied out. **The manifest rides IN the envelope** so the
+   project's art is self-describing (provenance + the identity row
+   travel with the bytes; no neighboring-file trust — the desktop's
+   "matched replacement + neighboring manifest" finding is
+   structural only when the pair is a project's OWN recorded
+   bytes).
+
+2. **THE TWO IDENTITIES, NEVER CONFLATED.** The asset REFERENCE's
+   hash is the persistence store's content hash over the WHOLE
+   envelope (dedup, reimport detection, the file's name — the
+   store's own identity); the EMBEDDED cook digest is the
+   artifact's content-domain hash (the manifest's `artifact-sha256`
+   row, read through the hardened closed parser — the runtime's
+   identity check inside `load_cooked_artifact_bytes`). The battery
+   pins their distinction; the envelope never asserts one is the
+   other.
+
+3. **THE TEXTURE KIND.** `AssetKind::CookedTexture` (wire
+   discriminant 2, fail-closed like every kind — a reader that does
+   not know it refuses typed; this build refuses every value past
+   2). NOT a mesh kind: the bytes feed the renderer's
+   validated-texture boundary, never a mesh pipeline. The
+   discriminant's backup-manifest mirror (backup.rs) completed in
+   the FA-11 compile-forced precedent's own disclosed style — the
+   envelope rides the asset-inclusive backup as opaque
+   content-addressed bytes; no backup behavior moves. The kind is
+   RENDERER-FREE and stays ungated; the envelope's interpretation
+   is `presentation`-gated (the crate's graphics edges ride that
+   feature — the E10 headless composition has no renderer and no
+   textures to cook; a headless build still reads a recorded
+   reference's raw bytes through the ungated store).
+
+4. **THE ROUND TRIP, DRAWN END TO END** (disposable projects; the
+   lib battery + `tests/cook_storage.rs`, the ladder in one
+   place): import (a source swatch file OUTSIDE the project) →
+   cook (the honest identity) → acknowledge
+   (`register_cooked_texture` → `attach_asset` → save) → the
+   source moved OUT OF REACH → **restart in a FRESH PROCESS** (this
+   same test binary driven by `--exact` + an environment variable,
+   the cli_corpus joint-acceptance pattern) opens the project and
+   loads the texture from the STORE alone, byte-compared against an
+   oracle file → **draw via B** (the `#[ignore]` device leg, the
+   E4 ladder's pattern in this lane's own file: the envelope-loaded
+   texture attaches through `attach_program_experimental` +
+   `PerMaterialSamplers` on the pod's offscreen lavapipe,
+   validation 0) → **evict + reload + compare** (the second attach
+   is the replacement that retires the drawn generation; a second
+   store load uploads the fresh generation; the captures are
+   BYTE-IDENTICAL) → **back up** (`backup_campaign`, the FA-11
+   asset-inclusive set) → **restore into a clean location** (the
+   journal-root binding is WRITE-ONCE with an absolute logical
+   root — the restore rebuilds the whole project at its own path
+   after the live project moves out of reach; a SECOND fresh
+   process reloads the restored envelope byte-identically).
+
+5. **THE FAILURE MATRIX** (every refusal typed, displacing
+   nothing): the raw PRCOOK02 artifact refuses store admission
+   (the motivating finding, PINNED as a permanent control); the
+   SWAPPED PAIR (a foreign artifact under a manifest that names
+   another digest) refuses `IdentityMismatch` — the case-c contract
+   holding INSIDE the envelope; the CORRUPT and MISSING store
+   files refuse the store's own typed vocabulary with the project
+   usable and the last good retained; the KIND and DOMAIN
+   mismatches refuse at the envelope (never reinterpreted); the
+   truncated/trailing/over-ceiling envelope shapes refuse at the
+   parse BEFORE any byte is trusted; the INTERRUPTED PUBLICATION
+   (the store's own fault seams: temp-create, flush, rename — and
+   the partial-payload class in the store's battery) leaves the
+   identity name untouched and the RETRY publishes clean; the
+   TAMPERED file mid-draw refuses typed while the drawn scene keeps
+   drawing the last good BYTE-EXACTLY (the device leg's last-good
+   witness), and the healed file reloads.
+
+6. **THE MEASUREMENTS (printed, retained in the lane's evidence
+   logs — never asserted pins): the envelope round trip's host
+   census** — a 65×65 world-material chain: envelope = manifest +
+   artifact + 24 B of prefixes and tag; two identities (the
+   whole-envelope hash vs the cook digest head) printed; peak
+   resident before/after the register+read cycle (VmHWM);
+   **the device leg's attach census** (pod lavapipe, 256×256,
+   validation on): texture bytes 36,352 (floor 8,192 + the scene's
+   chain payload), samplers 3, staging pool 65,536 B, validation 0;
+   the byte-identity holds across the reload and the last-good
+   retention. The backup leg's chain census (4 records / 4 content
+   objects at the tiny fixture scale). All correctness-class, no
+   performance claim.
+
+7. **THE MIGRATION CHOICES RETURNED** (options for the owner's
+   ratification, none taken): (a) the envelope's membership — the
+   manifest INSIDE (self-describing art, chosen here) vs a
+   neighboring sidecar (smaller stored object, the pair-trust
+   question the desktop's case c already answered against); (b) the
+   kind's wire discriminant 2 is now a COMPATIBILITY SURFACE (an
+   old build refuses a texture-bearing save typed — correct
+   fail-closed, but a rollout that mixes builds needs the owner's
+   sequencing call); (c) the v1 re-cook policy extends naturally:
+   no envelope ever shipped, so there is nothing to migrate — a
+   future envelope change bumps the domain tag's version and
+   refuses the old form typed; (d) the PRCOOK02 layout itself
+   remains UNRATIFIED (the phase-1 boundary; the envelope wraps it
+   without changing it).
+
+**The counts (measured with the workflow's verbatim commands +
+awk; the pins are the orchestrator's).** Slice lib (default
+composition): **714/0/3** — main's 709 + the 5 envelope battery
+tests (presentation-gated; the DEFAULT composition runs them on
+every platform — platform-uniform, no platform cfg). Renderer
+package **465/0/0/9 UNMOVED** (phase 2 adds no renderer tests);
+core 537/0/2 unmoved. g1 (the workflow's verbatim two-command leg
++ its own awk, `--locked --offline`): **1133 passed / 63 ignored /
+65 result lines, zero failures, both legs exit 0** — main's 1128 +
+the 5 platform-uniform lib tests; Windows composes 1122 → 1127;
+the heavy aggregate 1491 → 1496. **The new `cook_storage` binary
+is UNLISTED in every heavy group by design (the E5
+`render_street_module` precedent): the count selftest shows the
+standing 2-failure unlisted-binary class (exit 1, the disclosed
+red-until-pin); listing it in g1 would add its 3 pure tests + 1
+ignored device test (1133 → 1136 / 63 → 64 / 65 → 66) — the
+orchestrator's listing + pin.**
+
+**The gates (all at the branch head `32bf52b6` + this records
+commit).** fmt 0; clippy ×3 0/0/0 (the three workflow verbatim
+legs — BOTH compositions clean after the presentation gating); the
+lib matrix green; the integration ladder green (3 passed + the
+ignored device leg, green on the pod lavapipe with the full B
+draw/evict/reload/compare/last-good sequence); both doc legs 0;
+docs gate 0; dep census 0 (4/4/0/12/18); register drift 0; the
+count selftest 1 (the two disclosed unlisted-binary failures
+above).
+
+**The owner-gated decisions this returns**: the envelope
+specification's ratification (the membership choice (a) and the
+version domain); the live wire change (the editor's import flow
+wiring `register_cooked_texture` behind a real gesture); the
+public compatibility promise (the kind's discriminant 2 as a
+surface); the valuable-project rollout; the PRCOOK02 layout's own
+ratification (unchanged from phase 1); any live persistence or
+journal migration riding the envelope.
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

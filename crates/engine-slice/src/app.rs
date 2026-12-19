@@ -32,6 +32,21 @@ pub mod play;
 mod scene;
 pub use scene::assets::AssetDurability;
 pub use scene::assets::{AssetError, RegisteredAsset};
+// (cook-storage B2+B7 phase 2, 2026-12-19) The cook-texture
+// envelope's authoring surface — the same one-writer discipline as
+// the lists above (the scene module stays private; these are the
+// isolated round-trip prototype's pub seams: the domain constant,
+// the build/parse pair, and the typed envelope refusal). Gated on
+// `presentation`: the envelope wraps renderer-cooked artifacts, and
+// the crate's two graphics dependency edges ride that feature (the
+// E10 headless composition has no renderer — and no textures to
+// cook; the reference KIND is renderer-free and stays ungated, so a
+// headless build still reads the recorded references' raw bytes).
+#[cfg(feature = "presentation")]
+pub use scene::assets::{
+    COOK_TEXTURE_DOMAIN, CookTextureError, CookedTextureEnvelope, cook_texture_envelope,
+    parse_cook_texture_envelope,
+};
 // The scene/backup contract (RATIFIED): the referenced-asset
 // inventory the backup lane consumes — published here so
 // `engine_slice::app` names it for consumers outside the app tree
