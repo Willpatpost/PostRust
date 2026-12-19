@@ -3301,7 +3301,8 @@ jobs:
           # CI count gates caught it on all three platforms; MEASURED
           # by the orchestrator's own run — the log retained; the lease
           # law vindicated)
-          expected=1150
+          # (a3 joined-path hop, 2026-12-19) composed onto post-#325 main 3f6d7ff1 (main's 1150/67/67 + the A3's OWN +2 passed / +1 ignored — the joined-path matrix inside the ALREADY-LISTED cook_storage binary; result lines unmoved; platform-uniform): MEASURED 1152/68/67 at the lane head 2fde2bfd by the lane's verbatim-pair run (RUNNER-EXIT=0; the log retained at a3-evidence/g1-measured-at-a3-head.log); Win composes 1144 + 2 = 1146; the CI count gates verify; the selftest's heavy-sum mirrors (1513->1515, 88->89) move in the SAME commit per the lease law.
+          expected=1152
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3320,11 +3321,12 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1144 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1146 ;;
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
-          expected_ignored=67
+          # (a3 joined-path hop, 2026-12-19) the ignored +1 (the matrix's device leg) platform-uniform: 67 -> 68; the result lines unmoved at 67.
+          expected_ignored=68
           expected_results=67
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
