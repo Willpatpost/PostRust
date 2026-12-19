@@ -3482,7 +3482,13 @@ jobs:
           set -euo pipefail
           records=()
           for legs in input-math-protocol-*/input-math-protocol.log; do
-            grep "PROTOCOL LEG:" "$legs" > "$legs.legs"
+            # (e8 fix, 2026-12-19) SORT before diffing: libtest's parallel
+            # thread interleaving makes the PROTOCOL LEG print ORDER
+            # host-dependent (measured: the first CI run diffed identical
+            # contents in different orders — 2d1/3a4/6d6 pure reordering);
+            # the invariant is the leg SET + each line's CONTENTS, never
+            # the print order.
+            grep "PROTOCOL LEG:" "$legs" | sort > "$legs.legs"
             records+=("$legs.legs")
           done
           [ "${#records[@]}" -eq 3 ] || { echo "expected three per-OS records (Windows/Ubuntu/macOS), got ${#records[@]}"; exit 1; }
