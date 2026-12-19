@@ -859,6 +859,7 @@ jobs:
         shell: bash
         run: |
           SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_glyph_atlas -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test -p engine-renderer --lib legacy_overlay_draws -- --ignored --nocapture
       - name: Corner lighting oracle and warmed allocations (lavapipe)
         if: runner.os == 'Linux'
         shell: bash
@@ -867,6 +868,23 @@ jobs:
           # (g01, 2026-12-19) The mip fixture's two device tests on
           # the CI lavapipe legs (the render_corner shape).
           SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_mip_levels -- --ignored --nocapture
+      - name: Parse the three GPU street reports (lavapipe)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          export STREET_EVIDENCE_DIR="$(mktemp -d)"
+          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_street_scene -- --ignored --test-threads=1
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ["STREET_EVIDENCE_DIR"])
+          for name in ("control", "traversal", "varied"):
+              data = json.loads((root / f"result-{name}.json").read_text())
+              assert data["validation_errors"] == 0, data
+              if name == "varied":
+                  row = data["result"]
+                  assert row["sign_oracles"] == row["far_envelopes"] == row["lots"] == 5, row
+          PY
+          SDL_VIDEODRIVER=offscreen cargo run --locked -p engine-slice --example night_market -- --check "$STREET_EVIDENCE_DIR/night"
       # (Cycle 6-E, the merge-blocking equivalence gate) The N-vs-1
       # instanced-draw proof: the SAME population as N single-instance
       # draws vs ONE instanced draw per kind must produce byte-equal
@@ -2207,7 +2225,9 @@ jobs:
           # 465/0/9 at the hopped head (main's 461 + the lane's +4;
           # the log retained at cook2-evidence/tests-renderer-hopped.log).
           expected=465
-          expected_ignored=0
+          # One explicit Vulkan draw of the legacy overlay pair. Desktop
+          # cargo test -p engine-renderer measured 465 passed, 1 ignored, 9 summaries.
+          expected_ignored=1
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-renderer.log)
