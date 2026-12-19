@@ -3325,6 +3325,69 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// A2 — THE MEMORY BOUND MEASUREMENT: the charter's "measure
+    /// retained bytes, transient peak, CPU at several sizes." The
+    /// 2048² rung is the charter's reference (the size at which the
+    /// BASELINE's `split_off` allocated another 22,370,338 B parsing
+    /// a 22,369,980 B artifact); the fix removes that copy (the
+    /// artifact is a zero-copy slice). Printed, never asserted (the
+    /// E2 residency discipline).
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn the_envelope_parse_memory_bound_measures_several_sizes() {
+        for &(width, height) in &[(64_u32, 64_u32), (256, 256), (1024, 1024), (2048, 2048)] {
+            let cooked = cooked_swatch(width, height);
+            let envelope = cook_texture_envelope(&cooked).expect("the envelope builds");
+            let envelope_len = envelope.len();
+            let artifact_len = cooked.artifact.len();
+            let manifest_len = cooked.manifest.len();
+
+            let peak_before = peak_resident_kib();
+            let start = std::time::Instant::now();
+
+            // The parse + load path (the A2 measurement window):
+            // parse the envelope (zero-copy), then load the artifact
+            // through the hardened reader. The split_off copy is
+            // GONE — the artifact is a slice, not a re-allocated Vec.
+            let parsed = parse_cook_texture_envelope(&envelope).expect("the envelope parses");
+            let expected =
+                engine_renderer::cook::manifest_artifact_digest(parsed.manifest).unwrap();
+            let loaded =
+                engine_renderer::cook::load_cooked_artifact_bytes(parsed.artifact, Some(expected))
+                    .expect("the artifact loads");
+
+            let elapsed_ms = start.elapsed().as_secs_f64() * 1e3;
+            let peak_after = peak_resident_kib();
+
+            println!(
+                "D2-A2: {width}×{height} — envelope {envelope_len} B \
+                 (manifest {manifest_len} B + artifact {artifact_len} B + prefixes), \
+                 parsed artifact {} B (ZERO-COPY slice), loaded base {} B + chain {} \
+                 levels, parse+load {:.3} ms, peak resident {} → {} KiB",
+                parsed.artifact.len(),
+                loaded.asset.bytes.len(),
+                loaded.asset.cooked.as_ref().map_or(1, |c| c.len()),
+                elapsed_ms,
+                peak_before
+                    .map(|k| k.to_string())
+                    .unwrap_or_else(|| "?".into()),
+                peak_after
+                    .map(|k| k.to_string())
+                    .unwrap_or_else(|| "?".into()),
+            );
+
+            // The zero-copy law: the parsed artifact's pointer is
+            // inside the envelope buffer (not a separate allocation).
+            let envelope_start = envelope.as_ptr() as usize;
+            let envelope_end = envelope_start + envelope.len();
+            let artifact_start = parsed.artifact.as_ptr() as usize;
+            assert!(
+                artifact_start >= envelope_start && artifact_start < envelope_end,
+                "the parsed artifact is a slice INSIDE the envelope buffer (zero-copy)"
+            );
+        }
+    }
+
     /// THE COMPATIBILITY LAW: existing saves and references stay
     /// readable — a project holding BOTH the mesh and texture kinds
     /// reopens with both intact, and the texture kind's wire
