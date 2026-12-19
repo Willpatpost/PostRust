@@ -1,5 +1,25 @@
 # L5/L6 — the replay-package follow-up inventory (measured proposal, RETURNED FOR RATIFICATION)
 
+> **ADOPTION NOTE (the bigzip handoff's D4 ruling, 2026-12-20 — the
+> owner-adopted directive; implemented by LANE B on
+> `ee/replay-reliability`):** L5(a) (the 16 MiB report ceiling, the
+> one-handle shape), L6(a) (the streaming digest — bit-identical, NO
+> acceptance change, no cap), and dir(b) (the owned-name bound, 64)
+> are ADOPTED AS PROPOSED and landed: `REPORT_MAX_BYTES` +
+> `SchemaRefusal::ReportOverCeiling` + `read_report_bounded` +
+> `write_report_bounded` (replay_report.rs); `stream_asset_digest`
+> (replay_report.rs); `CHECKPOINT_OWNED_BOUND` +
+> `inspect_checkpoint_dir` + `CheckpointRefusal::{Ambiguous,
+> OwnedFlood}` + the exact-spelling ownership predicate
+> (replay_checkpoint.rs). The acceptance change the ceiling carries
+> (a valid 16,790,733-byte whitespace-expanded report passed before)
+> is recorded in DECISIONS — never silent. L6(b)/(c) (the asset caps)
+> stay DEFERRED by the ruling (existing admissible sizes kept); the
+> duplicate-tick grammar sub-item (§2.3) is RESOLVED by the ruling
+> (exact writer spellings own; aliases preserved; ambiguity detected
+> at the doors). The rest of this document is the frozen measurement
+> record the adoption stands on.
+
 **Status: PROPOSAL — NO LIMIT IMPOSED.** This document is the L5/L6 follow-up
 inventory the ratified restore-limits decision (D2-F-24, 2026-12-18) left as
 its own duty: "the full-report reads, the asset reads, and the checkpoint-dir
@@ -118,6 +138,10 @@ grammar accepts leading zeros — `checkpoint-7.bin` AND `checkpoint-007.bin`
 both enumerate tick 7, and the listing carries the tick twice. The recorder
 never writes this shape; a hostile or hand-edited directory can. A grammar
 tightening is format-adjacent and returns for its own owner decision.
+*(RESOLVED by the D4 ruling — see the adoption note above: exact writer
+spellings own discovery/seek/cleanup; the alias forms are preserved, never
+deleted; a duplicate tick is detected typed at the doors and never silently
+resolved.)*
 
 ### 2.4 The seek's repeated package work (the C2 bridge)
 
@@ -227,6 +251,10 @@ performance claims.
   repeated-walk cost multiplies per seek today.
 
 ## 4. The implementation plan (POST-RATIFICATION ONLY — no code in this landing)
+
+*(The ratification arrived with the bigzip D4 ruling — L5(a), L6(a) and
+dir(b) are implemented on `ee/replay-reliability` (LANE B); the table below
+is the plan as returned, kept as the record.)*
 
 | Item | Seam | The shape | RED-first witnesses |
 | --- | --- | --- | --- |

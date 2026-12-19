@@ -78,10 +78,12 @@
 //! files; the same package produces byte-identical seek verdicts
 //! at every location (the black-box battery pins both).
 
+use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use engine_core::MoveIntent;
+use engine_core::sha256;
 
 use crate::app::play::PlaySession;
 use crate::player_demo::DEMO_TICK_HZ;
@@ -109,6 +111,17 @@ pub const CHECKPOINT_CADENCE_TICKS: u64 = 30;
 /// run length; earlier boundaries stay reachable through the
 /// report's own tick-0 snapshot).
 pub const CHECKPOINT_RETENTION: usize = 5;
+
+/// The bound on the ENGINE-OWNED name population (the D4 ruling's
+/// B3 — the proposal's dir(b), adopted): a directory whose owned-name
+/// count exceeds it refuses typed at the seek/session door BEFORE any
+/// sort (a hostile owned-name flood cannot force the sort or the
+/// ambiguity surface — the bounded-enumeration clause). 12× the
+/// retention bound; the recorder writes at most [`CHECKPOINT_RETENTION`].
+/// The walk over FOREIGN entries stays O(entries) — the OS `read_dir`
+/// contract (dir(a), documented: foreign entries are never selected,
+/// never touched, only walked).
+pub const CHECKPOINT_OWNED_BOUND: usize = 64;
 
 /// The checkpoint wire's FIXED byte overhead (the owner's ratified
 /// L2 ceiling's closed form, MEASURED: the recorder's own retained
@@ -152,10 +165,16 @@ pub fn checkpoint_path(root: &Path, tick: u64) -> PathBuf {
 }
 
 /// The retained boundaries, ascending (the listing sorts by tick —
-/// directory iteration order is never trusted). File names that are
-/// not checkpoint names cannot be selected and are ignored by the
-/// listing (the engine-owned name set; foreign files are not the
-/// recorder's to touch either way).
+/// directory iteration order is never trusted). ONLY the engine-owned
+/// EXACT spellings are selected (`checkpoint_tick_of`): the alias
+/// forms the loose grammar admits (`checkpoint-+90.bin`,
+/// `checkpoint-0090.bin`) are IGNORED by discovery, PRESERVED by
+/// cleanup, and DETECTED as ambiguity when two names loose-parse to
+/// the same tick (the D4 ruling's B3; the seek/session doors inspect
+/// the directory before anchoring). File names that are not
+/// checkpoint names cannot be selected and are ignored by the listing
+/// (the engine-owned name set; foreign files are not the recorder's
+/// to touch either way).
 #[must_use]
 pub fn retained_checkpoints(root: &Path) -> Vec<u64> {
     let Ok(entries) = std::fs::read_dir(root.join(CHECKPOINT_DIR)) else {
@@ -172,14 +191,125 @@ pub fn retained_checkpoints(root: &Path) -> Vec<u64> {
     ticks
 }
 
-/// The boundary tick an ENGINE-OWNED checkpoint file name carries
-/// (`checkpoint-<tick>.bin`, exactly), or `None` for any other name
-/// — the ownership predicate the recorder's reset and the seek's
-/// listing share.
+/// The boundary tick an ENGINE-OWNED checkpoint file name carries —
+/// the WRITER'S EXACT SPELLING and nothing else: `checkpoint-<tick>.bin`
+/// with `<tick>` the canonical decimal form (ASCII digits, no leading
+/// zeros unless the value is exactly `0`, no sign). This is the
+/// ownership predicate discovery, seek, and cleanup share (the D4
+/// ruling's B3 — exact writer spellings consistently): the alias forms
+/// the loose [`u64`] parse admits (`checkpoint-+90.bin`,
+/// `checkpoint-0090.bin`) are NOT owned — ignored by the listing,
+/// preserved by the reset, and the duplicate-tick ambiguity they can
+/// create is detected at the doors ([`inspect_checkpoint_dir`]), never
+/// silently resolved.
 fn checkpoint_tick_of(name: &str) -> Option<u64> {
     let stem = name.strip_suffix(".bin")?;
     let tick = stem.strip_prefix("checkpoint-")?;
+    if tick.is_empty() || !tick.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Leading zeros are the alias grammar (the writer's Display never
+    // emits them); the bare "0" IS the canonical form.
+    if tick.len() > 1 && tick.starts_with('0') {
+        return None;
+    }
     tick.parse::<u64>().ok()
+}
+
+/// The LOOSE grammar the directory can carry beyond the writer's
+/// exact spellings: any `<tick>` form `u64::from_str` admits — leading
+/// zeros (`checkpoint-0090.bin`) and the explicit-plus form
+/// (`checkpoint-+90.bin`) included. The writer NEVER emits these; a
+/// hostile or hand-edited directory can. The ambiguity scan's surface
+/// only (the duplicate-tick detection the inventory observed); the
+/// selection doors use the exact predicate alone.
+fn loose_checkpoint_tick(name: &str) -> Option<u64> {
+    let stem = name.strip_suffix(".bin")?;
+    let tick = stem.strip_prefix("checkpoint-")?;
+    tick.parse::<u64>().ok()
+}
+
+/// The directory inspection the decision doors share (the D4 ruling's
+/// B3): ONE walk yielding the owned boundaries (exact spellings,
+/// ascending, sorted only when the population is within
+/// [`CHECKPOINT_OWNED_BOUND`]) or the typed refusal the directory
+/// carries — the DUPLICATE-TICK AMBIGUITY (two or more names
+/// loose-parsing to the same tick: an owned exact spelling beside an
+/// alias, or two aliases — detected, never silently resolved; the
+/// operator resolves the directory) or the OWNED-NAME FLOOD (the
+/// population past the bound — refused BEFORE any sort, so a hostile
+/// flood cannot force the sort surface). A missing directory is the
+/// empty listing (the floor's parity); foreign entries are walked,
+/// never selected, never touched.
+enum ListingInspection {
+    /// The owned boundaries, ascending (bounded population).
+    Ok { boundaries: Vec<u64> },
+    /// The duplicate-tick ambiguity: the tick two or more names
+    /// loose-parse to, and every claiming file name (sorted).
+    Ambiguous { tick: u64, files: Vec<String> },
+    /// The owned-name population past the bound (the count over the
+    /// bound — the refusal names both).
+    OwnedFlood { count: usize },
+}
+
+fn inspect_checkpoint_dir(root: &Path) -> std::io::Result<ListingInspection> {
+    let dir = root.join(CHECKPOINT_DIR);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ListingInspection::Ok {
+                boundaries: Vec::new(),
+            });
+        }
+        Err(error) => return Err(error),
+    };
+    let mut owned: Vec<u64> = Vec::new();
+    // The ambiguity scan's claims (every loose-parseable name and the
+    // tick it carries) — counted through a hash map so the COMMON
+    // case (no ambiguity) costs one O(n) pass and NO sort.
+    let mut claims: Vec<(u64, String)> = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if let Some(tick) = checkpoint_tick_of(&name) {
+            owned.push(tick);
+        }
+        if let Some(tick) = loose_checkpoint_tick(&name) {
+            claims.push((tick, name));
+        }
+    }
+    // THE FLOOD BOUND BEFORE ANY SORT (the bounded-enumeration clause).
+    if owned.len() > CHECKPOINT_OWNED_BOUND {
+        return Ok(ListingInspection::OwnedFlood { count: owned.len() });
+    }
+    // THE AMBIGUITY DETECTION (the duplicate-tick ruling): two names
+    // loose-parsing to the same tick. The ambiguous-tick list is
+    // sorted (the first — the canonical answer — reported); the
+    // claiming files are sorted before they ride the refusal line.
+    let mut counts: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    for (tick, _) in &claims {
+        *counts.entry(*tick).or_insert(0) += 1;
+    }
+    let mut ambiguous_ticks: Vec<u64> = counts
+        .iter()
+        .filter(|(_, count)| **count >= 2)
+        .map(|(tick, _)| *tick)
+        .collect();
+    ambiguous_ticks.sort_unstable();
+    if let Some(&tick) = ambiguous_ticks.first() {
+        let mut files: Vec<String> = claims
+            .iter()
+            .filter(|(claimed, _)| *claimed == tick)
+            .map(|(_, name)| name.clone())
+            .collect();
+        files.sort();
+        return Ok(ListingInspection::Ambiguous { tick, files });
+    }
+    // The bounded sort (the population is within the bound here).
+    owned.sort_unstable();
+    Ok(ListingInspection::Ok { boundaries: owned })
 }
 
 /// The nearest retained boundary at or below `tick` (the anchor a
@@ -196,11 +326,14 @@ pub fn nearest_checkpoint_at_or_below(root: &Path, tick: u64) -> Option<u64> {
 /// the record is a pure function of its inputs, so no checkpoint
 /// from a previous (longer) recording may survive into this one.
 /// The reset touches ONLY the engine-owned recording artifacts (the
-/// `checkpoint-<tick>.bin` files this recorder writes — the names it
-/// owns outright, including a stale boundary from a longer previous
-/// record): foreign files and directories inside `checkpoints/` are
-/// not the engine's to delete and survive the re-record (the review
-/// round's finding C — the ownership semantics made explicit).
+/// `checkpoint-<tick>.bin` files THIS recorder writes — the
+/// writer's exact spellings, the names it owns outright, including a
+/// stale boundary from a longer previous record): foreign files, the
+/// ALIAS spellings (`checkpoint-+90.bin`, `checkpoint-0090.bin` —
+/// the loose grammar the writer never emits), and directories inside
+/// `checkpoints/` are not the engine's to delete and survive the
+/// re-record (the finding-C ownership law, extended by the D4
+/// ruling's B3 to the alias forms).
 ///
 /// # Errors
 ///
@@ -337,6 +470,18 @@ pub enum CheckpointRefusal {
     /// `usize` conversion on a 32-bit target) that cannot be
     /// represented refuses here too — never an unchecked length.
     Overflow { file: String, boundary: u64 },
+    /// The directory carries more than one name loose-parsing to the
+    /// same tick (the duplicate-tick alias ambiguity — an owned exact
+    /// spelling beside an alias form such as `checkpoint-+90.bin` or
+    /// `checkpoint-0090.bin`, or two aliases; the D4 ruling's B3):
+    /// detected, never silently resolved — the operator resolves the
+    /// directory. `files` carries every claiming name, sorted.
+    Ambiguous { tick: u64, files: Vec<String> },
+    /// The engine-owned name population exceeds
+    /// [`CHECKPOINT_OWNED_BOUND`] (the bounded-enumeration ruling):
+    /// refused typed at the door BEFORE any sort — a hostile
+    /// owned-name flood cannot force the sort or ambiguity surface.
+    OwnedFlood { count: usize, max: usize },
 }
 
 /// Resumes a session for a seek to `target`: the nearest retained
@@ -355,7 +500,26 @@ pub fn seek_anchor(
     snapshot: [f32; 3],
     target: u64,
 ) -> std::io::Result<Result<SeekAnchor, CheckpointRefusal>> {
-    let Some(boundary) = nearest_checkpoint_at_or_below(root, target) else {
+    let boundaries = retained_checkpoints(root);
+    seek_anchor_from_boundaries(root, snapshot, target, &boundaries)
+}
+
+/// The anchor resume over an ALREADY-INSPECTED boundary list (the
+/// decision doors share one directory walk: [`verify_seek`] and the
+/// replay session inspect once — flood bound, ambiguity detection,
+/// bounded sort — then anchor from the result; this is the same
+/// resume [`seek_anchor`] performs, over the list it hands in).
+fn seek_anchor_from_boundaries(
+    root: &Path,
+    snapshot: [f32; 3],
+    target: u64,
+    boundaries: &[u64],
+) -> std::io::Result<Result<SeekAnchor, CheckpointRefusal>> {
+    let Some(boundary) = boundaries
+        .iter()
+        .copied()
+        .rfind(|boundary| *boundary <= target)
+    else {
         return Ok(Ok(SeekAnchor {
             session: PlaySession::start(snapshot),
             from_tick: 0,
@@ -367,31 +531,41 @@ pub fn seek_anchor(
         .and_then(|name| name.to_str())
         .unwrap_or("checkpoint")
         .to_owned();
-    // THE ONE-HANDLE BOUNDED READ (the owner's item-7 amendment —
-    // R02's TOCTOU ruling 5 dispatching on the ratified word): the
-    // file is opened ONCE and the HANDLE's own metadata decides the
-    // fast refusal — never a second stat on the path, which the
-    // read would not honor anyway (a grow-or-replace between a path
-    // stat and a fresh-path read escapes the intended allocation
-    // bound; the handle pins the inode against replacement, and the
-    // read is capped at the ceiling plus exactly ONE overflow byte,
-    // so no content the ceiling refuses is ever read or allocated).
-    let Some(ceiling) = checkpoint_byte_ceiling(boundary) else {
-        return Ok(Err(CheckpointRefusal::Overflow {
-            file: file.clone(),
-            boundary,
-        }));
-    };
-    let mut handle = std::fs::File::open(&path)?;
-    let stat_len = handle.metadata()?.len();
     Ok(
-        read_bounded(&mut handle, stat_len, boundary, ceiling, &file)?.and_then(|bytes| {
+        read_checkpoint_file(&path, boundary, &file)?.and_then(|bytes| {
             restore_checkpoint(boundary, &bytes, &file).map(|session| SeekAnchor {
                 session,
                 from_tick: boundary,
             })
         }),
     )
+}
+
+/// The ONE-HANDLE bounded read for a checkpoint file at `boundary`
+/// (the owner's item-7 amendment — R02's TOCTOU ruling 5 dispatching
+/// on the ratified word — shared by the door's resume and the replay
+/// session's held read, so both doors read the file the same way):
+/// the file is opened ONCE and the HANDLE's own metadata decides the
+/// fast refusal — never a second stat on the path, which the read
+/// would not honor anyway (a grow-or-replace between a path stat and
+/// a fresh-path read escapes the intended allocation bound; the
+/// handle pins the inode against replacement, and the read is capped
+/// at the ceiling plus exactly ONE overflow byte, so no content the
+/// ceiling refuses is ever read or allocated).
+fn read_checkpoint_file(
+    path: &Path,
+    boundary: u64,
+    file: &str,
+) -> std::io::Result<Result<Vec<u8>, CheckpointRefusal>> {
+    let Some(ceiling) = checkpoint_byte_ceiling(boundary) else {
+        return Ok(Err(CheckpointRefusal::Overflow {
+            file: file.to_owned(),
+            boundary,
+        }));
+    };
+    let mut handle = std::fs::File::open(path)?;
+    let stat_len = handle.metadata()?.len();
+    read_bounded(&mut handle, stat_len, boundary, ceiling, file)
 }
 
 /// The one-handle capped read (the owner's item-7 shape, R02's
@@ -708,6 +882,13 @@ impl SeekVerdict {
                     CheckpointRefusal::Overflow { file, boundary } => lines.push(format!(
                         "divergence checkpoint-ceiling-overflow {file} boundary {boundary}"
                     )),
+                    CheckpointRefusal::Ambiguous { tick, files } => lines.push(format!(
+                        "divergence checkpoint-ambiguous tick {tick} files {}",
+                        files.join(" ")
+                    )),
+                    CheckpointRefusal::OwnedFlood { count, max } => lines.push(format!(
+                        "divergence checkpoint-owned-flood {count} max {max}"
+                    )),
                 }
             }
             SeekVerdict::Target { requested, total } => {
@@ -762,11 +943,11 @@ impl SeekVerdict {
 
 /// Verifies a seek to `target`: the fail-closed admission checks
 /// (the verifier's own order — format, build, assets), the target's
-/// range against the report's own ticks, then the anchor resume and
-/// the forward replay comparing every per-tick digest; the first
-/// mismatch is the first divergent tick with the state domains that
-/// differ there (a corrupted checkpoint state surfaces at the first
-/// replayed tick — the divergence the package carries).
+/// range against the report's own ticks, the bounded directory
+/// inspection, the anchor resume, then the shared verdict core (the
+/// anchor validation + the forward replay comparing every per-tick
+/// digest — the SAME core the replay session drives, so the agent
+/// door and any session answer byte for byte).
 ///
 /// Reads NOTHING outside the package (the same offline contract as
 /// the report verifier).
@@ -787,10 +968,71 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
             total: report.total_ticks,
         });
     }
-    let anchor = match seek_anchor(root, report.snapshot, target)? {
+    // THE BOUNDED, AMBIGUITY-CHECKED INSPECTION (the D4 ruling's B3):
+    // one directory walk before any anchor — the owned-name flood
+    // bound (refused BEFORE any sort) and the duplicate-tick ambiguity
+    // (detected, never silently resolved). The anchored resume runs
+    // over the inspected list: one walk per call, the same frequency
+    // the pre-ruling listing had.
+    let boundaries = match inspect_checkpoint_dir(root)? {
+        ListingInspection::Ok { boundaries } => boundaries,
+        ListingInspection::Ambiguous { tick, files } => {
+            return Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::Ambiguous { tick, files },
+            });
+        }
+        ListingInspection::OwnedFlood { count } => {
+            return Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::OwnedFlood {
+                    count,
+                    max: CHECKPOINT_OWNED_BOUND,
+                },
+            });
+        }
+    };
+    let anchor = match seek_anchor_from_boundaries(root, report.snapshot, target, &boundaries)? {
         Ok(anchor) => anchor,
         Err(detail) => return Ok(SeekVerdict::Checkpoint { detail }),
     };
+    match seek_core(&report, anchor, target, &|_| false) {
+        SeekOutcome::Verdict(verdict) => Ok(verdict),
+        // The uncancellable door passes a constant-false hook: the
+        // Cancelled arm is structurally unreachable here.
+        SeekOutcome::Cancelled => {
+            unreachable!("the uncancellable door never observes cancellation")
+        }
+    }
+}
+
+/// The shared verdict core's outcome (ONE verdict path — the D5
+/// ruling): a verdict, or the cancellation's NO-verdict (never a
+/// partial Match — the in-flight cancellation law).
+enum SeekOutcome {
+    Verdict(SeekVerdict),
+    Cancelled,
+}
+
+/// The shared verdict core (the D5 ruling's one verdict path): the
+/// anchor validation + the forward replay over the report's own rows,
+/// driving BOTH doors — the uncancellable [`verify_seek`] and the
+/// replay session (whose held generation feeds the same core, so its
+/// answers are the same bytes at every target). The cancellation hook
+/// is consulted at the request door and per replay batch (the tick):
+/// a cancellation mid-replay yields NO verdict — never a partial
+/// Match. The engine-core free functions (`fingerprint_hex`, the
+/// dynamics digest) are pure over the session state; the core reads
+/// nothing from the filesystem.
+fn seek_core(
+    report: &Report,
+    anchor: SeekAnchor,
+    target: u64,
+    cancelled: &dyn Fn(u64) -> bool,
+) -> SeekOutcome {
+    // The request-door cancellation check (a cancelled request yields
+    // no verdict before any work).
+    if cancelled(target) {
+        return SeekOutcome::Cancelled;
+    }
 
     // THE ANCHOR VALIDATION (the review round's finding B): the
     // restored checkpoint is checked against the report's OWN row at
@@ -812,7 +1054,7 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         let trace_diverged = trace != row.trace;
         let dynamics_diverged = dynamics != row.dynamics;
         if trace_diverged || dynamics_diverged {
-            return Ok(SeekVerdict::Execution {
+            return SeekOutcome::Verdict(SeekVerdict::Execution {
                 first_tick: anchor.from_tick,
                 trace: trace_diverged.then(|| (row.trace.clone(), trace)),
                 dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
@@ -844,10 +1086,10 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         // `Match`. A mismatch is reported divergent AT the
         // boundary, in the `driver-look` domain — a changed anchor
         // is never silently `Match`.
-        let Some(expected) = continuation_at(&report, anchor.from_tick) else {
+        let Some(expected) = continuation_at(report, anchor.from_tick) else {
             // The same unreachable-for-an-admitted-report coverage
             // guard the forward replay uses — fail closed.
-            return Ok(SeekVerdict::Admission(Verdict::Schema {
+            return SeekOutcome::Verdict(SeekVerdict::Admission(Verdict::Schema {
                 detail: crate::replay_report::SchemaRefusal::Malformed {
                     line: crate::replay_report::MalformedLine {
                         line_number: 0,
@@ -865,7 +1107,7 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
             || actual.hold_scripted_pose != expected.hold_scripted_pose
             || actual.record_trace != expected.record_trace;
         if look_diverged {
-            return Ok(SeekVerdict::Execution {
+            return SeekOutcome::Verdict(SeekVerdict::Execution {
                 first_tick: anchor.from_tick,
                 trace: None,
                 dynamics: None,
@@ -882,11 +1124,17 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
     let from = anchor.from_tick as usize;
     let to = target as usize;
     for row in &report.ticks[from..to] {
-        let Some(intent) = intent_at(&report, row.tick - 1) else {
+        // THE IN-FLIGHT CANCELLATION LAW (the D5 ruling): the hook is
+        // consulted per replay batch (the tick) — a cancellation
+        // mid-replay yields NO verdict, never a partial Match.
+        if cancelled(row.tick) {
+            return SeekOutcome::Cancelled;
+        }
+        let Some(intent) = intent_at(report, row.tick - 1) else {
             // The parse pinned the segment table to the total, so
             // this is unreachable for an admitted report; fail
             // closed regardless rather than guess an intent.
-            return Ok(SeekVerdict::Admission(Verdict::Schema {
+            return SeekOutcome::Verdict(SeekVerdict::Admission(Verdict::Schema {
                 detail: crate::replay_report::SchemaRefusal::Malformed {
                     line: crate::replay_report::MalformedLine {
                         line_number: 0,
@@ -901,7 +1149,7 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         let trace_diverged = trace != row.trace;
         let dynamics_diverged = dynamics != row.dynamics;
         if trace_diverged || dynamics_diverged {
-            return Ok(SeekVerdict::Execution {
+            return SeekOutcome::Verdict(SeekVerdict::Execution {
                 first_tick: row.tick,
                 trace: trace_diverged.then(|| (row.trace.clone(), trace)),
                 dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
@@ -910,8 +1158,8 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         }
     }
 
-    Ok(SeekVerdict::Match {
-        build_version: report.build_version,
+    SeekOutcome::Verdict(SeekVerdict::Match {
+        build_version: report.build_version.clone(),
         revision_line: format!(
             "revision: commit={} tree={} provenance={}",
             report.commit, report.tree, report.provenance
@@ -965,6 +1213,294 @@ fn continuation_hex(state: &engine_core::DriverContinuation) -> String {
     text.push_str(if state.hold_scripted_pose { "h1" } else { "h0" });
     text.push_str(if state.record_trace { "t1" } else { "t0" });
     text
+}
+
+// ------------------------------------------------------------------
+// The shared read-only replay session (the D5 ruling's adopted
+// seam — C2 §7.1's proposed production surface)
+// ------------------------------------------------------------------
+
+/// The generation identity's domain tag — new and separate; it
+/// reinterprets no historical fingerprint or save domain (the house
+/// law's tag discipline).
+const REPLAY_GENERATION_DOMAIN: &str = "engine-slice/replay-generation/1";
+
+/// One held checkpoint boundary's open-time state: the bytes read
+/// (the generation's boundary state), the door's typed refusal the
+/// boundary produced at open (replays as the same verdict when a
+/// seek anchors on it — the door-parity law), or the open-time io
+/// failure (the door's io error class, replayed at the anchor).
+#[derive(Debug)]
+enum HeldCheckpoint {
+    Bytes(Vec<u8>),
+    Refused(CheckpointRefusal),
+    Unreadable(std::io::ErrorKind, String),
+}
+
+/// The shared read-only replay session (the D5 ruling: "Build a
+/// shared, read-only replay session with a batch CLI. Admit a
+/// coherent immutable generation or explicitly invalidate on
+/// change."). ONE admission per open — the ceiling-bounded report
+/// read, the streaming asset digests, the bounded ambiguity-checked
+/// listing, and every owned checkpoint's bytes — then every seek
+/// answers from the HELD generation with ZERO filesystem contact:
+/// the COHERENT IMMUTABLE GENERATION arm of the ruling. All data
+/// sources (the report, the verified asset digests, the checkpoints)
+/// ride the same open; no mixing between generations is possible;
+/// the generation identity is exposed ([`ReplaySession::
+/// generation_hex`]) so a session's answers are attributed to it.
+///
+/// The ruling's other arm (explicit invalidation on change) would
+/// require re-reading the sources per seek to detect a change —
+/// exactly the repeated work the session exists to remove (the C4/C2
+/// measurement: the admission share is ~99.8% of a seek at a 32 MiB
+/// asset). The trade is recorded in DECISIONS: a session that
+/// disagrees with a fresh door reports the disk's CURRENT generation
+/// — reconcile by re-opening; the identity makes the discrepancy
+/// checkable, and the answers never silently straddle generations.
+///
+/// The held bytes' bound composes from the ratified ceilings: owned
+/// names ≤ [`CHECKPOINT_OWNED_BOUND`] (B3) × the boundary-consistent
+/// L2 ceiling per file (`342 + 26·boundary`), and every boundary ≤
+/// the report's own tick count, itself bounded by the 16 MiB report
+/// ceiling (the M1 line guard) — worst case ≈ 490 MB for a hostile
+/// package at the composed bounds; the canonical package ≈ 29 KB.
+/// Flat in the directory's population; nothing unbounded rides it.
+#[derive(Debug)]
+pub struct ReplaySession {
+    report: Report,
+    boundaries: Vec<u64>,
+    held: BTreeMap<u64, HeldCheckpoint>,
+    generation: String,
+}
+
+impl ReplaySession {
+    /// Opens the package: the ONE admission (the verifier's own
+    /// sequence — the same door the agent CLI drives), the bounded
+    /// ambiguity-checked listing (the same inspection the seek door
+    /// runs), and every owned checkpoint's bytes held through the
+    /// door's own one-handle bounded read. A checkpoint read failure
+    /// is DEFERRED to the anchor — the door-parity law: the door
+    /// only touches a checkpoint when a seek anchors on it, so the
+    /// recorded open-time failure replays there (same class), and a
+    /// boundary no seek would anchor on never fails the open.
+    ///
+    /// # Errors
+    ///
+    /// Only filesystem errors reaching the report or the checkpoint
+    /// directory itself; every admission divergence the package
+    /// carries is the returned [`SeekVerdict`], never an error.
+    pub fn open(root: &Path) -> std::io::Result<Result<ReplaySession, SeekVerdict>> {
+        let report = match load_and_admit(root)? {
+            Ok(report) => report,
+            Err(verdict) => return Ok(Err(SeekVerdict::Admission(verdict))),
+        };
+        let boundaries = match inspect_checkpoint_dir(root)? {
+            ListingInspection::Ok { boundaries } => boundaries,
+            ListingInspection::Ambiguous { tick, files } => {
+                return Ok(Err(SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::Ambiguous { tick, files },
+                }));
+            }
+            ListingInspection::OwnedFlood { count } => {
+                return Ok(Err(SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::OwnedFlood {
+                        count,
+                        max: CHECKPOINT_OWNED_BOUND,
+                    },
+                }));
+            }
+        };
+        let mut held = BTreeMap::new();
+        for &boundary in &boundaries {
+            let path = checkpoint_path(root, boundary);
+            let file = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("checkpoint")
+                .to_owned();
+            let state = match read_checkpoint_file(&path, boundary, &file) {
+                Ok(Ok(bytes)) => HeldCheckpoint::Bytes(bytes),
+                Ok(Err(refusal)) => HeldCheckpoint::Refused(refusal),
+                Err(error) => HeldCheckpoint::Unreadable(error.kind(), error.to_string()),
+            };
+            held.insert(boundary, state);
+        }
+        let generation = generation_identity(&report, &held);
+        Ok(Ok(ReplaySession {
+            report,
+            boundaries,
+            held,
+            generation,
+        }))
+    }
+
+    /// The report's own tick count — the timeline's length (the D5
+    /// ruling: "derive length from the report"; the controller never
+    /// infers it from the markers or the last verdict).
+    #[must_use]
+    pub fn total_ticks(&self) -> u64 {
+        self.report.total_ticks
+    }
+
+    /// The retained boundaries, ascending (the readable markers).
+    #[must_use]
+    pub fn boundaries(&self) -> &[u64] {
+        &self.boundaries
+    }
+
+    /// The generation identity (the ruling's "expose its identity"):
+    /// the deterministic digest over the admitted state. Two opens
+    /// of the same package produce the same identity (the
+    /// cross-process determinism witness pins it); a changed package
+    /// re-opened yields a different one.
+    #[must_use]
+    pub fn generation_hex(&self) -> &str {
+        &self.generation
+    }
+
+    /// Seeks to `target` over the held generation (the
+    /// uncancellable convenience form of [`ReplaySession::
+    /// seek_cancellable`]).
+    ///
+    /// # Errors
+    ///
+    /// Only the replayed open-time checkpoint failure for an anchor
+    /// the session could not hold (the door-parity class); every
+    /// divergence the generation carries is the returned verdict.
+    pub fn seek(&self, target: u64) -> std::io::Result<SeekVerdict> {
+        match self.seek_cancellable(target, |_| false)? {
+            Some(verdict) => Ok(verdict),
+            None => unreachable!("the constant-false hook never cancels"),
+        }
+    }
+
+    /// The cancellable seek (the D5 ruling's in-flight cancellation):
+    /// `cancelled` is consulted at the request door and per replay
+    /// batch (the tick) — a cancellation mid-replay yields NO verdict
+    /// (`None`), never a partial Match; the caller's position stands.
+    ///
+    /// # Errors
+    ///
+    /// Only the replayed open-time checkpoint failure for an anchor
+    /// the session could not hold (the door-parity class).
+    pub fn seek_cancellable(
+        &self,
+        target: u64,
+        cancelled: impl Fn(u64) -> bool,
+    ) -> std::io::Result<Option<SeekVerdict>> {
+        if target == 0 || target > self.report.total_ticks {
+            return Ok(Some(SeekVerdict::Target {
+                requested: target,
+                total: self.report.total_ticks,
+            }));
+        }
+        let Some(boundary) = self.boundaries.iter().copied().rfind(|b| *b <= target) else {
+            let anchor = SeekAnchor {
+                session: PlaySession::start(self.report.snapshot),
+                from_tick: 0,
+            };
+            return Ok(Some(
+                match seek_core(&self.report, anchor, target, &cancelled) {
+                    SeekOutcome::Verdict(verdict) => verdict,
+                    SeekOutcome::Cancelled => return Ok(None),
+                },
+            ));
+        };
+        let anchor = match self.held.get(&boundary) {
+            Some(HeldCheckpoint::Bytes(bytes)) => {
+                // The refusal's file name rides the writer's exact
+                // spelling (the same string the door's path carries).
+                let file = format!("checkpoint-{boundary}.bin");
+                match restore_checkpoint(boundary, bytes, &file) {
+                    Ok(session) => SeekAnchor {
+                        session,
+                        from_tick: boundary,
+                    },
+                    Err(detail) => return Ok(Some(SeekVerdict::Checkpoint { detail })),
+                }
+            }
+            Some(HeldCheckpoint::Refused(detail)) => {
+                return Ok(Some(SeekVerdict::Checkpoint {
+                    detail: detail.clone(),
+                }));
+            }
+            Some(HeldCheckpoint::Unreadable(kind, message)) => {
+                return Err(std::io::Error::new(*kind, message.clone()));
+            }
+            None => unreachable!("every inspected boundary is held at open"),
+        };
+        Ok(Some(
+            match seek_core(&self.report, anchor, target, &cancelled) {
+                SeekOutcome::Verdict(verdict) => verdict,
+                SeekOutcome::Cancelled => return Ok(None),
+            },
+        ))
+    }
+}
+
+/// The generation identity (the ruling's "expose its identity"): a
+/// deterministic digest over the ADMITTED state — the report's own
+/// fields in fixed order (the Encoder's wire discipline: f32 axes as
+/// bit patterns, i8 axes as their two's-complement bits, no float
+/// formatting, no clocks, no paths) + every owned boundary's held
+/// state (bytes digest / typed refusal / io failure, ascending by
+/// tick). Two opens of the same package produce the byte-identical
+/// identity (the determinism witness pins it across processes); the
+/// identity names the admitted generation a session's answers are
+/// attributed to.
+fn generation_identity(report: &Report, held: &BTreeMap<u64, HeldCheckpoint>) -> String {
+    let mut encoder = engine_core::Encoder::new();
+    encoder.write_str(REPLAY_GENERATION_DOMAIN);
+    encoder.write_u32(report.format);
+    encoder.write_str(&report.build_version);
+    encoder.write_str(&report.trace_algo);
+    encoder.write_str(&report.dynamics_algo);
+    encoder.write_str(&report.commit);
+    encoder.write_str(&report.tree);
+    encoder.write_str(&report.provenance);
+    encoder.write_u32(report.tick_hz);
+    encoder.write_u64(report.total_ticks);
+    for axis in report.snapshot {
+        encoder.write_u32(axis.to_bits());
+    }
+    for asset in &report.assets {
+        encoder.write_str(&asset.name);
+        encoder.write_str(&asset.sha256_hex);
+    }
+    for segment in &report.segments {
+        encoder.write_u64(segment.ticks);
+        encoder.write_u8(segment.intent.forward as u8);
+        encoder.write_u8(segment.intent.strafe as u8);
+        encoder.write_u8(u8::from(segment.intent.jump_pressed));
+        encoder.write_u8(u8::from(segment.intent.sprint));
+        encoder.write_u32(segment.intent.look.0.to_bits());
+        encoder.write_u32(segment.intent.look.1.to_bits());
+    }
+    for row in &report.ticks {
+        encoder.write_u64(row.tick);
+        encoder.write_str(&row.trace);
+        encoder.write_str(&row.dynamics);
+    }
+    for (boundary, state) in held {
+        encoder.write_u64(*boundary);
+        match state {
+            HeldCheckpoint::Bytes(bytes) => {
+                encoder.write_u8(1);
+                encoder.write_bytes(&sha256::digest(bytes));
+            }
+            HeldCheckpoint::Refused(detail) => {
+                encoder.write_u8(2);
+                encoder.write_str(&format!("{detail:?}"));
+            }
+            HeldCheckpoint::Unreadable(kind, message) => {
+                encoder.write_u8(3);
+                encoder.write_str(&format!("{kind:?} {message}"));
+            }
+        }
+    }
+    let digest = sha256::digest(&encoder.into_bytes());
+    crate::replay_report::sha256_hex_of_digest(&digest)
 }
 
 #[cfg(test)]
@@ -2646,12 +3182,13 @@ mod tests {
     /// selection asserted at every rung (foreign never selected,
     /// ticks ascending, exactly the created set), the missing
     /// directory and malformed-name classes asserted, the
-    /// duplicate-tick ambiguity OBSERVED (two engine-owned names
-    /// claiming one tick both enumerate — printed, never silently
-    /// resolved), and the ownership predicate's reset behavior
-    /// re-proven (foreign survive, owned pruned). Cold means
-    /// first-touch in this process on the freshly written
-    /// directory; warm is the median of seven (the pod cannot
+    /// duplicate-tick ambiguity's RESOLUTION asserted (the writer's
+    /// exact spellings select a tick once; the alias form is ignored —
+    /// the D4 ruling; the doors' typed enforcement rides the
+    /// `the_ambiguous_directory…` witness), and the ownership
+    /// predicate's reset behavior re-proven (foreign survive, owned
+    /// pruned). Cold means first-touch in this process on the freshly
+    /// written directory; warm is the median of seven (the pod cannot
     /// force a dentry-cache eviction — the disclosed observational
     /// limit).
     #[test]
@@ -2717,12 +3254,16 @@ mod tests {
             "no malformed name is engine-owned"
         );
 
-        // THE DUPLICATE-TICK AMBIGUITY (observed for the proposal,
-        // never silently resolved here): the name grammar accepts
-        // leading zeros, so two engine-owned names can claim one
-        // tick — both enumerate, and the listing carries the tick
-        // twice. The recorder never writes this shape; a hostile or
-        // hand-edited directory can.
+        // THE DUPLICATE-TICK AMBIGUITY (the inventory's sub-item,
+        // RESOLVED by the bigzip D4 ruling — the pin moves with it):
+        // the name grammar accepts leading zeros, so a hostile or
+        // hand-edited directory can carry two names claiming one
+        // tick. The writer's EXACT spellings now own the listing —
+        // `checkpoint-7.bin` selects tick 7 ONCE; the alias form
+        // (`checkpoint-007.bin`) is ignored, never enumerated, never
+        // selected. The ambiguity the directory carries is DETECTED
+        // typed at the decision doors (the `the_ambiguous_directory…`
+        // witness carries the enforcement), never silently resolved.
         let root = fresh_dir("l5l6-duplicate-tick");
         let dir = root.join(CHECKPOINT_DIR);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2730,9 +3271,9 @@ mod tests {
         std::fs::write(dir.join("checkpoint-007.bin"), LISTING_FILLER).unwrap();
         assert_eq!(
             retained_checkpoints(&root),
-            vec![7, 7],
-            "both engine-owned spellings of tick 7 enumerate (the ambiguity \
-             the proposal must rule on)"
+            vec![7],
+            "the writer's exact spelling selects tick 7 once (the alias is \
+             ignored — the D4 ruling resolved the inventory's sub-item)"
         );
 
         // The ownership predicate's reset behavior re-proven beside
@@ -2790,367 +3331,13 @@ mod tests {
         );
     }
 
-    // ------------------------------------------------------------------
-    // THE C2 TIMELINE MOCKUP (the owner's 2026-12-19 overnight
-    // handoff §4's second row — the READ-ONLY timeline design,
-    // returned BEFORE any broad live UI work): a focused, test-only
-    // interaction prototype over the SAME seek + divergence surface
-    // the CLI exposes to agents (`verify_seek` — the controller
-    // drives the REAL door, zero production bytes), plus the
-    // session-cache prototype the design proposes (admit ONCE per
-    // package open — the C4 measurement showed every seek re-runs
-    // the whole admission, the asset re-hash dominating). The
-    // keyboard model, the current/requested ticks, the checkpoint
-    // markers, the visible progress, the cancellation semantics
-    // (request coalescing + Esc), and the first-divergence marker
-    // are exercised headlessly; the design + integration plan live
-    // at `docs/engineering-excellence/C2-REPLAY-TIMELINE.md`.
-    // ------------------------------------------------------------------
-
-    /// One timeline keypress (the mockup's whole input vocabulary —
-    /// the design's keyboard map; every control deterministic).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum TimelineKey {
-        StepForward,
-        StepBack,
-        NextMarker,
-        Home,
-        End,
-        Goto(u64),
-        Esc,
-    }
-
-    /// The timeline controller's state (the design's model): the
-    /// current position (the last COMPLETED seek), the requested
-    /// target (the in-flight or superseded request), the marker set
-    /// (the retained boundaries, cached at open), and the first
-    /// divergence the surface reported (never advanced past).
-    struct TimelineMockup {
-        total: u64,
-        markers: Vec<u64>,
-        current: u64,
-        requested: Option<u64>,
-        last_seek: Option<SeekVerdict>,
-        divergence: Option<(u64, Vec<String>)>,
-    }
-
-    impl TimelineMockup {
-        /// Opens a package timeline: the retained markers read ONCE
-        /// (the controller's own cache; the seek door still re-walks
-        /// the directory today — the design's noted seam).
-        fn open(root: &Path) -> Self {
-            TimelineMockup {
-                total: crate::replay_report::TOTAL_TICKS,
-                markers: retained_checkpoints(root),
-                current: 0,
-                requested: None,
-                last_seek: None,
-                divergence: None,
-            }
-        }
-
-        /// Renders the timeline strip (the design's visible surface,
-        /// deterministic): markers `|`, the current position `c`,
-        /// the requested target `r`, the first divergence `X`.
-        fn render(&self) -> String {
-            const WIDTH: u64 = 71;
-            let at = |tick: u64| (tick * (WIDTH - 1) / self.total.max(1)).clamp(0, WIDTH - 1);
-            let mut cells = vec![b'.'; WIDTH as usize];
-            for &marker in &self.markers {
-                cells[at(marker) as usize] = b'|';
-            }
-            if let Some((tick, _)) = self.divergence {
-                cells[at(tick) as usize] = b'X';
-            }
-            if let Some(requested) = self.requested {
-                cells[at(requested) as usize] = b'r';
-            }
-            // The current position paints LAST (the seek completed;
-            // the marker stays visible elsewhere).
-            if self.current > 0 {
-                cells[at(self.current) as usize] = b'c';
-            }
-            cells.into_iter().map(|cell| cell as char).collect()
-        }
-
-        /// Applies one keypress (the design's controller law): a
-        /// new request SUPERSEDES any in-flight one (coalescing —
-        /// the scrub never queues), Esc cancels the pending request
-        /// (the completed position stands), and the movement keys
-        /// derive their target from the CURRENT position.
-        fn press(&mut self, key: TimelineKey) {
-            let requested = match key {
-                TimelineKey::StepForward => Some(self.current.saturating_add(1).min(self.total)),
-                TimelineKey::StepBack => Some(self.current.saturating_sub(1).max(1)),
-                TimelineKey::NextMarker => self
-                    .markers
-                    .iter()
-                    .copied()
-                    .find(|&marker| marker > self.current)
-                    .or(Some(self.total)),
-                TimelineKey::Home => Some(1),
-                TimelineKey::End => Some(self.total),
-                TimelineKey::Goto(tick) => Some(tick),
-                TimelineKey::Esc => None,
-            };
-            self.requested = requested;
-        }
-
-        /// Runs the pending seek through the REAL door (`verify_seek`
-        /// — the same surface the CLI's `--replay-seek` exposes to
-        /// agents: people and agents get the same answer), applying
-        /// the controller law to the verdict: Match advances the
-        /// current position; a divergence pins the marker and never
-        /// advances past it; a refused target leaves the completed
-        /// position standing (the read-only surface's own refusal).
-        fn run_pending(&mut self, root: &Path) {
-            let Some(target) = self.requested else {
-                return;
-            };
-            let verdict = verify_seek(root, target).expect("the package reads");
-            match &verdict {
-                SeekVerdict::Match { sought_tick, .. } => {
-                    self.current = *sought_tick;
-                }
-                SeekVerdict::Execution { first_tick, .. } => {
-                    // The first-divergence marker: pinned, never
-                    // advanced past (the rows after it are not
-                    // trustworthy for this package).
-                    self.divergence = Some((*first_tick, verdict.output_lines()));
-                    self.current = self.current.min(first_tick.saturating_sub(1));
-                }
-                SeekVerdict::Target { .. } | SeekVerdict::Admission(_) => {
-                    // The refused request leaves the completed
-                    // position standing (the strip keeps its `c`).
-                }
-                SeekVerdict::Checkpoint { .. } => {}
-            }
-            self.last_seek = Some(verdict);
-            self.requested = None;
-        }
-
-        /// THE SESSION-CACHE PROTOTYPE (the design's proposed seam,
-        /// measured against the real door): admit the package ONCE,
-        /// then seek per target WITHOUT re-running the admission —
-        /// the anchor + validation + replay loop exactly as
-        /// `verify_seek` drives it, over the CACHED report. The
-        /// repeated-work answer the C4 measurement quantified, in
-        /// controller form (the production seam returns for
-        /// ratification; this prototype never ships).
-        fn cached_seek(root: &Path, report: &Report, target: u64) -> SeekVerdict {
-            if target == 0 || target > report.total_ticks {
-                return SeekVerdict::Target {
-                    requested: target,
-                    total: report.total_ticks,
-                };
-            }
-            let anchor = match seek_anchor(root, report.snapshot, target) {
-                Ok(Ok(anchor)) => anchor,
-                Ok(Err(detail)) => return SeekVerdict::Checkpoint { detail },
-                Err(error) => panic!("the package's checkpoint reads: {error}"),
-            };
-            if anchor.from_tick >= 1 {
-                let row = &report.ticks[(anchor.from_tick - 1) as usize];
-                let trace = anchor.session.fingerprint_hex();
-                let dynamics = dynamics_digest(&anchor.session);
-                if trace != row.trace || dynamics != row.dynamics {
-                    return SeekVerdict::Execution {
-                        first_tick: anchor.from_tick,
-                        trace: (trace != row.trace).then(|| (row.trace.clone(), trace)),
-                        dynamics: (dynamics != row.dynamics)
-                            .then(|| (row.dynamics.clone(), dynamics)),
-                        look: None,
-                    };
-                }
-                let Some(expected) = continuation_at(report, anchor.from_tick) else {
-                    return SeekVerdict::Admission(Verdict::Schema {
-                        detail: crate::replay_report::SchemaRefusal::Malformed {
-                            line: crate::replay_report::MalformedLine {
-                                line_number: 0,
-                                reason: "the segment table does not cover every tick".to_owned(),
-                            },
-                        },
-                    });
-                };
-                let actual = anchor.session.driver_continuation();
-                let look_diverged = actual.yaw.to_bits() != expected.yaw.to_bits()
-                    || actual.pitch.to_bits() != expected.pitch.to_bits()
-                    || actual.pending_look.0.to_bits() != expected.pending_look.0.to_bits()
-                    || actual.pending_look.1.to_bits() != expected.pending_look.1.to_bits()
-                    || actual.pending_jump != expected.pending_jump
-                    || actual.hold_scripted_pose != expected.hold_scripted_pose
-                    || actual.record_trace != expected.record_trace;
-                if look_diverged {
-                    return SeekVerdict::Execution {
-                        first_tick: anchor.from_tick,
-                        trace: None,
-                        dynamics: None,
-                        look: Some((continuation_hex(&expected), continuation_hex(&actual))),
-                    };
-                }
-            }
-            let mut session = anchor.session;
-            let from = anchor.from_tick as usize;
-            let to = target as usize;
-            for row in &report.ticks[from..to] {
-                let Some(intent) = intent_at(report, row.tick - 1) else {
-                    return SeekVerdict::Admission(Verdict::Schema {
-                        detail: crate::replay_report::SchemaRefusal::Malformed {
-                            line: crate::replay_report::MalformedLine {
-                                line_number: 0,
-                                reason: "the segment table does not cover every tick".to_owned(),
-                            },
-                        },
-                    });
-                };
-                session.run_scripted(1, |_| intent);
-                let trace = session.fingerprint_hex();
-                let dynamics = dynamics_digest(&session);
-                let trace_diverged = trace != row.trace;
-                let dynamics_diverged = dynamics != row.dynamics;
-                if trace_diverged || dynamics_diverged {
-                    return SeekVerdict::Execution {
-                        first_tick: row.tick,
-                        trace: trace_diverged.then(|| (row.trace.clone(), trace)),
-                        dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
-                        look: None,
-                    };
-                }
-            }
-            SeekVerdict::Match {
-                build_version: report.build_version.clone(),
-                revision_line: format!(
-                    "revision: commit={} tree={} provenance={}",
-                    report.commit, report.tree, report.provenance
-                ),
-                assets: report.assets.len(),
-                sought_tick: target,
-                from_checkpoint: anchor.from_tick,
-                replayed_ticks: target - anchor.from_tick,
-            }
-        }
-    }
-
-    /// The timeline keyboard script (the design's interaction
-    /// mockup): the controls drive the REAL seek surface over the
-    /// canonical package, the strip renders the markers, the
-    /// current/requested positions, and the progress fields the
-    /// Match verdict carries; the coalescing law (a new request
-    /// supersedes; Esc cancels the pending, never the completed)
-    /// is asserted at every step.
-    #[test]
-    fn the_timeline_mockup_drives_the_real_seek_surface() {
-        let root = fresh_dir("c2-mockup");
-        crate::replay_report::record_canonical_package(&root)
-            .expect("the canonical package records");
-        let mut timeline = TimelineMockup::open(&root);
-        assert_eq!(timeline.markers, vec![90, 120, 150, 180, 210]);
-        assert_eq!(timeline.total, 210);
-
-        // Home: the first tick (anchored at the report's own
-        // snapshot — below every retained boundary).
-        timeline.press(TimelineKey::Home);
-        timeline.run_pending(&root);
-        assert_eq!(timeline.current, 1);
-        match &timeline.last_seek {
-            Some(SeekVerdict::Match {
-                from_checkpoint,
-                replayed_ticks,
-                ..
-            }) => {
-                assert_eq!(
-                    *from_checkpoint, 0,
-                    "below-window: the tick-0 snapshot anchors"
-                );
-                assert_eq!(*replayed_ticks, 1);
-            }
-            other => panic!("the home seek matches (got {other:?})"),
-        }
-
-        // StepForward x4 then NextMarker: the position advances to
-        // the FIRST retained boundary (the marker hop).
-        for _ in 0..4 {
-            timeline.press(TimelineKey::StepForward);
-            timeline.run_pending(&root);
-        }
-        assert_eq!(timeline.current, 5);
-        timeline.press(TimelineKey::NextMarker);
-        timeline.run_pending(&root);
-        assert_eq!(
-            timeline.current, 90,
-            "the marker hop lands on the first boundary"
-        );
-
-        // A coalesced scrub: three rapid requests, only the LAST
-        // runs (the superseded requests never execute).
-        timeline.press(TimelineKey::Goto(100));
-        timeline.press(TimelineKey::Goto(110));
-        timeline.press(TimelineKey::Goto(119));
-        timeline.run_pending(&root);
-        assert_eq!(timeline.current, 119);
-        match &timeline.last_seek {
-            Some(SeekVerdict::Match {
-                from_checkpoint,
-                replayed_ticks,
-                ..
-            }) => {
-                assert_eq!(
-                    *from_checkpoint, 90,
-                    "in-window: the nearest boundary anchors"
-                );
-                assert_eq!(*replayed_ticks, 29, "the visible progress: 29 of 210");
-            }
-            other => panic!("the scrub seek matches (got {other:?})"),
-        }
-
-        // Esc cancels the PENDING request; the completed position
-        // stands (the strip keeps its current cell).
-        timeline.press(TimelineKey::Goto(180));
-        timeline.press(TimelineKey::Esc);
-        assert_eq!(timeline.requested, None, "Esc cancels the pending request");
-        timeline.run_pending(&root);
-        assert_eq!(
-            timeline.current, 119,
-            "the cancelled request never executes"
-        );
-
-        // The strip: markers, the current position (the requested
-        // cell clears once the seek completes).
-        let strip = timeline.render();
-        assert!(strip.contains('c'), "the strip shows the current position");
-        assert!(!strip.contains('r'), "no pending request remains");
-        assert_eq!(strip.matches('|').count(), 5, "the five markers render");
-        assert!(!strip.contains('X'), "no divergence on the honest package");
-
-        // End: the total; StepBack from the end.
-        timeline.press(TimelineKey::End);
-        timeline.run_pending(&root);
-        assert_eq!(timeline.current, 210);
-        timeline.press(TimelineKey::StepBack);
-        timeline.run_pending(&root);
-        assert_eq!(timeline.current, 209);
-
-        // A refused target (outside the report's own range) leaves
-        // the completed position standing.
-        timeline.press(TimelineKey::Goto(211));
-        timeline.run_pending(&root);
-        assert!(
-            matches!(timeline.last_seek, Some(SeekVerdict::Target { .. })),
-            "the out-of-range target refuses typed"
-        );
-        assert_eq!(
-            timeline.current, 209,
-            "the refusal never moves the position"
-        );
-    }
-
-    /// THE READ-ONLY LAW (the design's scrubbing proof): a full
-    /// scrub — every tick 1..=210, the boundaries, and refused
-    /// targets — leaves the package BYTE-IDENTICAL on disk (every
-    /// file's digest + the file set, before vs after), and the
-    /// seeks' cold/warm latencies measure for both the real door
-    /// (admission per seek) and the session-cache prototype (admit
-    /// once) — the repeated-work answer in controller form.
+    /// THE READ-ONLY LAW (the design's scrubbing proof, carried onto
+    /// the production session): a full scrub — every tick 1..=210, the
+    /// boundaries, and refused targets — leaves the package
+    /// BYTE-IDENTICAL on disk (every file's digest + the file set,
+    /// before vs after), and the seeks' cold/warm latencies measure
+    /// for both the real door (admission per seek) and the session
+    /// (admit once) — the repeated-work answer in production form.
     #[test]
     fn scrubbing_leaves_the_package_unchanged_and_measures_the_seeks() {
         let root = fresh_dir("c2-scrub");
@@ -3194,8 +3381,12 @@ mod tests {
         assert_eq!(before.len(), 7, "the canonical package's seven files");
 
         // THE SCRUB: every tick, plus the refused out-of-range
-        // targets (the full interaction surface). Both doors.
-        let report = crate::replay_report::load_and_admit(&root)
+        // targets (the full interaction surface). Both doors: the
+        // real door (admission per seek) and the PRODUCTION session
+        // (admit once — the C2 prototype's cached_seek converted; the
+        // verdict-equality battery in the B4 section pins the same
+        // law at every target).
+        let session = ReplaySession::open(&root)
             .unwrap()
             .expect("the package admits");
         let mut cold_door_ns = 0u128;
@@ -3205,12 +3396,12 @@ mod tests {
             let door = verify_seek(&root, target).unwrap();
             cold_door_ns += started.elapsed().as_nanos();
             let started = Instant::now();
-            let cached = TimelineMockup::cached_seek(&root, &report, target);
+            let cached = session.seek(target).unwrap();
             cold_cached_ns += started.elapsed().as_nanos();
             assert_eq!(
                 door.output_lines(),
                 cached.output_lines(),
-                "the cached prototype answers IDENTICALLY at target {target} \
+                "the session answers IDENTICALLY at target {target} \
                  (people and agents get the same answer either way)"
             );
             assert_eq!(door.exit_code(), 0);
@@ -3218,6 +3409,10 @@ mod tests {
         for refused in [0u64, 211, u64::MAX] {
             assert!(matches!(
                 verify_seek(&root, refused).unwrap(),
+                SeekVerdict::Target { .. }
+            ));
+            assert!(matches!(
+                session.seek(refused).unwrap(),
                 SeekVerdict::Target { .. }
             ));
         }
@@ -3242,7 +3437,7 @@ mod tests {
                 let _ = verify_seek(&root, target).unwrap();
                 door_total += started.elapsed().as_nanos();
                 let started = Instant::now();
-                let _ = TimelineMockup::cached_seek(&root, &report, target);
+                let _ = session.seek(target).unwrap();
                 cached_total += started.elapsed().as_nanos();
             }
             *door_sample = door_total / classes.len() as u128;
@@ -3250,9 +3445,9 @@ mod tests {
         }
         println!(
             "C2 scrub: 210 targets both doors, every verdict identical, the \
-             package byte-identical; cold sweep totals door={}ns cached={}ns; \
-             warm-median 4-class door={}ns cached={}ns (the admission's \
-             per-seek share is the repeated work the session cache removes)",
+             package byte-identical; cold sweep totals door={}ns session={}ns; \
+             warm-median 4-class door={}ns session={}ns (the admission's \
+             per-seek share is the repeated work the session removes)",
             cold_door_ns,
             cold_cached_ns,
             median_of(&mut warm_door),
@@ -3260,12 +3455,14 @@ mod tests {
         );
     }
 
-    /// THE FIRST-DIVERGENCE MARKER (the design's stop law): a
-    /// doctored anchor (the R02 policy byte at checkpoint-90's
-    /// offset 333) surfaces as the Execution verdict AT the
-    /// boundary in the driver-look domain — the strip pins `X` at
-    /// tick 90, the controller NEVER advances past it, and the
-    /// divergence's domains are carried for display.
+    /// THE FIRST-DIVERGENCE MARKER (the design's stop law, carried
+    /// onto the production controller): a doctored anchor (the R02
+    /// policy byte at checkpoint-90's offset 333) surfaces as the
+    /// Execution verdict AT the boundary in the driver-look domain —
+    /// the strip pins `X` at tick 90, the controller NEVER advances
+    /// past it, and the divergence's domains are carried for display.
+    /// The doctoring PRECEDES the open (the session holds the admitted
+    /// generation — zero disk contact after open).
     #[test]
     fn the_first_divergence_marker_pins_the_divergent_tick() {
         let root = fresh_dir("c2-divergence");
@@ -3278,13 +3475,14 @@ mod tests {
         doctored[at] = 0;
         std::fs::write(checkpoint_path(&root, 90), &doctored).unwrap();
 
-        let mut timeline = TimelineMockup::open(&root);
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the doctored package still admits (the anchor is post-admission)");
+        let mut timeline = crate::timeline::TimelineController::open(session);
+        use crate::timeline::TimelineKey;
         timeline.press(TimelineKey::Goto(100));
-        timeline.run_pending(&root);
-        let (tick, lines) = timeline
-            .divergence
-            .clone()
-            .expect("the doctored anchor diverges");
+        timeline.run_pending();
+        let (tick, lines) = timeline.divergence().expect("the doctored anchor diverges");
         assert_eq!(
             tick, 90,
             "the first divergent tick is the anchor's boundary"
@@ -3294,11 +3492,12 @@ mod tests {
             "the divergence's domain is carried for display: {lines:?}"
         );
         assert!(
-            timeline.current < 90,
+            timeline.displayed() < 90,
             "the controller never advances past the marker"
         );
         assert_eq!(
-            timeline.current, 0,
+            timeline.displayed(),
+            0,
             "the completed position is the pre-marker state"
         );
         let strip = timeline.render();
@@ -3314,32 +3513,653 @@ mod tests {
         // pass; targets anchored at honest boundaries verify their
         // own windows independently, the design's recorded trade).
         timeline.press(TimelineKey::Goto(119));
-        timeline.run_pending(&root);
+        timeline.run_pending();
         assert_eq!(
-            timeline.divergence.as_ref().map(|(tick, _)| *tick),
+            timeline.divergence().map(|(tick, _)| tick),
             Some(90),
             "the window seek reports the same first divergence"
         );
-        assert_eq!(timeline.current, 0, "the marker still bounds the position");
+        assert_eq!(
+            timeline.displayed(),
+            0,
+            "the marker still bounds the position"
+        );
 
-        // The anti-drift pin on the divergence path: the cached
-        // prototype answers IDENTICALLY to the real door on the
-        // doctored package too (the scrub battery pins the Match
-        // path; this pins Execution — the prototype can never
-        // silently drift from the surface it prototypes).
-        let report = crate::replay_report::load_and_admit(&root)
+        // The anti-drift pin on the divergence path: the session
+        // answers IDENTICALLY to the real door on the doctored
+        // package too (the scrub battery pins the Match path; the
+        // B4 section's pin carries Execution — the session can never
+        // silently drift from the surface it shares its core with).
+        // A second open rides the comparison (the first session is
+        // the controller's — the generation is deterministic across
+        // opens, the identity witness pins it).
+        let verification = ReplaySession::open(&root)
             .unwrap()
-            .expect("the doctored package still admits (the anchor is post-admission)");
+            .expect("the doctored package still admits");
         for target in [90u64, 91, 100, 119] {
             let door = verify_seek(&root, target).unwrap();
-            let cached = TimelineMockup::cached_seek(&root, &report, target);
+            let held = verification.seek(target).unwrap();
             assert_eq!(
                 door.output_lines(),
-                cached.output_lines(),
-                "the cached prototype answers identically on the divergence \
+                held.output_lines(),
+                "the session answers identically on the divergence \
                  path at target {target}"
             );
             assert_eq!(door.exit_code(), 6);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // LANE B (the bigzip handoff's D4+D5 charter) — the ADOPTED-ruling
+    // landings' batteries (the #321 RED-first precedent: the RED
+    // candidates at 1b02fe02 landed first, each converted to its
+    // final current-truth assertion by its item's landing). B3 =
+    // exact spellings / alias preservation / ambiguity detection /
+    // bounded enumeration; B4 = the shared read-only session (the C2
+    // prototype's cached_seek converted; the timeline's laws ride
+    // `crate::timeline`).
+    // ------------------------------------------------------------------
+
+    /// THE SESSION ATTRIBUTES ITS ANSWERS TO THE EXPOSED GENERATION
+    /// (the D5 ruling's coherent-immutable-generation arm — the
+    /// asset-swap case the RED witness recorded, now closed): after
+    /// open, swapping the package's asset leaves the session answering
+    /// about the admitted generation (its identity unchanged, its
+    /// verdicts unchanged — ZERO filesystem contact after open), while
+    /// a FRESH open and the fresh door report the disk's CURRENT
+    /// generation (the swap refuses). The pair is no longer incoherent:
+    /// the session never claimed the disk, and the exposed identity
+    /// makes the discrepancy checkable.
+    #[test]
+    fn the_session_attributes_its_answers_to_the_exposed_generation() {
+        let root = fresh_dir("b4-generation");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package admits");
+        let generation = session.generation_hex().to_owned();
+        assert_eq!(generation.len(), 64, "the identity is 64 lowercase hex");
+        assert_eq!(session.seek(200).unwrap().exit_code(), 0);
+
+        // The swap: the copied asset's bytes change under the session.
+        let asset = root
+            .join(crate::replay_report::INPUTS_DIR)
+            .join(crate::replay_report::CANONICAL_ASSET_NAME);
+        std::fs::write(&asset, b"swapped bytes, different content\n").unwrap();
+
+        // The session: the held generation's answers stand — the
+        // identity names the admitted generation, not the disk.
+        assert_eq!(
+            session.generation_hex(),
+            generation,
+            "the identity names the admitted generation"
+        );
+        assert_eq!(
+            session.seek(200).unwrap().exit_code(),
+            0,
+            "the held generation's answers stand"
+        );
+
+        // The fresh door AND a fresh open: the disk's CURRENT
+        // generation refuses the swap.
+        let fresh = verify_seek(&root, 200).unwrap();
+        assert_eq!(
+            fresh.exit_code(),
+            5,
+            "the fresh door refuses the swapped package"
+        );
+        let reopened = ReplaySession::open(&root).unwrap();
+        assert!(
+            matches!(reopened, Err(SeekVerdict::Admission(Verdict::Asset { .. }))),
+            "a fresh open refuses the swapped package: {reopened:?}"
+        );
+
+        // ZERO filesystem contact after open: the package REMOVED —
+        // the session still answers (the held generation), a fresh
+        // open reports the io error.
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            session.seek(200).unwrap().exit_code(),
+            0,
+            "the held generation answers with the disk gone"
+        );
+        assert_eq!(session.generation_hex(), generation);
+        assert!(
+            ReplaySession::open(&root).is_err(),
+            "a fresh open of the removed package is the io error"
+        );
+    }
+
+    /// THE ANTI-DRIFT PIN (the C2 prototype's acceptance test, mounted
+    /// onto the production session — its verdict-equality law carries
+    /// over): the session answers IDENTICALLY to the real door at
+    /// every target — the Match path (all 210, under the shared
+    /// verdict core) and the refused targets — byte for byte. The
+    /// session can never silently drift from the surface it shares
+    /// its core with.
+    #[test]
+    fn the_session_answers_identically_to_the_door_at_every_target() {
+        let root = fresh_dir("b4-anti-drift");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package admits");
+        for target in 1..=TOTAL_TICKS {
+            let door = verify_seek(&root, target).unwrap();
+            let held = session.seek(target).unwrap();
+            assert_eq!(
+                door.output_lines(),
+                held.output_lines(),
+                "the session answers identically at target {target}"
+            );
+            assert_eq!(door.exit_code(), held.exit_code());
+        }
+        for refused in [0u64, TOTAL_TICKS + 1, u64::MAX] {
+            assert_eq!(
+                verify_seek(&root, refused).unwrap().output_lines(),
+                session.seek(refused).unwrap().output_lines(),
+                "the refused targets answer identically at {refused}"
+            );
+        }
+    }
+
+    /// THE ANTI-DRIFT PIN, EXECUTION PATH: the doctored anchor (the
+    /// R02 policy byte at checkpoint-90's offset 333 — the C2 design's
+    /// witness site) — the session answers IDENTICALLY to the real
+    /// door on the divergence path at every target the anchor serves.
+    #[test]
+    fn the_session_answers_identically_on_the_divergence_path() {
+        let root = fresh_dir("b4-divergence-drift");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        let at = wire_offsets(&good).driver_start + 145;
+        assert_eq!(at, 333, "the R02 policy byte's computed site");
+        let mut doctored = good.clone();
+        doctored[at] = 0;
+        std::fs::write(checkpoint_path(&root, 90), &doctored).unwrap();
+
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the doctored package still admits (the anchor is post-admission)");
+        for target in [90u64, 91, 100, 119] {
+            let door = verify_seek(&root, target).unwrap();
+            let held = session.seek(target).unwrap();
+            assert_eq!(
+                door.output_lines(),
+                held.output_lines(),
+                "the session answers identically on the divergence path at target {target}"
+            );
+            assert_eq!(door.exit_code(), 6);
+        }
+    }
+
+    /// THE DOOR-PARITY LAW under a corrupt anchor: a doctored
+    /// checkpoint's bytes ride the session's held state; a seek that
+    /// anchors on it gets the door's own refusal (the shared
+    /// restore_checkpoint), verdict byte-for-byte — and the held-
+    /// REFUSAL arm (the over-ceiling padding) replays the door's own
+    /// typed class. A boundary no seek anchors on never fails the open
+    /// or the seeks above it.
+    #[test]
+    fn the_session_replays_the_door_s_refusal_on_a_corrupt_anchor() {
+        // The truncated anchor: the decoder's truncation class.
+        let root = fresh_dir("b4-corrupt-anchor");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let path = checkpoint_path(&root, 90);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the truncated anchor still holds (its bytes read)");
+        for target in [90u64, 95, 100] {
+            let door = verify_seek(&root, target).unwrap();
+            let held = session.seek(target).unwrap();
+            assert_eq!(
+                door.output_lines(),
+                held.output_lines(),
+                "the corrupt anchor's refusal is byte-identical at target {target}"
+            );
+            assert_eq!(door.exit_code(), 3, "the wire refusal is the schema family");
+        }
+        // 120's window is honest and matches on both doors.
+        let door = verify_seek(&root, 120).unwrap();
+        let held = session.seek(120).unwrap();
+        assert_eq!(door.output_lines(), held.output_lines());
+        assert_eq!(held.exit_code(), 0);
+
+        // The held-REFUSAL arm: a padded checkpoint (over its
+        // boundary-consistent ceiling) refuses at the held read — the
+        // door's own OverBudget class replays at the anchor.
+        let root = fresh_dir("b4-padded-anchor");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let path = checkpoint_path(&root, 90);
+        let bytes = std::fs::read(&path).unwrap();
+        let ceiling = crate::replay_checkpoint::checkpoint_byte_ceiling(90).unwrap();
+        let mut padded = bytes.clone();
+        padded.resize(ceiling as usize + 1, 0);
+        std::fs::write(&path, &padded).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the padded anchor's refusal is held");
+        let door = verify_seek(&root, 90).unwrap();
+        let held = session.seek(90).unwrap();
+        assert_eq!(
+            door.output_lines(),
+            held.output_lines(),
+            "the held refusal replays the door's OverBudget class byte-identically"
+        );
+        assert_eq!(held.exit_code(), 3);
+        assert!(
+            held.output_lines()
+                .iter()
+                .any(|line| line.contains("checkpoint-over-budget")),
+            "the class is named: {:?}",
+            held.output_lines()
+        );
+    }
+
+    /// THE DOOR-PARITY LAW on a directory standing where a checkpoint
+    /// belongs — platform-invariant form (the CI portability fold, run
+    /// 50551262080): the two observation paths differ per platform —
+    /// where the directory's OWN stat exceeds the boundary-consistent
+    /// ceiling (Linux's block-sized directory), the L2 fast refusal
+    /// catches it BEFORE any read and both doors answer the same typed
+    /// verdict; where it does not (macOS/Windows), the read's
+    /// EISDIR-class / the open's access-class surfaces as the SAME io
+    /// error from both (the session replays the open-time failure
+    /// verbatim). Either way THE LAW is the agreement — parity, never
+    /// a silent pass — and the windows anchoring above it are
+    /// untouched Match on every platform.
+    #[test]
+    fn the_session_matches_the_door_on_a_directory_standing_for_a_checkpoint() {
+        let root = fresh_dir("b4-directory-anchor");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let path = checkpoint_path(&root, 90);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the open stands (the directory's failure defers to the anchor)");
+        // Anchoring on it: the doors AGREE — the typed over-budget
+        // verdict (the stat path) or the same io class from both (the
+        // read/open path); the disagreement is the failure.
+        for target in [90u64, 95, 100] {
+            match (verify_seek(&root, target), session.seek(target)) {
+                (Ok(door), Ok(held)) => {
+                    assert_eq!(
+                        door.output_lines(),
+                        held.output_lines(),
+                        "parity at target {target}"
+                    );
+                    assert_eq!(
+                        held.exit_code(),
+                        3,
+                        "the typed refusal is the schema family"
+                    );
+                    assert!(
+                        door.output_lines()
+                            .iter()
+                            .any(|line| line.contains("checkpoint-over-budget")),
+                        "the class the stat decided is named: {:?}",
+                        door.output_lines()
+                    );
+                }
+                (Err(door_err), Err(held_err)) => {
+                    assert_eq!(
+                        door_err.kind(),
+                        held_err.kind(),
+                        "the io classes agree at target {target}"
+                    );
+                    assert_eq!(
+                        door_err.to_string(),
+                        held_err.to_string(),
+                        "the session replays the open-time failure verbatim at target {target}"
+                    );
+                }
+                (Ok(_), Err(_)) | (Err(_), Ok(_)) => {
+                    panic!(
+                        "the doors DISAGREE on the directory at target {target} — parity broken"
+                    );
+                }
+            }
+        }
+        // Windows anchoring above it: untouched, parity Match.
+        for target in [120u64, 200] {
+            assert_eq!(
+                verify_seek(&root, target).unwrap().output_lines(),
+                session.seek(target).unwrap().output_lines(),
+                "parity at target {target}"
+            );
+        }
+    }
+
+    /// THE GENERATION'S DETERMINISM: two independent recordings of
+    /// the canonical package (byte-identical packages — the transfer
+    /// battery's own double-record law) open to the SAME identity;
+    /// re-opening the same package yields it unchanged.
+    #[test]
+    fn the_generation_identity_is_deterministic_across_opens_and_packages() {
+        let first = fresh_dir("b4-gen-first");
+        crate::replay_report::record_canonical_package(&first).unwrap();
+        let second = fresh_dir("b4-gen-second");
+        crate::replay_report::record_canonical_package(&second).unwrap();
+        let a = ReplaySession::open(&first)
+            .unwrap()
+            .expect("admits")
+            .generation_hex()
+            .to_owned();
+        let b = ReplaySession::open(&second)
+            .unwrap()
+            .expect("admits")
+            .generation_hex()
+            .to_owned();
+        assert_eq!(
+            a, b,
+            "two identical recordings share the generation identity"
+        );
+        let reopened = ReplaySession::open(&first)
+            .unwrap()
+            .expect("admits")
+            .generation_hex()
+            .to_owned();
+        assert_eq!(a, reopened, "re-opening yields the identity unchanged");
+    }
+
+    /// THE IN-FLIGHT CANCELLATION LAW (the D5 ruling): the hook is
+    /// consulted at the request door and per replay batch — a
+    /// cancellation mid-replay yields NO verdict (never a partial
+    /// Match); an entry cancellation yields none before any work; the
+    /// empty replay window (the exact-boundary seek) completes with
+    /// its verdict (nothing is in flight).
+    #[test]
+    fn the_cancellable_seek_yields_no_verdict_when_cancelled_mid_replay() {
+        let root = fresh_dir("b4-cancel");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package admits");
+        // Mid-replay: anchor 90, rows 91..=100 — cancel at tick 95.
+        assert!(
+            session
+                .seek_cancellable(100, |tick| tick == 95)
+                .unwrap()
+                .is_none(),
+            "the mid-replay cancellation yields no verdict"
+        );
+        // Entry: cancelled before any work.
+        assert!(
+            session.seek_cancellable(100, |_| true).unwrap().is_none(),
+            "the entry cancellation yields no verdict"
+        );
+        // The constant-false form equals the plain seek.
+        let plain = session.seek(100).unwrap();
+        let hooked = session
+            .seek_cancellable(100, |_| false)
+            .unwrap()
+            .expect("the uncancellable form answers");
+        assert_eq!(plain.output_lines(), hooked.output_lines());
+        // The empty replay window completes (nothing in flight).
+        let exact = session
+            .seek_cancellable(90, |tick| tick == 95)
+            .unwrap()
+            .expect("the empty window completes");
+        assert_eq!(exact.exit_code(), 0);
+        // The entry check reaches the exact-boundary target too.
+        assert!(
+            session
+                .seek_cancellable(90, |tick| tick == 90)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// THE ALIAS LAW (the D4 ruling's B3 — the RED candidate
+    /// converted): the writer's exact spellings own cleanup; the ALIAS
+    /// forms (`checkpoint-+90.bin`, `checkpoint-0090.bin` — the loose
+    /// `u64::from_str` grammar the writer never emits) are PRESERVED,
+    /// never deleted (the finding-C ownership law extended to the
+    /// spellings the ruling names).
+    #[test]
+    fn the_reset_preserves_the_alias_spellings() {
+        let root = fresh_dir("b3-alias-reset");
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        for name in [
+            "checkpoint-90.bin",
+            "checkpoint-+90.bin",
+            "checkpoint-0090.bin",
+        ] {
+            std::fs::write(root.join(CHECKPOINT_DIR).join(name), b"payload").unwrap();
+        }
+        reset_checkpoint_dir(&root).unwrap();
+        let left: Vec<String> = std::fs::read_dir(root.join(CHECKPOINT_DIR))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_str().unwrap().to_owned())
+            .collect();
+        for name in ["checkpoint-+90.bin", "checkpoint-0090.bin"] {
+            assert!(
+                left.iter().any(|kept| kept == name),
+                "reset must PRESERVE the alias {name} (left: {left:?})"
+            );
+        }
+        assert!(
+            !left.iter().any(|kept| kept == "checkpoint-90.bin"),
+            "the writer's exact spelling is the recorder's own artifact and IS cleared"
+        );
+    }
+
+    /// THE LISTING CARRIES NO DUPLICATE TICK (the duplicate-tick
+    /// ambiguity the inventory observed, resolved): `checkpoint-7.bin`
+    /// beside `checkpoint-007.bin` — the exact spelling selects tick
+    /// 7 ONCE; the alias is ignored, never enumerated twice.
+    #[test]
+    fn the_listing_carries_no_duplicate_tick() {
+        let root = fresh_dir("b3-dup-listing");
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        std::fs::write(root.join(CHECKPOINT_DIR).join("checkpoint-7.bin"), b"a").unwrap();
+        std::fs::write(root.join(CHECKPOINT_DIR).join("checkpoint-007.bin"), b"b").unwrap();
+        let listing = retained_checkpoints(&root);
+        assert_eq!(listing, vec![7], "the exact spelling selects tick 7 once");
+    }
+
+    /// THE OWNED-NAME FLOOD, TYPED AND BOUNDED (the proposal's dir(b),
+    /// the ruling's "no unbounded sorting"): past
+    /// [`CHECKPOINT_OWNED_BOUND`] the door refuses typed BEFORE any
+    /// sort; AT the bound the directory is still walkable (the matrix
+    /// at/over — the flood files never open, never replay: they exist
+    /// only to force the enumeration surface).
+    #[test]
+    fn the_owned_name_flood_refuses_typed_at_the_bound() {
+        // The flood files (exact spellings ABOVE the report's own tick
+        // range — never opened, never replayed: they exist only to
+        // force the enumeration surface). The canonical package
+        // carries 5 owned boundaries, so the flood counts are
+        // 59 (total 64 — AT the bound) and 60 (total 65 — OVER).
+        let owned_flood = |root: &Path, count: u64| {
+            let dir = root.join(CHECKPOINT_DIR);
+            for tick in 1_000_000u64..1_000_000 + count {
+                std::fs::write(dir.join(format!("checkpoint-{tick}.bin")), b"flood").unwrap();
+            }
+        };
+        // AT the bound (5 owned + 59 flood = 64): no refusal on the
+        // population — the seek answers from the tick-0 snapshot
+        // (the flood is above the report's own range; nothing anchors
+        // on it).
+        let root = fresh_dir("b3-flood-at");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        owned_flood(&root, CHECKPOINT_OWNED_BOUND as u64 - 5);
+        let verdict = verify_seek(&root, 200).expect("the package reads");
+        assert_eq!(
+            verdict.exit_code(),
+            0,
+            "at the bound the directory is still walkable: {verdict:?}"
+        );
+
+        // OVER the bound (5 owned + 60 flood = 65): typed refusal at
+        // the door — the OwnedFlood class, exit 3, naming the count
+        // and the max.
+        let root = fresh_dir("b3-flood-over");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        owned_flood(&root, CHECKPOINT_OWNED_BOUND as u64 - 4);
+        match verify_seek(&root, 200) {
+            Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::OwnedFlood { count, max },
+            }) => {
+                assert_eq!(count, CHECKPOINT_OWNED_BOUND + 1);
+                assert_eq!(max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the flood refuses as OwnedFlood typed (got {other:?})"),
+        }
+    }
+
+    /// THE ALIAS-ONLY DIRECTORY (the RED candidate converted): the
+    /// sole boundary-90 artifact exists under the ALIAS spelling;
+    /// discovery ignores it (engine-owned = exact spellings only) and
+    /// the seek anchors from the report's own snapshot — the door
+    /// never escapes an io error, and the alias is preserved.
+    #[test]
+    fn the_alias_only_directory_anchors_from_the_snapshot() {
+        let root = fresh_dir("b3-alias-only");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let dir = root.join(CHECKPOINT_DIR);
+        std::fs::rename(
+            dir.join("checkpoint-90.bin"),
+            dir.join("checkpoint-+90.bin"),
+        )
+        .unwrap();
+        match verify_seek(&root, 90) {
+            Ok(SeekVerdict::Match {
+                from_checkpoint,
+                replayed_ticks,
+                ..
+            }) => {
+                assert_eq!(
+                    from_checkpoint, 0,
+                    "the alias is ignored: the snapshot anchors"
+                );
+                assert_eq!(replayed_ticks, 90);
+            }
+            Ok(other) => panic!(
+                "the alias-only directory must anchor and match (got exit {})",
+                other.exit_code()
+            ),
+            Err(error) => {
+                panic!("the door must not escape an io error on an alias-only directory: {error}")
+            }
+        }
+        assert!(
+            dir.join("checkpoint-+90.bin").exists(),
+            "the alias is preserved (never deleted)"
+        );
+    }
+
+    /// THE AMBIGUITY DETECTION (the duplicate-tick ruling's teeth): an
+    /// owned exact spelling beside an alias of the same tick — or two
+    /// aliases of the same tick — refuses TYPED at the door
+    /// (`CheckpointRefusal::Ambiguous`, the sorted claiming files,
+    /// exit 3), never silently resolved. The refusal is deterministic
+    /// across repeated seeks (the same bytes every time).
+    #[test]
+    fn the_ambiguous_directory_refuses_typed_at_the_door() {
+        // Owned beside alias (the inventory's exact shape).
+        let root = fresh_dir("b3-ambiguous-owned-alias");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-+90.bin"),
+            b"alias of boundary 90",
+        )
+        .unwrap();
+        for _ in 0..3 {
+            match verify_seek(&root, 90) {
+                Ok(SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::Ambiguous { tick, files },
+                }) => {
+                    assert_eq!(tick, 90);
+                    assert_eq!(
+                        files,
+                        vec![
+                            "checkpoint-+90.bin".to_owned(),
+                            "checkpoint-90.bin".to_owned()
+                        ],
+                        "the claiming files ride the refusal, sorted"
+                    );
+                }
+                other => panic!("the ambiguity refuses as Ambiguous typed (got {other:?})"),
+            }
+        }
+        // Two aliases, no owned name — still ambiguous (two names
+        // loose-parse to the same tick; the directory is anomalous).
+        let root = fresh_dir("b3-ambiguous-alias-alias");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        std::fs::remove_file(root.join(CHECKPOINT_DIR).join("checkpoint-90.bin")).unwrap();
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-0090.bin"),
+            b"zero-padded",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-+90.bin"),
+            b"explicit-plus",
+        )
+        .unwrap();
+        match verify_seek(&root, 90) {
+            Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::Ambiguous { tick, files },
+            }) => {
+                assert_eq!(tick, 90);
+                assert_eq!(files.len(), 2, "both aliases claim the tick: {files:?}");
+            }
+            other => panic!("the alias pair refuses as Ambiguous typed (got {other:?})"),
+        }
+        // Ambiguity is a DIRECTORY fact, not a target fact: a seek
+        // outside the ambiguous tick's window still refuses (the
+        // directory inspection precedes the anchor either way).
+        assert!(matches!(
+            verify_seek(&root, 200).unwrap(),
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::Ambiguous { .. }
+            }
+        ));
+    }
+
+    /// PRUNE KEEPS OWNED ONLY (the cleanup symmetry): the retention
+    /// prune deletes the oldest OWNED boundaries (the recorder's
+    /// artifacts) and preserves every alias form beside them.
+    #[test]
+    fn the_prune_keeps_owned_only() {
+        let root = fresh_dir("b3-prune-owned");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        // An EXCESS owned boundary (a stale boundary from a longer
+        // previous record — the recorder's own artifact class) + an
+        // alias of a retained boundary. The canonical retention set
+        // is exactly 5, so the excess is the one pruned.
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-60.bin"),
+            b"stale owned boundary",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-+180.bin"),
+            b"alias of boundary 180",
+        )
+        .unwrap();
+        let before = retained_checkpoints(&root);
+        assert_eq!(before, vec![60, 90, 120, 150, 180, 210]);
+        prune_to_retention(&root).unwrap();
+        let after = retained_checkpoints(&root);
+        assert_eq!(
+            after,
+            vec![90, 120, 150, 180, 210],
+            "the excess owned boundary is pruned (the alias never enters the set)"
+        );
+        assert!(
+            !root.join(CHECKPOINT_DIR).join("checkpoint-60.bin").exists(),
+            "the pruned owned file is gone"
+        );
+        assert!(
+            root.join(CHECKPOINT_DIR)
+                .join("checkpoint-+180.bin")
+                .exists(),
+            "the alias survives the prune"
+        );
     }
 }

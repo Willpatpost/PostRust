@@ -235,6 +235,8 @@ fn mode_keyword(token: &str) -> Option<&str> {
         | "--replay-record"
         | "--replay-verify"
         | "--replay-seek"
+        | "--replay-batch"
+        | "--replay-timeline"
         | "--stdin"
         | "--sim"
         | "--demo-persist"
@@ -397,6 +399,23 @@ enum Command {
     ReplaySeek {
         root: PathBuf,
         tick: u64,
+    },
+    /// The D5 ruling's batch door: ONE package open (the shared
+    /// read-only session — the generation identity prints once), then
+    /// every target's verdict over the held generation; the exit code
+    /// is the first non-zero among the seeks' (0 when every target
+    /// matched).
+    ReplayBatch {
+        root: PathBuf,
+        ticks: Vec<u64>,
+    },
+    /// The D5 ruling's keyboard timeline door: a key script from
+    /// stdin drives the timeline controller over the shared session —
+    /// the ONE verdict path (the same answers the agent CLI gets);
+    /// every press answers with the machine-checkable state + the
+    /// fixed-width strip (the fixed-size capture form).
+    ReplayTimeline {
+        root: PathBuf,
     },
     Benchmark(Benchmark),
     PerfSweep {
@@ -639,6 +658,8 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--replay-record" => parse_package_mode(mode, args, true),
         "--replay-verify" => parse_package_mode(mode, args, false),
         "--replay-seek" => parse_seek_mode(mode, args),
+        "--replay-batch" => parse_batch_mode(mode, args),
+        "--replay-timeline" => parse_timeline_mode(mode, args),
         "--benchmark-persistence" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::Persistence))
         }
@@ -808,6 +829,92 @@ fn parse_seek_mode(mode: &str, args: &[String]) -> Result<Command, String> {
         root: PathBuf::from(dir),
         tick,
     })
+}
+
+/// `--replay-batch <package-dir> <tick> [<tick>...]` — the D5 ruling's
+/// batch door: a package directory through the shared value-take, then
+/// ONE OR MORE tick NUMBERs (every token after the directory is a
+/// target — a flag-shaped or non-numeric token refuses loudly, never a
+/// silent ignore; the package modes' own discipline, N-value edition).
+/// At least one target is required. The directory and the targets all
+/// go through the shared value rules; nothing else is accepted.
+fn parse_batch_mode(mode: &str, args: &[String]) -> Result<Command, String> {
+    let position = args
+        .iter()
+        .position(|arg| arg == mode)
+        .expect("the batch mode was selected");
+    let dir = engine_slice::soak_scenario::value_after(mode, args, position)?;
+    let mut ticks = Vec::new();
+    for token in &args[position + 2..] {
+        if token.starts_with("--") {
+            return Err(format!("{mode} requires tick numbers (got flag {token})"));
+        }
+        ticks.push(
+            token
+                .parse::<u64>()
+                .map_err(|_| format!("{mode} requires tick numbers (got {token})"))?,
+        );
+    }
+    if ticks.is_empty() {
+        return Err(format!("{mode} requires at least one tick"));
+    }
+    Ok(Command::ReplayBatch {
+        root: PathBuf::from(dir),
+        ticks,
+    })
+}
+
+/// `--replay-timeline <package-dir>` — the D5 ruling's keyboard
+/// timeline door: one value (the package directory) through the
+/// shared value-take, and NOTHING else (the package modes' own
+/// discipline, one-value edition — a typo'd extra option refuses
+/// loudly, never a silent ignore).
+fn parse_timeline_mode(mode: &str, args: &[String]) -> Result<Command, String> {
+    let position = args
+        .iter()
+        .position(|arg| arg == mode)
+        .expect("the timeline mode was selected");
+    let dir = engine_slice::soak_scenario::value_after(mode, args, position)?;
+    let leftovers: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != position && *index != position + 1)
+        .map(|(_, token)| token.as_str())
+        .collect();
+    if !leftovers.is_empty() {
+        return Err(format!(
+            "{mode} takes exactly one package directory (got {})",
+            leftovers.join(" ")
+        ));
+    }
+    Ok(Command::ReplayTimeline {
+        root: PathBuf::from(dir),
+    })
+}
+
+/// The timeline key script's vocabulary (the D5 ruling's B6): each
+/// stdin line is one keypress — `fwd`, `back`, `marker`, `home`,
+/// `end`, `esc`, `goto <tick>`. Unknown lines refuse precisely (the
+/// door's own refusal line; the script continues — a typo is visible,
+/// never silently swallowed).
+fn parse_timeline_key(line: &str) -> Result<engine_slice::timeline::TimelineKey, String> {
+    match line {
+        "fwd" => Ok(engine_slice::timeline::TimelineKey::StepForward),
+        "back" => Ok(engine_slice::timeline::TimelineKey::StepBack),
+        "marker" => Ok(engine_slice::timeline::TimelineKey::NextMarker),
+        "home" => Ok(engine_slice::timeline::TimelineKey::Home),
+        "end" => Ok(engine_slice::timeline::TimelineKey::End),
+        "esc" => Ok(engine_slice::timeline::TimelineKey::Cancel),
+        _ => {
+            let Some(rest) = line.strip_prefix("goto ") else {
+                return Err(format!("unknown key {line:?}"));
+            };
+            let tick = rest
+                .parse::<u64>()
+                .map_err(|_| format!("goto requires a tick number (got {rest})"))?;
+            Ok(engine_slice::timeline::TimelineKey::Goto(tick))
+        }
+    }
 }
 
 /// `--app` — the SQLite editor-project commands. Every arm's root
@@ -1742,6 +1849,17 @@ Headless modes
                                   checkpoint at or below it, replay forward exactly, and report
                                   (exit 0 match; 3 schema/target/checkpoint; 4 build; 5 asset;
                                   6 execution — the first divergent tick and its domain)
+  --replay-batch <package-dir> <tick> [<tick>...]
+                                  Verify several targets on ONE package open: the shared read-only
+                                  session admits once (the generation identity prints once) and
+                                  every target rides the held generation (exit 0 when every target
+                                  matched; otherwise the first non-zero verdict code)
+  --replay-timeline <package-dir>
+                                  The keyboard timeline on the one verdict path: reads a key script
+                                  from stdin (fwd / back / marker / home / end / esc / goto <tick>)
+                                  and answers each press with the machine-checkable state and the
+                                  fixed-width strip (the fixed-size capture form; `quit` or EOF
+                                  ends the script)
 
 Benchmarks
   --benchmark-render | --benchmark-encounter | --benchmark-persistence
@@ -1875,6 +1993,149 @@ fn main() {
                 Err(error) => {
                     eprintln!("error: reading the package failed: {error}");
                     std::process::exit(1);
+                }
+            }
+        }
+        Command::ReplayBatch { root, ticks } => {
+            // ONE admission per open (the D5 ruling's batch door): the
+            // generation identity prints once; every target's verdict
+            // rides the held generation; the exit code is the FIRST
+            // non-zero among the seeks' (0 when every target matched).
+            match engine_slice::replay_checkpoint::ReplaySession::open(&root) {
+                Ok(Ok(session)) => {
+                    println!("replay-batch: generation {}", session.generation_hex());
+                    println!("replay-batch: targets {}", ticks.len());
+                    let mut exit = 0i32;
+                    for target in &ticks {
+                        match session.seek(*target) {
+                            Ok(verdict) => {
+                                println!("replay-batch: target {target}");
+                                for line in verdict.output_lines() {
+                                    println!("replay-verify: {line}");
+                                }
+                                let code = verdict.exit_code();
+                                if exit == 0 && code != 0 {
+                                    exit = code;
+                                }
+                            }
+                            Err(error) => {
+                                eprintln!("error: reading the package failed: {error}");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                    std::process::exit(exit);
+                }
+                Ok(Err(verdict)) => {
+                    // The open itself refused (admission or the
+                    // directory inspection) — the target list never
+                    // runs; the verdict's own exit code stands.
+                    for line in verdict.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
+                    std::process::exit(verdict.exit_code());
+                }
+                Err(error) => {
+                    eprintln!("error: reading the package failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::ReplayTimeline { root } => {
+            // The keyboard timeline door (the D5 ruling's B6): the
+            // timeline rides the ONE verdict path (the shared session
+            // — the same answers the agent CLI gets). The key script
+            // comes from stdin; every press answers with the
+            // machine-checkable state + the fixed-width strip (the
+            // fixed-size capture form). A non-Match verdict's lines
+            // ride below the state (the divergence/refusal detail is
+            // what an operator reads; a Match is summarized by the
+            // state). `quit` or EOF ends the script; the exit is 0.
+            let session = match engine_slice::replay_checkpoint::ReplaySession::open(&root) {
+                Ok(Ok(session)) => session,
+                Ok(Err(verdict)) => {
+                    for line in verdict.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
+                    std::process::exit(verdict.exit_code());
+                }
+                Err(error) => {
+                    eprintln!("error: reading the package failed: {error}");
+                    std::process::exit(1);
+                }
+            };
+            let mut controller = engine_slice::timeline::TimelineController::open(session);
+            println!(
+                "replay-timeline: opened generation {} total {} markers {}",
+                controller.generation_hex(),
+                controller.total(),
+                controller
+                    .markers()
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            use std::io::BufRead as _;
+            for line in std::io::stdin().lock().lines() {
+                let line = match line {
+                    Ok(line) => line,
+                    Err(error) => {
+                        eprintln!("error: reading the key script failed: {error}");
+                        std::process::exit(1);
+                    }
+                };
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if trimmed == "quit" {
+                    break;
+                }
+                println!("replay-timeline: key {trimmed}");
+                match parse_timeline_key(trimmed) {
+                    Ok(key) => {
+                        controller.press(key);
+                        controller.run_pending();
+                    }
+                    Err(refusal) => {
+                        // The door's own refusal (an unknown key):
+                        // precise, visible, and the script continues.
+                        println!("replay-timeline: refusal: {refusal}");
+                        continue;
+                    }
+                }
+                let verdict_field = match controller.last_verdict() {
+                    Some(verdict) => verdict.exit_code().to_string(),
+                    None => "-".to_owned(),
+                };
+                let divergence_field = match controller.divergence() {
+                    Some((tick, _)) => tick.to_string(),
+                    None => "-".to_owned(),
+                };
+                let requested_field = match controller.requested() {
+                    Some(target) => target.to_string(),
+                    None => "-".to_owned(),
+                };
+                let refusal_field = controller.refusal().unwrap_or("-").to_owned();
+                println!(
+                    "replay-timeline: requested={requested_field} displayed={} verified={} divergence={divergence_field} verdict={verdict_field} refusal={refusal_field}",
+                    controller.displayed(),
+                    controller.verified()
+                );
+                println!("replay-timeline: strip |{}|", controller.render());
+                // A non-Match verdict's lines ride below the state
+                // (the divergence/refusal detail is what an operator
+                // reads; a Match is summarized by the state).
+                if let Some(verdict) = controller.last_verdict().filter(|verdict| {
+                    !matches!(
+                        verdict,
+                        engine_slice::replay_checkpoint::SeekVerdict::Match { .. }
+                    )
+                }) {
+                    for line in verdict.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
                 }
             }
         }
@@ -2379,7 +2640,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, parse_command, parse_fps};
+    use super::{Command, parse_command, parse_fps, parse_timeline_key};
 
     fn argv(list: &[&str]) -> Vec<String> {
         let mut full = vec![String::from("engine-slice")];
@@ -3042,6 +3303,81 @@ mod tests {
             refusal(&["--replay-seek", "pkg", "105", "--extra"])
                 .contains("--replay-seek takes exactly one package directory and one tick")
         );
+    }
+
+    /// The batch door (the D5 ruling): one directory, one or more tick
+    /// NUMBERs, nothing else — every token after the directory is a
+    /// target (a flag-shaped or non-numeric token refuses, naming the
+    /// mode), and at least one target is required.
+    #[test]
+    fn replay_batch_takes_one_directory_and_one_or_more_ticks() {
+        match parse(&["--replay-batch", "some-package", "90", "119", "210"]) {
+            Ok(Command::ReplayBatch { root, ticks }) => {
+                assert_eq!(root, std::path::PathBuf::from("some-package"));
+                assert_eq!(ticks, vec![90, 119, 210]);
+            }
+            Ok(_) => panic!("the batch mode must resolve to its command"),
+            Err(message) => panic!("the batch mode must parse: {message}"),
+        }
+        // Missing directory, zero targets, a flag-shaped or
+        // non-numeric target: each refuses, naming the mode.
+        assert!(refusal(&["--replay-batch"]).contains("--replay-batch requires a value"));
+        assert!(
+            refusal(&["--replay-batch", "pkg"])
+                .contains("--replay-batch requires at least one tick")
+        );
+        assert!(
+            refusal(&["--replay-batch", "pkg", "--extra"])
+                .contains("--replay-batch requires tick numbers (got flag --extra)")
+        );
+        assert!(
+            refusal(&["--replay-batch", "pkg", "later"])
+                .contains("--replay-batch requires tick numbers (got later)")
+        );
+    }
+
+    /// The timeline door's parse discipline (the D5 ruling's B6): one
+    /// value (the package directory), and NOTHING else — a typo'd
+    /// extra option refuses loudly, never a silent ignore.
+    #[test]
+    fn replay_timeline_takes_exactly_one_package_directory() {
+        match parse(&["--replay-timeline", "some-package"]) {
+            Ok(Command::ReplayTimeline { root }) => {
+                assert_eq!(root, std::path::PathBuf::from("some-package"));
+            }
+            Ok(_) => panic!("the timeline mode must resolve to its command"),
+            Err(message) => panic!("the timeline mode must parse: {message}"),
+        }
+        assert!(refusal(&["--replay-timeline"]).contains("--replay-timeline requires a value"));
+        assert!(
+            refusal(&["--replay-timeline", "pkg", "--extra"])
+                .contains("--replay-timeline takes exactly one package directory")
+        );
+    }
+
+    /// The key script's vocabulary: the design's keys parse to the
+    /// controller's key enum; `goto <tick>` carries its number;
+    /// anything else refuses precisely (the door's law — a typo is
+    /// visible, never silently swallowed).
+    #[test]
+    fn the_timeline_key_vocabulary_parses_precisely() {
+        use engine_slice::timeline::TimelineKey;
+        assert_eq!(parse_timeline_key("fwd").unwrap(), TimelineKey::StepForward);
+        assert_eq!(parse_timeline_key("back").unwrap(), TimelineKey::StepBack);
+        assert_eq!(
+            parse_timeline_key("marker").unwrap(),
+            TimelineKey::NextMarker
+        );
+        assert_eq!(parse_timeline_key("home").unwrap(), TimelineKey::Home);
+        assert_eq!(parse_timeline_key("end").unwrap(), TimelineKey::End);
+        assert_eq!(parse_timeline_key("esc").unwrap(), TimelineKey::Cancel);
+        assert_eq!(
+            parse_timeline_key("goto 119").unwrap(),
+            TimelineKey::Goto(119)
+        );
+        assert!(parse_timeline_key("sideways").is_err());
+        assert!(parse_timeline_key("goto later").is_err());
+        assert!(parse_timeline_key("goto").is_err());
     }
 
     /// SHELL-27 (nov29audit): `--window` accepts `--frames <n>` so a
