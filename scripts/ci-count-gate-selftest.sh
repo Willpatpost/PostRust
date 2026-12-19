@@ -508,7 +508,11 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2212
+aggregate_passed=2216
+# (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
+# controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
+# (MEASURED 465/0/9 at the hopped head; the log retained at
+# cook2-evidence/tests-renderer-hopped.log).
 # (e4 internal-integration, 2026-12-19) The integration witnesses renderer +2: 816 + 935 + 461 = 2212 (MEASURED at 93b537dd both profiles).
 # (e2 cook-hardening, 2026-12-19) The hardening controls' renderer +9: 816 + 935 + 459 = 2210 (MEASURED 459/0/9 both profiles at 645d79e9).
 # (cook further hop, 2026-12-18) The graphics-B first slice's renderer +11 composed on post-#309 main 76ce2c4b: 816 + 935 + 450 = 2201 (the renderer lease MEASURED 450/0/9 debug+release at 9704183e, re-verified at both hops; the renderer-release leg same lease; the core shard's inputdet 816/745 and persist 935 carried from main).
