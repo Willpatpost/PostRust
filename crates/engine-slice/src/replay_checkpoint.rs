@@ -3759,11 +3759,17 @@ mod tests {
     }
 
     /// THE DOOR-PARITY LAW on a directory standing where a checkpoint
-    /// belongs: the directory's OWN stat (4096 B) exceeds the
-    /// boundary-consistent ceiling, so the L2 fast refusal catches it
-    /// BEFORE any read — both doors answer the same typed verdict
-    /// (parity as a verdict, stronger than an io escape), and the
-    /// windows anchoring above it are untouched.
+    /// belongs — platform-invariant form (the CI portability fold, run
+    /// 50551262080): the two observation paths differ per platform —
+    /// where the directory's OWN stat exceeds the boundary-consistent
+    /// ceiling (Linux's block-sized directory), the L2 fast refusal
+    /// catches it BEFORE any read and both doors answer the same typed
+    /// verdict; where it does not (macOS/Windows), the read's
+    /// EISDIR-class / the open's access-class surfaces as the SAME io
+    /// error from both (the session replays the open-time failure
+    /// verbatim). Either way THE LAW is the agreement — parity, never
+    /// a silent pass — and the windows anchoring above it are
+    /// untouched Match on every platform.
     #[test]
     fn the_session_matches_the_door_on_a_directory_standing_for_a_checkpoint() {
         let root = fresh_dir("b4-directory-anchor");
@@ -3773,26 +3779,50 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let session = ReplaySession::open(&root)
             .unwrap()
-            .expect("the open stands (the directory's stat refuses at the anchor)");
-        // Anchoring on it: the same typed refusal on both doors.
+            .expect("the open stands (the directory's failure defers to the anchor)");
+        // Anchoring on it: the doors AGREE — the typed over-budget
+        // verdict (the stat path) or the same io class from both (the
+        // read/open path); the disagreement is the failure.
         for target in [90u64, 95, 100] {
-            let door = verify_seek(&root, target).unwrap();
-            let held = session.seek(target).unwrap();
-            assert_eq!(
-                door.output_lines(),
-                held.output_lines(),
-                "parity at target {target}"
-            );
-            assert_eq!(held.exit_code(), 3);
+            match (verify_seek(&root, target), session.seek(target)) {
+                (Ok(door), Ok(held)) => {
+                    assert_eq!(
+                        door.output_lines(),
+                        held.output_lines(),
+                        "parity at target {target}"
+                    );
+                    assert_eq!(
+                        held.exit_code(),
+                        3,
+                        "the typed refusal is the schema family"
+                    );
+                    assert!(
+                        door.output_lines()
+                            .iter()
+                            .any(|line| line.contains("checkpoint-over-budget")),
+                        "the class the stat decided is named: {:?}",
+                        door.output_lines()
+                    );
+                }
+                (Err(door_err), Err(held_err)) => {
+                    assert_eq!(
+                        door_err.kind(),
+                        held_err.kind(),
+                        "the io classes agree at target {target}"
+                    );
+                    assert_eq!(
+                        door_err.to_string(),
+                        held_err.to_string(),
+                        "the session replays the open-time failure verbatim at target {target}"
+                    );
+                }
+                (Ok(_), Err(_)) | (Err(_), Ok(_)) => {
+                    panic!(
+                        "the doors DISAGREE on the directory at target {target} — parity broken"
+                    );
+                }
+            }
         }
-        assert!(
-            verify_seek(&root, 95)
-                .unwrap()
-                .output_lines()
-                .iter()
-                .any(|line| line.contains("checkpoint-over-budget")),
-            "the L2 fast refusal names its class"
-        );
         // Windows anchoring above it: untouched, parity Match.
         for target in [120u64, 200] {
             assert_eq!(
