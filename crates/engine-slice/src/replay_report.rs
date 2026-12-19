@@ -63,7 +63,9 @@
 //! * [`Verdict::Match`] — every per-tick digest reproduced.
 //! * [`Verdict::Schema`] — the format version is unsupported, a
 //!   line is malformed, an asset name is unsafe (the path-escape
-//!   guard), or a float word the report carries toward the
+//!   guard), the report file exceeds the ADOPTED 16 MiB ceiling (the
+//!   bigzip D4 ruling — the handle's own metadata decides BEFORE any
+//!   content is read), or a float word the report carries toward the
 //!   simulation (the snapshot's crate translation, a segment's look
 //!   pair) is not a finite f32 (R02, the owner's 2026-12-19
 //!   handoff: a nonfinite snapshot word is not a form this verifier
@@ -101,6 +103,7 @@
 //! pins both). The verify path reads no clock, no environment, and
 //! no file outside the package.
 
+use std::io::Read as _;
 use std::path::Path;
 
 use engine_core::sha256;
@@ -137,6 +140,21 @@ pub const REPORT_FILE: &str = "report.txt";
 
 /// The copied authorized assets' directory inside the package.
 pub const INPUTS_DIR: &str = "inputs";
+
+/// The ADOPTED report ceiling (the bigzip handoff's D4 ruling,
+/// 2026-12-20 — the L5(a) candidate ratified): a report over 16 MiB
+/// refuses TYPED at BOTH doors — the writer never composes one past
+/// it, the reader refuses on the one handle BEFORE any content is
+/// read (the ratified checkpoint item-7 shape). The acceptance change
+/// is RECORDED, never silent: a valid 16,790,733-byte
+/// whitespace-expanded report passed before this ceiling (the ~250k
+/// tick-row scale the inventory measured); the largest session-class
+/// artifact in the control plane is 4.26 MB, so the ceiling sits ~2×
+/// above the canonical record's own 13,540 B. Every refusal is the
+/// additive [`SchemaRefusal::ReportOverCeiling`] class; the
+/// existing failure classes (missing/io, malformed lines, the M1
+/// count guard, non-UTF-8) are unchanged class-for-class.
+pub const REPORT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 // ------------------------------------------------------------------
 // The canonical record (the fixture's own script, single-sourced)
@@ -402,6 +420,17 @@ pub enum SchemaRefusal {
     Malformed { line: MalformedLine },
     /// An asset name that is not a safe package-relative path.
     UnsafeAssetName { name: String },
+    /// The report file exceeds the ADOPTED ceiling
+    /// ([`REPORT_MAX_BYTES`], the bigzip D4 ruling): refused on the
+    /// one handle BEFORE any content is read (the file's own
+    /// metadata decides — a padded or bloated report is never read
+    /// or held). `len` is the refusing observation's length: the
+    /// handle's own stat at the fast refusal, or the observed
+    /// ceiling-plus-one read length when content outgrew the stat
+    /// under the pinned handle. The acceptance change this adds (a
+    /// valid over-ceiling report passed before) is recorded in
+    /// DECISIONS — never silent.
+    ReportOverCeiling { len: u64, max: u64 },
 }
 
 impl Verdict {
@@ -458,6 +487,11 @@ impl Verdict {
                     }
                     SchemaRefusal::UnsafeAssetName { name } => {
                         lines.push(format!("divergence unsafe-asset-name {name}"));
+                    }
+                    SchemaRefusal::ReportOverCeiling { len, max } => {
+                        lines.push(format!(
+                            "divergence report-over-ceiling len {len} max {max}"
+                        ));
                     }
                 }
             }
@@ -673,7 +707,7 @@ pub fn record_canonical_package(root: &Path) -> std::io::Result<RecordSummary> {
             crate::replay_checkpoint::prune_to_retention(root)?;
         }
     }
-    std::fs::write(root.join(REPORT_FILE), report)?;
+    write_report_bounded(root, &report)?;
 
     Ok(RecordSummary {
         format: REPORT_FORMAT_VERSION,
@@ -698,6 +732,31 @@ fn segment_line(ticks: u64, held: MoveIntent) -> String {
         f32_bits_hex(held.look.0),
         f32_bits_hex(held.look.1),
     )
+}
+
+/// The writer door's ceiling guard (the D4 ruling: the ceiling on
+/// WRITER AND reader — the writer never composes a report past
+/// [`REPORT_MAX_BYTES`], so it can never produce a package its own
+/// reader would refuse). Typed io refusal BEFORE the file is opened
+/// (the destination is never created on refusal — the ratified
+/// publication law's shape).
+///
+/// # Errors
+///
+/// `InvalidData` when the composed report exceeds the ceiling; the
+/// filesystem's own errors otherwise.
+fn write_report_bounded(root: &Path, report: &str) -> std::io::Result<()> {
+    let len = report.len() as u64;
+    if len > REPORT_MAX_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "the composed report is {len} bytes — over the adopted \
+                 {REPORT_MAX_BYTES}-byte ceiling (D4 ruling)"
+            ),
+        ));
+    }
+    std::fs::write(root.join(REPORT_FILE), report)
 }
 
 // ------------------------------------------------------------------
@@ -1210,7 +1269,88 @@ pub fn verify_package(root: &Path) -> std::io::Result<Verdict> {
     })
 }
 
-/// Reads and ADMITS a package: the strict parse, then the
+/// The report door's one-handle bounded read (the D4-adopted
+/// [`REPORT_MAX_BYTES`] ceiling; the ratified checkpoint item-7
+/// shape): `handle` is the ONE opened report file — its inode is
+/// pinned for the read's whole lifetime, so a replacement of the path
+/// cannot swap content under it — and `stat_len` is the length the
+/// HANDLE's own metadata reported. THE FAST REFUSAL (the owner's
+/// clause): a stat over the ceiling refuses typed WITHOUT reading —
+/// the padded or bloated report is never read or held. THE READ'S HARD
+/// CAP: the ceiling plus exactly one overflow byte — whose arrival
+/// refuses at the OBSERVED read length (the file outgrew the stat
+/// under the handle; the read consumed nothing past the cap). The
+/// buffer grows only by bytes that actually arrive, never by an
+/// unchecked length. The UTF-8 class is preserved: content under the
+/// ceiling that is not valid UTF-8 is the read's own `InvalidData` io
+/// error (the failure-class floor's class, unchanged).
+fn read_report_bounded(
+    handle: &mut std::fs::File,
+    stat_len: u64,
+) -> std::io::Result<Result<String, Verdict>> {
+    let over = |len: u64| Verdict::Schema {
+        detail: SchemaRefusal::ReportOverCeiling {
+            len,
+            max: REPORT_MAX_BYTES,
+        },
+    };
+    if stat_len > REPORT_MAX_BYTES {
+        return Ok(Err(over(stat_len)));
+    }
+    // The read's hard cap: the ceiling plus exactly one overflow byte
+    // (const arithmetic — representable at 16 MiB + 1 on every
+    // supported target; the checked convention the checkpoint door
+    // carries, fail-closed if a future target's word cannot hold it).
+    let Some(cap) = REPORT_MAX_BYTES
+        .checked_add(1)
+        .and_then(|cap| usize::try_from(cap).ok())
+    else {
+        return Ok(Err(over(stat_len)));
+    };
+    // The stat's pre-bound plus the overflow slot: unreachable past
+    // the cap conversion (stat_len ≤ ceiling < cap), checked
+    // regardless — fail closed, never an unchecked length.
+    let Some(prebound) = stat_len
+        .checked_add(1)
+        .and_then(|bound| usize::try_from(bound).ok())
+    else {
+        return Ok(Err(over(stat_len)));
+    };
+    let mut bytes = Vec::with_capacity(prebound);
+    let mut scratch = [0u8; 4096];
+    let mut filled = 0usize;
+    while filled < cap {
+        let wants = (cap - filled).min(scratch.len());
+        let read = handle.read(&mut scratch[..wants])?;
+        if read == 0 {
+            // EOF on the pinned inode: the file shrank under the stat
+            // (or matched it exactly) — proceed with the prefix
+            // actually present.
+            break;
+        }
+        // Growth only by bytes that arrived, in exact increments: the
+        // buffer's capacity never exceeds the cap.
+        bytes.reserve_exact(read);
+        bytes.extend_from_slice(&scratch[..read]);
+        filled += read;
+    }
+    if filled == cap {
+        // THE ONE EXTRA BYTE: content arrived past the ceiling — the
+        // file outgrew the stat under the handle (or the stat
+        // under-reported a stream). Refused at the observed read
+        // length, the ceiling plus the one overflow byte.
+        return Ok(Err(over(cap as u64)));
+    }
+    // The UTF-8 class, preserved: a non-UTF-8 report under the
+    // ceiling is the read's own InvalidData (the door's io contract).
+    let text = String::from_utf8(bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    Ok(Ok(text))
+}
+
+/// Reads and ADMITS a package: the one-handle ceiling read (the
+/// D4-adopted [`REPORT_MAX_BYTES`], decided on the handle's own
+/// metadata before any content), the strict parse, then the
 /// fail-closed admission checks in their fixed order — the format
 /// version, the build identity and revision stamps, the asset name
 /// safety (lexical then structural) and digests. This is the
@@ -1223,10 +1363,15 @@ pub fn verify_package(root: &Path) -> std::io::Result<Verdict> {
 /// # Errors
 ///
 /// Only filesystem errors reaching the report itself; every
-/// admission divergence the package carries is a [`Verdict`],
-/// never an error.
+/// admission divergence the package carries (including the adopted
+/// ceiling refusal) is a [`Verdict`], never an error.
 pub(crate) fn load_and_admit(root: &Path) -> std::io::Result<Result<Report, Verdict>> {
-    let text = std::fs::read_to_string(root.join(REPORT_FILE))?;
+    let mut handle = std::fs::File::open(root.join(REPORT_FILE))?;
+    let stat_len = handle.metadata()?.len();
+    let text = match read_report_bounded(&mut handle, stat_len)? {
+        Ok(text) => text,
+        Err(verdict) => return Ok(Err(verdict)),
+    };
     let report = match parse_report(&text) {
         Ok(report) => report,
         Err(line) => {
@@ -1636,16 +1781,16 @@ mod tests {
         );
     }
 
-    /// THE PADDED REPORT (the L5-defect shape, measured as current
-    /// truth): a valid 210-row report padded to 8 MiB past the tick
-    /// table refuses TYPED at the first trailing line — but only
-    /// AFTER the whole file was read and held: the strict parse
-    /// fails closed on the pad line (asserted, with its line number
-    /// and reason), and the whole-file read that precedes the
-    /// refusal is MEASURED (the process peak's rise across the
-    /// load, printed — the read is unbounded at the base; no
-    /// ceiling exists at the report door. The proposal's L5
-    /// candidate returns this shape for ratification).
+    /// THE PADDED REPORT (the L5 inventory's shape, kept as the
+    /// UNDER-CEILING floor): a valid 210-row report padded to 8 MiB
+    /// past the tick table refuses TYPED at the first trailing line —
+    /// the pad sits UNDER the adopted 16 MiB ceiling, so the read
+    /// happens (measured: the process peak's rise across the load,
+    /// printed) and the strict parse fails closed on the pad line
+    /// (asserted, with its line number and reason). The class floor
+    /// is preserved unchanged by the ceiling door; the OVER-ceiling
+    /// shapes (including this file's at 16 MiB + 1) refuse the
+    /// ceiling class BEFORE any read — the matrix test carries them.
     #[test]
     fn a_padded_report_refuses_typed_after_a_whole_file_read() {
         let root = Scratch::new("padded");
@@ -2082,7 +2227,10 @@ mod tests {
         let text = std::fs::read_to_string(root.join(REPORT_FILE)).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         let base = text.len();
-        assert!(target_len > base, "the expansion target must exceed the base report");
+        assert!(
+            target_len > base,
+            "the expansion target must exceed the base report"
+        );
         let mut is_tick = vec![false; lines.len()];
         let mut tick_rows = 0usize;
         for (index, line) in lines.iter().enumerate() {
@@ -2100,7 +2248,9 @@ mod tests {
         for (index, line) in lines.iter().enumerate() {
             if is_tick[index] {
                 let rest = &line["tick: ".len()..];
-                let split = rest.find(' ').expect("the tick row carries its trace field");
+                let split = rest
+                    .find(' ')
+                    .expect("the tick row carries its trace field");
                 let (number, tail) = (&rest[..split], &rest[split..]);
                 out.push_str("tick: ");
                 for _ in 0..per + usize::from(tick_ordinal < rem) {
@@ -2115,66 +2265,243 @@ mod tests {
             out.push('\n');
         }
         std::fs::write(root.join(REPORT_FILE), out.as_bytes()).unwrap();
-        assert_eq!(out.len(), target_len, "the expansion lands on the exact byte target");
+        assert_eq!(
+            out.len(),
+            target_len,
+            "the expansion lands on the exact byte target"
+        );
         out.len()
     }
 
-    /// B1's first RED tooth — the ruling's acceptance change at the
-    /// RECORD's own size: a VALID report whitespace-expanded to
-    /// exactly 16,790,733 bytes (16 MiB + 13,517 — the desktop's
-    /// passing-before figure) refuses typed at the adopted 16 MiB
-    /// ceiling. FAILS AT THIS TREE BY DESIGN: the whole file is read
-    /// and ADMITTED (zero-padding parses; nothing bounds the read).
+    /// THE ADOPTED CEILING'S MATRIX (the D4 ruling's five witnesses):
+    /// the exact edge (16 MiB admits — the ceiling counts BYTES, so a
+    /// report of many SHORT lines at the scale composes fine), one
+    /// over (typed [`SchemaRefusal::ReportOverCeiling`] naming its
+    /// evidence), the RECORD's own size (the 16,790,733-B
+    /// whitespace-expanded report that passed before — the recorded
+    /// acceptance change), and the error PRIORITY (the handle's own
+    /// stat decides BEFORE any content: an over-ceiling report refuses
+    /// the ceiling class even when its content is malformed or
+    /// non-UTF-8 — no line information is ever read for it).
     #[test]
-    fn b1_candidate_the_adopted_ceiling_refuses_the_record_sized_expanded_report() {
-        let root = Scratch::new("b1-record-size");
+    fn the_adopted_ceiling_matrix_covers_edge_one_over_and_priority() {
+        // THE EXACT EDGE: 16 MiB exactly admits (a valid report at the
+        // ceiling's own boundary).
+        let root = Scratch::new("ceiling-edge");
         let assets = [("probe/asset.bin", 65_536usize)];
         synth_package(root.path(), 210, &assets, 0);
-        let target = 16 * 1024 * 1024 + 13_517;
-        let len = whitespace_expand_report_to(root.path(), target);
-        assert_eq!(len, target, "the witness is the record's own size");
-        let (admitted, peak) = crate::test_allocations::measure_peak(|| {
-            load_and_admit(root.path()).unwrap()
-        });
+        let len = whitespace_expand_report_to(root.path(), REPORT_MAX_BYTES as usize);
+        assert_eq!(len, REPORT_MAX_BYTES as usize);
+        let admitted = load_and_admit(root.path()).unwrap();
         assert!(
-            admitted.is_err(),
-            "the adopted 16 MiB ceiling must refuse the {target}-byte report typed \
-             (this tree admits the whole read; peak {peak} B)"
+            admitted.is_ok(),
+            "the exact-edge report (16 MiB) admits: {admitted:?}"
+        );
+
+        // ONE OVER + THE RECORD'S SIZE: typed refusal at the ceiling,
+        // the accepting observation naming its evidence.
+        for &target in &[
+            REPORT_MAX_BYTES + 1,
+            16 * 1024 * 1024 + 13_517, // the desktop's passing-before figure
+        ] {
+            let root = Scratch::new("ceiling-over");
+            synth_package(root.path(), 210, &assets, 0);
+            whitespace_expand_report_to(root.path(), target as usize);
+            let verdict = load_and_admit(root.path())
+                .unwrap()
+                .expect_err("one byte over the ceiling refuses typed");
+            assert_eq!(
+                verdict,
+                Verdict::Schema {
+                    detail: SchemaRefusal::ReportOverCeiling {
+                        len: target,
+                        max: REPORT_MAX_BYTES,
+                    },
+                },
+                "the refusal is the ceiling class at size {target}, naming len and max"
+            );
+            assert_eq!(verdict.exit_code(), 3, "the class is the Schema family");
+        }
+
+        // MANY SHORT LINES: the ceiling counts bytes, not lines — a
+        // report composed of far more SHORT rows than the canonical's
+        // 210 (100,000 tick rows ≈ 5.6 MB, well under the ceiling)
+        // parses and admits untouched.
+        let root = Scratch::new("ceiling-many-short");
+        let assets = [("probe/asset.bin", 65_536usize)];
+        synth_package(root.path(), 100_000, &assets, 0);
+        let admitted = load_and_admit(root.path()).unwrap();
+        let report = admitted.expect("the many-short-lines report admits");
+        assert_eq!(report.total_ticks, 100_000);
+
+        // ERROR PRIORITY: the stat decides before any content — an
+        // over-ceiling report whose content is a malformed trailing
+        // line refuses the CEILING class (never the line class), and
+        // an over-ceiling NON-UTF-8 report refuses the ceiling class
+        // (never the io InvalidData class): the content is never read.
+        let root = Scratch::new("ceiling-priority");
+        let report_len = synth_package(root.path(), 210, &assets, 0);
+        let pad_len = (REPORT_MAX_BYTES + 1) as usize - report_len - 6;
+        synth_package(root.path(), 210, &assets, pad_len);
+        let verdict = load_and_admit(root.path())
+            .unwrap()
+            .expect_err("the over-ceiling malformed-pad refuses");
+        assert!(
+            matches!(
+                verdict,
+                Verdict::Schema {
+                    detail: SchemaRefusal::ReportOverCeiling { .. }
+                }
+            ),
+            "the ceiling class precedes the content class: {verdict:?}"
+        );
+        let root = Scratch::new("ceiling-priority-nonutf8");
+        let report_len = synth_package(root.path(), 210, &assets, 0);
+        let target = REPORT_MAX_BYTES + 1;
+        let pad_len = target as usize - report_len - 6;
+        synth_package(root.path(), 210, &assets, pad_len);
+        let mut bytes = std::fs::read(root.path().join(REPORT_FILE)).unwrap();
+        bytes[64] = 0xff;
+        write_synced(&root.path().join(REPORT_FILE), &bytes);
+        let verdict = load_and_admit(root.path())
+            .unwrap()
+            .expect_err("the over-ceiling non-UTF-8 report refuses");
+        assert!(
+            matches!(
+                verdict,
+                Verdict::Schema {
+                    detail: SchemaRefusal::ReportOverCeiling { .. }
+                }
+            ),
+            "the ceiling class precedes the io class: {verdict:?}"
         );
     }
 
-    /// B1's second RED tooth — the READ is bounded on the one handle
-    /// (the ratified checkpoint item-7 shape at the report door): a
-    /// report ONE BYTE OVER the ceiling refuses with the process peak
-    /// flat (the handle's own metadata decides before any content is
-    /// read; a file that grows under the handle is refused at the
-    /// observed ceiling plus one). FAILS AT THIS TREE BY DESIGN: the
-    /// whole 16 MiB+1 file is read and held before the trailing-line
-    /// refusal.
+    /// THE READ IS BOUNDED AT THE CEILING ON ONE HANDLE (the ratified
+    /// checkpoint item-7 shape at the report door — the B1 teeth,
+    /// converted from the RED candidate): the fast refusal reads NO
+    /// content (the process peak stays flat — measured, not asserted
+    /// as a VmHWM value), and the file that outgrew its stat under
+    /// the handle is refused at the OBSERVED length (the ceiling plus
+    /// the one overflow byte) — the growth arm driven directly on the
+    /// door's own reader with an under-reporting stat, deterministically.
     #[test]
-    fn b1_candidate_the_report_read_is_bounded_at_the_ceiling_on_one_handle() {
-        let root = Scratch::new("b1-bounded");
+    fn the_report_read_is_bounded_at_the_ceiling_on_one_handle() {
+        let root = Scratch::new("bounded-read");
         let assets = [("probe/asset.bin", 65_536usize)];
         let report_len = synth_package(root.path(), 210, &assets, 0);
-        let target = 16 * 1024 * 1024 + 1;
-        let pad_len = target - report_len - 6;
+        let target = REPORT_MAX_BYTES + 1;
+        let pad_len = target as usize - report_len - 6;
         let total = synth_package(root.path(), 210, &assets, pad_len);
-        assert_eq!(total, target, "the file is exactly one byte over the ceiling");
+        assert_eq!(total as u64, target, "the file is exactly one byte over");
+
         let hwm_before = vm_hwm_kib();
-        let (verdict, peak) = crate::test_allocations::measure_peak(|| {
-            load_and_admit(root.path()).unwrap()
-        });
+        let started = Instant::now();
+        let (verdict, peak) =
+            crate::test_allocations::measure_peak(|| load_and_admit(root.path()).unwrap());
+        let cold_ns = started.elapsed().as_nanos();
         let hwm_after = vm_hwm_kib();
-        assert!(
-            verdict.is_err(),
-            "the one-over file refuses typed (whatever the class)"
+        assert_eq!(
+            verdict.expect_err("the one-over file refuses typed"),
+            Verdict::Schema {
+                detail: SchemaRefusal::ReportOverCeiling {
+                    len: target,
+                    max: REPORT_MAX_BYTES,
+                },
+            },
+            "the fast refusal names the observed length"
         );
         assert!(
             peak < 2 * 1024 * 1024,
-            "the read must stay bounded at the ceiling — the handle decides \
-             before the content (peak {peak} B for a {}-byte file; VmHWM {hwm_before:?} -> {hwm_after:?} KiB)",
-            target
+            "the refusal allocates no content — the handle decides \
+             before the read (peak {peak} B; VmHWM {hwm_before:?} -> {hwm_after:?} KiB)"
         );
+        println!(
+            "B1 bounded report read: file={target} B cold={cold_ns}ns peak={peak} B \
+             hwm {hwm_before:?} -> {hwm_after:?} KiB (the fast refusal never reads)"
+        );
+
+        // THE GROWTH ARM, driven on the door's own reader: a file
+        // carrying ceiling + 100 bytes under a stat that reported the
+        // ceiling (the exact shape growth-under-the-handle produces —
+        // the stat under-reports, the content outgrew it): refused at
+        // the OBSERVED length, the ceiling plus the one overflow byte.
+        let mut file = std::fs::File::open(root.path().join(REPORT_FILE)).unwrap();
+        let growth = read_report_bounded(&mut file, REPORT_MAX_BYTES);
+        assert_eq!(
+            growth
+                .unwrap()
+                .expect_err("the outgrown stat refuses at the cap"),
+            Verdict::Schema {
+                detail: SchemaRefusal::ReportOverCeiling {
+                    len: REPORT_MAX_BYTES + 1,
+                    max: REPORT_MAX_BYTES,
+                },
+            },
+            "the observed length is the ceiling plus the one overflow byte"
+        );
+
+        // THE EXACT FIT: a file of exactly the ceiling reads whole.
+        let root = Scratch::new("bounded-exact");
+        synth_package(root.path(), 210, &assets, 0);
+        let len = whitespace_expand_report_to(root.path(), REPORT_MAX_BYTES as usize);
+        let mut file = std::fs::File::open(root.path().join(REPORT_FILE)).unwrap();
+        let fit = read_report_bounded(&mut file, len as u64).unwrap();
+        assert!(fit.is_ok(), "the exact-fit report reads whole");
+        assert_eq!(fit.unwrap().len(), REPORT_MAX_BYTES as usize);
+    }
+
+    /// THE WRITER DOOR (the D4 ruling: the ceiling on writer AND
+    /// reader): the writer never composes a report past the adopted
+    /// ceiling — typed `InvalidData` refusal BEFORE the destination
+    /// is opened (the ratified publication law's shape: the file is
+    /// never created on refusal).
+    #[test]
+    fn the_writer_guards_the_adopted_ceiling() {
+        let root = Scratch::new("writer-guard");
+        std::fs::create_dir_all(root.path()).unwrap();
+        // The exact edge writes.
+        let at_edge = "x".repeat(REPORT_MAX_BYTES as usize);
+        write_report_bounded(root.path(), &at_edge).expect("the exact edge writes");
+        assert!(root.path().join(REPORT_FILE).exists());
+        // One over refuses typed, and the destination is NOT created.
+        std::fs::remove_file(root.path().join(REPORT_FILE)).unwrap();
+        let over = "x".repeat(REPORT_MAX_BYTES as usize + 1);
+        let error = write_report_bounded(root.path(), &over).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            error.to_string().contains("ceiling"),
+            "the refusal names the ceiling: {error}"
+        );
+        assert!(
+            !root.path().join(REPORT_FILE).exists(),
+            "the destination is never created on refusal"
+        );
+    }
+
+    /// THE PARSER INDEXING, MEASURED SEPARATELY (the ruling's clause):
+    /// the strict linear parse's own cost over a pre-loaded report,
+    /// isolated from the file read — the report-ingestion ladder's
+    /// rows blend the two; this separates the parse's indexing share.
+    /// Print-only (the correctness-class measurement discipline).
+    #[test]
+    fn the_parser_indexing_is_measured_separately_from_the_read() {
+        let root = Scratch::new("parse-index");
+        let assets = [("probe/asset.bin", 65_536usize)];
+        synth_package(root.path(), 21_000, &assets, 0);
+        let text = std::fs::read_to_string(root.path().join(REPORT_FILE)).unwrap();
+        let peak = crate::test_allocations::measure_peak(|| {
+            parse_report(&text).expect("the shape-valid report parses")
+        })
+        .1;
+        let started = Instant::now();
+        let _ = load_and_admit(root.path()).unwrap();
+        let full_ns = started.elapsed().as_nanos();
+        println!(
+            "B1 parser indexing (21,000 rows, pre-loaded): parse peak={peak} B; \
+             full load-and-admit {full_ns}ns (the parse's share rides inside)"
+        );
+        assert!(peak > 0, "the parse allocates (the census window saw it)");
     }
 
     /// B2's API proof (GREEN at this tree — the equivalence the
@@ -2225,9 +2552,8 @@ mod tests {
         let root = Scratch::new("b2-peak");
         let assets = [("probe/asset.bin", 8 << 20)];
         synth_package(root.path(), 210, &assets, 0);
-        let (admitted, peak) = crate::test_allocations::measure_peak(|| {
-            load_and_admit(root.path()).unwrap()
-        });
+        let (admitted, peak) =
+            crate::test_allocations::measure_peak(|| load_and_admit(root.path()).unwrap());
         assert!(admitted.is_ok(), "the true digest admits");
         assert!(
             peak < 2 * 1024 * 1024,

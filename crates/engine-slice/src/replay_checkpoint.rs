@@ -3368,7 +3368,9 @@ mod tests {
                     .nth(1)
                     .and_then(|rest| rest.split(" dynamics=").next())
                     .expect("the tick row carries its fields");
-                out.push_str(&format!("tick: {tick} trace={trace} dynamics=0000000000000000\n"));
+                out.push_str(&format!(
+                    "tick: {tick} trace={trace} dynamics=0000000000000000\n"
+                ));
             } else {
                 out.push_str(line);
                 out.push('\n');
@@ -3403,7 +3405,11 @@ mod tests {
         std::fs::write(&asset, b"swapped bytes, different content\n").unwrap();
 
         let fresh = verify_seek(&root, 200).unwrap();
-        assert_eq!(fresh.exit_code(), 5, "the fresh door refuses the swapped package");
+        assert_eq!(
+            fresh.exit_code(),
+            5,
+            "the fresh door refuses the swapped package"
+        );
         let cached = TimelineMockup::cached_seek(&root, &report, 200);
         assert_eq!(
             cached.exit_code(),
@@ -3411,7 +3417,11 @@ mod tests {
             "the admitted-once spec keeps answering Match — THE DEFECT pair \
              (cached success beside fresh exit 5)"
         );
-        assert_ne!(fresh.exit_code(), cached.exit_code(), "the pair is incoherent");
+        assert_ne!(
+            fresh.exit_code(),
+            cached.exit_code(),
+            "the pair is incoherent"
+        );
     }
 
     /// B3's RED — the writer's exact spellings own cleanup; the ALIAS
@@ -3424,7 +3434,11 @@ mod tests {
     fn b3_candidate_reset_preserves_the_alias_spellings() {
         let root = fresh_dir("b3-alias-reset");
         std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
-        for name in ["checkpoint-90.bin", "checkpoint-+90.bin", "checkpoint-0090.bin"] {
+        for name in [
+            "checkpoint-90.bin",
+            "checkpoint-+90.bin",
+            "checkpoint-0090.bin",
+        ] {
             std::fs::write(root.join(CHECKPOINT_DIR).join(name), b"payload").unwrap();
         }
         reset_checkpoint_dir(&root).unwrap();
@@ -3506,23 +3520,30 @@ mod tests {
         let root = fresh_dir("b3-alias-only");
         crate::replay_report::record_canonical_package(&root).unwrap();
         let dir = root.join(CHECKPOINT_DIR);
-        std::fs::rename(dir.join("checkpoint-90.bin"), dir.join("checkpoint-+90.bin")).unwrap();
+        std::fs::rename(
+            dir.join("checkpoint-90.bin"),
+            dir.join("checkpoint-+90.bin"),
+        )
+        .unwrap();
         match verify_seek(&root, 90) {
             Ok(SeekVerdict::Match {
                 from_checkpoint,
                 replayed_ticks,
                 ..
             }) => {
-                assert_eq!(from_checkpoint, 0, "the alias is ignored: the snapshot anchors");
+                assert_eq!(
+                    from_checkpoint, 0,
+                    "the alias is ignored: the snapshot anchors"
+                );
                 assert_eq!(replayed_ticks, 90);
             }
             Ok(other) => panic!(
                 "the alias-only directory must anchor and match (got exit {})",
                 other.exit_code()
             ),
-            Err(error) => panic!(
-                "the door must not escape an io error on an alias-only directory: {error}"
-            ),
+            Err(error) => {
+                panic!("the door must not escape an io error on an alias-only directory: {error}")
+            }
         }
         assert!(
             dir.join("checkpoint-+90.bin").exists(),
@@ -3558,7 +3579,10 @@ mod tests {
             strip.contains('X'),
             "the failure at 91 must stay visible beside current-90 (strip: {strip})"
         );
-        assert!(strip.contains('c'), "the current position stays visible too");
+        assert!(
+            strip.contains('c'),
+            "the current position stays visible too"
+        );
     }
 
     /// B5's second RED law — a matching window at 120 cannot advance
@@ -3607,14 +3631,20 @@ mod tests {
         doctor_report_tick_dynamics(&root, 91);
         timeline.press(TimelineKey::Goto(91));
         timeline.run_pending(&root);
-        assert_eq!(timeline.divergence.as_ref().map(|(tick, _)| *tick), Some(91));
+        assert_eq!(
+            timeline.divergence.as_ref().map(|(tick, _)| *tick),
+            Some(91)
+        );
         doctor_report_tick_dynamics(&root, 121);
         timeline.press(TimelineKey::Goto(121));
         timeline.run_pending(&root);
         assert!(
             matches!(
                 timeline.last_seek,
-                Some(SeekVerdict::Execution { first_tick: 121, .. })
+                Some(SeekVerdict::Execution {
+                    first_tick: 121,
+                    ..
+                })
             ),
             "the later failure is real: {:?}",
             timeline.last_seek
@@ -3636,8 +3666,7 @@ mod tests {
         crate::replay_report::record_canonical_package(&root).unwrap();
         let mut hostile = TimelineMockup::open(&root);
         hostile.press(TimelineKey::Goto(u64::MAX));
-        let rendered =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hostile.render()));
+        let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hostile.render()));
         let strip = rendered.unwrap_or_else(|_| {
             panic!(
                 "u64::MAX must be refused before layout — the pre-fix layout \
@@ -3685,7 +3714,10 @@ mod tests {
         assert_eq!(timeline.current, 99, "the last direction wins");
         assert!(matches!(
             timeline.last_seek,
-            Some(SeekVerdict::Match { sought_tick: 99, .. })
+            Some(SeekVerdict::Match {
+                sought_tick: 99,
+                ..
+            })
         ));
     }
 }
