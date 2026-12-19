@@ -971,7 +971,7 @@ fn continuation_hex(state: &engine_core::DriverContinuation) -> String {
 mod tests {
     use super::*;
     use crate::replay_report::{
-        CANONICAL_CRATE_TRANSLATION, TOTAL_TICKS, canonical_intent_at, dynamics_digest,
+        CANONICAL_CRATE_TRANSLATION, TOTAL_TICKS, Verdict, canonical_intent_at, dynamics_digest,
     };
     use engine_core::{DynamicsConfig, DynamicsWorld};
     use std::io::Write as _;
@@ -2788,5 +2788,558 @@ mod tests {
              every entry the directory carries)",
             crowded_median / empty_median.max(1)
         );
+    }
+
+    // ------------------------------------------------------------------
+    // THE C2 TIMELINE MOCKUP (the owner's 2026-12-19 overnight
+    // handoff §4's second row — the READ-ONLY timeline design,
+    // returned BEFORE any broad live UI work): a focused, test-only
+    // interaction prototype over the SAME seek + divergence surface
+    // the CLI exposes to agents (`verify_seek` — the controller
+    // drives the REAL door, zero production bytes), plus the
+    // session-cache prototype the design proposes (admit ONCE per
+    // package open — the C4 measurement showed every seek re-runs
+    // the whole admission, the asset re-hash dominating). The
+    // keyboard model, the current/requested ticks, the checkpoint
+    // markers, the visible progress, the cancellation semantics
+    // (request coalescing + Esc), and the first-divergence marker
+    // are exercised headlessly; the design + integration plan live
+    // at `docs/engineering-excellence/C2-REPLAY-TIMELINE.md`.
+    // ------------------------------------------------------------------
+
+    /// One timeline keypress (the mockup's whole input vocabulary —
+    /// the design's keyboard map; every control deterministic).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum TimelineKey {
+        StepForward,
+        StepBack,
+        NextMarker,
+        Home,
+        End,
+        Goto(u64),
+        Esc,
+    }
+
+    /// The timeline controller's state (the design's model): the
+    /// current position (the last COMPLETED seek), the requested
+    /// target (the in-flight or superseded request), the marker set
+    /// (the retained boundaries, cached at open), and the first
+    /// divergence the surface reported (never advanced past).
+    struct TimelineMockup {
+        total: u64,
+        markers: Vec<u64>,
+        current: u64,
+        requested: Option<u64>,
+        last_seek: Option<SeekVerdict>,
+        divergence: Option<(u64, Vec<String>)>,
+    }
+
+    impl TimelineMockup {
+        /// Opens a package timeline: the retained markers read ONCE
+        /// (the controller's own cache; the seek door still re-walks
+        /// the directory today — the design's noted seam).
+        fn open(root: &Path) -> Self {
+            TimelineMockup {
+                total: crate::replay_report::TOTAL_TICKS,
+                markers: retained_checkpoints(root),
+                current: 0,
+                requested: None,
+                last_seek: None,
+                divergence: None,
+            }
+        }
+
+        /// Renders the timeline strip (the design's visible surface,
+        /// deterministic): markers `|`, the current position `c`,
+        /// the requested target `r`, the first divergence `X`.
+        fn render(&self) -> String {
+            const WIDTH: u64 = 71;
+            let at = |tick: u64| (tick * (WIDTH - 1) / self.total.max(1)).clamp(0, WIDTH - 1);
+            let mut cells = vec![b'.'; WIDTH as usize];
+            for &marker in &self.markers {
+                cells[at(marker) as usize] = b'|';
+            }
+            if let Some((tick, _)) = self.divergence {
+                cells[at(tick) as usize] = b'X';
+            }
+            if let Some(requested) = self.requested {
+                cells[at(requested) as usize] = b'r';
+            }
+            // The current position paints LAST (the seek completed;
+            // the marker stays visible elsewhere).
+            if self.current > 0 {
+                cells[at(self.current) as usize] = b'c';
+            }
+            cells.into_iter().map(|cell| cell as char).collect()
+        }
+
+        /// Applies one keypress (the design's controller law): a
+        /// new request SUPERSEDES any in-flight one (coalescing —
+        /// the scrub never queues), Esc cancels the pending request
+        /// (the completed position stands), and the movement keys
+        /// derive their target from the CURRENT position.
+        fn press(&mut self, key: TimelineKey) {
+            let requested = match key {
+                TimelineKey::StepForward => Some(self.current.saturating_add(1).min(self.total)),
+                TimelineKey::StepBack => Some(self.current.saturating_sub(1).max(1)),
+                TimelineKey::NextMarker => self
+                    .markers
+                    .iter()
+                    .copied()
+                    .find(|&marker| marker > self.current)
+                    .or(Some(self.total)),
+                TimelineKey::Home => Some(1),
+                TimelineKey::End => Some(self.total),
+                TimelineKey::Goto(tick) => Some(tick),
+                TimelineKey::Esc => None,
+            };
+            self.requested = requested;
+        }
+
+        /// Runs the pending seek through the REAL door (`verify_seek`
+        /// — the same surface the CLI's `--replay-seek` exposes to
+        /// agents: people and agents get the same answer), applying
+        /// the controller law to the verdict: Match advances the
+        /// current position; a divergence pins the marker and never
+        /// advances past it; a refused target leaves the completed
+        /// position standing (the read-only surface's own refusal).
+        fn run_pending(&mut self, root: &Path) {
+            let Some(target) = self.requested else {
+                return;
+            };
+            let verdict = verify_seek(root, target).expect("the package reads");
+            match &verdict {
+                SeekVerdict::Match { sought_tick, .. } => {
+                    self.current = *sought_tick;
+                }
+                SeekVerdict::Execution { first_tick, .. } => {
+                    // The first-divergence marker: pinned, never
+                    // advanced past (the rows after it are not
+                    // trustworthy for this package).
+                    self.divergence = Some((*first_tick, verdict.output_lines()));
+                    self.current = self.current.min(first_tick.saturating_sub(1));
+                }
+                SeekVerdict::Target { .. } | SeekVerdict::Admission(_) => {
+                    // The refused request leaves the completed
+                    // position standing (the strip keeps its `c`).
+                }
+                SeekVerdict::Checkpoint { .. } => {}
+            }
+            self.last_seek = Some(verdict);
+            self.requested = None;
+        }
+
+        /// THE SESSION-CACHE PROTOTYPE (the design's proposed seam,
+        /// measured against the real door): admit the package ONCE,
+        /// then seek per target WITHOUT re-running the admission —
+        /// the anchor + validation + replay loop exactly as
+        /// `verify_seek` drives it, over the CACHED report. The
+        /// repeated-work answer the C4 measurement quantified, in
+        /// controller form (the production seam returns for
+        /// ratification; this prototype never ships).
+        fn cached_seek(root: &Path, report: &Report, target: u64) -> SeekVerdict {
+            if target == 0 || target > report.total_ticks {
+                return SeekVerdict::Target {
+                    requested: target,
+                    total: report.total_ticks,
+                };
+            }
+            let anchor = match seek_anchor(root, report.snapshot, target) {
+                Ok(Ok(anchor)) => anchor,
+                Ok(Err(detail)) => return SeekVerdict::Checkpoint { detail },
+                Err(error) => panic!("the package's checkpoint reads: {error}"),
+            };
+            if anchor.from_tick >= 1 {
+                let row = &report.ticks[(anchor.from_tick - 1) as usize];
+                let trace = anchor.session.fingerprint_hex();
+                let dynamics = dynamics_digest(&anchor.session);
+                if trace != row.trace || dynamics != row.dynamics {
+                    return SeekVerdict::Execution {
+                        first_tick: anchor.from_tick,
+                        trace: (trace != row.trace).then(|| (row.trace.clone(), trace)),
+                        dynamics: (dynamics != row.dynamics)
+                            .then(|| (row.dynamics.clone(), dynamics)),
+                        look: None,
+                    };
+                }
+                let Some(expected) = continuation_at(report, anchor.from_tick) else {
+                    return SeekVerdict::Admission(Verdict::Schema {
+                        detail: crate::replay_report::SchemaRefusal::Malformed {
+                            line: crate::replay_report::MalformedLine {
+                                line_number: 0,
+                                reason: "the segment table does not cover every tick".to_owned(),
+                            },
+                        },
+                    });
+                };
+                let actual = anchor.session.driver_continuation();
+                let look_diverged = actual.yaw.to_bits() != expected.yaw.to_bits()
+                    || actual.pitch.to_bits() != expected.pitch.to_bits()
+                    || actual.pending_look.0.to_bits() != expected.pending_look.0.to_bits()
+                    || actual.pending_look.1.to_bits() != expected.pending_look.1.to_bits()
+                    || actual.pending_jump != expected.pending_jump
+                    || actual.hold_scripted_pose != expected.hold_scripted_pose
+                    || actual.record_trace != expected.record_trace;
+                if look_diverged {
+                    return SeekVerdict::Execution {
+                        first_tick: anchor.from_tick,
+                        trace: None,
+                        dynamics: None,
+                        look: Some((continuation_hex(&expected), continuation_hex(&actual))),
+                    };
+                }
+            }
+            let mut session = anchor.session;
+            let from = anchor.from_tick as usize;
+            let to = target as usize;
+            for row in &report.ticks[from..to] {
+                let Some(intent) = intent_at(report, row.tick - 1) else {
+                    return SeekVerdict::Admission(Verdict::Schema {
+                        detail: crate::replay_report::SchemaRefusal::Malformed {
+                            line: crate::replay_report::MalformedLine {
+                                line_number: 0,
+                                reason: "the segment table does not cover every tick".to_owned(),
+                            },
+                        },
+                    });
+                };
+                session.run_scripted(1, |_| intent);
+                let trace = session.fingerprint_hex();
+                let dynamics = dynamics_digest(&session);
+                let trace_diverged = trace != row.trace;
+                let dynamics_diverged = dynamics != row.dynamics;
+                if trace_diverged || dynamics_diverged {
+                    return SeekVerdict::Execution {
+                        first_tick: row.tick,
+                        trace: trace_diverged.then(|| (row.trace.clone(), trace)),
+                        dynamics: dynamics_diverged.then(|| (row.dynamics.clone(), dynamics)),
+                        look: None,
+                    };
+                }
+            }
+            SeekVerdict::Match {
+                build_version: report.build_version.clone(),
+                revision_line: format!(
+                    "revision: commit={} tree={} provenance={}",
+                    report.commit, report.tree, report.provenance
+                ),
+                assets: report.assets.len(),
+                sought_tick: target,
+                from_checkpoint: anchor.from_tick,
+                replayed_ticks: target - anchor.from_tick,
+            }
+        }
+    }
+
+    /// The timeline keyboard script (the design's interaction
+    /// mockup): the controls drive the REAL seek surface over the
+    /// canonical package, the strip renders the markers, the
+    /// current/requested positions, and the progress fields the
+    /// Match verdict carries; the coalescing law (a new request
+    /// supersedes; Esc cancels the pending, never the completed)
+    /// is asserted at every step.
+    #[test]
+    fn the_timeline_mockup_drives_the_real_seek_surface() {
+        let root = fresh_dir("c2-mockup");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let mut timeline = TimelineMockup::open(&root);
+        assert_eq!(timeline.markers, vec![90, 120, 150, 180, 210]);
+        assert_eq!(timeline.total, 210);
+
+        // Home: the first tick (anchored at the report's own
+        // snapshot — below every retained boundary).
+        timeline.press(TimelineKey::Home);
+        timeline.run_pending(&root);
+        assert_eq!(timeline.current, 1);
+        match &timeline.last_seek {
+            Some(SeekVerdict::Match {
+                from_checkpoint,
+                replayed_ticks,
+                ..
+            }) => {
+                assert_eq!(
+                    *from_checkpoint, 0,
+                    "below-window: the tick-0 snapshot anchors"
+                );
+                assert_eq!(*replayed_ticks, 1);
+            }
+            other => panic!("the home seek matches (got {other:?})"),
+        }
+
+        // StepForward x4 then NextMarker: the position advances to
+        // the FIRST retained boundary (the marker hop).
+        for _ in 0..4 {
+            timeline.press(TimelineKey::StepForward);
+            timeline.run_pending(&root);
+        }
+        assert_eq!(timeline.current, 5);
+        timeline.press(TimelineKey::NextMarker);
+        timeline.run_pending(&root);
+        assert_eq!(
+            timeline.current, 90,
+            "the marker hop lands on the first boundary"
+        );
+
+        // A coalesced scrub: three rapid requests, only the LAST
+        // runs (the superseded requests never execute).
+        timeline.press(TimelineKey::Goto(100));
+        timeline.press(TimelineKey::Goto(110));
+        timeline.press(TimelineKey::Goto(119));
+        timeline.run_pending(&root);
+        assert_eq!(timeline.current, 119);
+        match &timeline.last_seek {
+            Some(SeekVerdict::Match {
+                from_checkpoint,
+                replayed_ticks,
+                ..
+            }) => {
+                assert_eq!(
+                    *from_checkpoint, 90,
+                    "in-window: the nearest boundary anchors"
+                );
+                assert_eq!(*replayed_ticks, 29, "the visible progress: 29 of 210");
+            }
+            other => panic!("the scrub seek matches (got {other:?})"),
+        }
+
+        // Esc cancels the PENDING request; the completed position
+        // stands (the strip keeps its current cell).
+        timeline.press(TimelineKey::Goto(180));
+        timeline.press(TimelineKey::Esc);
+        assert_eq!(timeline.requested, None, "Esc cancels the pending request");
+        timeline.run_pending(&root);
+        assert_eq!(
+            timeline.current, 119,
+            "the cancelled request never executes"
+        );
+
+        // The strip: markers, the current position (the requested
+        // cell clears once the seek completes).
+        let strip = timeline.render();
+        assert!(strip.contains('c'), "the strip shows the current position");
+        assert!(!strip.contains('r'), "no pending request remains");
+        assert_eq!(strip.matches('|').count(), 5, "the five markers render");
+        assert!(!strip.contains('X'), "no divergence on the honest package");
+
+        // End: the total; StepBack from the end.
+        timeline.press(TimelineKey::End);
+        timeline.run_pending(&root);
+        assert_eq!(timeline.current, 210);
+        timeline.press(TimelineKey::StepBack);
+        timeline.run_pending(&root);
+        assert_eq!(timeline.current, 209);
+
+        // A refused target (outside the report's own range) leaves
+        // the completed position standing.
+        timeline.press(TimelineKey::Goto(211));
+        timeline.run_pending(&root);
+        assert!(
+            matches!(timeline.last_seek, Some(SeekVerdict::Target { .. })),
+            "the out-of-range target refuses typed"
+        );
+        assert_eq!(
+            timeline.current, 209,
+            "the refusal never moves the position"
+        );
+    }
+
+    /// THE READ-ONLY LAW (the design's scrubbing proof): a full
+    /// scrub — every tick 1..=210, the boundaries, and refused
+    /// targets — leaves the package BYTE-IDENTICAL on disk (every
+    /// file's digest + the file set, before vs after), and the
+    /// seeks' cold/warm latencies measure for both the real door
+    /// (admission per seek) and the session-cache prototype (admit
+    /// once) — the repeated-work answer in controller form.
+    #[test]
+    fn scrubbing_leaves_the_package_unchanged_and_measures_the_seeks() {
+        let root = fresh_dir("c2-scrub");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+
+        // The whole-tree digest (sorted paths, every file's bytes).
+        fn tree_digest(root: &Path) -> Vec<(std::path::PathBuf, String)> {
+            fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+                let mut entries: Vec<_> = std::fs::read_dir(dir)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .collect();
+                entries.sort();
+                for path in entries {
+                    if path.is_dir() {
+                        walk(&path, out);
+                    } else {
+                        out.push(path);
+                    }
+                }
+            }
+            let mut files = Vec::new();
+            walk(root, &mut files);
+            files
+                .into_iter()
+                .map(|path| {
+                    let bytes = std::fs::read(&path).unwrap();
+                    (
+                        path.strip_prefix(root).unwrap().to_owned(),
+                        engine_core::sha256::digest(&bytes)
+                            .iter()
+                            .map(|byte| format!("{byte:02x}"))
+                            .collect::<String>(),
+                    )
+                })
+                .collect()
+        }
+
+        let before = tree_digest(&root);
+        assert_eq!(before.len(), 7, "the canonical package's seven files");
+
+        // THE SCRUB: every tick, plus the refused out-of-range
+        // targets (the full interaction surface). Both doors.
+        let report = crate::replay_report::load_and_admit(&root)
+            .unwrap()
+            .expect("the package admits");
+        let mut cold_door_ns = 0u128;
+        let mut cold_cached_ns = 0u128;
+        for target in 1..=210u64 {
+            let started = Instant::now();
+            let door = verify_seek(&root, target).unwrap();
+            cold_door_ns += started.elapsed().as_nanos();
+            let started = Instant::now();
+            let cached = TimelineMockup::cached_seek(&root, &report, target);
+            cold_cached_ns += started.elapsed().as_nanos();
+            assert_eq!(
+                door.output_lines(),
+                cached.output_lines(),
+                "the cached prototype answers IDENTICALLY at target {target} \
+                 (people and agents get the same answer either way)"
+            );
+            assert_eq!(door.exit_code(), 0);
+        }
+        for refused in [0u64, 211, u64::MAX] {
+            assert!(matches!(
+                verify_seek(&root, refused).unwrap(),
+                SeekVerdict::Target { .. }
+            ));
+        }
+
+        let after = tree_digest(&root);
+        assert_eq!(
+            before, after,
+            "the full scrub leaves every file byte-identical (the read-only law)"
+        );
+
+        // Cold vs warm (the first sweep above is the cold pass; the
+        // warm median over the four seek classes: below-window 45,
+        // boundary 90, in-window 119, the total 210).
+        let classes = [45u64, 90, 119, 210];
+        let mut warm_door = [0u128; 7];
+        let mut warm_cached = [0u128; 7];
+        for (door_sample, cached_sample) in warm_door.iter_mut().zip(warm_cached.iter_mut()) {
+            let mut door_total = 0u128;
+            let mut cached_total = 0u128;
+            for &target in &classes {
+                let started = Instant::now();
+                let _ = verify_seek(&root, target).unwrap();
+                door_total += started.elapsed().as_nanos();
+                let started = Instant::now();
+                let _ = TimelineMockup::cached_seek(&root, &report, target);
+                cached_total += started.elapsed().as_nanos();
+            }
+            *door_sample = door_total / classes.len() as u128;
+            *cached_sample = cached_total / classes.len() as u128;
+        }
+        println!(
+            "C2 scrub: 210 targets both doors, every verdict identical, the \
+             package byte-identical; cold sweep totals door={}ns cached={}ns; \
+             warm-median 4-class door={}ns cached={}ns (the admission's \
+             per-seek share is the repeated work the session cache removes)",
+            cold_door_ns,
+            cold_cached_ns,
+            median_of(&mut warm_door),
+            median_of(&mut warm_cached)
+        );
+    }
+
+    /// THE FIRST-DIVERGENCE MARKER (the design's stop law): a
+    /// doctored anchor (the R02 policy byte at checkpoint-90's
+    /// offset 333) surfaces as the Execution verdict AT the
+    /// boundary in the driver-look domain — the strip pins `X` at
+    /// tick 90, the controller NEVER advances past it, and the
+    /// divergence's domains are carried for display.
+    #[test]
+    fn the_first_divergence_marker_pins_the_divergent_tick() {
+        let root = fresh_dir("c2-divergence");
+        crate::replay_report::record_canonical_package(&root)
+            .expect("the canonical package records");
+        let good = std::fs::read(checkpoint_path(&root, 90)).unwrap();
+        let at = wire_offsets(&good).driver_start + 145;
+        assert_eq!(at, 333, "the R02 policy byte's computed site");
+        let mut doctored = good.clone();
+        doctored[at] = 0;
+        std::fs::write(checkpoint_path(&root, 90), &doctored).unwrap();
+
+        let mut timeline = TimelineMockup::open(&root);
+        timeline.press(TimelineKey::Goto(100));
+        timeline.run_pending(&root);
+        let (tick, lines) = timeline
+            .divergence
+            .clone()
+            .expect("the doctored anchor diverges");
+        assert_eq!(
+            tick, 90,
+            "the first divergent tick is the anchor's boundary"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("driver-look")),
+            "the divergence's domain is carried for display: {lines:?}"
+        );
+        assert!(
+            timeline.current < 90,
+            "the controller never advances past the marker"
+        );
+        assert_eq!(
+            timeline.current, 0,
+            "the completed position is the pre-marker state"
+        );
+        let strip = timeline.render();
+        assert!(strip.contains('X'), "the strip pins the divergence marker");
+        assert!(
+            !strip.contains('c'),
+            "no completed position renders past the open state"
+        );
+
+        // A further request INSIDE the doctored anchor's window
+        // still reports AT the marker (the divergence is the answer
+        // for every target that anchor serves — never a silent
+        // pass; targets anchored at honest boundaries verify their
+        // own windows independently, the design's recorded trade).
+        timeline.press(TimelineKey::Goto(119));
+        timeline.run_pending(&root);
+        assert_eq!(
+            timeline.divergence.as_ref().map(|(tick, _)| *tick),
+            Some(90),
+            "the window seek reports the same first divergence"
+        );
+        assert_eq!(timeline.current, 0, "the marker still bounds the position");
+
+        // The anti-drift pin on the divergence path: the cached
+        // prototype answers IDENTICALLY to the real door on the
+        // doctored package too (the scrub battery pins the Match
+        // path; this pins Execution — the prototype can never
+        // silently drift from the surface it prototypes).
+        let report = crate::replay_report::load_and_admit(&root)
+            .unwrap()
+            .expect("the doctored package still admits (the anchor is post-admission)");
+        for target in [90u64, 91, 100, 119] {
+            let door = verify_seek(&root, target).unwrap();
+            let cached = TimelineMockup::cached_seek(&root, &report, target);
+            assert_eq!(
+                door.output_lines(),
+                cached.output_lines(),
+                "the cached prototype answers identically on the divergence \
+                 path at target {target}"
+            );
+            assert_eq!(door.exit_code(), 6);
+        }
     }
 }

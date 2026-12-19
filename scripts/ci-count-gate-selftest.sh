@@ -912,7 +912,7 @@ done
 # (e1 authored-repair, 2026-12-18) The three blockers' witnesses +14 platform-uniform: g1 1103 -> 1117 / Win 1097 -> 1111; the heavy sum 1466 -> 1480 (MEASURED 1117/58/64 at 64490447 off main 21814363; the core shard + renderer unmoved).
 # (e6 reparent-redo, 2026-12-19) The redo witnesses +4: g1 1117 -> 1121 / Win 1111 -> 1115; the heavy sum 1480 -> 1484 (MEASURED 1121/58/64 at 3c5d3a02; the sqlite +3 rides the unpinned E10 leg).
 # (cook2-p2, 2026-12-19) cook_storage joins g1 (+3p/+1i/+1r): g1 1133 -> 1136 / Win 1123 -> 1127; the heavy sum 1495 -> 1496; the ignored-sum 83 -> 84; the result-sum 99 -> 100; the census 87 -> 88 (MEASURED 1136/64/66 by the orchestrator at the list-edited tree).
-[ "$heavy_sum_p" -eq 1510 ] && note "the three heavy-group passed pins sum to the current aggregate (1510)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1510"
+[ "$heavy_sum_p" -eq 1513 ] && note "the three heavy-group passed pins sum to the current aggregate (1513)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1513"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
 [ "$heavy_sum_i" -eq 88 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (88)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 88"
