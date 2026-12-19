@@ -3220,19 +3220,17 @@ jobs:
           # e1-evidence/g1-part1.log); Windows composes +14
           # (1097 -> 1111); the heavy sum 1466 -> 1480. The core
           # shard + renderer + sqlite unmoved (slice-lib alone).
-          # (e5 street-planning, 2026-12-19) render_street_module
-          # joins the g1 list (the G01 unlisted-binary precedent):
-          # MEASURED 1119/59/65 at the edited tree (the workflow's
-          # verbatim command + awk — the ORCHESTRATOR'S OWN MEASUREMENT
-          # at the list-edited head [the lane projected 1119/58/65; the
-          # ignored count moves 58 -> 59 — the binary's 1 #[ignore]d
-          # device test counts when the binary joins, the G01 device
-          # precedent; MEASURED never assumed]; the log retained at
-          # /tmp/opencode/e5-g1-with-street.log + copied to
-          # e5-evidence/); Windows composes 1111 -> 1113; the heavy
-          # sum 1480 -> 1482; the result-line sum 98 -> 99.
-          # (e5 chain hop, 2026-12-19) The street witnesses +2 composed onto post-E7 main 77a240eb (main's 1121 [the E8 +1 + the E7 +3] + the +2): the composed pin 1123 / Win 1117 / heavy 1486 (both sides MEASURED — the e5 lease 1119/59/65 + main's composed 1121; the CI count gates verify).
-          expected=1123
+          # (e6 reparent-redo, 2026-12-19) The redo's witnesses
+          # +4 platform-uniform (the controls, the drafts, the refusal
+          # doors, the reopen reversal — all in the default g1
+          # composition): MEASURED 1121/58/64 at 3c5d3a02 off main
+          # 40c77918 (the workflow's verbatim command + awk,
+          # render_mip_levels present; the log retained at
+          # reparent-redo-evidence/g1-measured-at-head.log); Windows
+          # composes 1111 -> 1115; the heavy sum 1480 -> 1484. The
+          # sqlite headless +3 (335 -> 338) rides the unpinned E10 leg.
+          # (e6 chain hop, 2026-12-19) The redo witnesses +4 composed onto post-E5 main d18c8c57 (main's 1123 [E8+1, E7+3, E5+2] + the +4): the composed pin 1127 / Win 1121 / heavy 1490 (both sides MEASURED — the e6 lease 1121/58/64 + main's composed 1123; the CI count gates verify).
+          expected=1127
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3251,7 +3249,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1117 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1121 ;;
           esac
           expected_ignored=59
           expected_results=65

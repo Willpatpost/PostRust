@@ -7506,6 +7506,150 @@ render_street_module` = **2 passed / 0 failed / 1 ignored**, exit 0; the
 device leg `-- --ignored --nocapture --test-threads=1` = 1 passed, exit
 0.
 
+## REPARENT-REDO — the reparent experiment's methodology redo, diagnostic only (2026-12-19, lane-recorded on `ee/reparent-redo` off main `40c77918`; the owner-adopted handoff-21814363's E6, the brief's item-7 ruling "the ratio stays diagnostic; the condition-based cutoff NOT ratified — the experiment REDONE with correct methodology")
+
+**What this is**: the owner ruled the prior reparent experiment's
+methodology wrong (the pr308/TRS-EXP item-2 battery) — the rebuild was
+computed and DISCARDED (`let _ = rebuilt;` with the identity Euler),
+bypassing the storage conversion under review; the shear metric read
+the WORLD frame after the new parent's scale re-applied (cancelling
+the candidate local's shear exactly); the scale/orientation metrics
+mixed local and world frames. This lane REDOES the experiment with the
+corrected methodology, behind the same `cfg(test)` boundary
+(`scene.rs`'s test module), with **NOTHING enforced** — no threshold,
+no live hierarchy change, no production byte touched (the entire
+crates diff is inside `#[cfg(test)] mod tests`). Any threshold or
+live-hierarchy change from these figures is a LATER owner ruling.
+
+**The RED (the owner's ruling made executable)**: the lane's first
+commit (`6452b038`, test-only off `40c77918`) asserts the owner's
+three analytic controls through the PRIOR experiment's own metric
+shapes — the uniform and quarter-turn controls pass under either
+methodology, but the SHEAR control (the 45°-rolled child under the
+(2,1,1)-scaled parent, the owner's constructed 3/5) reads **0.0**
+through the prior world-frame metric (the (2,1,1) parent cancels the
+candidate local's (0.5,1,1) shear exactly — the mixed-frame defect
+the owner named); the failing log retained at
+`reparent-redo-evidence/red-at-40c77918.log`.
+
+**The corrected calculation** (`trs_decompose_to_stored` +
+`trs_inverse`, test-mod-local): the candidate local L′ = P_q⁻¹·W
+derived through the analytic inverse (the matrix-recompute stage's
+own arithmetic — STAGED, never a production path today); its
+CANDIDATE-LOCAL SHEAR measured BEFORE any recomposition; L′
+decomposed to the ACTUAL STORAGE FORM — translation, the Euler triple
+[pitch, yaw, roll] EXTRACTED from the normalized signed columns by
+the house's deterministic pair (`engine_core::atan2` +
+`engine_core::hypot`, never host libm — platform-uniform by
+construction), the YXZ principal branch — and REBUILT through the
+same `local_transform_matrix` the storage reads; the rebuilt world
+P_q·rebuilt compared against the original world W **in the same
+frame** on position (∞-norm), orientation (normalized-column
+cell-max), scale (per-axis column-norm) and shear (normalized
+column-dot); plus the Euler branch's own fidelity (the extracted
+triple against the matrix it came from).
+
+**Ruling 1 — the owner's three controls reproduce EXACTLY** (the
+battery `trsexp_redo_the_owners_three_analytic_controls`, the RED
+witness evolved to the corrected methodology): the exact uniform
+scale change → local scale error **0.5** (world preserved through
+the actual storage: ~1e-6); the exact quarter-turn parent → local
+orientation error **1.0** (world preserved exactly); the 45° child
+under the (2,1,1) parent → candidate-local shear **0.6** with the
+world through the actual storage rebuild **NOT preserved**
+(orientation 0.26, scale 0.25 — the T·R·S storage's own
+representability boundary: it cannot hold a sheared local). These
+three figures are WHY the error figures cannot set thresholds: the
+legitimate range reaches 0.5 and 1, and the true boundary is shear,
+not any error magnitude.
+
+**Ruling 2 — a SECOND methodology defect the corrected controls
+caught**: the prior experiment's per-column dominant-entry sign rule
+mints a SPURIOUS −1 on proper rotations (a quarter-turn parent
+produces negative-dominant columns), which flips the rebuilt axis —
+the quarter-turn control's world-preservation fact FAILS under the
+dominant rule with a 1.87 orientation error on a legitimate
+reparent. The redo signs the scale by the linear part's DETERMINANT
+(the local winding): det < 0 → exactly one axis (convention: axis 0)
+carries the −1 with its rotation column flipped, keeping the stored
+rotation proper and the rebuild faithful — the clean reflection
+control round-trips EXACTLY (world 0/0/0/0) and the reflected chain's
+winding reads −1 (the retained sign law).
+
+**Ruling 3 — the actual pitch singularities are BENIGN for the
+storage round trip** (measured, the idealized divergence is not the
+f32 behavior): at the child's pitch exactly ±FRAC_PI_2 with live
+yaw/roll, the Euler branch reads its yaw/roll from the collapsed
+entries and lands on the WRONG branch — but the wrong-branch pair
+CANCELS in the rebuild (the gimbal-lock invariant: yaw − roll at
++π/2, yaw + roll at −π/2; the f32 FRAC_PI_2's own cosine of
+−4.37e-8 — never exactly zero — keeps the pair consistent): the
+measured branch error is ~1.8e-7 and the world round trip stays at
+f32 noise. The (π/2 − 1e-3) neighbors show the same noise floor. An
+exactly-zero pitch cosine would strand the invariant; that
+idealization is unreachable through f32 FRAC_PI_2.
+
+**Ruling 4 — the case grid** (all diagnostic-only, printed): the
+clean reflection (representable, world preserved), the
+reflected×rotated combination (the boundary: local shear 0.36, world
+orientation 0.45), the exact quarter-turn (representable), the
+sheared ancestry (local shear 0.38, world NOT preserved), real
+magnitudes (100/0.01/1: local scale error 89.3, world scale error
+6.4e3 at ratio 1e4 — the ratio printed DIAGNOSTIC-ONLY, still
+falsified as a rule by the owner's controls; it reads −0.5 under
+reflection).
+
+**Ruling 5 — the cost + allocation census**: the DEPTH ladder
+(compose p50/p99, debug/release): 2.4/2.6µs → 108/125µs at depth 64
+(debug), 437/534ns → 7.0/11.9µs (release); the WIDTH ladder (a fan
+of 1..64 leaves under one rotated root): per-compose p50
+3.23→3.42µs (debug) / 249→242ns (release) — FLAT in population (the
+scalability law measured, pinned by a 3× flatness assert). The
+allocation census (the thread-attributed counting allocator): the
+compose walk 5 events / 992 B per call (the chain Vec's 4→64 growth
+ladder, identical debug and release — deterministic); the service
+reparent op ~62 events / ~6.5 KiB per op (the whole revision
+machinery, this thread's census).
+
+**Ruling 6 — the production doors witnessed end-to-end** (the
+EXISTING laws, nothing new enforced): a pending DRAFT survives the
+reparent with its world pose intact (the recompute addresses the
+VISIBLE state; a descendant's own draft rides the same preservation;
+the descendant's durable local untouched — the P0-EDITOR-2 B law);
+the refusal doors are ATOMIC — the 1e-3 subtree tolerance (the
+far-anchor 1e8 cancellation refusing typed), the singular new parent
+(a zero scale axis up its chain, installed through the permissive
+raw door), and the non-finite local (the 3e38+3e38 overflow) each
+refuse with NOTHING installed (the document bit-identical); the full
+parent + local data reverses through REOPEN (a child carrying a full
+triple reparented, closed, reopened durable, undone — the recorded
+parent + local restored verbatim — and redone; the presentation
+composition's history surface). The retained checks (sign-winding,
+finite, singular, translation-only, the 1e-3 descendant tolerance)
+are untouched — their own witnesses green in the same runs.
+
+**Counts** (MEASURED, the workflow's verbatim g1 command + its own
+awk, `render_mip_levels` present in the log, both cargo legs exit 0;
+the log retained at `reparent-redo-evidence/g1-measured-at-head.log`):
+g1 **1121 passed / 58 ignored / 64 result lines, ZERO failures** —
+main's 1117 pin + the **+4 platform-uniform** lib witnesses (the
+controls, the drafts, the refusal doors, the reopen reversal — all
+four ride the default-features composition every g1 platform runs;
+Windows composes 1111 → 1115). The slice lib (default) 701 → 705;
+the headless sqlite lib 335 → 338 (+3 — the reopen reversal is
+presentation-gated). The core/renderer/persist shards unmoved (the
+crates diff is scene.rs's test module alone). The pin is the
+ORCHESTRATOR's from these numbers, never the lane's.
+
+**The owner-gated next decisions**: any refusal threshold derived
+from these figures (the brief's explicit "No threshold or live
+hierarchy change until reviewed"); the matrix-recompute stage itself
+(the staged seam this experiment measures for — the production
+reparent recomputes the translation alone today); the shear
+boundary's product disposition (the measured world error 0.26/0.25
+for the sheared-local class is the figure a future ruling would
+threshold on).
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)

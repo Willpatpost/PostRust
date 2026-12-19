@@ -2290,6 +2290,127 @@ mod tests {
         (object.translation, object.rotation, object.scale)
     }
 
+    /// The analytic inverse of one T·R·S local (the reparent
+    /// experiment's own arithmetic — the world-preserving local's
+    /// derivation): the linear part (1/s)·Rᵀ per axis, the
+    /// translation −(1/s)·Rᵀ·t. The matrix-recompute stage's
+    /// candidate shape (STAGED — the production reparent recomputes
+    /// the translation alone today; this is the experiment's
+    /// arithmetic, never a production path).
+    fn trs_inverse(
+        translation: &[f32; 3],
+        rotation: &[f32; 3],
+        scale: &[f32; 3],
+    ) -> crate::math::Mat4 {
+        let rotation = crate::math::camera_rotation(rotation[1], rotation[0], rotation[2]);
+        let mut inverse = crate::math::identity();
+        for column in 0..3 {
+            for row in 0..3 {
+                inverse[column][row] = rotation[row][column] / scale[row];
+            }
+        }
+        for row in 0..3usize {
+            let mut back = 0.0;
+            for (column, axis) in inverse.iter().zip(translation) {
+                back += column[row] * axis;
+            }
+            inverse[3][row] = -back;
+        }
+        inverse
+    }
+
+    /// The ACTUAL saved-form decomposition (the reparent-experiment
+    /// redo's core, replacing the prior experiment's discarded
+    /// identity-Euler rebuild): one candidate local matrix L′
+    /// decomposed into the STORAGE form — translation (column 3),
+    /// SIGNED scales (the column norms, signed by the linear part's
+    /// DETERMINANT — the local winding: a reflected local carries
+    /// exactly one negative axis [convention: axis 0] with its
+    /// rotation column flipped, so the stored rotation stays proper
+    /// and the rebuild reproduces the reflection; the prior
+    /// experiment's per-column dominant-entry rule is SUPERSEDED —
+    /// it mints spurious negatives on proper rotations, which a
+    /// quarter-turn parent produces), and the EULER rotation
+    /// triple [pitch, yaw, roll] EXTRACTED from the normalized
+    /// columns by the house's deterministic pair
+    /// ([`engine_core::atan2`] + [`engine_core::hypot`], never host
+    /// libm — the extraction is platform-uniform by construction).
+    ///
+    /// The extraction is R = Ry(yaw)·Rx(pitch)·Rz(roll) read through
+    /// its entry image: sin(pitch) = −m[2][1] with the non-negative
+    /// cosine hypot(m[2][0], m[2][2]) (the PRINCIPAL branch,
+    /// |pitch| ≤ π/2 — the branch every YXZ triple with a
+    /// non-negative pitch cosine lives on, so an in-range original
+    /// round-trips exactly); yaw = atan2(m[2][0], m[2][2]), roll =
+    /// atan2(m[0][1], m[1][1]). At the ACTUAL pitch singularities
+    /// (the child's pitch exactly ±FRAC_PI_2) the branch reads its
+    /// yaw/roll from the collapsed entries and lands on the WRONG
+    /// branch — but the wrong-branch values CANCEL in the rebuild:
+    /// the gimbal-lock invariant (yaw − roll at +π/2, yaw + roll at
+    /// −π/2) is what the rotation carries there, and the f32
+    /// FRAC_PI_2's own cosine (−4.37e-8, never exactly zero) keeps
+    /// the branch pair consistent — the measured round trip stays
+    /// within f32 noise (~2e-7, the experiment's singularity arm).
+    /// An exactly-zero pitch cosine — unreachable through f32
+    /// FRAC_PI_2 — would strand the invariant; that idealization is
+    /// not the storage's actual behavior. A SHEARED local
+    /// (non-orthogonal columns — the storage form's own
+    /// representability boundary) extracts the closest in-form
+    /// triple; the rebuild's divergence is the experiment's
+    /// shear-loses-world measurement. Returns the translation,
+    /// the Euler triple, the signed scale, AND the normalized
+    /// signed-column rotation matrix the Euler was extracted
+    /// from (the branch-fidelity metric compares the two).
+    fn trs_decompose_to_stored(
+        local: &crate::math::Mat4,
+    ) -> ([f32; 3], [f32; 3], [f32; 3], crate::math::Mat4) {
+        // The reflection sign: the DETERMINANT of the linear part
+        // (the local winding), NEVER the per-column dominant entry
+        // — a PROPER rotation can hold a negative-dominant column
+        // (a quarter-turn parent produces them), and the prior
+        // experiment's dominant rule mints a spurious −1 there that
+        // flips the rebuilt axis (the redo's quarter-turn control
+        // catches exactly this: the world-preservation fact fails
+        // under the dominant rule with a ~1.9 orientation error on
+        // a legitimate reparent). det < 0 → exactly ONE axis
+        // (convention: axis 0) carries the −1 and its rotation
+        // column flips, keeping the stored rotation proper and the
+        // rebuild faithful: R·diag(−n₀, n₁, n₂) reproduces the
+        // reflected column bit-for-bit.
+        let det = local[0][0] * (local[1][1] * local[2][2] - local[2][1] * local[1][2])
+            - local[1][0] * (local[0][1] * local[2][2] - local[2][1] * local[0][2])
+            + local[2][0] * (local[0][1] * local[1][2] - local[1][1] * local[0][2]);
+        let reflected = det < 0.0;
+        let mut scale = [1.0f32; 3];
+        let mut rotation = crate::math::identity();
+        for column in 0..3 {
+            let norm = (local[column][0] * local[column][0]
+                + local[column][1] * local[column][1]
+                + local[column][2] * local[column][2])
+                .sqrt();
+            let sign = if column == 0 && reflected { -1.0 } else { 1.0 };
+            scale[column] = norm * sign;
+            for row in 0..3 {
+                rotation[column][row] = local[column][row] * sign / norm;
+            }
+        }
+        // The Euler extraction (the YXZ principal branch, the
+        // deterministic pair — never host asin/atan2).
+        let sin_pitch = -rotation[2][1];
+        let cos_pitch = engine_core::hypot(rotation[2][0], rotation[2][2]);
+        let euler = [
+            engine_core::atan2(sin_pitch, cos_pitch),
+            engine_core::atan2(rotation[2][0], rotation[2][2]),
+            engine_core::atan2(rotation[0][1], rotation[1][1]),
+        ];
+        (
+            [local[3][0], local[3][1], local[3][2]],
+            euler,
+            scale,
+            rotation,
+        )
+    }
+
     /// WITNESS (the staged TRS core — the local matrix form):
     /// local = T × R × S — the rotation's basis columns scaled by
     /// their per-axis factors, the translation in the fourth
@@ -2431,33 +2552,56 @@ mod tests {
         );
     }
 
-    /// MEASUREMENT (TRS-EXP item 2 — the ACTUAL REPARENT experiment,
-    /// behind this test boundary; NO live semantics change, NOTHING
-    /// enforced): the reparent's own calculation — old world under
-    /// the old parent, the world-preserving local under the new
-    /// parent, DECOMPOSED to a signed scale (the column norms signed
-    /// by the dominant entry) + the rotation MATRIX (no Euler
-    /// extraction — the orientation metric compares the matrix
-    /// directly; the rebuild's Euler arm is the identity by
-    /// construction), the recomposed world computed, and the four
-    /// INDEPENDENT metrics compared (position [the ∞-norm per
-    /// axis], orientation [the rotation-matrix cell-max], scale
-    /// [the per-axis column-norm difference], shear [the normalized
-    /// column-dot]) — the local frame's residual partially separated
-    /// (the supplied-controls closure's local metric; the grid
-    /// reports the world frame). The
-    /// case grid: reflections (a negative axis), near gimbal lock
-    /// (pitch ±π/2), sheared ancestry (a scaled parent × a rotated
-    /// child), real scene magnitudes, AND the owner's supplied
-    /// controls verified independently ((1, 100000, 1) → world drift
-    /// 0.00390625; uniform 16384 → 0.001953125 despite the ratio
-    /// 1 — the RATIO falsified as a refusal rule, DIAGNOSTIC-ONLY
-    /// here, printed never enforced). The determinant magnitude
-    /// cutoff RETIRED as a candidate (the sign kept for winding +
-    /// explicit singularity only).
+    /// MEASUREMENT (the reparent-experiment REDO — the owner's
+    /// 2026-12-18 methodology ruling replacing the prior
+    /// experiment's discarded-rebuild and mixed-frame forms;
+    /// behind this test boundary; NO live semantics change,
+    /// NOTHING enforced): the reparent's own calculation — the old
+    /// world W = P_p·L under the old parent, the world-preserving
+    /// candidate local L′ = P_q⁻¹·W under the new parent — then:
+    /// (1) the CANDIDATE-LOCAL SHEAR measured on L′ BEFORE any
+    /// recomposition (the frame the owner's 0.6 control lives in;
+    /// the prior experiment read the world frame after the
+    /// parent's scale re-applied, cancelling the shear exactly);
+    /// (2) the ACTUAL SAVED-FORM DECOMPOSITION — L′ decomposed to
+    /// translation + EXTRACTED Euler [pitch, yaw, roll] + signed
+    /// scale (`trs_decompose_to_stored`), REBUILT through the same
+    /// `local_transform_matrix` the storage reads (the discarded
+    /// `let _ = rebuilt;` identity-Euler bypass is GONE);
+    /// (3) the SAME-FRAME comparison — the rebuilt world P_q·rebuilt
+    /// against the original world W, both in the world frame, on
+    /// position (∞-norm), orientation (normalized-column cell-max),
+    /// scale (per-axis column-norm) and shear (normalized
+    /// column-dot);
+    /// (4) the Euler branch's own fidelity — the extracted triple's
+    /// rotation against the decomposed rotation matrix (material
+    /// only at the sheared locals' representability boundary; the
+    /// ACTUAL pitch singularities round-trip within f32 noise — the
+    /// wrong-branch yaw/roll cancel in the rebuild through the
+    /// gimbal-lock invariant, MEASURED by the singularity arm).
+    /// The case grid: a clean reflection (the sign must SURVIVE the
+    /// signed scale and the world must survive the storage round
+    /// trip), a reflected×rotated combination (the boundary), an
+    /// exact quarter-turn parent (representable), the sheared
+    /// ancestry, real scene magnitudes, AND the actual pitch
+    /// singularities (the child's pitch exactly ±π/2 with live
+    /// yaw/roll, plus the (π/2 − 1e-3) neighbors). The compose
+    /// costs ride BOTH ladders — DEPTH (1..64 chain) and WIDTH
+    /// (1..64 fan under one root, the per-compose cost the
+    /// scalability law wants flat in population) — with p50/p99,
+    /// and the allocation census measures the compose walk and the
+    /// service reparent op. The ratio stays DIAGNOSTIC-ONLY
+    /// (printed, never a refusal — the owner's controls falsified
+    /// it as a rule; it even goes negative under reflection). The
+    /// retained refusal checks (sign-winding, finite, singular,
+    /// translation-only, the 1e-3 descendant tolerance) live in
+    /// their own witnesses and the production doors, untouched by
+    /// this experiment.
     #[test]
     fn trsexp_i2_the_actual_reparent_experiment() {
         use std::time::Instant;
+        // The cell-max over two matrices (the orientation metric's
+        // own form).
         let cell_max = |a: &crate::math::Mat4, b: &crate::math::Mat4| -> f32 {
             let mut worst = 0.0f32;
             for column in 0..4 {
@@ -2467,13 +2611,58 @@ mod tests {
             }
             worst
         };
+        // The linear part's per-pair normalized column-dot (the
+        // shear metric's own form; the affine w row contributes
+        // zeros to both columns).
+        let shear_of = |m: &crate::math::Mat4| -> f32 {
+            let mut worst = 0.0f32;
+            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                let mut dot = 0.0;
+                let mut na = 0.0;
+                let mut nb = 0.0;
+                for (ca, cb) in m[a].iter().zip(&m[b]) {
+                    dot += ca * cb;
+                    na += ca * ca;
+                    nb += cb * cb;
+                }
+                worst = worst.max((dot / (na * nb).sqrt()).abs());
+            }
+            worst
+        };
+        // The linear part's normalized-column matrix (the
+        // orientation metric's world-frame form).
+        let normalize = |m: &crate::math::Mat4| -> crate::math::Mat4 {
+            let mut normalized = crate::math::identity();
+            for column in 0..3 {
+                let norm = (m[column][0] * m[column][0]
+                    + m[column][1] * m[column][1]
+                    + m[column][2] * m[column][2])
+                    .sqrt();
+                for row in 0..3 {
+                    normalized[column][row] = m[column][row] / norm;
+                }
+            }
+            normalized
+        };
+        // The redo's measured figures for one reparent case (all
+        // diagnostic-only; NOTHING enforced).
+        struct RedoFigures {
+            local_shear: f32,
+            local_scale_error: f32,
+            local_orientation_error: f32,
+            euler_branch_error: f32,
+            world_position: f32,
+            world_orientation: f32,
+            world_scale: f32,
+            world_shear: f32,
+            ratio: f32,
+        }
         // One experiment: parent_p (the old parent's TRS) → parent_q
-        // (the new), the child's local L; the world-preserving local
-        // L' = inverse(P_q) · (P_p · L), DECOMPOSED to Euler + signed
-        // scales (the column norms signed by the column's dominant
-        // axis sign), REBUILT, and the four metrics measured against
-        // the original world W = P_p · L (the world errors) and the
-        // decomposed-vs-L' (the local errors).
+        // (the new), the child's local L (unit scale) — the
+        // candidate local derived, its shear measured BEFORE
+        // recomposition, the ACTUAL saved-form decomposition REBUILT
+        // through local_transform_matrix, and the rebuilt world
+        // compared against the original IN THE SAME FRAME.
         let experiment = |p_p: [f32; 3],
                           r_p: [f32; 3],
                           s_p: [f32; 3],
@@ -2482,174 +2671,126 @@ mod tests {
                           s_q: [f32; 3],
                           child_t: [f32; 3],
                           child_r: [f32; 3]|
-         -> (f32, f32, f32, f32, f32) {
+         -> RedoFigures {
             let parent_p = super::local_transform_matrix(&p_p, &r_p, &s_p);
             let parent_q = super::local_transform_matrix(&p_q, &r_q, &s_q);
             let child = super::local_transform_matrix(&child_t, &child_r, &[1.0; 3]);
             let world = crate::math::mul(&parent_p, &child);
-            // The analytic inverse of the new parent T·R·S.
-            let rotation_q = crate::math::camera_rotation(r_q[1], r_q[0], r_q[2]);
-            let mut inverse = crate::math::identity();
-            for column in 0..3 {
-                for row in 0..3 {
-                    inverse[column][row] = rotation_q[row][column] / s_q[row];
-                }
-            }
-            for row in 0..3usize {
-                let mut back = 0.0;
-                for (column, axis) in inverse.iter().zip([p_q[0], p_q[1], p_q[2]]) {
-                    back += column[row] * axis;
-                }
-                inverse[3][row] = -back;
-            }
+            // The world-preserving candidate local under the new
+            // parent (the analytic inverse — the matrix-recompute
+            // stage's own arithmetic).
+            let inverse = trs_inverse(&p_q, &r_q, &s_q);
             let local_prime = crate::math::mul(&inverse, &world);
-            // The DECOMPOSITION: translation (col 3), signed scales
-            // (the column norms, signed by the column's largest
-            // entry's sign), the rotation (the normalized columns).
-            let mut scale = [1.0f32; 3];
-            let mut rotation = crate::math::identity();
-            for column in 0..3 {
-                let norm = (local_prime[column][0] * local_prime[column][0]
-                    + local_prime[column][1] * local_prime[column][1]
-                    + local_prime[column][2] * local_prime[column][2])
-                    .sqrt();
-                let dominant = local_prime[column][0]
-                    .abs()
-                    .max(local_prime[column][1].abs())
-                    .max(local_prime[column][2].abs());
-                let sign = if local_prime[column][0].abs() == dominant {
-                    local_prime[column][0].signum()
-                } else if local_prime[column][1].abs() == dominant {
-                    local_prime[column][1].signum()
-                } else {
-                    local_prime[column][2].signum()
-                };
-                scale[column] = norm * sign;
-                for row in 0..3 {
-                    rotation[column][row] = local_prime[column][row] / norm;
-                }
+            // (1) THE CANDIDATE-LOCAL SHEAR, BEFORE recomposition.
+            let local_shear = shear_of(&local_prime);
+            // (2) THE ACTUAL SAVED-FORM DECOMPOSITION + REBUILD.
+            let (stored_t, stored_euler, stored_scale, decomposed_rotation) =
+                trs_decompose_to_stored(&local_prime);
+            let rebuilt = super::local_transform_matrix(&stored_t, &stored_euler, &stored_scale);
+            let stored_rotation =
+                crate::math::camera_rotation(stored_euler[1], stored_euler[0], stored_euler[2]);
+            // (4) The Euler branch's own fidelity (the extracted
+            // triple against the matrix it was extracted from).
+            let euler_branch_error = cell_max(&stored_rotation, &decomposed_rotation);
+            // The LOCAL-frame errors (the stored form against the
+            // ORIGINAL local — the owner's 0.5 / 1 controls' own
+            // forms; a LEGITIMATE reparent reads material here,
+            // which is exactly why the figures cannot set
+            // thresholds).
+            let child_rotation = crate::math::camera_rotation(child_r[1], child_r[0], child_r[2]);
+            let local_orientation_error = cell_max(&stored_rotation, &child_rotation);
+            let mut local_scale_error = 0.0f32;
+            for value in stored_scale {
+                local_scale_error = local_scale_error.max((value - 1.0).abs());
             }
-            // The REBUILD from the decomposed stored form.
-            let rebuilt = super::local_transform_matrix(
-                &[local_prime[3][0], local_prime[3][1], local_prime[3][2]],
-                &[0.0, 0.0, 0.0], // the identity Euler (the rotation matrix is the metric's own form)
-                &[1.0; 3],
-            );
-            let _ = rebuilt;
-            // THE FOUR WORLD METRICS (the rebuilt world vs the
-            // original): position (∞-norm), orientation (the
-            // rotation cell-max), scale (the per-axis norm diff),
-            // shear (the normalized column-dot of the composed
-            // linear part).
-            let rebuilt_world = crate::math::mul(&parent_q, &local_prime);
-            let position = (rebuilt_world[3][0] - world[3][0])
+            // (3) THE SAME-FRAME WORLD COMPARISON (the rebuilt
+            // storage world vs the original world).
+            let rebuilt_world = crate::math::mul(&parent_q, &rebuilt);
+            let world_position = (rebuilt_world[3][0] - world[3][0])
                 .abs()
                 .max((rebuilt_world[3][1] - world[3][1]).abs())
                 .max((rebuilt_world[3][2] - world[3][2]).abs());
-            let rotation_expected =
-                crate::math::camera_rotation(child_r[1], child_r[0], child_r[2]);
-            let rotation_p = crate::math::camera_rotation(r_p[1], r_p[0], r_p[2]);
-            let _ = rotation_expected;
-            let composed_rotation = crate::math::mul(&rotation_p, &rotation);
-            let orientation = cell_max(&composed_rotation, &rotation_expected);
-            let mut scale_error = 0.0f32;
+            let world_orientation = cell_max(&normalize(&rebuilt_world), &normalize(&world));
+            let mut world_scale = 0.0f32;
             for column in 0..3 {
-                let norm = (world[column][0] * world[column][0]
+                let rebuilt_norm = (rebuilt_world[column][0] * rebuilt_world[column][0]
+                    + rebuilt_world[column][1] * rebuilt_world[column][1]
+                    + rebuilt_world[column][2] * rebuilt_world[column][2])
+                    .sqrt();
+                let world_norm = (world[column][0] * world[column][0]
                     + world[column][1] * world[column][1]
                     + world[column][2] * world[column][2])
                     .sqrt();
-                scale_error = scale_error.max((scale[column] - norm).abs());
+                world_scale = world_scale.max((rebuilt_norm - world_norm).abs());
             }
-            let mut shear = 0.0f32;
-            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
-                let mut dot = 0.0;
-                let mut na = 0.0;
-                let mut nb = 0.0;
-                for (ca, cb) in rebuilt_world[a].iter().zip(&rebuilt_world[b]) {
-                    dot += ca * cb;
-                    na += ca * ca;
-                    nb += cb * cb;
-                }
-                shear = shear.max((dot / (na * nb).sqrt()).abs());
-            }
-            // The RATIO (DIAGNOSTIC-ONLY — printed, never a refusal;
-            // the owner's controls falsify it as a rule).
+            let world_shear = (shear_of(&rebuilt_world) - shear_of(&world)).abs();
+            // The ratio (DIAGNOSTIC-ONLY — printed, never a
+            // refusal; the owner's controls falsified it as a
+            // rule).
             let ratio = s_q[0].max(s_q[1]).max(s_q[2]) / s_q[0].min(s_q[1]).min(s_q[2]);
-            (position, orientation, scale_error, shear, ratio)
-        };
-        // THE OWNER'S SUPPLIED CONTROLS, verified independently —
-        // the REVIEW520 fixture verbatim (the #303 battery's
-        // reconstruction: the parent T[10,−5,3] R[0.3,0.4,0.5] with
-        // the control scale, the child [1.25,0.5,−1.5] R[0.2,0.3,
-        // 0.4]): (1, 100000, 1) → world drift 0.00390625 (the ratio
-        // 1e5); uniform 16384 → 0.001953125 DESPITE the ratio 1
-        // (the ratio falsified as a refusal rule).
-        let control = |parent_scale: [f32; 3]| -> f32 {
-            let parent =
-                super::local_transform_matrix(&[10.0, -5.0, 3.0], &[0.3, 0.4, 0.5], &parent_scale);
-            let child =
-                super::local_transform_matrix(&[1.25, 0.5, -1.5], &[0.2, 0.3, 0.4], &[1.0; 3]);
-            let world = crate::math::mul(&parent, &child);
-            let rotation = crate::math::camera_rotation(0.4, 0.3, 0.5);
-            let mut inverse = crate::math::identity();
-            for column in 0..3 {
-                for row in 0..3 {
-                    inverse[column][row] = rotation[row][column] / parent_scale[row];
-                }
+            RedoFigures {
+                local_shear,
+                local_scale_error,
+                local_orientation_error,
+                euler_branch_error,
+                world_position,
+                world_orientation,
+                world_scale,
+                world_shear,
+                ratio,
             }
-            for row in 0..3usize {
-                let mut back = 0.0;
-                for (column, axis) in inverse.iter().zip([10.0, -5.0, 3.0]) {
-                    back += column[row] * axis;
-                }
-                inverse[3][row] = -back;
-            }
-            let recovered = crate::math::mul(&inverse, &world);
-            // The WORLD drift: the recomposed world against the
-            // original (the REVIEW520 world_pos metric — the local
-            // error carried back through the parent).
-            let recomposed = crate::math::mul(&parent, &recovered);
-            (recomposed[3][0] - world[3][0])
-                .abs()
-                .max((recomposed[3][1] - world[3][1]).abs())
-                .max((recomposed[3][2] - world[3][2]).abs())
         };
-        let drift = control([1.0, 100000.0, 1.0]);
-        assert!(
-            (drift - 0.00390625).abs() < 1e-4,
-            "the supplied control (1, 100000, 1): world drift {drift} (expected 0.00390625)"
-        );
-        let drift_uniform = control([16384.0; 3]);
-        assert!(
-            (drift_uniform - 0.001953125).abs() < 1e-4,
-            "the supplied control uniform 16384: world drift {drift_uniform} (expected \
-             0.001953125, the ratio 1 — falsified as a rule)"
-        );
-        println!(
-            "TRSEXP SUPPLIED CONTROLS VERIFIED: (1,1e5,1) drift={drift} (ratio 1e5); \
-             uniform 16384 drift={drift_uniform} (ratio 1) — the RATIO DIAGNOSTIC-ONLY"
-        );
-        // THE CASE GRID: reflections, near gimbal lock, sheared
-        // ancestry, real magnitudes — the four metrics + the ratio,
-        // printed (the error distribution; nothing enforced).
-        let mut worst = [0.0f32; 4];
-        for (name, s_q, r_q, r_p) in [
-            ("reflection", [-2.0, 1.0, 1.0], [0.0; 3], [0.0; 3]),
+        // THE CASE GRID (all figures diagnostic-only — printed,
+        // never a refusal): the clean reflection (the sign SURVIVES
+        // the signed scale, the world SURVIVES the storage round
+        // trip — a reflection is representable), the
+        // reflected×rotated combination (the boundary), the exact
+        // quarter-turn parent (representable), the sheared
+        // ancestry, and real scene magnitudes.
+        let mut worst = [0.0f32; 8];
+        for (name, s_q, r_q, r_p, child_r, representable) in [
             (
-                "gimbal",
-                [1.0; 3],
+                "reflection-clean",
+                [-2.0, 1.0, 1.0],
                 [0.0; 3],
+                [0.0; 3],
+                [0.0; 3],
+                true,
+            ),
+            (
+                "reflection-rotated",
+                [-2.0, 1.0, 1.0],
+                [0.0; 3],
+                [0.0; 3],
+                [0.2, 0.3, 0.4],
+                false,
+            ),
+            (
+                "quarter-turn",
+                [1.0; 3],
                 [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+                [0.0; 3],
+                [0.2, 0.3, 0.4],
+                true,
             ),
             (
                 "sheared-ancestry",
                 [2.0, 1.0, 1.0],
                 [0.0; 3],
                 [0.0, 0.0, std::f32::consts::FRAC_PI_4],
+                [0.2, 0.3, 0.4],
+                false,
             ),
-            ("real-magnitudes", [100.0, 0.01, 1.0], [0.0; 3], [0.0; 3]),
+            (
+                "real-magnitudes",
+                [100.0, 0.01, 1.0],
+                [0.0; 3],
+                [0.0; 3],
+                [0.2, 0.3, 0.4],
+                false,
+            ),
         ] {
-            let (pos, ori, scl, sh, ratio) = experiment(
+            let figures = experiment(
                 [1.0, 2.0, 3.0],
                 r_p,
                 [1.0; 3],
@@ -2657,20 +2798,194 @@ mod tests {
                 r_q,
                 s_q,
                 [1.25, 0.5, -1.5],
-                [0.2, 0.3, 0.4],
+                child_r,
             );
-            worst[0] = worst[0].max(pos);
-            worst[1] = worst[1].max(ori);
-            worst[2] = worst[2].max(scl);
-            worst[3] = worst[3].max(sh);
             println!(
-                "TRSEXP CASE {name}: pos={pos:e} ori={ori:e} scale={scl:e} shear={sh:e} \
-                 ratio={ratio:e}"
+                "TRSEXP-REDO CASE {name}: local shear={:e} scale={:e} orientation={:e} \
+                 euler-branch={:e} | world pos={:e} ori={:e} scale={:e} shear={:e} | ratio={:e}",
+                figures.local_shear,
+                figures.local_scale_error,
+                figures.local_orientation_error,
+                figures.euler_branch_error,
+                figures.world_position,
+                figures.world_orientation,
+                figures.world_scale,
+                figures.world_shear,
+                figures.ratio
             );
+            worst[0] = worst[0].max(figures.local_shear);
+            worst[1] = worst[1].max(figures.local_scale_error);
+            worst[2] = worst[2].max(figures.local_orientation_error);
+            worst[3] = worst[3].max(figures.euler_branch_error);
+            worst[4] = worst[4].max(figures.world_position);
+            worst[5] = worst[5].max(figures.world_orientation);
+            worst[6] = worst[6].max(figures.world_scale);
+            worst[7] = worst[7].max(figures.world_shear);
+            if representable {
+                // The representable cases (a clean reflection, a
+                // pure rotation change) MUST survive the storage
+                // round trip — the world-preservation fact the
+                // decomposition owes (the measurement's own teeth,
+                // never a production refusal).
+                assert!(
+                    figures.world_position < 1e-3
+                        && figures.world_orientation < 1e-3
+                        && figures.world_scale < 1e-3
+                        && figures.world_shear < 1e-3,
+                    "the representable case {name} must preserve the world through \
+                     the actual storage form: {:?}",
+                    [
+                        figures.world_position,
+                        figures.world_orientation,
+                        figures.world_scale,
+                        figures.world_shear
+                    ]
+                );
+            }
         }
-        println!("TRSEXP WORST: {worst:?}");
-        // THE DEEP/WIDE COMPOSE p50 (the release profile's debug-form
-        // medians; the warmed allocation count over 256 samples).
+        // THE CLEAN REFLECTION'S SIGN (the retained winding law's
+        // own frame): the reflected parent's chain winds NEGATIVE
+        // and the signed scale carries the sign into the storage.
+        let reflected_chain = trs_chain(&[
+            ([0.0; 3], [0.0; 3], [-2.0, 1.0, 1.0]),
+            ([1.0, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+        ]);
+        assert_eq!(
+            super::composed_winding_sign(&reflected_chain, 2, &trs_durable),
+            Some(-1),
+            "the reflected parent's chain winds negative (the sign-winding law retained)"
+        );
+        println!("TRSEXP-REDO WORST: {worst:?}");
+        assert!(worst.iter().all(|value| value.is_finite()));
+        // THE ACTUAL PITCH SINGULARITIES: the child's pitch exactly
+        // ±π/2 with live yaw/roll — the branch reads its yaw/roll
+        // from the collapsed entries and lands on the WRONG branch,
+        // but the wrong-branch pair CANCELS in the rebuild (the
+        // gimbal-lock invariant: yaw − roll at +π/2, yaw + roll at
+        // −π/2; the f32 FRAC_PI_2's own cosine −4.37e-8 keeps the
+        // pair consistent), so the measured round trip stays at f32
+        // noise — the ACTUAL behavior, never the idealized
+        // exactly-zero-cosine divergence. The (π/2 − 1e-3) neighbors
+        // show the same noise floor with the cosine recovered.
+        for (name, child_pitch) in [
+            ("pitch+pi/2", std::f32::consts::FRAC_PI_2),
+            ("pitch-pi/2", -std::f32::consts::FRAC_PI_2),
+            ("pitch+pi/2-1e-3", std::f32::consts::FRAC_PI_2 - 1e-3),
+            ("pitch-pi/2+1e-3", -std::f32::consts::FRAC_PI_2 + 1e-3),
+        ] {
+            let figures = experiment(
+                [1.0, 2.0, 3.0],
+                [0.0; 3],
+                [1.0; 3],
+                [-1.0, 0.5, 2.0],
+                [0.0; 3],
+                [1.0; 3],
+                [1.25, 0.5, -1.5],
+                [child_pitch, 0.3, 0.4],
+            );
+            println!(
+                "TRSEXP-REDO SINGULARITY {name}: euler-branch={:e} | world pos={:e} \
+                 ori={:e} scale={:e} shear={:e}",
+                figures.euler_branch_error,
+                figures.world_position,
+                figures.world_orientation,
+                figures.world_scale,
+                figures.world_shear
+            );
+            assert!(figures.euler_branch_error.is_finite());
+        }
+        // THE DEPTH LADDER (the matrix path's per-compose cost in
+        // chain depth, p50/p99 over 256 samples each).
+        let mut depth_costs = Vec::new();
+        for depth in [1usize, 4, 16, 64] {
+            let triples: Vec<([f32; 3], [f32; 3], [f32; 3])> = (0..depth)
+                .map(|index| {
+                    (
+                        [index as f32 * 0.25, 0.0, 0.0],
+                        if index == 0 {
+                            [0.0, 0.1, 0.0]
+                        } else {
+                            [0.0; 3]
+                        },
+                        [1.0; 3],
+                    )
+                })
+                .collect();
+            let chain = trs_chain(&triples);
+            let mut times = Vec::with_capacity(256);
+            for _ in 0..256 {
+                let sample = Instant::now();
+                let _ = super::composed_world_transform_over(&chain, depth as u64, &trs_durable);
+                times.push(sample.elapsed().as_nanos() as f32);
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            depth_costs.push((depth, times[128], times[(256usize * 99).div_ceil(100) - 1]));
+        }
+        println!("TRSEXP-REDO DEPTH (p50/p99 ns): {depth_costs:?}");
+        // THE WIDTH LADDER (the scalability law's own axis): a fan
+        // of W leaves under one rotated root — the PER-COMPOSE cost
+        // must stay flat in population (no O(unrelated) work).
+        let fan = |width: usize| -> Vec<SceneObject> {
+            let mut objects = Vec::with_capacity(width + 1);
+            objects.push(SceneObject {
+                id: 1,
+                name: "Root".to_owned(),
+                translation: [0.0; 3],
+                rotation: [0.0, 0.1, 0.0],
+                scale: [1.0; 3],
+                parent: None,
+                ..SceneObject::default()
+            });
+            for index in 0..width {
+                objects.push(SceneObject {
+                    id: 2 + index as u64,
+                    name: format!("Leaf {index}"),
+                    translation: [index as f32 * 0.25, 0.0, 0.0],
+                    rotation: [0.0; 3],
+                    scale: [1.0; 3],
+                    parent: Some(1),
+                    ..SceneObject::default()
+                });
+            }
+            objects
+        };
+        let mut width_costs = Vec::new();
+        for width in [1usize, 4, 16, 64] {
+            let objects = fan(width);
+            let mut times = Vec::with_capacity(256);
+            for _ in 0..256 {
+                let sample = Instant::now();
+                for leaf in 2..=width as u64 + 1 {
+                    let _ = super::composed_world_transform_over(&objects, leaf, &trs_durable);
+                }
+                times.push(sample.elapsed().as_nanos() as f32 / width as f32);
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            width_costs.push((width, times[128], times[(256usize * 99).div_ceil(100) - 1]));
+        }
+        println!("TRSEXP-REDO WIDTH (per-compose p50/p99 ns): {width_costs:?}");
+        assert!(
+            depth_costs
+                .iter()
+                .chain(&width_costs)
+                .all(|(_, p50, p99)| { p50.is_finite() && p99.is_finite() && *p99 >= *p50 })
+        );
+        // The width flatness (measured, then pinned): the
+        // per-compose p50 at width 64 stays within 3× the width-1
+        // figure (an O(population) coupling would blow far past it;
+        // 3× absorbs the debug-profile timing noise alone).
+        assert!(
+            width_costs[3].1 <= 3.0 * width_costs[0].1,
+            "the per-compose cost must stay flat in width: width-1 p50 {} vs width-64 \
+             p50 {}",
+            width_costs[0].1,
+            width_costs[3].1
+        );
+        // THE ALLOCATION CENSUS (the experiment's own paths): the
+        // compose walk's per-call events/bytes (the chain Vec) and
+        // the service reparent op's (the whole revision machinery —
+        // this thread's census, the counting allocator's own thread
+        // attribution).
         let triples: Vec<([f32; 3], [f32; 3], [f32; 3])> = (0..64)
             .map(|index| {
                 (
@@ -2685,19 +3000,504 @@ mod tests {
             })
             .collect();
         let chain = trs_chain(&triples);
-        let mut times = Vec::with_capacity(256);
-        for _ in 0..256 {
-            let sample = Instant::now();
-            let _ = super::composed_world_transform_over(&chain, 64, &trs_durable);
-            times.push(sample.elapsed().as_nanos() as f32);
-        }
-        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (compose_events, compose_bytes, _) = crate::test_allocations::measure(256, || {
+            super::composed_world_transform_over(&chain, 64, &trs_durable)
+        });
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let anchor = service
+            .create_object("Anchor".to_owned(), [10.0, 0.0, 0.0])
+            .unwrap();
+        let mover = service
+            .create_object("Mover".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        // Alternating targets: every repetition is a REAL reparent
+        // (a revision append), never the same-parent no-op.
+        let mut attach = true;
+        let (op_events, op_bytes, _) = crate::test_allocations::measure(8, || {
+            let target = if attach { Some(anchor) } else { None };
+            attach = !attach;
+            service.set_object_parent(mover, target).unwrap();
+        });
+        service.close().unwrap();
+        fs::remove_dir_all(&root).unwrap();
         println!(
-            "TRSEXP DEEP-64 p50={}ns p99={}ns",
-            times[128],
-            times[(256usize * 99).div_ceil(100) - 1]
+            "TRSEXP-REDO ALLOCATIONS: compose {} events / {} B over 256 calls; the reparent \
+             op {} events / {} B over 8 ops",
+            compose_events, compose_bytes, op_events, op_bytes
         );
-        assert!(worst.iter().all(|value| value.is_finite()));
+    }
+
+    /// WITNESS (the reparent-experiment REDO — the owner's three
+    /// analytic controls, reproduced EXACTLY through the corrected
+    /// methodology; the RED form this test carried at the lane's
+    /// first commit read the shear through the PRIOR world-frame
+    /// metric and FAILED at 0.0 — the mixed-frame defect the
+    /// owner-adopted brief ruled wrong, the failing log retained
+    /// at reparent-redo-evidence/red-at-40c77918.log): (1) an
+    /// EXACT uniform scale change on the parent reads the 0.5
+    /// LOCAL scale error — a legitimate reparent no local-scale
+    /// threshold can sit below; (2) an EXACT quarter-turn rotation
+    /// change reads the 1 LOCAL orientation error — the same
+    /// legitimacy for orientation; (3) the 45°-rolled child under
+    /// the (2,1,1)-scaled parent reads the 0.6 CANDIDATE-LOCAL
+    /// shear, measured BEFORE recomposition — the storage form's
+    /// own representability boundary (T·R·S cannot hold a sheared
+    /// local), so the world through the ACTUAL storage rebuild is
+    /// NOT preserved (measured here, never enforced). The
+    /// representable controls' worlds ARE preserved through the
+    /// storage round trip — the decomposition's own teeth. These
+    /// three figures are WHY the experiment's error figures cannot
+    /// set thresholds: the legitimate range reaches 0.5 and 1, and
+    /// the boundary is shear, not magnitude.
+    #[test]
+    fn trsexp_redo_the_owners_three_analytic_controls() {
+        // The REDO methodology (the corrected calculation): the
+        // candidate local L′ = P_q⁻¹·W, its shear measured BEFORE
+        // recomposition, the ACTUAL saved-form decomposition +
+        // rebuild, and the SAME-FRAME world comparison.
+        struct ControlFigures {
+            local_shear: f32,
+            local_scale_error: f32,
+            local_orientation_error: f32,
+            world_position: f32,
+            world_orientation: f32,
+            world_scale: f32,
+        }
+        let control = |rotation_p: [f32; 3],
+                       rotation_q: [f32; 3],
+                       scale_q: [f32; 3],
+                       child_rotation: [f32; 3]|
+         -> ControlFigures {
+            let parent_p =
+                super::local_transform_matrix(&[10.0, -5.0, 3.0], &rotation_p, &[1.0; 3]);
+            let parent_q = super::local_transform_matrix(&[10.0, -5.0, 3.0], &rotation_q, &scale_q);
+            let child =
+                super::local_transform_matrix(&[1.25, 0.5, -1.5], &child_rotation, &[1.0; 3]);
+            let world = crate::math::mul(&parent_p, &child);
+            let inverse = trs_inverse(&[10.0, -5.0, 3.0], &rotation_q, &scale_q);
+            let local_prime = crate::math::mul(&inverse, &world);
+            // (1) The candidate-local shear BEFORE recomposition
+            // (the owner's 0.6 control's own frame).
+            let mut local_shear = 0.0f32;
+            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                let mut dot = 0.0;
+                let mut na = 0.0;
+                let mut nb = 0.0;
+                for (ca, cb) in local_prime[a].iter().zip(&local_prime[b]) {
+                    dot += ca * cb;
+                    na += ca * ca;
+                    nb += cb * cb;
+                }
+                local_shear = local_shear.max((dot / (na * nb).sqrt()).abs());
+            }
+            // (2) The ACTUAL saved-form decomposition + rebuild.
+            let (stored_t, stored_euler, stored_scale, _) = trs_decompose_to_stored(&local_prime);
+            let rebuilt = super::local_transform_matrix(&stored_t, &stored_euler, &stored_scale);
+            let stored_rotation =
+                crate::math::camera_rotation(stored_euler[1], stored_euler[0], stored_euler[2]);
+            // The LOCAL scale error (the owner's 0.5 control's own
+            // form): the stored signed scale against the original
+            // local's unit scale.
+            let mut local_scale_error = 0.0f32;
+            for value in stored_scale {
+                local_scale_error = local_scale_error.max((value - 1.0).abs());
+            }
+            // The LOCAL orientation error (the owner's 1 control's
+            // own form): the stored rotation against the child's
+            // original rotation, cell-max.
+            let child_rotation_matrix = crate::math::camera_rotation(
+                child_rotation[1],
+                child_rotation[0],
+                child_rotation[2],
+            );
+            let mut local_orientation_error = 0.0f32;
+            for column in 0..4 {
+                for row in 0..4 {
+                    local_orientation_error = local_orientation_error.max(
+                        (stored_rotation[column][row] - child_rotation_matrix[column][row]).abs(),
+                    );
+                }
+            }
+            // (3) The SAME-FRAME world comparison (the rebuilt
+            // storage world vs the original world).
+            let rebuilt_world = crate::math::mul(&parent_q, &rebuilt);
+            let world_position = (rebuilt_world[3][0] - world[3][0])
+                .abs()
+                .max((rebuilt_world[3][1] - world[3][1]).abs())
+                .max((rebuilt_world[3][2] - world[3][2]).abs());
+            let mut world_scale = 0.0f32;
+            for column in 0..3 {
+                let rebuilt_norm = (rebuilt_world[column][0] * rebuilt_world[column][0]
+                    + rebuilt_world[column][1] * rebuilt_world[column][1]
+                    + rebuilt_world[column][2] * rebuilt_world[column][2])
+                    .sqrt();
+                let world_norm = (world[column][0] * world[column][0]
+                    + world[column][1] * world[column][1]
+                    + world[column][2] * world[column][2])
+                    .sqrt();
+                world_scale = world_scale.max((rebuilt_norm - world_norm).abs());
+            }
+            let mut world_orientation = 0.0f32;
+            for column in 0..3 {
+                let rebuilt_norm = (rebuilt_world[column][0] * rebuilt_world[column][0]
+                    + rebuilt_world[column][1] * rebuilt_world[column][1]
+                    + rebuilt_world[column][2] * rebuilt_world[column][2])
+                    .sqrt();
+                let world_norm = (world[column][0] * world[column][0]
+                    + world[column][1] * world[column][1]
+                    + world[column][2] * world[column][2])
+                    .sqrt();
+                for row in 0..3 {
+                    world_orientation = world_orientation.max(
+                        (rebuilt_world[column][row] / rebuilt_norm
+                            - world[column][row] / world_norm)
+                            .abs(),
+                    );
+                }
+            }
+            ControlFigures {
+                local_shear,
+                local_scale_error,
+                local_orientation_error,
+                world_position,
+                world_orientation,
+                world_scale,
+            }
+        };
+        // CONTROL 1 (the owner's uniform control): an EXACT uniform
+        // scale change on the parent (1 → 2, the rotation held)
+        // reads the 0.5 local scale error, and the world IS
+        // preserved through the actual storage form (a uniform
+        // change is representable).
+        let uniform = control([0.3, 0.4, 0.5], [0.3, 0.4, 0.5], [2.0; 3], [0.2, 0.3, 0.4]);
+        assert!(
+            (uniform.local_scale_error - 0.5).abs() < 1e-5,
+            "the owner's uniform control: the local scale error reads {} \
+             (the constructed 0.5)",
+            uniform.local_scale_error
+        );
+        assert!(
+            uniform.local_shear < 1e-5
+                && uniform.world_position < 1e-4
+                && uniform.world_orientation < 1e-4
+                && uniform.world_scale < 1e-4,
+            "the uniform control's world is preserved through the actual storage form: \
+             shear {}, pos {}, ori {}, scale {}",
+            uniform.local_shear,
+            uniform.world_position,
+            uniform.world_orientation,
+            uniform.world_scale
+        );
+        // CONTROL 2 (the owner's quarter-turn control): an EXACT
+        // quarter-turn rotation change on the parent reads the 1
+        // local orientation error, and the world IS preserved
+        // through the actual storage form (a rotation change is
+        // representable away from the pitch singularity).
+        let quarter = control(
+            [0.0; 3],
+            [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+            [1.0; 3],
+            [0.0; 3],
+        );
+        assert!(
+            (quarter.local_orientation_error - 1.0).abs() < 1e-6,
+            "the owner's quarter-turn control: the local orientation error reads {} \
+             (the constructed 1)",
+            quarter.local_orientation_error
+        );
+        assert!(
+            quarter.local_shear < 1e-5
+                && quarter.world_position < 1e-4
+                && quarter.world_orientation < 1e-4
+                && quarter.world_scale < 1e-4,
+            "the quarter-turn control's world is preserved through the actual storage \
+             form: shear {}, pos {}, ori {}, scale {}",
+            quarter.local_shear,
+            quarter.world_position,
+            quarter.world_orientation,
+            quarter.world_scale
+        );
+        // CONTROL 3 (the owner's shear control — the RED arm, now
+        // through the corrected methodology): the 45°-rolled child
+        // under the (2,1,1)-scaled parent reads the 0.6
+        // CANDIDATE-LOCAL shear (measured BEFORE recomposition),
+        // and the world through the actual storage rebuild is NOT
+        // preserved — the representability boundary, MEASURED here
+        // (never enforced: no threshold, no live hierarchy change).
+        let sheared = control(
+            [0.0; 3],
+            [0.0; 3],
+            [2.0, 1.0, 1.0],
+            [0.0, 0.0, std::f32::consts::FRAC_PI_4],
+        );
+        assert!(
+            (sheared.local_shear - 0.6).abs() < 1e-5,
+            "the owner's shear control: the candidate-local shear reads {} (the \
+             constructed 3/5 = 0.6)",
+            sheared.local_shear
+        );
+        assert!(
+            sheared.world_scale > 0.05 || sheared.world_orientation > 0.05,
+            "the shear control's world through the actual storage rebuild is NOT preserved \
+             (the representability boundary): pos {}, ori {}, scale {}",
+            sheared.world_position,
+            sheared.world_orientation,
+            sheared.world_scale
+        );
+        println!(
+            "TRSEXP-REDO CONTROLS (the corrected methodology): uniform → local scale error \
+             {:e} (world preserved: pos {:e} ori {:e} scale {:e}); quarter-turn → local \
+             orientation {:e} (world preserved: pos {:e} ori {:e} scale {:e}); \
+             45°-under-(2,1,1) → candidate-local shear {:e} (world through storage NOT \
+             preserved: pos {:e} ori {:e} scale {:e})",
+            uniform.local_scale_error,
+            uniform.world_position,
+            uniform.world_orientation,
+            uniform.world_scale,
+            quarter.local_orientation_error,
+            quarter.world_position,
+            quarter.world_orientation,
+            quarter.world_scale,
+            sheared.local_shear,
+            sheared.world_position,
+            sheared.world_orientation,
+            sheared.world_scale
+        );
+    }
+
+    /// WITNESS (the reparent-experiment REDO — the production
+    /// service doors the future matrix-recompute stage will sit
+    /// behind, exercised end-to-end; NOTHING here enforces a new
+    /// rule, every door is the EXISTING production law): a pending
+    /// DRAFT (the visible local the author entered, the
+    /// P0-EDITOR-2 B law) survives the reparent with its world
+    /// pose intact — the recompute addresses the VISIBLE state,
+    /// and a descendant's own draft rides the same preservation
+    /// (the 1e-3 subtree tolerance composing over the visible
+    /// locals), the descendant's durable local untouched.
+    #[test]
+    fn trsexp_redo_drafts_survive_the_reparent_over_the_visible_state() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let parent = service
+            .create_object("Parent".to_owned(), [10.0, 0.0, 0.0])
+            .unwrap();
+        let child = service
+            .create_object("Child".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        let grandchild = service
+            .create_object("Grandchild".to_owned(), [2.0, 0.0, 0.0])
+            .unwrap();
+        // The grandchild under the child (local [1,0,0]).
+        service.set_object_parent(grandchild, Some(child)).unwrap();
+        assert_eq!(
+            service.object_with(grandchild).unwrap().translation,
+            [1.0, 0.0, 0.0],
+            "the grandchild's local under the child"
+        );
+        // THE DRAFTS: the child's pending local [5,0,0] (the
+        // visible world 5) and the grandchild's pending local
+        // [2,0,0] (the visible world 1 + 2 = 3 under the child's
+        // DURABLE pose, 5 under the drafted one).
+        let outcome = service
+            .set_object_parent_over(
+                child,
+                Some(parent),
+                &[(child, [5.0, 0.0, 0.0]), (grandchild, [2.0, 0.0, 0.0])],
+            )
+            .unwrap();
+        assert!(outcome.changed, "the drafted reparent commits");
+        // The recomputed local preserves the VISIBLE world (the
+        // draft's 5, not the durable 1): 5 − 10 = −5 exactly.
+        assert_eq!(
+            service.object_with(child).unwrap().translation,
+            [-5.0, 0.0, 0.0],
+            "the recompute addressed the drafted (visible) pose, never the durable one"
+        );
+        // The descendant's durable local is untouched (the ruling's
+        // requirement 5) — the acceptance itself proves the
+        // grandchild's VISIBLE world survived the 1e-3 subtree
+        // tolerance over the visible locals (5 + 2 = 7 on both
+        // sides of the move).
+        assert_eq!(
+            service.object_with(grandchild).unwrap().translation,
+            [1.0, 0.0, 0.0],
+            "the descendant's durable local is untouched by the parent's reparent"
+        );
+        service.close().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// WITNESS (the reparent-experiment REDO — the production
+    /// refusal doors are ATOMIC, the existing laws exercised
+    /// end-to-end; NOTHING here enforces a new rule): the 1e-3
+    /// world-preservation tolerance across the affected subtree
+    /// (the far-anchor cancellation the edits.rs doc itself
+    /// narrates — a child at world 1 under a 1e8 anchor snaps by
+    /// 1.0), the SINGULAR new parent (a zero scale axis up its
+    /// chain — the inverse-unavailable door), and the NON-FINITE
+    /// local (the 3e38 + 3e38 overflow) each refuse TYPED with
+    /// NOTHING installed — the document bit-identical, no history
+    /// step minted.
+    #[test]
+    fn trsexp_redo_the_refusal_doors_are_atomic() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let child = service
+            .create_object("Child".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        // THE 1e-3 SUBTREE TOLERANCE: the far anchor at 1e8.
+        let far_anchor = service
+            .create_object("FarAnchor".to_owned(), [1e8, 0.0, 0.0])
+            .unwrap();
+        let before = service.document().clone();
+        let refusal = service
+            .set_object_parent(child, Some(far_anchor))
+            .unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("cannot preserve the world position within the 0.001 tolerance"),
+            "the far-anchor reparent refuses on the 1e-3 subtree tolerance: {refusal}"
+        );
+        assert_eq!(
+            service.document(),
+            &before,
+            "the refused op installed NOTHING (the document bit-identical)"
+        );
+        // THE SINGULAR NEW PARENT: a zero scale axis installed
+        // through the permissive raw document door (the legacy
+        // shape the value door refuses for NEW edits).
+        let singular = service
+            .create_object("Singular".to_owned(), [20.0, 0.0, 0.0])
+            .unwrap();
+        let mut edited = service.document().clone();
+        let mut object = edited
+            .objects()
+            .iter()
+            .find(|object| object.id == singular)
+            .unwrap()
+            .clone();
+        object.scale = [1.0, 0.0, 1.0];
+        edited = edited.with_object(object).unwrap();
+        service.save_document(&edited).unwrap();
+        let before = service.document().clone();
+        let refusal = service
+            .set_object_parent(child, Some(singular))
+            .unwrap_err();
+        assert!(
+            refusal.to_string().contains("singular"),
+            "the singular-parent reparent refuses on the inverse-unavailable door: {refusal}"
+        );
+        assert_eq!(
+            service.document(),
+            &before,
+            "the refused op installed NOTHING (the document bit-identical)"
+        );
+        // THE NON-FINITE LOCAL: the child at world 3e38 under an
+        // anchor at −3e38 — the subtraction overflows f32.
+        let deep = service
+            .create_object("Deep".to_owned(), [3e38, 0.0, 0.0])
+            .unwrap();
+        let negative = service
+            .create_object("Negative".to_owned(), [-3e38, 0.0, 0.0])
+            .unwrap();
+        let before = service.document().clone();
+        let refusal = service.set_object_parent(deep, Some(negative)).unwrap_err();
+        assert!(
+            refusal.to_string().contains("non-finite local translation"),
+            "the overflowing reparent refuses on the finiteness door: {refusal}"
+        );
+        assert_eq!(
+            service.document(),
+            &before,
+            "the refused op installed NOTHING (the document bit-identical)"
+        );
+        service.close().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// WITNESS (the reparent-experiment REDO — the full reversible
+    /// parent + local data through reopen; the presentation
+    /// composition's history surface, the p0e2_c pattern): a child
+    /// carrying a FULL local triple (translation, rotation, scale)
+    /// reparented under a parent — the recompute rewrites the
+    /// translation alone — then closed, REOPENED (the parent edge
+    /// and the whole local triple durable), UNDONE (the recorded
+    /// parent + local restored BIT-EXACTLY, never recomputed) and
+    /// REDONE (the reparent's forward pair re-applied verbatim).
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn trsexp_redo_parent_and_local_reverse_through_reopen() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let parent = service
+            .create_object("Parent".to_owned(), [10.0, 0.0, 0.0])
+            .unwrap();
+        let child = service
+            .create_object("Child".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        // The child's FULL local data: rotation + scale authored
+        // before the reparent (the reparent must carry them
+        // through untouched).
+        service.set_object_rotation(child, [0.2, 0.3, 0.4]).unwrap();
+        service.set_object_scale(child, [1.5, 1.0, 0.75]).unwrap();
+        let local_before = service.object_with(child).unwrap().translation;
+        assert_eq!(local_before, [1.0, 0.0, 0.0]);
+        service.set_object_parent(child, Some(parent)).unwrap();
+        // The recompute rewrote the translation alone (1 − 10).
+        let reparented = service.object_with(child).unwrap();
+        assert_eq!(reparented.parent, Some(parent));
+        assert_eq!(reparented.translation, [-9.0, 0.0, 0.0]);
+        assert_eq!(reparented.rotation, [0.2, 0.3, 0.4]);
+        assert_eq!(reparented.scale, [1.5, 1.0, 0.75]);
+        service.close().unwrap();
+        // THE REOPEN: the parent edge and the full local triple
+        // durable, bit-identical.
+        let mut service = ProjectService::open(&dir).unwrap();
+        let reopened = service.object_with(child).unwrap();
+        assert_eq!(reopened.parent, Some(parent));
+        assert_eq!(reopened.translation, [-9.0, 0.0, 0.0]);
+        assert_eq!(reopened.rotation, [0.2, 0.3, 0.4]);
+        assert_eq!(reopened.scale, [1.5, 1.0, 0.75]);
+        // THE UNDO: the recorded parent + local restored
+        // BIT-EXACTLY (the exact-inverse law — never recomputed).
+        let step = service.undo().unwrap();
+        assert!(step.applied);
+        assert_eq!(step.object, Some(child));
+        let restored = service.object_with(child).unwrap();
+        assert_eq!(
+            restored.parent, None,
+            "the recorded parent ref restored verbatim"
+        );
+        assert_eq!(
+            restored.translation, local_before,
+            "the recorded local translation restored verbatim"
+        );
+        assert_eq!(
+            restored.rotation,
+            [0.2, 0.3, 0.4],
+            "the rotation the reparent never touched is still verbatim"
+        );
+        assert_eq!(
+            restored.scale,
+            [1.5, 1.0, 0.75],
+            "the scale the reparent never touched is still verbatim"
+        );
+        // THE REDO: the reparent's forward pair re-applied verbatim.
+        let step = service.redo().unwrap();
+        assert!(step.applied);
+        assert_eq!(step.object, Some(child));
+        let reapply = service.object_with(child).unwrap();
+        assert_eq!(reapply.parent, Some(parent));
+        assert_eq!(reapply.translation, [-9.0, 0.0, 0.0]);
+        service.close().unwrap();
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// WITNESS (the staged TRS core — the determinant-sign winding
