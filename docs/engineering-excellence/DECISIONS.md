@@ -8020,3 +8020,69 @@ sqlite headless lib composes the same +7 (338 → 345, the unpinned
 E10 leg — disclosed movement, no census home). The battery's wall
 time rides the lib leg (~48 s single-threaded; the rungs' warm-sample
 policy bounds it).
+
+---
+
+## RL5-C2-TIMELINE — the read-only replay timeline design + the disposable prototype (2026-12-19, lane-recorded on `ee/replay-timeline` off the C4 head `fcb9ba00`; the owner's 2026-12-19 overnight handoff §4's second Replay row — "return the design + integration plan BEFORE broad live UI work")
+
+**What this is**: the C2 charter delivered as a DESIGN + a
+`#[cfg(test)]` disposable prototype — no live UI work, no production
+surface, nothing enforced. The timeline is a read-only scrubber over
+ONE replay package driving the SAME `verify_seek` door the CLI
+exposes to agents (people and agents get the same verdicts, byte for
+byte — the desktop review's own product statement). The prototype
+(`replay_checkpoint.rs`'s tests mod, the `TimelineMockup`) specifies
+the interaction contract: the keyboard map (step / marker hop / Home
+/ End / Goto / Esc), the current-vs-requested tick model, the
+checkpoint markers, the visible progress (the Match verdict's
+`from_checkpoint` + `replayed_ticks`), the cancellation semantics
+(request coalescing — a scrub never queues; Esc cancels the pending,
+never the completed), and the first-divergence law (the marker pinned
+at the verdict's `first_tick`, the position never advancing past it,
+the domains carried for display, the honest-boundary window trade
+recorded).
+
+**The witnessed laws** (the three-test battery, green,
+`replayl5-evidence/c2-battery.log`): (1) the interaction script over
+the canonical package — every control asserted (the marker hop 5→90,
+the coalesced scrub landing at 119 from the 90 anchor with 29
+replayed rows, the Esc-cancelled 180 leaving 119 standing, the
+out-of-range 211 refusing typed); (2) THE READ-ONLY LAW — a full
+scrub of every tick 1..=210 through BOTH doors plus the refused
+targets leaves the package BYTE-IDENTICAL (every file's SHA-256 +
+the file set, before vs after, asserted); (3) the first-divergence
+marker on the doctored anchor (the R02 policy byte at
+checkpoint-90's offset 333) — pinned at 90, the window's every
+target answering AT it, plus the ANTI-DRIFT pins: the session-cache
+prototype answers IDENTICALLY to the real door at every target on
+BOTH the Match path (all 210) and the Execution path (90/91/100/119)
+— the prototype can never silently drift from the surface it
+prototypes.
+
+**The measurements** (the same pod conditions as C4 — cold
+first-touch, warm median of seven, correctness-class): the cold sweep
+of all 210 targets 494 ms through the real door vs 353 ms through
+the session-cache prototype; the warm 4-class median 1.77 ms vs
+1.09 ms — the admission's per-seek share (~38% at the canonical
+scale; ~99.8% at large assets per C4's 32 MiB bridge measurement)
+is the repeated work the proposed session removes.
+
+**The integration plan** (the design doc §7; every production item
+owner-gated): a `ReplaySession` type — admit once per package open,
+seek per target over the cached report + cached listing, the
+cancellation flag per replay batch — with the in-tree
+verdict-equality battery as its acceptance test; the agent door
+(`--replay-seek`) unchanged; the human door (the live strip) NOT
+chartered — the mockup is the interaction contract the live work
+implements; the design composes with the L5/L6 proposal (the cache
+makes the admission once-per-open, the ratified caps bound what that
+one admission reads). The full design:
+[`C2-REPLAY-TIMELINE.md`](C2-REPLAY-TIMELINE.md).
+
+**The count lease** (measured, the pins the orchestrator's): the C2
+battery adds **+3 engine-slice lib tests** (all in
+`replay_checkpoint.rs`'s existing mod, platform-uniform, zero cfg
+gates, no new binaries) — composing the C4 base's 716 → **719**
+lib and the branch-base g1 1134 → **1137** at this branch's own
+composition (off `fcb9ba00`; the merge onto current main re-composes
+per the lease law at the hop).
