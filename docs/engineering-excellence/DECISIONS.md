@@ -7208,3 +7208,92 @@ Use the following rubric as a minimum. Each reviewer must substantiate a score w
 #### 9.9 Hard-stop conditions
 
 Regardless of subjective rating: unresolved material loss of authoritative state or durability, incorrect canonical identity/ordering, unsafe resource lifetime, hidden capacity loss, unexplained major performance regression, materially misleading evidence, unresolved high-severity source defect, or a required rubric lacking evidence prevents final acceptance. An open future feature with a sound boundary is not automatically a blocker, but a serious current mechanism deficiency is. The owner may approve explicitly described tradeoffs, not silently lower quality standards. If reviewers disagree, reconcile evidence and document the residual disagreement; do not average the scores to reach nine.
+
+## E-6 COMPLETION — the hand-rolled WGSL shader compiler, naga deleted (2026-12-18, the arc E6-0..E6-5; merged `40c77918`, the 98th landing)
+
+**The record's purpose.** The E-6 arc's closing entry: the dependency
+campaign's final elimination is complete — naga leaves the build graph,
+the dev graph, and the lock at PR #291's merge, ruled through by the
+owner's signed pixel-identity verdict. Every crate is now hand-rolled or
+path-internal except the SDL3 carve.
+
+**The arc.** E6-0 (#280: the four legacy GLSL scene/overlay pairs ported
+to WGSL — the corpus complete, 100% WGSL-authored) → E6-1 (#282: the
+frontend — the lexer/parser/type-checker for the measured corpus, the
+`engine-wgslc` crate, std-only, zero dependencies) → E6-2 (#284: the
+WGSL-14.4 memory-layout calculator — `layout_pins.rs` derived on our IR,
+byte-identical to the former naga-derived reference, the remediation
+correcting the Uniform class to the spec's address-space-independent
+table) → E6-3 (#285: the deterministic SPIR-V emitter — the corpus
+emitted, the uniform-validity duty closed, the structural oracle
+20/38/246/0) → E6-4 (#290 `f30aeea0`: THE QUALIFICATION — the emitter
+byte-identical to the pinned naga 29.0.4's spv-out for the whole corpus,
+the build switched to `engine_wgslc::emit`, the digest ledger + the
+permanent recorded-digest oracle holding the contract at every head; the
+renderer's own 437/0/9 pin never moved) → E6-5 (#291 `40c77918`: the
+removal — naga out of dev + lock, the oracle machinery dispositioned to
+the recorded-digest form, the two tracked review items closed [the int
+div/rem refusal witness; the compaction-equivalence argument with the
+fourth class named unproven-beyond-corpus]).
+
+**The qualification's rig session (the owner's physical gate).** The
+four frozen trees, all porcelain-clean at both session ends:
+reference `8f4cb3d944a6cd26a7c97f102a08a02003b899e8` (naga-emitting) /
+candidate `5918a366e14d1af507c3683b963bd7d40484c097` (the E6-5 head) /
+pre-port `eda8bb1d8a20a09feffdaef62ea62b9e20f1a2fa` / post-port
+`9df501ac106d3174d234c812301b6f5ce1957701`. The rig: the owner's RTX
+5070 Ti (driver 621.47, Vulkan 1.4.357, 1280×720 B8G8R8A8), rustc 1.99.1,
+the EOS-overlay host condition isolated per the documented workaround,
+lavapipe never the arbiter. **The legs, all green on both sides**:
+L-A (both trees build; the candidate's 20 SPIR-V digests == the pin
+table == the reference tree's rows; the oracle `modules=20
+failures=0`; the capture preflights 13/13 + 16/16 on both trees);
+L-B1 (the corner route + captures: exit 0 both, the capture digests
+f61/f301/f601 HEX-EQUAL — `68fc0058…` / `56c7b9f3…` / `38d5f65e…` —
+identity rows identical, validation 0/0 both, the rain digest
+`12064708168540010966` and ripple digest `17398483115975794813`
+equal, the Vulkan allocation census equal field-for-field); L-B2 (the
+behavior variant: the behavior stream digest `2580761500374851303`
+equal, the spine counts equal); L-B3 (the census battery: exit 0 both,
+f61/f301 hex-equal); L-C1..C4 (the pre-port/post-port device batteries:
+all green on both trees, the printed pixel-count rows IDENTICAL —
+orientation, glyph atlas, scene separation, corner); L-C5/L-D (the
+`--render` route: exit 0 both, validation 0/0 both, the sim
+fingerprints equal). The signed verdict:
+
+> **E65 PIXEL-IDENTITY VERDICT: PASS** — reference `8f4cb3d9` vs
+> candidate `5918a366`; L-A..L-D green; all capture digests equal;
+> validation 0/0 on every leg — signed off Willpatpost (owner),
+> 2026-12-18T16:56:43-05:00.
+
+The decision of record (`E65-OWNER-DECISION.md`, the desktop rig
+package: outer SHA-256
+`5a9d9bfb5c37875d1a606ed11b1896e0cb1c13e2b79f5d245134a5a877343ade`,
+the executor's inner evidence zip
+`daaa1298750014ce2f4a616922b9673b86895395ba6333ecaae4019cc5caf725`,
+both preserved at `~/.local/state/opencode/wave-e6-evidence/
+e65-qualification/` on the pod) carries the owner's directive verbatim:
+"The PR 291 has my approval to merge and officially delete naga."
+
+**The census end state.** 4/4/0/12/18 (default / presentation /
+local-only / build-inclusive / lock), measured at the merged tree by
+the standing orchestrator — the lock drops 50 → 18, exactly the
+32-name naga chain; the SDL3 carve and its C toolchain remain the sole
+production registry surface. The drift-check sites were re-pinned at
+the merge; the dated history rows stay dated.
+
+**The named residual (never silently dropped).** The unused legacy
+overlay vert/frag GLSL pair has NO runtime consumer on the current
+tree (only `cfg(test)` witnesses reference it) — an explicitly OPEN
+coverage item, NOT qualified by the rig session (the session's L-C
+legs covered the scene pair and the atlas; the legacy overlay pair
+was never drawn). It rides the register's open-items inventory for
+the owner's normal dispatch; the scene pair and the compiler proof
+stand on their own.
+
+**The follow-on law (the arc's living-spec clause).** New WGSL syntax
+in future renderer features needs compiler tests first — the corpus
+is the living spec; a new shape lands with its frontend tests, and
+any emitted-module digest pin moves only from a measured actual on a
+reviewed lane (the recorded-digest oracle fails loudly on divergence;
+a pin adjustment is never the fix).
