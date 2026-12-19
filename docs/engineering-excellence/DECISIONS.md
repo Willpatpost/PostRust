@@ -9170,3 +9170,208 @@ to `attach_program(scene)`, removing the unused import, produced scratch
 tree `9ad7efda773926cc1967d0b7d20dab75c9bd8b03`. The example's debug
 `--check` command (omit `--release` above) matched all eight release PPMs
 per adapter. This temporary composition does not promote the default.
+
+## D3-REPARENT-DIAGNOSTICS — the owner's scale-1,000 falsification + the measured rule return (2026-12-19, lane-recorded on `ee/d3-reparent` off main `3f6d7ff1`; the owner-adopted bigzip handoff's D3 ruling — "Keep live reparent behavior. Add the scale-1,000 parent with child roll 0.00001 rad to diagnostics. … Reject the proposed 0.1–0.3 and ratio guards. Measure saved-form reconstruction at bounds and descendants. Preserve translation tolerance, winding, finite and singular checks, atomic refusal and history. Return a measured rule before enforcement.")
+
+**What this is**: the D3 lane's deliverable — the MEASURED RULE RETURNED
+for the owner's ratification BEFORE any enforcement (the owner's explicit
+demand; the return IS the deliverable). NO enforcement, NO live threshold,
+NO production byte: the entire crates diff is the two batteries inside
+`scene.rs`'s `cfg(test)` module (commit `f745eb11`, tree
+`2b3b7b3bf0c283020a527ef027deef7b9c8bbe72`; the gate-fix commit
+`d5119372` (fmt + the parent-pair argument bundle — mechanical, the
+figures re-verified bit-identical at that head); ALL gates below at
+`d5119372`); the production reparent
+keeps its translation recompute and every existing door (the 1e-3
+descendant world-position tolerance, the sign-winding determinant rule,
+the singular-parent and non-finite refusals, the atomic refusal, the
+history's bit-exact reversal) untouched — their own witnesses green in
+the same runs.
+
+**The owner's falsification, reproduced** (the handoff's D3 record digit
+by digit; `trsexp_d3_the_owner_scale_1000_witness_falsifies_the_window`):
+the scale-1,000 parent (scale (1000, 1, 1)) with the child rolled
+0.00001 rad — measured: candidate-local shear **9.999489e-3** (the
+construction's own θR = 1e-5 × 1000 = 0.01), orientation component error
+**9.9502665e-1** (the reported 0.995), per-axis scale error
+**9.048876e0** (the reported 9.05), translation error **0e0** (the
+"zero translation error" — exact: S·S⁻¹ = I on the translation path).
+The mechanism the battery pins (the analytic derivation, every figure
+measured): the candidate local L′ = P_q⁻¹·W carries the roll SHEARED by
+the non-uniform scale (the normalized column-dot reads θR = 0.01); the
+YXZ Euler extraction reads that shear as a ROLL of ≈ 0.01 rad (the atan2
+on the shear-contaminated column-0 y entry); the rebuild re-amplifies
+the roll through the parent's 1000× axis — the world's column 1 becomes
+(−R·sin ρ, cos ρ) ≈ (−9.9998, 0.99995) where the original world carried
+(−θ, 1): the orientation error 9.9998/√(9.9998² + 0.99995²), the scale
+error √(9.9998² + 0.99995²) − 1. The window predicate at 0.1 ADMITS
+this reparent — the breakage sits BELOW the rejected window's own floor,
+at least 100× past the ratified 1e-3 per-axis class.
+
+**The amplification law** (the grid;
+`trsexp_d3_the_amplification_grid_bounds_and_descendants`'): the world
+reconstruction error tracks **x = shear × R** (R = the parent's own axis
+ratio), saturating at orientation x/√(1+x²) and scale √(1+x²)−1 —
+measured over ratio ∈ {10, 100, 1000} × shear ∈ {1e-4, 1e-3, 1e-2}:
+x = 1e-3 → ori 9.9e-4; x = 1e-1 → 9.85e-2; x = 1 → 7.07e-1 (scale
+4.14e-1); x = 10 → 9.95e-1 (scale 9.05). At FIXED shear the error grows
+with R monotonically (asserted per row) — NO ratio predicate carries
+signal; the owner's own cell (R = 1000, shear 0.01) gates the top corner
+digit-exact, and the whole construction re-measured at k = 2⁻³⁴ and
+2⁴⁰ is BIT-IDENTICAL (shear 9.999489e-3 / ori 9.9502665e-1 / scale
+9.048876e0 at every unit) — the breakage is the boundary's own at every
+unit; a magnitude predicate of any kind misses it.
+
+**The descendants** (the handoff's item, measured in its strongest
+form): the grandchild's world through the rebuilt chord (P_q·rebuilt·G)
+against the original (world·G), at BOTH offsets —
+- the X-offset grandchild ([0.5,0,0] — reading column 0, the column the
+  spurious roll leaves intact): position **0e0** while the linear
+  breakage compounds VERBATIM (ori 9.9502665e-1 / scale 9.048876e0 /
+  shear 9.9503565e-1 — the child's own figures to the last bit; the
+  column-0 law: the spurious roll's sin·s reproduces the original sin θ);
+- the Y-offset grandchild ([0,0.5,0] — reading column 1, the BROKEN
+  column): position **4.999495e0** — the breakage the translation-only
+  door measures as ZERO (the child's own pos 0e0) reaches the
+  descendants as MACROSCOPIC displacement (_the radius × the error_);
+- the legitimate descendant control (uniform (2,2,2) parent, rotated
+  child, translation-only grandchildren at both offsets): the child AND
+  both descendants' worlds preserved (pos 0e0, ori 5.9604645e-8).
+
+A rule bounding only the reparented object would miss the Y-cell
+entirely — the member set (the production door's own subtree) is
+load-bearing.
+
+**The corridor** (the bounds, re-measured through the SAME saved-form
+comparison): the DIMENSIONLESS figures (orientation, per-axis absolute
+scale, per-pair shear divergence) across every legitimate class at every
+unit — uniform (2,2,2) at k = 1, 2⁻³⁴, 2⁴⁰; the quarter-turn; the clean
+reflection; the pitch singularities ±π/2 and their 1e-3 neighbours —
+worst **1.7881393e-7** (the uniform cells' ori/scale; the singularities
+1.7136335e-7 / 1.1920929e-7 / 5.9604645e-8; the quarter-turn and
+reflection EXACTLY 0). The mm↔m arm's own FINDING: the ABSOLUTE POSITION
+class is NOT units-invariant — at k = 2⁻³⁴ the legitimate reparent reads
+5.551115e-17; at unit scale 9.536743e-7; at k = 2⁴⁰ the coordinate
+magnitudes (~1.2e13) carry ~ulp(coord) ≈ 1.4e6 into the absolute
+position difference (**1.048576e6** measured, pinned to the
+(1e5, 1e7) ulp-of-coordinates class) while the dimensionless figures
+stay at the noise floor. A future rule's POSITION bound must therefore
+be RELATIVE (or scoped to the ratified coordinate class); the
+dimensionless trio is the units-invariant law.
+
+**The methodology integrity** (the helper is the recorded methodology,
+pinned): the hoisted measurement helper reproduces the recorded figures
+BIT-EXACTLY through both recorded panels — the uniform control's
+recorded set (pos 9.536743e-7 / ori 1.7881393e-7 / scale 1.7881393e-7 /
+shear 3.3350048e-8 — pinned to the ulp) and the (2,1,1)×45° boundary's
+recorded figures (ori 2.5989324e-1 / scale 2.5000006e-1 / shear 6e-1 —
+pinned to 1e-6). The pins caught one real methodology fork en route: the
+tree carries TWO same-frame shear-difference forms — the i2 battery's
+max-then-difference (|shear(a) − shear(b)|) and the controls battery's
+PER-PAIR max (max_pair |cos_a − cos_b|) — and the recorded control
+figures are the PER-PAIR form (the helper's first cut read the
+max-then-difference 1.4004932e-8 against the recorded 3.3350048e-8 —
+the pin failed, the fork isolated). The D3 helper uses the PER-PAIR
+form (the recorded figures' own); both old closures stay untouched in
+their batteries. Debug ≡ release on every structural figure (the
+determinism law — the two batteries print bit-identical panels in both
+profiles; the arithmetic is fixed-order pure f32 + the bit-portable
+`sin_cos`/`atan2`/`hypot` pair, no host libm).
+
+**THE MEASURED RULE (returned for the owner's ratification — NOTHING
+enforced here)**: for the world-preserving candidate local L′ = P_q⁻¹·W
+the matrix-recompute stage derives, BEFORE the op is admitted — typed,
+atomic, nothing installed (the existing refusal shape) — decompose L′
+through the ACTUAL saved form (the `trs_decompose_to_stored` grammar:
+the signed column-norm scales under the determinant-sign winding, the
+YXZ-principal Euler pair), rebuild through `local_transform_matrix`,
+compose P_q·rebuilt, and compare SAME-FRAME against the original world W
+for EVERY member of the affected subtree (the reparented object AND
+every descendant — the production door's own member set). Refuse when
+any member exceeds:
+- **orientation** (normalized-column cell-max) > 1e-3;
+- **scale** (per-axis RELATIVE column-norm error) > 1e-3;
+- **shear** (per-pair normalized column-dot divergence) > 1e-3;
+- **position** — the ratified per-axis class, in RELATIVE form (or
+  scoped to the ratified coordinate class; the measured necessity above
+  — the absolute class is not units-invariant).
+
+The measured support: the legitimate class reads ≤ **1.7881393e-7**
+across every measured legitimate class at every unit (over 3 orders below
+the anchor); the broken class reads ≥ **9.85e-2** (the grid's first
+unambiguous cells, x ≥ 0.1) with the owner's witness at 9.95e-1 / 9.05
+and the (2,1,1)×45° boundary at 2.6e-1 / 2.5e-1 / 6e-1 — the corridor
+**[1.79e-7, 9.85e-2]** separates every measured class identically for
+ANY anchor inside it; 1e-3 sits inside and introduces NO new number
+(the ratified per-axis class's own continuity), admitting only damage ≤
+the ratified translation tolerance's harm class (the grid's first
+admitted damaged cell: x = 1e-3 → ori 9.9e-4). The descendants' member
+set is measured-load-bearing (the Y-cell above).
+
+**The falsified alternatives (all measured, each with its
+counterexample — the RETURN's own record):**
+- **The fixed 0.1–0.3 shear window** (the proposal the owner rejected —
+  now executable): the owner's witness — shear 9.999489e-3 sits BELOW
+  the window's own 0.1 floor, yet the world breaks 9.95e-1 / 9.05. The
+  window has no safe floor: breakage is continuous in shear × R.
+- **The ratio guards**: the legitimate side — mm↔m at ANY k (the
+  dimensionless figures identical at 2⁻³⁴ and 2⁴⁰; ratio-2 uniform) —
+  a ratio cutoff refuses them; the broken side — the (2,1,1) parent at
+  ratio 2 is legitimate under a clean reflection (EXACTLY 0) and broken
+  under a 45° child (2.6e-1) — ratio 2 carries opposite signals. The
+  amplification law explains both: R multiplies the damage, never
+  determines it.
+- **Any local-error magnitude threshold**: the uniform control's
+  LEGITIMATE local scale error 0.5 and the quarter-turn's LEGITIMATE
+  local orientation error 1.0 (the B3 record, unchanged) — a magnitude
+  cutoff below those refuses legitimate reparents.
+- **The determinant floor**: falsified by the B3 condition table (the
+  well-conditioned uniform 0.2, det 0.008, falsely refused; the
+  badly-conditioned det-1, condition 1e12, falsely admitted at 1.4e4).
+- **The local shear as a predicate at ANY fixed window**: the shear is
+  units-invariant but NOT harm-invariant — harm = shear × R (the grid);
+  and a legitimate uniform reparent reads local shear 0 while its local
+  figures reach 0.5 / 1.0. The local frame tracks neither harm nor
+  legitimacy; only the SAME-FRAME WORLD reconstruction through the
+  actual stored form separates every measured class.
+
+**The owner-gated next decisions (nothing taken here):** the rule's
+ratification (or any anchor inside the measured corridor); the position
+bound's shape (relative vs coordinate-scoped absolute — the measured
+necessity); the matrix-recompute stage itself (the staged seam this
+measurement prepares — the production reparent recomputes the
+translation alone today); the shear boundary's product disposition (the
+B3 record's open item).
+
+**Gates** (all at the lane head `d5119372`, jobs=4, target
+`/tmp/opencode/target-d3`, Linux x86-64 pod; logs
+`~/.local/state/opencode/d3-evidence/gates-final/`; the f745eb11 run's two
+findings — fmt + the too_many_arguments lint — recorded at
+`d3-evidence/gates/` and closed by the fix commit): `cargo fmt --all --
+--check` **0**; the three workflow-verbatim clippy legs **0/0/0**
+(`--workspace --all-targets` / `-p engine-slice --no-default-features
+--features sqlite --all-targets` / `-p engine-slice --no-default-features
+--features presentation --lib --bins`, all `-D warnings`); the slice lib
+(default) **726/0/3** (the baseline 724/0/3 at `3f6d7ff1` + the 2
+platform-uniform witnesses) and the headless sqlite lib **350/0/2** (+2);
+the trs family **20/0** debug AND release (the baseline 18 + 2; the
+structural figures bit-identical across profiles — the determinism law);
+both `RUSTDOCFLAGS=-D warnings` doc legs **0** (the workflow's verbatim
+pair); `ci-docs-gate.sh` **0**; `dep-census.sh` **0** (4/4/0/12/18 —
+all five green); `register-drift-check.sh` **0**;
+`ci-count-gate-selftest.sh` **0** (green at main since the #325 fixup;
+the lane adds no binary). The record commit is docs-only; the doc-side
+gates re-verified at it.
+
+**Counts** (the lease law — MEASURED with the workflow's verbatim g1
+command pair byte-extracted from `engine-ci.yml:2627-2628` (the YAML
+indent stripped, the workflow's own pipefail) + its own awk at
+`engine-ci.yml:3329-3331`, at the lane head `d5119372`; log
+`d3-evidence/gates-final/tests-heavy-g1.log`, both D3 witnesses present
+and green inside it): g1 **1152 passed / 67 ignored / 67 result lines,
+ZERO FAILED-lines, both cargo legs exit 0** — main's 1150/67/67 pin +
+the **+2 platform-uniform** lib witnesses (no cfg gates; default
+composition — the Windows pin composes 1144 → 1146 from the same +2;
+the per-OS classes are the CI's own). The pin is the ORCHESTRATOR's from
+these numbers; the lane moves no pin and touches no workflow. No new
+binary: no group-listing movement, the count selftest green unchanged.
