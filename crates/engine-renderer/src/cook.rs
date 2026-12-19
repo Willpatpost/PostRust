@@ -2126,4 +2126,163 @@ mod tests {
             .parse()
             .ok()
     }
+
+    /// E4 (the migration ladder's INTERNAL step, handoff-21814363
+    /// item 5): the MANIFEST comes from DISK — the runtime derives
+    /// its identity check from the manifest FILE's own digest row,
+    /// never from an in-memory handoff — and a SECOND generation
+    /// reading the same disk pair loads BYTE-IDENTICAL assets (the
+    /// reload determinism the ladder's evict→reload→compare step
+    /// rides). The manifest's metadata rows (role, extent, levels)
+    /// must agree with the loaded artifact's own facts: the disk
+    /// pair is the runtime's whole input, so a row that disagreed
+    /// with the artifact would be a disk-pair defect, not a runtime
+    /// discrepancy.
+    #[test]
+    fn a_disk_manifest_pair_reloads_byte_identically_with_source_access_gone() {
+        let dir = std::env::temp_dir();
+        let artifact_path = dir.join("e4-internal-pure-roundtrip.bin");
+        let manifest_path = dir.join("e4-internal-pure-roundtrip.manifest");
+        // The authoring half, scoped: the source and the cooked form
+        // die at the block's end — only the disk pair remains.
+        {
+            let source = source_asset(45, 27);
+            let cooked = cook_asset(&source, &source_identity(&source)).expect("the source cooks");
+            write_cooked_artifact(&artifact_path, &cooked).expect("the artifact writes");
+            write_cooked_manifest(&manifest_path, &cooked).expect("the manifest writes");
+        }
+        let load_generation = || {
+            let manifest = std::fs::read_to_string(&manifest_path).expect("the manifest reads");
+            let expected = manifest_artifact_digest(&manifest).expect("the digest row parses");
+            let loaded =
+                load_cooked_artifact(&artifact_path, Some(expected)).expect("the pair loads");
+            (manifest, loaded)
+        };
+        let (manifest, first) = load_generation();
+        // The metadata rows agree with the loaded artifact's facts.
+        let role_row = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("role: "))
+            .expect("the manifest carries a role row");
+        assert_eq!(role_row, role_name(TextureRole::WorldMaterial));
+        let extent_row = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("extent: "))
+            .expect("the manifest carries an extent row");
+        assert_eq!(
+            extent_row,
+            format!("{}x{}", first.asset.extent.width, first.asset.extent.height),
+            "the manifest's extent row states the loaded artifact's own extent"
+        );
+        let levels_row = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix("levels: "))
+            .expect("the manifest carries a levels row");
+        assert_eq!(
+            levels_row,
+            format!("{}", first.plan.mip_levels),
+            "the manifest's levels row states the plan the loader validated against"
+        );
+        // The reload: a second generation reading the same disk pair
+        // loads byte-identical assets.
+        let (_, second) = load_generation();
+        assert_eq!(
+            first.asset, second.asset,
+            "the reload's asset is byte-identical (extent, role, bytes, chain)"
+        );
+        assert_eq!(first.digest, second.digest, "the digests agree");
+        assert_eq!(
+            first.artifact_bytes, second.artifact_bytes,
+            "the artifact lengths agree"
+        );
+        let _ = std::fs::remove_file(&artifact_path);
+        let _ = std::fs::remove_file(&manifest_path);
+    }
+
+    /// E4 (the migration ladder's INTERNAL step): the disk pair's
+    /// SAFE REFUSAL — a tampered payload byte refuses
+    /// [`CookError::DigestMismatch`] (corruption named, never a
+    /// wrong render), a tampered manifest digest row refuses
+    /// [`CookError::IdentityMismatch`] (the registry no longer
+    /// vouches for the artifact), and the LAST-GOOD data stays
+    /// loaded and byte-exact through both refusals (a failed reload
+    /// displaces nothing — the retention the rendered ladder's
+    /// last-good witness draws). Restoring the pair closes the loop:
+    /// the healed pair loads again, byte-identical to the last good.
+    #[test]
+    fn a_tampered_disk_pair_refuses_typed_while_the_last_good_stays_loaded() {
+        let dir = std::env::temp_dir();
+        let artifact_path = dir.join("e4-internal-pure-refusal.bin");
+        let manifest_path = dir.join("e4-internal-pure-refusal.manifest");
+        let original_manifest: String;
+        let original_artifact: Vec<u8>;
+        {
+            let source = source_asset(33, 33);
+            let cooked = cook_asset(&source, &source_identity(&source)).expect("the source cooks");
+            write_cooked_artifact(&artifact_path, &cooked).expect("the artifact writes");
+            write_cooked_manifest(&manifest_path, &cooked).expect("the manifest writes");
+            original_manifest = cooked.manifest.clone();
+            original_artifact = cooked.artifact.clone();
+        }
+        let load_pair = |manifest_text: &str| {
+            let expected = manifest_artifact_digest(manifest_text).expect("the digest row parses");
+            load_cooked_artifact(&artifact_path, Some(expected))
+        };
+        let manifest = std::fs::read_to_string(&manifest_path).expect("the manifest reads");
+        let last_good = load_pair(&manifest).expect("the good pair loads");
+        // THE PAYLOAD TAMPER: one byte of the packed chain — the
+        // recomputed digest diverges from the embedded one.
+        let mut tampered = original_artifact.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0xff;
+        std::fs::write(&artifact_path, &tampered).expect("the tampered artifact writes");
+        match load_pair(&manifest) {
+            Err(CookError::DigestMismatch { embedded, computed }) => {
+                assert_ne!(embedded, computed, "the tamper must diverge the digests");
+                assert_eq!(embedded, last_good.digest, "the embedded digest is intact");
+            }
+            other => panic!("the tampered payload must refuse DigestMismatch (got {other:?})"),
+        }
+        std::fs::write(&artifact_path, &original_artifact).expect("the artifact restores");
+        // THE MANIFEST TAMPER: one hex digit of the digest row — the
+        // registry no longer vouches for the (intact) artifact.
+        let tampered_manifest = original_manifest.replacen(
+            &hex(&last_good.digest),
+            &{
+                let mut digits = hex(&last_good.digest);
+                digits.replace_range(0..1, if digits.starts_with('0') { "1" } else { "0" });
+                digits
+            },
+            1,
+        );
+        assert_ne!(
+            tampered_manifest, original_manifest,
+            "the digest-row tamper must change the manifest text"
+        );
+        match load_pair(&tampered_manifest) {
+            Err(CookError::IdentityMismatch { expected, embedded }) => {
+                assert_ne!(
+                    expected, embedded,
+                    "the tampered row must diverge from the artifact"
+                );
+                assert_eq!(
+                    embedded, last_good.digest,
+                    "the artifact's digest is intact"
+                );
+            }
+            other => {
+                panic!("the tampered manifest row must refuse IdentityMismatch (got {other:?})")
+            }
+        }
+        // LAST-GOOD RETENTION at the data level: the good load's
+        // asset is untouched by either refusal, and the healed pair
+        // loads again byte-identical.
+        let healed = load_pair(&original_manifest).expect("the healed pair loads");
+        assert_eq!(
+            last_good.asset, healed.asset,
+            "the last-good data stays byte-exact through the refusals and the heal"
+        );
+        let _ = std::fs::remove_file(&artifact_path);
+        let _ = std::fs::remove_file(&manifest_path);
+    }
 }

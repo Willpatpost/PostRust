@@ -151,20 +151,33 @@ The three shapes considered, with their trades:
    descriptor families already size from the admitted material count, and the
    cook's manifest declares each material's policy). Exact per-material
    policy; the layout grows with the material table (bounded by the admitted
-   count); the pool serves both policies exactly as it does today. **The
-   natural fit for the cook boundary (the manifest declares the policy).**
+   count); the pool serves both policies exactly as it does today.
+   **[E3 truth-up, 2026-12-19] NEVER IMPLEMENTED, and never the measured
+   comparator: the comparison the COOK battery ran is option (b)'s
+   prototype against the LANDED first-asset default, both in-tree. The
+   owner's handoff-21814363 item-4 ruling names B the implementation
+   DIRECTION with the default promotion a separate sign-off; (a) remains a
+   design option only.**
 - **(b) Non-immutable samplers** — binding 0 a sampled image, the sampler
    bound per material at write time. Same capability, more descriptor writes
-   per frame, the immutable-sampler optimization lost.
+   per frame, the immutable-sampler optimization lost. **[E3 truth-up,
+   2026-12-19] THE OWNER'S CHOSEN DIRECTION (B — `PerMaterialSamplers`,
+   implemented as the experimental attach policy; the production default
+   promotion DEFERRED to a separate sign-off). The E3 validation battery
+   (DECISIONS `E3-SAMPLER-VALIDATION`) is its correctness + cost
+   evidence.**
 - **(c) Role-split pass families** — world materials and pixel art in
    separate passes/layouts. The most structural change (a second scene pass
    family, census growth); buys nothing (a) does not.
 
-**Recommendation (for the owner's review, not a decision): (a)** — it keeps
-the immutable binding, sizes from data the attach already holds, and matches
-the manifest-declared policy the cook produces. The fixture is the standing
-instrument that will witness whichever shape lands (both orders stay in the
-battery; the strand law flips to a per-material law when a per-material
+**Status (the owner's handoff-21814363 item-4 ruling, 2026-12-19): B is the
+implementation DIRECTION — the production default stays the landed
+first-asset design, and the promotion is a SEPARATE owner sign-off on the
+E3 validation's correctness AND physical evidence.** The original
+recommendation — (a), the natural fit for the manifest-declared policy — is
+preserved above as the design record; it was never implemented and never
+measured. The fixture remains the standing instrument (both orders stay in
+the battery; the strand law flips to a per-material law when a per-material
 boundary lands).
 
 ## 5. The rendered fixture (delivered in this PR)
@@ -259,7 +272,9 @@ separate authorization, NOT this PR's work)
 
 ## 9. Remaining owner decisions (this design creates none silently)
 
-- The sampler-policy shape (§4 — (a) recommended, not decided).
+- The sampler-policy shape (§4 — **[E3 truth-up, 2026-12-19] B ruled the
+  implementation DIRECTION, the default promotion a separate sign-off;
+  option (a) never implemented**).
 - The cooked-artifact FORMAT (the packed blob's layout beyond the digest —
   any format change returns to the owner BEFORE implementation, the #293 G
   law).
@@ -303,10 +318,13 @@ default change or a public contract):
   attachment from the material's texture index, every pass family
   (main/shadowed/reflection/skinned) following the same table; the
   landed design byte-identical under `ImmutableFirstAsset`
-  (witnessed). The comparison vs the immutable design (descriptor
-  counts identical, the writes' sampler payload the sole structural
-  delta; memory identical; timing within noise on the software
-  rasterizer) + the residual it surfaced — **the sibling families'
+  (witnessed). The comparison vs the LANDED first-asset
+  default (the actual comparator — option (a) was never implemented;
+  descriptor counts identical, memory identical, timing within noise on
+  the software rasterizer; the E3 truth-up: the WRITES and their payload
+  are measured identical too — the sole structural delta is the
+  binding-0 sampler field's VALUE, the non-immutable binding's per-draw
+  resolution) + the residual it surfaced — **the sibling families'
   shared nearest sampler strands every chain under the LANDED
   design regardless of storage order** (§1's boundary, one level
   deeper than the first-asset law) — are the owner's evidence for

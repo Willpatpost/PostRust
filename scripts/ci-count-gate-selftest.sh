@@ -508,7 +508,12 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2210
+aggregate_passed=2216
+# (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
+# controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
+# (MEASURED 465/0/9 at the hopped head; the log retained at
+# cook2-evidence/tests-renderer-hopped.log).
+# (e4 internal-integration, 2026-12-19) The integration witnesses renderer +2: 816 + 935 + 461 = 2212 (MEASURED at 93b537dd both profiles).
 # (e2 cook-hardening, 2026-12-19) The hardening controls' renderer +9: 816 + 935 + 459 = 2210 (MEASURED 459/0/9 both profiles at 645d79e9).
 # (cook further hop, 2026-12-18) The graphics-B first slice's renderer +11 composed on post-#309 main 76ce2c4b: 816 + 935 + 450 = 2201 (the renderer lease MEASURED 450/0/9 debug+release at 9704183e, re-verified at both hops; the renderer-release leg same lease; the core shard's inputdet 816/745 and persist 935 carried from main).
 # (deauth combined repair, 2026-12-19) The core shard's +6: 807 + 935 + 439 = 2181.
@@ -906,10 +911,10 @@ done
 # (cook further hop, 2026-12-18) The graphics-B first slice composed on post-#309 main 76ce2c4b: +2 passed / +3 ignored (the lease MEASURED at base, head AND the first hop — 1090/58/64 exactly the composed prediction, the logs retained) — the heavy sum 1464 + 2 = 1466, the ignored sum 76 + 3 = 79 (g1 1103 / Win 1097, ignored 58) — PENDING THE MEASUREMENT at the merged tree per the lease law.
 # (e1 authored-repair, 2026-12-18) The three blockers' witnesses +14 platform-uniform: g1 1103 -> 1117 / Win 1097 -> 1111; the heavy sum 1466 -> 1480 (MEASURED 1117/58/64 at 64490447 off main 21814363; the core shard + renderer unmoved).
 # (e6 reparent-redo, 2026-12-19) The redo witnesses +4: g1 1117 -> 1121 / Win 1111 -> 1115; the heavy sum 1480 -> 1484 (MEASURED 1121/58/64 at 3c5d3a02; the sqlite +3 rides the unpinned E10 leg).
-[ "$heavy_sum_p" -eq 1490 ] && note "the three heavy-group passed pins sum to the current aggregate (1490)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1490"
+[ "$heavy_sum_p" -eq 1491 ] && note "the three heavy-group passed pins sum to the current aggregate (1491)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1491"
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
-[ "$heavy_sum_i" -eq 80 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (80)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 80"
+[ "$heavy_sum_i" -eq 84 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (84)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 84"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
 [ "$heavy_sum_r" -eq 99 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (99)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 99"
