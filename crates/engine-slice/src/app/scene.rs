@@ -3246,6 +3246,121 @@ mod tests {
             sheared.world_orientation,
             sheared.world_scale
         );
+        // CONTROL 4 (the units sweep — the scale-dependence defect's
+        // own teeth): the SAME 45°-child-under-(2k,k,k) construction
+        // at k powers spanning the f32 exponent range. The
+        // normalized shear is DIMENSIONLESS — a change of units
+        // (k = 2⁻³⁴ or 2⁴⁰) must not move it — but the metric
+        // multiplies the two squared norms in f32 BEFORE the square
+        // root: at k = 2⁻³⁴ the product overflows to ∞ (the shear
+        // reads 0) and at k = 2⁴⁰ it underflows to 0 (the shear
+        // reads ∞) — the desktop's retained failure (both profiles,
+        // exit 101). The world residue through the ACTUAL storage
+        // rebuild stays the representability boundary's own figures
+        // at EVERY k — the boundary is shear, never magnitude.
+        // CONTROL 5 (the reflection sweep — the winding defect's own
+        // teeth): a reflected scale (−s, s, s) through the ACTUAL
+        // saved-form decomposition at s powers spanning the f32
+        // exponent range. The winding sign is a property of the
+        // local's ORIENTATION, never its magnitude — but the rule
+        // reads the RAW determinant, which underflows at s = 2⁻⁵⁵
+        // (−(2⁻⁵⁵)³ = −2⁻¹⁶⁵ rounds to −0.0, and −0.0 < 0.0 is
+        // false) so the negative axis is LOST (stored [s, s, s],
+        // the rebuild silently un-reflects the world) — the
+        // desktop's retained failure; at s = 2⁵⁵ the raw
+        // determinant overflows to −∞ and the sign survives only by
+        // accident. A pure reflection is representable: Euler 0 and
+        // the signed scale carrying the −1, so the rebuild
+        // reproduces the input EXACTLY. CONTROL 6 runs the same
+        // underflow extreme through the WHOLE reparent derivation
+        // (the reflected parent at s = 2⁻⁵⁵ — a representable
+        // change, the world must survive the storage round trip).
+        // The RED form accumulates every miss and asserts the total
+        // (the desktop probe's own shape — one run enumerates all
+        // three failures); the scale-safe repair converts each miss
+        // into its own fail-fast assertion.
+        let mut misses = 0u32;
+        for k in [2.0f32.powi(-34), 2.0f32.powi(20), 2.0f32.powi(40)] {
+            let figures = control(
+                [0.0; 3],
+                [0.0; 3],
+                [2.0 * k, k, k],
+                [0.0, 0.0, std::f32::consts::FRAC_PI_4],
+            );
+            println!(
+                "TRSEXP-REDO UNITS k={k:e}: local shear={:e} | world pos={:e} ori={:e} \
+                 scale={:e}",
+                figures.local_shear,
+                figures.world_position,
+                figures.world_orientation,
+                figures.world_scale
+            );
+            if !figures.local_shear.is_finite()
+                || (figures.local_shear - 0.6).abs() > 1e-5
+            {
+                misses += 1;
+            }
+            if figures.world_orientation <= 0.05 && figures.world_scale <= 0.05 {
+                misses += 1;
+            }
+            if (figures.world_orientation - sheared.world_orientation).abs() >= 1e-3
+                || (figures.world_scale - sheared.world_scale).abs() >= 1e-3
+                || figures.world_position >= 1e-4
+            {
+                misses += 1;
+            }
+        }
+        for s in [1.0f32, 2.0f32.powi(-55), 2.0f32.powi(55)] {
+            let reflected_input =
+                super::local_transform_matrix(&[0.0; 3], &[0.0; 3], &[-s, s, s]);
+            let (stored_t, stored_euler, stored_scale, _) =
+                trs_decompose_to_stored(&reflected_input);
+            println!(
+                "TRSEXP-REDO REFLECTION s={s:e}: stored scale={:?} (negative axes {}), \
+                 euler {:?}",
+                stored_scale,
+                stored_scale.iter().filter(|value| **value < 0.0).count(),
+                stored_euler
+            );
+            if stored_scale.iter().filter(|value| **value < 0.0).count() != 1 {
+                misses += 1;
+            }
+            let rebuilt =
+                super::local_transform_matrix(&stored_t, &stored_euler, &stored_scale);
+            let mut rebuild_error = 0.0f32;
+            for column in 0..4 {
+                for row in 0..4 {
+                    rebuild_error = rebuild_error
+                        .max((rebuilt[column][row] - reflected_input[column][row]).abs());
+                }
+            }
+            if rebuild_error != 0.0 {
+                misses += 1;
+            }
+        }
+        let extreme_reflection = control(
+            [0.0; 3],
+            [0.0; 3],
+            [-2.0f32.powi(-55), 2.0f32.powi(-55), 2.0f32.powi(-55)],
+            [0.0; 3],
+        );
+        println!(
+            "TRSEXP-REDO REFLECTED PARENT s=2⁻⁵⁵: world pos={:e} ori={:e} scale={:e}",
+            extreme_reflection.world_position,
+            extreme_reflection.world_orientation,
+            extreme_reflection.world_scale
+        );
+        if !(extreme_reflection.world_position < 1e-3
+            && extreme_reflection.world_orientation < 1e-3
+            && extreme_reflection.world_scale < 1e-3)
+        {
+            misses += 1;
+        }
+        assert_eq!(
+            misses, 0,
+            "a change of units must preserve the normalized shear, the reflection sign and \
+             the reflected world ({misses} misses)"
+        );
         println!(
             "TRSEXP-REDO CONTROLS (the corrected methodology): uniform → local scale error \
              {:e} (world preserved: pos {:e} ori {:e} scale {:e}); quarter-turn → local \
