@@ -101,9 +101,9 @@ use std::io;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use engine_core::Encoder;
 use engine_core::sha256::Sha256;
 use engine_core::wire::{MAX_BYTE_LEN, MAX_TAG_LEN};
-use engine_core::Encoder;
 use engine_persist::hash::Hash;
 use engine_persist::{MediumError, StoredObject};
 
@@ -821,7 +821,9 @@ pub struct CookedTextureEnvelope {
 /// same budget law, applied to the envelope's members). The
 /// artifact is extracted by moving the envelope's tail (split_off),
 /// never copied; a trailing byte after the artifact refuses.
-pub fn parse_cook_texture_envelope(bytes: Vec<u8>) -> Result<CookedTextureEnvelope, CookTextureError> {
+pub fn parse_cook_texture_envelope(
+    bytes: Vec<u8>,
+) -> Result<CookedTextureEnvelope, CookTextureError> {
     let envelope = |detail: String| CookTextureError::Envelope { detail };
     let mut decoder = engine_core::Decoder::new(&bytes);
     let domain = decoder
@@ -860,9 +862,8 @@ pub fn parse_cook_texture_envelope(bytes: Vec<u8>) -> Result<CookedTextureEnvelo
             decoder.remaining()
         )));
     }
-    let manifest = String::from_utf8(manifest).map_err(|error| {
-        envelope(format!("the manifest section is not UTF-8 text: {error}"))
-    })?;
+    let manifest = String::from_utf8(manifest)
+        .map_err(|error| envelope(format!("the manifest section is not UTF-8 text: {error}")))?;
     let artifact_start = bytes.len() - decoder.remaining();
     let mut bytes = bytes;
     let artifact = bytes.split_off(artifact_start);
@@ -2742,17 +2743,12 @@ mod tests {
             "the whole-envelope identity and the embedded cook digest are DISTINCT \
              (never conflated)"
         );
-        let envelope_len = fs::metadata(
-            dir.join(ASSET_DIR)
-                .join(registered.reference.hash.hex()),
-        )
-        .unwrap()
-        .len();
+        let envelope_len = fs::metadata(dir.join(ASSET_DIR).join(registered.reference.hash.hex()))
+            .unwrap()
+            .len();
         assert_eq!(
             envelope_len as usize,
-            8 + COOK_TEXTURE_DOMAIN.len()
-                + 8 + cooked.manifest.len()
-                + 8 + cooked.artifact.len(),
+            8 + COOK_TEXTURE_DOMAIN.len() + 8 + cooked.manifest.len() + 8 + cooked.artifact.len(),
             "the envelope is exactly the tag + the bounded manifest + the artifact"
         );
 
@@ -2800,12 +2796,12 @@ mod tests {
             recorded.as_slice(),
             "the reopened scene holds both references in canonical (hash) order"
         );
-        assert!(reopened
-            .asset_references()
-            .contains(&registered.reference));
-        assert!(reopened
-            .asset_references()
-            .contains(&other_registered.reference));
+        assert!(reopened.asset_references().contains(&registered.reference));
+        assert!(
+            reopened
+                .asset_references()
+                .contains(&other_registered.reference)
+        );
         let loaded = reopened
             .read_cooked_texture(&registered.reference)
             .expect("the stored envelope loads through all three layers");
@@ -2816,7 +2812,12 @@ mod tests {
         );
         assert_eq!(loaded.digest, cooked.digest);
         assert_eq!(
-            loaded.asset.cooked.as_ref().expect("a chain-bearing load").len(),
+            loaded
+                .asset
+                .cooked
+                .as_ref()
+                .expect("a chain-bearing load")
+                .len(),
             loaded.plan.mip_levels as usize
         );
         let other_loaded = reopened
@@ -2939,10 +2940,7 @@ mod tests {
         // THE KIND MISMATCH: the same envelope under a mesh kind is
         // never reinterpreted as a texture.
         let mesh_registered = project
-            .register_asset(
-                AssetKind::StaticMesh,
-                cook_texture_envelope(&cooked),
-            )
+            .register_asset(AssetKind::StaticMesh, cook_texture_envelope(&cooked))
             .expect("the store is domain-agnostic (the bytes register)");
         let refused = project
             .read_cooked_texture(&mesh_registered.reference)
