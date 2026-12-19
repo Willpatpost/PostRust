@@ -2319,6 +2319,121 @@ mod tests {
         inverse
     }
 
+    /// The max-abs entry of one column — the factor that brings the
+    /// column's entries into [-1, 1], cancelling the units. The
+    /// scale-safe arithmetic's own divisor (the experiments'
+    /// diagnostic metric core, never a production path).
+    fn column_max_abs(column: &[f32; 3]) -> f32 {
+        column
+            .iter()
+            .fold(0.0f32, |worst, value| worst.max(value.abs()))
+    }
+
+    /// The SCALE-SAFE column norm: `max_abs·‖column/max_abs‖` with
+    /// the squared sum formed on entries in [-1, 1] (the sum lives
+    /// in [1, 3], so no intermediate can over- or underflow at any
+    /// units — the product with `max_abs` overflows only when the
+    /// norm itself genuinely does). The prior form summed the raw
+    /// squares first: under a parent scaled (2k, k, k) the products
+    /// of two such sums overflow at k = 2⁻³⁴ and underflow at
+    /// 2⁴⁰ — the desktop's retained 0/∞ shear failure (both
+    /// profiles). Panics on a non-finite entry or an all-zero
+    /// (degenerate) column — the experiment's explicit intermediate
+    /// checks: a diagnostic must never launder a corrupt or
+    /// singular matrix into figures.
+    fn scale_safe_norm(column: &[f32; 3]) -> f32 {
+        for value in column {
+            assert!(
+                value.is_finite(),
+                "a non-finite entry reached the norm: {column:?}"
+            );
+        }
+        let max_abs = column_max_abs(column);
+        assert!(
+            max_abs > 0.0,
+            "a degenerate all-zero column reached the norm"
+        );
+        let mut squared_sum = 0.0f32;
+        for value in column {
+            let scaled = value / max_abs;
+            squared_sum += scaled * scaled;
+        }
+        max_abs * squared_sum.sqrt()
+    }
+
+    /// The SCALE-SAFE pair cosine (the shear metric's own form):
+    /// both columns divided by their own max-abs first — the dot
+    /// lives in [-3, 3], each squared sum in [1, 3], their product
+    /// in [1, 9] — no intermediate can over- or underflow at any
+    /// units, and the cosine itself is exactly units-INVARIANT (the
+    /// units sweep's own law: 0.6 for every k). The prior form
+    /// multiplied the two raw squared sums before the square root —
+    /// the desktop's retained failure at k = 2⁻³⁴/2⁴⁰. Same
+    /// intermediate checks as [`scale_safe_norm`].
+    fn scale_safe_cosine(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+        for value in a.iter().chain(b) {
+            assert!(
+                value.is_finite(),
+                "a non-finite entry reached the shear metric: {a:?} vs {b:?}"
+            );
+        }
+        let max_a = column_max_abs(a);
+        let max_b = column_max_abs(b);
+        assert!(
+            max_a > 0.0 && max_b > 0.0,
+            "a degenerate all-zero column reached the shear metric: {a:?} vs {b:?}"
+        );
+        let mut dot = 0.0f32;
+        let mut na = 0.0f32;
+        let mut nb = 0.0f32;
+        for (ca, cb) in a.iter().zip(b) {
+            let ca = ca / max_a;
+            let cb = cb / max_b;
+            dot += ca * cb;
+            na += ca * ca;
+            nb += cb * cb;
+        }
+        dot / (na * nb).sqrt()
+    }
+
+    /// The SCALE-SAFE winding determinant: the determinant of the
+    /// max-abs-NORMALIZED linear columns — entries in [-1, 1],
+    /// every cofactor product bounded by 2, so the SIGN survives
+    /// at units whose raw determinant would underflow to ±0 (a
+    /// reflected (−2⁻⁵⁵, 2⁻⁵⁵, 2⁻⁵⁵): the raw −(2⁻⁵⁵)³ rounds to
+    /// −0.0 and −0.0 < 0.0 is false — the negative axis was LOST)
+    /// or overflow to ±∞ (at 2⁵⁵ the raw sign survives only by
+    /// accident). Exactly 0.0 here means the normalized columns
+    /// are genuinely singular — the caller's explicit degenerate
+    /// check (the singular-parent refusal door is the production
+    /// boundary; this is the experiment's own arithmetic).
+    fn scale_safe_winding(local: &crate::math::Mat4) -> f32 {
+        let mut normalized = [[0.0f32; 3]; 3];
+        for column in 0..3 {
+            let entries = [local[column][0], local[column][1], local[column][2]];
+            for value in entries {
+                assert!(
+                    value.is_finite(),
+                    "a non-finite entry reached the winding rule: {entries:?}"
+                );
+            }
+            let max_abs = column_max_abs(&entries);
+            assert!(
+                max_abs > 0.0,
+                "a degenerate all-zero column reached the winding rule: {entries:?}"
+            );
+            for row in 0..3 {
+                normalized[column][row] = entries[row] / max_abs;
+            }
+        }
+        normalized[0][0]
+            * (normalized[1][1] * normalized[2][2] - normalized[2][1] * normalized[1][2])
+            - normalized[1][0]
+                * (normalized[0][1] * normalized[2][2] - normalized[2][1] * normalized[0][2])
+            + normalized[2][0]
+                * (normalized[0][1] * normalized[1][2] - normalized[1][1] * normalized[0][2])
+    }
+
     /// The ACTUAL saved-form decomposition (the reparent-experiment
     /// redo's core, replacing the prior experiment's discarded
     /// identity-Euler rebuild): one candidate local matrix L′
@@ -2361,6 +2476,17 @@ mod tests {
     /// the Euler triple, the signed scale, AND the normalized
     /// signed-column rotation matrix the Euler was extracted
     /// from (the branch-fidelity metric compares the two).
+    ///
+    /// SCALE-SAFE BY CONSTRUCTION (the B3 repair): every
+    /// intermediate is formed on max-abs-normalized columns — the
+    /// winding sign from [`scale_safe_winding`] (the normalized
+    /// determinant's sign is units-invariant: a reflected
+    /// (−2⁻⁵⁵, 2⁻⁵⁵, 2⁻⁵⁵) reads −1 there where the raw determinant
+    /// underflowed to −0.0 and lost the axis), the column norms
+    /// from [`scale_safe_norm`], and every entry checked finite +
+    /// non-degenerate EXPLICITLY before use (a corrupt or singular
+    /// matrix panics with a named message — the diagnostic never
+    /// launders it into figures).
     fn trs_decompose_to_stored(
         local: &crate::math::Mat4,
     ) -> ([f32; 3], [f32; 3], [f32; 3], crate::math::Mat4) {
@@ -2376,18 +2502,35 @@ mod tests {
         // (convention: axis 0) carries the −1 and its rotation
         // column flips, keeping the stored rotation proper and the
         // rebuild faithful: R·diag(−n₀, n₁, n₂) reproduces the
-        // reflected column bit-for-bit.
-        let det = local[0][0] * (local[1][1] * local[2][2] - local[2][1] * local[1][2])
-            - local[1][0] * (local[0][1] * local[2][2] - local[2][1] * local[0][2])
-            + local[2][0] * (local[0][1] * local[1][2] - local[1][1] * local[0][2]);
+        // reflected column bit-for-bit. The sign reads the
+        // SCALE-SAFE normalized determinant — the raw determinant
+        // underflowed to −0.0 at s = 2⁻⁵⁵ (−0.0 < 0.0 is false —
+        // the axis lost) and overflowed to −∞ at 2⁵⁵ (the sign an
+        // accident); the normalized form's sign is units-invariant.
+        // A zero normalized determinant is a genuinely singular
+        // local — the explicit degenerate check (the production
+        // singular-parent refusal door is the boundary; the
+        // experiment refuses to invent a winding for one).
+        for (column_index, column) in local.iter().enumerate() {
+            for (row_index, value) in column.iter().enumerate() {
+                assert!(
+                    value.is_finite(),
+                    "a non-finite entry reached the saved-form decomposition: column \
+                     {column_index} row {row_index}"
+                );
+            }
+        }
+        let det = scale_safe_winding(local);
+        assert!(
+            det != 0.0,
+            "a singular local reached the saved-form decomposition — the winding is \
+             undefined (the normalized determinant is exactly zero)"
+        );
         let reflected = det < 0.0;
         let mut scale = [1.0f32; 3];
         let mut rotation = crate::math::identity();
         for column in 0..3 {
-            let norm = (local[column][0] * local[column][0]
-                + local[column][1] * local[column][1]
-                + local[column][2] * local[column][2])
-                .sqrt();
+            let norm = scale_safe_norm(&[local[column][0], local[column][1], local[column][2]]);
             let sign = if column == 0 && reflected { -1.0 } else { 1.0 };
             scale[column] = norm * sign;
             for row in 0..3 {
@@ -2612,32 +2755,23 @@ mod tests {
             worst
         };
         // The linear part's per-pair normalized column-dot (the
-        // shear metric's own form; the affine w row contributes
-        // zeros to both columns).
+        // shear metric's own form, SCALE-SAFE through
+        // [`scale_safe_cosine`]; the affine w row contributes
+        // zeros to both columns and is excluded).
         let shear_of = |m: &crate::math::Mat4| -> f32 {
-            let mut worst = 0.0f32;
-            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
-                let mut dot = 0.0;
-                let mut na = 0.0;
-                let mut nb = 0.0;
-                for (ca, cb) in m[a].iter().zip(&m[b]) {
-                    dot += ca * cb;
-                    na += ca * ca;
-                    nb += cb * cb;
-                }
-                worst = worst.max((dot / (na * nb).sqrt()).abs());
-            }
-            worst
+            let column = |index: usize| [m[index][0], m[index][1], m[index][2]];
+            [(0, 1), (0, 2), (1, 2)]
+                .iter()
+                .fold(0.0f32, |worst, (a, b)| {
+                    worst.max(scale_safe_cosine(&column(*a), &column(*b)).abs())
+                })
         };
         // The linear part's normalized-column matrix (the
-        // orientation metric's world-frame form).
+        // orientation metric's world-frame form, SCALE-SAFE norms).
         let normalize = |m: &crate::math::Mat4| -> crate::math::Mat4 {
             let mut normalized = crate::math::identity();
             for column in 0..3 {
-                let norm = (m[column][0] * m[column][0]
-                    + m[column][1] * m[column][1]
-                    + m[column][2] * m[column][2])
-                    .sqrt();
+                let norm = scale_safe_norm(&[m[column][0], m[column][1], m[column][2]]);
                 for row in 0..3 {
                     normalized[column][row] = m[column][row] / norm;
                 }
@@ -2713,14 +2847,13 @@ mod tests {
             let world_orientation = cell_max(&normalize(&rebuilt_world), &normalize(&world));
             let mut world_scale = 0.0f32;
             for column in 0..3 {
-                let rebuilt_norm = (rebuilt_world[column][0] * rebuilt_world[column][0]
-                    + rebuilt_world[column][1] * rebuilt_world[column][1]
-                    + rebuilt_world[column][2] * rebuilt_world[column][2])
-                    .sqrt();
-                let world_norm = (world[column][0] * world[column][0]
-                    + world[column][1] * world[column][1]
-                    + world[column][2] * world[column][2])
-                    .sqrt();
+                let rebuilt_norm = scale_safe_norm(&[
+                    rebuilt_world[column][0],
+                    rebuilt_world[column][1],
+                    rebuilt_world[column][2],
+                ]);
+                let world_norm =
+                    scale_safe_norm(&[world[column][0], world[column][1], world[column][2]]);
                 world_scale = world_scale.max((rebuilt_norm - world_norm).abs());
             }
             let world_shear = (shear_of(&rebuilt_world) - shear_of(&world)).abs();
@@ -3051,6 +3184,25 @@ mod tests {
     /// three figures are WHY the experiment's error figures cannot
     /// set thresholds: the legitimate range reaches 0.5 and 1, and
     /// the boundary is shear, not magnitude.
+    ///
+    /// B3 (the scale-dependence repair, 2026-12-19): the same three
+    /// controls extended by the UNITS SWEEP (control 4 — the
+    /// 45°-child-under-(2k,k,k) at k = 2⁻³⁴/2²⁰/2⁴⁰: the normalized
+    /// shear must stay 0.6 at EVERY k, and the world residue must
+    /// stay the boundary's own k=1 figures — the prior metric's f32
+    /// squared-norm product read 0/∞ at the extremes; RED at
+    /// 1bd9fd6f, num-evidence/red-at-*), the REFLECTION SWEEP
+    /// (control 5 — the (−s,s,s) decomposition at s =
+    /// 1/2⁻⁵⁵/2⁵⁵: exactly one negative stored axis and an exact
+    /// rebuild at every s; the prior raw determinant underflowed to
+    /// −0.0 at 2⁻⁵⁵ and lost the axis), and the FULL-PATH reflected
+    /// parent at s = 2⁻⁵⁵ (control 6 — the world preserved through
+    /// the whole derivation at the extreme unit). The whole
+    /// calculation is SCALE-SAFE (max-abs-normalized columns —
+    /// [`scale_safe_norm`], [`scale_safe_cosine`],
+    /// [`scale_safe_winding`]) with explicit non-finite and
+    /// degenerate intermediate checks; still DIAGNOSTIC-ONLY — no
+    /// threshold, no live hierarchy rule, no storage change.
     #[test]
     fn trsexp_redo_the_owners_three_analytic_controls() {
         // The REDO methodology (the corrected calculation): the
@@ -3064,6 +3216,7 @@ mod tests {
             world_position: f32,
             world_orientation: f32,
             world_scale: f32,
+            world_shear: f32,
         }
         let control = |rotation_p: [f32; 3],
                        rotation_q: [f32; 3],
@@ -3079,18 +3232,21 @@ mod tests {
             let inverse = trs_inverse(&[10.0, -5.0, 3.0], &rotation_q, &scale_q);
             let local_prime = crate::math::mul(&inverse, &world);
             // (1) The candidate-local shear BEFORE recomposition
-            // (the owner's 0.6 control's own frame).
+            // (the owner's 0.6 control's own frame), SCALE-SAFE:
+            // the max-abs-normalized [`scale_safe_cosine`] — the
+            // prior form multiplied the two raw squared sums in f32
+            // before the square root and read 0 at k = 2⁻³⁴ / ∞ at
+            // 2⁴⁰ (the desktop's retained failure, both profiles).
+            let column = |index: usize| {
+                [
+                    local_prime[index][0],
+                    local_prime[index][1],
+                    local_prime[index][2],
+                ]
+            };
             let mut local_shear = 0.0f32;
             for (a, b) in [(0, 1), (0, 2), (1, 2)] {
-                let mut dot = 0.0;
-                let mut na = 0.0;
-                let mut nb = 0.0;
-                for (ca, cb) in local_prime[a].iter().zip(&local_prime[b]) {
-                    dot += ca * cb;
-                    na += ca * ca;
-                    nb += cb * cb;
-                }
-                local_shear = local_shear.max((dot / (na * nb).sqrt()).abs());
+                local_shear = local_shear.max(scale_safe_cosine(&column(a), &column(b)).abs());
             }
             // (2) The ACTUAL saved-form decomposition + rebuild.
             let (stored_t, stored_euler, stored_scale, _) = trs_decompose_to_stored(&local_prime);
@@ -3121,34 +3277,31 @@ mod tests {
                 }
             }
             // (3) The SAME-FRAME world comparison (the rebuilt
-            // storage world vs the original world).
+            // storage world vs the original world), SCALE-SAFE
+            // norms throughout, and the SHEAR compared in the same
+            // frame: under a NON-UNIFORM parent scale the local
+            // shear the storage cannot hold REAPPEARS in the
+            // rebuilt world (the 0.6 control reads ~0.6 here too)
+            // while the original world keeps its own — the
+            // difference is the representability boundary's third
+            // face, beside orientation and scale.
             let rebuilt_world = crate::math::mul(&parent_q, &rebuilt);
             let world_position = (rebuilt_world[3][0] - world[3][0])
                 .abs()
                 .max((rebuilt_world[3][1] - world[3][1]).abs())
                 .max((rebuilt_world[3][2] - world[3][2]).abs());
+            let world_column =
+                |m: &crate::math::Mat4, index: usize| [m[index][0], m[index][1], m[index][2]];
             let mut world_scale = 0.0f32;
             for column in 0..3 {
-                let rebuilt_norm = (rebuilt_world[column][0] * rebuilt_world[column][0]
-                    + rebuilt_world[column][1] * rebuilt_world[column][1]
-                    + rebuilt_world[column][2] * rebuilt_world[column][2])
-                    .sqrt();
-                let world_norm = (world[column][0] * world[column][0]
-                    + world[column][1] * world[column][1]
-                    + world[column][2] * world[column][2])
-                    .sqrt();
+                let rebuilt_norm = scale_safe_norm(&world_column(&rebuilt_world, column));
+                let world_norm = scale_safe_norm(&world_column(&world, column));
                 world_scale = world_scale.max((rebuilt_norm - world_norm).abs());
             }
             let mut world_orientation = 0.0f32;
             for column in 0..3 {
-                let rebuilt_norm = (rebuilt_world[column][0] * rebuilt_world[column][0]
-                    + rebuilt_world[column][1] * rebuilt_world[column][1]
-                    + rebuilt_world[column][2] * rebuilt_world[column][2])
-                    .sqrt();
-                let world_norm = (world[column][0] * world[column][0]
-                    + world[column][1] * world[column][1]
-                    + world[column][2] * world[column][2])
-                    .sqrt();
+                let rebuilt_norm = scale_safe_norm(&world_column(&rebuilt_world, column));
+                let world_norm = scale_safe_norm(&world_column(&world, column));
                 for row in 0..3 {
                     world_orientation = world_orientation.max(
                         (rebuilt_world[column][row] / rebuilt_norm
@@ -3157,6 +3310,16 @@ mod tests {
                     );
                 }
             }
+            let mut world_shear = 0.0f32;
+            for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                world_shear = world_shear.max(
+                    (scale_safe_cosine(
+                        &world_column(&rebuilt_world, a),
+                        &world_column(&rebuilt_world, b),
+                    ) - scale_safe_cosine(&world_column(&world, a), &world_column(&world, b)))
+                    .abs(),
+                );
+            }
             ControlFigures {
                 local_shear,
                 local_scale_error,
@@ -3164,6 +3327,7 @@ mod tests {
                 world_position,
                 world_orientation,
                 world_scale,
+                world_shear,
             }
         };
         // CONTROL 1 (the owner's uniform control): an EXACT uniform
@@ -3182,13 +3346,15 @@ mod tests {
             uniform.local_shear < 1e-5
                 && uniform.world_position < 1e-4
                 && uniform.world_orientation < 1e-4
-                && uniform.world_scale < 1e-4,
+                && uniform.world_scale < 1e-4
+                && uniform.world_shear < 1e-5,
             "the uniform control's world is preserved through the actual storage form: \
-             shear {}, pos {}, ori {}, scale {}",
+             shear {}, pos {}, ori {}, scale {}, world shear {}",
             uniform.local_shear,
             uniform.world_position,
             uniform.world_orientation,
-            uniform.world_scale
+            uniform.world_scale,
+            uniform.world_shear
         );
         // CONTROL 2 (the owner's quarter-turn control): an EXACT
         // quarter-turn rotation change on the parent reads the 1
@@ -3211,13 +3377,15 @@ mod tests {
             quarter.local_shear < 1e-5
                 && quarter.world_position < 1e-4
                 && quarter.world_orientation < 1e-4
-                && quarter.world_scale < 1e-4,
+                && quarter.world_scale < 1e-4
+                && quarter.world_shear < 1e-5,
             "the quarter-turn control's world is preserved through the actual storage \
-             form: shear {}, pos {}, ori {}, scale {}",
+             form: shear {}, pos {}, ori {}, scale {}, world shear {}",
             quarter.local_shear,
             quarter.world_position,
             quarter.world_orientation,
-            quarter.world_scale
+            quarter.world_scale,
+            quarter.world_shear
         );
         // CONTROL 3 (the owner's shear control — the RED arm, now
         // through the corrected methodology): the 45°-rolled child
@@ -3239,47 +3407,31 @@ mod tests {
             sheared.local_shear
         );
         assert!(
-            sheared.world_scale > 0.05 || sheared.world_orientation > 0.05,
+            sheared.world_scale > 0.05
+                || sheared.world_orientation > 0.05
+                || sheared.world_shear > 0.05,
             "the shear control's world through the actual storage rebuild is NOT preserved \
-             (the representability boundary): pos {}, ori {}, scale {}",
+             (the representability boundary — the un-holdable shear REAPPEARS in the \
+             world through the parent's non-uniform scale): pos {}, ori {}, scale {}, \
+             shear {}",
             sheared.world_position,
             sheared.world_orientation,
-            sheared.world_scale
+            sheared.world_scale,
+            sheared.world_shear
         );
         // CONTROL 4 (the units sweep — the scale-dependence defect's
         // own teeth): the SAME 45°-child-under-(2k,k,k) construction
         // at k powers spanning the f32 exponent range. The
         // normalized shear is DIMENSIONLESS — a change of units
-        // (k = 2⁻³⁴ or 2⁴⁰) must not move it — but the metric
-        // multiplies the two squared norms in f32 BEFORE the square
+        // (k = 2⁻³⁴ or 2⁴⁰) must not move it. The PRIOR metric
+        // multiplied the two squared norms in f32 BEFORE the square
         // root: at k = 2⁻³⁴ the product overflows to ∞ (the shear
-        // reads 0) and at k = 2⁴⁰ it underflows to 0 (the shear
-        // reads ∞) — the desktop's retained failure (both profiles,
-        // exit 101). The world residue through the ACTUAL storage
-        // rebuild stays the representability boundary's own figures
-        // at EVERY k — the boundary is shear, never magnitude.
-        // CONTROL 5 (the reflection sweep — the winding defect's own
-        // teeth): a reflected scale (−s, s, s) through the ACTUAL
-        // saved-form decomposition at s powers spanning the f32
-        // exponent range. The winding sign is a property of the
-        // local's ORIENTATION, never its magnitude — but the rule
-        // reads the RAW determinant, which underflows at s = 2⁻⁵⁵
-        // (−(2⁻⁵⁵)³ = −2⁻¹⁶⁵ rounds to −0.0, and −0.0 < 0.0 is
-        // false) so the negative axis is LOST (stored [s, s, s],
-        // the rebuild silently un-reflects the world) — the
-        // desktop's retained failure; at s = 2⁵⁵ the raw
-        // determinant overflows to −∞ and the sign survives only by
-        // accident. A pure reflection is representable: Euler 0 and
-        // the signed scale carrying the −1, so the rebuild
-        // reproduces the input EXACTLY. CONTROL 6 runs the same
-        // underflow extreme through the WHOLE reparent derivation
-        // (the reflected parent at s = 2⁻⁵⁵ — a representable
-        // change, the world must survive the storage round trip).
-        // The RED form accumulates every miss and asserts the total
-        // (the desktop probe's own shape — one run enumerates all
-        // three failures); the scale-safe repair converts each miss
-        // into its own fail-fast assertion.
-        let mut misses = 0u32;
+        // read 0) and at k = 2⁴⁰ it underflows to 0 (the shear read
+        // ∞) — the desktop's retained failure, reproduced RED in
+        // both profiles at 1bd9fd6f (num-evidence/red-at-*). The
+        // world residue through the ACTUAL storage rebuild stays
+        // the representability boundary's own figures at EVERY k —
+        // the boundary is shear, never magnitude.
         for k in [2.0f32.powi(-34), 2.0f32.powi(20), 2.0f32.powi(40)] {
             let figures = control(
                 [0.0; 3],
@@ -3289,30 +3441,64 @@ mod tests {
             );
             println!(
                 "TRSEXP-REDO UNITS k={k:e}: local shear={:e} | world pos={:e} ori={:e} \
-                 scale={:e}",
+                 scale={:e} shear={:e}",
                 figures.local_shear,
                 figures.world_position,
                 figures.world_orientation,
-                figures.world_scale
+                figures.world_scale,
+                figures.world_shear
             );
-            if !figures.local_shear.is_finite()
-                || (figures.local_shear - 0.6).abs() > 1e-5
-            {
-                misses += 1;
-            }
-            if figures.world_orientation <= 0.05 && figures.world_scale <= 0.05 {
-                misses += 1;
-            }
-            if (figures.world_orientation - sheared.world_orientation).abs() >= 1e-3
-                || (figures.world_scale - sheared.world_scale).abs() >= 1e-3
-                || figures.world_position >= 1e-4
-            {
-                misses += 1;
-            }
+            assert!(
+                figures.local_shear.is_finite(),
+                "the units sweep at k={k:e}: the normalized shear must be finite (the \
+                 prior squared-norm product over/underflowed at the range extremes)"
+            );
+            assert!(
+                (figures.local_shear - 0.6).abs() < 1e-5,
+                "the units sweep at k={k:e}: the normalized shear reads {} (the \
+                 constructed 3/5 = 0.6 — a change of units must preserve a dimensionless \
+                 quantity)",
+                figures.local_shear
+            );
+            assert!(
+                figures.world_orientation > 0.05 || figures.world_scale > 0.05,
+                "the units sweep at k={k:e}: the world through the actual storage rebuild \
+                 is NOT preserved at every k (the boundary is scale-invariant)"
+            );
+            assert!(
+                (figures.world_orientation - sheared.world_orientation).abs() < 1e-3
+                    && (figures.world_scale - sheared.world_scale).abs() < 1e-3
+                    && (figures.world_shear - sheared.world_shear).abs() < 1e-3
+                    && figures.world_position < 1e-4,
+                "the units sweep at k={k:e}: the world residue must stay the boundary's \
+                 own k=1 figures: pos {}, ori {}, scale {}, shear {} (the k=1 anchor \
+                 {}, {}, {}, {})",
+                figures.world_position,
+                figures.world_orientation,
+                figures.world_scale,
+                figures.world_shear,
+                sheared.world_position,
+                sheared.world_orientation,
+                sheared.world_scale,
+                sheared.world_shear
+            );
         }
+        // CONTROL 5 (the reflection sweep — the winding defect's own
+        // teeth): a reflected scale (−s, s, s) through the ACTUAL
+        // saved-form decomposition at s powers spanning the f32
+        // exponent range. The winding sign is a property of the
+        // local's ORIENTATION, never its magnitude. The PRIOR raw
+        // determinant underflowed at s = 2⁻⁵⁵ (−(2⁻⁵⁵)³ = −2⁻¹⁶⁵
+        // rounds to −0.0, and −0.0 < 0.0 is false) so the negative
+        // axis was LOST — stored [s, s, s], the rebuild silently
+        // un-reflecting the world (the desktop's retained failure,
+        // RED in both profiles); at s = 2⁵⁵ the raw determinant
+        // overflowed to −∞ and the sign survived only by accident.
+        // A pure reflection is representable: Euler 0 and the
+        // signed scale carrying the −1, so the rebuild reproduces
+        // the input EXACTLY.
         for s in [1.0f32, 2.0f32.powi(-55), 2.0f32.powi(55)] {
-            let reflected_input =
-                super::local_transform_matrix(&[0.0; 3], &[0.0; 3], &[-s, s, s]);
+            let reflected_input = super::local_transform_matrix(&[0.0; 3], &[0.0; 3], &[-s, s, s]);
             let (stored_t, stored_euler, stored_scale, _) =
                 trs_decompose_to_stored(&reflected_input);
             println!(
@@ -3322,11 +3508,13 @@ mod tests {
                 stored_scale.iter().filter(|value| **value < 0.0).count(),
                 stored_euler
             );
-            if stored_scale.iter().filter(|value| **value < 0.0).count() != 1 {
-                misses += 1;
-            }
-            let rebuilt =
-                super::local_transform_matrix(&stored_t, &stored_euler, &stored_scale);
+            assert_eq!(
+                stored_scale.iter().filter(|value| **value < 0.0).count(),
+                1,
+                "the reflection sweep at s={s:e}: exactly one stored axis carries the \
+                 reflection (the winding sign is orientation, never magnitude)"
+            );
+            let rebuilt = super::local_transform_matrix(&stored_t, &stored_euler, &stored_scale);
             let mut rebuild_error = 0.0f32;
             for column in 0..4 {
                 for row in 0..4 {
@@ -3334,10 +3522,22 @@ mod tests {
                         .max((rebuilt[column][row] - reflected_input[column][row]).abs());
                 }
             }
-            if rebuild_error != 0.0 {
-                misses += 1;
-            }
+            assert!(
+                rebuild_error == 0.0,
+                "the reflection sweep at s={s:e}: a pure reflection is representable — \
+                 the rebuild reproduces it exactly (measured divergence {rebuild_error:e})"
+            );
         }
+        // CONTROL 6 (the full-path reflection at the underflow
+        // extreme): the reflected parent at s = 2⁻⁵⁵ through the
+        // whole reparent derivation — the analytic inverse, the
+        // candidate local at 2⁵⁵ magnitudes, the ACTUAL saved-form
+        // decomposition, the rebuild and the same-frame world
+        // comparison. A reflection is representable, so the world
+        // must survive the storage round trip at the extreme unit
+        // (the 2⁻⁵⁵ cancellation compounds only the mantissa's own
+        // 2⁻²⁴ relative precision — the figures return at f32
+        // noise).
         let extreme_reflection = control(
             [0.0; 3],
             [0.0; 3],
@@ -3345,40 +3545,46 @@ mod tests {
             [0.0; 3],
         );
         println!(
-            "TRSEXP-REDO REFLECTED PARENT s=2⁻⁵⁵: world pos={:e} ori={:e} scale={:e}",
+            "TRSEXP-REDO REFLECTED PARENT s=2⁻⁵⁵: world pos={:e} ori={:e} scale={:e} \
+             shear={:e}",
             extreme_reflection.world_position,
             extreme_reflection.world_orientation,
-            extreme_reflection.world_scale
+            extreme_reflection.world_scale,
+            extreme_reflection.world_shear
         );
-        if !(extreme_reflection.world_position < 1e-3
-            && extreme_reflection.world_orientation < 1e-3
-            && extreme_reflection.world_scale < 1e-3)
-        {
-            misses += 1;
-        }
-        assert_eq!(
-            misses, 0,
-            "a change of units must preserve the normalized shear, the reflection sign and \
-             the reflected world ({misses} misses)"
+        assert!(
+            extreme_reflection.world_position < 1e-3
+                && extreme_reflection.world_orientation < 1e-3
+                && extreme_reflection.world_scale < 1e-3
+                && extreme_reflection.world_shear < 1e-5,
+            "the reflected parent at s=2⁻⁵⁵ preserves the world through the actual \
+             storage form: pos {}, ori {}, scale {}, shear {}",
+            extreme_reflection.world_position,
+            extreme_reflection.world_orientation,
+            extreme_reflection.world_scale,
+            extreme_reflection.world_shear
         );
         println!(
             "TRSEXP-REDO CONTROLS (the corrected methodology): uniform → local scale error \
-             {:e} (world preserved: pos {:e} ori {:e} scale {:e}); quarter-turn → local \
-             orientation {:e} (world preserved: pos {:e} ori {:e} scale {:e}); \
-             45°-under-(2,1,1) → candidate-local shear {:e} (world through storage NOT \
-             preserved: pos {:e} ori {:e} scale {:e})",
+             {:e} (world preserved: pos {:e} ori {:e} scale {:e} shear {:e}); quarter-turn \
+             → local orientation {:e} (world preserved: pos {:e} ori {:e} scale {:e} \
+             shear {:e}); 45°-under-(2,1,1) → candidate-local shear {:e} (world through \
+             storage NOT preserved: pos {:e} ori {:e} scale {:e} shear {:e})",
             uniform.local_scale_error,
             uniform.world_position,
             uniform.world_orientation,
             uniform.world_scale,
+            uniform.world_shear,
             quarter.local_orientation_error,
             quarter.world_position,
             quarter.world_orientation,
             quarter.world_scale,
+            quarter.world_shear,
             sheared.local_shear,
             sheared.world_position,
             sheared.world_orientation,
-            sheared.world_scale
+            sheared.world_scale,
+            sheared.world_shear
         );
     }
 
