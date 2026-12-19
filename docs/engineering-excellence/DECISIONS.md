@@ -9596,7 +9596,8 @@ route + player collision + the interpolation separation; C2 the
 independent lot-residency lane (the measured ladder + the all-resident
 reference + the renderer-interface contract documented BEFORE any
 layer crossing); C3 sign-edit survival after A1 (the full
-disposable-data matrix — HELD until the D2-storage lane delivers); C4
+disposable-data matrix — HELD until the D2-storage lane delivers;
+DELIVERED post-A1 in §3); C4
 the check expansion (occluding props, door access, adjacent lots;
 structured counters by pose/quality; PPMs; timings separate). The
 reserved list is untouched throughout: NO purchases, NO codecs, NO new
@@ -9738,7 +9739,80 @@ The owner gates the choice; nothing is enforced by this record. The
 contract's job before any crossing is done HERE: the measured cost,
 the options, the recommendation, and the no-crossing proof.
 
-### 3. C3 — sign-edit survival after A1: READY-BLOCKED, the dependency named
+### 3. C3 — sign-edit survival after A1: DELIVERED (branch `ee/street-c3-signedit`, off the A1-landing main `1794810f`)
+
+The block lifted when PR #328 landed (the A1 validate-before-store
+door on main). The preserved reproducer (this section's earlier form)
+built against current main as `mod sign_edit_matrix` inside
+`tests/render_street_product.rs` (the sqlite-gated half inside the
+file's presentation gate — the A3 APPENDED precedent; NO new binaries;
+the fresh-process child leg is count-stable like the ladder's).
+**ZERO production bytes** — the matrix is test-only; every project it
+writes is DISPOSABLE (temp-dir scratch, removed at the leg's end;
+nothing frozen into project data).
+
+- **Leg 1 — reopen survival + isolation**: five lot objects, twelve
+  unique identities (five generated signs + seven row-shared) through
+  the A1 door; every identity reloads byte-exactly from the store
+  across close/open; the edit's ONLY recorded effect ANYWHERE is the
+  respray's journaled append on the edited lot (the set-difference
+  law); the four neighbours' recorded sets are byte-set-unchanged;
+  every shared file verifies and reloads its ORIGINAL bytes; the
+  edited lot's ORIGINAL identity stands too (the retention floor);
+  a FRESH PROCESS reloads every recorded set and every identity from
+  the store alone (the A3 child pattern). The dedup law re-verified
+  with the envelope truth: re-cooking the SAME source under the SAME
+  identity returns `Reused` — and a DIFFERENT source-name row is a
+  different envelope BY CONSTRUCTION (the manifest names ride the
+  content hash).
+- **Leg 2 — the undo/redo walk, the structural truth PINNED**:
+  a durable attachment is a journaled REVISION, never an op-stack
+  entry (`EditOp` carries only `MoveObject`; the recovered tail's
+  decoder expresses `Move/Rotate/Scale/Reparent/Create/Remove` — no
+  attach step exists). In-session: the authored move mints op-depth 1,
+  the forty attachments mint none. Across reopen the journal tail
+  restores (the op-stack dies at close); `undo` steps the authored
+  move and the sign edit SURVIVES; `redo` re-applies through the
+  branch the undo offers; the post-walk head — carrying the durable
+  edit — is the reopened truth; `can_redo` is honestly empty after
+  reopen (redo is the in-session branch; the head, not a stack, is
+  the durable record). Real rollback therefore belongs to
+  backup/restore — leg 3 proves it in BOTH directions: the post-edit
+  backup restores the edit into the (emptied) own path with the
+  post-backup edit DISCARDED; the pre-edit backup restores the
+  authored record EXACTLY — the edit ABSENT. The restore-shape law
+  re-verified at the door: the journal-root binding is WRITE-ONCE with
+  an ABSOLUTE location — a restore lands at the project's own path
+  (the live project moves out of reach, evidence preserved), never a
+  new authoritative root.
+- **Leg 4 — the unloaded lot**: lot 4's art is NEVER READ in the
+  editing session; the respray registers, attaches and survives
+  reopen with zero loads (the store never requires the lot resident),
+  and the device leg witnesses it rendering when the lot is seen.
+- **The device leg (lavapipe, software-device)**: every bound texture
+  comes from `read_cooked_texture` — the pixels prove the STORE's
+  truth, never the authoring RAM. The edit-pair diff: **425 changed
+  pixels, 210 on lot 2's sign set, 215 on lot 4's, ZERO outside the
+  dilated band sets** (the containment law — neighbours and shared
+  surfaces byte-identical, 1-px boundary allowance only); the three
+  neighbour lots' sign pixels are BYTE-IDENTICAL across the edit
+  (identity AND pixels); the close-pose pair on the never-loaded lot
+  is contained to its band with the respray witnessed; the
+  backed-up-then-restored project draws **BYTE-IDENTICAL pixels** to
+  the edited one (their PPM digests are one digest: `916bf1a0…`);
+  validation 0; captures 6–24 ms (llvmpipe — software timings).
+  **The containment-set law learned at the door**: the C4 sampler's
+  8 px frame-ring margin (`sign_pixels`) is right for legibility
+  sampling but is a HOLE in a containment claim — the sign quad
+  legitimately hits the ring and the respray legitimately shows
+  there; the matrix uses the FULL-frame band set (`band_pixels`) and
+  the containment stands exactly.
+- **The frozen record**: the C2 ladder and C4 check legs re-verified
+  IDENTICAL at this head (261 changed / 7 on the sign band; ladder
+  pass A == pass B on the 20 facts) — the matrix changes nothing
+  outside its own module.
+
+### 3a. C3 — the earlier hold (historical, superseded by §3 above)
 
 The charter sequences C3 behind the D2-storage lane's A1 delivery.
 A1 HAS been delivered and is ON REVIEW as PR #328 (`ee/d2-storage` @
