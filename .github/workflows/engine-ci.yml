@@ -707,7 +707,16 @@ jobs:
           # witnesses +2 renderer (name-exact, platform-uniform):
           # MEASURED 461/0/9-equivalent at 93b537dd both profiles
           # (the logs retained at e4-evidence/).
-          expected=461
+          # (e4 internal-integration, 2026-12-19) The integration
+          # witnesses +2 renderer (name-exact, platform-uniform):
+          # MEASURED 461/0/9-equivalent at 93b537dd both profiles
+          # (the logs retained at e4-evidence/).
+          # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight
+          # hardening controls +4 renderer (name-exact, platform-
+          # uniform, zero cfg gates): the COMPOSED lease MEASURED
+          # 465/0/9 at the hopped head (main's 461 + the lane's +4;
+          # the log retained at cook2-evidence/tests-renderer-hopped.log).
+          expected=465
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2188,7 +2197,16 @@ jobs:
           # witnesses +2 renderer (name-exact, platform-uniform):
           # MEASURED 461/0/9-equivalent at 93b537dd both profiles
           # (the logs retained at e4-evidence/).
-          expected=461
+          # (e4 internal-integration, 2026-12-19) The integration
+          # witnesses +2 renderer (name-exact, platform-uniform):
+          # MEASURED 461/0/9-equivalent at 93b537dd both profiles
+          # (the logs retained at e4-evidence/).
+          # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight
+          # hardening controls +4 renderer (name-exact, platform-
+          # uniform, zero cfg gates): the COMPOSED lease MEASURED
+          # 465/0/9 at the hopped head (main's 461 + the lane's +4;
+          # the log retained at cook2-evidence/tests-renderer-hopped.log).
+          expected=465
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
