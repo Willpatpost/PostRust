@@ -59,8 +59,12 @@
 //!   CHECKED total from the plan before any chain generation and
 //!   refuses over-budget cooks; both readers enforce the SAME 64 MiB
 //!   ceiling; the reserved row is canonical zero; the writer refuses
-//!   noncanonical identity fields and incorrect source declarations;
-//!   the manifest parser refuses duplicate digest rows.
+//!   noncanonical identity fields, an unverifiable source digest and
+//!   incorrect source declarations; the manifest parser enforces the
+//!   closed, bounded row contract (header, known keys, no
+//!   duplicates, the byte ceiling); the publication seam revalidates
+//!   the cooked bytes with the readers' own validation before
+//!   touching the destination.
 //! - **v1 (`PRCOOK01`, the first experimental slice):** the digest
 //!   covered the payload alone; the writer had no budget; the memory
 //!   loader had no ceiling. A v1 artifact REFUSES at the magic under
@@ -80,10 +84,15 @@
 //! manifest only (the charter's law: licensing + hashes stay
 //! OUTSIDE runtime data). The manifest is deterministic TEXT
 //! (std-only; no format dependency), and its values are
-//! LINE-ORIENTED: the writer refuses an identity field carrying a
-//! line break (a value that could inject or shadow a row), and the
-//! parser refuses a DUPLICATE `artifact-sha256` row outright (never
-//! guesses which is real):
+//! LINE-ORIENTED and BOUNDED: the writer refuses an identity field
+//! carrying a line break (a value that could inject or shadow a
+//! row), VERIFIES the identity's source digest against the actual
+//! RGBA8 base (a stale or placeholder provenance row never cooks),
+//! and refuses a manifest over [`COOK_MANIFEST_MAX_BYTES`]; the
+//! parser enforces a CLOSED row contract — the exact header, known
+//! keys only, each row at most once (a duplicate or forged row of
+//! ANY key refuses, never guesses which is real), and the same
+//! byte ceiling before any row is read:
 //!
 //! ```text
 //! postrust-cook-manifest v1
@@ -101,8 +110,12 @@
 //!
 //! # The load path's law (fail-closed, bounded, device-free)
 //!
-//! The SAME 64 MiB ceiling governs all THREE entry points — the
-//! writer refuses to EMIT an over-budget artifact, and both readers
+//! The SAME 64 MiB ceiling governs all FOUR entry points — the
+//! cook refuses to EMIT an over-budget artifact, the WRITER
+//! revalidates the cooked bytes at publication (the public byte
+//! vector is mutable; a mutated vector refuses with the readers'
+//! own typed error BEFORE the destination is touched, so a refused
+//! publication never displaces a good file), and both readers
 //! refuse over-cap bytes before any validation (v1's divergence —
 //! the memory loader accepting a 67,108,960 B artifact the file
 //! loader refused — is closed).
@@ -343,13 +356,17 @@ impl fmt::Debug for LoadedCookedTexture {
 /// REFUSES typed when: the source extent is outside the cook's
 /// admissible domain; an identity field carries a line break (the
 /// manifest is line-oriented — a multiline value could inject or
-/// shadow a row); the role plans an artifact whose CHECKED total
-/// (computed from the plan's own floor arithmetic BEFORE any chain
-/// is generated — the E2 law: one checked size calculation before
-/// costly work) exceeds [`COOK_ARTIFACT_MAX_BYTES`]; the source's
-/// own declaration is incorrect (a texel size off the RGBA8 format,
-/// or a base whose length disagrees with its extent); or the
-/// generator's own tight-packing refusal fires.
+/// shadow a row); the identity's source digest does not describe
+/// the actual RGBA8 base (a stale, placeholder or conflicting
+/// provenance row — verified, never trusted); the role plans an
+/// artifact whose CHECKED total (computed from the plan's own floor
+/// arithmetic BEFORE any chain is generated — the E2 law: one
+/// checked size calculation before costly work) exceeds
+/// [`COOK_ARTIFACT_MAX_BYTES`]; the source's own declaration is
+/// incorrect (a texel size off the RGBA8 format, or a base whose
+/// length disagrees with its extent); the manifest would exceed
+/// [`COOK_MANIFEST_MAX_BYTES`]; or the generator's own
+/// tight-packing refusal fires.
 pub fn cook_asset(
     source: &TextureAsset,
     identity: &SourceIdentity,
@@ -373,6 +390,21 @@ pub fn cook_asset(
                   line-oriented — every value must be one line)"
             )));
         }
+    }
+    // THE PROVENANCE ROW MUST DESCRIBE THE COOKED BYTES (the
+    // overnight handoff's case b: a stale all-zero source digest
+    // cooked clean at the base — the manifest's source-sha256 row is
+    // a claim about the actual RGBA8 base, and the authoring
+    // boundary VERIFIES it, never publishes an unverifiable row).
+    let actual_source_digest = engine_core::sha256::digest(&source.bytes);
+    if identity.source_sha256 != actual_source_digest {
+        return Err(CookError::Malformed(format!(
+            "the identity's source-sha256 is {} but the source base hashes to {} \
+              (provenance must describe the cooked bytes — a stale, placeholder or \
+              conflicting digest refuses at the authoring boundary)",
+            hex(&identity.source_sha256[..4]),
+            hex(&actual_source_digest[..4])
+        )));
     }
     // ONE CHECKED SIZE CALCULATION BEFORE ANY COSTLY WORK: the
     // artifact's exact total, from the plan's own floor arithmetic
@@ -535,6 +567,19 @@ pub fn cook_asset(
         artifact.len(),
         hex(&digest),
     );
+    // THE MANIFEST CEILING (the overnight handoff's case b, the
+    // bound half): the writer refuses an identity whose manifest
+    // would exceed [`COOK_MANIFEST_MAX_BYTES`] — the same ceiling
+    // the parser enforces, so the writer can never emit a manifest
+    // the authoring read would refuse (the budget law's shape).
+    if manifest.len() > COOK_MANIFEST_MAX_BYTES {
+        return Err(CookError::Malformed(format!(
+            "the manifest is {} B but the manifest ceiling is {} B (bounded \
+              authoring — shorten the name or license)",
+            manifest.len(),
+            COOK_MANIFEST_MAX_BYTES
+        )));
+    }
     Ok(CookedAsset {
         artifact,
         manifest,
@@ -545,10 +590,21 @@ pub fn cook_asset(
 /// Writes the artifact file (exactly the cooked bytes; returns the
 /// bytes written). Authoring-side: nothing in the runtime reads this
 /// except [`load_cooked_artifact`].
+///
+/// REVALIDATES AT PUBLICATION, BEFORE TOUCHING THE DESTINATION (the
+/// overnight handoff's case a): the cooked asset's public byte
+/// vector is mutable, and a mutated one — resized over the ceiling,
+/// truncated, doctored, or a foreign artifact under this asset's
+/// identity — refuses with the readers' OWN typed error, so a
+/// refused publication never displaces a good destination file with
+/// bytes the runtime would reject (the SAME validation the loaders
+/// run, through the shared validation core — the writer publishes
+/// only what the readers accept).
 pub fn write_cooked_artifact(
     path: &std::path::Path,
     cooked: &CookedAsset,
 ) -> Result<u64, CookError> {
+    validate_cooked_artifact(&cooked.artifact, Some(cooked.digest))?;
     std::fs::write(path, &cooked.artifact)
         .map_err(|error| CookError::Io(format!("write {}: {error}", path.display())))?;
     Ok(cooked.artifact.len() as u64)
@@ -569,24 +625,82 @@ pub fn write_cooked_manifest(
 /// read that hands the runtime its identity check (the value the
 /// caller then passes to [`load_cooked_artifact`]). The runtime
 /// artifact itself carries no provenance; this helper reads only the
-/// one row the identity contract needs. A manifest carrying the row
-/// MORE THAN ONCE refuses (a duplicate or forged row — never guess
-/// which is real; the E2 multiline control's parser half).
+/// one row the identity contract needs — but it validates the
+/// WHOLE manifest's shape to do so, because a parser that silently
+/// skips doctored rows cannot be trusted to have read the real one:
+///
+/// - the manifest's byte length is at most [`COOK_MANIFEST_MAX_BYTES`]
+///   (bounded reads and parsing — the check precedes every row);
+/// - the first row is the exact header `postrust-cook-manifest v1`;
+/// - every row is a `key: value` line with a key from the writer's
+///   fixed table (a closed row set — unknown keys and non-row lines
+///   are ambiguous content and refuse);
+/// - no key appears twice (a duplicate or forged row — never guess
+///   which is real; the overnight handoff's case b: a doctored
+///   extent row riding a duplicate license row passed the old
+///   single-row parser);
+/// - the `artifact-sha256` row is present, exactly once, and its
+///   value is 64 hex chars.
 pub fn manifest_artifact_digest(manifest: &str) -> Result<[u8; 32], CookError> {
-    let mut row: Option<&str> = None;
-    for line in manifest.lines() {
-        if let Some(value) = line.strip_prefix("artifact-sha256: ") {
-            if row.is_some() {
-                return Err(CookError::Malformed(
-                    "the manifest carries more than one artifact-sha256 row (a duplicate \
-                     or forged row — refuse, never guess which is real)"
-                        .into(),
-                ));
-            }
-            row = Some(value);
+    // THE BOUND FIRST (bounded reads and parsing — a padded or
+    // bloated manifest refuses before any row work).
+    if manifest.len() > COOK_MANIFEST_MAX_BYTES {
+        return Err(CookError::Malformed(format!(
+            "the manifest is {} B but the manifest ceiling is {} B (bounded \
+              reads — the manifest refuses before any row is parsed)",
+            manifest.len(),
+            COOK_MANIFEST_MAX_BYTES
+        )));
+    }
+    const HEADER: &str = "postrust-cook-manifest v1";
+    let mut lines = manifest.lines();
+    let Some(header) = lines.next() else {
+        return Err(CookError::Malformed("the manifest is empty".into()));
+    };
+    if header != HEADER {
+        return Err(CookError::Malformed(format!(
+            "the manifest's first row is '{header}' but the contract's header is \
+              '{HEADER}'"
+        )));
+    }
+    let mut digest_row: Option<&str> = None;
+    let mut seen: [bool; 9] = [false; 9];
+    const KEYS: [&str; 9] = [
+        "name",
+        "license",
+        "source-sha256",
+        "cook-version",
+        "role",
+        "extent",
+        "levels",
+        "artifact-bytes",
+        "artifact-sha256",
+    ];
+    for line in lines {
+        let Some((key, value)) = line.split_once(": ") else {
+            return Err(CookError::Malformed(format!(
+                "the row '{line}' is not a 'key: value' row (the manifest is a \
+                  closed row set — ambiguous content refuses)"
+            )));
+        };
+        let Some(index) = KEYS.iter().position(|known| *known == key) else {
+            return Err(CookError::Malformed(format!(
+                "the row key '{key}' is not in the manifest's table (a closed row \
+                  set — unknown content refuses)"
+            )));
+        };
+        if seen[index] {
+            return Err(CookError::Malformed(format!(
+                "the manifest carries more than one {key} row (a duplicate or \
+                  forged row — refuse, never guess which is real)"
+            )));
+        }
+        seen[index] = true;
+        if key == "artifact-sha256" {
+            digest_row = Some(value);
         }
     }
-    let Some(value) = row else {
+    let Some(value) = digest_row else {
         return Err(CookError::Malformed(
             "the manifest carries no artifact-sha256 row".into(),
         ));
@@ -661,23 +775,31 @@ pub fn load_cooked_artifact(
     })
 }
 
-/// The in-memory load: the same bounded validation over bytes the
-/// caller already holds (the file loader's core — the batteries
-/// doctor bytes through this seam). The artifact's total length is
-/// the slice's length EXACTLY (no trailing bytes), and the SAME
-/// 64 MiB ceiling the file loader and the writer enforce refuses
-/// FIRST, before any validation (the E2 budget law — v1's memory
-/// loader accepted a 67,108,960 B artifact the file loader refused).
-pub fn load_cooked_artifact_bytes(
-    artifact: Vec<u8>,
+/// THE VALIDATION CORE — every structural, bounds, budget and
+/// identity contract, over a SLICE, with NO chain materialization
+/// (nothing is built until every check passes). This is the SAME
+/// law at both seams: the loaders validate through it, and
+/// [`write_cooked_artifact`] revalidates through it at publication —
+/// the writer cannot emit a byte vector the readers would refuse
+/// (the overnight handoff's case a: the public vector is mutable,
+/// and a mutated one must refuse BEFORE the destination is
+/// touched). The artifact's total length is the slice's length
+/// EXACTLY (no trailing bytes), and the SAME 64 MiB ceiling the
+/// cook and the file loader enforce refuses FIRST, before any
+/// validation (the E2 budget law — v1's memory loader accepted a
+/// 67,108,960 B artifact the file loader refused).
+fn validate_cooked_artifact(
+    artifact: &[u8],
     expected_digest: Option<[u8; 32]>,
-) -> Result<LoadedCookedTexture, CookError> {
+) -> Result<ValidatedCooked, CookError> {
     let malformed = |detail: String| Err(CookError::Malformed(detail));
     let len = artifact.len() as u64;
-    // THE SAME CEILING AS THE FILE LOADER, FIRST (the E2 budget law:
-    // v1's memory loader had no cap, accepting a 67,108,960 B
-    // artifact the file loader refused at 67,108,864 — the budget
-    // divergence closed).
+    // THE SAME CEILING AS THE COOK AND THE FILE LOADER, FIRST (the
+    // E2 budget law: v1's memory loader had no cap, accepting a
+    // 67,108,960 B artifact the file loader refused at 67,108,864 —
+    // the budget divergence closed; the PUBLICATION seam enforces
+    // the same cap, so a vector resized over the ceiling refuses at
+    // the write before the destination is touched).
     if len > COOK_ARTIFACT_MAX_BYTES {
         return Err(CookError::OverBudget {
             len,
@@ -706,7 +828,7 @@ pub fn load_cooked_artifact_bytes(
     if artifact[..8] != COOK_MAGIC {
         return malformed("the magic is not PRCOOK02".into());
     }
-    let version = read_u32(&artifact, 8)?;
+    let version = read_u32(artifact, 8)?;
     if version != COOK_VERSION {
         return malformed(format!(
             "the artifact's version is {version} but this loader accepts {COOK_VERSION}"
@@ -724,16 +846,16 @@ pub fn load_cooked_artifact_bytes(
                 .into(),
         );
     }
-    let width = read_u32(&artifact, 16)?;
-    let height = read_u32(&artifact, 20)?;
+    let width = read_u32(artifact, 16)?;
+    let height = read_u32(artifact, 20)?;
     if width == 0 || height == 0 || width > COOK_MAX_EXTENT || height > COOK_MAX_EXTENT {
         return malformed(format!(
             "the extent {width}×{height} is outside the admissible domain \
              (1..={COOK_MAX_EXTENT} per axis)"
         ));
     }
-    let levels = read_u32(&artifact, 24)?;
-    let texel_bytes = read_u32(&artifact, 28)?;
+    let levels = read_u32(artifact, 24)?;
+    let texel_bytes = read_u32(artifact, 28)?;
     if texel_bytes != 4 {
         return malformed(format!(
             "the artifact's texel size is {texel_bytes} B but the cook format is RGBA8 \
@@ -743,7 +865,7 @@ pub fn load_cooked_artifact_bytes(
     if levels == 0 {
         return malformed("the artifact declares zero levels".into());
     }
-    let payload_len = read_u64(&artifact, 32)?;
+    let payload_len = read_u64(artifact, 32)?;
     let embedded = artifact
         .get(40..72)
         .and_then(|slice| <[u8; 32]>::try_from(slice).ok())
@@ -778,14 +900,14 @@ pub fn load_cooked_artifact_bytes(
     }
     // The level table: floor-rule extents against the BASE, tightly
     // packed lengths, contiguous ascending offsets.
-    let mut level_extents = Vec::with_capacity(levels as usize);
+    let mut level_rows = Vec::with_capacity(levels as usize);
     let mut expected_offset = 0_u64;
     for level in 0..levels {
         let row = (COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES * u64::from(level)) as usize;
-        let level_width = read_u32(&artifact, row)?;
-        let level_height = read_u32(&artifact, row + 4)?;
-        let level_offset = read_u64(&artifact, row + 8)?;
-        let level_length = read_u64(&artifact, row + 16)?;
+        let level_width = read_u32(artifact, row)?;
+        let level_height = read_u32(artifact, row + 4)?;
+        let level_offset = read_u64(artifact, row + 8)?;
+        let level_length = read_u64(artifact, row + 16)?;
         let floor_width = (width >> level).max(1);
         let floor_height = (height >> level).max(1);
         if (level_width, level_height) != (floor_width, floor_height) {
@@ -815,7 +937,7 @@ pub fn load_cooked_artifact_bytes(
         expected_offset = level_offset
             .checked_add(level_length)
             .ok_or_else(|| CookError::Malformed(format!("level {level}'s end offset overflows")))?;
-        level_extents.push((floor_width, floor_height));
+        level_rows.push((floor_width, floor_height, level_offset, level_length));
     }
     if expected_offset != payload_len {
         return malformed(format!(
@@ -824,11 +946,12 @@ pub fn load_cooked_artifact_bytes(
         ));
     }
     let payload_start = (COOK_HEADER_BYTES + table_bytes) as usize;
-    let payload = artifact
+    if artifact
         .get(payload_start..payload_start + payload_len as usize)
-        .ok_or_else(|| {
-            CookError::Malformed("the payload rows run past the artifact's end".into())
-        })?;
+        .is_none()
+    {
+        return malformed("the payload rows run past the artifact's end".into());
+    }
     // THE V2 DIGEST: the recomputed SHA-256 over the artifact's
     // canonical bytes with the digest row excluded — header[0..40] ‖
     // level table ‖ payload — equals the embedded value. Metadata
@@ -851,6 +974,44 @@ pub fn load_cooked_artifact_bytes(
     {
         return Err(CookError::IdentityMismatch { expected, embedded });
     }
+    Ok(ValidatedCooked {
+        role,
+        width,
+        height,
+        plan,
+        levels: level_rows,
+        payload_start,
+        digest: embedded,
+    })
+}
+
+/// The validated facts both the loaders and the publication seam
+/// consume (see [`validate_cooked_artifact`] — the shared core that
+/// keeps the read and write laws identical by construction).
+struct ValidatedCooked {
+    role: TextureRole,
+    width: u32,
+    height: u32,
+    /// The plan the artifact validated against (the runtime's own
+    /// table — the single source of the chain depth).
+    plan: TextureUploadPlan,
+    /// One row per level in chain order: (width, height, offset,
+    /// length) — the validated level table.
+    levels: Vec<(u32, u32, u64, u64)>,
+    /// Where the payload starts inside the artifact.
+    payload_start: usize,
+    /// The artifact's content digest (== the embedded row).
+    digest: [u8; 32],
+}
+
+/// The in-memory load: the shared bounded validation over bytes the
+/// caller already holds (the file loader's core — the batteries
+/// doctor bytes through this seam), then the runtime-ready asset.
+pub fn load_cooked_artifact_bytes(
+    artifact: Vec<u8>,
+    expected_digest: Option<[u8; 32]>,
+) -> Result<LoadedCookedTexture, CookError> {
+    let validated = validate_cooked_artifact(&artifact, expected_digest)?;
     // The runtime-ready asset: the base level's bytes at the typed
     // extent under the role; the pre-cooked chain — the FULL chain,
     // base level at index 0 exactly as [`generate_mip_chain`]
@@ -858,13 +1019,12 @@ pub fn load_cooked_artifact_bytes(
     // shape) — exactly when the artifact is chain-bearing (a
     // single-level artifact loads to the grandfathered
     // `cooked: None` shape).
-    let mut chain = Vec::with_capacity(levels as usize);
-    for (level, (level_width, level_height)) in level_extents.into_iter().enumerate() {
-        let offset = read_u64(
-            &artifact,
-            (COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES * level as u64) as usize + 8,
-        )? as usize;
-        let length = (level_width as usize) * (level_height as usize) * 4;
+    let payload = &artifact[validated.payload_start..];
+    let mut chain = Vec::with_capacity(validated.levels.len());
+    let level_count = validated.levels.len();
+    for (level_width, level_height, offset, length) in validated.levels {
+        let offset = offset as usize;
+        let length = length as usize;
         let texels = payload
             .get(offset..offset + length)
             .expect("the contiguous-offset validation bounded every row")
@@ -878,21 +1038,21 @@ pub fn load_cooked_artifact_bytes(
         });
     }
     let bytes = chain[0].texels.clone();
-    let cooked = (levels > 1).then_some(chain);
+    let cooked = (level_count > 1).then_some(chain);
     Ok(LoadedCookedTexture {
         asset: TextureAsset {
             bytes,
             extent: TextureExtent {
-                width,
-                height,
+                width: validated.width,
+                height: validated.height,
                 bytes_per_texel: 4,
             },
-            role,
+            role: validated.role,
             cooked,
         },
-        plan,
-        digest: embedded,
-        artifact_bytes: len,
+        plan: validated.plan,
+        digest: validated.digest,
+        artifact_bytes: artifact.len() as u64,
     })
 }
 
@@ -1192,8 +1352,8 @@ mod tests {
         // the single source of the depth — a stale cook refuses).
         let mut pixel_art = source_asset(33, 33);
         pixel_art.role = TextureRole::PixelArt;
-        let cooked_single =
-            cook_asset(&pixel_art, &source_identity(&pixel_art)).expect("the pixel-art source cooks");
+        let cooked_single = cook_asset(&pixel_art, &source_identity(&pixel_art))
+            .expect("the pixel-art source cooks");
         let mut depth = cooked_single.artifact.clone();
         depth[12] = role_discriminant(TextureRole::WorldMaterial);
         refuses_malformed(depth, "the single source of the chain depth");
@@ -1667,7 +1827,9 @@ mod tests {
         // THE DESKTOP CASE: the vector resized to ceiling+1 after a
         // valid cook.
         let mut resized = cooked.clone();
-        resized.artifact.resize(COOK_ARTIFACT_MAX_BYTES as usize + 1, 0);
+        resized
+            .artifact
+            .resize(COOK_ARTIFACT_MAX_BYTES as usize + 1, 0);
         let write_error = write_cooked_artifact(&path, &resized)
             .expect_err("the resized vector must refuse at publication");
         assert_eq!(
@@ -1804,10 +1966,16 @@ mod tests {
         for (label, manifest) in [
             ("an unknown key", format!("{good}priority: high\n")),
             ("a non-row line", format!("{good}not a row\n")),
-            ("a missing header", good.lines().skip(1).collect::<Vec<_>>().join("\n")),
+            (
+                "a missing header",
+                good.lines().skip(1).collect::<Vec<_>>().join("\n"),
+            ),
             ("an empty manifest", String::new()),
         ] {
-            assert!(manifest_artifact_digest(&manifest).is_err(), "{label} refuses");
+            assert!(
+                manifest_artifact_digest(&manifest).is_err(),
+                "{label} refuses"
+            );
         }
         // THE BOUND: the parser refuses an over-ceiling manifest
         // before any row is read, and the cook refuses an identity
@@ -1852,10 +2020,9 @@ mod tests {
         let original = pixel_art_2x1();
         let mut replacement = original.clone();
         replacement.bytes[0] ^= 0x01;
-        let first =
-            cook_asset(&original, &source_identity(&original)).expect("the original cooks");
-        let second =
-            cook_asset(&replacement, &source_identity(&replacement)).expect("the replacement cooks");
+        let first = cook_asset(&original, &source_identity(&original)).expect("the original cooks");
+        let second = cook_asset(&replacement, &source_identity(&replacement))
+            .expect("the replacement cooks");
         assert_ne!(first.digest, second.digest);
         // the substituted pair on disk: the replacement artifact +
         // ITS OWN neighboring manifest (a matched pair)

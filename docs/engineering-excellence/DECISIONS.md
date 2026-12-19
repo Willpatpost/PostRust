@@ -7650,6 +7650,150 @@ boundary's product disposition (the measured world error 0.26/0.25
 for the sheared-local class is the figure a future ruling would
 threshold on).
 
+## COOK-STORAGE-HARDENING — the overnight B2+B7 phase 1: the publication seam, the provenance row and the manifest contract (2026-12-19, lane-recorded on `ee/cook-storage` off main `1bd9fd6f`; the owner-adopted overnight handoff's B2+B7 ruling at its stated boundaries: PRCOOK02 canonical, the 64 MiB cap KEPT including header and level table, NO 4096-squared admission, the v1 re-cook migration policy preserved)
+
+**The scope.** The owner-adopted overnight directive (HANDOFF.md,
+2026-12-19) approved landing the cook hardening at the CURRENT
+boundaries, converting the desktop review's three observed
+behaviors into failing assertions BEFORE fixing them. The desktop
+probes were reproduced on the pod first (the REPRODUCE.md pattern,
+a disposable export of `1bd9fd6f`; the logs retained at
+`~/.local/state/opencode/cook2-evidence/cook.log` + `store.log` —
+digit-matching the desktop's own logs, the same
+`cook_checks-9637255ba9fb3da6` test-binary hash class), then the
+RED was captured at `2e53033a` (three failing assertions, the
+identity-contract witness green at base — no defect shape there,
+the E4-style disclosure) and the fix landed on top. One file owns
+the production change: `engine_renderer::cook` (the E2 lane's
+file; the battery grew in the same module). The layout, the golden
+vectors, the metadata-bound digest and the v1 re-cook policy are
+UNTOUCHED — the format-level golden digest
+`27eee9912b0de1a…60d43` still pins (the artifact bytes are
+byte-identical; only authoring-boundary and publication behavior
+changed).
+
+1. **THE PUBLICATION SEAM (case a — the resized public byte
+   vector).** The desktop cooked a valid artifact, resized its
+   public byte vector to 67,108,865 B, and the direct writer
+   returned `Ok(67108865)` while the reader refused
+   `OverBudget` — and a successful write would have DISPLACED a
+   good destination file with bytes the runtime rejects. The fix:
+   `write_cooked_artifact` REVALIDATES at publication, BEFORE
+   touching the destination, through the SAME validation core the
+   readers run (`validate_cooked_artifact`, the extracted
+   slice-based core — one law, both seams, no duplicated check):
+   the same 64 MiB ceiling (the budget now governs cook, WRITE and
+   BOTH readers — four entry points), the same structural
+   contracts, the same digest recompute, and the identity check
+   against `CookedAsset::digest` (the manifest's value — a foreign
+   artifact under this asset's identity refuses
+   `IdentityMismatch` at the write). The battery proves the law
+   end to end: for the resize AND every mutation class the reader
+   refuses (truncation, trailing bytes, payload byte, header byte,
+   digest row, a foreign artifact), the write error EQUALS the
+   read error, and an existing good file SURVIVES every refusal
+   byte-identical and still loads.
+
+2. **THE PROVENANCE ROW (case b, the digest half — the stale
+   all-zero source digest).** The desktop's `SourceIdentity`
+   carrying `source_sha256 = 0…0` cooked clean, publishing a
+   provenance row that described nothing. The cook now VERIFIES
+   the identity's source digest against the actual RGBA8 base
+   (`SHA-256(source.bytes)`) and refuses typed — a stale,
+   placeholder or conflicting provenance row never publishes. The
+   choice between DERIVE and VERIFY was taken as VERIFY (the
+   fail-closed house law: the field stays honest input, and a
+   caller's mistake is named rather than silently overridden); the
+   battery's fixture helper now derives the digest, and every
+   external caller already passed the honest value.
+
+3. **THE BOUNDED MANIFEST CONTRACT (case b, the parsing half).**
+   The desktop's single-row parser accepted a manifest with a
+   doctored extent row riding an injected DUPLICATE license row
+   (it "only promised to extract one digest" — so a row set it
+   could not vouch for). `manifest_artifact_digest` now enforces a
+   CLOSED, bounded contract: the byte length is at most
+   `COOK_MANIFEST_MAX_BYTES` = 4096 (checked BEFORE any row work —
+   bounded reads and parsing), the first row is the exact
+   `postrust-cook-manifest v1` header, every row is a
+   `key: value` line with a key from the writer's fixed nine-key
+   table (unknown keys and non-row lines are ambiguous content and
+   refuse), and NO key appears twice (a duplicate or forged row of
+   ANY key refuses — never guess which is real). The cook refuses
+   an identity whose manifest would exceed the same ceiling (the
+   budget law's shape: the writer can never emit what the parser
+   refuses). The role, extent, payload, reserved-byte, level-order
+   and size controls are all RETAINED (the E2 battery untouched
+   and green).
+
+4. **THE IDENTITY CONTRACT (case c — witnessed, not repaired).**
+   The desktop's substitution experiment is the CONTRACT, adopted
+   verbatim: a MATCHED replacement artifact + its own neighboring
+   manifest pass together when the caller chooses the pair's
+   digest, while the ORIGINAL digest held separately refuses
+   `IdentityMismatch`. A durable project resolves its OWN expected
+   identity — the disk pair cannot vouch for itself against a
+   project holding a different expectation — and a deliberate
+   reassignment is an EXPLICIT edit (the project acknowledges the
+   new digest), never a silent neighbor-file swap. The witness
+   (`a_substituted_pair_chooses_its_own_digest_but_a_held_identity_refuses`)
+   pins all three legs plus the identity DISTINCTION the Phase-2
+   envelope must keep: the manifest's row is the artifact's
+   CONTENT digest (the canonical-bytes domain, the digest row
+   excluded), NEVER the whole file's hash — two different
+   identities. No production change: the behavior already held at
+   the base (the RED disclosure above).
+
+5. **LAYERING PRESERVED.** The publication revalidation and the
+   manifest contract are AUTHORING-side only; the draw path is
+   untouched (no new policy or filesystem work at render time —
+   the load path's validation core is the same pure functions,
+   merely extracted so both seams share one law); the renderer
+   still knows nothing of persistence; nothing persists as project
+   data (every battery write stays a throwaway temp file, removed).
+
+**The counts (measured, the workflow's verbatim commands + awk;
+the pins are the orchestrator's).** Renderer package (the shard's
+own command): **463 passed / 0 failed / 0 ignored / 9 result
+lines** — base 459 + the 4 new controls, platform-uniform (zero
+cfg gates). Renderer lib 377 → 381 (the same +4). The slice lib
+709/0/3 and the core 537/0/2 UNMOVED (zero engine-slice/engine-core
+bytes in the diff). g1 (the workflow's verbatim two-command leg +
+its own awk, `--locked --offline`): **1127 passed / 59 ignored /
+65 result lines, zero failures, both legs exit 0** — UNMOVED at
+the branch head (the renderer lib is not in g1's target set;
+`render_mip_levels` present in the leg, 14/14). Windows composes
+unmoved at 1121 (the +4 ride the renderer shard, not g1); the
+heavy aggregate 1490 unmoved. **Compose note for #317/#318**: the
+renderer-package pin composes 459 → 465 (E4's +2 + this lane's +4,
+both sides measured); #317's two appended `cook.rs` tests call the
+battery helper `source_identity()` — this lane changed the helper
+to `source_identity(&source)` (the provenance law), so #317's four
+call sites take the asset argument at the compose (a mechanical
+both-keep the orchestrator's hop resolves).
+
+**The gates (all measured at the branch head).** `cargo fmt --all
+-- --check` exit 0; clippy ×3 SEPARATELY in sequence (the
+workflow's three verbatim legs — workspace all-targets / slice
+sqlite all-targets / slice presentation lib+bins) 0/0/0; the
+targeted cook battery 20/20 green in debug; the lib matrix
+(core/renderer/slice) green; the integration set
+(replay_fixture/seek/transfer, cli_corpus, render_mip_levels,
+render_street_module) green headless; the wgslc oracle + the
+review218/e1 lib filter green; both `RUSTDOCFLAGS="-D warnings"`
+doc legs exit 0; the docs gate, the dep census (4/4/0/12/18) and
+the count selftest exit 0 (the register row landed before the
+drift check).
+
+**The owner-gated next decisions**: the Phase-2 tagged-envelope
+proposal (the project store's domain-tagged object + a texture
+kind, `AssetKind`/`AssetRef` in `app/scene/assets.rs` — the
+isolated round-trip prototype this lane delivers next); any live
+wire change, public compatibility promise or valuable-project
+rollout riding it; any change to the 64 MiB ceiling (STAYS until
+measured residency justifies otherwise — the owner's standing
+ruling).
+
 ## Engineering charter
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
