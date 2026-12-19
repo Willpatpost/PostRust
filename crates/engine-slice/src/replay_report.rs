@@ -565,14 +565,52 @@ pub fn dynamics_digest(session: &PlaySession) -> String {
 
 /// Lowercase hex of engine-core's hand-rolled SHA-256.
 fn sha256_hex(bytes: &[u8]) -> String {
+    sha256_hex_of_digest(&sha256::digest(bytes))
+}
+
+/// Lowercase hex of a 32-byte digest (the streaming asset door's
+/// form — the same fixed-order lowercase encoding).
+fn sha256_hex_of_digest(digest: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = sha256::digest(bytes);
     let mut hex = String::with_capacity(64);
     for byte in digest {
         hex.push(HEX[(byte >> 4) as usize] as char);
         hex.push(HEX[(byte & 0x0f) as usize] as char);
     }
     hex
+}
+
+/// The asset door's STREAMING digest (the D4 ruling's B2 — L6(a)
+/// adopted: no cap, no acceptance change): the hand-rolled SHA-256's
+/// EXISTING incremental API (`engine_core::sha256::Sha256`) fed in
+/// fixed chunks. The digest VALUE is bit-identical to the whole-file
+/// form (the same byte stream — the identity battery pins it at every
+/// size, chunk boundaries included), so every accepted package's
+/// verdict is unchanged byte for byte. The whole-file RESIDENCY is
+/// removed: the admission's peak is the chunk + the report's own
+/// footprint, flat in asset size (the 80 MiB rung still admits — the
+/// ruling defers additional caps; existing admissible sizes stay).
+///
+/// # Errors
+///
+/// The file's own io errors — the caller maps them to the typed
+/// verdict words EXACTLY as the whole-file form mapped them
+/// (NotFound -> `Missing`; every other failure -> `Unreadable`, the
+/// directory-standing-where-the-file-belongs class included: the
+/// open succeeds on Linux and the first read refuses, mapping to the
+/// same word as before).
+fn stream_asset_digest(path: &Path) -> std::io::Result<[u8; 32]> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = sha256::Sha256::new();
+    let mut scratch = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut scratch)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&scratch[..read]);
+    }
+    Ok(hasher.finish())
 }
 
 /// f32 bit patterns as 8 lowercase hex characters (bits in, bits
@@ -1467,9 +1505,11 @@ pub(crate) fn load_and_admit(root: &Path) -> std::io::Result<Result<Report, Verd
         // EVERY read failure is a typed verdict (review round 1,
         // M2): a missing asset and an unreadable one are both
         // divergences the package carries — an I/O error never
-        // escapes the verdict contract.
-        let actual = match std::fs::read(&path) {
-            Ok(bytes) => AssetActual::Digest(sha256_hex(&bytes)),
+        // escapes the verdict contract. The digest STREAMS (the D4
+        // ruling's B2 — the whole file is never held; the error
+        // classes map exactly as the whole-file form mapped them).
+        let actual = match stream_asset_digest(&path) {
+            Ok(digest) => AssetActual::Digest(sha256_hex_of_digest(&digest)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => AssetActual::Missing,
             Err(_) => AssetActual::Unreadable,
         };
@@ -1849,14 +1889,15 @@ mod tests {
     /// — the independence proof; the rungs ascend so each leg's
     /// process-peak rise is visible against the monotone VmHWM)
     /// and COUNTS (1 → 256 assets of 4 KiB). NO PER-FILE CAP EXISTS
-    /// at the base — the 80 MiB rung (past the proposal's candidate
-    /// 64 MiB) reads, hashes, and ADMITS, measured as current truth
-    /// (the RED commit's `l6_candidate…` witness holds this shape's
-    /// failing assertion; the proposal returns the cap for
-    /// ratification). The whole-file coverage is PROVEN
-    /// deterministically (a flipped LAST byte refuses the digest —
-    /// a partial read could not see it). The measurements print;
-    /// the coverage and independence bite.
+    /// BY THE RULING (the D4 ruling's B2 defers additional caps;
+    /// existing admissible sizes stay) — the 80 MiB rung (past the
+    /// PRCOOK02-consistent candidate) streams and ADMITS, measured as
+    /// current truth (the original inventory's RED commit `aa7c1435`
+    /// held this shape's failing assertion for the deferred cap). The
+    /// whole-file coverage is PROVEN deterministically (a flipped
+    /// LAST byte refuses the digest — a partial read could not see
+    /// it). The measurements print; the coverage and independence
+    /// bite.
     #[test]
     fn the_asset_digest_ladder_is_measured_and_covers_every_byte() {
         // The warm-sample policy: seven below a MiB, three through
@@ -2542,24 +2583,34 @@ mod tests {
         }
     }
 
-    /// B2's RED tooth — bounded residency, no acceptance change: the
-    /// streaming digest (L6(a) — DEFER any additional caps) must not
-    /// lift the process peak by an asset's size while digesting it.
-    /// FAILS AT THIS TREE BY DESIGN: `fs::read` holds the whole 8 MiB
-    /// asset resident for the digest.
+    /// BOUNDED RESIDENCY, NO ACCEPTANCE CHANGE (the D4 ruling's B2 —
+    /// the RED candidate converted): the streaming asset digest must
+    /// not lift the process peak by an asset's size — the 8 MiB
+    /// asset's admission peak is the chunk + report + parse footprint,
+    /// flat in asset size (the census harness measures the window's
+    /// peak live bytes; VmHWM rides alongside, printed never pinned —
+    /// the E2 residency law). The 80 MiB rung still ADMITS (the
+    /// ruling defers additional caps; existing admissible sizes
+    /// stay) — the ladder test carries it.
     #[test]
-    fn b2_candidate_asset_digesting_holds_no_whole_file_residency() {
-        let root = Scratch::new("b2-peak");
+    fn the_streaming_asset_digest_holds_no_whole_file_residency() {
+        let root = Scratch::new("stream-peak");
         let assets = [("probe/asset.bin", 8 << 20)];
         synth_package(root.path(), 210, &assets, 0);
+        let hwm_before = vm_hwm_kib();
         let (admitted, peak) =
             crate::test_allocations::measure_peak(|| load_and_admit(root.path()).unwrap());
+        let hwm_after = vm_hwm_kib();
         assert!(admitted.is_ok(), "the true digest admits");
         assert!(
             peak < 2 * 1024 * 1024,
             "an 8 MiB asset must not be held whole for its digest — the \
              streaming form's peak is the chunk + report + parse footprint \
-             (peak {peak} B at this tree)"
+             (peak {peak} B; VmHWM {hwm_before:?} -> {hwm_after:?} KiB)"
+        );
+        println!(
+            "B2 streaming digest: 8 MiB asset admitted, peak={peak} B \
+             (VmHWM {hwm_before:?} -> {hwm_after:?} KiB, printed never pinned)"
         );
     }
 }
