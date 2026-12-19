@@ -3577,7 +3577,22 @@ jobs:
             # contents in different orders — 2d1/3a4/6d6 pure reordering);
             # the invariant is the leg SET + each line's CONTENTS, never
             # the print order.
-            grep "PROTOCOL LEG:" "$legs" | sort > "$legs.legs"
+            # (e8 fusion fix, 2026-12-19) THE SECOND FACE OF THE SAME RACE
+            # — LINE GRANULARITY: libtest's newline-less "test <name> ... "
+            # progress header can FUSE with the test's first print into one
+            # line ("test ... PROTOCOL LEG: <leg>"), on one host while the
+            # others stay clean — the line-granular grep extract then diffs
+            # a GRANULARITY artifact as if it were content (measured: run
+            # 50536052022, job 155936808544 — the pointer_ray head fused on
+            # one OS; the leg CONTENT was identical, the sorted SET diffed
+            # 6c6). The extract is now FUSION-TOLERANT: for every line
+            # containing the marker, print FROM the marker onward — clean
+            # lines extract byte-identically to the old grep (the historic
+            # greens carry), fused lines shed the progress prefix. The
+            # per-OS leg-count pin (the INPUT-MATH LEG COUNT MISMATCH gate,
+            # grep -c on the marker) is fusion-invariant — untouched. awk
+            # (not sed) for BSD/GNU portability; this job runs ubuntu-only.
+            awk '/PROTOCOL LEG:/ { i = index($0, "PROTOCOL LEG:"); print substr($0, i) }' "$legs" | sort > "$legs.legs"
             records+=("$legs.legs")
           done
           [ "${#records[@]}" -eq 3 ] || { echo "expected three per-OS records (Windows/Ubuntu/macOS), got ${#records[@]}"; exit 1; }
