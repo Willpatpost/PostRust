@@ -3301,7 +3301,10 @@ jobs:
           # CI count gates caught it on all three platforms; MEASURED
           # by the orchestrator's own run — the log retained; the lease
           # law vindicated)
-          expected=1150
+          # (a3 joined-path hop, 2026-12-19) composed onto post-#325 main 3f6d7ff1 (main's 1150/67/67 + the A3's OWN +2 passed / +1 ignored — the joined-path matrix inside the ALREADY-LISTED cook_storage binary; result lines unmoved; platform-uniform): MEASURED 1152/68/67 at the lane head 2fde2bfd by the lane's verbatim-pair run (RUNNER-EXIT=0; the log retained at a3-evidence/g1-measured-at-a3-head.log); Win composes 1144 + 2 = 1146; the CI count gates verify; the selftest's heavy-sum mirrors (1513->1515, 88->89) move in the SAME commit per the lease law.
+          # (d3 reparent hop, 2026-12-19) composed onto post-#325 main 3f6d7ff1 (main's 1150/67/67 + the D3's OWN +2 passed lib witnesses — the two diagnostic batteries in scene.rs cfg(test); ignored 67 + result lines 67 UNMOVED; platform-uniform): MEASURED 1152/67/67 at d5119372 by the lane's verbatim pair + own awk (EXIT 0, ZERO FAILED-lines; the raw g1 log + the run scripts retained at d3-evidence/gates-final/; the record head 550f236b is docs-only on top — the #322 pin-exclusion precedent carries the measurement mechanically); Win composes 1144 + 2 = 1146; the CI count gates verify; the selftest heavy-sum mirror 1513->1515 moves in the SAME commit per the lease law.
+          # (d3 composed hop, 2026-12-19) the re-hop measurement AT the merged tree e539f93d (main f53e0aa2 + the d3 battery — both-keeps control-plane resolutions, zero crates): the lane's verbatim pair re-run by the orchestrator (the retained g1-run.sh command set; CARGO_BUILD_JOBS=4; the stagger guard CLEAR before start — the contamination lesson of run 50536052022's sibling race) = MEASURED 1154/68/67, FAILED 0, chain exit 0 (the raw log at d3-evidence/orch-hop-g1-composed.log; the runner output /tmp/opencode/d3-hop-g1-composed.raw.log): main's 1152/68/67 + the D3's +2 platform-uniform (the verdict: zero platform cfgs in the diff) -> the pins advance 1152->1154; Win composes 1146+2 = 1148 (the platform-uniformity argument; the CI windows leg verifies empirically — the t01 discipline); ignored 68 + results 67 UNMOVED (the measurement); the selftest heavy-sum mirror 1515->1517 moves in the SAME commit per the lease law — the measurement governs, never the arithmetic.
+          expected=1154
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3320,11 +3323,12 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1144 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1148 ;;
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
-          expected_ignored=67
+          # (a3 joined-path hop, 2026-12-19) the ignored +1 (the matrix's device leg) platform-uniform: 67 -> 68; the result lines unmoved at 67.
+          expected_ignored=68
           expected_results=67
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -3576,7 +3580,22 @@ jobs:
             # contents in different orders — 2d1/3a4/6d6 pure reordering);
             # the invariant is the leg SET + each line's CONTENTS, never
             # the print order.
-            grep "PROTOCOL LEG:" "$legs" | sort > "$legs.legs"
+            # (e8 fusion fix, 2026-12-19) THE SECOND FACE OF THE SAME RACE
+            # — LINE GRANULARITY: libtest's newline-less "test <name> ... "
+            # progress header can FUSE with the test's first print into one
+            # line ("test ... PROTOCOL LEG: <leg>"), on one host while the
+            # others stay clean — the line-granular grep extract then diffs
+            # a GRANULARITY artifact as if it were content (measured: run
+            # 50536052022, job 155936808544 — the pointer_ray head fused on
+            # one OS; the leg CONTENT was identical, the sorted SET diffed
+            # 6c6). The extract is now FUSION-TOLERANT: for every line
+            # containing the marker, print FROM the marker onward — clean
+            # lines extract byte-identically to the old grep (the historic
+            # greens carry), fused lines shed the progress prefix. The
+            # per-OS leg-count pin (the INPUT-MATH LEG COUNT MISMATCH gate,
+            # grep -c on the marker) is fusion-invariant — untouched. awk
+            # (not sed) for BSD/GNU portability; this job runs ubuntu-only.
+            awk '/PROTOCOL LEG:/ { i = index($0, "PROTOCOL LEG:"); print substr($0, i) }' "$legs" | sort > "$legs.legs"
             records+=("$legs.legs")
           done
           [ "${#records[@]}" -eq 3 ] || { echo "expected three per-OS records (Windows/Ubuntu/macOS), got ${#records[@]}"; exit 1; }
