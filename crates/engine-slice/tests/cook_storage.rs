@@ -322,7 +322,7 @@ fn cook_storage_fresh_child() {
     let envelope_bytes = project
         .read_asset(&reference)
         .expect("the raw envelope reads");
-    let parsed = parse_cook_texture_envelope(envelope_bytes).expect("the envelope parses");
+    let parsed = parse_cook_texture_envelope(&envelope_bytes).expect("the envelope parses");
     assert_eq!(
         parsed.artifact.len() as u64,
         loaded.artifact_bytes,
@@ -351,11 +351,11 @@ fn cook_storage_fresh_child() {
 #[test]
 fn the_envelope_seam_round_trips_the_public_surface() {
     let cooked = cooked_swatch(45, 27);
-    let envelope = cook_texture_envelope(&cooked);
-    let parsed = parse_cook_texture_envelope(envelope.clone()).expect("the envelope parses");
-    assert_eq!(parsed.artifact, cooked.artifact);
-    assert_eq!(parsed.manifest, cooked.manifest);
-    let expected = engine_renderer::cook::manifest_artifact_digest(&parsed.manifest).unwrap();
+    let envelope = cook_texture_envelope(&cooked).expect("the envelope builds");
+    let parsed = parse_cook_texture_envelope(&envelope).expect("the envelope parses");
+    assert_eq!(parsed.artifact, &cooked.artifact[..]);
+    assert_eq!(parsed.manifest, &cooked.manifest[..]);
+    let expected = engine_renderer::cook::manifest_artifact_digest(parsed.manifest).unwrap();
     assert_eq!(expected, cooked.digest);
     let loaded = engine_renderer::cook::load_cooked_artifact_bytes(parsed.artifact, Some(expected))
         .expect("the parsed pair loads through the hardened reader");

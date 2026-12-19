@@ -708,6 +708,106 @@ pub fn manifest_artifact_digest(manifest: &str) -> Result<[u8; 32], CookError> {
     parse_hex_32(value)
 }
 
+/// Validates that a cook manifest carries ALL NINE defined fields
+/// (the A1 "complete defined fields" law). The closed-table parser
+/// ([`manifest_artifact_digest`]) already refuses unknown keys,
+/// duplicates and a missing `artifact-sha256` row; this function
+/// additionally requires every other defined field to be present —
+/// a DIGEST-ONLY manifest (header + `artifact-sha256` alone) refuses
+/// typed here, before any downstream consumer trusts the pair.
+pub fn validate_cook_manifest_fields(manifest: &str) -> Result<(), CookError> {
+    const REQUIRED: [&str; 9] = [
+        "name",
+        "license",
+        "source-sha256",
+        "cook-version",
+        "role",
+        "extent",
+        "levels",
+        "artifact-bytes",
+        "artifact-sha256",
+    ];
+    let mut seen = [false; 9];
+    // The bound is already enforced by `manifest_artifact_digest`
+    // (which this caller runs first); re-checking here is free and
+    // keeps this function self-contained for any future caller.
+    if manifest.len() > COOK_MANIFEST_MAX_BYTES {
+        return Err(CookError::Malformed(format!(
+            "the manifest is {} B but the manifest ceiling is {} B",
+            manifest.len(),
+            COOK_MANIFEST_MAX_BYTES
+        )));
+    }
+    for line in manifest.lines() {
+        let Some((key, _)) = line.split_once(": ") else {
+            continue; // the closed-table parser refuses non-rows; skip here
+        };
+        if let Some(index) = REQUIRED.iter().position(|known| *known == key) {
+            seen[index] = true;
+        }
+    }
+    for (index, key) in REQUIRED.iter().enumerate() {
+        if !seen[index] {
+            return Err(CookError::Malformed(format!(
+                "the manifest carries no '{key}' field (all nine defined fields are \
+                 required — a digest-only or partial manifest refuses)"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Cross-checks the manifest's `extent` field against the artifact's
+/// header extent (the A1 "consistent dimensions" law). A 65×65
+/// artifact whose manifest declares 2×1 refuses typed here — the
+/// manifest and the artifact must agree on the base extent before
+/// publication.
+pub fn validate_manifest_extent(manifest: &str, artifact: &[u8]) -> Result<(), CookError> {
+    // The artifact's header: width at bytes 16..20, height at
+    // 20..24 (little-endian u32). The header is at least 72 bytes
+    // for any admissible artifact; shorter artifacts have already
+    // been refused by the minimum-size check upstream.
+    if artifact.len() < 24 {
+        return Ok(()); // too short for extent — the structural checks refuse
+    }
+    let artifact_width = u32::from_le_bytes(artifact[16..20].try_into().expect("4 bytes"));
+    let artifact_height = u32::from_le_bytes(artifact[20..24].try_into().expect("4 bytes"));
+    // Parse the manifest's extent row: "extent: WxH".
+    for line in manifest.lines() {
+        if let Some(value) = line.strip_prefix("extent: ") {
+            let Some((w_str, h_str)) = value.split_once('x') else {
+                return Err(CookError::Malformed(format!(
+                    "the manifest's extent row '{value}' is not 'WxH'"
+                )));
+            };
+            let manifest_width: u32 = w_str.parse().map_err(|_| {
+                CookError::Malformed(format!(
+                    "the manifest's extent width '{w_str}' is not a number"
+                ))
+            })?;
+            let manifest_height: u32 = h_str.parse().map_err(|_| {
+                CookError::Malformed(format!(
+                    "the manifest's extent height '{h_str}' is not a number"
+                ))
+            })?;
+            if manifest_width != artifact_width || manifest_height != artifact_height {
+                return Err(CookError::Malformed(format!(
+                    "the manifest declares extent {manifest_width}x{manifest_height} but the \
+                     artifact's header carries {artifact_width}x{artifact_height} (the \
+                     dimensions must agree — a 65x65 artifact declared 2x1 refuses)"
+                )));
+            }
+            return Ok(());
+        }
+    }
+    // No extent row found — the complete-fields check (which runs
+    // first) already refused this; reachability is a defensive
+    // guarantee, not a live path.
+    Err(CookError::Malformed(
+        "the manifest carries no extent row".into(),
+    ))
+}
+
 // ───────────────────────── the load (runtime side) ─────────────────────────
 
 /// Loads one cooked artifact from a REAL file through the bounded,
@@ -769,7 +869,7 @@ pub fn load_cooked_artifact(
             max: COOK_ARTIFACT_MAX_BYTES,
         });
     }
-    load_cooked_artifact_bytes(bytes, expected_digest).map(|mut loaded| {
+    load_cooked_artifact_bytes(&bytes, expected_digest).map(|mut loaded| {
         loaded.artifact_bytes = len;
         loaded
     })
@@ -1007,11 +1107,13 @@ struct ValidatedCooked {
 /// The in-memory load: the shared bounded validation over bytes the
 /// caller already holds (the file loader's core — the batteries
 /// doctor bytes through this seam), then the runtime-ready asset.
+/// Takes a SLICE (zero-copy): the caller's buffer is borrowed, never
+/// consumed or re-allocated (the A2 memory bound).
 pub fn load_cooked_artifact_bytes(
-    artifact: Vec<u8>,
+    artifact: &[u8],
     expected_digest: Option<[u8; 32]>,
 ) -> Result<LoadedCookedTexture, CookError> {
-    let validated = validate_cooked_artifact(&artifact, expected_digest)?;
+    let validated = validate_cooked_artifact(artifact, expected_digest)?;
     // The runtime-ready asset: the base level's bytes at the typed
     // extent under the role; the pre-cooked chain — the FULL chain,
     // base level at index 0 exactly as [`generate_mip_chain`]
@@ -1246,7 +1348,7 @@ mod tests {
         source.role = TextureRole::PixelArt;
         source.bytes = source.bytes[..33 * 33 * 4].to_vec();
         let cooked = cook_asset(&source, &source_identity(&source)).expect("the pixel art cooks");
-        let loaded = load_cooked_artifact_bytes(cooked.artifact.clone(), Some(cooked.digest))
+        let loaded = load_cooked_artifact_bytes(&cooked.artifact, Some(cooked.digest))
             .expect("the artifact loads");
         assert_eq!(
             loaded.plan.mip_levels, 1,
@@ -1304,7 +1406,7 @@ mod tests {
     /// refuses TYPED as `Malformed` with the named cause.
     fn refuses_malformed(artifact: Vec<u8>, needle: &str) {
         let error =
-            load_cooked_artifact_bytes(artifact, None).expect_err("the doctored artifact refuses");
+            load_cooked_artifact_bytes(&artifact, None).expect_err("the doctored artifact refuses");
         match &error {
             CookError::Malformed(detail) => assert!(
                 detail.contains(needle),
@@ -1377,14 +1479,14 @@ mod tests {
         let flip = cooked.artifact.len() - 1;
         tampered[flip] ^= 0x01;
         let error =
-            load_cooked_artifact_bytes(tampered, None).expect_err("the tampered artifact refuses");
+            load_cooked_artifact_bytes(&tampered, None).expect_err("the tampered artifact refuses");
         assert!(
             matches!(error, CookError::DigestMismatch { .. }),
             "the payload tamper hits the digest (got {error})"
         );
         // A wrong expected identity digest (the manifest/registry
         // check).
-        let error = load_cooked_artifact_bytes(cooked.artifact.clone(), Some([9_u8; 32]))
+        let error = load_cooked_artifact_bytes(&cooked.artifact, Some([9_u8; 32]))
             .expect_err("the wrong identity refuses");
         assert!(
             matches!(error, CookError::IdentityMismatch { .. }),
@@ -1543,7 +1645,7 @@ mod tests {
         let mut doctored = cooked.artifact.clone();
         doctored[12] = role_discriminant(TextureRole::GlyphAtlas);
         for expected in [None, Some(cooked.digest)] {
-            let error = load_cooked_artifact_bytes(doctored.clone(), expected)
+            let error = load_cooked_artifact_bytes(&doctored, expected)
                 .expect_err("the role flip must refuse (the digest binds the role)");
             assert!(
                 matches!(error, CookError::DigestMismatch { .. }),
@@ -1562,7 +1664,7 @@ mod tests {
         let cooked = cook_asset(&source, &source_identity(&source)).expect("the pixel art cooks");
         let mut doctored = cooked.artifact.clone();
         doctored[13] = 1;
-        let error = load_cooked_artifact_bytes(doctored, Some(cooked.digest))
+        let error = load_cooked_artifact_bytes(&doctored, Some(cooked.digest))
             .expect_err("a nonzero reserved byte must refuse");
         match &error {
             CookError::Malformed(detail) => assert!(
@@ -1589,7 +1691,7 @@ mod tests {
             doctored[offset..offset + 4].copy_from_slice(&1_u32.to_le_bytes());
             doctored[offset + 4..offset + 8].copy_from_slice(&2_u32.to_le_bytes());
         }
-        let error = load_cooked_artifact_bytes(doctored, Some(cooked.digest))
+        let error = load_cooked_artifact_bytes(&doctored, Some(cooked.digest))
             .expect_err("the extent/row reinterpretation must refuse");
         assert!(
             matches!(error, CookError::DigestMismatch { .. }),
@@ -1607,7 +1709,7 @@ mod tests {
         let cooked = cook_asset(&source, &source_identity(&source)).expect("the pixel art cooks");
         let mut tampered = cooked.artifact.clone();
         tampered[(COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES) as usize] ^= 0x01;
-        let error = load_cooked_artifact_bytes(tampered, Some(cooked.digest))
+        let error = load_cooked_artifact_bytes(&tampered, Some(cooked.digest))
             .expect_err("the tampered artifact refuses");
         assert!(
             matches!(error, CookError::DigestMismatch { .. }),
@@ -1739,7 +1841,8 @@ mod tests {
         // artifact the v1 writer emitted; the cap check precedes all
         // validation, so the content is irrelevant — the bytes stay
         // zero and the file stays sparse).
-        let memory = load_cooked_artifact_bytes(vec![0_u8; 67_108_960], None)
+        let oversized = vec![0_u8; 67_108_960];
+        let memory = load_cooked_artifact_bytes(&oversized, None)
             .expect_err("the memory loader enforces the same ceiling");
         let dir = std::env::temp_dir();
         let path = dir.join("cook-over-budget-4096.bin");
@@ -1791,7 +1894,7 @@ mod tests {
         artifact.extend_from_slice(&0_u64.to_le_bytes());
         artifact.extend_from_slice(&(payload.len() as u64).to_le_bytes());
         artifact.extend_from_slice(&payload);
-        let error = load_cooked_artifact_bytes(artifact, Some(digest))
+        let error = load_cooked_artifact_bytes(&artifact, Some(digest))
             .expect_err("the v1 artifact refuses under the v2 loader");
         match &error {
             CookError::Malformed(detail) => assert!(
@@ -1840,7 +1943,7 @@ mod tests {
             },
             "the writer names the same over-budget total the reader does"
         );
-        let read_error = load_cooked_artifact_bytes(resized.artifact.clone(), None)
+        let read_error = load_cooked_artifact_bytes(&resized.artifact, None)
             .expect_err("the memory reader refuses the same bytes");
         assert_eq!(
             write_error, read_error,
@@ -1885,10 +1988,9 @@ mod tests {
             let write_error = write_cooked_artifact(&path, &doctored)
                 .err()
                 .unwrap_or_else(|| panic!("the {label} mutation must refuse at publication"));
-            let read_error =
-                load_cooked_artifact_bytes(doctored.artifact.clone(), Some(cooked.digest))
-                    .err()
-                    .unwrap_or_else(|| panic!("the {label} mutation must refuse on the read side"));
+            let read_error = load_cooked_artifact_bytes(&doctored.artifact, Some(cooked.digest))
+                .err()
+                .unwrap_or_else(|| panic!("the {label} mutation must refuse on the read side"));
             assert_eq!(
                 write_error, read_error,
                 "the {label} refusal is the reader's own (the same law at both seams)"
@@ -2086,7 +2188,7 @@ mod tests {
             22_369_980,
             "72 B header + 24·12 B rows + 22,369,620 B payload"
         );
-        let loaded = load_cooked_artifact_bytes(cooked.artifact.clone(), Some(cooked.digest))
+        let loaded = load_cooked_artifact_bytes(&cooked.artifact, Some(cooked.digest))
             .expect("the chain loads");
         assert_eq!(loaded.plan.mip_levels, 12, "1 + ilog2(2048) levels");
         let chain = loaded.asset.cooked.as_ref().expect("a chain-bearing load");
