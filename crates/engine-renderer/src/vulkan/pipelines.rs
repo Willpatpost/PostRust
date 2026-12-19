@@ -12,6 +12,9 @@
 
 use std::ffi::CStr;
 
+#[cfg(test)]
+mod legacy_overlay;
+
 // The former L3b seam sites are same-typed handoffs now (the residue
 // sweep's collapse); no ash handle trait or raw round-trip remains.
 
@@ -1525,7 +1528,23 @@ impl PipelineState {
 
         let scene_vert = include_bytes!(concat!(env!("OUT_DIR"), "/scene.vert.spv"));
         let scene_frag = include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv"));
-        let atlas_spv = include_bytes!(concat!(env!("OUT_DIR"), "/overlay_atlas.spv"));
+        let atlas_spv: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/overlay_atlas.spv"));
+        let overlay = (atlas_spv, atlas_spv, c"vs_main", c"fs_main", 3);
+        #[cfg(test)]
+        let overlay = if legacy_overlay::SELECTED.get() {
+            // The original pair consumes position and color only. Keep the
+            // actual HUD stride and omit the unused atlas UV attribute.
+            (
+                &include_bytes!(concat!(env!("OUT_DIR"), "/overlay.vert.spv"))[..],
+                &include_bytes!(concat!(env!("OUT_DIR"), "/overlay.frag.spv"))[..],
+                ENTRY_MAIN,
+                ENTRY_MAIN,
+                2,
+            )
+        } else {
+            overlay
+        };
+        let (vert, frag, vert_entry, frag_entry, attribute_count) = overlay;
 
         // L3g seam (design §9 — COLLAPSED at this landing, the L3b
         // truth-up law — all FOUR module sites): resources.rs is
@@ -1537,9 +1556,9 @@ impl PipelineState {
         modules.push(scene_vert_module);
         let scene_frag_module = create_shader_module(ctx, scene_frag)?;
         modules.push(scene_frag_module);
-        let overlay_vert_module = create_shader_module(ctx, atlas_spv)?;
+        let overlay_vert_module = create_shader_module(ctx, vert)?;
         modules.push(overlay_vert_module);
-        let overlay_frag_module = create_shader_module(ctx, atlas_spv)?;
+        let overlay_frag_module = create_shader_module(ctx, frag)?;
         modules.push(overlay_frag_module);
 
         let push_range = ftypes::PushConstantRange {
@@ -1798,6 +1817,7 @@ impl PipelineState {
             ..Default::default()
         };
         let overlay_bindings = [overlay_binding];
+        let overlay_attributes = &overlay_attributes[..attribute_count];
         // The count/pointer-pair laws: each count IS the same slice
         // its pointer rides.
         let overlay_vertex_input = ftypes::PipelineVertexInputStateCreateInfo {
@@ -1815,13 +1835,13 @@ impl PipelineState {
             ftypes::PipelineShaderStageCreateInfo {
                 stage: ftypes::ShaderStageFlags::VERTEX,
                 module: overlay_vert_module,
-                p_name: c"vs_main".as_ptr(),
+                p_name: vert_entry.as_ptr(),
                 ..Default::default()
             },
             ftypes::PipelineShaderStageCreateInfo {
                 stage: ftypes::ShaderStageFlags::FRAGMENT,
                 module: overlay_frag_module,
-                p_name: c"fs_main".as_ptr(),
+                p_name: frag_entry.as_ptr(),
                 ..Default::default()
             },
         ];

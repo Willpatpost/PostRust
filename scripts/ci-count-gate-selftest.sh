@@ -532,7 +532,12 @@ aggregate_passed=2216
 # (residue remediation, 2026-12-13) The parity battery +1:
 # renderer 455 -> 456; the shard sum control 2172 -> 2173 on this
 # branch (MEASURED at 7accdd5e).
-aggregate_ignored=3
+aggregate_ignored=4
+# (lane-0 fixup, 2026-12-20, the pr325 review's HIGH-1) The working branch's
+# renderer expected_ignored 0->1 (the ignored device test; measured three
+# ways — the desktop 465/1/9, the reviewer's pod lavapipe 465/0/1/9, the CI
+# renderer shards x3) moves the shard ignored sum 3 -> 4 (core 3 + persist 0
+# + renderer 1); the companion literal advanced in step — the lease law.
 # (deauth combined repair, 2026-12-19) The core shard's ignored +1: 2 -> 3.
 aggregate_results=48
 shard_sum_p=0

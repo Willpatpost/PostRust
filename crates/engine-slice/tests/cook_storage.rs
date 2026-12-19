@@ -19,7 +19,9 @@
 //! oracle file. The backup leg (`backup_campaign` →
 //! `restore_backup`, the FA-11 asset-inclusive set) restores the
 //! project into a CLEAN location, and a second fresh process
-//! reloads the restored pair byte-identically.
+//! reloads the restored pair byte-identically. In the device run each
+//! process also renders and replaces the stored texture. The parent
+//! compares the complete images before and after restoration.
 //!
 //! **draw via B → evict → reload → compare** (the `#[ignore]` device
 //! leg, the E4 internal-integration ladder's pattern in this lane's
@@ -30,18 +32,13 @@
 //! a TAMPERED asset file refuses typed while the drawn scene keeps
 //! drawing the last good byte-exactly, and the healed file reloads.
 //!
-//! The pure CPU legs run in EVERY composition (the presentation
-//! gate covers only the device leg) — but the whole FILE is
-//! presentation-gated like the rendered batteries: the envelope
-//! wraps renderer-cooked artifacts, and the crate's graphics edges
-//! (engine-renderer) ride that feature, so the headless composition
-//! builds this binary EMPTY (the E10 discipline; the store's own
-//! headless battery lives in the lib).
+//! This binary needs presentation for the renderer's cook types. Only
+//! the explicitly ignored case requires a drawable.
 
 #![cfg(feature = "presentation")]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -50,7 +47,7 @@ use engine_renderer::textures::TextureRole;
 use engine_renderer::{TextureAsset, TextureExtent};
 
 use engine_slice::app::{
-    AssetKind, ProjectService, cook_texture_envelope, parse_cook_texture_envelope,
+    AssetKind, AssetRef, ProjectService, cook_texture_envelope, parse_cook_texture_envelope,
 };
 use engine_slice::backup::{backup_campaign, restore_backup};
 
@@ -58,6 +55,7 @@ use engine_slice::backup::{backup_campaign, restore_backup};
 /// binary with `--exact` + this variable set; the child legs are
 /// otherwise no-ops, so the ordinary matrix run is count-stable).
 const CHILD: &str = "COOK2_CHILD_TARGET";
+const DRAW: &str = "COOK2_CHILD_VULKAN";
 
 /// The monotonic per-process scratch counter (the nonce discipline:
 /// parallel threads can draw the same nanosecond on coarse clocks;
@@ -106,13 +104,17 @@ fn swatch(width: u32, height: u32) -> TextureAsset {
 
 /// Cooks one swatch with an HONEST identity (the provenance law).
 fn cooked_swatch(width: u32, height: u32) -> engine_renderer::cook::CookedAsset {
-    let source = swatch(width, height);
+    cook_source(&swatch(width, height))
+}
+
+fn cook_source(source: &TextureAsset) -> engine_renderer::cook::CookedAsset {
+    let TextureExtent { width, height, .. } = source.extent;
     let identity = engine_renderer::cook::SourceIdentity {
         name: format!("the ladder swatch {width}x{height}"),
         license: "generated — no acquired content".into(),
         source_sha256: engine_core::sha256::digest(&source.bytes),
     };
-    engine_renderer::cook::cook_asset(&source, &identity).expect("the swatch cooks")
+    engine_renderer::cook::cook_asset(source, &identity).expect("the swatch cooks")
 }
 
 /// The digest's lowercase hex (the oracle file's form).
@@ -124,6 +126,10 @@ fn hex(bytes: &[u8]) -> String {
 /// [`cook_storage_fresh_child`] below (a no-op unless driven).
 #[test]
 fn the_envelope_round_trips_through_a_fresh_process_and_a_clean_restore() {
+    round_trip(false);
+}
+
+fn round_trip(draw: bool) {
     if std::env::var_os(CHILD).is_some() {
         return; // the driven child legs run their own bodies below
     }
@@ -137,7 +143,11 @@ fn the_envelope_round_trips_through_a_fresh_process_and_a_clean_restore() {
     let source_path = root.join("source-swatch.bin");
     let source = swatch(65, 65);
     fs::write(&source_path, &source.bytes).unwrap();
-    let cooked = cooked_swatch(65, 65);
+    let imported = TextureAsset {
+        bytes: fs::read(&source_path).unwrap(),
+        ..source
+    };
+    let cooked = cook_source(&imported);
     fs::write(root.join("oracle-base"), &source.bytes).unwrap();
     fs::write(root.join("oracle-digest"), hex(&cooked.digest)).unwrap();
 
@@ -166,23 +176,35 @@ fn the_envelope_round_trips_through_a_fresh_process_and_a_clean_restore() {
     // `--exact` + the child variable (the cli_corpus pattern); the
     // child opens the project and loads the texture from the STORE
     // alone, byte-compared against the oracle, leaving a marker.
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "cook_storage_fresh_child"])
-        .env(CHILD, "project")
-        .current_dir(&root)
-        .output()
-        .expect("the fresh-process reload spawns");
-    assert!(
-        child.status.success(),
-        "the fresh-process reload failed:\n{}\n{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
-    assert_eq!(
-        fs::read_to_string(root.join("project").join("child-loaded")).unwrap(),
-        "ok",
-        "the fresh process loaded the stored envelope"
-    );
+    let fresh = || {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "cook_storage_fresh_child", "--nocapture"])
+            .env(CHILD, "project")
+            .env(DRAW, if draw { "1" } else { "0" })
+            .current_dir(&root)
+            .output()
+            .expect("fresh process");
+        assert!(
+            child.status.success(),
+            "child failed:\n{}\n{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        println!("{}", String::from_utf8_lossy(&child.stdout));
+        assert_eq!(
+            fs::read_to_string(project_dir.join("child-loaded")).unwrap(),
+            "ok"
+        );
+        fs::remove_file(project_dir.join("child-loaded")).unwrap();
+        draw.then(|| {
+            let path = root.join("fresh-frame");
+            let bytes = fs::read(&path).expect("child must publish rendered pixels");
+            fs::remove_file(path).unwrap();
+            assert_eq!(bytes.len(), 256 * 256 * 4);
+            bytes
+        })
+    };
+    let initial = fresh();
 
     // ---- BACK UP (the FA-11 asset-inclusive set over the closed
     // project).
@@ -234,23 +256,18 @@ fn the_envelope_round_trips_through_a_fresh_process_and_a_clean_restore() {
 
     // ---- THE RESTORED PROJECT RELOADS IN A SECOND FRESH PROCESS,
     // byte-identically.
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "cook_storage_fresh_child"])
-        .env(CHILD, "project")
-        .current_dir(&root)
-        .output()
-        .expect("the restored-project reload spawns");
+    let restored = fresh();
     assert!(
-        child.status.success(),
-        "the restored-project reload failed:\n{}\n{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
+        initial == restored,
+        "the restored image differs from the first fresh process"
     );
-    assert_eq!(
-        fs::read_to_string(root.join("project").join("child-loaded")).unwrap(),
-        "ok",
-        "the restored project's envelope loads byte-identically"
-    );
+    if let Some(bytes) = initial {
+        println!(
+            "COOK2: fresh draws match, {} bytes, sha256={}",
+            bytes.len(),
+            hex(&engine_core::sha256::digest(&bytes))
+        );
+    }
 
     // The moved-out original is untouched beside the restored copy.
     assert!(
@@ -314,14 +331,23 @@ fn cook_storage_fresh_child() {
     assert!(parsed.manifest.contains("artifact-sha256"));
     assert_eq!(hex(&loaded.digest), oracle_digest);
     project.close().unwrap();
+    assert!(!root.join("source-swatch.bin").exists());
+    if std::env::var(DRAW).as_deref() == Ok("1") {
+        use std::io::Write;
+        let frame = draw_project(&root.join(&target), reference, false);
+        fs::File::create_new(root.join("fresh-frame"))
+            .unwrap()
+            .write_all(&frame)
+            .unwrap();
+    }
     fs::write(root.join(&target).join("child-loaded"), "ok").unwrap();
 }
 
 /// THE ENVELOPE CONTRACT, integration-side (the pure lib battery
 /// holds the failure matrix; this leg pins the PUBLIC seam the
 /// ladder consumes): the envelope builds and parses through the
-/// exported surface, round-trips the artifact by MOVE (no copy),
-/// and the raw artifact still refuses store admission.
+/// exported surface, preserves the artifact bytes, and keeps the
+/// whole-object digest distinct from the embedded artifact digest.
 #[test]
 fn the_envelope_seam_round_trips_the_public_surface() {
     let cooked = cooked_swatch(45, 27);
@@ -353,6 +379,25 @@ fn the_envelope_seam_round_trips_the_public_surface() {
 #[test]
 #[ignore = "requires a Vulkan drawable and validation layer"]
 fn the_envelope_texture_draws_via_b_and_reloads_byte_identically() {
+    round_trip(true);
+    // Only the parent owns the disposable fault-injection project.
+    let root = scratch_root("device");
+    let project_dir = root.join("project");
+    let cooked = cooked_swatch(65, 65);
+    let mut project = ProjectService::create(&project_dir).unwrap();
+    let registered = project
+        .register_cooked_texture(&cooked)
+        .expect("the swatch registers");
+    project
+        .attach_asset(1, registered.reference)
+        .expect("the scene records the reference");
+    project.close().unwrap();
+    let reference = registered.reference;
+    draw_project(&project_dir, reference, true);
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn draw_project(project_dir: &Path, reference: AssetRef, inject_fault: bool) -> Vec<u8> {
     use engine_renderer::lit_scene::Material;
     use engine_renderer::{
         CapturedFrame, DemoScenePreference, FrameCamera, FrameSubmission, LitVertex, OutputTarget,
@@ -411,23 +456,8 @@ fn the_envelope_texture_draws_via_b_and_reloads_byte_identically() {
     }
 
     let _guard = sdl_lock();
-    let root = scratch_root("device");
-    let project_dir = root.join("project");
-    let cooked = cooked_swatch(65, 65);
-    let mut project = ProjectService::create(&project_dir).unwrap();
-    let registered = project
-        .register_cooked_texture(&cooked)
-        .expect("the swatch registers");
-    project
-        .attach_asset(1, registered.reference)
-        .expect("the scene records the reference");
-    project.close().unwrap();
-    let reference = registered.reference;
-    let asset_path = project_dir.join("assets").join(reference.hash.hex());
-    let envelope_bytes = fs::read(&asset_path).unwrap();
-
     let load_generation = || {
-        let reopened = ProjectService::open(&project_dir).unwrap();
+        let reopened = ProjectService::open(project_dir).unwrap();
         let loaded = reopened.read_cooked_texture(&reference);
         reopened.close().unwrap();
         loaded
@@ -552,6 +582,28 @@ fn the_envelope_texture_draws_via_b_and_reloads_byte_identically() {
     );
     assert_eq!(renderer.stats().validation_errors, 0);
 
+    // Equality of two clears would be vacuous. The central 96x96 pixels
+    // lie inside the textured quad, away from its silhouette.
+    let mut range = (u8::MAX, u8::MIN);
+    for y in 80..176 {
+        for x in 80..176 {
+            let r = before.pixel_rgba(x, y)[0];
+            range = (range.0.min(r), range.1.max(r));
+        }
+    }
+    println!(
+        "COOK2: adapter={} red range={range:?}",
+        renderer.stats().gpu_name
+    );
+    assert!(range.1 - range.0 > 40, "texture absent or nearly uniform");
+    assert!(renderer.stats().validation_active);
+    if !inject_fault {
+        return before.bytes;
+    }
+
+    let asset_path = project_dir.join("assets").join(reference.hash.hex());
+    let envelope_bytes = fs::read(&asset_path).unwrap();
+
     // ---- THE TAMPERED FILE: the store refuses typed (the envelope
     // no longer hashes to its name) while the drawn scene keeps
     // drawing the last good byte-exactly (a failed reload displaces
@@ -579,5 +631,16 @@ fn the_envelope_texture_draws_via_b_and_reloads_byte_identically() {
         "the healed reload is byte-identical"
     );
 
-    fs::remove_dir_all(root).unwrap();
+    renderer
+        .attach_program_experimental(
+            quad_program(healed.asset),
+            engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
+        )
+        .unwrap();
+    assert!(
+        capture(&mut renderer, &mut app).bytes == before.bytes,
+        "healed draw changed"
+    );
+    assert_eq!(renderer.stats().validation_errors, 0);
+    before.bytes
 }

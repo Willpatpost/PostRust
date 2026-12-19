@@ -8,6 +8,7 @@ also preserves the historical setup and orchestration instructions.
 | Question | Record |
 | --- | --- |
 | What is active and what has landed? | [Live lanes](PROGRAM-REGISTER.md#live-lanes) and [implementation plan](DEVELOPMENT-PLAN.md) |
+| Where should the pod resume after the desktop GPU review? | [December 19 handoff](DESKTOP-HANDOFF.md) and [Night Market device checks](DECISIONS.md#night-market-device-checks) |
 | Where are the findings and workloads? | [Audit inventory](PROGRAM-REGISTER.md#audit-inventory), [December campaign](PROGRAM-REGISTER.md#december-campaign-and-workloads) and [deferred items](PROGRAM-REGISTER.md#deferred-engineering) |
 | What remains after the follow-up audit? | [Five assessments and cold validation decision](DECISIONS.md#follow-up-on-the-five-partial-assessments) |
 | How do the ten priorities stand after phase 8? | [Scheduler results, grades and local verification](DECISIONS.md#scheduler-results-and-final-audit) |

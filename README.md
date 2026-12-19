@@ -145,6 +145,23 @@ workbench stdin prompt is available only through explicit `--stdin`;
 
 The built `engine-slice` executable has opt-in Tab completion. [Bash setup](docs/README.md#bash-completion) · [PowerShell setup](docs/README.md#powershell-completion)
 
+### Night Market
+
+Walk the five generated storefronts with WASD, look with the arrow keys,
+toggle wet reflections with Space, reset with Home and exit with Esc.
+This standalone Vulkan example uses a bounded camera and keeps all five lots resident.
+
+```sh
+cargo run --locked --release -p engine-slice --example night_market
+cargo run --locked --release -p engine-slice --example night_market -- --check market-captures
+cargo run --locked --release -p engine-slice --example night_market -- --bench
+```
+
+`--check` needs the Vulkan validation layer and a new output directory.
+It exports PPM captures and tests lettering, reflected light and a repeat
+visit. `--bench` times the same camera path with reflections off and on.
+See the [desktop measurements](docs/engineering-excellence/DECISIONS.md#night-market-device-checks).
+
 ### One Corner of the City
 
 Run the fixed camera route over the lit intersection. Add `--night` for moonlight.

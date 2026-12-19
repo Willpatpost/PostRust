@@ -521,3 +521,27 @@ tree SHAs verified clean at both session ends, lavapipe never the
 arbiter. The named residual (the unused legacy overlay pair — no runtime
 consumer, not qualified by the session) rides the register's open-items
 inventory for the owner's normal dispatch.
+
+## 2026-12-19 · Desktop review of D1 through D9
+
+The owner adopted the desktop recommendations and requested GPU-specific work
+on a feature branch before returning the worktree to the pod. The
+[handoff](DESKTOP-HANDOFF.md) describes the approved scope and evidence.
+
+- D1 permits a separate per-material candidate. Final promotion still requires
+  explicit sign-off on the exact reviewed change.
+- D2 keeps PRCOOK02 and its 64 MiB ceiling. Repair the existing publication
+  paths. Hold envelope ratification, compatibility promises, migrations and
+  valuable projects. Any incompatible envelope change needs a new domain.
+- D3 keeps live reparenting unchanged pending a measured reconstruction rule.
+- D4 approves a 16 MiB replay report ceiling on both sides, streaming asset
+  digests and exact recorder spellings for checkpoint ownership. Preserve aliases.
+- D5 authorizes the shared read-only session, CLI and then timeline integration.
+- D6 authorizes a generated interactive street and independent lot residency.
+  Purchases, new dependencies or codecs, binding budgets and expansion beyond
+  this demonstration remain reserved.
+- D7 permits a focused test of the legacy shader pair. Production stays on the atlas.
+- D8 authorizes preparation and clock verification. Model routing and actual
+  succession still require explicit owner approval.
+- D9 retains every fingerprint and workload pin. Finish the scoped multi-selection
+  design if still open. Browser hosting and checkpoint v2 remain deferred.

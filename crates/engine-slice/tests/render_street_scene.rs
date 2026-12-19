@@ -1437,7 +1437,7 @@ fn peak_resident_kib() -> Option<u64> {
 }
 
 /// Writes one file into `STREET_EVIDENCE_DIR` when set (the
-/// deliverable's on-disk record; unset in CI — the battery's
+/// deliverable's on-disk record; optional locally — the battery's
 /// assertions never depend on it).
 fn write_evidence(name: &str, content: &[u8]) -> Option<std::path::PathBuf> {
     let dir = std::env::var_os("STREET_EVIDENCE_DIR")?;
@@ -1500,7 +1500,7 @@ fn workload_fields(
         ("validation_errors", validation_errors.to_string()),
         (
             "host_peak_kib",
-            peak_resident_kib().unwrap_or(0).to_string(),
+            peak_resident_kib().map_or_else(|| "null".into(), |kib| kib.to_string()),
         ),
     ]
 }
@@ -2289,6 +2289,7 @@ fn the_varied_street_row_renders_legible_original_storefronts() {
     }
 
     // The EXACT sign oracle at every lot (each lot's own face).
+    let mut sign_oracles = 0;
     for (lot, style) in LOT_STYLES.iter().enumerate() {
         let mid = (style.sign_bottom() + style.sign_top()) / 2.0;
         let x = LOT_PITCH * lot as f32;
@@ -2315,11 +2316,13 @@ fn the_varied_street_row_renders_legible_original_storefronts() {
              (extent {:?}, {} glyphs)",
             style.sign_extent, style.sign_glyphs
         );
+        sign_oracles += 1;
         let _ = write_evidence_capture(&format!("varied-sign-lot{lot}.rgba"), &frame);
     }
 
     // The far pose — the street's full 40 m: every lot's sign band
-    // serves its chain's lit envelope (legible at distance).
+    // serves its chain's lit envelope. This checks sampling, not readability.
+    let mut far_envelopes = 0;
     let far_eye = [20.0, 1.7, 40.0];
     let far_aim = aim_at(far_eye, [20.0, 2.5, 0.0]);
     let far_frame = submit_scene_frame(&mut renderer, &mut app, far_aim, true)
@@ -2351,6 +2354,7 @@ fn the_varied_street_row_renders_legible_original_storefronts() {
             "the varied far pose: lot {lot}'s served sign sample must stay inside its chain's \
              lit envelope (sampled {sampled:?}, envelope {envelope:?})"
         );
+        far_envelopes += 1;
     }
     println!("STREET: varied far pose (40 m): every lot's sign serves its chain's lit envelope");
 
@@ -2452,8 +2456,9 @@ fn the_varied_street_row_renders_legible_original_storefronts() {
                 census.upload_blocking_wait_ns.to_string(),
             ),
             ("descriptor_sets_attach_delta", sets_delta.to_string()),
-            ("sign_oracles", "5/5".into()),
-            ("far_envelopes", "5/5".into()),
+            ("lots", LOT_STYLES.len().to_string()),
+            ("sign_oracles", sign_oracles.to_string()),
+            ("far_envelopes", far_envelopes.to_string()),
             ("return_equals_entry", "true".into()),
             ("cpu_frame_ms", cpu_tail_summary(&cpu_ms)),
             ("gpu_frame_ms", gpu_tail_summary(&renderer)),

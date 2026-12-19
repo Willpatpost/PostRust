@@ -99,3 +99,7 @@ engine-persist = { path = "../engine-persist", features = ["composite-test-fixtu
 
 [lints]
 workspace = true
+
+[[example]]
+name = "night_market"
+required-features = ["presentation"]
