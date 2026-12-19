@@ -110,6 +110,17 @@ pub const CHECKPOINT_CADENCE_TICKS: u64 = 30;
 /// report's own tick-0 snapshot).
 pub const CHECKPOINT_RETENTION: usize = 5;
 
+/// The bound on the ENGINE-OWNED name population (the D4 ruling's
+/// B3 — the proposal's dir(b), adopted): a directory whose owned-name
+/// count exceeds it refuses typed at the seek/session door BEFORE any
+/// sort (a hostile owned-name flood cannot force the sort or the
+/// ambiguity surface — the bounded-enumeration clause). 12× the
+/// retention bound; the recorder writes at most [`CHECKPOINT_RETENTION`].
+/// The walk over FOREIGN entries stays O(entries) — the OS `read_dir`
+/// contract (dir(a), documented: foreign entries are never selected,
+/// never touched, only walked).
+pub const CHECKPOINT_OWNED_BOUND: usize = 64;
+
 /// The checkpoint wire's FIXED byte overhead (the owner's ratified
 /// L2 ceiling's closed form, MEASURED: the recorder's own retained
 /// files match `342 + 26·boundary` exactly at every cadence
@@ -152,10 +163,16 @@ pub fn checkpoint_path(root: &Path, tick: u64) -> PathBuf {
 }
 
 /// The retained boundaries, ascending (the listing sorts by tick —
-/// directory iteration order is never trusted). File names that are
-/// not checkpoint names cannot be selected and are ignored by the
-/// listing (the engine-owned name set; foreign files are not the
-/// recorder's to touch either way).
+/// directory iteration order is never trusted). ONLY the engine-owned
+/// EXACT spellings are selected ([`checkpoint_tick_of`]): the alias
+/// forms the loose grammar admits (`checkpoint-+90.bin`,
+/// `checkpoint-0090.bin`) are IGNORED by discovery, PRESERVED by
+/// cleanup, and DETECTED as ambiguity when two names loose-parse to
+/// the same tick (the D4 ruling's B3; the seek/session doors inspect
+/// the directory before anchoring). File names that are not
+/// checkpoint names cannot be selected and are ignored by the listing
+/// (the engine-owned name set; foreign files are not the recorder's
+/// to touch either way).
 #[must_use]
 pub fn retained_checkpoints(root: &Path) -> Vec<u64> {
     let Ok(entries) = std::fs::read_dir(root.join(CHECKPOINT_DIR)) else {
@@ -172,14 +189,125 @@ pub fn retained_checkpoints(root: &Path) -> Vec<u64> {
     ticks
 }
 
-/// The boundary tick an ENGINE-OWNED checkpoint file name carries
-/// (`checkpoint-<tick>.bin`, exactly), or `None` for any other name
-/// — the ownership predicate the recorder's reset and the seek's
-/// listing share.
+/// The boundary tick an ENGINE-OWNED checkpoint file name carries —
+/// the WRITER'S EXACT SPELLING and nothing else: `checkpoint-<tick>.bin`
+/// with `<tick>` the canonical decimal form (ASCII digits, no leading
+/// zeros unless the value is exactly `0`, no sign). This is the
+/// ownership predicate discovery, seek, and cleanup share (the D4
+/// ruling's B3 — exact writer spellings consistently): the alias forms
+/// the loose [`u64`] parse admits (`checkpoint-+90.bin`,
+/// `checkpoint-0090.bin`) are NOT owned — ignored by the listing,
+/// preserved by the reset, and the duplicate-tick ambiguity they can
+/// create is detected at the doors ([`inspect_checkpoint_dir`]), never
+/// silently resolved.
 fn checkpoint_tick_of(name: &str) -> Option<u64> {
     let stem = name.strip_suffix(".bin")?;
     let tick = stem.strip_prefix("checkpoint-")?;
+    if tick.is_empty() || !tick.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Leading zeros are the alias grammar (the writer's Display never
+    // emits them); the bare "0" IS the canonical form.
+    if tick.len() > 1 && tick.starts_with('0') {
+        return None;
+    }
     tick.parse::<u64>().ok()
+}
+
+/// The LOOSE grammar the directory can carry beyond the writer's
+/// exact spellings: any `<tick>` form `u64::from_str` admits — leading
+/// zeros (`checkpoint-0090.bin`) and the explicit-plus form
+/// (`checkpoint-+90.bin`) included. The writer NEVER emits these; a
+/// hostile or hand-edited directory can. The ambiguity scan's surface
+/// only (the duplicate-tick detection the inventory observed); the
+/// selection doors use the exact predicate alone.
+fn loose_checkpoint_tick(name: &str) -> Option<u64> {
+    let stem = name.strip_suffix(".bin")?;
+    let tick = stem.strip_prefix("checkpoint-")?;
+    tick.parse::<u64>().ok()
+}
+
+/// The directory inspection the decision doors share (the D4 ruling's
+/// B3): ONE walk yielding the owned boundaries (exact spellings,
+/// ascending, sorted only when the population is within
+/// [`CHECKPOINT_OWNED_BOUND`]) or the typed refusal the directory
+/// carries — the DUPLICATE-TICK AMBIGUITY (two or more names
+/// loose-parsing to the same tick: an owned exact spelling beside an
+/// alias, or two aliases — detected, never silently resolved; the
+/// operator resolves the directory) or the OWNED-NAME FLOOD (the
+/// population past the bound — refused BEFORE any sort, so a hostile
+/// flood cannot force the sort surface). A missing directory is the
+/// empty listing (the floor's parity); foreign entries are walked,
+/// never selected, never touched.
+enum ListingInspection {
+    /// The owned boundaries, ascending (bounded population).
+    Ok { boundaries: Vec<u64> },
+    /// The duplicate-tick ambiguity: the tick two or more names
+    /// loose-parse to, and every claiming file name (sorted).
+    Ambiguous { tick: u64, files: Vec<String> },
+    /// The owned-name population past the bound (the count over the
+    /// bound — the refusal names both).
+    OwnedFlood { count: usize },
+}
+
+fn inspect_checkpoint_dir(root: &Path) -> std::io::Result<ListingInspection> {
+    let dir = root.join(CHECKPOINT_DIR);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ListingInspection::Ok {
+                boundaries: Vec::new(),
+            });
+        }
+        Err(error) => return Err(error),
+    };
+    let mut owned: Vec<u64> = Vec::new();
+    // The ambiguity scan's claims (every loose-parseable name and the
+    // tick it carries) — counted through a hash map so the COMMON
+    // case (no ambiguity) costs one O(n) pass and NO sort.
+    let mut claims: Vec<(u64, String)> = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else { continue };
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if let Some(tick) = checkpoint_tick_of(&name) {
+            owned.push(tick);
+        }
+        if let Some(tick) = loose_checkpoint_tick(&name) {
+            claims.push((tick, name));
+        }
+    }
+    // THE FLOOD BOUND BEFORE ANY SORT (the bounded-enumeration clause).
+    if owned.len() > CHECKPOINT_OWNED_BOUND {
+        return Ok(ListingInspection::OwnedFlood { count: owned.len() });
+    }
+    // THE AMBIGUITY DETECTION (the duplicate-tick ruling): two names
+    // loose-parsing to the same tick. The ambiguous-tick list is
+    // sorted (the first — the canonical answer — reported); the
+    // claiming files are sorted before they ride the refusal line.
+    let mut counts: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
+    for (tick, _) in &claims {
+        *counts.entry(*tick).or_insert(0) += 1;
+    }
+    let mut ambiguous_ticks: Vec<u64> = counts
+        .iter()
+        .filter(|(_, count)| **count >= 2)
+        .map(|(tick, _)| *tick)
+        .collect();
+    ambiguous_ticks.sort_unstable();
+    if let Some(&tick) = ambiguous_ticks.first() {
+        let mut files: Vec<String> = claims
+            .iter()
+            .filter(|(claimed, _)| *claimed == tick)
+            .map(|(_, name)| name.clone())
+            .collect();
+        files.sort();
+        return Ok(ListingInspection::Ambiguous { tick, files });
+    }
+    // The bounded sort (the population is within the bound here).
+    owned.sort_unstable();
+    Ok(ListingInspection::Ok { boundaries: owned })
 }
 
 /// The nearest retained boundary at or below `tick` (the anchor a
@@ -196,11 +324,14 @@ pub fn nearest_checkpoint_at_or_below(root: &Path, tick: u64) -> Option<u64> {
 /// the record is a pure function of its inputs, so no checkpoint
 /// from a previous (longer) recording may survive into this one.
 /// The reset touches ONLY the engine-owned recording artifacts (the
-/// `checkpoint-<tick>.bin` files this recorder writes — the names it
-/// owns outright, including a stale boundary from a longer previous
-/// record): foreign files and directories inside `checkpoints/` are
-/// not the engine's to delete and survive the re-record (the review
-/// round's finding C — the ownership semantics made explicit).
+/// `checkpoint-<tick>.bin` files THIS recorder writes — the
+/// writer's exact spellings, the names it owns outright, including a
+/// stale boundary from a longer previous record): foreign files, the
+/// ALIAS spellings (`checkpoint-+90.bin`, `checkpoint-0090.bin` —
+/// the loose grammar the writer never emits), and directories inside
+/// `checkpoints/` are not the engine's to delete and survive the
+/// re-record (the finding-C ownership law, extended by the D4
+/// ruling's B3 to the alias forms).
 ///
 /// # Errors
 ///
@@ -337,6 +468,18 @@ pub enum CheckpointRefusal {
     /// `usize` conversion on a 32-bit target) that cannot be
     /// represented refuses here too — never an unchecked length.
     Overflow { file: String, boundary: u64 },
+    /// The directory carries more than one name loose-parsing to the
+    /// same tick (the duplicate-tick alias ambiguity — an owned exact
+    /// spelling beside an alias form such as `checkpoint-+90.bin` or
+    /// `checkpoint-0090.bin`, or two aliases; the D4 ruling's B3):
+    /// detected, never silently resolved — the operator resolves the
+    /// directory. `files` carries every claiming name, sorted.
+    Ambiguous { tick: u64, files: Vec<String> },
+    /// The engine-owned name population exceeds
+    /// [`CHECKPOINT_OWNED_BOUND`] (the bounded-enumeration ruling):
+    /// refused typed at the door BEFORE any sort — a hostile
+    /// owned-name flood cannot force the sort or ambiguity surface.
+    OwnedFlood { count: usize, max: usize },
 }
 
 /// Resumes a session for a seek to `target`: the nearest retained
@@ -355,7 +498,26 @@ pub fn seek_anchor(
     snapshot: [f32; 3],
     target: u64,
 ) -> std::io::Result<Result<SeekAnchor, CheckpointRefusal>> {
-    let Some(boundary) = nearest_checkpoint_at_or_below(root, target) else {
+    let boundaries = retained_checkpoints(root);
+    seek_anchor_from_boundaries(root, snapshot, target, &boundaries)
+}
+
+/// The anchor resume over an ALREADY-INSPECTED boundary list (the
+/// decision doors share one directory walk: [`verify_seek`] and the
+/// replay session inspect once — flood bound, ambiguity detection,
+/// bounded sort — then anchor from the result; this is the same
+/// resume [`seek_anchor`] performs, over the list it hands in).
+fn seek_anchor_from_boundaries(
+    root: &Path,
+    snapshot: [f32; 3],
+    target: u64,
+    boundaries: &[u64],
+) -> std::io::Result<Result<SeekAnchor, CheckpointRefusal>> {
+    let Some(boundary) = boundaries
+        .iter()
+        .copied()
+        .rfind(|boundary| *boundary <= target)
+    else {
         return Ok(Ok(SeekAnchor {
             session: PlaySession::start(snapshot),
             from_tick: 0,
@@ -708,6 +870,13 @@ impl SeekVerdict {
                     CheckpointRefusal::Overflow { file, boundary } => lines.push(format!(
                         "divergence checkpoint-ceiling-overflow {file} boundary {boundary}"
                     )),
+                    CheckpointRefusal::Ambiguous { tick, files } => lines.push(format!(
+                        "divergence checkpoint-ambiguous tick {tick} files {}",
+                        files.join(" ")
+                    )),
+                    CheckpointRefusal::OwnedFlood { count, max } => lines.push(format!(
+                        "divergence checkpoint-owned-flood {count} max {max}"
+                    )),
                 }
             }
             SeekVerdict::Target { requested, total } => {
@@ -787,7 +956,29 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
             total: report.total_ticks,
         });
     }
-    let anchor = match seek_anchor(root, report.snapshot, target)? {
+    // THE BOUNDED, AMBIGUITY-CHECKED INSPECTION (the D4 ruling's B3):
+    // one directory walk before any anchor — the owned-name flood
+    // bound (refused BEFORE any sort) and the duplicate-tick ambiguity
+    // (detected, never silently resolved). The anchored resume runs
+    // over the inspected list: one walk per call, the same frequency
+    // the pre-ruling listing had.
+    let boundaries = match inspect_checkpoint_dir(root)? {
+        ListingInspection::Ok { boundaries } => boundaries,
+        ListingInspection::Ambiguous { tick, files } => {
+            return Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::Ambiguous { tick, files },
+            });
+        }
+        ListingInspection::OwnedFlood { count } => {
+            return Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::OwnedFlood {
+                    count,
+                    max: CHECKPOINT_OWNED_BOUND,
+                },
+            });
+        }
+    };
+    let anchor = match seek_anchor_from_boundaries(root, report.snapshot, target, &boundaries)? {
         Ok(anchor) => anchor,
         Err(detail) => return Ok(SeekVerdict::Checkpoint { detail }),
     };
@@ -2646,12 +2837,13 @@ mod tests {
     /// selection asserted at every rung (foreign never selected,
     /// ticks ascending, exactly the created set), the missing
     /// directory and malformed-name classes asserted, the
-    /// duplicate-tick ambiguity OBSERVED (two engine-owned names
-    /// claiming one tick both enumerate — printed, never silently
-    /// resolved), and the ownership predicate's reset behavior
-    /// re-proven (foreign survive, owned pruned). Cold means
-    /// first-touch in this process on the freshly written
-    /// directory; warm is the median of seven (the pod cannot
+    /// duplicate-tick ambiguity's RESOLUTION asserted (the writer's
+    /// exact spellings select a tick once; the alias form is ignored —
+    /// the D4 ruling; the doors' typed enforcement rides the
+    /// `the_ambiguous_directory…` witness), and the ownership
+    /// predicate's reset behavior re-proven (foreign survive, owned
+    /// pruned). Cold means first-touch in this process on the freshly
+    /// written directory; warm is the median of seven (the pod cannot
     /// force a dentry-cache eviction — the disclosed observational
     /// limit).
     #[test]
@@ -2717,12 +2909,16 @@ mod tests {
             "no malformed name is engine-owned"
         );
 
-        // THE DUPLICATE-TICK AMBIGUITY (observed for the proposal,
-        // never silently resolved here): the name grammar accepts
-        // leading zeros, so two engine-owned names can claim one
-        // tick — both enumerate, and the listing carries the tick
-        // twice. The recorder never writes this shape; a hostile or
-        // hand-edited directory can.
+        // THE DUPLICATE-TICK AMBIGUITY (the inventory's sub-item,
+        // RESOLVED by the bigzip D4 ruling — the pin moves with it):
+        // the name grammar accepts leading zeros, so a hostile or
+        // hand-edited directory can carry two names claiming one
+        // tick. The writer's EXACT spellings now own the listing —
+        // `checkpoint-7.bin` selects tick 7 ONCE; the alias form
+        // (`checkpoint-007.bin`) is ignored, never enumerated, never
+        // selected. The ambiguity the directory carries is DETECTED
+        // typed at the decision doors (the `the_ambiguous_directory…`
+        // witness carries the enforcement), never silently resolved.
         let root = fresh_dir("l5l6-duplicate-tick");
         let dir = root.join(CHECKPOINT_DIR);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2730,9 +2926,9 @@ mod tests {
         std::fs::write(dir.join("checkpoint-007.bin"), LISTING_FILLER).unwrap();
         assert_eq!(
             retained_checkpoints(&root),
-            vec![7, 7],
-            "both engine-owned spellings of tick 7 enumerate (the ambiguity \
-             the proposal must rule on)"
+            vec![7],
+            "the writer's exact spelling selects tick 7 once (the alias is \
+             ignored — the D4 ruling resolved the inventory's sub-item)"
         );
 
         // The ownership predicate's reset behavior re-proven beside
@@ -3424,14 +3620,14 @@ mod tests {
         );
     }
 
-    /// B3's RED — the writer's exact spellings own cleanup; the ALIAS
+    /// THE ALIAS LAW (the D4 ruling's B3 — the RED candidate
+    /// converted): the writer's exact spellings own cleanup; the ALIAS
     /// forms (`checkpoint-+90.bin`, `checkpoint-0090.bin` — the loose
-    /// `u64::from_str` grammar the base admits) are PRESERVED, never
-    /// deleted (the finding-C ownership law extended to the spellings
-    /// the ruling names). FAILS AT THIS TREE BY DESIGN: the reset
-    /// deletes every loose-parseable name.
+    /// `u64::from_str` grammar the writer never emits) are PRESERVED,
+    /// never deleted (the finding-C ownership law extended to the
+    /// spellings the ruling names).
     #[test]
-    fn b3_candidate_reset_preserves_the_alias_spellings() {
+    fn the_reset_preserves_the_alias_spellings() {
         let root = fresh_dir("b3-alias-reset");
         std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
         for name in [
@@ -3458,65 +3654,77 @@ mod tests {
         );
     }
 
-    /// B3's RED — the listing must not carry a tick twice: the
-    /// duplicate-tick ambiguity the inventory observed
-    /// (`checkpoint-7.bin` beside `checkpoint-007.bin` — both
-    /// enumerating tick 7) is resolved by exact-spelling ownership
-    /// (aliases are ignored, never selected). FAILS AT THIS TREE BY
-    /// DESIGN: the listing carries the tick twice.
+    /// THE LISTING CARRIES NO DUPLICATE TICK (the duplicate-tick
+    /// ambiguity the inventory observed, resolved): `checkpoint-7.bin`
+    /// beside `checkpoint-007.bin` — the exact spelling selects tick
+    /// 7 ONCE; the alias is ignored, never enumerated twice.
     #[test]
-    fn b3_candidate_the_listing_carries_no_duplicate_tick() {
+    fn the_listing_carries_no_duplicate_tick() {
         let root = fresh_dir("b3-dup-listing");
         std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
         std::fs::write(root.join(CHECKPOINT_DIR).join("checkpoint-7.bin"), b"a").unwrap();
         std::fs::write(root.join(CHECKPOINT_DIR).join("checkpoint-007.bin"), b"b").unwrap();
         let listing = retained_checkpoints(&root);
-        let mut deduped = listing.clone();
-        deduped.sort_unstable();
-        deduped.dedup();
-        assert_eq!(
-            listing.len(),
-            deduped.len(),
-            "the listing must not carry a tick twice (got {listing:?})"
-        );
+        assert_eq!(listing, vec![7], "the exact spelling selects tick 7 once");
     }
 
-    /// B3's RED — bounded enumeration: an owned-name flood past the
-    /// bound refuses typed at the door BEFORE any sort or ambiguity
-    /// surface (the proposal's dir(b) shape, 64 = 12× the retention
-    /// bound — the ruling's "no unbounded sorting"). FAILS AT THIS
-    /// TREE BY DESIGN: 65 foreign-tick owned names sort and answer
-    /// silently (the seek matches from the tick-0 snapshot).
+    /// THE OWNED-NAME FLOOD, TYPED AND BOUNDED (the proposal's dir(b),
+    /// the ruling's "no unbounded sorting"): past
+    /// [`CHECKPOINT_OWNED_BOUND`] the door refuses typed BEFORE any
+    /// sort; AT the bound the directory is still walkable (the matrix
+    /// at/over — the flood files never open, never replay: they exist
+    /// only to force the enumeration surface).
     #[test]
-    fn b3_candidate_an_owned_name_flood_refuses_at_the_door() {
-        let root = fresh_dir("b3-flood");
+    fn the_owned_name_flood_refuses_typed_at_the_bound() {
+        // The flood files (exact spellings ABOVE the report's own tick
+        // range — never opened, never replayed: they exist only to
+        // force the enumeration surface). The canonical package
+        // carries 5 owned boundaries, so the flood counts are
+        // 59 (total 64 — AT the bound) and 60 (total 65 — OVER).
+        let owned_flood = |root: &Path, count: u64| {
+            let dir = root.join(CHECKPOINT_DIR);
+            for tick in 1_000_000u64..1_000_000 + count {
+                std::fs::write(dir.join(format!("checkpoint-{tick}.bin")), b"flood").unwrap();
+            }
+        };
+        // AT the bound (5 owned + 59 flood = 64): no refusal on the
+        // population — the seek answers from the tick-0 snapshot
+        // (the flood is above the report's own range; nothing anchors
+        // on it).
+        let root = fresh_dir("b3-flood-at");
         crate::replay_report::record_canonical_package(&root).unwrap();
-        // 65 exact spellings ABOVE the report's own tick range — never
-        // opened, never replayed: the flood exists only to force the
-        // enumeration/sort surface.
-        let dir = root.join(CHECKPOINT_DIR);
-        for tick in 1_000_000u64..1_000_065 {
-            std::fs::write(dir.join(format!("checkpoint-{tick}.bin")), b"flood").unwrap();
-        }
+        owned_flood(&root, CHECKPOINT_OWNED_BOUND as u64 - 5);
+        let verdict = verify_seek(&root, 200).expect("the package reads");
+        assert_eq!(
+            verdict.exit_code(),
+            0,
+            "at the bound the directory is still walkable: {verdict:?}"
+        );
+
+        // OVER the bound (5 owned + 60 flood = 65): typed refusal at
+        // the door — the OwnedFlood class, exit 3, naming the count
+        // and the max.
+        let root = fresh_dir("b3-flood-over");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        owned_flood(&root, CHECKPOINT_OWNED_BOUND as u64 - 4);
         match verify_seek(&root, 200) {
-            Ok(verdict) => assert!(
-                !matches!(verdict, SeekVerdict::Match { .. }),
-                "the owned-name flood must refuse at the door, not answer \
-                 (the bounded-enumeration ruling's teeth)"
-            ),
-            Err(error) => panic!("the flood must not escape an io error: {error}"),
+            Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::OwnedFlood { count, max },
+            }) => {
+                assert_eq!(count, CHECKPOINT_OWNED_BOUND + 1);
+                assert_eq!(max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the flood refuses as OwnedFlood typed (got {other:?})"),
         }
     }
 
-    /// B3's RED — an alias-only directory must not escape the door:
-    /// the sole boundary-90 artifact exists under the ALIAS spelling;
+    /// THE ALIAS-ONLY DIRECTORY (the RED candidate converted): the
+    /// sole boundary-90 artifact exists under the ALIAS spelling;
     /// discovery ignores it (engine-owned = exact spellings only) and
-    /// the seek anchors from the report's own snapshot. FAILS AT THIS
-    /// TREE BY DESIGN: the loose listing selects boundary 90, the
-    /// exact path is missing, and the io NotFound error ESCAPES the
-    /// verdict contract.
+    /// the seek anchors from the report's own snapshot — the door
+    /// never escapes an io error, and the alias is preserved.
     #[test]
-    fn b3_candidate_alias_only_directory_does_not_escape_the_door() {
+    fn the_alias_only_directory_anchors_from_the_snapshot() {
         let root = fresh_dir("b3-alias-only");
         crate::replay_report::record_canonical_package(&root).unwrap();
         let dir = root.join(CHECKPOINT_DIR);
@@ -3548,6 +3756,117 @@ mod tests {
         assert!(
             dir.join("checkpoint-+90.bin").exists(),
             "the alias is preserved (never deleted)"
+        );
+    }
+
+    /// THE AMBIGUITY DETECTION (the duplicate-tick ruling's teeth): an
+    /// owned exact spelling beside an alias of the same tick — or two
+    /// aliases of the same tick — refuses TYPED at the door
+    /// (`CheckpointRefusal::Ambiguous`, the sorted claiming files,
+    /// exit 3), never silently resolved. The refusal is deterministic
+    /// across repeated seeks (the same bytes every time).
+    #[test]
+    fn the_ambiguous_directory_refuses_typed_at_the_door() {
+        // Owned beside alias (the inventory's exact shape).
+        let root = fresh_dir("b3-ambiguous-owned-alias");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-+90.bin"),
+            b"alias of boundary 90",
+        )
+        .unwrap();
+        for _ in 0..3 {
+            match verify_seek(&root, 90) {
+                Ok(SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::Ambiguous { tick, files },
+                }) => {
+                    assert_eq!(tick, 90);
+                    assert_eq!(
+                        files,
+                        vec![
+                            "checkpoint-+90.bin".to_owned(),
+                            "checkpoint-90.bin".to_owned()
+                        ],
+                        "the claiming files ride the refusal, sorted"
+                    );
+                }
+                other => panic!("the ambiguity refuses as Ambiguous typed (got {other:?})"),
+            }
+        }
+        // Two aliases, no owned name — still ambiguous (two names
+        // loose-parse to the same tick; the directory is anomalous).
+        let root = fresh_dir("b3-ambiguous-alias-alias");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        std::fs::remove_file(root.join(CHECKPOINT_DIR).join("checkpoint-90.bin")).unwrap();
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-0090.bin"),
+            b"zero-padded",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-+90.bin"),
+            b"explicit-plus",
+        )
+        .unwrap();
+        match verify_seek(&root, 90) {
+            Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::Ambiguous { tick, files },
+            }) => {
+                assert_eq!(tick, 90);
+                assert_eq!(files.len(), 2, "both aliases claim the tick: {files:?}");
+            }
+            other => panic!("the alias pair refuses as Ambiguous typed (got {other:?})"),
+        }
+        // Ambiguity is a DIRECTORY fact, not a target fact: a seek
+        // outside the ambiguous tick's window still refuses (the
+        // directory inspection precedes the anchor either way).
+        assert!(matches!(
+            verify_seek(&root, 200).unwrap(),
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::Ambiguous { .. }
+            }
+        ));
+    }
+
+    /// PRUNE KEEPS OWNED ONLY (the cleanup symmetry): the retention
+    /// prune deletes the oldest OWNED boundaries (the recorder's
+    /// artifacts) and preserves every alias form beside them.
+    #[test]
+    fn the_prune_keeps_owned_only() {
+        let root = fresh_dir("b3-prune-owned");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        // An EXCESS owned boundary (a stale boundary from a longer
+        // previous record — the recorder's own artifact class) + an
+        // alias of a retained boundary. The canonical retention set
+        // is exactly 5, so the excess is the one pruned.
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-60.bin"),
+            b"stale owned boundary",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-+180.bin"),
+            b"alias of boundary 180",
+        )
+        .unwrap();
+        let before = retained_checkpoints(&root);
+        assert_eq!(before, vec![60, 90, 120, 150, 180, 210]);
+        prune_to_retention(&root).unwrap();
+        let after = retained_checkpoints(&root);
+        assert_eq!(
+            after,
+            vec![90, 120, 150, 180, 210],
+            "the excess owned boundary is pruned (the alias never enters the set)"
+        );
+        assert!(
+            !root.join(CHECKPOINT_DIR).join("checkpoint-60.bin").exists(),
+            "the pruned owned file is gone"
+        );
+        assert!(
+            root.join(CHECKPOINT_DIR)
+                .join("checkpoint-+180.bin")
+                .exists(),
+            "the alias survives the prune"
         );
     }
 
