@@ -265,11 +265,13 @@ The commands (at the lane worktree, `CARGO_TARGET_DIR=/tmp/opencode/target-repla
 ```sh
 cargo test -p engine-slice --lib -- a_padded the_report_ingestion \
   the_asset_digest the_inventory_failure the_seek_repeats \
-  the_checkpoint_listing the_listing_cost -- --nocapture --test-threads=1
-git checkout aa7c1435 -- . 2>/dev/null || true   # the RED re-derivation:
-cargo test -p engine-slice --lib -- l5_candidate l6_candidate candidate_the \
+  the_checkpoint_listing the_listing_cost --nocapture --test-threads=1
+# the RED re-derivation (a detached checkout of the RED commit):
+git worktree add /tmp/rev-rl5-red aa7c1435
+cd /tmp/rev-rl5-red && CARGO_TARGET_DIR=/tmp/opencode/target-replayl5 \
+  cargo test -p engine-slice --lib -- l5_candidate l6_candidate candidate_the \
   the_report_ingestion the_asset_digest the_inventory_failure \
-  the_seek_repeats the_checkpoint_listing -- --nocapture --test-threads=1
+  the_seek_repeats the_checkpoint_listing --nocapture --test-threads=1
 ```
 
 (exit 0 at the head; exit 101 at the RED with exactly the three candidate
