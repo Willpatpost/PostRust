@@ -694,7 +694,12 @@ jobs:
           # platform-uniform): MEASURED 450/0/9 at 9704183e debug
           # AND release (the workflow's verbatim awk, the logs
           # retained at cook-evidence/tests-renderer-*-final.log).
-          expected=450
+          # (e2 cook-hardening, 2026-12-19) The seven hardening
+          # controls + the migration pin + the residency witness +9
+          # (platform-uniform, zero cfg gates): MEASURED 459/0/9 at
+          # 645d79e9 debug AND release (the workflow's verbatim awk,
+          # the logs retained at e2-evidence/renderer-battery-*-final.log).
+          expected=459
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2166,7 +2171,12 @@ jobs:
           # MEASURED 450/0/9 at 9704183e (the same lease as the
           # debug leg above — the logs retained at
           # cook-evidence/tests-renderer-*-final.log).
-          expected=450
+          # (e2 cook-hardening, 2026-12-19) The seven hardening
+          # controls + the migration pin + the residency witness +9
+          # (platform-uniform, zero cfg gates): MEASURED 459/0/9 at
+          # 645d79e9 debug AND release (the workflow's verbatim awk,
+          # the logs retained at e2-evidence/renderer-battery-*-final.log).
+          expected=459
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
