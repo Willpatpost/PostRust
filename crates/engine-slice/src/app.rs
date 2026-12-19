@@ -29,7 +29,13 @@ mod preferences;
 // the m4c replay fixture reaches the scripted input surface
 // headlessly.
 pub mod play;
+// The D6 street play core (bigzip Lane C): the street's physical
+// layout, its recorded fixed-tick route, its player collision world
+// and its presentation separation. Pure CPU like `play` — always
+// compiled, headless-safe, no renderer seam (the lot-residency
+// interface contract is documented before any crossing).
 mod scene;
+pub mod street_play;
 pub use scene::assets::AssetDurability;
 pub use scene::assets::{AssetError, RegisteredAsset};
 // (cook-storage B2+B7 phase 2, 2026-12-19) The cook-texture

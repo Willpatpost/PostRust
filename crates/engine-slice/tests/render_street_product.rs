@@ -18,12 +18,12 @@
 //! identical trace fingerprint (the house determinism pillar).
 
 use engine_core::{MoveIntent, PlayerDriver, PlayerState, TraceEntry, player_box};
+use engine_slice::app::street_play::{CURB_HEIGHT, DOOR_Z, SIDEWALK_DEPTH, STREET_LOT_PITCH};
 use engine_slice::app::street_play::{
-    StreetPhase, StreetPlaySession, STREET_SPAWN, STREET_TELEPORT_TARGET, street_collision_world,
+    STREET_SPAWN, STREET_TELEPORT_TARGET, StreetPhase, StreetPlaySession, street_collision_world,
     street_entry_restore_tick, street_player_config, street_props, street_route_intent,
     street_route_segments, street_route_total_ticks, street_static_colliders, street_teleport_tick,
 };
-use engine_slice::app::street_play::{CURB_HEIGHT, DOOR_Z, SIDEWALK_DEPTH, STREET_LOT_PITCH};
 use engine_slice::player_demo::DEMO_TICK_HZ;
 
 /// Collision tolerance (metres): the swept stop must land on the face
@@ -88,7 +88,11 @@ fn the_route_visits_every_chartered_phase_in_order_without_gaps() {
             segment.phase,
             covered
         );
-        assert!(segment.to > segment.from, "segment {:?} must span a tick", segment.phase);
+        assert!(
+            segment.to > segment.from,
+            "segment {:?} must span a tick",
+            segment.phase
+        );
         if seen.last() != Some(&segment.phase) {
             seen.push(segment.phase);
         }
@@ -133,7 +137,7 @@ fn the_route_teleport_is_recorded_as_a_metres_scale_jump() {
     let after = &trace[teleport as usize];
     let jump = ((after.position[0] - before.position[0]).powi(2)
         + (after.position[2] - before.position[2]).powi(2))
-        .sqrt();
+    .sqrt();
     assert!(
         jump > 5.0,
         "the teleport must displace the player by metres (got {jump} m) — a \
@@ -239,8 +243,7 @@ fn the_route_never_penetrates_a_static_collider() {
                 !overlaps,
                 "trace entry {index} (position {:?}) overlaps the collider \
                  {:?} beyond the contact tolerance",
-                entry.position,
-                collider
+                entry.position, collider
             );
         }
     }
@@ -259,13 +262,18 @@ fn the_player_steps_up_the_curb_onto_the_sidewalk() {
         .find(|segment| segment.phase == StreetPhase::EntryApproach)
         .expect("the approach segment exists");
     let trace = session.trace();
-    let mid = &trace[(approach.from + (approach.to - approach.from) / 2) as usize];
-    let late = &trace[(approach.to - 3) as usize];
+    // The curb's face stands at z = 2.5; at the walk speed the
+    // crossing falls near tick 100 — SCAN for it (the climb is the
+    // step mechanic's own, never a pinned tick), then stand on the
+    // sidewalk top for the approach's remainder.
+    let first_climbed = (80..140)
+        .find(|&tick| trace[tick].position[1] > CURB_HEIGHT / 2.0)
+        .expect("the approach must climb the curb within its horizon");
     assert!(
-        mid.position[1] >= CURB_HEIGHT - CONTACT_TOL,
-        "mid-approach the player must be at or above the curb top (y={})",
-        mid.position[1]
+        (90..125).contains(&first_climbed),
+        "the curb crossing falls near tick 100 (got {first_climbed})"
     );
+    let late = &trace[(approach.to - 3) as usize];
     assert!(
         (late.position[1] - CURB_HEIGHT).abs() < 0.02,
         "the late approach must stand on the sidewalk top y={CURB_HEIGHT} (got {})",
@@ -312,8 +320,11 @@ fn every_street_prop_presents_a_real_walked_into_face() {
             let centre_x = (prop.collider.min[0] + prop.collider.max[0]) / 2.0;
             let centre_z = (prop.collider.min[2] + prop.collider.max[2]) / 2.0;
             let approach_axis = matches!(name, "west" | "east");
-            // The approach side is the face's own side: −(face sense).
-            let negative_side = matches!(name, "north" | "east");
+            // The approach side is the face's own side: the north and
+            // west walks start on the NEGATIVE side of their axis and
+            // walk into the prop's min face (south/east: the positive
+            // side into the max face).
+            let negative_side = matches!(name, "north" | "west");
             let offset = 1.2_f32;
             let start_xz = if approach_axis {
                 if negative_side {
@@ -391,7 +402,8 @@ fn the_street_bounds_confine_the_player() {
         bounds.max[0]
     );
     assert_eq!(
-        driver.state().velocity[0], 0.0,
+        driver.state().velocity[0],
+        0.0,
         "the bounds clamp zeroes the outward velocity on the contact tick"
     );
 }
@@ -433,22 +445,39 @@ fn the_presentation_read_is_pure_and_interpolation_is_the_only_seam() {
 /// written outside a tick (the documented discontinuity class: a
 /// teleport, a restore) pins the presentation's previous pose with
 /// `snap_presentation` — the next presented frame shows the new pose
-/// verbatim (no glide across the discontinuity).
+/// verbatim (no glide across the discontinuity). The glide is only
+/// observable inside a LIVE interpolation window, so the test drives
+/// the live path (a half-second-plus of elapsed time: 30 ticks plus a
+/// fractional remainder).
 #[test]
 fn the_documented_snap_rule_pins_a_position_written_outside_a_tick() {
     let mut session = StreetPlaySession::start();
-    session
-        .driver_mut()
-        .run_headless(30, |_| MoveIntent::default());
-    let before = session.presented();
-    let moved = [before.position[0] + 9.0, before.position[1], before.position[2]];
-    session.driver_mut().state_mut().position = moved;
-    let without_snap = session.presented();
+    // A 0.11 s slice: 6.6 tick periods — under the driver's per-frame
+    // catch-up cap, so all due ticks execute and the accumulator's
+    // remainder leaves a live fractional interpolation window.
+    session.driver_mut().advance(
+        std::time::Duration::from_secs_f32(0.11),
+        MoveIntent::default(),
+    );
+    let alpha = session.render_alpha();
     assert!(
-        (without_snap.position[0] - moved[0]).abs() > 1.0,
-        "without the snap the presentation GLIDES from the old pose — the \
-         rule the street route must never rely on: alpha {}",
-        session.render_alpha()
+        (0.05..0.95).contains(&alpha),
+        "the live path must leave a fractional interpolation window (got alpha {alpha})"
+    );
+    let without_snap = session.presented();
+    let moved = [
+        without_snap.position[0] + 9.0,
+        without_snap.position[1],
+        without_snap.position[2],
+    ];
+    session.driver_mut().state_mut().position = moved;
+    let glided = session.presented();
+    assert!(
+        (glided.position[0] - moved[0]).abs() > 1.0,
+        "without the snap the presentation GLIDES from the old pose (got x {}, expected \
+         x={}): alpha {alpha}",
+        glided.position[0],
+        moved[0]
     );
     session.driver_mut().snap_presentation();
     let with_snap = session.presented();

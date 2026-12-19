@@ -166,27 +166,22 @@ pub fn ffi_extent(extent: (u32, u32)) -> Extent2D {
 
 // ---- the street module (the planning package's repeating unit) ----
 
-/// The module's shop lot: an 8 m frontage, the G01 one-shop's own
-/// front geometry (the calibration point the plan scales from).
-pub const SHOP_FRONT_HALF_WIDTH: f32 = 4.0;
-pub const SHOP_FRONT_HEIGHT: f32 = 3.0;
-pub const SHOP_SIGN_BOTTOM: f32 = 3.2;
-pub const SHOP_SIGN_HEIGHT: f32 = 0.8;
+// The PHYSICAL layout constants: the single source of truth is the
+// PRODUCTION module (`engine_slice::app::street_play` — the D6 street
+// play core), so the collision world and the rendered geometry are cut
+// from the SAME dimensions; the production module's drift-gate test
+// pins each value against the render module's own numbers.
+pub use engine_slice::app::street_play::{
+    CURB_DEPTH, CURB_HEIGHT, DOOR_HALF_WIDTH, DOOR_HEIGHT, DOOR_Z, ROAD_FAR_Z,
+    SHOP_FRONT_HALF_WIDTH, SHOP_FRONT_HEIGHT, SHOP_SIGN_BOTTOM, SHOP_SIGN_HEIGHT, SIDEWALK_DEPTH,
+};
+
+/// The awning's projection constants — the RENDER geometry's own (the
+/// collision world models the awning as walk-under clearance: its
+/// underside sits above the player's head, so no collider).
 pub const AWNING_TOP_Y: f32 = 3.0;
 pub const AWNING_OUT_Y: f32 = 2.6;
 pub const AWNING_OUT_Z: f32 = 1.2;
-pub const DOOR_HALF_WIDTH: f32 = 0.5;
-pub const DOOR_HEIGHT: f32 = 2.2;
-pub const DOOR_Z: f32 = 0.02;
-
-/// The module's street half: a 2.5 m sidewalk plate at curb height,
-/// a beveled curb edge, and a 6.2 m road half with a painted
-/// centerline — the dimensions the planning package's layout
-/// section documents as HYPOTHESES.
-pub const SIDEWALK_DEPTH: f32 = 2.5;
-pub const CURB_HEIGHT: f32 = 0.12;
-pub const CURB_DEPTH: f32 = 0.3;
-pub const ROAD_FAR_Z: f32 = 9.0;
 pub const MARKING_Z0: f32 = 5.8;
 pub const MARKING_WIDTH: f32 = 0.45;
 pub const MARKING_Y: f32 = 0.02;
