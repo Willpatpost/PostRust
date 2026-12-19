@@ -2700,8 +2700,8 @@ mod tests {
             let child_rotation = crate::math::camera_rotation(child_r[1], child_r[0], child_r[2]);
             let local_orientation_error = cell_max(&stored_rotation, &child_rotation);
             let mut local_scale_error = 0.0f32;
-            for axis in 0..3 {
-                local_scale_error = local_scale_error.max((stored_scale[axis] - 1.0).abs());
+            for value in stored_scale {
+                local_scale_error = local_scale_error.max((value - 1.0).abs());
             }
             // (3) THE SAME-FRAME WORLD COMPARISON (the rebuilt
             // storage world vs the original world).
@@ -3101,8 +3101,8 @@ mod tests {
             // form): the stored signed scale against the original
             // local's unit scale.
             let mut local_scale_error = 0.0f32;
-            for axis in 0..3 {
-                local_scale_error = local_scale_error.max((stored_scale[axis] - 1.0).abs());
+            for value in stored_scale {
+                local_scale_error = local_scale_error.max((value - 1.0).abs());
             }
             // The LOCAL orientation error (the owner's 1 control's
             // own form): the stored rotation against the child's
