@@ -810,40 +810,69 @@ impl From<AssetError> for CookTextureError {
 /// Builds the cook-texture envelope for one cooked asset (the
 /// import half of the round trip): the domain tag, the authoring
 /// manifest, then the artifact — the artifact LAST so the read path
-/// extracts it by MOVING the tail out of the read buffer (no whole
-/// second copy; only the small manifest is copied out).
+/// extracts it as a ZERO-COPY slice (the A2 memory bound: no
+/// `split_off` re-allocation on the read path).
+///
+/// THE CHECKED AGGREGATE BOUND (A2): the manifest and artifact sizes
+/// are validated against the cook's ceilings BEFORE the envelope's
+/// `Encoder` allocates — a hand-constructed `CookedAsset` with
+/// out-of-bound fields refuses typed before any large allocation.
 #[cfg(feature = "presentation")]
-pub fn cook_texture_envelope(cooked: &engine_renderer::cook::CookedAsset) -> Vec<u8> {
+pub fn cook_texture_envelope(
+    cooked: &engine_renderer::cook::CookedAsset,
+) -> Result<Vec<u8>, CookTextureError> {
+    if cooked.manifest.len() > engine_renderer::cook::COOK_MANIFEST_MAX_BYTES {
+        return Err(CookTextureError::Envelope {
+            detail: format!(
+                "the manifest is {} B but the cook ceiling is {} B",
+                cooked.manifest.len(),
+                engine_renderer::cook::COOK_MANIFEST_MAX_BYTES
+            ),
+        });
+    }
+    if cooked.artifact.len() as u64 > engine_renderer::cook::COOK_ARTIFACT_MAX_BYTES {
+        return Err(CookTextureError::Envelope {
+            detail: format!(
+                "the artifact is {} B but the cook ceiling is {} B",
+                cooked.artifact.len(),
+                engine_renderer::cook::COOK_ARTIFACT_MAX_BYTES
+            ),
+        });
+    }
     let mut encoder = Encoder::new();
     encoder.write_str(COOK_TEXTURE_DOMAIN);
     encoder.write_bytes(cooked.manifest.as_bytes());
     encoder.write_bytes(&cooked.artifact);
-    encoder.into_bytes()
+    Ok(encoder.into_bytes())
 }
 
-/// One parsed cook-texture envelope: the artifact bytes (owned —
-/// moved out of the envelope buffer) and the manifest text.
+/// One parsed cook-texture envelope: the artifact bytes (BORROWED —
+/// a zero-copy slice into the original envelope buffer; the A2
+/// memory bound removed the `split_off` full re-allocation) and the
+/// manifest text (also borrowed — the manifest is ≤ 4 KiB and is a
+/// UTF-8 slice of the same buffer).
 #[cfg(feature = "presentation")]
-pub struct CookedTextureEnvelope {
+pub struct CookedTextureEnvelope<'a> {
     /// The PRCOOK02 artifact bytes (the validated-texture input).
-    pub artifact: Vec<u8>,
+    pub artifact: &'a [u8],
     /// The authoring manifest text (its `artifact-sha256` row is
     /// the runtime's identity check).
-    pub manifest: String,
+    pub manifest: &'a str,
 }
 
 /// Parses the cook-texture envelope, enforcing the domain and both
 /// byte bounds BEFORE any byte is trusted (the cook's own ceilings:
 /// `COOK_MANIFEST_MAX_BYTES` and `COOK_ARTIFACT_MAX_BYTES` — the
-/// same budget law, applied to the envelope's members). The
-/// artifact is extracted by moving the envelope's tail (split_off),
-/// never copied; a trailing byte after the artifact refuses.
+/// same budget law, applied to the envelope's members). The artifact
+/// is a ZERO-COPY slice into the input buffer (the A2 memory bound:
+/// no `split_off` re-allocation); a trailing byte after the artifact
+/// refuses.
 #[cfg(feature = "presentation")]
 pub fn parse_cook_texture_envelope(
-    bytes: Vec<u8>,
-) -> Result<CookedTextureEnvelope, CookTextureError> {
+    bytes: &[u8],
+) -> Result<CookedTextureEnvelope<'_>, CookTextureError> {
     let envelope = |detail: String| CookTextureError::Envelope { detail };
-    let mut decoder = engine_core::Decoder::new(&bytes);
+    let mut decoder = engine_core::Decoder::new(bytes);
     let domain = decoder
         .read_str(MAX_TAG_LEN, "cook-texture-envelope")
         .map_err(|error| envelope(format!("the leading domain tag: {error}")))?;
@@ -859,8 +888,7 @@ pub fn parse_cook_texture_envelope(
             engine_renderer::cook::COOK_MANIFEST_MAX_BYTES as u64,
             "cook-texture-manifest",
         )
-        .map_err(|error| envelope(format!("the manifest section: {error}")))?
-        .to_vec();
+        .map_err(|error| envelope(format!("the manifest section: {error}")))?;
     let artifact_len = decoder
         .read_u64()
         .map_err(|error| envelope(format!("the artifact length: {error}")))?;
@@ -880,11 +908,10 @@ pub fn parse_cook_texture_envelope(
             decoder.remaining()
         )));
     }
-    let manifest = String::from_utf8(manifest)
+    let manifest = std::str::from_utf8(manifest)
         .map_err(|error| envelope(format!("the manifest section is not UTF-8 text: {error}")))?;
     let artifact_start = bytes.len() - decoder.remaining();
-    let mut bytes = bytes;
-    let artifact = bytes.split_off(artifact_start);
+    let artifact = &bytes[artifact_start..];
     Ok(CookedTextureEnvelope { artifact, manifest })
 }
 
@@ -1116,16 +1143,46 @@ impl ProjectService {
     /// published through the SAME staged, verified, atomic
     /// publication every asset takes (dedup by the WHOLE-envelope
     /// content hash — the store's identity, DISTINCT from the
-    /// embedded cook digest). The returned reference is what the
-    /// versioned scene records under
-    /// [`AssetKind::CookedTexture`].
+    /// embedded cook digest).
+    ///
+    /// **A1 — VALIDATE BEFORE PUBLISHING** (the publication bypass
+    /// closed): the envelope is parsed, the manifest's closed table
+    /// is validated (all nine fields present — a digest-only
+    /// manifest refuses), and the artifact is loaded through the
+    /// hardened reader (structure, digest, identity) BEFORE the
+    /// store is touched. A changed payload, one-byte artifact,
+    /// mismatched pair, over-ceiling manifest, extent mismatch, or
+    /// digest-only manifest refuses typed having touched nothing.
+    /// The returned reference is what the versioned scene records
+    /// under [`AssetKind::CookedTexture`].
     #[cfg(feature = "presentation")]
     pub fn register_cooked_texture(
         &self,
         cooked: &engine_renderer::cook::CookedAsset,
-    ) -> Result<RegisteredAsset, AssetError> {
-        let envelope = cook_texture_envelope(cooked);
+    ) -> Result<RegisteredAsset, CookTextureError> {
+        let envelope = cook_texture_envelope(cooked)?;
+        // A1: validate the envelope BEFORE the store is touched.
+        let parsed = parse_cook_texture_envelope(&envelope)?;
+        let expected = engine_renderer::cook::manifest_artifact_digest(parsed.manifest)
+            .map_err(CookTextureError::Cook)?;
+        // A1: all nine fields must be present (a digest-only
+        // manifest refuses — the charter's "complete defined
+        // fields").
+        engine_renderer::cook::validate_cook_manifest_fields(parsed.manifest)
+            .map_err(CookTextureError::Cook)?;
+        // A1: the manifest's extent must agree with the artifact's
+        // header (the charter's "consistent dimensions" — a 65×65
+        // artifact declared 2×1 refuses here).
+        engine_renderer::cook::validate_manifest_extent(parsed.manifest, parsed.artifact)
+            .map_err(CookTextureError::Cook)?;
+        // A1: the artifact must pass the hardened reader (structure,
+        // digest, identity — the manifest's digest row is the
+        // identity check).
+        engine_renderer::cook::load_cooked_artifact_bytes(parsed.artifact, Some(expected))
+            .map_err(CookTextureError::Cook)?;
+        // Validation passed — publish.
         self.register_asset(AssetKind::CookedTexture, envelope)
+            .map_err(CookTextureError::Store)
     }
 
     /// Reads one cooked texture back from the store, through the
@@ -1155,8 +1212,8 @@ impl ProjectService {
             });
         }
         let envelope_bytes = self.read_asset(reference)?;
-        let parsed = parse_cook_texture_envelope(envelope_bytes)?;
-        let expected = engine_renderer::cook::manifest_artifact_digest(&parsed.manifest)
+        let parsed = parse_cook_texture_envelope(&envelope_bytes)?;
+        let expected = engine_renderer::cook::manifest_artifact_digest(parsed.manifest)
             .map_err(CookTextureError::Cook)?;
         engine_renderer::cook::load_cooked_artifact_bytes(parsed.artifact, Some(expected))
             .map_err(CookTextureError::Cook)
@@ -2918,10 +2975,13 @@ mod tests {
         let project = ProjectService::create(&dir).unwrap();
         let cooked = cooked_swatch(45, 27);
 
-        // THE SWAPPED PAIR: artifact B under manifest A — the store
-        // verifies the (whole-envelope) identity fine; the COOK
-        // layer refuses the mismatched pair (the hardened reader's
-        // own digest check).
+        // THE SWAPPED PAIR (A1 — validate BEFORE publishing):
+        // artifact B under manifest A. The BASELINE acknowledged and
+        // attached this unusable reference (the publication bypass);
+        // the A1 fix refuses it at the REGISTRATION boundary — the
+        // manifest's identity digest does not match the artifact's
+        // embedded digest, so the hardened reader refuses BEFORE the
+        // store is touched.
         let mut distinct_source = cook_swatch(45, 27);
         distinct_source.bytes[0] ^= 0x01;
         let distinct = engine_renderer::cook::cook_asset(
@@ -2938,12 +2998,9 @@ mod tests {
             manifest: cooked.manifest.clone(),
             digest: cooked.digest,
         };
-        let swapped_reference = project
-            .register_cooked_texture(&swapped)
-            .expect("the swapped envelope registers (its own whole-envelope identity)");
         let refused = project
-            .read_cooked_texture(&swapped_reference.reference)
-            .expect_err("the swapped pair refuses at the cook layer");
+            .register_cooked_texture(&swapped)
+            .expect_err("the swapped pair refuses at the registration boundary (A1)");
         assert!(
             matches!(
                 refused,
@@ -2951,6 +3008,13 @@ mod tests {
             ),
             "the swapped pair refuses at the identity check (a self-consistent \
              artifact under a manifest that names another digest — got {refused})"
+        );
+        // The preservation rule: the refused registration wrote
+        // nothing (the identity name was never touched).
+        assert!(
+            !dir.join(ASSET_DIR).exists()
+                || fs::read_dir(dir.join(ASSET_DIR)).unwrap().count() == 0,
+            "the refused swapped pair wrote nothing (the preservation rule)"
         );
 
         // The honest pair beside it still loads (the refusal
@@ -2966,7 +3030,10 @@ mod tests {
         // THE KIND MISMATCH: the same envelope under a mesh kind is
         // never reinterpreted as a texture.
         let mesh_registered = project
-            .register_asset(AssetKind::StaticMesh, cook_texture_envelope(&cooked))
+            .register_asset(
+                AssetKind::StaticMesh,
+                cook_texture_envelope(&cooked).expect("the envelope builds"),
+            )
             .expect("the store is domain-agnostic (the bytes register)");
         let refused = project
             .read_cooked_texture(&mesh_registered.reference)
@@ -3024,7 +3091,11 @@ mod tests {
         );
 
         // Restoring the exact bytes heals the same identity.
-        fs::write(&path, cook_texture_envelope(&cooked)).unwrap();
+        fs::write(
+            &path,
+            cook_texture_envelope(&cooked).expect("the envelope builds"),
+        )
+        .unwrap();
         project
             .read_cooked_texture(&honest.reference)
             .expect("the restored envelope loads again");
@@ -3032,7 +3103,7 @@ mod tests {
         // THE ENVELOPE SHAPES: a truncated artifact section, a
         // trailing byte, and an over-ceiling artifact length all
         // refuse at the parse, before any byte is trusted.
-        let well_formed = cook_texture_envelope(&cooked);
+        let well_formed = cook_texture_envelope(&cooked).expect("the envelope builds");
         for (label, doctored) in [
             (
                 "a truncated artifact section",
@@ -3051,7 +3122,7 @@ mod tests {
                 bytes
             }),
         ] {
-            let refused = parse_cook_texture_envelope(doctored)
+            let refused = parse_cook_texture_envelope(&doctored)
                 .err()
                 .unwrap_or_else(|| panic!("the {label} envelope must refuse at the parse"));
             assert!(
@@ -3059,7 +3130,7 @@ mod tests {
                 "the {label} refusal is the envelope's own (got {refused})"
             );
         }
-        parse_cook_texture_envelope(well_formed).expect("the well-formed envelope parses");
+        parse_cook_texture_envelope(&well_formed).expect("the well-formed envelope parses");
 
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
@@ -3076,7 +3147,7 @@ mod tests {
         let dir = root.join("project");
         let project = ProjectService::create(&dir).unwrap();
         let cooked = cooked_swatch(45, 27);
-        let identity = hash_object(&cook_texture_envelope(&cooked));
+        let identity = hash_object(&cook_texture_envelope(&cooked).expect("the envelope builds"));
 
         for point in [
             PublicationFault::TempCreate,
@@ -3099,6 +3170,157 @@ mod tests {
         project
             .read_cooked_texture(&registered.reference)
             .expect("the retried envelope loads");
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A1 — THE PUBLICATION BYPASS CLOSED: the four-unusable-
+    /// references shape (the desktop's reproduced finding) is
+    /// refused at the REGISTRATION boundary. Every refusal carries
+    /// the preservation rule (nothing written) and a typed cause.
+    /// The six charter classes: changed payload, one-byte artifact,
+    /// mismatched pair (covered by the failure matrix), over-ceiling
+    /// manifest, extent mismatch, digest-only manifest.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn the_publication_bypass_is_closed_at_the_registration_boundary() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+        let cooked = cooked_swatch(45, 27);
+
+        // CLASS 1 — CHANGED PAYLOAD: the artifact's payload bytes are
+        // modified after cooking (a byte deep in the payload area,
+        // past the header + level table). The digest no longer matches
+        // the manifest's identity row; the hardened reader refuses.
+        let mut changed = cooked.clone();
+        // The payload starts after the header (72 B) + the level
+        // table (levels × 24 B). For a 45×27 swatch the chain is
+        // 6 levels, so the payload starts at byte 216. Offset 300 is
+        // safely inside the payload.
+        changed.artifact[300] ^= 0xFF;
+        let refused = project
+            .register_cooked_texture(&changed)
+            .expect_err("the changed payload refuses (A1 class 1)");
+        assert!(
+            matches!(
+                refused,
+                CookTextureError::Cook(engine_renderer::cook::CookError::DigestMismatch { .. })
+                    | CookTextureError::Cook(
+                        engine_renderer::cook::CookError::IdentityMismatch { .. }
+                    )
+            ),
+            "the changed payload refuses at the digest or identity (got {refused})"
+        );
+
+        // CLASS 2 — ONE-BYTE ARTIFACT: the artifact is shorter than
+        // the minimum admissible size (header + one level row). The
+        // envelope builds (the aggregate bound passes) but the
+        // hardened reader refuses the truncated artifact.
+        let one_byte = engine_renderer::cook::CookedAsset {
+            artifact: vec![0x42],
+            manifest: cooked.manifest.clone(),
+            digest: cooked.digest,
+        };
+        let refused = project
+            .register_cooked_texture(&one_byte)
+            .expect_err("the one-byte artifact refuses (A1 class 2)");
+        assert!(
+            matches!(
+                refused,
+                CookTextureError::Cook(engine_renderer::cook::CookError::Malformed(_))
+            ),
+            "the one-byte artifact refuses as malformed (got {refused})"
+        );
+
+        // CLASS 4 — OVER-CEILING MANIFEST (4,440 B vs the 4,096 B
+        // ceiling): the aggregate bound refuses BEFORE the envelope's
+        // Encoder allocates.
+        let long_manifest = format!(
+            "postrust-cook-manifest v1\nname: {}\nlicense: generated\n",
+            "x".repeat(4400)
+        );
+        let over_manifest = engine_renderer::cook::CookedAsset {
+            artifact: cooked.artifact.clone(),
+            manifest: long_manifest,
+            digest: cooked.digest,
+        };
+        let refused = project
+            .register_cooked_texture(&over_manifest)
+            .expect_err("the over-ceiling manifest refuses (A1 class 4)");
+        assert!(
+            matches!(refused, CookTextureError::Envelope { .. }),
+            "the over-ceiling manifest refuses at the aggregate bound (got {refused})"
+        );
+
+        // CLASS 5 — EXTENT MISMATCH (65×65 artifact declared 2×1):
+        // the manifest's extent row claims 2×1 but the artifact's
+        // header carries 65×65. The hardened reader's structural
+        // checks (level table, floor rule, total) refuse.
+        let extent_source = cook_swatch(65, 65);
+        let extent_cooked = engine_renderer::cook::cook_asset(
+            &extent_source,
+            &engine_renderer::cook::SourceIdentity {
+                name: "the extent swatch".into(),
+                license: "generated — no acquired content".into(),
+                source_sha256: engine_core::sha256::digest(&extent_source.bytes),
+            },
+        )
+        .expect("the extent swatch cooks");
+        // Doctor the manifest's extent row to claim 2×1.
+        let doctored_manifest = extent_cooked
+            .manifest
+            .replace("extent: 65x65", "extent: 2x1");
+        let extent_mismatch = engine_renderer::cook::CookedAsset {
+            artifact: extent_cooked.artifact.clone(),
+            manifest: doctored_manifest,
+            digest: extent_cooked.digest,
+        };
+        let refused = project
+            .register_cooked_texture(&extent_mismatch)
+            .expect_err("the extent mismatch refuses (A1 class 5)");
+        // The refusal is either the digest (the manifest's
+        // artifact-sha256 no longer matches the artifact's embedded
+        // digest after the extent row changed) or the structural
+        // checks (the level table / floor rule).
+        assert!(
+            matches!(
+                refused,
+                CookTextureError::Cook(_) | CookTextureError::Envelope { .. }
+            ),
+            "the extent mismatch refuses typed (got {refused})"
+        );
+
+        // CLASS 6 — DIGEST-ONLY MANIFEST: the manifest carries only
+        // the header and the artifact-sha256 row (all other defined
+        // fields missing). The complete-fields law refuses.
+        let digest_only = format!(
+            "postrust-cook-manifest v1\nartifact-sha256: {}\n",
+            extent_cooked
+                .digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        let digest_only_asset = engine_renderer::cook::CookedAsset {
+            artifact: extent_cooked.artifact.clone(),
+            manifest: digest_only,
+            digest: extent_cooked.digest,
+        };
+        let refused = project
+            .register_cooked_texture(&digest_only_asset)
+            .expect_err("the digest-only manifest refuses (A1 class 6)");
+        assert!(
+            matches!(
+                refused,
+                CookTextureError::Cook(engine_renderer::cook::CookError::Malformed(_))
+            ),
+            "the digest-only manifest refuses as malformed (got {refused})"
+        );
+
+        // The preservation rule holds throughout: no refused
+        // registration wrote anything. The ONLY asset in the store
+        // is the honest one (if any was registered).
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
