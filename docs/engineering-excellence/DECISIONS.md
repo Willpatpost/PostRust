@@ -7930,3 +7930,158 @@ is the living spec; a new shape lands with its frontend tests, and
 any emitted-module digest pin moves only from a measured actual on a
 reviewed lane (the recorded-digest oracle fails loudly on divergence;
 a pin adjustment is never the fix).
+
+## B3-EDITOR-NUMERICS — the reparent diagnostic's scale-safe repair (2026-12-19, lane-recorded on `ee/editor-numerics` off main `1bd9fd6f`; the owner-adopted overnight handoff `HANDOFF.md` §3 B3 — "Repair the diagnostic before proposing any live rule": test/diagnostic corrections ONLY, no new live threshold, hierarchy semantics, storage change or scale-ratio cutoff)
+
+**The record's purpose.** The overnight review's three findings on the
+reparent diagnostic (Review.md §B3, the desktop's retained
+`scale-debug.log`/`scale-release.log`) are closed as EXPERIMENT
+corrections: the diagnostic's figures are now units-invariant and its
+winding rule magnitude-robust, with explicit non-finite and degenerate
+intermediate checks. NOTHING here is a production rule — the whole
+crates diff sits inside `cfg(test)` in
+`crates/engine-slice/src/app/scene.rs`; the production reparent keeps
+its translation recompute and every existing door (the 1e-3 descendant
+world-position tolerance, the singular-parent and non-finite refusals)
+byte-untouched.
+
+**The RED (first commit `70310e10`, at main `1bd9fd6f` exactly).** The
+desktop's three observed failures converted into the experiment's own
+assertions, the desktop probe's accumulator shape (one run enumerates
+every miss; logs `num-evidence/red-at-1bd9fd6f-{debug,release}.log`,
+exit 101 in both profiles, 4 misses — the desktop's 3 with the
+reflection miss counted once for the lost axis and once for the
+rebuild divergence):
+
+1. the 45°-rolled child under a parent scaled `(2k, k, k)`: the
+   normalized shear must stay 0.6 for ALL k; the prior metric
+   multiplied the two squared norms in f32 BEFORE the square root, so
+   at `k = 2⁻³⁴` the product overflows to ∞ (shear reads **0**) and at
+   `k = 2⁴⁰` it underflows to 0 (shear reads **∞**) — digit-exact the
+   desktop's figures on this pod, both profiles;
+2. the reflected `(−s, s, s)` at `s = 2⁻⁵⁵` LOSES its negative axis:
+   the raw determinant `−(2⁻⁵⁵)³ = −2⁻¹⁶⁵` rounds to `−0.0` and
+   `−0.0 < 0.0` is false — stored `[s, s, s]`, the rebuild silently
+   un-reflects; at `s = 2⁵⁵` the raw determinant overflows to `−∞`
+   and the sign survives only by accident;
+3. the world orientation residue stays `0.260` at EVERY k — the
+   already-known T·R·S representability boundary, k-invariant even at
+   the broken base (witnessed, never "fixed": it is the true behavior
+   the diagnostic exists to measure).
+
+**The repair (second commit `b5bfca26`).** The whole experiment
+calculation now runs on max-abs-normalized columns — `column_max_abs`,
+`scale_safe_norm` (`max_abs·‖column/max_abs‖`, the squared sum on
+entries in [-1, 1]), `scale_safe_cosine` (both columns normalized by
+their own max-abs: the dot in [-3, 3], the squared sums in [1, 3],
+their product in [1, 9]), `scale_safe_winding` (the determinant of
+the normalized columns — every cofactor product bounded by 2, so the
+SIGN survives at units whose raw determinant would underflow to ±0 or
+overflow to ±∞). Every helper and the decomposition check entries
+finite and columns non-degenerate EXPLICITLY (a corrupt or singular
+matrix panics with a named message — a diagnostic never launders it
+into figures; the singular local remains the production refusal door's
+own class). `trs_decompose_to_stored` reads its winding sign and
+column norms through the helpers; the controls closure and the i2
+experiment closures are UNIFIED onto the same helpers (one
+methodology, no fragile twin left in the file); the same-frame world
+comparison gains the SHEAR figure.
+
+**Measured at the fix head (both profiles; the structural figures
+bit-identical across profiles — the determinism law held):**
+
+- the units sweep: local shear **0.6** at `k = 2⁻³⁴, 2²⁰, 2⁴⁰` (was
+  0/∞); the world residue ori `2.5989324e-1` / scale `2.5000006e-1` /
+  shear `0.6` at EVERY k (k-invariant; the scale figure ulp-shifted
+  from the prior `2.4999994e-1` by the scale-safe rounding — the same
+  boundary, re-measured);
+- the reflection sweep: exactly ONE negative stored axis and an exact
+  (bit-identical) rebuild at `s = 1, 2⁻⁵⁵, 2⁵⁵` (2⁻⁵⁵ was lost);
+- the full-path reflected parent at `s = 2⁻⁵⁵` (the whole derivation:
+  analytic inverse → candidate local at 2⁵⁵ magnitudes → saved-form
+  decomposition → rebuild → same-frame comparison): world preserved
+  EXACTLY 0/0/0/0 — the 2⁻⁵⁵ cancellation compounds only the
+  mantissa's 2⁻²⁴ relative precision;
+- the owner's three controls unchanged: uniform → local scale error
+  0.5 (world pos `9.536743e-7`, ori/scale `1.7881393e-7`, shear
+  `3.3350048e-8`); quarter-turn → local orientation 1.0 (world exact
+  0/0/0/0); 45°-under-(2,1,1) → candidate-local shear 0.6 with the
+  world through storage NOT preserved (the boundary, now in three
+  figures: ori 0.26, scale 0.25, shear 0.6 — the un-holdable local
+  shear REAPPEARS in the world through the non-uniform parent scale);
+- the i2 census WORST (both profiles digit-identical):
+  `[0.9999647, 89.27058, 1.2259228, 0.9667069, 1.1920929e-7,
+  0.9026964, 6362.634, 0.99980044]`;
+- release p50/p99: depth (1/4/16/64) `177/501`, `437/726`,
+  `1717/2103`, `6992/9846` ns; width per-compose FLAT
+  `258 → 260 ns` across 1..64 (the 3× flatness law);
+- the allocation census: compose **1280 events / 253952 B over 256
+  calls** (exactly the desktop's 1,280 — 5 events/992 B per call,
+  deterministic, debug ≡ release); the reparent service op
+  494 events / 52598 B over 8 ops (the run-movable class, tilde-read).
+
+**The pre-continuous-drag finding (ruling).** The compose walk's 5
+events/992 B per call is the chain-Vec growth ladder: a future
+continuous-drag path that composes per pointer-event would pay it per
+event. Any cached/reused-chain redesign is OWNER-GATED — B3 changes
+zero production bytes (the census is the recorded input, not a
+permission slip).
+
+**The options returned for the future reparent rule (each with its
+counterexample — the charter's RETURN; NONE ratified here):**
+
+- **Option A — no magnitude threshold (the status quo).** The
+  legitimate range reaches 0.5 local scale / 1.0 local orientation;
+  any magnitude cutoff below those refuses legitimate reparents.
+  Counterexample: the owner's uniform control (an exact 1→2 uniform
+  change, world preserved) and quarter-turn control (exact, world
+  preserved exactly) both read as "large errors".
+- **Option B — a scale-ratio cutoff.** REJECTED BY MEASUREMENT: the
+  units sweep proves the diagnostic's normalized figures are
+  units-INVARIANT (0.6 at every k; the boundary residue k-invariant),
+  so scale magnitude carries NO representability signal. A ratio
+  cutoff refuses legitimate unit changes (an mm↔m scene pair at
+  k = 2⁻³⁴ reparents with the world preserved exactly) while missing
+  the true boundary at ratio 1 (the (2,1,1) parent). The prior
+  condition-table witness already falsified the determinant-floor
+  variant of the same idea (a well-conditioned uniform 0.2 scale,
+  det 0.008, falsely refused).
+- **Option C — the shear predicate (the true boundary).** The
+  non-representable class is exactly the sheared candidate local:
+  T·R·S cannot hold shear, and the un-holdable shear reappears in the
+  world through any non-uniform ancestor scale (measured 0.6 → world
+  0.26/0.25/0.6). A future rule would bound the candidate-local shear
+  at an owner-ruled tolerance; the calibration inputs are these
+  measured figures (0.6 = the boundary's face; the representable
+  controls and the actual pitch singularities read ≤ f32 noise
+  ~2e-7). Counterexample bounding any threshold near zero: the actual
+  pitch singularities and their 1e-3 neighbors round-trip at f32
+  noise — a tolerance below ~1e-3 would refuse legitimate
+  near-singular reparents.
+
+**Recommendation (for the owner's later ruling, not implemented):**
+Option C at a tolerance well above the f32 noise floor and well below
+the measured 0.6 boundary, fed by these figures; until ruled, Option
+A stands (no threshold — the production reparent recomputes
+translation only, exactly as before).
+
+**Gates (all at the lane head `b5bfca26`, jobs=4, target
+`/tmp/opencode/target-num`).** `cargo fmt --check` clean; clippy ×3
+the workflow's verbatim legs (`--workspace --all-targets` /
+`-p engine-slice --no-default-features --features sqlite
+--all-targets` / `-p engine-slice --no-default-features --features
+presentation --lib --bins`, all `-D warnings`) all 0; slice lib
+709/0/3 (count UNMOVED — the new arms extend the existing
+`trsexp_redo_the_owners_three_analytic_controls`); the trs battery
+18/18 debug AND release; the sqlite headless leg 0 failures; both
+RUSTDOCFLAGS=`-D warnings` doc legs 0; the docs gate all green; the
+count selftest all green.
+
+**Counts (the lease, MEASURED with the workflow's verbatim g1 command
+pair + its own awk at the lane head; log
+`num-evidence/g1-measured-at-head.log`): g1 1127 passed / 59 ignored
+/ 65 result lines, ZERO failures, both cargo legs exit 0,
+render_mip_levels present — UNMOVED against main's 1127/59/65 (Win
+1121 / heavy 1490 unchanged; #317/#318 compose separately as
+measured by their own lanes).** No pin move required; the workflow is
+untouched by this lane.
