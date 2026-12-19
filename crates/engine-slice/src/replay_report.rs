@@ -1339,3 +1339,713 @@ pub(crate) fn load_and_admit(root: &Path) -> std::io::Result<Result<Report, Verd
 
     Ok(Ok(report))
 }
+
+// ------------------------------------------------------------------
+// The L5/L6 measured inventory (the C4 charter, the owner's
+// 2026-12-19 overnight handoff §4): the admission surfaces the
+// ratified restore-limits proposal left as its follow-up duty —
+// the report ingestion (`load_and_admit`'s whole-file read plus
+// the strict parse) and the asset digest reads (the whole-file
+// `fs::read` per manifest row) — measured across report lengths,
+// asset sizes, and asset counts varied INDEPENDENTLY, with
+// missing, malformed, truncated, and growing inputs witnessed.
+// The battery measures and prints (bytes, cold/warm latency, the
+// process peak); its ASSERTIONS pin the deterministic structure
+// (the closed-form row arithmetic, the typed refusal classes, the
+// whole-file coverage) — never a timing, never a pod-observational
+// value. The three `…candidate…` witnesses are the RED: the
+// observed unbounded behaviors converted into the FAILING
+// assertions the owner's ratified limits would satisfy (each
+// constant labeled CANDIDATE — the owner's to ratify; no limit is
+// imposed by this battery).
+// ------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    /// One scratch package root (removed on drop — nothing
+    /// persists; the s6_soak convention).
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let root = std::env::temp_dir().join(format!(
+                "replay-l5l6-{label}-{}-{}",
+                std::process::id(),
+                SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            ));
+            std::fs::create_dir_all(&root).unwrap();
+            Scratch(root)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The process's peak resident set (VmHWM where the OS exposes
+    /// it — PRINT-ONLY, never asserted: pod-observational, the E2
+    /// residency-witness law).
+    fn vm_hwm_kib() -> Option<u64> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        status.lines().find_map(|line| {
+            line.strip_prefix("VmHWM:").and_then(|rest| {
+                rest.trim()
+                    .strip_suffix("kB")
+                    .and_then(|kib| kib.trim().parse::<u64>().ok())
+            })
+        })
+    }
+
+    /// Deterministic probe bytes for a synthetic asset (a fixed
+    /// wrapping pattern — reproducible, no clocks, no RNG).
+    fn probe_bytes(seed: u8, len: usize) -> Vec<u8> {
+        (0..len)
+            .map(|offset| seed.wrapping_add(offset as u8))
+            .collect()
+    }
+
+    /// Writes `bytes` to `path` fully synced (the cold-measurement
+    /// discipline: the file is on disk before the first read).
+    fn write_synced(path: &Path, bytes: &[u8]) {
+        use std::io::Write;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let mut file = std::fs::File::create(path).unwrap();
+        file.write_all(bytes).unwrap();
+        file.sync_all().unwrap();
+    }
+
+    /// The median of an odd-length sample set (the warm-latency
+    /// statistic; the max rides the printed row as the observed
+    /// tail).
+    fn median_of(samples: &mut [u128]) -> u128 {
+        samples.sort_unstable();
+        samples[samples.len() / 2]
+    }
+
+    /// The digit count of `n` in decimal (the tick-row closed
+    /// form's only variable).
+    fn digits_of(mut n: u64) -> u64 {
+        let mut digits = 1;
+        while n >= 10 {
+            n /= 10;
+            digits += 1;
+        }
+        digits
+    }
+
+    /// The snapshot row every synthetic package carries (the f32
+    /// bit-pattern form: three zero-translation axes — finite by
+    /// construction, the R02 admission's floor).
+    const SNAPSHOT_ROW: &str = "snapshot: crate-translation 00000000 00000000 00000000\n";
+
+    /// The report's exact byte closed form, derived from the format
+    /// spec: the fixed head, `asset: ` + name + ` sha256=` + 64
+    /// hex + newline per manifest row, the snapshot row, one
+    /// segment row, `56 + digits(t)` per tick row (`tick: ` +
+    /// number + ` trace=` + 16 + ` dynamics=` + 16 + newline), and
+    /// the pad row when one is streamed. Asserted against the file
+    /// on disk — the arithmetic a future limit's compatibility
+    /// argument stands on.
+    fn expected_report_len(ticks: u64, assets: &[(&str, usize)], pad_len: usize) -> usize {
+        let head = format!(
+            "postrust-replay-report\nformat: {REPORT_FORMAT_VERSION}\n\
+             build: engine-slice/{}\n{}\n\
+             cadence: scripted hz={}\ntrace-algo: {TRACE_ALGO}\n\
+             dynamics-algo: {DYNAMICS_ALGO}\ntotal-ticks: {ticks}\n",
+            env!("CARGO_PKG_VERSION"),
+            revision_line(),
+            crate::player_demo::DEMO_TICK_HZ
+        )
+        .len();
+        let mut total = head;
+        for (name, _) in assets {
+            total += "asset: ".len() + name.len() + " sha256=".len() + 64 + 1;
+        }
+        total += SNAPSHOT_ROW.len();
+        total += segment_line(ticks, intent(0, 0, false, false)).len();
+        for tick in 1..=ticks {
+            total += (56 + digits_of(tick)) as usize;
+        }
+        if pad_len > 0 {
+            total += "pad: ".len() + pad_len + 1;
+        }
+        total
+    }
+
+    /// Synthesizes one ADMISSIBLE package for the inventory: this
+    /// build's GENUINE stamps (the recorder's own `revision_line`),
+    /// `ticks` shape-valid fake tick rows, `assets` written under
+    /// `inputs/` with their true digests in the manifest, and
+    /// `pad_len` bytes of trailing junk past the tick table. The
+    /// admission ladder passes exactly as the recorder's own
+    /// package would (the digests are real, the stamps genuine);
+    /// the tick rows are fakes the REPLAY would refuse at tick 1 —
+    /// this battery measures the admission surfaces, never the
+    /// replay. The pad is STREAMED to the file in fixed chunks —
+    /// the synthesis never holds it whole, so the only whole-file
+    /// allocation at these sizes is the LOAD's own read (the
+    /// measurement's isolation discipline). Returns the report's
+    /// byte length.
+    fn synth_package(root: &Path, ticks: u64, assets: &[(&str, usize)], pad_len: usize) -> usize {
+        let mut report = String::new();
+        report.push_str(REPORT_HEADER);
+        report.push('\n');
+        report.push_str(&format!("format: {REPORT_FORMAT_VERSION}\n"));
+        report.push_str(&format!(
+            "build: engine-slice/{}\n",
+            env!("CARGO_PKG_VERSION")
+        ));
+        report.push_str(&revision_line());
+        report.push('\n');
+        report.push_str(&format!(
+            "cadence: scripted hz={}\n",
+            crate::player_demo::DEMO_TICK_HZ
+        ));
+        report.push_str(&format!("trace-algo: {TRACE_ALGO}\n"));
+        report.push_str(&format!("dynamics-algo: {DYNAMICS_ALGO}\n"));
+        report.push_str(&format!("total-ticks: {ticks}\n"));
+        for (name, size) in assets {
+            let bytes = probe_bytes(name.len() as u8, *size);
+            write_synced(&root.join(INPUTS_DIR).join(name), &bytes);
+            report.push_str(&format!("asset: {name} sha256={}\n", sha256_hex(&bytes)));
+        }
+        report.push_str(SNAPSHOT_ROW);
+        report.push_str(&segment_line(ticks, intent(0, 0, false, false)));
+        for tick in 1..=ticks {
+            report.push_str(&format!(
+                "tick: {tick} trace=0123456789abcdef dynamics=fedcba9876543210\n"
+            ));
+        }
+        if pad_len == 0 {
+            write_synced(&root.join(REPORT_FILE), report.as_bytes());
+            return report.len();
+        }
+        // The streamed pad: one giant trailing line (any line past
+        // the tick table is the same typed refusal; the streaming
+        // keeps the synthesis's own peak at one chunk).
+        use std::io::Write;
+        let mut file = std::fs::File::create(root.join(REPORT_FILE)).unwrap();
+        file.write_all(report.as_bytes()).unwrap();
+        file.write_all(b"pad: ").unwrap();
+        let chunk = [b'a'; 1 << 20];
+        let mut remaining = pad_len;
+        while remaining > 0 {
+            let take = remaining.min(chunk.len());
+            file.write_all(&chunk[..take]).unwrap();
+            remaining -= take;
+        }
+        file.write_all(b"\n").unwrap();
+        file.sync_all().unwrap();
+        report.len() + "pad: ".len() + pad_len + 1
+    }
+
+    /// THE REPORT-INGESTION LADDER: the admission cost of the
+    /// report itself, measured across a 100× length range with
+    /// every other dimension FIXED (one 64 KiB asset, no pad) —
+    /// bytes, cold (first read after the synced write) and warm
+    /// (median of seven) latency, and the process peak printed per
+    /// rung. The closed-form row arithmetic and the deterministic
+    /// re-parse equality are ASSERTED; the growing-input behavior
+    /// (the same root rewritten at twice the ticks re-admits) is
+    /// witnessed at the ladder's top. Cold means first-touch in
+    /// this process on a freshly synced file — the pod cannot force
+    /// a page-cache eviction (the disclosed observational limit;
+    /// the warm median is the steady-state statistic).
+    #[test]
+    fn the_report_ingestion_ladder_is_measured() {
+        for &ticks in &[210u64, 2_100, 21_000] {
+            let root = Scratch::new("ingest");
+            let assets = [("probe/asset.bin", 65_536usize)];
+            let report_len = synth_package(root.path(), ticks, &assets, 0);
+            assert_eq!(
+                report_len,
+                expected_report_len(ticks, &assets, 0),
+                "the report's bytes follow the format's closed form"
+            );
+            assert_eq!(
+                std::fs::metadata(root.path().join(REPORT_FILE))
+                    .unwrap()
+                    .len() as usize,
+                report_len,
+                "the file on disk carries exactly the composed bytes"
+            );
+
+            let hwm_before = vm_hwm_kib();
+            let started = Instant::now();
+            let first = load_and_admit(root.path()).unwrap();
+            let cold_ns = started.elapsed().as_nanos();
+            let hwm_after = vm_hwm_kib();
+            let first = first.expect("the synthetic package admits (real digests, genuine stamps)");
+            let second = load_and_admit(root.path())
+                .unwrap()
+                .expect("the second load admits too");
+            assert_eq!(
+                first, second,
+                "two loads of the same report parse byte-equal (the determinism floor)"
+            );
+            let mut warm = [0u128; 7];
+            for sample in &mut warm {
+                let started = Instant::now();
+                let _ = load_and_admit(root.path()).unwrap();
+                *sample = started.elapsed().as_nanos();
+            }
+            let warm_median = median_of(&mut warm);
+            println!(
+                "L5 report-ingest ladder: ticks={ticks} bytes={report_len} \
+                 cold={cold_ns}ns warm-median={warm_median}ns \
+                 warm-per-row={}ns hwm {hwm_before:?} -> {hwm_after:?} KiB",
+                warm_median / ticks as u128
+            );
+        }
+
+        // THE GROWING INPUT: the same root rewritten at twice the
+        // ladder's top ticks re-admits — the read takes whatever
+        // length is present at call time, whole (the measured
+        // current truth; no bound exists).
+        let root = Scratch::new("growing");
+        let assets = [("probe/asset.bin", 65_536usize)];
+        synth_package(root.path(), 21_000, &assets, 0);
+        let short_started = Instant::now();
+        let short = load_and_admit(root.path()).unwrap();
+        let short_ns = short_started.elapsed().as_nanos();
+        assert!(short.is_ok(), "the 21,000-tick package admits");
+        synth_package(root.path(), 42_000, &assets, 0);
+        let long_started = Instant::now();
+        let long = load_and_admit(root.path()).unwrap();
+        let long_ns = long_started.elapsed().as_nanos();
+        assert!(long.is_ok(), "the grown 42,000-tick package admits");
+        println!(
+            "L5 growing input: 21,000 ticks -> {short_ns}ns, grown to 42,000 \
+             -> {long_ns}ns (the read follows the file's present length)"
+        );
+    }
+
+    /// RED (the C4 charter's discipline — the observed behavior
+    /// converted into the failing assertion the owner's ratified
+    /// limit would satisfy; every constant here is a CANDIDATE the
+    /// proposal returns for ratification, never an imposed limit):
+    /// a report padded past the candidate 16 MiB ceiling refuses
+    /// BEFORE its content is read or held — the process peak stays
+    /// under the ceiling across the refusal. FAILS at the base: the
+    /// read is whole-file and unbounded before the parse, so the
+    /// 64 MiB pad is read and held in full first (the L2
+    /// whole-file-read defect class, at the report door).
+    #[test]
+    fn l5_candidate_the_padded_report_read_is_ceiling_bounded() {
+        const CANDIDATE_REPORT_CEILING_BYTES: usize = 16 * 1024 * 1024;
+        let root = Scratch::new("padded-candidate");
+        let assets = [("probe/asset.bin", 65_536usize)];
+        synth_package(root.path(), 210, &assets, 64 * 1024 * 1024);
+        let hwm_before = vm_hwm_kib();
+        let admitted = load_and_admit(root.path()).unwrap();
+        let hwm_after = vm_hwm_kib();
+        let verdict = admitted.expect_err("the padded report refuses at admission");
+        assert!(
+            matches!(
+                verdict,
+                Verdict::Schema {
+                    detail: SchemaRefusal::Malformed { .. }
+                }
+            ),
+            "the trailing pad refuses typed at the strict parse"
+        );
+        let delta = hwm_after
+            .unwrap_or(0)
+            .saturating_sub(hwm_before.unwrap_or(0));
+        assert!(
+            (delta as usize) < CANDIDATE_REPORT_CEILING_BYTES / 1024,
+            "the CANDIDATE L5 shape: the refusal holds at most the candidate \
+             ceiling in peak (measured delta {delta} KiB; single-threaded \
+             invocation, the RED's disclosed condition)"
+        );
+    }
+
+    /// THE ASSET-DIGEST LADDER: the admission cost of the asset
+    /// reads, measured across SIZES (64 KiB → 32 MiB, one asset,
+    /// the report's own bytes byte-identical across the size rungs
+    /// — the independence proof) and COUNTS (1 → 256 assets of
+    /// 4 KiB); the whole-file coverage is PROVEN deterministically
+    /// at the ladder's top (a flipped LAST byte refuses the digest
+    /// — a partial read could not see it). The measurements print;
+    /// the coverage and independence bite.
+    #[test]
+    fn the_asset_digest_ladder_is_measured_and_covers_every_byte() {
+        let mut first_report_len = None;
+        for &size in &[65_536usize, 1 << 20, 8 << 20, 32 << 20] {
+            let root = Scratch::new("asset-size");
+            let assets = [("probe/asset.bin", size)];
+            let report_len = synth_package(root.path(), 210, &assets, 0);
+            if let Some(previous) = first_report_len {
+                assert_eq!(
+                    report_len, previous,
+                    "the report's bytes are identical across asset-size rungs \
+                     (the dimensions vary independently)"
+                );
+            } else {
+                first_report_len = Some(report_len);
+            }
+            let hwm_before = vm_hwm_kib();
+            let started = Instant::now();
+            let admitted = load_and_admit(root.path()).unwrap();
+            let cold_ns = started.elapsed().as_nanos();
+            let hwm_after = vm_hwm_kib();
+            assert!(admitted.is_ok(), "the true digest admits the asset");
+            let mut warm = [0u128; 7];
+            for sample in &mut warm {
+                let started = Instant::now();
+                let _ = load_and_admit(root.path()).unwrap();
+                *sample = started.elapsed().as_nanos();
+            }
+            let warm_median = median_of(&mut warm);
+            println!(
+                "L6 asset-size ladder: size={size} B cold={cold_ns}ns \
+                 warm-median={warm_median}ns warm-per-MiB={}ns \
+                 hwm {hwm_before:?} -> {hwm_after:?} KiB",
+                warm_median * 1_048_576 / size.max(1) as u128
+            );
+        }
+
+        for &count in &[1usize, 16, 256] {
+            let root = Scratch::new("asset-count");
+            let names: Vec<String> = (0..count)
+                .map(|index| format!("probe/asset-{index:03}.bin"))
+                .collect();
+            let assets: Vec<(&str, usize)> =
+                names.iter().map(|name| (name.as_str(), 4_096)).collect();
+            synth_package(root.path(), 210, &assets, 0);
+            let started = Instant::now();
+            let admitted = load_and_admit(root.path()).unwrap();
+            let cold_ns = started.elapsed().as_nanos();
+            assert!(admitted.is_ok(), "every true digest admits");
+            let mut warm = [0u128; 7];
+            for sample in &mut warm {
+                let started = Instant::now();
+                let _ = load_and_admit(root.path()).unwrap();
+                *sample = started.elapsed().as_nanos();
+            }
+            let warm_median = median_of(&mut warm);
+            println!(
+                "L6 asset-count ladder: count={count} x 4,096 B cold={cold_ns}ns \
+                 warm-median={warm_median}ns warm-per-asset={}ns",
+                warm_median / count as u128
+            );
+        }
+
+        // THE WHOLE-FILE COVERAGE TEETH: flip the LAST byte of the
+        // 32 MiB asset — the digest mismatch refuses typed with the
+        // flipped bytes' own digest (proof the read covers every
+        // byte; a truncated read could not see the last one).
+        let root = Scratch::new("asset-flip");
+        let assets = [("probe/asset.bin", 32 << 20)];
+        synth_package(root.path(), 210, &assets, 0);
+        let path = root.path().join(INPUTS_DIR).join("probe/asset.bin");
+        let original = std::fs::read(&path).unwrap();
+        let mut flipped = original.clone();
+        let last = flipped.len() - 1;
+        flipped[last] = flipped[last].wrapping_add(1);
+        write_synced(&path, &flipped);
+        let verdict = load_and_admit(root.path())
+            .unwrap()
+            .expect_err("the flipped last byte refuses the digest");
+        match verdict {
+            Verdict::Asset {
+                name,
+                expected,
+                actual,
+            } => {
+                assert_eq!(name, "probe/asset.bin");
+                assert_eq!(
+                    expected,
+                    sha256_hex(&original),
+                    "the manifest carries the original bytes' digest"
+                );
+                assert_eq!(
+                    actual,
+                    AssetActual::Digest(sha256_hex(&flipped)),
+                    "the refusal carries the flipped bytes' own digest — the \
+                     read covered the file's last byte"
+                );
+            }
+            other => panic!("the flipped byte refuses as Asset, not {other:?}"),
+        }
+    }
+
+    /// RED (CANDIDATE L6 — the owner's to ratify): an asset larger
+    /// than the candidate 64 MiB per-file cap (the PRCOOK02-
+    /// consistent number) refuses typed at admission BEFORE its
+    /// bytes are read or held. FAILS at the base: every asset is
+    /// read whole — the 80 MiB probe reads, hashes, and admits.
+    #[test]
+    fn l6_candidate_an_oversize_asset_refuses_before_the_read() {
+        const CANDIDATE_ASSET_CAP_BYTES: usize = 64 * 1024 * 1024;
+        let root = Scratch::new("oversize-candidate");
+        let assets = [("probe/oversize.bin", 80 << 20)];
+        synth_package(root.path(), 210, &assets, 0);
+        let hwm_before = vm_hwm_kib();
+        let admitted = load_and_admit(root.path()).unwrap();
+        let hwm_after = vm_hwm_kib();
+        let verdict = admitted.expect_err(
+            "the CANDIDATE L6 shape: an asset past the candidate per-file cap \
+             refuses typed at admission",
+        );
+        assert!(
+            matches!(verdict, Verdict::Asset { .. }),
+            "the oversize refusal is the Asset verdict class"
+        );
+        let delta = hwm_after
+            .unwrap_or(0)
+            .saturating_sub(hwm_before.unwrap_or(0));
+        assert!(
+            (delta as usize) < CANDIDATE_ASSET_CAP_BYTES / 1024,
+            "the CANDIDATE L6 shape: the oversize asset is never held whole \
+             (measured delta {delta} KiB; single-threaded invocation, the \
+             RED's disclosed condition)"
+        );
+    }
+
+    /// THE FAILURE-CLASS FLOOR (the proposal's compatibility
+    /// argument): a missing report is the io error the door's own
+    /// contract names; a malformed mid-table row and a truncated
+    /// tick table refuse typed naming the exact line; a non-UTF-8
+    /// report is the read's own InvalidData; a missing, unreadable,
+    /// or digest-mismatched asset is the typed Asset verdict with
+    /// its actual word. Every class asserted exactly — the ladder
+    /// the ratified limits must keep class-for-class.
+    #[test]
+    fn the_inventory_failure_classes_are_typed_and_preserved() {
+        // A missing report: the package is not a report (the door's
+        // own contract — an io error, not a verdict).
+        let root = Scratch::new("missing-report");
+        let error = load_and_admit(root.path()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+
+        // A malformed mid-table row: the strict parse names the
+        // line and the field.
+        let root = Scratch::new("malformed-row");
+        let assets = [("probe/asset.bin", 4_096usize)];
+        synth_package(root.path(), 210, &assets, 0);
+        let text = std::fs::read_to_string(root.path().join(REPORT_FILE)).unwrap();
+        let doctored = text.replacen(" trace=", " trac=", 1);
+        assert_ne!(text, doctored, "the doctoring found its target");
+        write_synced(&root.path().join(REPORT_FILE), doctored.as_bytes());
+        let verdict = load_and_admit(root.path())
+            .unwrap()
+            .expect_err("the malformed row refuses");
+        match verdict {
+            Verdict::Schema {
+                detail: SchemaRefusal::Malformed { line },
+            } => {
+                assert_eq!(
+                    line.line_number,
+                    text.lines()
+                        .take_while(|line| !line.starts_with("tick: 1 "))
+                        .count()
+                        + 1,
+                    "the refusal names the doctored row's own line"
+                );
+                assert!(
+                    line.reason.contains("trace"),
+                    "the refusal names the missing field: {}",
+                    line.reason
+                );
+            }
+            other => panic!("the malformed row refuses as Schema, not {other:?}"),
+        }
+
+        // A truncated tick table: cut at a row boundary — the M1
+        // count guard refuses the total-ticks CLAIM against the
+        // remaining lines BEFORE any row is parsed or the tick
+        // vector is reserved (the existing typed refusal, naming
+        // the claim's own line).
+        let root = Scratch::new("truncated");
+        synth_package(root.path(), 210, &assets, 0);
+        let text = std::fs::read_to_string(root.path().join(REPORT_FILE)).unwrap();
+        let cut = text
+            .lines()
+            .take_while(|line| !line.starts_with("tick: 106 "))
+            .count();
+        let truncated: String = text.lines().take(cut).collect::<Vec<_>>().join("\n");
+        write_synced(&root.path().join(REPORT_FILE), truncated.as_bytes());
+        let verdict = load_and_admit(root.path())
+            .unwrap()
+            .expect_err("the truncated table refuses");
+        match verdict {
+            Verdict::Schema {
+                detail: SchemaRefusal::Malformed { line },
+            } => {
+                // The total-ticks line's own 1-based number (the
+                // claim the guard refuses).
+                assert_eq!(line.line_number, 8);
+                assert!(
+                    line.reason
+                        .contains("the total tick count exceeds the report's remaining lines"),
+                    "the refusal names the over-claimed total: {}",
+                    line.reason
+                );
+            }
+            other => panic!("the truncation refuses as Schema, not {other:?}"),
+        }
+
+        // A non-UTF-8 report: the whole-file read's own InvalidData
+        // (the current class — witnessed for the inventory).
+        let root = Scratch::new("non-utf8");
+        synth_package(root.path(), 210, &assets, 0);
+        let mut bytes = std::fs::read(root.path().join(REPORT_FILE)).unwrap();
+        bytes[64] = 0xff;
+        write_synced(&root.path().join(REPORT_FILE), &bytes);
+        let error = load_and_admit(root.path()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+
+        // A missing asset: the typed Missing word.
+        let root = Scratch::new("asset-missing");
+        synth_package(root.path(), 210, &[("probe/gone.bin", 4_096)], 0);
+        std::fs::remove_file(root.path().join(INPUTS_DIR).join("probe/gone.bin")).unwrap();
+        let verdict = load_and_admit(root.path())
+            .unwrap()
+            .expect_err("the missing asset refuses");
+        assert_eq!(
+            verdict,
+            Verdict::Asset {
+                name: "probe/gone.bin".to_owned(),
+                expected: sha256_hex(&probe_bytes(b"probe/gone.bin".len() as u8, 4_096)),
+                actual: AssetActual::Missing,
+            }
+        );
+
+        // An unreadable asset (a directory standing where the file
+        // belongs): the typed Unreadable word.
+        let root = Scratch::new("asset-unreadable");
+        synth_package(root.path(), 210, &[("probe/blocked.bin", 4_096)], 0);
+        let blocked = root.path().join(INPUTS_DIR).join("probe/blocked.bin");
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        let verdict = load_and_admit(root.path())
+            .unwrap()
+            .expect_err("the unreadable asset refuses");
+        assert!(matches!(
+            verdict,
+            Verdict::Asset {
+                actual: AssetActual::Unreadable,
+                ..
+            }
+        ));
+    }
+
+    /// THE SEEK'S REPEATED PACKAGE WORK (the C2 bridge
+    /// measurement): every `verify_seek` re-runs the WHOLE
+    /// admission this battery measures — the report read, the
+    /// strict parse, EVERY asset digest — and re-enumerates the
+    /// checkpoint directory, before any anchor is touched. Measured
+    /// on the genuine canonical package (a deterministic Match seek
+    /// to 200 from the retained boundary 180) across an injected
+    /// foreign population, and on a synthetic package whose ONE
+    /// asset varies 64 KiB → 32 MiB (the asset re-hash share of
+    /// every seek). The verdicts are asserted; the costs print (the
+    /// repeated-work inventory the timeline design must not
+    /// multiply).
+    #[test]
+    fn the_seek_repeats_the_whole_admission_per_call() {
+        use crate::replay_checkpoint::{CHECKPOINT_DIR, SeekVerdict, verify_seek};
+
+        // The genuine package: the seek to 200 anchors at the
+        // retained boundary 180 and replays 20 rows — Match.
+        let root = Scratch::new("seek-genuine");
+        record_canonical_package(root.path()).expect("the canonical package records");
+        let verdict = verify_seek(root.path(), 200).expect("the package reads");
+        match &verdict {
+            SeekVerdict::Match {
+                sought_tick,
+                from_checkpoint,
+                replayed_ticks,
+                ..
+            } => {
+                assert_eq!(*sought_tick, 200);
+                assert_eq!(*from_checkpoint, 180, "the nearest retained boundary");
+                assert_eq!(*replayed_ticks, 20);
+            }
+            other => panic!("the genuine seek matches (got {:?})", other.output_lines()),
+        }
+        let mut warm = [0u128; 7];
+        for sample in &mut warm {
+            let started = Instant::now();
+            let _ = verify_seek(root.path(), 200).unwrap();
+            *sample = started.elapsed().as_nanos();
+        }
+        let genuine_median = median_of(&mut warm);
+
+        // The same seek with 2,000 unrelated entries injected into
+        // the checkpoint directory (the enumeration share of every
+        // seek — the listing re-walks the population per call).
+        let dir = root.path().join(CHECKPOINT_DIR);
+        for index in 0..2_000 {
+            std::fs::write(dir.join(format!("foreign-{index}.txt")), b"unrelated").unwrap();
+        }
+        let verdict = verify_seek(root.path(), 200).expect("the crowded package reads");
+        assert_eq!(
+            verdict.exit_code(),
+            0,
+            "the foreign entries never enter the seek"
+        );
+        let mut warm = [0u128; 7];
+        for sample in &mut warm {
+            let started = Instant::now();
+            let _ = verify_seek(root.path(), 200).unwrap();
+            *sample = started.elapsed().as_nanos();
+        }
+        let crowded_median = median_of(&mut warm);
+
+        // The synthetic package: the admission's asset share, at
+        // 64 KiB and 32 MiB (the report is shape-valid fakes; the
+        // seek diverges at the first replayed tick — AFTER the
+        // whole admission ran, which is the measured surface).
+        let mut small_median = 0u128;
+        let mut large_median = 0u128;
+        for &(size, is_large) in &[(65_536usize, false), (32 << 20, true)] {
+            let root = Scratch::new("seek-synth");
+            let assets = [("probe/asset.bin", size)];
+            synth_package(root.path(), 210, &assets, 0);
+            let verdict = verify_seek(root.path(), 100).unwrap();
+            match &verdict {
+                SeekVerdict::Execution { first_tick, .. } => {
+                    assert_eq!(*first_tick, 1, "the fake digests diverge at tick 1");
+                }
+                other => panic!(
+                    "the synthetic seek diverges at the first replayed tick \
+                     (got {:?})",
+                    other.output_lines()
+                ),
+            }
+            let mut warm = [0u128; 7];
+            for sample in &mut warm {
+                let started = Instant::now();
+                let _ = verify_seek(root.path(), 100).unwrap();
+                *sample = started.elapsed().as_nanos();
+            }
+            if is_large {
+                large_median = median_of(&mut warm);
+            } else {
+                small_median = median_of(&mut warm);
+            }
+        }
+        println!(
+            "L5 seek repeated-work: genuine-seek warm-median={genuine_median}ns; \
+             +2,000 foreign entries -> {crowded_median}ns; synthetic admission \
+             64 KiB asset -> {small_median}ns vs 32 MiB asset -> {large_median}ns \
+             (every seek re-reads the report, re-hashes every asset, and \
+             re-walks the checkpoint directory)"
+        );
+    }
+}

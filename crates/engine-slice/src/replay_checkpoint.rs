@@ -2586,4 +2586,207 @@ mod tests {
             claim("<!-- drift-check: worst-seek-in-window -->", 2),
         )
     }
+
+    // ------------------------------------------------------------------
+    // The L5/L6 measured inventory (the C4 charter, the owner's
+    // 2026-12-19 overnight handoff §4): the checkpoint-directory
+    // surface the ratified restore-limits proposal left as its
+    // follow-up duty — `retained_checkpoints`'s enumeration and
+    // sort over the directory's WHOLE population (engine-owned
+    // names and UNRELATED foreign entries varied independently).
+    // Measurements print (cold/warm latency); the assertions pin
+    // the deterministic structure (the sorted selection, the
+    // ownership predicate, the typed classes) — never a timing,
+    // never a pod-observational value. The `…candidate…` witness
+    // is the RED: the observed O(unrelated) enumeration converted
+    // into the failing assertion a ratified bound would satisfy
+    // (the constant labeled CANDIDATE — the owner's to ratify; no
+    // limit is imposed by this battery).
+    // ------------------------------------------------------------------
+
+    use std::time::Instant;
+
+    /// The median of an odd-length sample set (the warm-latency
+    /// statistic; the ladder prints it per rung).
+    fn median_of(samples: &mut [u128]) -> u128 {
+        samples.sort_unstable();
+        samples[samples.len() / 2]
+    }
+
+    /// The scratch listing ladder's foreign-file byte payload (the
+    /// name is the only thing the listing reads — the bytes are
+    /// inert filler).
+    const LISTING_FILLER: &[u8] = b"unrelated";
+
+    /// Creates `count` engine-owned checkpoint names at SHUFFLED
+    /// boundary ticks (a deterministic stride — no RNG, no clocks;
+    /// the creation order must not be the sorted order the listing
+    /// must produce) plus `foreign` unrelated files and one
+    /// unrelated subdirectory.
+    fn populate_listing_ladder(root: &Path, count: u64, foreign: usize) {
+        let dir = root.join(CHECKPOINT_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A coprime stride scatters the creation order across the
+        // tick range (7 is coprime to every ladder size used).
+        for index in 0..count {
+            let tick = (index * 7) % (count * 3) + 1;
+            std::fs::write(dir.join(format!("checkpoint-{tick}.bin")), LISTING_FILLER).unwrap();
+        }
+        for index in 0..foreign {
+            std::fs::write(dir.join(format!("foreign-{index}.txt")), LISTING_FILLER).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("foreign-directory")).unwrap();
+    }
+
+    /// THE LISTING LADDER: enumeration + sort cost against the
+    /// directory's own population — valid engine-owned names and
+    /// unrelated foreign entries varied INDEPENDENTLY; the sorted
+    /// selection asserted at every rung (foreign never selected,
+    /// ticks ascending, exactly the created set), the missing
+    /// directory and malformed-name classes asserted, the
+    /// duplicate-tick ambiguity OBSERVED (two engine-owned names
+    /// claiming one tick both enumerate — printed, never silently
+    /// resolved), and the ownership predicate's reset behavior
+    /// re-proven (foreign survive, owned pruned). Cold means
+    /// first-touch in this process on the freshly written
+    /// directory; warm is the median of seven (the pod cannot
+    /// force a dentry-cache eviction — the disclosed observational
+    /// limit).
+    #[test]
+    fn the_checkpoint_listing_ladder_is_measured() {
+        // A missing checkpoint directory is the empty listing (the
+        // below-window seek's own anchor law).
+        let root = fresh_dir("l5l6-missing-dir");
+        assert!(
+            retained_checkpoints(&root).is_empty(),
+            "a package without checkpoints lists nothing"
+        );
+
+        for &(valid, foreign) in &[(5u64, 0usize), (5, 2_000), (2_000, 0), (2_000, 2_000)] {
+            let root = fresh_dir("l5l6-listing");
+            populate_listing_ladder(&root, valid, foreign);
+            let started = Instant::now();
+            let listed = retained_checkpoints(&root);
+            let cold_ns = started.elapsed().as_nanos();
+            // The sorted selection: exactly the created ticks,
+            // ascending, foreign never selected.
+            let mut expected: Vec<u64> = (0..valid)
+                .map(|index| (index * 7) % (valid * 3) + 1)
+                .collect();
+            expected.sort_unstable();
+            expected.dedup();
+            assert_eq!(
+                listed, expected,
+                "the listing returns exactly the engine-owned ticks, sorted \
+                 (foreign entries never selected)"
+            );
+            let mut warm = [0u128; 7];
+            for sample in &mut warm {
+                let started = Instant::now();
+                let _ = retained_checkpoints(&root);
+                *sample = started.elapsed().as_nanos();
+            }
+            let warm_median = median_of(&mut warm);
+            println!(
+                "L5 listing ladder: valid={valid} foreign={foreign} \
+                 cold={cold_ns}ns warm-median={warm_median}ns \
+                 warm-per-entry={}ns",
+                warm_median / (valid as u128 + foreign as u128 + 2)
+            );
+        }
+
+        // Malformed names are not engine-owned (the ownership
+        // predicate's grammar: `checkpoint-<u64>.bin` exactly).
+        let root = fresh_dir("l5l6-malformed-names");
+        let dir = root.join(CHECKPOINT_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "checkpoint-x.bin",
+            "checkpoint-1.txt",
+            "CHECKPOINT-2.BIN",
+            "checkpoint-.bin",
+            "checkpoint.bin",
+            "checkpoint-3.bin.bak",
+        ] {
+            std::fs::write(dir.join(name), LISTING_FILLER).unwrap();
+        }
+        assert!(
+            retained_checkpoints(&root).is_empty(),
+            "no malformed name is engine-owned"
+        );
+
+        // THE DUPLICATE-TICK AMBIGUITY (observed for the proposal,
+        // never silently resolved here): the name grammar accepts
+        // leading zeros, so two engine-owned names can claim one
+        // tick — both enumerate, and the listing carries the tick
+        // twice. The recorder never writes this shape; a hostile or
+        // hand-edited directory can.
+        let root = fresh_dir("l5l6-duplicate-tick");
+        let dir = root.join(CHECKPOINT_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("checkpoint-7.bin"), LISTING_FILLER).unwrap();
+        std::fs::write(dir.join("checkpoint-007.bin"), LISTING_FILLER).unwrap();
+        assert_eq!(
+            retained_checkpoints(&root),
+            vec![7, 7],
+            "both engine-owned spellings of tick 7 enumerate (the ambiguity \
+             the proposal must rule on)"
+        );
+
+        // The ownership predicate's reset behavior re-proven beside
+        // the ladder: the reset removes EVERY engine-owned name
+        // (including a stale boundary) and preserves every foreign
+        // entry (the review round's finding C law).
+        let root = fresh_dir("l5l6-reset");
+        populate_listing_ladder(&root, 6, 3);
+        reset_checkpoint_dir(&root).unwrap();
+        assert!(
+            retained_checkpoints(&root).is_empty(),
+            "the reset removes every engine-owned name"
+        );
+        let dir = root.join(CHECKPOINT_DIR);
+        assert!(
+            dir.join("foreign-0.txt").is_file(),
+            "the reset preserves foreign files"
+        );
+        assert!(
+            dir.join("foreign-directory").is_dir(),
+            "the reset preserves foreign directories"
+        );
+    }
+
+    /// RED (the C4 charter's discipline — the observed behavior
+    /// converted into the failing assertion a ratified bound would
+    /// satisfy; the constant is a CANDIDATE the proposal returns
+    /// for ratification, never an imposed limit): the listing's
+    /// warm cost is FLAT in unrelated entries — at 2,000 foreign
+    /// files it stays within 3× the empty-directory cost. FAILS at
+    /// the base: the enumeration walks every entry the directory
+    /// carries (the O(unrelated) shape, AGENTS priority 3).
+    #[test]
+    fn candidate_the_listing_cost_is_flat_in_unrelated_entries() {
+        const CANDIDATE_FLATNESS_RATIO: u128 = 3;
+        let mut empty_median = 0u128;
+        let mut crowded_median = 0u128;
+        for &(valid, foreign, is_crowded) in &[(5u64, 0usize, false), (5, 2_000, true)] {
+            let root = fresh_dir("l5l6-flatness");
+            populate_listing_ladder(&root, valid, foreign);
+            let mut warm = [0u128; 7];
+            for sample in &mut warm {
+                let started = Instant::now();
+                let _ = retained_checkpoints(&root);
+                *sample = started.elapsed().as_nanos();
+            }
+            if is_crowded {
+                crowded_median = median_of(&mut warm);
+            } else {
+                empty_median = median_of(&mut warm);
+            }
+        }
+        assert!(
+            crowded_median <= empty_median * CANDIDATE_FLATNESS_RATIO,
+            "the CANDIDATE shape: the listing's warm cost is flat in unrelated \
+             entries (empty {empty_median}ns vs crowded {crowded_median}ns)"
+        );
+    }
 }
