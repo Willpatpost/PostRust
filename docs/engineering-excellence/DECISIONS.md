@@ -6495,6 +6495,18 @@ those stays owner-gated (the G01 §8/§9 law). The rulings:
    prototype is the correction; whether it (or G01 §4's option (a)
    per-material immutable shape) becomes the default is the owner's
    ruling on this comparison.
+   **[E3 disposition, 2026-12-19 — the owner's handoff-21814363
+   item-4 ruling] The residual is DISPOSITIONED UNDER B: the owner
+   ruled B (`PerMaterialSamplers`) the implementation DIRECTION —
+   under which every pass family follows the per-material table and
+   the strand defect is corrected (the E3 battery's pass-specific
+   witnesses: the shadowed deep wall SERVES under B, best ≥ 8,
+   while the landed default keeps the stranded best 0) — with the
+   production-default promotion DEFERRED to a separate sign-off, so
+   the LANDED design's residual STANDS as the shipped behavior
+   until that sign-off. Option (a) was never implemented and was
+   never the measured comparator; the comparator is B vs the landed
+   first-asset default. See `E3-SAMPLER-VALIDATION`.
 7. **THE COMPARISON'S MEASURED SHAPE (llvmpipe, correctness-class —
    never owner-hardware performance):** descriptor counts IDENTICAL
    (2 pools / 4 sets at attach; 7 pools / 22 sets after all four
@@ -6518,11 +6530,207 @@ those stays owner-gated (the G01 §8/§9 law). The rulings:
 on-disk artifact layout's ratification (ruling 1 — before ANY
 persistence or public contract); whether the per-material sampler
 shape becomes the default and in which form (option (b) as landed
-vs option (a) — ruling 6's comparison is the evidence); the
+vs option (a) — ruling 6's comparison is the evidence)
+**[E3 truth-up, 2026-12-19: RULED — B the direction, the promotion
+deferred + separate; option (a) never implemented, never the
+measured comparator — see `E3-SAMPLER-VALIDATION`]**; the
 migration ladder's remaining steps (the cooked-artifact READER's
 integration beyond the experimental entry; step 4's
 sampler-policy boundary); the street charter's authorization (G01
 §8 — untouched).
+
+
+## E3-SAMPLER-VALIDATION — B as the DIRECTION: the comparator relabeled, the pass-specific expected sampling, the forced-nearest negative controls, the cooked reload, and the separately-measured costs (2026-12-19, lane-recorded on `ee/sampler-validation`; the owner's handoff-21814363 item-4 ruling)
+
+**The directive** (the handoff's PART 2 E3, verbatim scope): "B as
+direction; default unchanged through compiler qualification; the
+comparator relabeled (B vs the actual first-asset default; option
+(a) named unimplemented); pass-specific expected sampling for
+plain/shadowed/reflected/skinned; stable assignments across
+reordered asset tables; forced-nearest negative controls; a real
+cooked reload; descriptor writes / live table storage / attachment
+cost / CPU+GPU frame tails measured separately." Owner-gated: the
+default promotion sign-off; the physical/owner-hardware evidence
+class. The arc: the measurement surface (the descriptor-write
+census + the live-table census as `AllocationStats` fields) → the
+RED (the forced-nearest negative control + the full battery) → the
+fix (the pre-RED corner.rs byte-identical) → this record.
+
+**Ruling 1 — THE COMPARATOR RELABELED.** The comparison's measured
+comparator is B (`PerMaterialSamplers`) against the LANDED
+first-asset default (`ImmutableFirstAsset`) — both in-tree since
+the COOK landing. G01 §4's option (a) (per-material immutable
+samplers baked at layout creation) was NEVER IMPLEMENTED and was
+never the measured comparator; §4, §9 and §10 now carry the E3
+truth-up, and the COOK entry's ruling 6 + owner-decisions
+paragraph carry the disposition brackets (originals preserved).
+The owner's ruling governs: B is the implementation DIRECTION, the
+production default promotion is a SEPARATE sign-off, and the
+landed default is unchanged by this lane (zero bytes of the
+default route moved — `attach_program` still delegates to
+`ImmutableFirstAsset`).
+
+**Ruling 2 — PASS-SPECIFIC EXPECTED SAMPLING, all four families,
+each at a COMPUTED pixel with the landed design's expectation
+carried as the negative arm or control** (the battery
+`sampler_b_pass_specific_expected_sampling_per_family`):
+- PLAIN (magnified): the pixel-art wall's straddle pixel samples
+  its OWN nearest policy EXACTLY under B (the lit oracle ±2;
+  measured [9,9,9,255] at the straddle, pair distance 160) while
+  the landed design BLENDS it (the first asset's trilinear) — and
+  wherever the policies coincide (the whole world-wall half of the
+  plain leg) the designs' plain captures agree with ZERO
+  differing pixels.
+- SHADOWED (deep, chain-clamped): B serves the chain (best
+  base-texel distance 9, asserted ≥ 8 in the runner) and the
+  landed family's shared nearest STRANDS it (best distance 0,
+  asserted ≤ 2 — the negative arm).
+- REFLECTED (wet, minified): the mirrored world-wall image
+  discriminates through the Schlick blend (B far from the landed
+  level-0 nearest — the captured pixel differs ≥ 8; the selector's
+  expected delta is the Schlick factor × the LOD-ROBUST margin,
+  floor 16, measured 0.37 × 105) while the mirrored PIXEL wall —
+  whose own policy IS nearest under both designs — agrees (≤ 4,
+  the control).
+- POPULATED (skinned, magnified): the npc torso's face straddles
+  discriminate (≥ 8; margin 49) and the STRUCTURAL control holds:
+  a texel-interior 3×3 neighborhood renders FLAT under the landed
+  nearest (spread [0,0,0,0]) while B's filtered sampling VARIES
+  across it (spread [24,35,24]) — the exact proxy-shaded value is
+  deliberately NOT pinned (the proxy skinned shader's own shading
+  terms are not this battery's oracle; the flat-vs-varying pair is
+  the sampling witness). The selector machinery (the straddle
+  fractions ≥ 0.52 for deterministic nearest picks, the wrap-correct
+  REPEAT tap indices, the LOD-robust margin sweep over the
+  generated chain) is pinned device-free by the pure battery
+  `the_pass_family_straddle_selectors_supply_discriminating_pixels`
+  (8 pure tests green).
+
+**Ruling 3 — STABLE ASSIGNMENTS ACROSS REORDERED ASSET TABLES.**
+The same comparison content under the swapped storage (pixel art
+first) with remapped material references renders BYTE-IDENTICAL
+captures through ALL FOUR pass families under B (262,144 B each,
+asserted per leg), with the census identical (samplers 3 — both
+policy samplers created; pools/sets/uploads/writes identical; the
+3-entry live table) and the deep strand law holding under both
+forms. The assignment is by MATERIAL (the texture's own plan),
+never by storage position — the storage order is invisible under
+B, where the landed design's swap changes every wall's filtering
+(the G01 order-B witness's law, unchanged).
+
+**Ruling 4 — THE FORCED-NEAREST NEGATIVE CONTROLS (the teeth).**
+The nearest-only mutation (the table selection ignoring each
+plan's filtering) FAILS EVERY APPLICABLE TEST: at the lane's RED
+commit (`487a7148`) the full render_mip_levels device suite exits
+101 with 5 failed / 3 passed — the three EXISTING per-material
+tests (the corrected-path witness's deep chain-served arm; the
+four-pass comparison's shadowed strand-flip) plus all three NEW E3
+witnesses fail; the three passing tests are the ordinary-attach
+tests that never exercise B (inapplicable by construction). The
+same probe at BASE main `1bd9fd6f` (a detached scratch clone, the
+one-hunk mutation, the log retained) fails the same two existing
+per-material tests — the teeth predate this lane and the new
+witnesses extend them to every family. The fix commit reverted
+the mutation (the pre-RED corner.rs byte-identical); the
+battery's ASSERTIONS are byte-identical across the RED and the
+fix (the fix additionally carries the clippy-driven selector
+plumbing refactor — no assertion moved).
+
+**Ruling 5 — A REAL COOKED RELOAD UNDER B.** The authoring half
+cooks the fixture's three swatches to real files (the E2-hardened
+v2 loader's digest-checked artifacts, temp-dir only — nothing
+persists as project data) and DROPS the sources; the runtime half
+loads from disk, attaches through the experimental per-material
+entry, and draws the own-policy oracles from the LOADED bytes
+(the world walls' bilinear close poses, the pixel art's nearest
+straddle, the deep poses' 1×1 chain levels — all ±2 exact); then
+everything drops and a SECOND fresh load from the same files (the
+reload) renders BYTE-IDENTICAL captures (262,144 B, asserted).
+The cooked round trip + the per-material selection are
+reload-stable.
+
+**Ruling 6 — THE COSTS MEASURED SEPARATELY (descriptor counts
+alone cannot establish cost parity — the owner's words), each its
+own census row, all MEASURED at the fix head on the pod lavapipe
+stack (llvmpipe LLVM 19.1.7, Vulkan 1.4.305 — correctness-class,
+never owner-hardware performance):**
+- DESCRIPTOR WRITES (the new census at the device wrapper's
+  single choke point): attach 10 writes / 240 payload bytes;
+  plain-leg arming 0; shadowed 25 / 600; wet 26 / 624; populated
+  12 / 288 — IDENTICAL between the designs at every phase
+  (asserted). The COOK record's "+8 B per binding-0 write" is
+  truthed by this measurement: the image-info struct carries the
+  sampler field either way, so the write count AND payload are
+  identical — the sole structural delta is the field's VALUE (a
+  live handle under B), whose cost surfaces only as the
+  non-immutable binding's per-draw sampler resolution (the
+  attachment and frame-tail rows below, never conflated with
+  byte counts).
+- LIVE TABLE STORAGE (the new census fields): the landed design
+  retains NO table (0 entries / 0 bytes, asserted); B's table
+  carries one 8-byte sampler handle per material (3 / 24 B,
+  asserted).
+- ATTACHMENT COST: 12.68 vs 11.92 ms (single-run wall time on the
+  software rasterizer — run-noise class; the first attach in a
+  process pays the pipeline-cache warm-up, observed 23.20 vs
+  12.02 in an earlier run — reported, never gated).
+- CPU FRAME TAILS (the 12-pose sweep's submit wall time): p50
+  1.50 / p99 2.00 / max 2.00 ms vs p50 1.50 / p99 1.96 / max
+  1.96 ms.
+- GPU FRAME TAILS (the sweep frames' timestamp-derived render
+  ms, 12 samples): p50 0.98 / p99 14.39 / max 14.39 vs p50 1.04 /
+  p99 12.66 / max 12.66 ms (the p99 single-spike is the sweep's
+  first-tick outlier — reported, not gated).
+All five rows are printed separately per design by the battery
+(`E3: design …` lines, the retained fix-device-green.log) and the
+write/table laws are ASSERTED; no row is derived from another.
+
+**Ruling 7 — THE PRODUCTION SURFACE (additive, measured).** The
+default route is untouched (zero bytes moved on any
+`attach_program` path); the new census fields are additive
+`AllocationStats` members counted at the `vkUpdateDescriptorSets`
+wrapper (every family's writes ride the same choke point — the
+count is exact by construction, not sampled); the battery's
+fixture changes are confined to the experimental comparison
+runner (the npc moved to [0,0,8] — the populated leg alone draws
+it, the MAGNIFIED regime the skinned oracle requires; every other
+leg runs population-free, verified by the byte-equal
+cross-leg agreements) and the wrap-correct sampling helpers
+(behavior-identical for every pre-existing caller — their uvs
+kept the tap indices nonnegative; the E3 selectors reach wrapped
+uv's the old `as u32` casts overflowed on, now `rem_euclid` — the
+npc face spans the REPEAT seam and the deep chain levels shrink
+below one uv).
+
+**The gates** (all at the fix head, the logs retained in
+`~/.local/state/opencode/e3-evidence/`): fmt clean; clippy ×3
+clean (workspace all-targets / slice no-default+sqlite
+all-targets / slice no-default+presentation lib+bins — every leg
+run); the render_mip_levels battery 8 device tests + 8 pure
+tests green on the pod lavapipe stack; renderer debug and release
+suites green (the workflow's own awk); both RUSTDOCFLAGS
+`-D warnings` doc legs clean; the docs gate + the count selftest
+clean; g1 measured with the workflow's verbatim command + its own
+awk (the lease below).
+
+**The count lease (the pins the orchestrator's):** the
+render_mip_levels binary gains +1 pure test (platform-uniform,
+default composition) and +3 ignored device tests; g1 measured
+**1128 passed / 62 ignored / 65 result lines** off main's 1127
+(the workflow's verbatim command, render_mip_levels present) —
+Windows composes +1 (1121 → 1122); the heavy sum +1 (1490 →
+1491); renderer lib tests unmoved (459). The lane touches NO
+workflow/scripts bytes.
+
+**The owner decisions this returns (nothing decided here):** the
+DEFAULT PROMOTION sign-off — B becomes the production default
+only on this validation's correctness evidence PLUS the physical
+class (the owner-hardware rig; the pod's llvmpipe rows are
+correctness-class only, never performance claims); the promotion's
+timing relative to the #291 sync window; whether option (a)'s
+immutable-per-material shape is worth a competing implementation
+before the promotion (it remains unimplemented — this lane's
+evidence is B-only).
 
 
 ## INPUTDET-INPUTDETERMINISM — the whole editor input path on portable arithmetic + CASE 33 closed + the encounter look-at investigation (the owner's Dec-17 handoff brief item 5, choose-B; lane-recorded on `ee/input-determinism`)
