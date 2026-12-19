@@ -3342,4 +3342,350 @@ mod tests {
             assert_eq!(door.exit_code(), 6);
         }
     }
+
+    // ------------------------------------------------------------------
+    // LANE B (the bigzip handoff's D4+D5 charter) — the ADOPTED-ruling
+    // RED candidates, landed FIRST (the #321 RED-first precedent), each
+    // converted to its final current-truth assertion by its item's
+    // landing. B3 = exact spellings / alias preservation / ambiguity
+    // detection / bounded enumeration; B4 = the read-only session's
+    // defect witness; B5 = the timeline controller's laws.
+    // ------------------------------------------------------------------
+
+    /// Doctors ONE tick row's dynamics digest to a valid 16-hex word
+    /// carrying the wrong value: the seek reaches the doctored row
+    /// (the anchor's own row stays honest) and diverges there.
+    fn doctor_report_tick_dynamics(root: &Path, tick: u64) {
+        let text = std::fs::read_to_string(root.join(crate::replay_report::REPORT_FILE)).unwrap();
+        let needle = format!("tick: {tick} ");
+        let mut out = String::with_capacity(text.len());
+        let mut doctored = false;
+        for line in text.lines() {
+            if !doctored && line.starts_with(&needle) {
+                doctored = true;
+                let trace = line
+                    .split(" trace=")
+                    .nth(1)
+                    .and_then(|rest| rest.split(" dynamics=").next())
+                    .expect("the tick row carries its fields");
+                out.push_str(&format!("tick: {tick} trace={trace} dynamics=0000000000000000\n"));
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        assert!(doctored, "the tick {tick} row was found");
+        std::fs::write(root.join(crate::replay_report::REPORT_FILE), out.as_bytes()).unwrap();
+    }
+
+    /// B4's defect witness (GREEN at this tree — the incoherent pair
+    /// the D4/D5 ruling names, documented before the landing): a
+    /// session that admitted once keeps answering Match after the
+    /// package's copied asset is swapped, while a fresh door refuses
+    /// exit 5 over the same package. The ruling: admit a coherent
+    /// immutable generation OR explicitly invalidate on change — the
+    /// DECISIONS record carries the chosen arm and the evidence.
+    #[test]
+    fn b4_witness_the_asset_swap_cached_success_and_fresh_exit_five_pair() {
+        let root = fresh_dir("b4-swap-witness");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let report = crate::replay_report::load_and_admit(&root)
+            .unwrap()
+            .expect("the package admits");
+        let before = verify_seek(&root, 200).unwrap();
+        assert_eq!(before.exit_code(), 0, "the honest package matches");
+
+        // The swap: the copied asset's bytes change under the session
+        // (same name, same manifest row — different content).
+        let asset = root
+            .join(crate::replay_report::INPUTS_DIR)
+            .join(crate::replay_report::CANONICAL_ASSET_NAME);
+        std::fs::write(&asset, b"swapped bytes, different content\n").unwrap();
+
+        let fresh = verify_seek(&root, 200).unwrap();
+        assert_eq!(fresh.exit_code(), 5, "the fresh door refuses the swapped package");
+        let cached = TimelineMockup::cached_seek(&root, &report, 200);
+        assert_eq!(
+            cached.exit_code(),
+            0,
+            "the admitted-once spec keeps answering Match — THE DEFECT pair \
+             (cached success beside fresh exit 5)"
+        );
+        assert_ne!(fresh.exit_code(), cached.exit_code(), "the pair is incoherent");
+    }
+
+    /// B3's RED — the writer's exact spellings own cleanup; the ALIAS
+    /// forms (`checkpoint-+90.bin`, `checkpoint-0090.bin` — the loose
+    /// `u64::from_str` grammar the base admits) are PRESERVED, never
+    /// deleted (the finding-C ownership law extended to the spellings
+    /// the ruling names). FAILS AT THIS TREE BY DESIGN: the reset
+    /// deletes every loose-parseable name.
+    #[test]
+    fn b3_candidate_reset_preserves_the_alias_spellings() {
+        let root = fresh_dir("b3-alias-reset");
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        for name in ["checkpoint-90.bin", "checkpoint-+90.bin", "checkpoint-0090.bin"] {
+            std::fs::write(root.join(CHECKPOINT_DIR).join(name), b"payload").unwrap();
+        }
+        reset_checkpoint_dir(&root).unwrap();
+        let left: Vec<String> = std::fs::read_dir(root.join(CHECKPOINT_DIR))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_str().unwrap().to_owned())
+            .collect();
+        for name in ["checkpoint-+90.bin", "checkpoint-0090.bin"] {
+            assert!(
+                left.iter().any(|kept| kept == name),
+                "reset must PRESERVE the alias {name} (left: {left:?})"
+            );
+        }
+        assert!(
+            !left.iter().any(|kept| kept == "checkpoint-90.bin"),
+            "the writer's exact spelling is the recorder's own artifact and IS cleared"
+        );
+    }
+
+    /// B3's RED — the listing must not carry a tick twice: the
+    /// duplicate-tick ambiguity the inventory observed
+    /// (`checkpoint-7.bin` beside `checkpoint-007.bin` — both
+    /// enumerating tick 7) is resolved by exact-spelling ownership
+    /// (aliases are ignored, never selected). FAILS AT THIS TREE BY
+    /// DESIGN: the listing carries the tick twice.
+    #[test]
+    fn b3_candidate_the_listing_carries_no_duplicate_tick() {
+        let root = fresh_dir("b3-dup-listing");
+        std::fs::create_dir_all(root.join(CHECKPOINT_DIR)).unwrap();
+        std::fs::write(root.join(CHECKPOINT_DIR).join("checkpoint-7.bin"), b"a").unwrap();
+        std::fs::write(root.join(CHECKPOINT_DIR).join("checkpoint-007.bin"), b"b").unwrap();
+        let listing = retained_checkpoints(&root);
+        let mut deduped = listing.clone();
+        deduped.sort_unstable();
+        deduped.dedup();
+        assert_eq!(
+            listing.len(),
+            deduped.len(),
+            "the listing must not carry a tick twice (got {listing:?})"
+        );
+    }
+
+    /// B3's RED — bounded enumeration: an owned-name flood past the
+    /// bound refuses typed at the door BEFORE any sort or ambiguity
+    /// surface (the proposal's dir(b) shape, 64 = 12× the retention
+    /// bound — the ruling's "no unbounded sorting"). FAILS AT THIS
+    /// TREE BY DESIGN: 65 foreign-tick owned names sort and answer
+    /// silently (the seek matches from the tick-0 snapshot).
+    #[test]
+    fn b3_candidate_an_owned_name_flood_refuses_at_the_door() {
+        let root = fresh_dir("b3-flood");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        // 65 exact spellings ABOVE the report's own tick range — never
+        // opened, never replayed: the flood exists only to force the
+        // enumeration/sort surface.
+        let dir = root.join(CHECKPOINT_DIR);
+        for tick in 1_000_000u64..1_000_065 {
+            std::fs::write(dir.join(format!("checkpoint-{tick}.bin")), b"flood").unwrap();
+        }
+        match verify_seek(&root, 200) {
+            Ok(verdict) => assert!(
+                !matches!(verdict, SeekVerdict::Match { .. }),
+                "the owned-name flood must refuse at the door, not answer \
+                 (the bounded-enumeration ruling's teeth)"
+            ),
+            Err(error) => panic!("the flood must not escape an io error: {error}"),
+        }
+    }
+
+    /// B3's RED — an alias-only directory must not escape the door:
+    /// the sole boundary-90 artifact exists under the ALIAS spelling;
+    /// discovery ignores it (engine-owned = exact spellings only) and
+    /// the seek anchors from the report's own snapshot. FAILS AT THIS
+    /// TREE BY DESIGN: the loose listing selects boundary 90, the
+    /// exact path is missing, and the io NotFound error ESCAPES the
+    /// verdict contract.
+    #[test]
+    fn b3_candidate_alias_only_directory_does_not_escape_the_door() {
+        let root = fresh_dir("b3-alias-only");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let dir = root.join(CHECKPOINT_DIR);
+        std::fs::rename(dir.join("checkpoint-90.bin"), dir.join("checkpoint-+90.bin")).unwrap();
+        match verify_seek(&root, 90) {
+            Ok(SeekVerdict::Match {
+                from_checkpoint,
+                replayed_ticks,
+                ..
+            }) => {
+                assert_eq!(from_checkpoint, 0, "the alias is ignored: the snapshot anchors");
+                assert_eq!(replayed_ticks, 90);
+            }
+            Ok(other) => panic!(
+                "the alias-only directory must anchor and match (got exit {})",
+                other.exit_code()
+            ),
+            Err(error) => panic!(
+                "the door must not escape an io error on an alias-only directory: {error}"
+            ),
+        }
+        assert!(
+            dir.join("checkpoint-+90.bin").exists(),
+            "the alias is preserved (never deleted)"
+        );
+    }
+
+    /// B5's first RED law — current-90 must not HIDE a failure at 91
+    /// in the same cell: the divergence marker DOMINATES the render
+    /// (the base paints `c` last, over `X` in the shared cell).
+    /// FAILS AT THIS TREE BY DESIGN.
+    #[test]
+    fn b5_candidate_current_90_does_not_hide_failure_91_in_the_same_cell() {
+        let root = fresh_dir("b5-hide-91");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let mut timeline = TimelineMockup::open(&root);
+        timeline.press(TimelineKey::Goto(90));
+        timeline.run_pending(&root);
+        assert_eq!(timeline.current, 90, "the position stands at the boundary");
+        doctor_report_tick_dynamics(&root, 91);
+        timeline.press(TimelineKey::Goto(91));
+        timeline.run_pending(&root);
+        assert!(
+            matches!(
+                timeline.last_seek,
+                Some(SeekVerdict::Execution { first_tick: 91, .. })
+            ),
+            "the failure at 91 is real: {:?}",
+            timeline.last_seek
+        );
+        let strip = timeline.render();
+        assert!(
+            strip.contains('X'),
+            "the failure at 91 must stay visible beside current-90 (strip: {strip})"
+        );
+        assert!(strip.contains('c'), "the current position stays visible too");
+    }
+
+    /// B5's second RED law — a matching window at 120 cannot advance
+    /// verified progress through a known failure at 91: the boundary
+    /// window's own Match is honest, but the verified position may
+    /// not cross the pinned first divergence. FAILS AT THIS TREE BY
+    /// DESIGN: the position jumps to 120.
+    #[test]
+    fn b5_candidate_a_matching_window_at_120_cannot_advance_past_known_failure_91() {
+        let root = fresh_dir("b5-window-120");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let mut timeline = TimelineMockup::open(&root);
+        timeline.press(TimelineKey::Goto(90));
+        timeline.run_pending(&root);
+        doctor_report_tick_dynamics(&root, 91);
+        timeline.press(TimelineKey::Goto(91));
+        timeline.run_pending(&root);
+        assert!(matches!(
+            timeline.last_seek,
+            Some(SeekVerdict::Execution { first_tick: 91, .. })
+        ));
+        timeline.press(TimelineKey::Goto(120));
+        timeline.run_pending(&root);
+        assert!(
+            matches!(timeline.last_seek, Some(SeekVerdict::Match { .. })),
+            "the 120 window itself matches (honest boundary)"
+        );
+        assert!(
+            timeline.current <= 90,
+            "a matching window cannot advance past known failure 91 (current {})",
+            timeline.current
+        );
+    }
+
+    /// B5's third RED law — a later failure at 121 must RETAIN 91:
+    /// the first divergence is the package's answer, never overwritten
+    /// by a later one. FAILS AT THIS TREE BY DESIGN: the divergence
+    /// field is unconditionally replaced.
+    #[test]
+    fn b5_candidate_a_later_failure_at_121_retains_91() {
+        let root = fresh_dir("b5-retain-91");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let mut timeline = TimelineMockup::open(&root);
+        timeline.press(TimelineKey::Goto(90));
+        timeline.run_pending(&root);
+        doctor_report_tick_dynamics(&root, 91);
+        timeline.press(TimelineKey::Goto(91));
+        timeline.run_pending(&root);
+        assert_eq!(timeline.divergence.as_ref().map(|(tick, _)| *tick), Some(91));
+        doctor_report_tick_dynamics(&root, 121);
+        timeline.press(TimelineKey::Goto(121));
+        timeline.run_pending(&root);
+        assert!(
+            matches!(
+                timeline.last_seek,
+                Some(SeekVerdict::Execution { first_tick: 121, .. })
+            ),
+            "the later failure is real: {:?}",
+            timeline.last_seek
+        );
+        assert_eq!(
+            timeline.divergence.as_ref().map(|(tick, _)| *tick),
+            Some(91),
+            "the FIRST divergence is retained"
+        );
+    }
+
+    /// B5's fourth RED law — out-of-range and `u64::MAX` requests are
+    /// refused BEFORE layout: the strip never sees them (the base's
+    /// layout arithmetic overflows on `u64::MAX`, and an out-of-range
+    /// request parks for rendering). FAILS AT THIS TREE BY DESIGN.
+    #[test]
+    fn b5_candidate_u64_max_and_out_of_range_requests_are_refused_before_layout() {
+        let root = fresh_dir("b5-u64max");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let mut hostile = TimelineMockup::open(&root);
+        hostile.press(TimelineKey::Goto(u64::MAX));
+        let rendered =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hostile.render()));
+        let strip = rendered.unwrap_or_else(|_| {
+            panic!(
+                "u64::MAX must be refused before layout — the pre-fix layout \
+                 arithmetic overflows on it (the RED witness)"
+            )
+        });
+        assert_eq!(
+            strip.chars().count(),
+            71,
+            "the strip is fixed-size whatever the request"
+        );
+
+        let mut scrub = TimelineMockup::open(&root);
+        scrub.press(TimelineKey::Goto(211));
+        assert!(
+            scrub.requested.is_none(),
+            "the out-of-range request is refused at the request door \
+             (pending: {:?})",
+            scrub.requested
+        );
+        let strip = scrub.render();
+        assert!(
+            !strip.contains('r'),
+            "a refused request never renders as pending (strip: {strip})"
+        );
+    }
+
+    /// B5's preserved law (GREEN at this tree — the coalescing contract
+    /// the landing must keep): rapid direction changes coalesce to the
+    /// LAST request (a scrub never queues; every press supersedes the
+    /// pending one, derived from the standing position).
+    #[test]
+    fn b5_law_rapid_direction_changes_coalesce_to_the_last_request() {
+        let root = fresh_dir("b5-direction");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let mut timeline = TimelineMockup::open(&root);
+        timeline.press(TimelineKey::Goto(100));
+        timeline.run_pending(&root);
+        assert_eq!(timeline.current, 100);
+        for _ in 0..5 {
+            timeline.press(TimelineKey::StepForward);
+            timeline.press(TimelineKey::StepBack);
+        }
+        timeline.run_pending(&root);
+        assert_eq!(timeline.current, 99, "the last direction wins");
+        assert!(matches!(
+            timeline.last_seek,
+            Some(SeekVerdict::Match { sought_tick: 99, .. })
+        ));
+    }
 }

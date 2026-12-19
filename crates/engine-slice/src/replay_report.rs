@@ -2060,4 +2060,180 @@ mod tests {
              re-walks the checkpoint directory)"
         );
     }
+
+    // ------------------------------------------------------------------
+    // LANE B (the bigzip handoff's D4+D5 charter) — the ADOPTED-ruling
+    // RED candidates: failing-at-this-tree controls landed FIRST (the
+    // #321 RED-first precedent), converted to their final current-truth
+    // assertions by each item's landing. B1 = the 16 MiB report ceiling
+    // (the D4 ruling's acceptance change recorded with them); B2 = the
+    // streaming digest (no acceptance change).
+    // ------------------------------------------------------------------
+
+    /// Whitespace-expands the synthesized 210-row report to EXACTLY
+    /// `target_len` bytes: the tick numbers take leading zeros (a
+    /// `u64::from_str`-admitted padding — the rows stay semantically
+    /// identical, the parse stays valid end to end), the extra zeros
+    /// distributed deterministically across the tick rows. The
+    /// desktop's passing-before figure (16,790,733 B = 16 MiB +
+    /// 13,517) is synthesized here at the record's own size — the
+    /// D4 ruling's acceptance-change witness.
+    fn whitespace_expand_report_to(root: &Path, target_len: usize) -> usize {
+        let text = std::fs::read_to_string(root.join(REPORT_FILE)).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let base = text.len();
+        assert!(target_len > base, "the expansion target must exceed the base report");
+        let mut is_tick = vec![false; lines.len()];
+        let mut tick_rows = 0usize;
+        for (index, line) in lines.iter().enumerate() {
+            if line.starts_with("tick: ") {
+                is_tick[index] = true;
+                tick_rows += 1;
+            }
+        }
+        assert!(tick_rows > 0, "the synthesized report carries tick rows");
+        let pad = target_len - base;
+        let per = pad / tick_rows;
+        let rem = pad % tick_rows;
+        let mut out = String::with_capacity(target_len);
+        let mut tick_ordinal = 0usize;
+        for (index, line) in lines.iter().enumerate() {
+            if is_tick[index] {
+                let rest = &line["tick: ".len()..];
+                let split = rest.find(' ').expect("the tick row carries its trace field");
+                let (number, tail) = (&rest[..split], &rest[split..]);
+                out.push_str("tick: ");
+                for _ in 0..per + usize::from(tick_ordinal < rem) {
+                    out.push('0');
+                }
+                out.push_str(number);
+                out.push_str(tail);
+                tick_ordinal += 1;
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        std::fs::write(root.join(REPORT_FILE), out.as_bytes()).unwrap();
+        assert_eq!(out.len(), target_len, "the expansion lands on the exact byte target");
+        out.len()
+    }
+
+    /// B1's first RED tooth — the ruling's acceptance change at the
+    /// RECORD's own size: a VALID report whitespace-expanded to
+    /// exactly 16,790,733 bytes (16 MiB + 13,517 — the desktop's
+    /// passing-before figure) refuses typed at the adopted 16 MiB
+    /// ceiling. FAILS AT THIS TREE BY DESIGN: the whole file is read
+    /// and ADMITTED (zero-padding parses; nothing bounds the read).
+    #[test]
+    fn b1_candidate_the_adopted_ceiling_refuses_the_record_sized_expanded_report() {
+        let root = Scratch::new("b1-record-size");
+        let assets = [("probe/asset.bin", 65_536usize)];
+        synth_package(root.path(), 210, &assets, 0);
+        let target = 16 * 1024 * 1024 + 13_517;
+        let len = whitespace_expand_report_to(root.path(), target);
+        assert_eq!(len, target, "the witness is the record's own size");
+        let (admitted, peak) = crate::test_allocations::measure_peak(|| {
+            load_and_admit(root.path()).unwrap()
+        });
+        assert!(
+            admitted.is_err(),
+            "the adopted 16 MiB ceiling must refuse the {target}-byte report typed \
+             (this tree admits the whole read; peak {peak} B)"
+        );
+    }
+
+    /// B1's second RED tooth — the READ is bounded on the one handle
+    /// (the ratified checkpoint item-7 shape at the report door): a
+    /// report ONE BYTE OVER the ceiling refuses with the process peak
+    /// flat (the handle's own metadata decides before any content is
+    /// read; a file that grows under the handle is refused at the
+    /// observed ceiling plus one). FAILS AT THIS TREE BY DESIGN: the
+    /// whole 16 MiB+1 file is read and held before the trailing-line
+    /// refusal.
+    #[test]
+    fn b1_candidate_the_report_read_is_bounded_at_the_ceiling_on_one_handle() {
+        let root = Scratch::new("b1-bounded");
+        let assets = [("probe/asset.bin", 65_536usize)];
+        let report_len = synth_package(root.path(), 210, &assets, 0);
+        let target = 16 * 1024 * 1024 + 1;
+        let pad_len = target - report_len - 6;
+        let total = synth_package(root.path(), 210, &assets, pad_len);
+        assert_eq!(total, target, "the file is exactly one byte over the ceiling");
+        let hwm_before = vm_hwm_kib();
+        let (verdict, peak) = crate::test_allocations::measure_peak(|| {
+            load_and_admit(root.path()).unwrap()
+        });
+        let hwm_after = vm_hwm_kib();
+        assert!(
+            verdict.is_err(),
+            "the one-over file refuses typed (whatever the class)"
+        );
+        assert!(
+            peak < 2 * 1024 * 1024,
+            "the read must stay bounded at the ceiling — the handle decides \
+             before the content (peak {peak} B for a {}-byte file; VmHWM {hwm_before:?} -> {hwm_after:?} KiB)",
+            target
+        );
+    }
+
+    /// B2's API proof (GREEN at this tree — the equivalence the
+    /// landing rides on): the existing incremental SHA-256
+    /// (`engine_core::sha256::Sha256`) fed in fixed chunks yields the
+    /// BIT-IDENTICAL digest of the whole-file form at every size,
+    /// chunk boundaries included — "stream through the existing
+    /// incremental API" with no acceptance change is provable BEFORE
+    /// the admission path switches to it.
+    #[test]
+    fn the_streaming_sha256_form_matches_the_whole_digest_at_every_size() {
+        for &len in &[
+            0usize,
+            1,
+            1_023,
+            1_024,
+            1_025,
+            65_536,
+            (1 << 20) - 1,
+            1 << 20,
+            (1 << 20) + 1,
+            5 << 20,
+        ] {
+            let bytes = probe_bytes(len as u8, len);
+            let whole = engine_core::sha256::digest(&bytes);
+            let mut hasher = engine_core::sha256::Sha256::new();
+            let mut feed = &bytes[..];
+            while !feed.is_empty() {
+                let take = feed.len().min(1 << 20);
+                hasher.update(&feed[..take]);
+                feed = &feed[take..];
+            }
+            assert_eq!(
+                whole,
+                hasher.finish(),
+                "the chunked feed is bit-identical at size {len}"
+            );
+        }
+    }
+
+    /// B2's RED tooth — bounded residency, no acceptance change: the
+    /// streaming digest (L6(a) — DEFER any additional caps) must not
+    /// lift the process peak by an asset's size while digesting it.
+    /// FAILS AT THIS TREE BY DESIGN: `fs::read` holds the whole 8 MiB
+    /// asset resident for the digest.
+    #[test]
+    fn b2_candidate_asset_digesting_holds_no_whole_file_residency() {
+        let root = Scratch::new("b2-peak");
+        let assets = [("probe/asset.bin", 8 << 20)];
+        synth_package(root.path(), 210, &assets, 0);
+        let (admitted, peak) = crate::test_allocations::measure_peak(|| {
+            load_and_admit(root.path()).unwrap()
+        });
+        assert!(admitted.is_ok(), "the true digest admits");
+        assert!(
+            peak < 2 * 1024 * 1024,
+            "an 8 MiB asset must not be held whole for its digest — the \
+             streaming form's peak is the chunk + report + parse footprint \
+             (peak {peak} B at this tree)"
+        );
+    }
 }
