@@ -2426,7 +2426,8 @@ fn cooked_manifests_from_disk_evict_reload_and_compare_byte_exact_via_policy_b()
         );
     }
     assert_eq!(
-        renderer.stats().validation_errors, 0,
+        renderer.stats().validation_errors,
+        0,
         "the loaded-scene draw through policy B is validation-clean"
     );
 
@@ -2447,7 +2448,8 @@ fn cooked_manifests_from_disk_evict_reload_and_compare_byte_exact_via_policy_b()
             "the reload's digest is identical"
         );
     }
-    let second_assets: Vec<TextureAsset> = second.iter().map(|loaded| loaded.asset.clone()).collect();
+    let second_assets: Vec<TextureAsset> =
+        second.iter().map(|loaded| loaded.asset.clone()).collect();
     attach_mixed(
         &mut renderer,
         fixture_program_remapped(&second_assets, &[0, 1, 2]),
@@ -2469,7 +2471,10 @@ fn cooked_manifests_from_disk_evict_reload_and_compare_byte_exact_via_policy_b()
         census_reload.staging_pool_bytes, census_attach.staging_pool_bytes,
         "the reload reuses the grown staging pool (no second growth)"
     );
-    assert_eq!(census_reload.staging_pool_growth_events, census_attach.staging_pool_growth_events);
+    assert_eq!(
+        census_reload.staging_pool_growth_events,
+        census_attach.staging_pool_growth_events
+    );
     println!(
         "E4: evict+reload census — LIVE texture bytes {} (== the pre-eviction value; \
          the release law), staging pool {} B unchanged; the replacement's creation \
@@ -2507,7 +2512,8 @@ fn cooked_manifests_from_disk_evict_reload_and_compare_byte_exact_via_policy_b()
         );
     }
     assert_eq!(
-        renderer.stats().validation_errors, 0,
+        renderer.stats().validation_errors,
+        0,
         "the reloaded-scene draw through policy B is validation-clean"
     );
     println!(
@@ -2521,7 +2527,8 @@ fn cooked_manifests_from_disk_evict_reload_and_compare_byte_exact_via_policy_b()
     // scene (the last good) must keep rendering byte-exact — the
     // failed reload displaces nothing ----
     let (tamper_artifact, _) = &cooked_paths[0];
-    let original_artifact = std::fs::read(tamper_artifact).expect("the artifact reads for the tamper");
+    let original_artifact =
+        std::fs::read(tamper_artifact).expect("the artifact reads for the tamper");
     let mut tampered = original_artifact.clone();
     let tamper_offset = tampered.len() - 1;
     tampered[tamper_offset] ^= 0xff;
@@ -2559,8 +2566,11 @@ fn cooked_manifests_from_disk_evict_reload_and_compare_byte_exact_via_policy_b()
             .expect("the manifest's digest row parses");
         engine_renderer::cook::load_cooked_artifact(tamper_artifact, Some(expected))
     };
-    assert!(healed.is_ok(), "the restored artifact loads again (the refusal was \
-         the corruption, never a permanent lockout)");
+    assert!(
+        healed.is_ok(),
+        "the restored artifact loads again (the refusal was \
+         the corruption, never a permanent lockout)"
+    );
 
     // ---- THE LADDER'S TAIL MEASUREMENTS ----
     let peak_at_end = peak_resident_kib();

@@ -1734,10 +1734,7 @@ mod tests {
             .expect("the manifest carries an extent row");
         assert_eq!(
             extent_row,
-            format!(
-                "{}x{}",
-                first.asset.extent.width, first.asset.extent.height
-            ),
+            format!("{}x{}", first.asset.extent.width, first.asset.extent.height),
             "the manifest's extent row states the loaded artifact's own extent"
         );
         let levels_row = manifest
@@ -1827,12 +1824,18 @@ mod tests {
         );
         match load_pair(&tampered_manifest) {
             Err(CookError::IdentityMismatch { expected, embedded }) => {
-                assert_ne!(expected, embedded, "the tampered row must diverge from the artifact");
-                assert_eq!(embedded, last_good.digest, "the artifact's digest is intact");
+                assert_ne!(
+                    expected, embedded,
+                    "the tampered row must diverge from the artifact"
+                );
+                assert_eq!(
+                    embedded, last_good.digest,
+                    "the artifact's digest is intact"
+                );
             }
-            other => panic!(
-                "the tampered manifest row must refuse IdentityMismatch (got {other:?})"
-            ),
+            other => {
+                panic!("the tampered manifest row must refuse IdentityMismatch (got {other:?})")
+            }
         }
         // LAST-GOOD RETENTION at the data level: the good load's
         // asset is untouched by either refusal, and the healed pair
