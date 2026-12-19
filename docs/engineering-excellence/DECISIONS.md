@@ -6622,7 +6622,7 @@ B, where the landed design's swap changes every wall's filtering
 The nearest-only mutation (the table selection ignoring each
 plan's filtering) FAILS EVERY APPLICABLE TEST: at the lane's RED
 commit (`487a7148`) the full render_mip_levels device suite exits
-101 with 5 failed / 3 passed — the three EXISTING per-material
+101 with 5 failed / 3 passed — the TWO pre-existing per-material
 tests (the corrected-path witness's deep chain-served arm; the
 four-pass comparison's shadowed strand-flip) plus all three NEW E3
 witnesses fail; the three passing tests are the ordinary-attach
