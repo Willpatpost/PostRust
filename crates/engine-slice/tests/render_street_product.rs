@@ -1473,7 +1473,25 @@ mod sign_edit_matrix {
             std::process::id()
         ));
         fs::create_dir_all(&root).expect("the disposable scratch root opens");
-        root
+        // THE PLATFORM-INVARIANT FORM (the CI portability fold, run
+        // 50552999630 — the macOS/Windows g1 class): the binding law's
+        // recorded roots canonicalize on the CREATION side (macOS
+        // proves it — /var vs /private; Windows proves it — the 8.3
+        // runneradmin-vs-short-name class), while the restore
+        // destination derives descriptors WITHOUT symlink resolution
+        // (location_descriptor's documented stability). A fixture that
+        // handed the SAME uncanonicalized root to both doors made them
+        // land in different spellings — the law refused a rebind that
+        // never happened. Canonicalizing the ONE scratch root at
+        // construction keeps every later spelling identical on all
+        // three OS — the law stated invariantly in the fixture: NO
+        // cfg-gate, NO platform-conditional pass, identical counts
+        // everywhere (Linux's canonicalize is an identity on a
+        // resolved /tmp, so its assertions — and its pins — stand
+        // verbatim; Windows' \\?\-prefixed canonical form rides the
+        // FA-20 verbatim-strip policy, ordinary and verbatim spellings
+        // of ONE root both restore).
+        std::fs::canonicalize(&root).expect("the scratch root resolves to its canonical form")
     }
 
     /// One authored identity's byte truth + digest truth (the reloads
