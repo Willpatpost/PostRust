@@ -9589,7 +9589,7 @@ composition — the Windows pin composes 1144 → 1146 from the same +2;
 the per-OS classes are the CI's own). The pin is the ORCHESTRATOR's from
 these numbers; the lane moves no pin and touches no workflow. No new
 binary: no group-listing movement, the count selftest green unchanged.
-## STREET-PRODUCT — the D6 production street: fixed-tick route + collision, the residency ladder + the interface contract, the check expansion (2026-12-20, Lane C, off main 5e287380)
+## STREET-PRODUCT — the D6 production street: fixed-tick route + collision, the residency ladder + the interface contract, the check expansion (2026-12-20, Lane C, off main 3f6d7ff1)
 
 **The charter** (ANALYSIS.md §2 Lane C, verbatim): C1 the fixed-tick
 route + player collision + the interpolation separation; C2 the

@@ -956,7 +956,9 @@ done
 # (e5 street-planning, 2026-12-19) render_street_module joins: the census 86 -> 87.
 # (street demo, 2026-12-19) render_street_scene joins: the census 87 -> 88.
 
-[ "$n" -eq 89 ] && note "the three groups list 88 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 89)"
+# (street-product hop, 2026-12-19) street_product + render_street_product join g1 NAME-SORTED: the groups list 89 -> 91 = the tree enumeration (the E5 listing — the orchestrator's re-hop commit; the lane-head selftest's unlisted-binary class CLEARS with it; the note text's historic '88'-vs-check-89 drift corrected to match the check — cosmetic, the check value is the functional literal; the pins + the heavy mirrors move separately from the composed MEASUREMENT per the lease law).
+
+[ "$n" -eq 91 ] && note "the three groups list 91 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 91)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
