@@ -3301,7 +3301,8 @@ jobs:
           # CI count gates caught it on all three platforms; MEASURED
           # by the orchestrator's own run — the log retained; the lease
           # law vindicated)
-          expected=1150
+          # (d2 storage hop, 2026-12-19) composed onto post-#325 main 3f6d7ff1 (main's 1150/67/67 + the D2's OWN +2 passed lib witnesses — the A1 registration-boundary refusal + the A2 bound/parse batteries in the slice lib cfg(test); ignored 67 + result lines 67 UNMOVED; platform-uniform): MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair + own awk (Chain/Doc exit 0, ZERO FAILED-lines; the raw log + summary retained at d2-evidence/; re-parsed by the orchestrator at intake — digit-exact); Win composes 1144 + 2 = 1146; the CI count gates verify; the selftest heavy-sum mirror 1513->1515 moves in the SAME commit per the lease law. WATCHES (no pin moved here): the renderer package gate (465/9) — this branch touches engine-renderer/src/cook.rs (the production adaptation; the lane measured renderer lib 383/0/1 unmoved) — CI + the review confirm; pins move ONLY from measured actuals.
+          expected=1152
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3320,7 +3321,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1144 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1146 ;;
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
