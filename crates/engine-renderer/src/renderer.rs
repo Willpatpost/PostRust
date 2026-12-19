@@ -333,6 +333,34 @@ pub struct AllocationStats {
     /// so the pair reads equal exactly when every staged replacement
     /// was released.
     pub arena_replacement_frees: u64,
+    /// E3 (the sampler-validation census): monotonic count of
+    /// descriptor WRITES submitted through the device wrapper — the
+    /// write-cost half of the descriptor story, counted at the one
+    /// choke point every family's writes ride. Descriptor COUNTS
+    /// (the pools/sets fields above) cannot establish write-cost
+    /// parity on their own: this counter makes the writes a MEASURED
+    /// quantity, read as deltas around the phases a battery compares.
+    pub descriptor_writes: u64,
+    /// E3: those writes' PAYLOAD bytes — every write's
+    /// `descriptor_count` times the size of the info array its
+    /// pointer rode (image info 24 B, buffer info 24 B, buffer view
+    /// 8 B). The two designs the sampler comparison measures emit
+    /// IDENTICAL counts and payload here (the binding-0 write's
+    /// sampler field is in the image-info struct either way); the
+    /// cost delta between them is the non-immutable binding's
+    /// per-draw sampler resolution, measured separately as
+    /// attachment cost and frame tails — never conflated with these.
+    pub descriptor_write_payload_bytes: u64,
+    /// E3: the live per-material sampler table's ENTRY count — the
+    /// material-count-sized table `PerMaterialSamplers` attaches
+    /// (each entry one pool sampler handle, selected once at
+    /// attachment from the material's texture plan). ZERO under the
+    /// landed `ImmutableFirstAsset` design (no table exists).
+    pub per_material_sampler_entries: u64,
+    /// E3: that table's RETAINED bytes (entries × the sampler handle
+    /// width) — the B-only live table storage, measured so the
+    /// comparison's storage story is a number, not an assertion.
+    pub per_material_sampler_table_bytes: u64,
 }
 
 /// Long-lived renderer statistics (Stage 2 authorization, item 4).
@@ -666,6 +694,15 @@ struct AttachedScene {
 /// combined-sampler prototype compares against the landed design.
 /// The landed default (every existing attach, forever unchanged
 /// until the owner rules) is [`Self::ImmutableFirstAsset`].
+///
+/// E3 (the sampler-validation truth-up, 2026-12-19): the owner's
+/// handoff-21814363 item-4 ruling is **B (this enum's
+/// `PerMaterialSamplers`) as the implementation DIRECTION, with the
+/// production-default promotion DEFERRED to a separate sign-off** —
+/// and the comparison's comparator is B against THIS landed
+/// first-asset default. G01 §4's option (a) (per-material immutable
+/// samplers baked at layout creation) was NEVER implemented and was
+/// never the measured comparator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExperimentalScenePolicy {
     /// The LANDED design: binding 0 is ONE shared IMMUTABLE combined

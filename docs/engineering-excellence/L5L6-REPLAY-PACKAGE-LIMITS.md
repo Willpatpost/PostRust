@@ -140,7 +140,10 @@ admitted `Report` (the read-only posture makes that safe; §4's C2 plan).
 Linux pod, debug test binary, `--test-threads=1`, no sibling cargo observed
 during the retained runs. **Cold** = first call in the process on a freshly
 written + `sync_all`'d file; **warm** = the median of the following repeats
-(7 below 1 MiB, 3 through 32 MiB, 1 past it). The pod cannot force a
+(7 below 1 MiB, 3 through 32 MiB, 1 past it — SCOPE, the pr321 review's
+LOW-1 fold: this exact repeat policy is the ASSET-SIZE ladder's alone; the
+ingestion + seek-synth legs use fixed counts — print-only statistics,
+nothing gated). The pod cannot force a
 page-cache or dentry-cache eviction — cold is first-touch, not disk-cold
 (disclosed). **VmHWM is printed, never pinned** (the E2 residency law), and
 a dedicated probe (`vm-hwm-probe.rs`/.log, retained) shows this pod's

@@ -870,11 +870,17 @@ fn encode_inventory_scope(enc: &mut Encoder, scope: AssetInventoryScope) {
 /// is the R4-1b skin-admission lane's compile-forced completion —
 /// the kind's discriminant rides the manifest unchanged in form,
 /// and no backup behavior moves (the existing StaticMesh pins and
-/// batteries are byte-untouched).
+/// batteries are byte-untouched). The CookedTexture arm is the
+/// overnight B2+B7 envelope lane's compile-forced completion — the
+/// same discipline: the discriminant (2) rides the manifest
+/// unchanged in form, the asset-inclusive backup/restore treats the
+/// envelope as opaque content-addressed bytes (the store's stance),
+/// and no backup behavior moves.
 fn asset_kind_discriminant(kind: AssetKind) -> u64 {
     match kind {
         AssetKind::StaticMesh => 0,
         AssetKind::SkinnedMesh => 1,
+        AssetKind::CookedTexture => 2,
     }
 }
 
@@ -884,6 +890,7 @@ fn asset_kind_from_discriminant(value: u64) -> Option<AssetKind> {
     match value {
         0 => Some(AssetKind::StaticMesh),
         1 => Some(AssetKind::SkinnedMesh),
+        2 => Some(AssetKind::CookedTexture),
         _ => None,
     }
 }
