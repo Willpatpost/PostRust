@@ -44,7 +44,7 @@
 
 use engine_renderer::lit_scene::{LightParams, Material, lit_surface_color};
 use engine_renderer::textures::{
-    ColorSemantics, Extent2D, MipLevel, TextureRole, generate_mip_chain, plan_texture_upload,
+    ColorSemantics, Extent2D, TextureRole, generate_mip_chain, plan_texture_upload,
 };
 use engine_renderer::{
     LitVertex, SceneBounds, SceneMesh, SceneProgram, TextureAsset, TextureExtent,
@@ -389,14 +389,14 @@ pub fn module_lot_geometry() -> (Vec<LitVertex>, Vec<std::ops::Range<u32>>) {
 /// material each, all swatches generated at odd extents.
 pub fn street_module_program() -> SceneProgram {
     let assets = vec![
-        street_asset(BRICK_EXTENT, SwatchBand::Structure),  // 0: brick front
-        street_asset(SIGN_EXTENT, SwatchBand::Signage),     // 1: sign band
+        street_asset(BRICK_EXTENT, SwatchBand::Structure), // 0: brick front
+        street_asset(SIGN_EXTENT, SwatchBand::Signage),    // 1: sign band
         street_asset(AWNING_EXTENT, SwatchBand::Structure), // 2: awning
-        street_asset(DOOR_EXTENT, SwatchBand::Structure),   // 3: door
+        street_asset(DOOR_EXTENT, SwatchBand::Structure),  // 3: door
         street_asset(PAVING_EXTENT, SwatchBand::Structure), // 4: sidewalk
-        street_asset(CURB_EXTENT, SwatchBand::Structure),   // 5: curb bevel
-        street_asset(ROAD_EXTENT, SwatchBand::Structure),   // 6: road
-        street_asset(MARKING_EXTENT, SwatchBand::Signage),  // 7: centerline
+        street_asset(CURB_EXTENT, SwatchBand::Structure),  // 5: curb bevel
+        street_asset(ROAD_EXTENT, SwatchBand::Structure),  // 6: road
+        street_asset(MARKING_EXTENT, SwatchBand::Signage), // 7: centerline
     ];
     let (vertices, draws) = module_lot_geometry();
     SceneProgram {
@@ -692,28 +692,6 @@ pub fn channel_distance(a: [u8; 4], b: [u8; 4]) -> u8 {
         .unwrap_or(0)
 }
 
-/// The per-channel lit envelope of a whole chain (every level's
-/// texels through the same lighting — the far-pose served sample
-/// must stay inside it at any blend).
-pub fn chain_lit_envelope(
-    chain: &[MipLevel],
-    normal: [f32; 3],
-    pos: [f32; 3],
-    eye: [f32; 3],
-) -> [(u8, u8); 4] {
-    let mut envelope = [(u8::MAX, u8::MIN); 4];
-    for level in chain {
-        for texel in level.texels.as_chunks::<4>().0 {
-            let lit = lit_pixel(decode_rgb(*texel), normal, pos, eye);
-            for channel in 0..4 {
-                envelope[channel].0 = envelope[channel].0.min(lit[channel]);
-                envelope[channel].1 = envelope[channel].1.max(lit[channel]);
-            }
-        }
-    }
-    envelope
-}
-
 // ---- the cook artifact measurement (the G01 one-shop's own) ----
 
 /// The RAW cook payload's disk bytes: writes the packed base +
@@ -780,4 +758,3 @@ pub fn sdl_lock() -> std::sync::MutexGuard<'static, ()> {
         Err(poisoned) => poisoned.into_inner(),
     }
 }
-

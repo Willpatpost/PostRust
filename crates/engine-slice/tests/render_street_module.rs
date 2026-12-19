@@ -83,12 +83,11 @@ use engine_renderer::{
 use engine_shell::{DriverPreference, ShellApp, ShellConfig};
 use engine_slice::math::percentile;
 use street::{
-    BRICK_EXTENT, FRAME_SIZE, MARKING_EXTENT, MARKING_Z0, MARKING_WIDTH, SHOP_FRONT_HALF_WIDTH,
-    SHOP_FRONT_HEIGHT, SIGN_EXTENT, SwatchBand, aim_at, bilinear_texel, chain_lit_envelope,
-    channel_distance, cook_artifact_bytes, decode_rgb, extent_of, ffi_extent, lit_pixel,
-    marking_uv, marking_world, module_chain_bytes, pixel_ray, select_safe_pixel, sign_uv,
-    sign_world, street_light, street_module_program, street_swatch_base, texel_at, Aim,
-    aim_view_proj,
+    Aim, BRICK_EXTENT, FRAME_SIZE, MARKING_EXTENT, MARKING_WIDTH, MARKING_Z0,
+    SHOP_FRONT_HALF_WIDTH, SHOP_FRONT_HEIGHT, SIGN_EXTENT, SwatchBand, aim_at, aim_view_proj,
+    bilinear_texel, channel_distance, cook_artifact_bytes, decode_rgb, extent_of, ffi_extent,
+    lit_pixel, marking_uv, marking_world, module_chain_bytes, pixel_ray, select_safe_pixel,
+    sign_uv, sign_world, street_light, street_module_program, street_swatch_base, texel_at,
 };
 
 /// The brick chain the attach generates — the far-pose oracle's own
@@ -139,6 +138,28 @@ pub fn submit_module_frame(
         .expect("the capture is read back")
         .expect("one capture per request")
 }
+/// The per-channel lit envelope of a whole chain (every level's
+/// texels through the same lighting — the far-pose served sample
+/// must stay inside it at any blend).
+pub fn chain_lit_envelope(
+    chain: &[MipLevel],
+    normal: [f32; 3],
+    pos: [f32; 3],
+    eye: [f32; 3],
+) -> [(u8, u8); 4] {
+    let mut envelope = [(u8::MAX, u8::MIN); 4];
+    for level in chain {
+        for texel in level.texels.as_chunks::<4>().0 {
+            let lit = lit_pixel(decode_rgb(*texel), normal, pos, eye);
+            for channel in 0..4 {
+                envelope[channel].0 = envelope[channel].0.min(lit[channel]);
+                envelope[channel].1 = envelope[channel].1.max(lit[channel]);
+            }
+        }
+    }
+    envelope
+}
+
 /// The generated one-shop street module, drawn and measured on the
 /// pod's software rasterizer: the exact close-pose oracles on the
 /// sign band and the road centerline (the street's own surface
@@ -456,7 +477,11 @@ fn the_street_bands_discriminate_signage_from_structure() {
             BRICK_EXTENT,
         ),
         (
-            street_swatch_base(street::ROAD_EXTENT.0, street::ROAD_EXTENT.1, SwatchBand::Structure),
+            street_swatch_base(
+                street::ROAD_EXTENT.0,
+                street::ROAD_EXTENT.1,
+                SwatchBand::Structure,
+            ),
             street::ROAD_EXTENT,
         ),
     ];
