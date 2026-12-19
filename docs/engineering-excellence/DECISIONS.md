@@ -9589,3 +9589,255 @@ composition — the Windows pin composes 1144 → 1146 from the same +2;
 the per-OS classes are the CI's own). The pin is the ORCHESTRATOR's from
 these numbers; the lane moves no pin and touches no workflow. No new
 binary: no group-listing movement, the count selftest green unchanged.
+## STREET-PRODUCT — the D6 production street: fixed-tick route + collision, the residency ladder + the interface contract, the check expansion (2026-12-20, Lane C, off main 3f6d7ff1)
+
+**The charter** (ANALYSIS.md §2 Lane C, verbatim): C1 the fixed-tick
+route + player collision + the interpolation separation; C2 the
+independent lot-residency lane (the measured ladder + the all-resident
+reference + the renderer-interface contract documented BEFORE any
+layer crossing); C3 sign-edit survival after A1 (the full
+disposable-data matrix — HELD until the D2-storage lane delivers); C4
+the check expansion (occluding props, door access, adjacent lots;
+structured counters by pose/quality; PPMs; timings separate). The
+reserved list is untouched throughout: NO purchases, NO codecs, NO new
+dependencies, NO binding hardware targets, NO larger district. The
+Night Market example stays the presentation-only visual reference (on
+the working branch; this lane's production surface is new code beside
+it, never inside it). Every timing in this record is labelled
+SOFTWARE-DEVICE (the pod's lavapipe: llvmpipe LLVM 19.1.7, Vulkan
+1.4.305); no physical-GPU claim is made anywhere.
+
+### 1. C1 — the street play core (`crates/engine-slice/src/app/street_play.rs`, NEW)
+
+The production street's physical surface, pure CPU beside `play.rs`
+(E10 headless-safe, no renderer seam — the layering holds; nothing
+here touches the renderer or persistence):
+
+- **The layout constants, ONE source of truth**: the physical
+  dimensions (frontage, sign band, door, sidewalk, curb, road, pitch,
+  lot count) live in the production module; `tests/common/street.rs`
+  re-exports them (the frozen demo batteries' figures unmoved —
+  module 2/0/1i + scene 4/0/3i re-verified after the refactor). The
+  collision world and the rendered geometry are cut from the SAME
+  dimensions; the module's drift-gate test pins every value.
+- **The recorded route** (`street_route_segments` — the source of
+  truth): 1082 ticks — entry approach (the swept stop at lot 2's door
+  plane, the curb climbed over the config's 0.15 m step height), the
+  recorded STOP, reversal (turn + walk away), departure (turn + walk
+  the row east), the recorded TELEPORT (a scripted position write with
+  `snap_presentation` — the documented discontinuity discipline, never
+  a gliding substitute), return (turn + walk back), ENTRY-RESTORE snap
+  (the final authoritative state equals the entry spawn BIT FOR BIT).
+  The intent is a pure function of the tick index: cadence-independent
+  (per-tick and per-segment executions fingerprint-identical; a third
+  independent run reproduces the first).
+- **The collision**: five front walls + five sidewalk strips + the
+  seven generated PROPS (four lamp posts at the seams/row end, two
+  planters, one sandwich board) as colliders — the prop TABLE is the
+  single source of truth for BOTH the collision behavior and the
+  device battery's generated render geometry. The laws proven: the
+  swept stop lands flush at the front plane inside the door's span;
+  EVERY prop presents a real walked-into face (four compass approaches
+  each, the stop ON the swept face within 5 mm); the no-penetration
+  law over every recorded pose of the whole route (no collider
+  overlap beyond tolerance, every phase); the curb step-up; the bounds
+  clamp (outward velocity zeroed); the documented snap rule for
+  positions written outside a tick.
+- **The interpolation separation (the E9 law)**: the presentation read
+  is PURE (repeated calls agree; the authoritative fingerprint is
+  unchanged by reads); the trace is a function of the fixed tick alone;
+  `render_alpha` lives in [0,1]; the glide-without-snap is witnessed
+  as the failure mode the discipline exists to prevent (the live-path
+  test drives a fractional interpolation window deliberately).
+- **THE RED WITNESS**: the battery was committed FIRST against the
+  absent module (exit 101, `unresolved import
+  engine_slice::app::street_play`; retained
+  `red-c1-absence.log`) — then the module landed and all 12 pure legs
+  went green.
+
+### 2. C2 — the measured lot-residency ladder + the renderer-interface contract
+
+**The product row**: five lots with PER-LOT UNIQUE generated sign
+faces (an LCG glyph pass over the swatch base — deterministic,
+original) over the shared structure substrate: 12 unique identities,
+cooked to REAL PRCOOK02 files (491,900 artifact + 13,805 manifest
+bytes across the 40 entries — the demo's own file discipline; the
+shared machinery moved to `tests/common/street.rs` so the demo and
+the ladder cook through ONE implementation).
+
+**The measured ladder** (device battery; TWO full passes; pass A ==
+pass B on every deterministic fact; the printed-never-pinned class —
+attach wall-clock, fence-wait deltas, VmHWM — excluded by name per the
+E2 law):
+
+| rung | departure | texture bytes | descriptor churn | staging |
+|---|---|---|---|---|
+| reference (all-resident) | — | 641,792 (floor 8,192) | — | 524,288 pool |
+| 1 | lot 2 (unique sign) | releases 126,720 → 515,072 | +32 → churn | delta 0 |
+| 2a | lot 1 | releases 126,720 | +24 churn | delta 0 |
+| 2b | lot 3 | releases 126,720 | +16 churn | delta 0 |
+
+Every departure goes through the ONLY interface the renderer has today
+— whole-program replacement — and the numbers say exactly what the
+charter anticipated: the unique lot's bytes ARE released (126,720 =
+the sign's footprint; monotone per rung), but EVERY rung RE-UPLOADS
+the retained row (the descriptor churn 32→24→16 tracks the shrinking
+row; the upload wait and attach wall-clock are software-device
+observables, reported per rung). **The ladder IS the measured gap.**
+
+The other laws, all witnessed on the pod:
+
+- **Identical visibility**: at a pose with lot 2 GUARANTEED outside
+  the frame (all eight corners behind the camera plane — the
+  exclusion rule is conservative in both directions; a straddling box
+  is never excluded), the departure state and a fresh all-resident
+  reference capture BYTE FOR BYTE.
+- **Rapid reverse**: immediate re-admission of the full row restores
+  the all-resident overview BYTE FOR BYTE (last-good under fast
+  re-admission).
+- **Failed replacement**: corrupting lot 2's sign artifact refuses
+  TYPED (`DigestMismatch`); the last-good scene still draws the
+  overview byte for byte; the heal reloads (the retained digest proves
+  the healed artifact is the original).
+- Validation 0 throughout; the ladder's facts are deterministic
+  (pass-for-pass equality is an assertion, not a hope).
+
+**THE RENDERER-INTERFACE CONTRACT (documented BEFORE any layer
+crossing — no renderer byte has moved in this lane; the diff is
+engine-slice's new pure module + one `app.rs` module line + tests,
+mechanically verifiable).** The charter's departure law — "a single
+departure must release the unique lot after safe retirement WITHOUT
+rebuilding the entire row" — is NOT what today's interface does: the
+retirement machinery itself is sound (fence-waited, last-good, typed
+refusal, the staged transaction), but its granularity is the whole
+program. The smallest viable contract, with the measured inputs:
+
+- **Option (a) — multi-scene attach**: N simultaneously attached
+  scenes with per-scene handles and per-scene retirement. The deep
+  hammer: the context's one-scene budget, per-scene corner resources
+  and pipeline groups, and the scene-binding-family gate all widen.
+  Rejected as disproportionate to the lane's need.
+- **Option (b) — partial replacement within one scene (RECOMMENDED,
+  not ratified)**: an attach-side seam swapping a SUBSET of draw
+  ranges, materials and textures while RETAINING the rest — the
+  lots are exactly draw-range + material subsets, and the COOKED
+  DIGEST IDENTITY already gives content-addressed sharing (the demo's
+  identity form proves byte-identity across generations). The seam's
+  shape: a replacement request carrying the retained set's identities;
+  the transaction retires only the non-retained generation's unique
+  resources after the same fence-waited safe retirement; the failed
+  subset keeps the last-good whole (today's law) and the typed refusal
+  vocabulary is unchanged.
+- **Option (c) — status quo, published**: keep whole-program
+  replacement; the ladder's numbers above are the cost model;
+  residency waits for a production consumer that demands it.
+  (Lightweight-source discipline: a second real consumer is the
+  threshold for the abstraction — today the ladder is the first.)
+
+The owner gates the choice; nothing is enforced by this record. The
+contract's job before any crossing is done HERE: the measured cost,
+the options, the recommendation, and the no-crossing proof.
+
+### 3. C3 — sign-edit survival after A1: READY-BLOCKED, the dependency named
+
+The charter sequences C3 behind the D2-storage lane's A1 delivery.
+A1 HAS been delivered and is ON REVIEW as PR #328 (`ee/d2-storage` @
+`7bba86b9`, push head `83552a02`, off main `3f6d7ff1` —
+`register_cooked_texture` validates the envelope BEFORE the store is
+touched; six refusal classes tested; every refusal carries the
+preservation rule) but is NOT yet on main, and the C3 matrix
+exercises the registration path inside that tree. The reproducer is
+preserved here per the handoff's own law (a pending decision never
+stops the other items): the full disposable-data matrix — one sign
+edit survives reopen; neighbours and shared assets verified by
+identity AND pixels; undo, redo, backup, clean restore, an unloaded
+lot; disposable data only; never freeze new project data. The
+orchestrator sequences: either PR #328 lands on main first (this lane
+takes main and runs C3 against it) or a disposable composition of
+this head + the D2 branch is directed for the C3 run. The matrix spec
+above IS the reproducer.
+
+### 4. C4 — the check expansion (device battery on the pod lavapipe)
+
+- **Occluding props**: the seven props drawn FROM the collision
+  table's own extents (generated swatch textures, odd extents, the
+  chain law). At the seam witness pose (near-perpendicular to the
+  x = 12 seam from 25 m): **261 pixels change, 7 of them ON lot 2's
+  sign band** — the seam lamp occludes the sign itself; every changed
+  pixel lies inside a prop's projected bounding box (the props explain
+  EVERY pixel — the bbox law); legibility holds on 4 lots under the
+  SERVED-CHAIN ENVELOPE law (at distance the renderer serves the mip
+  chain, not level 0 — the house LOD law: distance is an envelope
+  claim with a documented 16/255 tolerance, never a pixel-exact one;
+  the exact oracle is reserved for the close poses).
+- **Door access**: lot 1's door visible from its street pose, the
+  EXACT level-0 oracle (1.3 m — close-pose law) within tolerance.
+- **Adjacent visible lots**: at the adjacent pose, lots 1 and 3 each
+  show ≥ 20 sign pixels and serve their chain envelopes (the visible
+  neighbours are checked, not assumed).
+- **Own-lot sign close**: lot 2's product-sign oracle at 1.2 m — the
+  demo's close-pose law on the product row (exact, ≤ 2).
+- **Structured counters BY POSE and BY QUALITY** (the machine-readable
+  result line carries both groupings: pose = close/door/adjacent/
+  occlusion; quality = tolerance2/envelope/bbox-law/diff-witness),
+  **PPM captures** (P6, the desktop-viewable form — five captures in
+  the evidence dir), **timings SEPARATE from validation** (a
+  capture-free loop; CPU p50 3.66 ms / p99 5.75 ms, GPU p50 2.49 ms /
+  p99 14.80 ms — SOFTWARE-DEVICE, debug build). Validation 0.
+
+### 5. The gates, the counts, the evidence (the delivery head)
+
+- **The gates** (all measured at the delivery head, the rebased tree
+  off main `3f6d7ff1`; the E10 split committed as the final code
+  commit): fmt 0; clippy ×3 workflow-verbatim legs + the workspace
+  all-targets leg 0/0/0/0 (the #307 lesson — every leg run by this
+  lane); the THREE feature compositions verified (default /
+  sqlite-headless / presentation-only): the pure battery
+  (`tests/street_product.rs`) runs under ALL THREE — the E10
+  discipline satisfied by the split (the device battery
+  `tests/render_street_product.rs` carries
+  `#![cfg(feature = "presentation")]`; the headless build of it is
+  EMPTY — the demo battery's own pattern; the no-sqlite inline `app`
+  fallback in `lib.rs` exposes `street_play` beside `play`, the pure
+  core's precedent). The merged demo batteries green at the rebased
+  tree (module 2/0/1i + scene 4/0/3i pure; scene 3/0 device); the
+  device legs green on the pod lavapipe AT THE DELIVERY TREE (figures
+  identical to the pre-rebase runs: ladder pass A == pass B on the 20
+  facts, checks 1/1, validation 0); the Night Market visual reference
+  ALIVE on the composed head (`--check` exit 0 — "validation complete,
+  wet return identical", 16,140 triangles, 27,269 brightened, font
+  cells 320/256/256/256/320 min_ink 227 — the #325 record's class
+  exact); dep census 4/4/0/12/18; register drift 0; docs gate 0; the
+  count selftest exit 1 = EXACTLY the standing unlisted-binary class
+  (the two new binaries: "NO heavy group lists render_street_product,
+  street_product" + the 91-vs-89 enumeration consequence — the
+  orchestrator's listing + pin at the hop, the E5 precedent,
+  disclosed).
+- **The counts** (the lease law — measured, relayed): slice lib
+  724/0/3 at base `5e287380` (RE-MEASURED by this lane in a scratch
+  worktree — the platform-class figure; Windows 722 per the per-OS pin
+  law) → 729/0/3 at this head (+5 platform-uniform `street_play`
+  module tests, no cfg). **g1 VERBATIM pair + the workflow's own awk
+  at this head: 1155 passed / 67 ignored / 67 result lines, zero
+  FAILED, exit 0** = main `3f6d7ff1`'s 1150/67/67 + this lane's +5
+  lib tests (the unlisted binaries add nothing to g1 — the E5
+  precedent). The projection at the orchestrator's listing hop (the
+  two new binaries join the list): 1167/69/69 Linux (street_product
+  +12p/0i/1 line; render_street_product +0p/2i/1 line); Win +5
+  platform-uniform — the pins the orchestrator's per the lease law.
+- **The evidence**: `/tmp/opencode/c-evidence/` — the baseline logs
+  (pure + device at base), `red-c1-absence.log`, the C2/C4 device run
+  logs (pre-rebase + delivery tree), the result JSONs, the five PPMs,
+  the post-departure captures, the clippy + selftest + g1 logs (PVC
+  copy at delivery). Every figure in this record traces to a retained
+  log or a re-derivation from the battery's own print.
+- **The boundary laws** (mechanically verifiable): ZERO renderer
+  bytes (the diff is engine-slice's new pure module + TWO shared-file
+  lines — `app.rs`'s module line and `lib.rs`'s no-sqlite fallback
+  exposure — + the test files + these records); the sampler default
+  UNFLIPPED (every attach explicit `PerMaterialSamplers` — the D1 held
+  candidate untouched); nothing persists (every cook write is the
+  run-local temp set, removed on drop; no project data touched); the
+  frozen demo batteries byte-unmoved; the Night Market example
+  untouched (its visual-reference run on this head is a witness, not a
+  change).
