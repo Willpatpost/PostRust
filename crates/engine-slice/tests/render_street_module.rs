@@ -75,18 +75,70 @@
 #[path = "common/street.rs"]
 mod street;
 
-use engine_renderer::textures::{generate_mip_chain, plan_texture_upload};
-use engine_renderer::{DemoScenePreference, RenderConfig, Renderer, ValidationPreference};
+use engine_renderer::textures::{MipLevel, TextureRole, generate_mip_chain, plan_texture_upload};
+use engine_renderer::{
+    CapturedFrame, DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, OutputTarget,
+    RenderConfig, Renderer, SceneFrame, ValidationPreference,
+};
 use engine_shell::{DriverPreference, ShellApp, ShellConfig};
 use engine_slice::math::percentile;
 use street::{
     BRICK_EXTENT, FRAME_SIZE, MARKING_EXTENT, MARKING_Z0, MARKING_WIDTH, SHOP_FRONT_HALF_WIDTH,
-    SHOP_FRONT_HEIGHT, SIGN_EXTENT, SwatchBand, aim_at, bilinear_texel, brick_chain,
-    chain_lit_envelope, channel_distance, cook_artifact_bytes, decode_rgb, extent_of, ffi_extent,
-    lit_pixel, marking_uv, marking_world, module_chain_bytes, pixel_ray, select_safe_pixel,
-    sign_uv, sign_world, street_module_program, street_swatch_base, submit_module_frame, texel_at,
+    SHOP_FRONT_HEIGHT, SIGN_EXTENT, SwatchBand, aim_at, bilinear_texel, chain_lit_envelope,
+    channel_distance, cook_artifact_bytes, decode_rgb, extent_of, ffi_extent, lit_pixel,
+    marking_uv, marking_world, module_chain_bytes, pixel_ray, select_safe_pixel, sign_uv,
+    sign_world, street_light, street_module_program, street_swatch_base, texel_at, Aim,
+    aim_view_proj,
 };
 
+/// The brick chain the attach generates — the far-pose oracle's own
+/// source (the SAME public generator the runtime attach calls).
+pub fn brick_chain() -> Vec<MipLevel> {
+    generate_mip_chain(
+        plan_texture_upload(TextureRole::WorldMaterial, BRICK_EXTENT).semantics,
+        ffi_extent(BRICK_EXTENT),
+        &street_swatch_base(BRICK_EXTENT.0, BRICK_EXTENT.1, SwatchBand::Structure),
+    )
+    .expect("the module's generated bases are tightly packed")
+}
+
+/// Submits one street frame under the street light and returns its
+/// capture (the E5 battery's own submission shape).
+pub fn submit_module_frame(
+    renderer: &mut engine_renderer::Renderer,
+    app: &mut ShellApp,
+    aim: Aim,
+) -> CapturedFrame {
+    renderer.request_frame_capture().expect("capture requested");
+    let presented = renderer
+        .submit_frame(FrameSubmission {
+            camera: FrameCamera {
+                view_proj: aim_view_proj(aim),
+                eye: aim.eye,
+            },
+            output: OutputTarget {
+                window_size: FRAME_SIZE,
+            },
+            layers: DynamicLayers::default(),
+            scene: Some(SceneFrame {
+                light: street_light(),
+                shadows: None,
+                population_snapshot: None,
+                population: None,
+                sky: None,
+                post: false,
+                wet: None,
+            }),
+        })
+        .expect("the module frame presents")
+        .presented;
+    assert!(presented);
+    let _ = app.frame();
+    renderer
+        .take_frame_capture()
+        .expect("the capture is read back")
+        .expect("one capture per request")
+}
 /// The generated one-shop street module, drawn and measured on the
 /// pod's software rasterizer: the exact close-pose oracles on the
 /// sign band and the road centerline (the street's own surface

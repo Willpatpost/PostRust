@@ -47,10 +47,8 @@ use engine_renderer::textures::{
     ColorSemantics, Extent2D, MipLevel, TextureRole, generate_mip_chain, plan_texture_upload,
 };
 use engine_renderer::{
-    CapturedFrame, DynamicLayers, FrameCamera, FrameSubmission, LitVertex, OutputTarget,
-    SceneBounds, SceneFrame, SceneMesh, SceneProgram, TextureAsset, TextureExtent,
+    LitVertex, SceneBounds, SceneMesh, SceneProgram, TextureAsset, TextureExtent,
 };
-use engine_shell::ShellApp;
 use engine_slice::math::{Mat4, camera_rotation, camera_view, mul, perspective};
 
 // ---- the swatch class (the G01 one-shop's own, band-parameterized) ----
@@ -647,12 +645,20 @@ pub fn bilinear_texel(base: &[u8], extent: (u32, u32), uv: [f32; 2]) -> [f32; 3]
     let ty = uv[1] * extent.1 as f32 - 0.5;
     let x0 = tx.floor() as i64;
     let y0 = ty.floor() as i64;
+    // REPEAT wraps the taps — including the LEFT edge, where the
+    // half-texel offset makes the floor NEGATIVE (a UV just inside
+    // 0 taps texel −1 = the extent's last column). The wrap happens
+    // in i64 via `rem_euclid` BEFORE the u32 narrowing: the direct
+    // `x0 as u32 + 1` form overflowed in debug at exactly that edge
+    // (and wrapped only by accident in release).
+    let wrap_x = |index: i64| index.rem_euclid(extent.0 as i64) as u32;
+    let wrap_y = |index: i64| index.rem_euclid(extent.1 as i64) as u32;
     let fx = tx - x0 as f32;
     let fy = ty - y0 as f32;
-    let c00 = decode_rgb(texel_at(base, extent, x0 as u32, y0 as u32));
-    let c10 = decode_rgb(texel_at(base, extent, x0 as u32 + 1, y0 as u32));
-    let c01 = decode_rgb(texel_at(base, extent, x0 as u32, y0 as u32 + 1));
-    let c11 = decode_rgb(texel_at(base, extent, x0 as u32 + 1, y0 as u32 + 1));
+    let c00 = decode_rgb(texel_at(base, extent, wrap_x(x0), wrap_y(y0)));
+    let c10 = decode_rgb(texel_at(base, extent, wrap_x(x0 + 1), wrap_y(y0)));
+    let c01 = decode_rgb(texel_at(base, extent, wrap_x(x0), wrap_y(y0 + 1)));
+    let c11 = decode_rgb(texel_at(base, extent, wrap_x(x0 + 1), wrap_y(y0 + 1)));
     let mix = |a: f32, b: f32, t: f32| a * (1.0 - t) + b * t;
     [
         mix(mix(c00[0], c10[0], fx), mix(c01[0], c11[0], fx), fy),
@@ -706,17 +712,6 @@ pub fn chain_lit_envelope(
         }
     }
     envelope
-}
-
-/// The brick chain the attach generates — the far-pose oracle's own
-/// source (the SAME public generator the runtime attach calls).
-pub fn brick_chain() -> Vec<MipLevel> {
-    generate_mip_chain(
-        plan_texture_upload(TextureRole::WorldMaterial, BRICK_EXTENT).semantics,
-        ffi_extent(BRICK_EXTENT),
-        &street_swatch_base(BRICK_EXTENT.0, BRICK_EXTENT.1, SwatchBand::Structure),
-    )
-    .expect("the module's generated bases are tightly packed")
 }
 
 // ---- the cook artifact measurement (the G01 one-shop's own) ----
@@ -786,40 +781,3 @@ pub fn sdl_lock() -> std::sync::MutexGuard<'static, ()> {
     }
 }
 
-/// Submits one street frame under the street light and returns its
-/// capture (the E5 battery's own submission shape).
-pub fn submit_module_frame(
-    renderer: &mut engine_renderer::Renderer,
-    app: &mut ShellApp,
-    aim: Aim,
-) -> CapturedFrame {
-    renderer.request_frame_capture().expect("capture requested");
-    let presented = renderer
-        .submit_frame(FrameSubmission {
-            camera: FrameCamera {
-                view_proj: aim_view_proj(aim),
-                eye: aim.eye,
-            },
-            output: OutputTarget {
-                window_size: FRAME_SIZE,
-            },
-            layers: DynamicLayers::default(),
-            scene: Some(SceneFrame {
-                light: street_light(),
-                shadows: None,
-                population_snapshot: None,
-                population: None,
-                sky: None,
-                post: false,
-                wet: None,
-            }),
-        })
-        .expect("the module frame presents")
-        .presented;
-    assert!(presented);
-    let _ = app.frame();
-    renderer
-        .take_frame_capture()
-        .expect("the capture is read back")
-        .expect("one capture per request")
-}
