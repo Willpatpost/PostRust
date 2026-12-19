@@ -8738,3 +8738,256 @@ render_mip_levels present — UNMOVED against main's 1127/59/65 (Win
 1121 / heavy 1490 unchanged; #317/#318 compose separately as
 measured by their own lanes).** No pin move required; the workflow is
 untouched by this lane.
+
+---
+
+## RL5-L56-REPLAY-INVENTORY — the L5/L6 follow-up measured inventory + the returned proposal, no limit imposed (2026-12-19, lane-recorded on `ee/replay-l5l6` off main `1bd9fd6f`; the owner's 2026-12-19 overnight handoff §4's C4 charter — "measure … RETURN a separate L5/L6 proposal BEFORE imposing any limits; keep L1, L2, the anchor checks, and compaction behavior; do NOT silently cap accepted packages")
+
+**What this is**: the D2-F-24 ratification's named follow-up duty
+("the full-report reads, the asset reads, and the checkpoint-dir
+growth — measured proposals before new numbers") delivered as the C4
+charter wrote it: the measured inventory of the replay package's
+three admission surfaces — report ingestion (`load_and_admit`'s
+whole-file `read_to_string` + the strict linear parse,
+`replay_report.rs:1228`), asset digest reads (the whole-file
+`fs::read` + hand-rolled SHA-256 per manifest row, `:1320`), and the
+checkpoint directory's enumeration + sort (`retained_checkpoints`'s
+`read_dir` over the WHOLE population incl. unrelated entries,
+`replay_checkpoint.rs:160`) — with report lengths, asset sizes,
+asset counts, valid names, and unrelated entries varied
+INDEPENDENTLY, and missing / malformed / truncated / growing inputs
+witnessed. **ZERO production bytes changed** (the battery is
+`#[cfg(test)]`-only, both files' diffs inside their test mods); L1,
+L2, the anchor checks, and the compaction behavior untouched; NO
+accepted package capped — every candidate number in the proposal
+returns for ratification.
+
+**The RED (the charter's discipline, converted at the head)**: the
+lane's first commit `aa7c1435` (test-only) holds the three observed
+unbounded behaviors as FAILING candidate-bound assertions — the
+padded report (64 MiB past a valid table) read whole before its
+typed refusal (measured peak rise 67,584 KiB vs the candidate 16 MiB
+ceiling); the 80 MiB manifest asset read, hashed (~5.4 s), and
+ADMITTED (no per-file cap exists); the listing at 2,000 foreign
+entries measuring 59–64× the empty-directory cost (the ≤3× candidate
+failing). The retained run `red-at-base.log`: 5 passed / 3 failed,
+exit 101, single-threaded (the VmHWM witnesses' disclosed condition).
+The head converts the three candidates into measured CURRENT-TRUTH
+witnesses (the padded refusal's class asserted with its line number;
+the 80 MiB rung admitted and printed inside the asset ladder; the
+flatness ratio printed, never asserted) — the enforcement is the
+OWNER-GATED follow-up lane the proposal's §4 plans, and the RED
+stays re-derivable at `aa7c1435` for that lane's teeth.
+
+**The measured headline** (commands + logs in the proposal's §6;
+cold = first-touch on a synced file, warm = median repeats — the pod
+cannot force cache eviction, disclosed): the report is
+`56 + digits(t)` B/row exactly (12,800 B at 210 rows; 1,270,416 B at
+21,000; the canonical record 13,540 B) with admission
+asset-dominated at canonical scale (the 64 KiB asset's ~4.9 ms digest
+vs the 210-row report's ~0.5 ms parse share); the asset digests cost
+~67 ms/MiB (the hand-rolled SHA-256's ~15.5 MiB/s) and ~294 µs per
+4 KiB asset by count, with NO per-file or total cap (80 MiB admits)
+and whole-file coverage PROVEN by the flipped-last-byte teeth; the
+listing walks every entry at ~0.7 µs each (O(unrelated), 59–64× at
+2,000 foreign); every `verify_seek` re-runs the whole admission (a
+32 MiB-asset package's every seek costs ~2.07 s in re-hash alone —
+the C2 repeated-work inventory); the duplicate-tick name ambiguity
+(`checkpoint-7.bin` + `checkpoint-007.bin` both enumerate) observed
+for its own owner decision; VmHWM printed-never-pinned with a
+retained probe proving this pod's VmHWM unreliable for read-buffer
+residency (the whole-file evidence rests on the deterministic teeth
++ timing + the RED's own failure).
+
+**The proposal** (returned, nothing enforced): L5(a) the L2
+one-handle metadata-decided byte ceiling at the report door
+(candidate 16 MiB, additive typed refusal — the already-ratified
+checkpoint shape, consistency being the argument); L6(a) FIRST a
+streaming chunk-fed SHA-256 (bit-identical digest — bounded
+residency with NO acceptance change, the directive's no-silent-cap
+law honored), then L6(b)/(c) the per-file (candidate 64 MiB) and
+total-manifest budgets as the owner's explicit acceptance decisions;
+dir(b) an engine-owned-name bound (candidate 64 = 12× retention)
+with the foreign walk documented as the OS contract. The full
+options, trades, implementation plan, and compatibility law:
+[`L5L6-REPLAY-PACKAGE-LIMITS.md`](L5L6-REPLAY-PACKAGE-LIMITS.md).
+
+**The count lease** (measured, the pins the orchestrator's): the
+battery adds **+7 engine-slice lib tests** (5 in `replay_report.rs`'s
+NEW tests mod, 2 in `replay_checkpoint.rs`'s existing mod),
+platform-uniform, zero cfg gates, no new test binaries — composing
+main's g1 1127 → **1134** (Windows 1121 → 1128; the heavy aggregate
++7 from 1490; result lines unmoved at 65; ignored unmoved at 59).
+The lease measured with the workflow's verbatim g1 command + its own
+awk at the lane head (the log retained
+`replayl5-evidence/g1-measured-at-head.log`): 1134 passed / 59
+ignored / 65 result lines, ZERO failed lines, both cargo legs exit 0,
+`render_mip_levels` present, the lib leg 716/0/3 (base 709 + the +7),
+the replay trio unmoved (fixture 5 / seek 12 / transfer 14). The
+sqlite headless lib composes the same +7 (338 → 345, the unpinned
+E10 leg — disclosed movement, no census home). The battery's wall
+time rides the lib leg (~48 s single-threaded; the rungs' warm-sample
+policy bounds it).
+
+**[Chain hop, 2026-12-19]** main advanced to `9286c876` (#319
+editor-numerics absorbed; the DECISIONS/register both-keeps; the
+lane's crates files untouched by the merge). The composed lease
+RE-MEASURED at the hopped tree per the law: **g1 1135 passed / 63
+ignored / 65 result lines, ZERO failed lines, both legs exit 0** —
+main's post-#317/#318/#319 1128 + the +7 (Windows composes 1122 →
+1129; the heavy sum 1491 → 1498; ignored + result lines unmoved;
+the sqlite headless lib the same +7, the unpinned E10 leg). The log
+`replayl5-evidence/g1-measured-at-hop.log`; the pin + the selftest's
+heavy-aggregate mirror landed same-commit (the strict chain: YAML +
+bash -n + selftest + docs gate green before the commit).
+
+## B4-STREET-DEMO — the generated five-shop street: the sharing control, the varied art, the fixed traversal, the separate reporting (2026-12-19, lane-recorded on `ee/street-demo` off main `1bd9fd6f`; the owner-adopted overnight directive HANDOFF.md's B4 — "Approved for landing: a separate runnable scene using generated assets and explicit per-material sampling", the corner FROZEN, no global sampler flip, no live project-schema change)
+
+**The scope ruling this entry records.** The directive's B4 authorizes
+the five-lot street as a SECOND, runnable, test-only scene beside the
+frozen corner: the identical-content control FIRST (the sharing laws,
+byte-for-byte), the varied art (original generated storefronts,
+SEPARATE from the control), the fixed traversal (reload/evict/return +
+the failed-reload last-good law), and the separate measured reporting
+with a machine-readable result. Every owner gate the directive names
+stays untouched: no sampler default promotion (the scene attaches
+through `attach_program_experimental(PerMaterialSamplers)` — the
+experimental explicit-B policy ONLY), no live persistence or
+project-schema change (nothing persists as project data; every cook
+write is a run-local temp file the `CookedSet` removes), no residency
+budget or streaming threshold (device counters PRINTED, never pinned),
+no purchase, no codec, no dependency. The PRCOOK02 integration rides
+the LANDED experimental cook on main (`cook_asset` /
+`write_cooked_artifact` / `write_cooked_manifest` /
+`load_cooked_artifact`); the tagged-envelope project round trip stays
+the cook lane's owner-gated prototype (#317-class work), and this
+battery's file set is the boundary-ready consumer the directive asked
+for ("integrate validated PRCOOK02 files as the boundary readies").
+
+**Ruling 1 — the sharing laws are byte-exact and asserted, not
+observed.** The same five-lot geometry renders as FORTY repeated
+texture entries, EIGHT shared surface entries, and SEVEN shared cooked
+identities (the sign band and the road marking share ONE entry — their
+generated bytes are identical, which the battery asserts on the actual
+files AND on their cooked digests). Every form is cooked to real
+PRCOOK02 artifact+manifest files, reloaded against the retained
+digests, and attached under explicit B; the battery then captures five
+close sign views, the forty moving views of the canonical camera path,
+and one marking close view per form, asserting ALL of them byte for
+byte against the repeated form's. The device counters that differ by
+adapter (texture bytes 641,792 / 134,912 / 129,280 on this pod's
+llvmpipe against the desktop's RTX 1,062,912 / 219,136 / 210,432) are
+PRINTED in the JSON result and pinned NOWHERE — the universal pins are
+the byte equalities, the identity counts (7/7/7 unique digests; 40 for
+the distinct stress), the file-count arithmetic (the repeated form's
+artifacts are EXACTLY five of the shared form's; the identity form
+drops EXACTLY the marking's artifact), and the structural census laws
+(samplers 3; the staging pool power-of-two and covering the whole
+batch — 524,288 B for the five independent sets, the larger pool the
+directive asked recorded, against 131,072 B for the shared forms).
+
+**Ruling 2 — the distinct-content stress case carries no equality
+claim.** The forty-distinct form salts one base byte per entry (forty
+unique cooked identities, asserted) and draws under its OWN oracles
+(the analytic close-pose sign and marking references over each lot's
+salted bytes) — content intentionally differs, so no byte comparison
+against the repeated form is made. This is the residency stress case,
+not a sharing claim.
+
+**Ruling 3 — the varied art is original, generated, and EDIT-ISOLATED.
+** Five storefronts authored per lot (silhouettes 2.7–3.6 m, parapets,
+pilasters, awning shapes and stripe patterns, glyph-bearing sign faces
+at per-lot odd extents, single/double/transomed entrances, per-lot UV
+densities and material response) on the module's street half VERBATIM
+under every lot — the pure battery pins the street scale by comparing
+each lot's street-half vertices to the module's own, translated. The
+signage-vs-structure band law holds on the actual bytes under each
+lot's OWN material response (the first draft's band check lit with the
+module's fixed material — corrected). The EDIT LAW: respraying one
+lot's sign leaves every other lot's geometry, materials and textures
+byte-identical (asserted field by field). The identical-content
+control lives in its own builders and never calls the varied
+generators — the two art directions stay separable, exactly as the
+directive requires.
+
+**Ruling 4 — the traversal's laws.** The canonical forty-pose camera
+path (`street_camera_path`: entry, approach, lateral, far LOD,
+reversal, teleport, return) is pure and reproducible bit for bit, its
+final pose EXACTLY the entry pose, and the return capture reproduces
+the entry capture byte for byte. The eviction this fixture supports is
+the attach-generation replacement: a second disk reload replaces the
+drawn scene through the attach transaction's retirement path with
+texture bytes preserved exactly across the swap and no new staging
+growth, after which the whole path re-runs byte-identical — the
+"reloading preserves the intended art" half of the morning prize. A
+corrupted artifact refuses typed (DigestMismatch) with the live
+last-good scene still drawing the same bytes, and the healed file
+reloads. FIXTURE-ONLY labels, stated in the battery's own output:
+there is no distance-based streaming eviction (the whole 40 m street
+stays resident), edits are proven at the fixture level (the respray
+battery — a live project-schema edit is the cook lane's owner-gated
+boundary), and collision and replay have no application path for a
+static render scene.
+
+**Ruling 5 — the RED record, honestly.** Both desktop probes were
+re-run at the exact base `1bd9fd6f` on this pod BEFORE the battery was
+written (the lane's evidence directory retains both logs, exit 0):
+every observed behavior already held — the byte-for-byte sharing on
+sign AND moving views, the 7/40 identity counts, the 524,288 B staging
+growth, the typed refusal, the last-good draw, the heal. As with the
+internal-integration lane, NO engine defect shape existed at the base;
+this lane's work is the conversion of probe observations into
+permanent assertions. The battery's own teeth then caught two defects
+in the lane's own shared TEST machinery (never production code), both
+fixed in-tree with every previously-passing figure re-verified
+byte-identical: (a) the bilinear oracle's left-edge REPEAT wrap — at a
+UV just inside 0 the half-texel offset makes the floor negative, and
+`x0 as u32 + 1` OVERFLOWED in debug (wrapping only by accident in
+release); the wrap now happens in i64 via `rem_euclid` before the
+narrowing, identity for every previously-valid index (the E5 module
+battery's oracle pixels re-measured unchanged); (b) the varied lots'
+per-lot material response — the oracles lit with the module's fixed
+street material while the GPU shaded with the lot's own specular and
+shininess (a uniform per-channel delta at lot 2); the varied oracles
+now light with the lot's own material, and the sign oracle additionally
+samples the GLYPH FIELD's interior (both bilinear taps off the odd
+tail row — the level-0 format marker the band battery itself excludes
+from band membership). The one defect the probes found in shipped
+material is documentary: STREET-PLANNING's 96,508 B figure was labeled
+"cook artifact disk bytes" — it is the RAW packed base+chain payload;
+the PRCOOK02 files for the same eight assets measure 98,380 B plus
+manifests (the §3.1 correction, with the five-shop actuals measured
+exactly: 491,900 / 98,380 / 95,100 artifact bytes).
+
+**Ruling 6 — the deliverable.** One command launches the demo (the
+verbatim command in STREET-PLANNING §8.5 and the battery's header; the
+`launch.sh` wrapper in the lane's evidence directory); the camera path
+is the pure, printed, bit-reproducible `street_camera_path`; the
+representative captures (23 files: per-lot sign close-ups for the
+repeated and varied forms, the traversal's phase heads, the far-LOD
+view) and the three `result-*.json` machine-readable records land in
+`STREET_EVIDENCE_DIR` for agents; every device test also prints its
+`STREET-RESULT-*: {json}` line unconditionally. The reporting carries
+the workload identification the directive requires (workload, adapter,
+device type, Vulkan version, resolution, build, warm-up frames, sample
+counts, capture overhead — interleaved-measured ~0.4 ms/frame on this
+device), the payload/v2-file/manifest/host-peak/duplicated-base/
+admission rows per form, the live and retiring GPU allocations across
+the eviction, the staging growth, the descriptor-set creation deltas
+(attach +40 per form, +51 for the varied row's material count, ZERO
+across the forty-frame path), the upload blocking waits, and the CPU/
+GPU frame tails — ALL SEPARATELY, correctness-class evidence on this
+software rasterizer only, never owner-hardware performance and never a
+budget.
+
+**The count lease (the orchestrator's pins to move).** The new
+`render_street_scene` binary adds +4 platform-uniform passed (the pure
+batteries) and +3 ignored (the device batteries), +1 result line:
+measured at this head against main's pre-#317/#318 composition
+(1127/59/65), the expected composed window is g1 1131 passed / 62
+ignored / 66 result lines, zero failures, `render_street_module` and
+`render_street_scene` both present in the leg — the verbatim workflow
+command + awk measured and relayed in the lane's evidence; the E5
+module battery's counts are UNMOVED (its three tests unchanged through
+the machinery extraction, re-verified green with byte-identical device
+figures).
