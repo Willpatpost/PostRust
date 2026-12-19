@@ -9057,3 +9057,116 @@ gates, no new binaries) — composing the C4 base's 716 → **719**
 lib and the branch-base g1 1134 → **1137** at this branch's own
 composition (off `fcb9ba00`; the merge onto current main re-composes
 per the lease law at the hop).
+
+## Night Market device checks
+
+19 December 2026 · Windows x64 · Vulkan · [follow-up](DESKTOP-HANDOFF.md)
+
+Keep #322 as a controlled sampling and residency workload. The new interactive
+scene is a separate presentation-only example so that improving the illustration
+cannot move the reference. It uses a palette shared by all props, seven mesh
+ranges, seven textures, 16,140 authored triangles and explicit per-material
+sampling. All five lots stay resident together. There are no project writes.
+
+All commands below exited 0 on the indicated code trees. Device runs used
+the Windows SDL driver, an empty implicit-layer path and separate runs on
+an NVIDIA GeForce RTX 5070 Ti and integrated AMD Radeon Graphics. Drivers
+were 32.0.16.2147 and 32.0.21042.62. The AMD run selected its Vulkan ICD
+per process. Compare pixels only within one device.
+
+### Interactive study
+
+`74397edd` · tree `b0e9cc205d6734ad50e0a1bf0e41e551f17df6be`
+
+```sh
+cargo run --offline --locked --release -p engine-slice --example night_market -- --check captures
+cargo run --offline --locked --release -p engine-slice --example night_market -- --bench
+```
+
+Use a new capture directory. The first command checked 1,408 font cells
+across five primary shop names. Using the minimum RGB channel, the lowest
+ink value was 227 and the highest gap 64. Secondary lettering remains
+a visual check. Each device reproduced the entry frame byte for byte.
+
+The first difference-only test missed a floor surface blocking the mirrored
+camera. On `7c9cf945` plus the new assertion the debug check exited 101
+on RTX with zero brightened pixels. After restricting the floor to the
+shop side, 27,182 RTX and 27,159 Radeon pixels in the bottom quarter gained
+over 30 codes on at least one RGB channel. The gate requires over 20,000
+for this particular camera and artwork.
+
+The second command ran an outbound and return sweep at 1280×720. Each
+row has 48 warmup and 480 timed frames, dry first. Validation and capture
+were off. Submit wall time includes camera setup and presentation waits.
+GPU timings come from renderer timestamps. No clock lock or production
+frame budget is implied. The texture counter excludes other frame resources.
+
+| Adapter | Reflection | Texture bytes after attach | Submit p50 / p99 ms | GPU p50 / p99 ms |
+|---|---|---:|---|---|
+| RTX | Off | 3,917,824 | 3.5708 / 3.8384 | 0.0413 / 0.0499 |
+| RTX | On | 3,917,824 | 3.5720 / 3.8268 | 0.0585 / 0.0676 |
+| Radeon | Off | 3,646,464 | 3.5671 / 3.7480 | 1.7928 / 2.7168 |
+| Radeon | On | 3,646,464 | 3.5664 / 3.7400 | 2.4173 / 2.5588 |
+
+### Legacy overlay and street reports
+
+`6dbd8117` · tree `bc0098b1226cdbd5e90df57bede83b68bd0348c9`.
+The legacy draw also passed at `74397edd`.
+
+```sh
+cargo test --offline --locked -p engine-renderer
+cargo test --offline --locked -p engine-renderer --lib legacy_overlay_draws -- --ignored --nocapture
+cargo test --offline --locked -p engine-slice --test render_mip_levels --test render_street_scene --test cook_storage -- --ignored --nocapture --test-threads=1
+```
+
+Renderer totals were 465 passed, one ignored and nine result lines.
+Only the ignored count moves. Test-only pipeline construction selects the
+original overlay pair. A blank atlas cell makes the ordinary pipeline
+discard both rectangles. Using the atlas for both runs failed at (12,8),
+exit 101. The legacy pair passed the full 160×96 comparison against two
+asymmetric rectangles and the control background. This covers the current
+pair. Historical compiler parity and runtime selection are separate matters.
+
+Set `STREET_EVIDENCE_DIR` per adapter. The three JSON reports parsed.
+The varied row reported five near and five far checks over five lots.
+The 20 saved street images per device matched the same adapter at
+`5e287380`. An unavailable host peak is now JSON null.
+
+### Fresh restore and draw
+
+`7c9cf945` · tree `7b83b2375928a59ce6519d12b6e1919718607f4d`
+
+```sh
+cargo test --offline --locked -p engine-slice --test cook_storage
+cargo test --offline --locked -p engine-slice --test cook_storage -- --ignored --nocapture
+cargo test --offline --locked -p engine-slice --test render_glyph_atlas -- --ignored --nocapture
+```
+
+The original byte-only child failed the added frame requirement, exit
+101. Now each fresh child draws from the store and replaces the drawn
+generation. The parent compares all 262,144 bytes before backup and after
+restore to an empty directory at the same bound path. The central 96×96
+pixels ranged from 8 to 218 in red on both devices. A separate disposable
+project exercises truncation, last-good retention and a healed draw. The
+input is known raw RGBA8, 65×65. Publication validation remains open.
+
+### Held sampler candidate
+
+`645cff7f` · tree `82a4e9cd8ab69dadfa8368f8ce41bc5947521520`
+
+```sh
+cargo test --offline --locked -p engine-slice --test render_corner --test render_mip_levels --test cook_storage --test render_street_scene --no-fail-fast -- --ignored --nocapture --test-threads=1
+```
+
+14 passed per adapter. Before the candidate switch the new order test
+exited 101 on RTX with shadow distance 0 against explicit B's 9. Both
+now give 9 in both orders on both adapters. Ordinary attachment matched B
+for plain, shadowed, wet and skinned draws. All nine original corner frames
+matched the immutable control. The cooked reload compared three views
+across explicit and ordinary attachment.
+
+Combining the candidate diff with `74397edd` and changing just the example
+to `attach_program(scene)`, removing the unused import, produced scratch
+tree `9ad7efda773926cc1967d0b7d20dab75c9bd8b03`. The example's debug
+`--check` command (omit `--release` above) matched all eight release PPMs
+per adapter. This temporary composition does not promote the default.
