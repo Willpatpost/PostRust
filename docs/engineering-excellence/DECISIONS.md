@@ -6078,7 +6078,9 @@ marker stands on the population evidence, and the protocol below
 carries the per-platform measurement.
 
 **Ruling 4 — the cross-platform byte-comparison protocol
-(Windows/Linux/macOS; the missing legs MARKED OPEN).** The
+(Windows/Linux/macOS; the missing legs MARKED OPEN at this
+landing — the E8 truth-up below closes the battery legs on the
+native CI record).** The
 compared artifact: the authored TRIPLES' f32 bit images a FIXED
 gesture script mints (the born fixture camera, the extent
 780×460, one selection press, a ring drag, a scale-shaft drag, a
@@ -6097,7 +6099,16 @@ bit-identical, reload identity + the no-op HOLD, the pointer-ray
 census 0/64 — **Windows and macOS are MARKED OPEN** (the pod runs
 Linux only): their legs run the same two commands and compare
 these lines; until then the cross-platform claim is exactly as
-wide as the Linux evidence.
+wide as the Linux evidence. **[E8 truth-up, 2026-12-18: the
+battery-leg half of this marker is CLOSED by the native CI record
+— CI run `50241799210` (all at `21814363`) ran every input_math
+witness green on Windows, Ubuntu and macOS ARM64, so the
+in-test-literal comparisons held cross-host; the E8 entry below
+records the run and extends the shared-literal shape to the
+complete 216-byte document. The EXHAUSTIVE-SWEEP half keeps its
+own leg state: Windows RUN and recorded (the owner's rig,
+21,390,950,400 comparisons worst 1 ulp), macOS still open pending
+the mac CI leg the E8 lane specced.]**
 
 **Counts (the lease, relayed — never self-pinned):** engine-core
 lib 522/0/1 → **528/0/2** (+6 passed, +1 ignored protocol leg —
@@ -6609,7 +6620,13 @@ OPEN** (this pod runs Linux only): the owner's rig runs the two
 protocol commands on each platform — the byte literals inside the
 witnesses make every comparison LOCAL (a divergent platform fails
 its own run), and the printed `PROTOCOL LEG: case-33 document`
-line is the cross-platform record. The pre-fix pair (the retained
+line is the cross-platform record. **[E8 truth-up, 2026-12-18:
+CLOSED with scope — CI run `50241799210` (at `21814363`) ran the
+case-33 witnesses green on Windows, Ubuntu and macOS ARM64; the
+115-byte literal with the offset-103 byte `0x64` held on every
+native host, closing exactly this regression. The macOS atan2
+exhaustive sweep is a DIFFERENT leg and remains open — see the E8
+entry.]** The pre-fix pair (the retained
 `windows-aim.bin`/`glibc-aim.bin`) stays with the review's
 evidence as the defect's measured record.
 
@@ -6637,6 +6654,9 @@ returning to the authored encoding — all printed as protocol legs.
 (f) The orbit-sweep ray census (4,000 rays, zero by construction —
 816 at the base on this libm). Linux legs RUN; **Windows and macOS
 MARKED OPEN** (the commands in `app::input_math`'s banner).
+**[E8 truth-up, 2026-12-18: the battery legs ran green on all
+three native hosts — CI run `50241799210` at `21814363`; the E8
+entry records the run and adds the 216-byte literal witness.]**
 
 **Ruling 5 — the encounter look-at investigation (the separate
 item; the investigation IS the deliverable, no runtime change
@@ -6689,7 +6709,10 @@ arena, the garage — the charter's untouched class); the WGSL
 `atan2` sites; the encounter benchmark's scripted intent (ruling
 5b — the runtime determinism program's question); the native
 Windows/macOS protocol legs (MARKED OPEN, the commands in the
-banner).
+banner) **[E8 truth-up, 2026-12-18: the battery legs ran green on
+all three native hosts (CI run `50241799210`); the macOS atan2
+exhaustive sweep remains the one open native leg — the E8
+entry]**.
 
 ## E1-AUTHORED-WORK-REPAIR — the baseline reconciliation + the history durability propagation + the zoom-clamp restoration (2026-12-18, lane-recorded on `ee/authored-repair` off main `21814363`; the owner-adopted handoff-21814363's first lane, brief "First protect authored work")
 
@@ -7069,6 +7092,154 @@ a public contract — the G01 §9 law); the read cap's future (ruling
 8's evidence is the standing input); the migration ladder's next
 steps (E4's internal integration experiment consumes this hardened
 reader).
+
+## E8-INPUT-EVIDENCE — the case-33 native closure + the 216-byte literal document + the marker scoping + the macOS-exhaustive CI leg spec (2026-12-18, lane-recorded on `ee/input-evidence` off main `40c77918`; the owner-adopted handoff-21814363's item 9)
+
+**The directive** (the adopted brief's item 9): record the native
+case-33 passes and the Windows exhaustive; correct the stale open
+markers WITH SCOPE; add the literal navigated constrained drag
+with inverted snap and fractional zoom; compare the complete
+216-byte document (or its digest) across native jobs; collect the
+macOS exhaustive SEPARATELY from the GPU session; the encounter
+view-only camera stays unchanged.
+
+**Ruling 1 — the native record (what ran, and what that closes).**
+CI run `50241799210` (2026-12-18, all three jobs at checkout
+`21814363` — Windows job `154955921369`, Ubuntu job
+`154955921473`, macOS ARM64 job `154955921609`, the heavy-shard
+g1 legs) ran EVERY input_math witness green on all three native
+hosts — including `the_camera33_unsnapped_free_drag_authors_the_
+portable_bits`, `the_camera33_document_is_the_portable_encoding`
+(the 115-byte literal, offset-103 byte `0x64`), the inverted-snap
+witness, the orbit-sweep census (zero by construction) and the
+sqlite-gated protocol legs. Because the witnesses pin their
+artifacts as IN-TEST literals, each host's green pass IS the
+cross-host comparison: **the case-33 regression is CLOSED at the
+document level on the native record** (the exact 115-byte
+document, offset 103 = `0x64`, produced on Windows, Ubuntu and
+macOS ARM64). The Windows exhaustive sweep is RECORDED from the
+owner's rig (the retained `axis.log`: 21,390,950,400 comparisons,
+worst 1 ulp vs the narrowed reference, host f32 seam divergent
+467,286, 352.57s release) beside the Linux runs already retained
+(`~/.local/state/opencode/atan2-evidence/`). **The macOS
+exhaustive remains the one open native leg** — see ruling 4.
+
+**Ruling 2 — the stale open markers corrected WITH SCOPE (the
+doc-truth defect class: a doc that lies is a defect).** The
+markers claimed "Windows, macOS — MARKED OPEN (this pod runs
+Linux only)" for legs the native CI had already run green. Every
+correction carries its scope: the INPUTDET entry's ruling 3 + 4 +
+out-of-scope list and the DEAUTH-ATAN2 entry's ruling 4 now carry
+dated E8 truth-ups (the battery legs closed by run `50241799210`;
+the macOS atan2 exhaustive sweep kept open as its OWN leg — never
+silently widened or narrowed), and `app::input_math`'s module
+banner, census print and witness docs state the same scoped truth
+(the LEGS paragraph now separates the battery legs — closed on
+the native record — from the exhaustive-sweep command's own leg
+state: Linux RUN, Windows RUN+RECORDED, macOS open). The
+`atan2-evidence` record set carries the native-run excerpts and
+the exhaustive figures (ruling 5 below).
+
+**Ruling 3 — the literal navigated constrained drag (the 216-byte
+shared artifact).** The new input_math witness
+`the_navigated_constrained_document_is_the_pinned_216_byte_form`
+drives the brief's exact gesture: the case-33 camera NAVIGATED
+(orbit (33, 0)) plus ONE FRACTIONAL wheel notch (`zoom(0.5)` — the
+`powf`-ratio class), the CONSTRAINED gesture family (the Y-ring
+rotation, the scale X-shaft, the translate X-shaft, in the
+protocol's own order), all under the INVERTED snap (the unsnapped
+route — every authored byte is the raw drag arithmetic, no grid
+to absorb a libm ulp; the authored bits `translation 3efffff4 ·
+rotation bf4907ef · scale 3fcaaaab` are one ulp-class away from
+every snap product). The press pixels aim the protocol's own
+world points projected through the navigated camera
+(`viewport::view_projection_for`, the tested per-camera seam —
+never a second derivation). The complete document — the
+transform-bearing 216-byte encoding (51-byte header + the
+165-byte object with the rotation and scale sections) — is PINNED
+as the in-test literal `PINNED_NAVIGATED_DOCUMENT`, measured on
+this pod (Linux; the measured actual, SHA-256
+`1e80742b3b9caf1e9afb0ef4f87420f5b38559349aec409fc4d500b31167fcd4`,
+the in-tree hand-rolled hash): the shared cross-host artifact the
+brief demands — before this witness the 216-byte routine
+(`encoded_documents_across_save_reopen_undo`) confirmed only a
+local round trip. The witness also asserts in-process
+repeatability (bit-identical), gesture ENGAGEMENT (a mis-aimed
+press falling to the free drag would leave the document at the
+115-byte form — caught before the literal is consulted), the
+reload round trip restoring the authored bits, re-encode identity
+and the same-encoding no-op re-save. TEETH (the mutation probe,
+measured): a one-byte doctor of the literal's scale word
+(`0x3f`→`0x40`) FAILS the witness; the restored literal passes —
+any divergent host fails its own run, which is what makes each
+native CI job the comparison. The printed leg line (length +
+SHA-256 digest + the authored bits) is each host's record for the
+CI-side comparison legs (ruling 4).
+
+**Ruling 4 — the workflow surfaces (the ORCHESTRATOR-HELD LEASE;
+this lane never edits `.github/workflows/`).** Two CI legs are
+specced exactly and relayed for the orchestrator to compose and
+land: (a) **the cross-host protocol-leg comparison** — a step in
+the heavy-shard g1 job (which already runs the input_math battery
+on all three OS) that re-runs the battery with `--nocapture`,
+tees the log, uploads it as a per-OS artifact, and a small
+follow-up job that downloads the three artifacts and diffs the
+`PROTOCOL LEG:` lines pairwise (exit 1 on any difference — the
+printed legs are the cross-platform record); (b) **the macOS
+atan2 exhaustive sweep** — a DEDICATED macos-15 job (kept
+SEPARATE from the GPU/rig session and from the other mac legs,
+per the brief) running the protocol's second command
+(`cargo test --release -p engine-core --lib atan2_full_axis --
+--ignored --nocapture`, the `#[ignore]`d release leg whose own
+assertion carries the 1-ulp budget), with the printed
+`EXHAUSTIVE AXES:` summary recorded into the run's step summary.
+The exact YAML steps live in the lane's evidence
+(`~/.local/state/opencode/atan2-evidence/e8-ci-legs-spec.md`)
+and in the relay; the lease law held — zero workflow bytes
+touched by this lane.
+
+**Ruling 5 — the evidence record.** The native-run excerpts (the
+three CI job logs), the Windows exhaustive figures and the
+measured 216-byte document (hex + SHA-256) are retained at
+`~/.local/state/opencode/atan2-evidence/` (`case-33-native-
+record.md` + the raw excerpts), beside the DEAUTH record set; the
+DEAUTH-REPORT's open markers carry the same scoped truth-ups.
+
+**The encounter camera: UNCHANGED** (the charter's own boundary —
+verified by the diff: this lane touches `app::input_math.rs` (the
+battery + the marker truth-ups) and the DECISIONS record alone;
+zero contact with `encounter_frame`, the encounter camera, the
+benchmark mirror or any production input path — the new witness
+is `cfg(test)` test-tier like the whole module).
+
+**Counts (the lease, relayed — never self-pinned):** ONE new
+engine-slice lib test (sqlite-gated, default-features
+composition, platform-uniform pure CPU): slice lib MEASURED
+**702/0/3** at the lane head, five consecutive full runs green
+(base `40c77918` composition 701/0/3, +1 = this witness; the
+first-ever run under peak sibling-lane load carried one
+pod-observational timing flake — name unretained by a tail-only
+capture, five clean re-runs green, the pr294/scaling-evidence
+precedent class, zero contact with this lane's files); the g1
+aggregate MEASURED with the workflow's verbatim command + awk
+(the log retained, render_mip_levels present): **1118/58/64** off
+main's pin 1117 — the orchestrator's pin move (+1 Linux, Windows
+composes +1, the heavy sum +1); the core shard, renderer shard,
+sqlite headless leg (335/0/2, UNMOVED — the module is
+presentation-gated, the headless composition excludes it) and
+every integration binary UNMOVED. Gates at the lane head: fmt 0,
+clippy ×3 0, both RUSTDOC doc legs 0, docs gate 0, count selftest
+0 (pre-pin green, logic-based).
+
+**Out of scope, named:** the macOS exhaustive RESULT itself (the
+CI leg must run it — this lane specced the leg, never claimed the
+result); the cross-host 216-byte comparison RESULT on
+Windows/macOS (the branch's own CI run executes the witness on
+every native host — until it runs, the 216-byte cross-host claim
+is the Linux measurement plus the case-33-class construction
+argument, scoped exactly so); any encounter-camera or
+benchmark-mirror change (E7's lane); any fingerprint or baseline
+movement (none).
 
 ## Engineering charter
 

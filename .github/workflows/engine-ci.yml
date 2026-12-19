@@ -3216,7 +3216,16 @@ jobs:
           # e1-evidence/g1-part1.log); Windows composes +14
           # (1097 -> 1111); the heavy sum 1466 -> 1480. The core
           # shard + renderer + sqlite unmoved (slice-lib alone).
-          expected=1117
+          # (e8 input-evidence, 2026-12-18) The navigated 216-byte
+          # document witness +1 (pure-CPU, platform-uniform):
+          # MEASURED 1118/58/64 at e5336c76 off main 40c77918 (the
+          # workflow's verbatim command + awk, render_mip_levels
+          # present; the log retained at
+          # atan2-evidence/g1-measured-at-lane-head.log); Windows
+          # composes 1111 -> 1112; the heavy sum 1480 -> 1481. The
+          # sqlite/core/renderer shards unmoved (the module is
+          # presentation-gated).
+          expected=1118
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3235,7 +3244,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1111 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1112 ;;
           esac
           expected_ignored=58
           expected_results=64
@@ -3246,6 +3255,34 @@ jobs:
           [ "$passed" -eq "$expected" ] || { echo "HEAVY SHARD G1 COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G1 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
           [ "$results" -eq "$expected_results" ] || { echo "HEAVY SHARD G1 RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
+      # (E8 input-evidence, 2026-12-18) THE CROSS-HOST PROTOCOL-LEG
+      # COMPARISON — the DEAUTH/INPUTDET/E8 protocol's printed legs
+      # compared across the three native hosts in CI. The g1 leg above
+      # runs the input_math battery on every OS, but the harness
+      # captures println output on pass — so this step re-runs ONLY the
+      # battery with --nocapture (~0.1s once built) and retains the
+      # printed `PROTOCOL LEG:` lines as the per-OS artifact; the
+      # input-math-cross-host job below diffs them pairwise. The
+      # in-test literals stay the primary comparison; this is the
+      # printed record as an explicit gate. Leg lines expected: 6
+      # (the census, the orbit sweep, the authored bits, the case-33
+      # document, the E8 navigated 216-byte document, the encoded
+      # documents) — the count-gate selftest mirrors this pin.
+      - name: Input-math protocol legs (the per-OS record)
+        if: matrix.group == 'g1'
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib input_math -- --nocapture 2>&1 | tee input-math-protocol.log
+          legs=$(grep -c "PROTOCOL LEG:" input-math-protocol.log)
+          echo "input-math protocol legs: $legs leg lines (expected 6)"
+          [ "$legs" -eq 6 ] || { echo "INPUT-MATH LEG COUNT MISMATCH: $legs != 6"; exit 1; }
+      - name: Upload the input-math protocol record
+        if: matrix.group == 'g1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: input-math-protocol-${{ matrix.os }}
+          path: input-math-protocol.log
       # (bc11) GROUP g2 — the second measured-duration third: 14 of the
       # 81 integration binaries, measured group test-time 136.96s
       # (LPT-balanced; the slow history_retention battery — 86.34s
@@ -3433,6 +3470,72 @@ jobs:
   # bash is the runner shell. NOTE for the owner: until this job is
   # added to the branch-protection required-checks list it reports
   # on every PR without gating merges — add it when convenient.
+  # (E8 input-evidence, 2026-12-18) The three per-OS protocol records
+  # diffed: the printed PROTOCOL LEG lines must be byte-identical
+  # across Windows, Ubuntu and macOS (the construction argument made
+  # an explicit CI gate — the witnesses' own assertions already fail
+  # a divergent host locally; this catches a divergence that slipped
+  # past an assertion change, and retains the record).
+  input-math-cross-host:
+    name: input-math cross-host (the protocol legs diffed)
+    needs: heavy-shard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the three per-OS protocol records
+        uses: actions/download-artifact@v4
+        with:
+          pattern: input-math-protocol-*
+          merge-multiple: false
+      - name: Diff the PROTOCOL LEG lines across hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          records=()
+          for legs in input-math-protocol-*/input-math-protocol.log; do
+            # (e8 fix, 2026-12-19) SORT before diffing: libtest's parallel
+            # thread interleaving makes the PROTOCOL LEG print ORDER
+            # host-dependent (measured: the first CI run diffed identical
+            # contents in different orders — 2d1/3a4/6d6 pure reordering);
+            # the invariant is the leg SET + each line's CONTENTS, never
+            # the print order.
+            grep "PROTOCOL LEG:" "$legs" | sort > "$legs.legs"
+            records+=("$legs.legs")
+          done
+          [ "${#records[@]}" -eq 3 ] || { echo "expected three per-OS records (Windows/Ubuntu/macOS), got ${#records[@]}"; exit 1; }
+          for record in "${records[@]:1}"; do
+            diff "${records[0]}" "$record" || { echo "INPUT-MATH PROTOCOL LEGS DIFFER ACROSS HOSTS"; exit 1; }
+          done
+          echo "input-math protocol legs: byte-identical across Windows, Ubuntu, macOS"
+          cat "${records[0]}"
+  # (E8 input-evidence, 2026-12-18) THE macOS EXHAUSTIVE SWEEP — the
+  # DEAUTH cross-platform protocol's one outstanding native leg,
+  # collected SEPARATELY from the GPU session per the owner-adopted
+  # brief (item 9). The #[ignore]d release exhaustive leg; its own
+  # assertion carries the 1-ulp budget (worst <= 1 vs the narrowed
+  # reference). Known figures on the other hosts: Linux 770.61s / 1
+  # ulp worst; the owner's Windows rig 352.57s / 21,390,950,400
+  # comparisons / 1 ulp worst / host f32 seam divergent 467,286.
+  # No pin on the printed figures (they are the test's own output,
+  # platform-invariant by construction); the summary line is the
+  # macOS record.
+  macos-atan2-exhaustive:
+    name: macos-15 atan2 exhaustive (the DEAUTH protocol's macOS leg)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Exhaustive atan2 sweep (the macOS leg)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p engine-core --lib atan2_full_axis -- --ignored --nocapture 2>&1 | tee atan2-exhaustive-macos.log
+          summary=$(grep "EXHAUSTIVE AXES:" atan2-exhaustive-macos.log)
+          echo "$summary"
+          echo "$summary" >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$summary" ] || { echo "the exhaustive summary line is missing from the log"; exit 1; }
   completion-batteries:
     name: completion-batteries (ubuntu-latest)
     runs-on: ubuntu-latest
