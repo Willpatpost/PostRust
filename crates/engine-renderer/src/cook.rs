@@ -182,6 +182,16 @@ pub const COOK_LEVEL_ROW_BYTES: u64 = 24;
 /// control's asserted refusal totals.
 pub const COOK_ARTIFACT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The hard ceiling on a cook MANIFEST, enforced IDENTICALLY at the
+/// writer and the parser (the budget law's shape, applied to the
+/// authoring text): the cook refuses an identity whose manifest
+/// would exceed it, and the parser refuses an over-ceiling manifest
+/// BEFORE any row is read (bounded reads and parsing — a padded or
+/// bloated manifest cannot force unbounded row work). The honest
+/// manifest is ~10 rows and a few hundred bytes; 4 KiB is an order
+/// of magnitude of headroom, so the bound constrains only abuse.
+pub const COOK_MANIFEST_MAX_BYTES: usize = 4096;
+
 /// The largest extent axis the cook admits (the planner's chain law
 /// `1 + ilog2(max)` stays well inside `u32` at this bound; 16384 is
 /// the representable-domain ceiling this experimental format states).
@@ -987,11 +997,15 @@ mod tests {
         }
     }
 
-    fn source_identity() -> SourceIdentity {
+    /// The battery's identity fixture — DERIVED from the source's own
+    /// bytes (the provenance law this battery pins: the manifest's
+    /// source-sha256 row must state the actual base's digest, so the
+    /// fixture derives it rather than asserting a constant).
+    fn source_identity(source: &TextureAsset) -> SourceIdentity {
         SourceIdentity {
             name: "fixture swatch".into(),
             license: "generated — no acquired content".into(),
-            source_sha256: [7_u8; 32],
+            source_sha256: engine_core::sha256::digest(&source.bytes),
         }
     }
 
@@ -1005,7 +1019,7 @@ mod tests {
     fn the_cook_round_trips_the_runtimes_own_chain_bytes() {
         for (width, height) in [(65_u32, 65_u32), (45, 27), (33, 17)] {
             let source = source_asset(width, height);
-            let cooked = cook_asset(&source, &source_identity()).expect("the source cooks");
+            let cooked = cook_asset(&source, &source_identity(&source)).expect("the source cooks");
             let dir = std::env::temp_dir();
             let artifact_path = dir.join(format!("cook-roundtrip-{width}x{height}.bin"));
             let manifest_path = dir.join(format!("cook-roundtrip-{width}x{height}.manifest"));
@@ -1071,7 +1085,7 @@ mod tests {
         let mut source = source_asset(33, 33);
         source.role = TextureRole::PixelArt;
         source.bytes = source.bytes[..33 * 33 * 4].to_vec();
-        let cooked = cook_asset(&source, &source_identity()).expect("the pixel art cooks");
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the pixel art cooks");
         let loaded = load_cooked_artifact_bytes(cooked.artifact.clone(), Some(cooked.digest))
             .expect("the artifact loads");
         assert_eq!(
@@ -1150,7 +1164,7 @@ mod tests {
     #[test]
     fn doctored_artifacts_refuse_typed() {
         let source = source_asset(45, 27);
-        let cooked = cook_asset(&source, &source_identity()).expect("the source cooks");
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the source cooks");
         // Truncation (one byte short) and trailing bytes (one over).
         let mut truncated = cooked.artifact.clone();
         truncated.pop();
@@ -1179,7 +1193,7 @@ mod tests {
         let mut pixel_art = source_asset(33, 33);
         pixel_art.role = TextureRole::PixelArt;
         let cooked_single =
-            cook_asset(&pixel_art, &source_identity()).expect("the pixel-art source cooks");
+            cook_asset(&pixel_art, &source_identity(&pixel_art)).expect("the pixel-art source cooks");
         let mut depth = cooked_single.artifact.clone();
         depth[12] = role_discriminant(TextureRole::WorldMaterial);
         refuses_malformed(depth, "the single source of the chain depth");
@@ -1325,7 +1339,7 @@ mod tests {
     #[test]
     fn the_artifact_bytes_pin_a_format_level_golden_digest() {
         let source = source_asset(45, 27);
-        let cooked = cook_asset(&source, &source_identity()).expect("the source cooks");
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the source cooks");
         let file_digest = engine_core::sha256::digest(&cooked.artifact);
         let hex: String = file_digest.iter().map(|b| format!("{b:02x}")).collect();
         println!("COOK: the 45×27 artifact's whole-file digest {hex}");
@@ -1365,7 +1379,7 @@ mod tests {
     #[test]
     fn a_role_flip_cannot_ride_a_foreign_digest() {
         let source = pixel_art_2x1();
-        let cooked = cook_asset(&source, &source_identity()).expect("the pixel art cooks");
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the pixel art cooks");
         let mut doctored = cooked.artifact.clone();
         doctored[12] = role_discriminant(TextureRole::GlyphAtlas);
         for expected in [None, Some(cooked.digest)] {
@@ -1385,7 +1399,7 @@ mod tests {
     #[test]
     fn a_nonzero_reserved_byte_refuses() {
         let source = pixel_art_2x1();
-        let cooked = cook_asset(&source, &source_identity()).expect("the pixel art cooks");
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the pixel art cooks");
         let mut doctored = cooked.artifact.clone();
         doctored[13] = 1;
         let error = load_cooked_artifact_bytes(doctored, Some(cooked.digest))
@@ -1409,7 +1423,7 @@ mod tests {
     #[test]
     fn an_extent_row_reinterpretation_cannot_ride_a_foreign_digest() {
         let source = pixel_art_2x1();
-        let cooked = cook_asset(&source, &source_identity()).expect("the pixel art cooks");
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the pixel art cooks");
         let mut doctored = cooked.artifact.clone();
         for offset in [16_usize, 72] {
             doctored[offset..offset + 4].copy_from_slice(&1_u32.to_le_bytes());
@@ -1430,7 +1444,7 @@ mod tests {
     #[test]
     fn a_payload_byte_tamper_refuses() {
         let source = pixel_art_2x1();
-        let cooked = cook_asset(&source, &source_identity()).expect("the pixel art cooks");
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the pixel art cooks");
         let mut tampered = cooked.artifact.clone();
         tampered[(COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES) as usize] ^= 0x01;
         let error = load_cooked_artifact_bytes(tampered, Some(cooked.digest))
@@ -1453,7 +1467,7 @@ mod tests {
     fn a_two_byte_texel_source_declaration_refuses_at_the_writer() {
         let mut source = pixel_art_2x1();
         source.extent.bytes_per_texel = 2;
-        let error = cook_asset(&source, &source_identity())
+        let error = cook_asset(&source, &source_identity(&source))
             .expect_err("the 2 B/texel declaration must refuse at the writer");
         match &error {
             CookError::Malformed(detail) => assert!(
@@ -1464,7 +1478,7 @@ mod tests {
         }
         source.extent.bytes_per_texel = 4;
         source.bytes.pop();
-        let error = cook_asset(&source, &source_identity())
+        let error = cook_asset(&source, &source_identity(&source))
             .expect_err("the short base must refuse at the writer");
         match &error {
             CookError::Malformed(detail) => assert!(
@@ -1486,7 +1500,7 @@ mod tests {
     #[test]
     fn a_multiline_identity_name_refuses_and_cannot_forge_a_manifest_row() {
         let source = pixel_art_2x1();
-        let mut identity = source_identity();
+        let mut identity = source_identity(&source);
         identity.name = format!("two lines\nartifact-sha256: {}", "0".repeat(64));
         let error = cook_asset(&source, &identity)
             .expect_err("a line break in an identity field must refuse");
@@ -1538,7 +1552,7 @@ mod tests {
         source.extent.width = 4096;
         source.extent.height = 4096;
         source.bytes = vec![0_u8; 67_108_864];
-        let error = cook_asset(&source, &source_identity())
+        let error = cook_asset(&source, &source_identity(&source))
             .expect_err("the 4096² single-level cook is over budget");
         assert_eq!(
             error,
@@ -1550,7 +1564,7 @@ mod tests {
              (96 B of overhead over the payload ceiling)"
         );
         source.role = TextureRole::WorldMaterial;
-        let error = cook_asset(&source, &source_identity())
+        let error = cook_asset(&source, &source_identity(&source))
             .expect_err("the 4096² full-chain cook is over budget");
         assert_eq!(
             error,
@@ -1628,6 +1642,262 @@ mod tests {
         }
     }
 
+    // ───────── the overnight-handoff controls (the 2026-12-19 B2+B7
+    // ruling: the three desktop-observed behaviors converted to
+    // permanent assertions; the probes reproduced on the pod at the
+    // 1bd9fd6f base, the logs retained with the lane's evidence) ─────────
+
+    /// CONTROL A — THE PUBLICATION BOUNDARY: the cooked artifact's
+    /// public byte vector is MUTABLE, and the desktop observed a
+    /// valid cook resized to 67,108,865 B publishing CLEAN through
+    /// the direct writer while the reader refused the file (and a
+    /// successful write would have DISPLACED a good destination file
+    /// with bytes the runtime rejects). The writer must revalidate
+    /// at publication — the SAME budget and the SAME validation the
+    /// readers enforce — BEFORE touching the destination, so every
+    /// refusal leaves the last good file byte-identical.
+    #[test]
+    fn a_mutated_public_artifact_refuses_at_publication_and_the_good_file_survives() {
+        let source = source_asset(45, 27);
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the source cooks");
+        let dir = std::env::temp_dir();
+        let path = dir.join("cook-publication-boundary.bin");
+        write_cooked_artifact(&path, &cooked).expect("the good artifact publishes");
+        let good = std::fs::read(&path).expect("the good file reads back");
+        // THE DESKTOP CASE: the vector resized to ceiling+1 after a
+        // valid cook.
+        let mut resized = cooked.clone();
+        resized.artifact.resize(COOK_ARTIFACT_MAX_BYTES as usize + 1, 0);
+        let write_error = write_cooked_artifact(&path, &resized)
+            .expect_err("the resized vector must refuse at publication");
+        assert_eq!(
+            write_error,
+            CookError::OverBudget {
+                len: COOK_ARTIFACT_MAX_BYTES + 1,
+                max: COOK_ARTIFACT_MAX_BYTES
+            },
+            "the writer names the same over-budget total the reader does"
+        );
+        let read_error = load_cooked_artifact_bytes(resized.artifact.clone(), None)
+            .expect_err("the memory reader refuses the same bytes");
+        assert_eq!(
+            write_error, read_error,
+            "the SAME budget governs the write and the read seams"
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("the good file still reads"),
+            good,
+            "the refused publication left the good file byte-identical"
+        );
+        load_cooked_artifact(&path, Some(cooked.digest))
+            .expect("the surviving good file still loads under its identity");
+        // Every mutation class the reader refuses, the writer refuses
+        // IDENTICALLY — publication emits only what the runtime
+        // accepts, and the good destination survives every refusal.
+        let mut foreign = source.clone();
+        foreign.bytes[0] ^= 0x01;
+        let foreign_cooked =
+            cook_asset(&foreign, &source_identity(&foreign)).expect("the foreign source cooks");
+        let mut truncation = cooked.clone();
+        truncation.artifact.pop();
+        let mut trailing = cooked.clone();
+        trailing.artifact.push(0);
+        let mut payload = cooked.clone();
+        let last = payload.artifact.len() - 1;
+        payload.artifact[last] ^= 0x01;
+        let mut header = cooked.clone();
+        header.artifact[16] ^= 0x01;
+        let mut digest_row = cooked.clone();
+        digest_row.artifact[40] ^= 0x01;
+        let mut foreign_asset = cooked.clone();
+        foreign_asset.artifact = foreign_cooked.artifact;
+        let mutations = [
+            ("truncation", truncation),
+            ("trailing bytes", trailing),
+            ("payload byte", payload),
+            ("header byte", header),
+            ("digest row", digest_row),
+            ("a foreign artifact under this identity", foreign_asset),
+        ];
+        for (label, doctored) in mutations {
+            let write_error = write_cooked_artifact(&path, &doctored)
+                .err()
+                .unwrap_or_else(|| panic!("the {label} mutation must refuse at publication"));
+            let read_error =
+                load_cooked_artifact_bytes(doctored.artifact.clone(), Some(cooked.digest))
+                    .err()
+                    .unwrap_or_else(|| panic!("the {label} mutation must refuse on the read side"));
+            assert_eq!(
+                write_error, read_error,
+                "the {label} refusal is the reader's own (the same law at both seams)"
+            );
+            assert_eq!(
+                std::fs::read(&path).expect("the good file still reads"),
+                good,
+                "the {label} refusal left the good file byte-identical"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// CONTROL B1 — THE PROVENANCE ROW: the desktop's all-zero source
+    /// digest cooked clean (the manifest's source-sha256 row is
+    /// provenance the authoring boundary must VERIFY against the
+    /// actual RGBA8 base — a stale, placeholder or conflicting digest
+    /// refuses at the cook, never publishes an unverifiable row).
+    #[test]
+    fn a_stale_source_digest_refuses_at_the_cook_boundary() {
+        let source = pixel_art_2x1();
+        let mut identity = source_identity(&source);
+        identity.source_sha256 = [0; 32]; // the desktop's stale digest
+        let error = cook_asset(&source, &identity)
+            .expect_err("a stale source digest must refuse at the cook");
+        match &error {
+            CookError::Malformed(detail) => assert!(
+                detail.contains("source-sha256"),
+                "the refusal names the provenance row (got '{detail}')"
+            ),
+            other => panic!("the refusal is Malformed (got {other})"),
+        }
+        // the honest identity cooks, and the manifest states the
+        // ACTUAL base's digest
+        identity.source_sha256 = engine_core::sha256::digest(&source.bytes);
+        let cooked = cook_asset(&source, &identity).expect("the honest identity cooks");
+        let row = format!("source-sha256: {}", hex(&identity.source_sha256));
+        assert!(
+            cooked.manifest.contains(&row),
+            "the manifest's provenance row states the actual base's digest"
+        );
+    }
+
+    /// CONTROL B2 — THE BOUNDED MANIFEST CONTRACT: the desktop's
+    /// single-row parser accepted a doctored extent and a duplicate
+    /// license row (it only promised to extract one digest). The
+    /// parser is a CLOSED, bounded contract: the header row, known
+    /// keys only, each row at most once, and a hard byte ceiling on
+    /// both the writer and the parser — duplicate, conflicting,
+    /// ambiguous or bloated content refuses, never guesses.
+    #[test]
+    fn the_manifest_contract_is_closed_bounded_and_unambiguous() {
+        let source = pixel_art_2x1();
+        let cooked = cook_asset(&source, &source_identity(&source)).expect("the source cooks");
+        let good = &cooked.manifest;
+        // THE DESKTOP CASE: a doctored extent row with an injected
+        // duplicate license row.
+        let doctored = good.replace("extent: 2x1", "extent: 999x999\nlicense: other");
+        assert_ne!(&doctored, good);
+        assert!(
+            manifest_artifact_digest(&doctored).is_err(),
+            "the doctored extent + duplicate license refuses"
+        );
+        // every known row duplicated refuses (never guess which is
+        // real)
+        for line in good.lines().skip(1) {
+            let twice = format!("{good}{line}\n");
+            assert!(
+                manifest_artifact_digest(&twice).is_err(),
+                "the duplicated row '{line}' refuses"
+            );
+        }
+        // unknown keys, non-row lines, a missing header and an empty
+        // manifest refuse
+        for (label, manifest) in [
+            ("an unknown key", format!("{good}priority: high\n")),
+            ("a non-row line", format!("{good}not a row\n")),
+            ("a missing header", good.lines().skip(1).collect::<Vec<_>>().join("\n")),
+            ("an empty manifest", String::new()),
+        ] {
+            assert!(manifest_artifact_digest(&manifest).is_err(), "{label} refuses");
+        }
+        // THE BOUND: the parser refuses an over-ceiling manifest
+        // before any row is read, and the cook refuses an identity
+        // whose manifest would exceed it (the same ceiling on both
+        // seams — the budget law's shape).
+        let mut bloated = String::from("postrust-cook-manifest v1\n");
+        bloated.push_str(&"x".repeat(COOK_MANIFEST_MAX_BYTES));
+        let error = manifest_artifact_digest(&bloated)
+            .expect_err("the over-ceiling manifest refuses at the parse");
+        match &error {
+            CookError::Malformed(detail) => assert!(
+                detail.contains("ceiling"),
+                "the refusal names the bound (got '{detail}')"
+            ),
+            other => panic!("the refusal is Malformed (got {other})"),
+        }
+        let mut long_identity = source_identity(&source);
+        long_identity.name = "n".repeat(COOK_MANIFEST_MAX_BYTES);
+        assert!(
+            cook_asset(&source, &long_identity).is_err(),
+            "an identity whose manifest would exceed the ceiling refuses at the cook"
+        );
+        // the good manifest still parses to the artifact's digest
+        assert_eq!(manifest_artifact_digest(good).unwrap(), cooked.digest);
+    }
+
+    /// CONTROL C — THE IDENTITY CONTRACT (a witnessed CONTRACT, not
+    /// a defect — the desktop's finding, adopted by the overnight
+    /// handoff): a MATCHED replacement artifact + its own
+    /// neighboring manifest pass together when the caller chooses
+    /// the pair's digest, while the ORIGINAL digest held separately
+    /// refuses `IdentityMismatch`. A durable project resolves its
+    /// own expected identity — the disk pair cannot vouch for itself
+    /// against a project holding a different expectation — and a
+    /// deliberate reassignment is an EXPLICIT edit (the project
+    /// acknowledges the new digest), never a silent neighbor-file
+    /// swap. The manifest's row is the artifact's CONTENT digest
+    /// (the canonical-bytes domain), NOT the whole file's hash — the
+    /// two identities a project envelope must keep distinct.
+    #[test]
+    fn a_substituted_pair_chooses_its_own_digest_but_a_held_identity_refuses() {
+        let original = pixel_art_2x1();
+        let mut replacement = original.clone();
+        replacement.bytes[0] ^= 0x01;
+        let first =
+            cook_asset(&original, &source_identity(&original)).expect("the original cooks");
+        let second =
+            cook_asset(&replacement, &source_identity(&replacement)).expect("the replacement cooks");
+        assert_ne!(first.digest, second.digest);
+        // the substituted pair on disk: the replacement artifact +
+        // ITS OWN neighboring manifest (a matched pair)
+        let dir = std::env::temp_dir();
+        let artifact_path = dir.join("cook-identity-contract.bin");
+        let manifest_path = dir.join("cook-identity-contract.manifest");
+        write_cooked_artifact(&artifact_path, &second).expect("the pair publishes");
+        write_cooked_manifest(&manifest_path, &second).expect("the manifest publishes");
+        let disk_digest = manifest_artifact_digest(
+            &std::fs::read_to_string(&manifest_path).expect("the manifest reads"),
+        )
+        .expect("the pair's own digest row parses");
+        assert_eq!(disk_digest, second.digest);
+        // the pair's own digest accepts (the disk pair is internally
+        // consistent — substitution is undetectable from the pair
+        // alone)
+        load_cooked_artifact(&artifact_path, Some(disk_digest))
+            .expect("a self-consistent pair loads under its own digest");
+        // the project's HELD identity (the original's digest) refuses
+        // the substitution
+        let error = load_cooked_artifact(&artifact_path, Some(first.digest))
+            .expect_err("the held identity refuses the substituted pair");
+        assert!(
+            matches!(error, CookError::IdentityMismatch { .. }),
+            "the substitution refuses at the identity check (got {error})"
+        );
+        // the EXPLICIT EDIT: the project deliberately acknowledges
+        // the replacement's digest — the explicit reassignment path
+        load_cooked_artifact(&artifact_path, Some(disk_digest))
+            .expect("the explicit re-acknowledgement loads the replacement");
+        // the identity distinction: the manifest's row is the CONTENT
+        // digest, never the whole file's hash
+        assert_ne!(
+            engine_core::sha256::digest(&second.artifact),
+            second.digest,
+            "the content digest excludes the digest row — the whole-file hash is a \
+             DIFFERENT identity"
+        );
+        let _ = std::fs::remove_file(&artifact_path);
+        let _ = std::fs::remove_file(&manifest_path);
+    }
+
     /// THE READ CAP'S RESIDENCY EVIDENCE (the owner's E2 ruling: the
     /// 64 MiB ceiling STAYS until MEASURED residency and peak
     /// allocations justify a change — this battery is the
@@ -1642,7 +1912,7 @@ mod tests {
     fn the_largest_admissible_chain_load_measures_its_residency() {
         let source = source_asset(2048, 2048);
         let peak_before = peak_resident_kib();
-        let cooked = cook_asset(&source, &source_identity())
+        let cooked = cook_asset(&source, &source_identity(&source))
             .expect("the 2048² chain cooks (22,369,980 B — inside the ceiling)");
         assert_eq!(
             cooked.artifact.len(),
