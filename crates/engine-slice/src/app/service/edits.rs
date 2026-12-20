@@ -5,8 +5,8 @@ use super::{EditOp, EditOutcome, ProjectService, SaveOutcome, ServiceError, Serv
 #[cfg(feature = "presentation")]
 use crate::app::ops::SceneOp;
 use crate::app::scene::{
-    AssetRef, SceneDefinition, SceneObject, composed_winding_sign, composed_world_translation_over,
-    triples_bit_identical,
+    AssetKind, AssetRef, SceneDefinition, SceneObject, composed_winding_sign,
+    composed_world_translation_over, triples_bit_identical,
 };
 // N2 (handoff-21814363): the append receipt is no longer a
 // presentation-only concern — the structural inner paths carry it
@@ -416,6 +416,48 @@ impl ProjectService {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
         self.save_document(&edited)
+    }
+
+    /// Binds one EXISTING sign identity to one object through the
+    /// assignment door — the ONE shared command the scripted client
+    /// (`--app bind-sign`) and the human (the hub's bind form) drive
+    /// identically. The composition is exactly the door the active-
+    /// sign cold-start battery proved: a NEW single-reference
+    /// definition named `"<object name> sign"` commits through the
+    /// composition boundary (the D2A law gates the newly introduced
+    /// reference — stored envelope first, always), then the object's
+    /// instance pointer switches in its own journaled revision. The
+    /// sign reference is never also attached to the object (two
+    /// doors naming one identity is ambiguity, and the recovery law
+    /// refuses it); whatever definition the object instantiated
+    /// before stands in the document, un-instantiated — the prior
+    /// binding is superseded, never rewritten. Durability is carried
+    /// honestly: a refused or uncertain pointer append surfaces as
+    /// the typed [`ServiceError::Durability`], never as a silent
+    /// success. Returns the minted definition's stable ID.
+    pub fn bind_sign(&mut self, object: u64, sign: AssetRef) -> ServiceResult<u64> {
+        if sign.kind != AssetKind::CookedTexture {
+            return Err(ServiceError::Refusal(format!(
+                "a sign binding references a cooked-texture identity, not {sign:?}"
+            )));
+        }
+        let Some(held) = self
+            .document
+            .objects()
+            .iter()
+            .find(|held| held.id == object)
+        else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {object}"
+            )));
+        };
+        let name = held.name.clone();
+        let definition = self.create_definition(format!("{name} sign"), vec![sign])?;
+        let outcome = self.set_object_definition(object, Some(definition))?;
+        match outcome.durability {
+            None | Some(AppendOutcome::Accepted { .. }) => Ok(definition),
+            Some(refusal) => Err(ServiceError::Durability(refusal.clone())),
+        }
     }
 
     /// The schema ladder, step 2: sets one object's rotation — its

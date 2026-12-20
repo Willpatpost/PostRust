@@ -280,6 +280,22 @@ fn app_refuses_flag_shaped_roots_instead_of_naming_projects_after_them() {
         "the refusal names the eaten token:\n{stderr}"
     );
     let _ = std::fs::remove_dir_all(&root);
+
+    // The bind-sign arm takes a root too: the same shared value-take,
+    // ahead of the id and identity parsing (the SHELL-01 law holds of
+    // every `--app` arm, including this lane's addition).
+    let root = fresh_dir("app-flag-shaped-bind");
+    let output = run_binary_in(
+        &root,
+        &["--app", "bind-sign", "--no-overlay", "1", &"ab".repeat(32)],
+    );
+    assert_refusal(&output, "--app bind-sign requires a value");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("(got flag --no-overlay)"),
+        "the refusal names the eaten token:\n{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(feature = "presentation")]
@@ -1299,4 +1315,130 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
     );
     let _ = &report;
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// THE SCRIPTED BIND SURFACE (the experience-connect lane):
+/// `--app bind-sign <directory> <id> <sign-hex>` is the scripted
+/// client's half of the ONE shared sign command (the hub's human
+/// bind form drives the same `ProjectService::bind_sign`). This leg
+/// authors a disposable project carrying one generated sign identity,
+/// closes it, and spawns the REAL binary to bind that EXISTING sign
+/// to a named object from a fresh process; the reopened project alone
+/// names the binding active (the assignment-door recovery — object →
+/// instantiated definition → its single kind-2 reference, not also on
+/// the attach set). Refusals: a malformed hex identity, an unknown
+/// object id, and a well-formed-but-unregistered sign all exit
+/// nonzero naming the typed refusal. The human-vs-scripted IDENTITY
+/// (both surfaces produce the same active assignment) is witnessed by
+/// the street product battery; this leg proves the scripted door
+/// itself opens.
+#[cfg(all(feature = "sqlite", feature = "presentation"))]
+#[test]
+fn app_bind_sign_binds_an_existing_sign_and_a_reopen_names_it_active() {
+    use engine_slice::app::{AssetDurability, ProjectService};
+
+    let root = fresh_dir("app-bind-sign");
+    let project = root.join("Bind Market");
+    let path = project.to_str().unwrap();
+
+    // AUTHOR: one named object carrying one EXISTING generated sign
+    // identity registered through the A1 door (the sign the scripted
+    // client will later bind). The project is then CLOSED — the CLI
+    // bind runs from a genuinely fresh process, never this authoring
+    // session.
+    let (sign_hex, object) = {
+        let mut service = ProjectService::create(&project).unwrap();
+        let object = service
+            .create_object("Lot 2".to_owned(), [16.0, 0.0, 0.0])
+            .expect("the object is authored");
+        let mut bytes = vec![0_u8; (17 * 9 * 4) as usize];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = ((i * 7 + 3) % 251) as u8;
+        }
+        bytes.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+        let source = engine_renderer::TextureAsset {
+            bytes,
+            extent: engine_renderer::TextureExtent {
+                width: 17,
+                height: 9,
+                bytes_per_texel: 4,
+            },
+            role: engine_renderer::textures::TextureRole::WorldMaterial,
+            cooked: None,
+        };
+        let cooked = engine_renderer::cook::cook_asset(
+            &source,
+            &engine_renderer::cook::SourceIdentity {
+                name: "the scripted sign".to_owned(),
+                license: "generated — no acquired content".to_owned(),
+                source_sha256: engine_core::sha256::digest(&source.bytes),
+            },
+        )
+        .expect("the sign cooks");
+        let registered = service
+            .register_cooked_texture(&cooked)
+            .expect("the sign registers");
+        assert!(matches!(
+            registered.durability,
+            AssetDurability::Published { .. }
+        ));
+        service.close().expect("the authored project closes");
+        (registered.reference.hash.hex(), object)
+    };
+
+    // THE SCRIPTED BIND: a fresh process binds the EXISTING sign.
+    let bound = run_binary(&["--app", "bind-sign", path, &object.to_string(), &sign_hex]);
+    assert!(
+        bound.status.success(),
+        "the scripted bind succeeded: {}",
+        String::from_utf8_lossy(&bound.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&bound.stdout);
+    assert!(
+        stdout.contains(&format!("object {object} \"Lot 2\" bound sign {sign_hex}")),
+        "the success line names the bound object and sign identity: {stdout}"
+    );
+
+    // THE REOPEN WITNESS: the reopened project ALONE names the binding
+    // active (object → instantiated definition → single kind-2
+    // reference, not on the attach set) — no supplied reference.
+    let reopened = ProjectService::open(&project).unwrap();
+    let held = reopened
+        .document()
+        .objects()
+        .iter()
+        .find(|held| held.id == object)
+        .expect("the bound object stands");
+    let definition = reopened
+        .definition_with(held.definition.expect("the object instantiates its sign"))
+        .expect("the definition stands");
+    let recorded: Vec<String> = definition.assets.iter().map(|r| r.hash.hex()).collect();
+    assert_eq!(
+        recorded.as_slice(),
+        [sign_hex.as_str()],
+        "the instantiated definition holds EXACTLY the bound sign identity"
+    );
+    assert!(
+        !held.assets.iter().any(|a| a.hash.hex() == sign_hex),
+        "the bound sign rides the definition alone, never also the attach set"
+    );
+    reopened.close().unwrap();
+
+    // THE REFUSALS — typed, nonzero, commit-nothing.
+    let malformed = run_binary(&["--app", "bind-sign", path, &object.to_string(), "deadbeef"]);
+    assert_refusal(&malformed, "expected a 64-hex-digit sign identity");
+
+    let unknown_object = run_binary(&["--app", "bind-sign", path, "999", &sign_hex]);
+    assert_refusal(&unknown_object, "no object with ID 999");
+
+    let unregistered = run_binary(&[
+        "--app",
+        "bind-sign",
+        path,
+        &object.to_string(),
+        &"00".repeat(32),
+    ]);
+    assert_refusal(&unregistered, "recoverable missing-asset");
+
+    let _ = std::fs::remove_dir_all(root);
 }
