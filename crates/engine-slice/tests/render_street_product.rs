@@ -1505,7 +1505,7 @@ mod sign_edit_matrix {
     /// A DISPOSABLE scratch root — removed at the leg's end (the
     /// "never freeze new project data" law: nothing here outlives the
     /// leg, and nothing here is ever repo state).
-    fn scratch_root(tag: &str) -> PathBuf {
+    pub(super) fn scratch_root(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("the clock is past the epoch")
@@ -1540,18 +1540,18 @@ mod sign_edit_matrix {
     /// One authored identity's byte truth + digest truth (the reloads
     /// compare against THESE, never against the store).
     #[derive(Clone)]
-    struct Identity {
-        reference: AssetRef,
-        bytes: Vec<u8>,
-        digest: String,
+    pub(super) struct Identity {
+        pub(super) reference: AssetRef,
+        pub(super) bytes: Vec<u8>,
+        pub(super) digest: String,
     }
 
     /// One lot's authored art: the held object, its UNIQUE sign, and
     /// the seven shared identities it also references.
-    struct LotArt {
-        object: u64,
-        sign: Identity,
-        shared: Vec<Identity>,
+    pub(super) struct LotArt {
+        pub(super) object: u64,
+        pub(super) sign: Identity,
+        pub(super) shared: Vec<Identity>,
     }
 
     fn sign_asset(lot: usize) -> TextureAsset {
@@ -1630,7 +1630,7 @@ mod sign_edit_matrix {
     /// offsets, twelve unique identities registered through the A1
     /// door (five unique signs + seven row-shared), each lot holding
     /// its sign and the shared set as journaled attachments.
-    fn author_row(project_dir: &Path) -> (ProjectService, Vec<LotArt>) {
+    pub(super) fn author_row(project_dir: &Path) -> (ProjectService, Vec<LotArt>) {
         let mut project =
             ProjectService::create(project_dir).expect("the disposable project is created");
         let mut shared = Vec::new();
@@ -1688,7 +1688,7 @@ mod sign_edit_matrix {
 
     /// The recorded reference set (canonical order, hex) of one held
     /// object — the document's own truth.
-    fn recorded_refs(project: &ProjectService, object: u64) -> Vec<String> {
+    pub(super) fn recorded_refs(project: &ProjectService, object: u64) -> Vec<String> {
         project
             .document()
             .objects()
@@ -1703,7 +1703,7 @@ mod sign_edit_matrix {
 
     /// The identity law: reload one identity FROM THE STORE ALONE and
     /// byte-compare against the authored truth + digest truth.
-    fn load_identity(project: &ProjectService, identity: &Identity) {
+    pub(super) fn load_identity(project: &ProjectService, identity: &Identity) {
         let loaded = project
             .read_cooked_texture(&identity.reference)
             .expect("the store reloads the identity");
@@ -1721,7 +1721,7 @@ mod sign_edit_matrix {
     /// THE SIGN EDIT: the respray registers as its OWN identity
     /// (divergence asserted, never assumed) and the object takes it as
     /// the journaled append. Returns the respray's oracle truth.
-    fn edit_sign(project: &mut ProjectService, lot: usize, lots: &[LotArt]) -> Identity {
+    pub(super) fn edit_sign(project: &mut ProjectService, lot: usize, lots: &[LotArt]) -> Identity {
         let source = resprayed_sign_asset(lot);
         assert_ne!(
             source.bytes, lots[lot].sign.bytes,
@@ -1772,7 +1772,7 @@ mod sign_edit_matrix {
 
     /// The fresh processes' truth files: every object's recorded set
     /// (canonical order) + one oracle payload per authored identity.
-    fn write_expectations(root: &Path, project: &ProjectService, oracles: &[Identity]) {
+    pub(super) fn write_expectations(root: &Path, project: &ProjectService, oracles: &[Identity]) {
         let mut lines: Vec<String> = Vec::new();
         for object in project.document().objects() {
             let refs: Vec<String> = object
@@ -1802,7 +1802,7 @@ mod sign_edit_matrix {
 
     /// Spawn ONE fresh process for the matrix (the A3 ladder's
     /// `--exact` + env pattern) — the cross-process reopen witness.
-    fn spawn_c3_child(root: &Path) {
+    pub(super) fn spawn_c3_child(root: &Path) {
         let child = Command::new(std::env::current_exe().expect("the test binary path"))
             .args([
                 "--exact",
@@ -1822,7 +1822,7 @@ mod sign_edit_matrix {
 
     /// One project's backup + verification (the project must be
     /// CLOSED — a live session holding the journal ref refuses).
-    fn backup_project(project_dir: &Path, backup_dir: &Path) {
+    pub(super) fn backup_project(project_dir: &Path, backup_dir: &Path) {
         let report = backup_campaign(
             &project_dir.join("store.db"),
             &project_dir.join("journal.t1"),
@@ -1842,7 +1842,7 @@ mod sign_edit_matrix {
     /// so a restore to any other path is a rebind the tool refuses.
     /// The moved original stands beside (evidence preserved, never
     /// repaired in place) until the leg's disposable cleanup.
-    fn restore_clean(backup_dir: &Path, project_dir: &Path, aside: &Path) {
+    pub(super) fn restore_clean(backup_dir: &Path, project_dir: &Path, aside: &Path) {
         if project_dir.exists() {
             fs::rename(project_dir, aside).expect("the live project moves out of reach");
         }
@@ -2234,7 +2234,7 @@ mod sign_edit_matrix {
     /// Bind the row's program to STORE-LOADED textures: every sign and
     /// every shared surface comes from `read_cooked_texture`, never
     /// from the authoring RAM (the pixels prove the STORE's truth).
-    fn store_textures(
+    pub(super) fn store_textures(
         project: &ProjectService,
         lots: &[LotArt],
         overrides: &[(usize, AssetRef)],
@@ -2271,7 +2271,7 @@ mod sign_edit_matrix {
         (signs, shared)
     }
 
-    fn bind_store_textures(
+    pub(super) fn bind_store_textures(
         program: &mut SceneProgram,
         source_plan: &[usize],
         signs: &[TextureAsset],
@@ -2293,14 +2293,18 @@ mod sign_edit_matrix {
         }
     }
 
-    fn capture_row(renderer: &mut Renderer, app: &mut ShellApp, aim: street::Aim) -> CapturedFrame {
+    pub(super) fn capture_row(
+        renderer: &mut Renderer,
+        app: &mut ShellApp,
+        aim: street::Aim,
+    ) -> CapturedFrame {
         for _ in 0..2 {
             let _ = submit_product_frame(renderer, app, aim, false);
         }
         submit_product_frame(renderer, app, aim, true).expect("the pose draws")
     }
 
-    fn changed_pixels(a: &CapturedFrame, b: &CapturedFrame) -> Vec<(u32, u32)> {
+    pub(super) fn changed_pixels(a: &CapturedFrame, b: &CapturedFrame) -> Vec<(u32, u32)> {
         assert_eq!(a.bytes.len(), b.bytes.len(), "the captures share a size");
         let (w, h) = FRAME_SIZE;
         assert_eq!(a.bytes.len(), (w * h * 4) as usize, "the RGBA8 capture law");
@@ -2313,7 +2317,7 @@ mod sign_edit_matrix {
     /// The 4-neighbour dilation of a sign-band pixel set (the
     /// containment law's boundary allowance — a texel-boundary filter
     /// may bleed exactly one pixel; nothing farther is forgiven).
-    fn dilate(pixels: &[((u32, u32), [f32; 2])]) -> HashSet<(u32, u32)> {
+    pub(super) fn dilate(pixels: &[((u32, u32), [f32; 2])]) -> HashSet<(u32, u32)> {
         let (w, h) = FRAME_SIZE;
         let mut set = HashSet::new();
         for ((x, y), _) in pixels {
@@ -2333,7 +2337,7 @@ mod sign_edit_matrix {
     /// is a CONTAINMENT claim and uses every hit, ring included; a
     /// pixel the solver hits at the frame edge may legitimately show
     /// the respray).
-    fn band_pixels(lot_x: f32, aim: street::Aim) -> Vec<((u32, u32), [f32; 2])> {
+    pub(super) fn band_pixels(lot_x: f32, aim: street::Aim) -> Vec<((u32, u32), [f32; 2])> {
         let mut pixels = Vec::new();
         for y in 0..FRAME_SIZE.1 {
             for x in 0..FRAME_SIZE.0 {
@@ -3488,5 +3492,846 @@ mod residency_prototype {
             "PRODUCT: residency-failure determinism: {} facts, pass A == pass B",
             pass_a.len()
         );
+    }
+}
+
+// ===================================================================
+// PRODUCT INTEGRATION (wave 3) — the DEVICE legs: the real example
+// geometry's RECORDED COLLISION ROUTE drawn on the product row, with
+// the original gallery poses retained (their definitions and the
+// frozen batteries unmoved — this module ADDS the integration
+// surface beside them) and the full product cycle — ONE sign edit,
+// undo/redo, a residency departure, re-entry, a fresh-process
+// restart and a clean restore — exercised END TO END through the
+// integration mode on the SAME agent-facing controller
+// (`ProjectService` + `StreetPlaySession` via `street_integration`:
+// no mode-only API, no special casing). Everything is DISPOSABLE
+// (temp scratch, removed at the leg's end); every texture the frames
+// draw is STORE-loaded (the pixels prove the store, never authoring
+// RAM). Timing runs in its own leg, never beside validation.
+// ===================================================================
+
+#[cfg(feature = "sqlite")]
+mod product_integration {
+    use std::fs;
+
+    use super::sign_edit_matrix::{
+        Identity, author_row, backup_project, band_pixels, bind_store_textures, capture_row,
+        changed_pixels, dilate, edit_sign, load_identity, recorded_refs, restore_clean,
+        scratch_root, spawn_c3_child, store_textures, write_expectations,
+    };
+    use super::*;
+
+    use engine_renderer::residency::{ResidencyPreference, ResidencySnapshot, TextureIdentity};
+    use engine_renderer::textures::texture_identity_for_asset;
+    use engine_slice::app::street_integration::integration_walk;
+    use engine_slice::app::street_residency;
+    use engine_slice::app::{AssetRef, ProjectService};
+
+    /// The route pose the cycle's edit-pair witnesses run at (the
+    /// swept stop at lot 2's door — the integration walk's own name).
+    const DOOR_POSE: &str = "door-stop";
+
+    /// The seven row-shared slots (the module's own slot order).
+    const PI_SHARED_SLOTS: [usize; 7] = [0, 2, 3, 4, 5, 6, 7];
+
+    fn fx(v: f32) -> String {
+        format!("{v:.4}")
+    }
+
+    fn pose_aim(name: &str) -> street::Aim {
+        let sample = integration_walk()
+            .samples
+            .into_iter()
+            .find(|sample| sample.name == name)
+            .expect("the integration walk answers the named route pose");
+        aim_at(sample.eye, sample.target)
+    }
+
+    /// The canonical 40-entry store-bound row (lot-major, the scene's
+    /// own slot order): every asset read FROM THE STORE.
+    fn store_row(
+        project: &ProjectService,
+        lots: &[sign_edit_matrix::LotArt],
+        overrides: &[(usize, AssetRef)],
+    ) -> Vec<TextureAsset> {
+        let (signs, shared) = store_textures(project, lots, overrides);
+        let mut row = vec![signs[0].clone(); STREET_LOTS * SLOT_COUNT];
+        for lot in 0..STREET_LOTS {
+            row[lot * SLOT_COUNT + SIGN_SLOT] = signs[lot].clone();
+            for (slot, asset) in &shared {
+                row[lot * SLOT_COUNT + *slot] = asset.clone();
+            }
+        }
+        row
+    }
+
+    fn row_scene(row: &[TextureAsset], excluded: &[usize]) -> SceneProgram {
+        let (mut scene, plan) = product_scene_excluded(excluded, false);
+        scene.textures = plan.iter().map(|&index| row[index].clone()).collect();
+        scene
+    }
+
+    fn resident_renderer(app: &mut ShellApp) -> Renderer {
+        let renderer = Renderer::new(
+            app.window(),
+            RenderConfig {
+                demo_scene: DemoScenePreference::Omitted,
+                validation: ValidationPreference::On,
+                replace_pipelines: true,
+                residency: ResidencyPreference::ContentAddressed,
+                ..Default::default()
+            },
+        )
+        .expect("the residency renderer constructs");
+        assert!(renderer.stats().validation_active);
+        renderer
+    }
+
+    fn snapshot() -> ResidencySnapshot {
+        engine_renderer::residency::trace_snapshot().expect("a residency-mode renderer is live")
+    }
+
+    fn record<'a>(
+        snap: &'a ResidencySnapshot,
+        identity: &TextureIdentity,
+    ) -> &'a engine_renderer::residency::ResidencyRecord {
+        snap.records
+            .iter()
+            .find(|r| &r.identity == identity)
+            .expect("the identity is on the residency panel")
+    }
+
+    fn identity_line(r: &engine_renderer::residency::ResidencyRecord) -> String {
+        format!(
+            "{}:u{}:c{}:e{}:res{}",
+            r.identity.hex(),
+            r.uploads,
+            r.copied_bytes,
+            r.evictions,
+            r.resident
+        )
+    }
+
+    /// LEG PI-1 (device) — THE ROUTE DRAWN OVER THE REAL GEOMETRY: the
+    /// integration walk's ten witness poses capture the product row
+    /// (the full example geometry: the row WITH the collision table's
+    /// own props) bound from the STORE; visible neighbours are
+    /// recorded BY IDENTITY (the conservative corner verdict per lot,
+    /// the projected bbox per prop) AND BY PIXELS (the sign-band hit
+    /// counts); the ORIGINAL gallery poses draw BYTE-IDENTICALLY
+    /// through a second renderer over the same assets (the integration
+    /// binding moves no gallery pixel); recapture is stable.
+    #[test]
+    #[ignore = "requires a Vulkan drawable and validation layer"]
+    fn the_integration_walk_draws_the_real_row_at_every_route_pose() {
+        let _guard = sdl_lock();
+        let root = scratch_root("pi-walk");
+        let project_dir = root.join("project");
+        let (project, lots) = author_row(&project_dir);
+        project.close().expect("the authored project closes");
+        let project = ProjectService::open(&project_dir).expect("the walk reopen");
+        let row = store_row(&project, &lots, &[]);
+        project.close().expect("the walk project closes");
+
+        let mut app = ShellApp::new(ShellConfig {
+            title: "PI route walk over the product row".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+
+        let walk = integration_walk();
+        let mut pose_lines: Vec<String> = Vec::new();
+
+        let mut renderer = fresh_renderer(&mut app);
+        let (gpu_name, device_type, _) = hardware_of(&renderer);
+        let (mut scene, plan) = product_scene_excluded(&[], true);
+        bind_store_textures(&mut scene, &plan, &row_to_signs(&row), &row_to_shared(&row));
+        renderer
+            .attach_program_experimental(scene, PerMaterialSamplers)
+            .expect("the store-bound full geometry attaches");
+        for sample in &walk.samples {
+            let aim = aim_at(sample.eye, sample.target);
+            let frame = capture_row(&mut renderer, &mut app, aim);
+            let ppm = write_evidence_ppm(&format!("pi-route-{}", sample.name), &frame)
+                .unwrap_or_else(|| "off".to_string());
+            // Visible neighbours, identity level + pixels level.
+            let phase = format!("{:?}", sample.phase);
+            let mut lots_seen: Vec<String> = Vec::new();
+            let mut band_total = 0_usize;
+            for lot in 0..PRODUCT_LOTS {
+                let excluded = lot_outside_frame(aim, lot);
+                let band = band_pixels(STREET_LOT_PITCH * lot as f32, aim);
+                band_total += band.len();
+                lots_seen.push(format!(
+                    "lot{lot}:{}",
+                    if excluded {
+                        if band.is_empty() {
+                            "out"
+                        } else {
+                            "corner-rule-out/band-pixels-seen"
+                        }
+                    } else if band.is_empty() {
+                        "in-frame/no-band"
+                    } else {
+                        "in-frame/band"
+                    }
+                ));
+            }
+            let props: Vec<String> = street_props()
+                .iter()
+                .map(|prop| {
+                    let bbox = collider_pixel_bounds(aim, &prop.collider);
+                    let extent = bbox.map_or_else(
+                        || "projected-none".to_string(),
+                        |(x0, y0, x1, y1)| format!("{x0},{y0},{x1},{y1}"),
+                    );
+                    format!("{}:{}", prop.name, extent)
+                })
+                .collect();
+            pose_lines.push(format!(
+                "{}@{}|{}|feet {} {} {}|eye {} {} {}|{}|props {}|band {band_total}|ppm {}",
+                sample.name,
+                sample.tick,
+                phase,
+                fx(sample.feet[0]),
+                fx(sample.feet[1]),
+                fx(sample.feet[2]),
+                fx(sample.eye[0]),
+                fx(sample.eye[1]),
+                fx(sample.eye[2]),
+                lots_seen.join(","),
+                props.join(","),
+                ppm,
+            ));
+        }
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "route walk validates 0"
+        );
+        // Recapture stability at the door pose (the capture law's own
+        // determinism witness, same renderer, same pose).
+        let door = pose_aim(DOOR_POSE);
+        let again = capture_row(&mut renderer, &mut app, door);
+        let first = capture_row(&mut renderer, &mut app, door);
+        let recapture_stable = again.bytes == first.bytes;
+        assert!(
+            recapture_stable,
+            "the same pose recaptures byte-identically"
+        );
+        drop(renderer);
+
+        // THE GALLERY RETENTION (integration side): every ORIGINAL
+        // gallery pose — definitions untouched by this module — draws
+        // BYTE-IDENTICALLY on a second renderer over the SAME store
+        // assets: the integration binding is not a special path.
+        let mut gallery: Vec<(&'static str, CapturedFrame)> = Vec::new();
+        let mut renderer = fresh_renderer(&mut app);
+        let (mut scene, plan) = product_scene_excluded(&[], true);
+        bind_store_textures(&mut scene, &plan, &row_to_signs(&row), &row_to_shared(&row));
+        renderer
+            .attach_program_experimental(scene, PerMaterialSamplers)
+            .expect("the second binding attaches");
+        for (name, aim) in reference_poses() {
+            let frame = capture_row(&mut renderer, &mut app, aim);
+            gallery.push((name, frame));
+        }
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "gallery pass validates 0"
+        );
+        drop(renderer);
+
+        let mut gallery_equal = true;
+        let mut digests: Vec<String> = Vec::new();
+        let mut renderer = fresh_renderer(&mut app);
+        let (mut scene, plan) = product_scene_excluded(&[], true);
+        bind_store_textures(&mut scene, &plan, &row_to_signs(&row), &row_to_shared(&row));
+        renderer
+            .attach_program_experimental(scene, PerMaterialSamplers)
+            .expect("the third binding attaches");
+        for (name, frame) in &gallery {
+            let aim = reference_poses()
+                .into_iter()
+                .find(|(pose, _)| pose == name)
+                .expect("the gallery pose stands")
+                .1;
+            let second = capture_row(&mut renderer, &mut app, aim);
+            gallery_equal &= second.bytes == frame.bytes;
+            let digest = write_evidence_ppm(&format!("pi-gallery-{name}"), frame)
+                .unwrap_or_else(|| "evidence-off".into());
+            digests.push(format!("{name}:{digest}"));
+        }
+        drop(renderer);
+        assert!(
+            gallery_equal,
+            "the ORIGINAL gallery poses draw byte-identically through the integration binding"
+        );
+
+        let result = json_obj(&[
+            ("workload", json_str("pi-route-walk")),
+            ("adapter", json_str(&format!("{gpu_name} — {device_type}"))),
+            (
+                "device_note",
+                json_str(device_note(&gpu_name, &device_type)),
+            ),
+            ("route_fingerprint", json_str(&walk.fingerprint)),
+            ("poses", pose_lines.len().to_string()),
+            ("pose_lines", json_str(&pose_lines.join(";"))),
+            ("gallery_poses", json_str(&digests.join(";"))),
+            (
+                "gallery_byte_identical_across_bindings",
+                gallery_equal.to_string(),
+            ),
+            ("recapture_stable", recapture_stable.to_string()),
+            ("validation_errors", "0".into()),
+        ]);
+        println!("STREET-RESULT-PI-WALK: {result}");
+        let _ = write_evidence("result-pi-walk.json", result.as_bytes());
+        println!(
+            "PI walk: {} route poses drawn over the row+props from the store, gallery byte-stable across bindings, validation 0; host peak {} KiB",
+            walk.samples.len(),
+            host_peak_label()
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    fn row_to_signs(row: &[TextureAsset]) -> Vec<TextureAsset> {
+        (0..STREET_LOTS)
+            .map(|lot| row[lot * SLOT_COUNT + SIGN_SLOT].clone())
+            .collect()
+    }
+
+    fn row_to_shared(row: &[TextureAsset]) -> Vec<(usize, TextureAsset)> {
+        PI_SHARED_SLOTS
+            .iter()
+            .map(|&slot| (slot, row[slot].clone()))
+            .collect()
+    }
+
+    /// LEG PI-2 (device) — THE FULL PRODUCT CYCLE THROUGH THE
+    /// INTEGRATION MODE: author the row (disposable), capture the
+    /// door-route pose store-bound; ONE sign edit (the journaled
+    /// revision) + an authored move; the UNDO/REDO walk steps the
+    /// move and the edit SURVIVES; a RESIDENCY DEPARTURE releases the
+    /// edited sign's identity with the row retained and moves no
+    /// visible pixel; RE-ENTRY re-admits it with exactly one
+    /// re-upload; a FRESH-PROCESS RESTART reloads every recorded set
+    /// and every identity from the store alone; the CLEAN RESTORE of
+    /// the post-edit backup discards a later edit — and the door-pose
+    /// draw is BYTE-IDENTICAL through post-edit, re-entry, restart and
+    /// restore (one digest, four states). Neighbours stand verified
+    /// by IDENTITY (recorded sets + store bytes) AND PIXELS (band
+    /// bytes). Validation 0 throughout; all data disposable.
+    #[test]
+    #[ignore = "requires a Vulkan drawable and validation layer"]
+    fn the_integration_mode_runs_the_full_product_cycle_end_to_end() {
+        let _guard = sdl_lock();
+        let root = scratch_root("pi-cycle");
+        let project_dir = root.join("project");
+        let (project, lots) = author_row(&project_dir);
+        project.close().expect("the authored project closes");
+
+        let mut app = ShellApp::new(ShellConfig {
+            title: "PI full product cycle".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+
+        let door = pose_aim(DOOR_POSE);
+        let mut facts: Vec<(&'static str, String)> = Vec::new();
+        let mut fact = |key: &'static str, value: String| facts.push((key, value));
+
+        // ---- the authored baseline, drawn at the route's door pose ----
+        let project = ProjectService::open(&project_dir).expect("the baseline open");
+        let row_authored = store_row(&project, &lots, &[]);
+        project.close().expect("the baseline project closes");
+        let authored2 = texture_identity_for_asset(&row_authored[2 * SLOT_COUNT + SIGN_SLOT]);
+        let mut renderer = resident_renderer(&mut app);
+        let (gpu_name, device_type, _) = hardware_of(&renderer);
+        renderer
+            .attach_program_experimental(row_scene(&row_authored, &[]), PerMaterialSamplers)
+            .expect("the authored row attaches under residency");
+        for _ in 0..2 {
+            let _ = submit_product_frame(&mut renderer, &mut app, door, false);
+        }
+        let pre = capture_row(&mut renderer, &mut app, door);
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "baseline validates 0"
+        );
+        let snap_a = snapshot();
+        fact("authored_sign2", identity_line(record(&snap_a, &authored2)));
+
+        // ---- ONE SIGN EDIT + an authored move (the controller path) ----
+        let authored_position = [STREET_LOT_PITCH, 0.0, 0.0];
+        let moved_position = [STREET_LOT_PITCH + 0.25, 0.0, 0.0];
+        let neighbour_refs: Vec<Vec<String>> = lots
+            .iter()
+            .map(|lot| recorded_refs_authored(&project_dir, lot.object))
+            .collect();
+        let mut project = ProjectService::open(&project_dir).expect("the edit open");
+        project
+            .move_object(lots[1].object, moved_position)
+            .expect("the authored move journals");
+        let respray = edit_sign(&mut project, 2, &lots);
+        let respray_hex = respray.reference.hash.hex();
+        let lot2_refs = recorded_refs(&project, lots[2].object);
+        project.close().expect("the edited project closes");
+        assert!(
+            lot2_refs.contains(&respray_hex),
+            "the edit stands at the head"
+        );
+        fact(
+            "edit_appends_one",
+            (lot2_refs.len() == neighbour_refs[2].len() + 1).to_string(),
+        );
+
+        // ---- UNDO/REDO: the walk steps the authored MOVE, never the
+        // attach (the C3 structural truth, walked in-mode) ----
+        let mut project = ProjectService::open(&project_dir).expect("the walk open");
+        let step = project.undo().expect("the undo step appends");
+        assert!(step.applied);
+        assert_eq!(
+            step.translation,
+            Some(authored_position),
+            "undo steps the authored move"
+        );
+        assert!(
+            recorded_refs(&project, lots[2].object).contains(&respray_hex),
+            "the sign edit SURVIVES the undo step"
+        );
+        let step = project.redo().expect("the redo step appends");
+        assert!(step.applied);
+        assert_eq!(step.translation, Some(moved_position));
+        assert!(
+            recorded_refs(&project, lots[2].object).contains(&respray_hex),
+            "the sign edit SURVIVES the redo step"
+        );
+        project.close().expect("the walked project closes");
+        fact("undo_redo_walk", "steps-the-move-edit-survives".into());
+
+        // ---- the edited row drawn at the door pose: the containment
+        // law + neighbours by IDENTITY and PIXELS ----
+        let project = ProjectService::open(&project_dir).expect("the edited reopen");
+        let row_edited = store_row(&project, &lots, &[(2usize, respray.reference)]);
+        for lot in &lots {
+            load_identity(&project, &lot.sign);
+        }
+        for identity in &lots[0].shared {
+            load_identity(&project, identity);
+        }
+        project.close().expect("the edited project closes");
+        let respray2 = texture_identity_for_asset(&row_edited[2 * SLOT_COUNT + SIGN_SLOT]);
+        assert_ne!(respray2, authored2, "the respray is its OWN identity");
+        renderer
+            .attach_program_experimental(row_scene(&row_edited, &[]), PerMaterialSamplers)
+            .expect("the edited row re-attaches");
+        let post = capture_row(&mut renderer, &mut app, door);
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "the edited draw validates 0"
+        );
+        let snap_edit = snapshot();
+        fact(
+            "respray_attach",
+            identity_line(record(&snap_edit, &respray2)),
+        );
+        let authored_after = record(&snap_edit, &authored2);
+        fact(
+            "authored_retired_at_edit",
+            format!("evictions-{}", authored_after.evictions),
+        );
+        assert!(
+            !authored_after.resident,
+            "the superseded identity retires at the re-attach"
+        );
+        assert!(
+            authored_after.evictions >= 1,
+            "the superseded sign's bytes are released"
+        );
+
+        let band2 = dilate(&band_pixels(STREET_LOT_PITCH * 2.0, door));
+        let changed = changed_pixels(&pre, &post);
+        let on_band = changed.iter().filter(|p| band2.contains(p)).count();
+        let outside: Vec<&(u32, u32)> = changed.iter().filter(|p| !band2.contains(p)).collect();
+        assert!(
+            !changed.is_empty() && on_band > 0,
+            "the edit changes band pixels (anti-vacuity)"
+        );
+        assert!(
+            outside.is_empty(),
+            "containment at the route door pose: {} changed pixels leave the band {outside:?}",
+            outside.len()
+        );
+        fact("edit_pair_changed_pixels", changed.len().to_string());
+        fact("edit_pair_on_lot2_band", on_band.to_string());
+        let mut neighbour_pixels_verified = 0;
+        for neighbour in [0usize, 1, 3, 4] {
+            let band = band_pixels(STREET_LOT_PITCH * neighbour as f32, door);
+            if band.is_empty() {
+                continue;
+            }
+            for ((x, y), _) in &band {
+                let index = ((y * FRAME_SIZE.0 + x) * 4) as usize;
+                assert_eq!(
+                    pre.bytes[index..index + 4],
+                    post.bytes[index..index + 4],
+                    "neighbour lot {neighbour}'s sign pixels are byte-identical across the edit"
+                );
+            }
+            neighbour_pixels_verified += 1;
+        }
+        fact(
+            "neighbour_pixels_verified",
+            neighbour_pixels_verified.to_string(),
+        );
+        fact(
+            "neighbour_identity_verified",
+            format!("authored-sets-{} store-loads-12", neighbour_refs.len()),
+        );
+
+        // ---- DEPARTURE: the R4 seam releases the EDITED sign's
+        // identity; the row stays resident; no visible pixel moves ----
+        let split = street_residency::departure_retention(&row_edited, SLOT_COUNT, &[2]);
+        fact("policy_retained", split.retained.len().to_string());
+        fact(
+            "policy_evicted",
+            split
+                .evicted
+                .iter()
+                .map(|id| id.hex())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        assert_eq!(
+            split.evicted,
+            vec![respray2],
+            "the departure releases the EDITED sign's identity"
+        );
+        let excl_candidates = [
+            ("east-look", aim_at([22.0, 2.5, 3.0], [44.0, 2.0, 3.4])),
+            ("down-row-west", aim_at([38.0, 1.8, 5.0], [4.0, 2.2, 1.0])),
+        ];
+        let excl_aim = excl_candidates
+            .iter()
+            .find(|(_, aim)| lot_outside_frame(*aim, 2))
+            .expect("a candidate pose must exclude lot 2")
+            .1;
+        let excl_before = capture_row(&mut renderer, &mut app, excl_aim);
+        let before_bytes = renderer.allocations().texture_bytes;
+        renderer
+            .attach_program_experimental(row_scene(&row_edited, &[2]), PerMaterialSamplers)
+            .expect("the departure attaches");
+        let after_bytes = renderer.allocations().texture_bytes;
+        let excl_after = capture_row(&mut renderer, &mut app, excl_aim);
+        assert_eq!(
+            excl_before.bytes, excl_after.bytes,
+            "the departure moves NO visible pixel"
+        );
+        assert!(after_bytes < before_bytes, "the departure releases bytes");
+        let snap_departed = snapshot();
+        let r_departed = record(&snap_departed, &respray2);
+        fact("departure_respray", identity_line(r_departed));
+        assert!(!r_departed.resident && r_departed.evictions >= 1);
+        assert_eq!(r_departed.uploads, 1, "the departed row recopies NOTHING");
+        for id in &split.retained {
+            let r = record(&snap_departed, id);
+            assert!(r.resident, "the retained identity stays resident");
+            assert_eq!(
+                r.uploads, 1,
+                "retained identity {}: zero recopy across the departure",
+                r.identity
+            );
+        }
+        fact("departure_retained_recopies", "0".into());
+        fact(
+            "departure_released_bytes",
+            (before_bytes - after_bytes).to_string(),
+        );
+        let _ = write_evidence_ppm("pi-cycle-departure", &excl_after);
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "the departure validates 0"
+        );
+
+        // ---- RE-ENTRY: the edited identity returns with EXACTLY one
+        // re-upload; the door pose draws byte-identically again ----
+        renderer
+            .attach_program_experimental(row_scene(&row_edited, &[]), PerMaterialSamplers)
+            .expect("the re-entry re-admits the row");
+        let snap_reentry = snapshot();
+        let r_reentry = record(&snap_reentry, &respray2);
+        fact("reentry_respray", identity_line(r_reentry));
+        assert_eq!(
+            r_reentry.uploads, 2,
+            "the returning identity re-uploads EXACTLY ONCE"
+        );
+        assert!(r_reentry.resident);
+        let reuploaded: Vec<String> = {
+            let mut v = Vec::new();
+            for id in split.retained.iter().chain(std::iter::once(&respray2)) {
+                if record(&snap_reentry, id).uploads > record(&snap_departed, id).uploads {
+                    v.push(id.hex());
+                }
+            }
+            v
+        };
+        assert_eq!(
+            reuploaded,
+            vec![respray2.hex()],
+            "exactly one identity re-uploads at re-entry"
+        );
+        let reentry = capture_row(&mut renderer, &mut app, door);
+        assert_eq!(
+            reentry.bytes, post.bytes,
+            "re-entry restores the door-pose draw byte for byte"
+        );
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "the re-entry validates 0"
+        );
+        drop(renderer);
+        fact("reentry_door_byte_identical", "true".into());
+
+        // ---- RESTART: the fresh process reads the STORE ALONE (the
+        // C3 matrix's own child witness, driven at this state), then
+        // a FRESH renderer over a reopened project draws the door
+        // pose byte-identically ----
+        let oracles: Vec<Identity> = lots
+            .iter()
+            .map(|lot| Identity {
+                reference: lot.sign.reference,
+                bytes: lot.sign.bytes.clone(),
+                digest: lot.sign.digest.clone(),
+            })
+            .chain(std::iter::once(Identity {
+                reference: respray.reference,
+                bytes: respray.bytes.clone(),
+                digest: respray.digest.clone(),
+            }))
+            .chain(lots[0].shared.iter().cloned())
+            .collect();
+        let project = ProjectService::open(&project_dir).expect("the expectations open");
+        write_expectations(&root, &project, &oracles);
+        project.close().expect("the expectations project closes");
+        spawn_c3_child(&root);
+        fact("restart_child_store_only", "passed".into());
+        let project = ProjectService::open(&project_dir).expect("the restart open");
+        let row_restarted = store_row(&project, &lots, &[(2usize, respray.reference)]);
+        project.close().expect("the restart project closes");
+        for (a, b) in row_restarted.iter().zip(&row_edited) {
+            assert_eq!(
+                a.bytes, b.bytes,
+                "the restarted read reproduces the edited row"
+            );
+        }
+        let mut renderer = resident_renderer(&mut app);
+        renderer
+            .attach_program_experimental(row_scene(&row_restarted, &[]), PerMaterialSamplers)
+            .expect("the restarted row attaches");
+        let restart = capture_row(&mut renderer, &mut app, door);
+        assert_eq!(
+            restart.bytes, post.bytes,
+            "the restarted session draws the door pose BYTE-IDENTICALLY"
+        );
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "the restart validates 0"
+        );
+        drop(renderer);
+        fact("restart_draw_byte_identical", "true".into());
+
+        // ---- CLEAN RESTORE: the post-edit backup; a LATER edit is
+        // DISCARDED; the restored draw is byte-identical again ----
+        let backup = root.join("backup");
+        backup_project(&project_dir, &backup);
+        let mut project = ProjectService::open(&project_dir).expect("the later-edit open");
+        let later_edit = edit_sign(&mut project, 3, &lots);
+        project.close().expect("the later-edit project closes");
+        restore_clean(&backup, &project_dir, &root.join("out-of-reach"));
+        let project = ProjectService::open(&project_dir).expect("the restored open");
+        assert!(
+            recorded_refs(&project, lots[2].object).contains(&respray_hex),
+            "the clean restore carries the edited truth"
+        );
+        assert!(
+            !recorded_refs(&project, lots[3].object).contains(&later_edit.reference.hash.hex()),
+            "the clean restore DISCARDS the post-backup edit"
+        );
+        load_identity(&project, &respray);
+        for lot in &lots {
+            load_identity(&project, &lot.sign);
+        }
+        project.close().expect("the restored project closes");
+        let project = ProjectService::open(&project_dir).expect("the restore draw open");
+        let row_restored = store_row(&project, &lots, &[(2usize, respray.reference)]);
+        project.close().expect("the restore draw project closes");
+        let mut renderer = resident_renderer(&mut app);
+        renderer
+            .attach_program_experimental(row_scene(&row_restored, &[]), PerMaterialSamplers)
+            .expect("the restored row attaches");
+        let restored = capture_row(&mut renderer, &mut app, door);
+        assert_eq!(
+            restored.bytes, post.bytes,
+            "the clean restore draws the door pose BYTE-IDENTICALLY"
+        );
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "the restore validates 0"
+        );
+        drop(renderer);
+
+        let post_digest = write_evidence_ppm("pi-cycle-post-door", &post)
+            .unwrap_or_else(|| "evidence-off".into());
+        let _ = write_evidence_ppm("pi-cycle-reentry-door", &reentry);
+        let _ = write_evidence_ppm("pi-cycle-restart-door", &restart);
+        let restored_digest = write_evidence_ppm("pi-cycle-restored-door", &restored)
+            .unwrap_or_else(|| "evidence-off".into());
+        fact(
+            "door_digest_chain",
+            format!("{post_digest}=={restored_digest}"),
+        );
+        assert_eq!(
+            post_digest, restored_digest,
+            "post-edit and restored captures share ONE digest"
+        );
+
+        let adapter = format!("{gpu_name} — {device_type}");
+        let fields: Vec<(&str, String)> =
+            std::iter::once(("workload", json_str("pi-product-cycle")))
+                .chain(std::iter::once(("adapter", json_str(&adapter))))
+                .chain(std::iter::once((
+                    "device_note",
+                    json_str(device_note(&gpu_name, &device_type)),
+                )))
+                .chain(facts.iter().map(|(k, v)| (*k, json_str(v))))
+                .chain(std::iter::once(("validation_errors", "0".into())))
+                .collect();
+        let result = json_obj(&fields);
+        println!("STREET-RESULT-PI-CYCLE: {result}");
+        let _ = write_evidence("result-pi-cycle.json", result.as_bytes());
+        println!(
+            "PI cycle: edit → undo/redo → departure → re-entry → restart → clean restore, door-pose digest {} across four states, validation 0; host peak {} KiB",
+            &post_digest[..8.min(post_digest.len())],
+            host_peak_label()
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    /// The authored-time recorded reference sets, read through a
+    /// transient open (the identity level of the neighbour law).
+    fn recorded_refs_authored(project_dir: &std::path::Path, object: u64) -> Vec<String> {
+        let project = ProjectService::open(project_dir).expect("the read open");
+        let refs = recorded_refs(&project, object);
+        project.close().expect("the read closes");
+        refs
+    }
+
+    /// LEG PI-3 (device) — TIMINGS SEPARATE: a capture-free loop over
+    /// the ten route poses (no readbacks, no correctness assertions —
+    /// the correctness record above never times, this record never
+    /// validates). SOFTWARE-device figures.
+    #[test]
+    #[ignore = "requires a Vulkan drawable and validation layer"]
+    fn the_integration_mode_times_route_captures_apart_from_the_validation_legs() {
+        let _guard = sdl_lock();
+        let root = scratch_root("pi-timing");
+        let project_dir = root.join("project");
+        let (project, lots) = author_row(&project_dir);
+        project.close().expect("the authored project closes");
+        let project = ProjectService::open(&project_dir).expect("the timing reopen");
+        let row = store_row(&project, &lots, &[]);
+        project.close().expect("the timing project closes");
+
+        let mut app = ShellApp::new(ShellConfig {
+            title: "PI timing loop".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+        let mut renderer = fresh_renderer(&mut app);
+        let (gpu_name, device_type, _) = hardware_of(&renderer);
+        renderer
+            .attach_program_experimental(row_scene(&row, &[]), PerMaterialSamplers)
+            .expect("the row attaches for timing");
+        let walk = integration_walk();
+        let aims: Vec<street::Aim> = walk
+            .samples
+            .iter()
+            .map(|sample| aim_at(sample.eye, sample.target))
+            .collect();
+        // Warm passes, then the measured capture-free loop.
+        for _ in 0..2 {
+            for aim in &aims {
+                let _ = submit_product_frame(&mut renderer, &mut app, *aim, false);
+            }
+        }
+        let mut cpu_ms = Vec::new();
+        for _ in 0..3 {
+            for aim in &aims {
+                let started = std::time::Instant::now();
+                let _ = submit_product_frame(&mut renderer, &mut app, *aim, false);
+                cpu_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        let gpu = renderer.stats();
+        let gpu_tail = if gpu.gpu_sample_count() > 0 {
+            format!(
+                "{{\"p50\":{:.2},\"p99\":{:.2},\"samples\":{}}}",
+                gpu.gpu_ms_p50(),
+                gpu.gpu_ms_p99(),
+                gpu.gpu_sample_count()
+            )
+        } else {
+            "{\"samples\":0}".to_string()
+        };
+        let percentile = |q: f64| {
+            let mut s = cpu_ms.clone();
+            s.sort_by(|a, b| a.total_cmp(b));
+            s[((s.len() as f64 * q).ceil() as usize).saturating_sub(1)]
+        };
+        let result = json_obj(&[
+            ("workload", json_str("pi-route-timing")),
+            ("adapter", json_str(&format!("{gpu_name} — {device_type}"))),
+            (
+                "device_note",
+                json_str(device_note(&gpu_name, &device_type)),
+            ),
+            ("frames", cpu_ms.len().to_string()),
+            (
+                "cpu_ms",
+                json_str(&format!(
+                    "{{\"p50\":{:.2},\"p99\":{:.2}}}",
+                    percentile(0.5),
+                    percentile(0.99)
+                )),
+            ),
+            ("gpu_ms", json_str(&gpu_tail)),
+        ]);
+        println!("STREET-RESULT-PI-TIMING: {result}");
+        let _ = write_evidence("result-pi-timing.json", result.as_bytes());
+        println!(
+            "PI timing: {} capture-free route frames (SOFTWARE), validation counters NOT consulted (the timing record stays separate); host peak {} KiB",
+            cpu_ms.len(),
+            host_peak_label()
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
     }
 }
