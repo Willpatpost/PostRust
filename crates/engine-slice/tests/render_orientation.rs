@@ -117,6 +117,9 @@ fn world_renders_right_side_up_offscreen() {
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,
+        // R4: the residency prototype's OFF default, stated for
+        // checkability (the landed whole-program law).
+        residency: Default::default(),
         // P5 R1 (A11): the arena budgets at their DEFAULTS, stated
         // for checkability — today's constants (the orientation
         // smoke's populations sit far below every cap).

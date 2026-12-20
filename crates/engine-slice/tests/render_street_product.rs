@@ -2570,3 +2570,923 @@ mod sign_edit_matrix {
         fs::remove_dir_all(&root).expect("the disposable scratch is removed");
     }
 }
+
+// ===================================================================
+// R4 — THE BOUNDED SINGLE-SCENE RESIDENCY PROTOTYPE (owner ruling R4,
+// residency option B): the C2 ladder's measured gap was the RE-UPLOAD
+// — every departure released the unique lot's bytes BUT re-uploaded
+// the retained row (descriptor churn 32→24→16, submissions 1/1/1).
+// This prototype closes that gap: a `ContentAddressed` renderer keeps
+// the retained rows RESIDENT across the departure cycle (the upload
+// funnels re-bind identical content instead of re-staging bytes), and
+// the ruling's proof law runs in full:
+//
+//  1. PER-IDENTITY BYTE COUNTERS before any win claim — the panel
+//     shows the retained rows' recopy NOT happening (uploads flat)
+//     and counts the eviction + the returning row's single re-upload;
+//  2. IDENTICAL VISIBLE PIXELS at matched poses — the departure,
+//     rapid-reverse, and close poses match an INDEPENDENT legacy
+//     (residency-OFF) reference BYTE FOR BYTE (the pixel law, cross-
+//     mode), with the PPM digests written as evidence;
+//  3. THE CASE LIST — rapid reverse, shared textures, late completion
+//     (the re-bind arriving after the refused request, through the
+//     transaction's own quarantine/retry), forced failure (the
+//     injected re-bind refusal — the previous state stays usable),
+//     eviction (the departure releases the exclusive bytes), recovery
+//     (evict-then-return = the win path, witnessed with the counters);
+//  4. THE PREVIOUS SCENE REMAINS USABLE UNTIL SUCCESS — every failed
+//     attempt leaves the live scene drawing byte-identically.
+//
+// Single scene, bounded (every live residency entry is owned by a
+// live generation); the renderer knows no project storage (the policy
+// is `engine_slice::app::street_residency`; the mechanism is
+// `engine_renderer::residency` + the texture funnels). The sensor
+// legs run on the pod's lavapipe (labelled SOFTWARE); the legacy
+// reference makes every pixel claim mode-independent.
+// ===================================================================
+
+mod residency_prototype {
+    use super::*;
+
+    use engine_renderer::residency::{
+        ResidencyPreference, ResidencyRecord, ResidencySnapshot, TextureIdentity, trace_snapshot,
+    };
+    use engine_renderer::textures::texture_identity_for_asset;
+    use engine_renderer::{LifecycleFaultSite, RendererError};
+    use engine_slice::app::street_residency;
+
+    /// The product row's surface count per lot (the file's own slot
+    /// order — the policy's `slots_per_lot`).
+    const SLOTS: usize = super::SLOT_COUNT;
+
+    /// The seven SHARED structure identities (lot 0's non-sign slots —
+    /// every lot's bytes are the same generated swatch, so lot 0's
+    /// instances ARE the row's shared identities).
+    const SHARED_SLOTS: [usize; 7] = [0, 2, 3, 4, 5, 6, 7];
+
+    fn fresh_resident_renderer(app: &mut ShellApp) -> Renderer {
+        let renderer = Renderer::new(
+            app.window(),
+            RenderConfig {
+                demo_scene: DemoScenePreference::Omitted,
+                validation: ValidationPreference::On,
+                replace_pipelines: true,
+                residency: ResidencyPreference::ContentAddressed,
+                ..Default::default()
+            },
+        )
+        .expect("the residency renderer constructs");
+        assert!(renderer.stats().validation_active);
+        renderer
+    }
+
+    /// The row's canonical identity order: the 12 unique identities
+    /// (5 lot signs + the 7 shared swatches), first-occurrence order.
+    fn product_identities() -> Vec<TextureIdentity> {
+        let mut ids: Vec<TextureIdentity> = Vec::new();
+        for lot in 0..PRODUCT_LOTS {
+            for slot in 0..SLOTS {
+                let id = texture_identity_for_asset(&product_texture(lot, slot));
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        assert_eq!(
+            ids.len(),
+            12,
+            "the product row carries 12 unique identities"
+        );
+        ids
+    }
+
+    fn sign_identity(lot: usize) -> TextureIdentity {
+        texture_identity_for_asset(&product_texture(lot, SIGN_SLOT))
+    }
+
+    fn snapshot() -> ResidencySnapshot {
+        trace_snapshot().expect("a residency-mode renderer is live on this thread")
+    }
+
+    fn record_of<'a>(
+        snapshot: &'a ResidencySnapshot,
+        identity: &TextureIdentity,
+    ) -> Option<&'a ResidencyRecord> {
+        snapshot.records.iter().find(|r| &r.identity == identity)
+    }
+
+    /// The panel's product-identity lines in the CANONICAL order (the
+    /// deterministic fact form — never the panel's own order).
+    fn panel_lines(snapshot: &ResidencySnapshot, ids: &[TextureIdentity]) -> String {
+        ids.iter()
+            .map(|id| {
+                let r =
+                    record_of(snapshot, id).unwrap_or_else(|| panic!("the panel must carry {id}"));
+                format!(
+                    "{}:u{}:c{}:a{}:e{}:eb{}:res{}:rb{}",
+                    r.identity.hex(),
+                    r.uploads,
+                    r.copied_bytes,
+                    r.adoptions,
+                    r.evictions,
+                    r.evicted_bytes,
+                    r.resident,
+                    r.resident_bytes
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
+    /// One leg's full panel (every record — the atlas included; the
+    /// evidence artifact's panel form).
+    fn full_panel(snapshot: &ResidencySnapshot) -> String {
+        snapshot
+            .records
+            .iter()
+            .map(|r| {
+                format!(
+                    "{}:u{}:c{}:a{}:e{}:eb{}:res{}:rb{}",
+                    r.identity.hex(),
+                    r.uploads,
+                    r.copied_bytes,
+                    r.adoptions,
+                    r.evictions,
+                    r.evicted_bytes,
+                    r.resident,
+                    r.resident_bytes
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    }
+
+    fn number(v: u64) -> String {
+        v.to_string()
+    }
+
+    /// Runs the master cycle: the cooked product row against an
+    /// INDEPENDENT legacy (residency-OFF) reference — the full attach
+    /// (dedup + panel), the departure (eviction + the identical-
+    /// visibility law), the rapid reverse (the win path: exactly one
+    /// re-upload, zero retained recopies) — and returns the
+    /// deterministic fact set. The A==B comparison is the caller's.
+    fn run_master_cycle(app: &mut ShellApp, tag: &str) -> Vec<(String, String)> {
+        let mut facts: Vec<(String, String)> = Vec::new();
+        let fact = |facts: &mut Vec<(String, String)>, key: &str, value: String| {
+            facts.push((key.to_string(), value));
+        };
+        let ids = product_identities();
+        let shared: Vec<TextureIdentity> = SHARED_SLOTS
+            .iter()
+            .map(|&slot| texture_identity_for_asset(&product_texture(0, slot)))
+            .collect();
+        let sign2 = sign_identity(2);
+
+        // ---- the cooked row (the real-files story, one source) ----
+        let mut cooked_scene = product_scene(false);
+        let cooked = cook_program_textures(&mut cooked_scene, tag);
+        fact(
+            &mut facts,
+            "unique_identities",
+            cooked.unique_identities().to_string(),
+        );
+        assert_eq!(cooked.unique_identities(), 12);
+
+        // The identical-visibility exclusion pose (the ladder's own
+        // deterministic selection: lot 2 GUARANTEED outside the frame).
+        let excl_candidates = [
+            ("east-look", aim_at([22.0, 2.5, 3.0], [44.0, 2.0, 3.4])),
+            ("down-row-west", aim_at([38.0, 1.8, 5.0], [4.0, 2.2, 1.0])),
+        ];
+        let excl_aim = excl_candidates
+            .iter()
+            .find(|(_, aim)| lot_outside_frame(*aim, 2))
+            .expect("a candidate pose must exclude lot 2")
+            .1;
+
+        // ---- the INDEPENDENT legacy reference (residency OFF) ----
+        // (the pixel law's oracle: the mechanism must not move a single
+        // pixel — the legacy renderer draws the row the landed way.)
+        let mut legacy = fresh_renderer(app);
+        let (gpu_name, device_type, api_version) = hardware_of(&legacy);
+        let (mut legacy_scene, legacy_plan) = product_scene_excluded(&[], false);
+        legacy_scene.textures = legacy_plan
+            .iter()
+            .map(|&i| loaded_from_cooked(&cooked, i))
+            .collect();
+        legacy
+            .attach_program_experimental(legacy_scene, PerMaterialSamplers)
+            .expect("the legacy reference attaches");
+        for _ in 0..2 {
+            let _ = submit_product_frame(&mut legacy, app, product_overview_pose(), false);
+        }
+        let legacy_overview =
+            submit_product_frame(&mut legacy, app, product_overview_pose(), true).expect("draws");
+        let legacy_excl = submit_product_frame(&mut legacy, app, excl_aim, true).expect("draws");
+        let legacy_close2 =
+            submit_product_frame(&mut legacy, app, product_close_pose(2), true).expect("draws");
+        let legacy_texture_bytes = legacy.allocations().texture_bytes;
+        fact(
+            &mut facts,
+            "legacy_reference_texture_bytes",
+            number(legacy_texture_bytes),
+        );
+        drop(legacy);
+
+        // ---- the RESIDENT renderer (the prototype) ----
+        let mut renderer = fresh_resident_renderer(app);
+        let floor = renderer.allocations().texture_bytes;
+        let (mut full_scene, full_plan) = product_scene_excluded(&[], false);
+        let full_row_loaded: Vec<TextureAsset> = full_plan
+            .iter()
+            .map(|&i| loaded_from_cooked(&cooked, i))
+            .collect();
+        full_scene.textures = full_row_loaded.clone();
+        renderer
+            .attach_program_experimental(full_scene, PerMaterialSamplers)
+            .expect("the full row attaches under residency");
+        for _ in 0..2 {
+            let _ = submit_product_frame(&mut renderer, app, product_overview_pose(), false);
+        }
+
+        // ---- PHASE A: the full attach — one upload per identity ----
+        let snap_a = snapshot();
+        for id in &ids {
+            let r = record_of(&snap_a, id).expect("every identity registered at the full attach");
+            assert_eq!(
+                r.uploads, 1,
+                "identity {} must upload EXACTLY ONCE at the full attach (the 40-entry \
+                 table dedups to the 12 identities — the in-attach sharing law)",
+                r.identity
+            );
+            assert!(r.copied_bytes > 0, "the upload stages bytes");
+            assert!(r.resident, "the identity is resident after the attach");
+            assert_eq!(r.evictions, 0);
+        }
+        for id in &shared {
+            let r = record_of(&snap_a, id).unwrap();
+            assert_eq!(
+                r.adoptions, 4,
+                "the shared identity {} re-binds for its four further users (five users: \
+                 one upload + four re-binds)",
+                r.identity
+            );
+        }
+        for lot in 0..PRODUCT_LOTS {
+            let r = record_of(&snap_a, &sign_identity(lot)).unwrap();
+            assert_eq!(r.adoptions, 0, "each unique sign uploads once");
+        }
+        fact(&mut facts, "phase_a_uploads_all_one", "true".into());
+        fact(&mut facts, "phase_a_shared_adoptions_four", "true".into());
+        let phase_a_bytes = renderer.allocations().texture_bytes;
+        fact(&mut facts, "phase_a_texture_bytes", number(phase_a_bytes));
+        assert!(
+            phase_a_bytes < legacy_texture_bytes,
+            "the content-addressed attach's resident footprint ({} B) must stay UNDER the \
+             legacy reference's ({} B) — the in-attach dedup is real",
+            phase_a_bytes,
+            legacy_texture_bytes
+        );
+        fact(&mut facts, "phase_a_dedup_under_legacy", "true".into());
+        fact(&mut facts, "panel_a", panel_lines(&snap_a, &ids));
+
+        // ---- PHASE B: the departure (lot 2 out — exclusive bytes leave) ----
+        let split = street_residency::departure_retention(&full_row_loaded, SLOTS, &[2]);
+        assert_eq!(
+            split.retained.len(),
+            11,
+            "the row stays resident (11 identities)"
+        );
+        assert_eq!(
+            split.evicted,
+            vec![sign2],
+            "only lot 2's exclusive sign leaves"
+        );
+        assert!(split.retained.contains(&sign_identity(0)));
+        for id in &shared {
+            assert!(
+                split.retained.contains(id),
+                "the shared identity stays resident"
+            );
+        }
+        fact(
+            &mut facts,
+            "policy_retained_identities",
+            split.retained.len().to_string(),
+        );
+        fact(
+            &mut facts,
+            "policy_evicted_identities",
+            split
+                .evicted
+                .iter()
+                .map(|id| id.hex())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+
+        let (mut departed_scene, departed_plan) = product_scene_excluded(&[2], false);
+        departed_scene.textures = departed_plan
+            .iter()
+            .map(|&i| loaded_from_cooked(&cooked, i))
+            .collect();
+        let before_b = renderer.allocations();
+        let attach_started = std::time::Instant::now();
+        renderer
+            .attach_program_experimental(departed_scene, PerMaterialSamplers)
+            .expect("the departure attaches");
+        let attach_ms = attach_started.elapsed().as_secs_f64() * 1000.0;
+        let after_b = renderer.allocations();
+        let released = before_b.texture_bytes.saturating_sub(after_b.texture_bytes);
+        fact(&mut facts, "phase_b_released_bytes", number(released));
+        assert!(released > 0, "the departure releases the exclusive bytes");
+        assert!(
+            after_b.texture_bytes >= floor,
+            "never below the device floor"
+        );
+
+        let snap_b = snapshot();
+        let r_sign = record_of(&snap_b, &sign2).expect("the sign identity is on the panel");
+        assert_eq!(
+            r_sign.evictions, 1,
+            "the departure evicts the exclusive identity once"
+        );
+        assert!(r_sign.evicted_bytes > 0, "the eviction carries its bytes");
+        assert!(!r_sign.resident, "the evicted identity is not resident");
+        assert_eq!(
+            released, r_sign.evicted_bytes,
+            "the census release IS the eviction ledger's bytes (the mode-ON census \
+             counts every resident image exactly once — the two independent \
+             accountings agree)"
+        );
+        assert_eq!(
+            r_sign.uploads, 1,
+            "THE RULING'S LAW: the departed row's eviction recopies NOTHING (one upload \
+             from the full attach, zero growth here)"
+        );
+        let copied_a = record_of(&snap_a, &sign2).unwrap().copied_bytes;
+        assert_eq!(
+            r_sign.copied_bytes, copied_a,
+            "no new staging bytes for the evicted identity"
+        );
+        for id in &split.retained {
+            let r = record_of(&snap_b, id).unwrap();
+            assert!(
+                r.resident,
+                "the retained row stays RESIDENT across the departure"
+            );
+            assert_eq!(
+                r.uploads, 1,
+                "retained identity {}: ZERO recopy across the departure",
+                r.identity
+            );
+            let a_adoptions = record_of(&snap_a, id).unwrap().adoptions;
+            assert!(
+                r.adoptions > a_adoptions,
+                "retained identity {} re-binds at the departure",
+                r.identity
+            );
+            assert_eq!(r.evictions, 0);
+        }
+        let nonresident: Vec<TextureIdentity> = ids
+            .iter()
+            .filter(|id| !record_of(&snap_b, id).unwrap().resident)
+            .copied()
+            .collect();
+        assert_eq!(
+            nonresident, split.evicted,
+            "the panel's non-resident set IS the policy's eviction set"
+        );
+        fact(&mut facts, "panel_b", panel_lines(&snap_b, &ids));
+
+        // ---- the identical-visibility law (cross-mode, byte for byte) ----
+        let post_excl = submit_product_frame(&mut renderer, app, excl_aim, true).expect("draws");
+        assert_eq!(
+            post_excl.bytes, legacy_excl.bytes,
+            "the pixel law: at the pose with lot 2 GUARANTEED outside the frame, the \
+             departure state (residency ON) and the legacy reference (OFF) capture BYTE \
+             FOR BYTE — the mechanism moves no pixel"
+        );
+        fact(&mut facts, "identical_visibility_byte_equal", "true".into());
+        if let Some(digest) = write_evidence_ppm(&format!("{tag}-post-departure.ppm"), &post_excl) {
+            fact(&mut facts, "ppm_post_departure_digest", digest);
+        }
+        let _ = write_evidence_capture(&format!("{tag}-post-departure.rgba"), &post_excl);
+
+        // ---- PHASE C: the rapid reverse (the win path) ----
+        let (mut restored_scene, restored_plan) = product_scene_excluded(&[], false);
+        restored_scene.textures = restored_plan
+            .iter()
+            .map(|&i| loaded_from_cooked(&cooked, i))
+            .collect();
+        renderer
+            .attach_program_experimental(restored_scene, PerMaterialSamplers)
+            .expect("the rapid reverse re-admits the full row");
+        let snap_c = snapshot();
+        let r_sign_c = record_of(&snap_c, &sign2).unwrap();
+        assert_eq!(
+            r_sign_c.uploads, 2,
+            "the returning row re-uploads EXACTLY ONCE (the recovery path — counted)"
+        );
+        assert_eq!(
+            r_sign_c.copied_bytes,
+            copied_a * 2,
+            "the re-upload stages exactly the identity's own byte payload again"
+        );
+        assert!(r_sign_c.resident, "the returned row is resident again");
+        assert_eq!(r_sign_c.evictions, 1, "the eviction count carries over");
+        let mut reuploaded: Vec<TextureIdentity> = Vec::new();
+        for id in &ids {
+            let r = record_of(&snap_c, id).unwrap();
+            let a = record_of(&snap_a, id).unwrap();
+            if r.uploads > a.uploads {
+                reuploaded.push(*id);
+            }
+        }
+        assert_eq!(
+            reuploaded,
+            vec![sign2],
+            "EXACTLY ONE identity re-uploads across the rapid reverse (the eviction's own) \
+             — every retained row re-bound with ZERO recopies (the ruling's win, counted)"
+        );
+        for id in &split.retained {
+            if *id == sign2 {
+                continue;
+            }
+            let r = record_of(&snap_c, id).unwrap();
+            assert_eq!(
+                r.uploads, 1,
+                "retained identity {}: still zero recopies",
+                r.identity
+            );
+        }
+        fact(&mut facts, "phase_c_recopies_of_retained", "0".into());
+        fact(
+            &mut facts,
+            "phase_c_reuploaded_identities",
+            reuploaded
+                .iter()
+                .map(|id| id.hex())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        fact(&mut facts, "panel_c", panel_lines(&snap_c, &ids));
+
+        let restored_overview =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        assert_eq!(
+            hex32(&engine_core::sha256::digest(&restored_overview.bytes)),
+            hex32(&engine_core::sha256::digest(&legacy_overview.bytes)),
+            "the rapid reverse restores the all-resident overview BYTE FOR BYTE"
+        );
+        fact(&mut facts, "rapid_reverse_byte_equal", "true".into());
+        if let Some(digest) = write_evidence_ppm(
+            &format!("{tag}-rapid-reverse-overview.ppm"),
+            &restored_overview,
+        ) {
+            fact(&mut facts, "ppm_rapid_reverse_digest", digest);
+        }
+        let restored_close2 =
+            submit_product_frame(&mut renderer, app, product_close_pose(2), true).expect("draws");
+        assert_eq!(
+            restored_close2.bytes, legacy_close2.bytes,
+            "the close-pose law: the re-uploaded sign's pixels match the legacy reference \
+             byte for byte (the surface the eviction touched is pixel-exact)"
+        );
+        fact(&mut facts, "close_pose_byte_equal", "true".into());
+        if let Some(digest) =
+            write_evidence_ppm(&format!("{tag}-rapid-reverse-close2.ppm"), &restored_close2)
+        {
+            fact(&mut facts, "ppm_close_pose_digest", digest);
+        }
+
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "the prototype must leave validation clean: {:?}",
+            renderer.stats().recent_validation
+        );
+        fact(&mut facts, "validation_errors", "0".into());
+
+        // ---- the evidence (printed-never-compared extras ride along) ----
+        let adapter = format!("{gpu_name} — {device_type}, Vulkan {api_version}");
+        println!("PRODUCT: residency {tag}: adapter {adapter}");
+        println!(
+            "PRODUCT: residency {tag} host peak {} KiB",
+            host_peak_label()
+        );
+        println!(
+            "PRODUCT: residency {tag}: departure attach {attach_ms:.3} ms (software-device \
+             observable)"
+        );
+        let _ = write_evidence(
+            &format!("result-product-residency-{tag}.json"),
+            format!(
+                "{}\n",
+                json_obj(&[
+                    ("workload", json_str(&format!("product-residency-{tag}"))),
+                    ("adapter", json_str(&adapter)),
+                    (
+                        "build",
+                        json_str(if cfg!(debug_assertions) {
+                            "debug"
+                        } else {
+                            "release"
+                        }),
+                    ),
+                    (
+                        "device_note",
+                        json_str(device_note(&gpu_name, &device_type))
+                    ),
+                    ("attach_wall_ms", json_str(&format!("{attach_ms:.3}"))),
+                    ("host_peak_kib", json_str(&host_peak_label())),
+                    (
+                        "facts",
+                        json_str(
+                            &facts
+                                .iter()
+                                .map(|(k, v)| format!("{k}={v}"))
+                                .collect::<Vec<_>>()
+                                .join(";")
+                        ),
+                    ),
+                    ("panel_full", json_str(&full_panel(&snapshot())),),
+                    (
+                        "reference_hashes",
+                        json_str(
+                            &[
+                                hex32(&engine_core::sha256::digest(&legacy_overview.bytes)),
+                                hex32(&engine_core::sha256::digest(&legacy_excl.bytes)),
+                                hex32(&engine_core::sha256::digest(&legacy_close2.bytes)),
+                            ]
+                            .join(",")
+                        ),
+                    ),
+                ])
+            )
+            .as_bytes(),
+        );
+        facts
+    }
+
+    /// THE WIN PATH (the ruling's proof law, in full): the master
+    /// cycle runs TWICE and every deterministic fact — the counter
+    /// panels included — must reproduce pass for pass.
+    #[test]
+    #[ignore = "requires a Vulkan drawable and validation layer"]
+    fn the_residency_prototype_closes_the_re_upload_gap_with_per_identity_counters() {
+        let _guard = sdl_lock();
+        let mut app = ShellApp::new(ShellConfig {
+            title: "R4 residency prototype".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+        let pass_a = run_master_cycle(&mut app, "residency-a");
+        let pass_b = run_master_cycle(&mut app, "residency-b");
+        assert_eq!(
+            pass_a, pass_b,
+            "the prototype's deterministic facts (the counter panels included) must \
+             reproduce pass for pass"
+        );
+        println!(
+            "PRODUCT: residency determinism: {} facts, pass A == pass B",
+            pass_a.len()
+        );
+    }
+
+    /// Runs the failure cycle: forced failure (the injected re-bind
+    /// refusal), late completion (the drain timeout → quarantine →
+    /// the retry's reconciliation), and the recovery behind both —
+    /// every failed attempt leaves the live scene drawing
+    /// byte-identically (the previous scene remains usable until
+    /// success). Returns the deterministic fact set.
+    fn run_failure_cycle(app: &mut ShellApp, tag: &str) -> Vec<(String, String)> {
+        let mut facts: Vec<(String, String)> = Vec::new();
+        let fact = |facts: &mut Vec<(String, String)>, key: &str, value: String| {
+            facts.push((key.to_string(), value));
+        };
+        let ids = product_identities();
+        let sign2 = sign_identity(2);
+
+        let mut cooked_scene = product_scene(false);
+        let cooked = cook_program_textures(&mut cooked_scene, tag);
+
+        let mut renderer = fresh_resident_renderer(app);
+        let attach = |renderer: &mut Renderer, excluded: &[usize]| {
+            let (mut scene, plan) = product_scene_excluded(excluded, false);
+            scene.textures = plan
+                .iter()
+                .map(|&i| loaded_from_cooked(&cooked, i))
+                .collect();
+            renderer.attach_program_experimental(scene, PerMaterialSamplers)
+        };
+
+        // ---- the baseline: full row resident ----
+        attach(&mut renderer, &[]).expect("the baseline full row attaches");
+        for _ in 0..2 {
+            let _ = submit_product_frame(&mut renderer, app, product_overview_pose(), false);
+        }
+        let baseline =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        let baseline_digest = hex32(&engine_core::sha256::digest(&baseline.bytes));
+        fact(
+            &mut facts,
+            "baseline_overview_digest",
+            baseline_digest.clone(),
+        );
+
+        // ---- the departure (lot 2 out — its sign evicted) ----
+        attach(&mut renderer, &[2]).expect("the departure attaches");
+        let departed_a =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        let departed_b =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        assert_eq!(
+            departed_a.bytes, departed_b.bytes,
+            "the departed scene redraws deterministically"
+        );
+        let departed_digest = hex32(&engine_core::sha256::digest(&departed_a.bytes));
+        fact(&mut facts, "departure_digest", departed_digest);
+        let snap_dep = snapshot();
+        let r = record_of(&snap_dep, &sign2).unwrap();
+        assert_eq!(r.evictions, 1);
+        assert_eq!(r.uploads, 1, "the departure recopies nothing");
+
+        // ---- (a) FORCED FAILURE: the injected re-bind refusal ----
+        renderer.inject_lifecycle_fault(LifecycleFaultSite::ResidencyRebind, 1);
+        let refusal = attach(&mut renderer, &[]).expect_err("the injected re-bind refusal fires");
+        let RendererError::InjectedFault(message) = &refusal else {
+            panic!("the forced failure must surface the TYPED injection (got {refusal:?})");
+        };
+        assert!(
+            message.contains("ResidencyRebind"),
+            "the refusal names the residency re-bind site (got {message})"
+        );
+        fact(
+            &mut facts,
+            "forced_failure_refusal",
+            json_str(&format!("{refusal:?}")),
+        );
+        let snap_fail = snapshot();
+        let r = record_of(&snap_fail, &sign2).unwrap();
+        assert_eq!(
+            r.uploads, 1,
+            "the failing re-bind stages NOTHING (the refusal fires before any copy)"
+        );
+        assert_eq!(
+            r.evictions, 1,
+            "the residency state is untouched by the failure"
+        );
+        fact(&mut facts, "forced_failure_zero_recopies", "true".into());
+        let post_fail =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        assert_eq!(
+            post_fail.bytes, departed_a.bytes,
+            "THE PREVIOUS SCENE REMAINS USABLE: after the failed re-admission the \
+             departed scene still draws BYTE FOR BYTE (no torn, missing, or blocked state)"
+        );
+        fact(
+            &mut facts,
+            "forced_failure_previous_state_byte_equal",
+            "true".into(),
+        );
+        if let Some(digest) =
+            write_evidence_ppm(&format!("{tag}-forced-failure-previous.ppm"), &post_fail)
+        {
+            fact(&mut facts, "ppm_forced_failure_digest", digest);
+        }
+        // The retry (the one-shot plan consumed): the re-admission lands.
+        attach(&mut renderer, &[])
+            .expect("the retried re-admission lands (the one-shot plan is consumed)");
+        let snap_retry = snapshot();
+        let r = record_of(&snap_retry, &sign2).unwrap();
+        assert_eq!(
+            r.uploads, 2,
+            "the retried re-admission re-uploads the sign once"
+        );
+        assert_eq!(r.evictions, 1);
+        let recovered =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        assert_eq!(
+            hex32(&engine_core::sha256::digest(&recovered.bytes)),
+            baseline_digest,
+            "after the forced failure the restored row draws the baseline BYTE FOR BYTE"
+        );
+        fact(
+            &mut facts,
+            "forced_failure_recovery_byte_equal",
+            "true".into(),
+        );
+
+        // ---- (b) LATE COMPLETION: the drain timeout → quarantine ----
+        attach(&mut renderer, &[2]).expect("the second departure attaches");
+        let snap_dep2 = snapshot();
+        assert_eq!(record_of(&snap_dep2, &sign2).unwrap().evictions, 2);
+        let departed2 =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        assert_eq!(
+            departed2.bytes, departed_a.bytes,
+            "the departed scene is deterministic across departures"
+        );
+
+        renderer.inject_lifecycle_fault(LifecycleFaultSite::StagingDrainTimeout, 1);
+        let timeout = attach(&mut renderer, &[]).expect_err("the armed drain timeout fires");
+        assert!(
+            format!("{timeout:?}").contains("StagingDrainTimeout"),
+            "the refusal carries the drain-timeout site (got {timeout:?})"
+        );
+        fact(
+            &mut facts,
+            "late_completion_refusal",
+            json_str(&format!("{timeout:?}")),
+        );
+        // The mid-quarantine census: the staged re-upload IS counted
+        // (its bytes were staged and copied — the honest ledger), and
+        // its entry rides the ticket (the in-flight destination rule —
+        // never destroyed before the fence signals).
+        let snap_quarantine = snapshot();
+        let r = record_of(&snap_quarantine, &sign2).unwrap();
+        assert_eq!(
+            r.uploads, 3,
+            "the timed-out attempt's staged upload is COUNTED (its copies happened)"
+        );
+        assert!(
+            r.resident,
+            "the staged entry rides the ticket (the in-flight destination rule — \
+             the residency state is not destroyed early)"
+        );
+        fact(
+            &mut facts,
+            "mid_quarantine_staged_upload_counted",
+            "true".into(),
+        );
+        let post_timeout =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        assert_eq!(
+            post_timeout.bytes, departed2.bytes,
+            "THE PREVIOUS SCENE REMAINS USABLE through the quarantine: the departed \
+             scene still draws BYTE FOR BYTE"
+        );
+        fact(
+            &mut facts,
+            "late_completion_previous_state_byte_equal",
+            "true".into(),
+        );
+        if let Some(digest) = write_evidence_ppm(
+            &format!("{tag}-late-completion-previous.ppm"),
+            &post_timeout,
+        ) {
+            fact(&mut facts, "ppm_late_completion_digest", digest);
+        }
+
+        // The retry: the reconciliation releases the quarantine (the
+        // real fence has signaled — the fault was a timeout, not a
+        // stuck fence), the staged entry evicts at its last reference,
+        // and the rebuild re-uploads the sign exactly once more.
+        let mut attempts = 0usize;
+        loop {
+            attempts += 1;
+            assert!(
+                attempts <= 32,
+                "the quarantine must reconcile (the retry refuses typed while in flight)"
+            );
+            let outcome = attach(&mut renderer, &[]);
+            match outcome {
+                Ok(_) => break,
+                Err(error) => {
+                    let text = format!("{error:?}");
+                    assert!(
+                        text.contains("still in flight"),
+                        "unexpected retry refusal: {text}"
+                    );
+                }
+            }
+        }
+        println!(
+            "PRODUCT: residency {tag}: quarantine reconciled after {attempts} attempt(s) \
+             (printed-never-compared)"
+        );
+        let snap_final = snapshot();
+        let r = record_of(&snap_final, &sign2).unwrap();
+        assert_eq!(
+            r.uploads, 4,
+            "the sign's whole cycle: baseline + forced-failure retry + timed-out staging + \
+             reconciled re-upload — every copy COUNTED, none silent"
+        );
+        assert_eq!(
+            r.evictions, 3,
+            "three evictions (two departures + the quarantine's staged release)"
+        );
+        assert!(r.resident, "the recovered row is resident");
+        let reconciled =
+            submit_product_frame(&mut renderer, app, product_overview_pose(), true).expect("draws");
+        assert_eq!(
+            hex32(&engine_core::sha256::digest(&reconciled.bytes)),
+            baseline_digest,
+            "late completion: the re-bind arriving after the request restores the \
+             baseline BYTE FOR BYTE"
+        );
+        fact(
+            &mut facts,
+            "late_completion_recovery_byte_equal",
+            "true".into(),
+        );
+        fact(&mut facts, "panel_final", panel_lines(&snap_final, &ids));
+
+        // Every retained identity: zero recopies across the whole cycle
+        // (the uploads baseline + the two reconciled rebuild re-binds only).
+        for id in &ids {
+            if *id == sign2 {
+                continue;
+            }
+            let r = record_of(&snap_final, id).unwrap();
+            let dep = record_of(&snap_dep, id).unwrap();
+            assert_eq!(
+                r.uploads, dep.uploads,
+                "retained identity {}: the failure/quarantine cycle recopies NOTHING",
+                r.identity
+            );
+            assert!(r.resident, "the retained row survives the whole cycle");
+        }
+
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "the failure cycle must leave validation clean: {:?}",
+            renderer.stats().recent_validation
+        );
+        fact(&mut facts, "validation_errors", "0".into());
+
+        let (gpu_name, device_type, api_version) = hardware_of(&renderer);
+        let adapter = format!("{gpu_name} — {device_type}, Vulkan {api_version}");
+        println!("PRODUCT: residency-failure {tag}: adapter {adapter}");
+        println!(
+            "PRODUCT: residency-failure {tag} host peak {} KiB",
+            host_peak_label()
+        );
+        let _ = write_evidence(
+            &format!("result-product-residency-failure-{tag}.json"),
+            format!(
+                "{}\n",
+                json_obj(&[
+                    (
+                        "workload",
+                        json_str(&format!("product-residency-failure-{tag}"))
+                    ),
+                    ("adapter", json_str(&adapter)),
+                    (
+                        "device_note",
+                        json_str(device_note(&gpu_name, &device_type))
+                    ),
+                    ("host_peak_kib", json_str(&host_peak_label())),
+                    (
+                        "facts",
+                        json_str(
+                            &facts
+                                .iter()
+                                .map(|(k, v)| format!("{k}={v}"))
+                                .collect::<Vec<_>>()
+                                .join(";")
+                        ),
+                    ),
+                    ("panel_full", json_str(&full_panel(&snapshot()))),
+                ])
+            )
+            .as_bytes(),
+        );
+        facts
+    }
+
+    /// THE CASE LIST'S FAILURE ARMS (the ruling's items 3–4): the
+    /// forced failure leaves the previous state usable; the late
+    /// completion rides the transaction's own quarantine/retry; the
+    /// recovery behind both is byte-exact AND counted. TWO passes must
+    /// agree on every deterministic fact.
+    #[test]
+    #[ignore = "requires a Vulkan drawable and validation layer"]
+    fn the_residency_prototype_witnesses_forced_failure_late_completion_and_recovery() {
+        let _guard = sdl_lock();
+        let mut app = ShellApp::new(ShellConfig {
+            title: "R4 residency failure cycle".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+        let pass_a = run_failure_cycle(&mut app, "residency-failure-a");
+        let pass_b = run_failure_cycle(&mut app, "residency-failure-b");
+        assert_eq!(
+            pass_a, pass_b,
+            "the failure cycle's deterministic facts must reproduce pass for pass"
+        );
+        println!(
+            "PRODUCT: residency-failure determinism: {} facts, pass A == pass B",
+            pass_a.len()
+        );
+    }
+}

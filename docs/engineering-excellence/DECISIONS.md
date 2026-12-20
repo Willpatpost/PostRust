@@ -10522,3 +10522,203 @@ report; the LIVE matrix-recompute stage and any position-bound shape
 are separate owner-gated steps. Nothing here enforces, proposes a new
 cutoff, touches renderer bytes, moves a dependency, or touches the
 package/digest/replay surfaces (the sibling lanes' owns).
+
+## R4-RESIDENCY-PROTOTYPE — the bounded single-scene residency: content-addressed re-bind closes the C2 ladder's re-upload gap (2026-12-20, lane-recorded on `ee/residency-prototype` off main `3bfa8b92`; the owner-adopted WAVE-3/desktop-handoff ruling R4 — "residency OPTION B, approved as a BOUNDED SINGLE-SCENE PROTOTYPE … the retained rows stay RESIDENT across the departure cycle so the next visit re-binds instead of re-uploading"; the C2 §2 measured gap + the desktop review's decision 4 as the target)
+
+**The target (the measured gap, verbatim from C2 §2):** every departure
+released the unique lot's bytes (126,720 B/unique lot on the software
+device) BUT RE-UPLOAD the retained row — the descriptor churn
+32→24→16 with submissions 1/1/1 identical across the two physical
+adapters; the device-specific per-departure releases (RTX 210,944 /
+Radeon 146,432 — the RETAINED desktop witness, `desktop-evidence-
+5a89be96/REVIEW.md` decision 4) prove the software figure is NOT a
+physical budget. "One submit does not identify the retained bytes
+recopied. Add byte counters by texture identity before declaring a
+win." THIS lane builds the mechanism + the counters + the six-case
+battery; no timing budget follows from any run here.
+
+**The mechanism (renderer-side, content-addressed — the two named
+production seams):**
+
+- **The renderer residency surface** — `engine-renderer`'s NEW
+  `residency` module (identity digestion, the per-context state, the
+  per-thread census bookmark) + the four upload funnels in the texture
+  module (`upload`, `upload_in`, `upload_mip_chain`,
+  `upload_mip_chain_in` — the wrappers; the landed bodies ride
+  verbatim as `*_uncached`) + the cache-aware `Texture::destroy` +
+  the `RenderConfig.residency` knob (`Off` = the landed whole-program
+  law, DEFAULT; `ContentAddressed` = the prototype) + the
+  `LifecycleFaultSite::ResidencyRebind` injection knob. A
+  ContentAddressed renderer's funnels digest each texture's CONTENT
+  (SHA-256 over format raw + base extent + per-level extents + the
+  transferred payload — the engine-core hand-rolled core, fixed-order,
+  libm-free); a HIT re-binds the resident device texture (a handle
+  clone, one reference, NOTHING staged), a MISS uploads as before and
+  registers. The destroy releases one reference; the LAST reference
+  evicts (the device destroy runs at the texture module's own release
+  site). The mode-ON census counts each resident image EXACTLY ONCE
+  through the residency table (the re-bind clones carry zero
+  allocation bytes BY DESIGN — they add no device memory); every Off
+  renderer keeps the landed census verbatim. Rationale (one line):
+  the re-upload gap lives at the funnel — the only seam that sees
+  every byte headed for the device, inside the ONE scene per renderer
+  the ruling's bounded scope allows.
+- **The slice-side policy** — `engine-slice`'s NEW
+  `app::street_residency` (presentation-gated, the `gltf`/`street_play`
+  wiring pattern): the departure's retention split — the row stays
+  resident; only the identities EXCLUSIVE to the departed lots leave
+  (a shared identity stays for its remaining users). The renderer
+  knows no project storage anywhere (the identity is a content digest;
+  no digest/path/store concept crosses into it). Rationale: the ruling
+  puts the policy slice-side; the module IS the policy half's named
+  home + the battery's independent oracle.
+
+**The bounded law (no multi-scene, no scaffolding):** one scene per
+renderer unchanged (the replacement transaction untouched); every live
+residency entry is owned by ≥1 live scene-resource table (references
+count live owners), so the cache can never exceed the union of the
+live generations' texture tables — the bound the renderer already
+carries. No cap constant, no eviction timer. The chunked-attach arm
+(the >64 MiB joint demand) stays OUT of the mechanism's scope by
+construction (its image creation bypasses the funnels' staged-copy
+path — a future consumer pays for a keyed identity there, not now;
+the product row rides the monolithic arm, every shipped attach does).
+
+**THE PROOF (the ruling's requirements, all witnessed on the pod's
+lavapipe — llvmpipe LLVM 19.1.7, Vulkan 1.4.305, labelled SOFTWARE;
+every figure below traces to a retained JSON/PPM/log in
+`~/.local/state/opencode/r4-evidence/`):**
+
+1. **BYTE COUNTERS BY TEXTURE IDENTITY before any win claim.** The
+   master cycle (`the_residency_prototype_closes_the_re_upload_gap_
+   with_per_identity_counters`, two full passes, pass A == pass B on
+   every deterministic fact — the panels included): the full attach's
+   40-entry table dedups to the 12 identities — EVERY identity shows
+   `uploads=1` with the 7 shared identities carrying `adoptions=4`
+   (five users: one upload + four re-binds) and the 5 unique signs
+   `adoptions=0`. The departure: the evicted identity (lot 2's sign)
+   reads `uploads=1` UNCHANGED (the recopy is NOT happening — counted
+   at zero growth), `evictions=1`, `evicted_bytes=5632`,
+   `resident=false`; the census release (`phase_b_released_bytes`)
+   equals the eviction ledger's bytes EXACTLY (5,632 — the two
+   independent accountings agree, asserted in the battery). The rapid
+   reverse: EXACTLY ONE identity re-uploads (the returning row —
+   `uploads=2`, `copied_bytes` exactly 2× its own payload) and
+   `phase_c_recopies_of_retained = 0` — the retained rows' re-bind
+   grew their counters by ZERO. The failure cycle's whole history for
+   the returning sign: `u4:c12160:a0:e3:eb16896` — four uploads
+   (baseline + the post-forced-failure retry + the timed-out attempt's
+   staging + the reconciled re-upload), three evictions (two
+   departures + the quarantine's staged release), 16,896 B released —
+   every byte of every copy COUNTED, none silent.
+2. **IDENTICAL VISIBLE PIXELS at matched poses.** The pixel law runs
+   CROSS-MODE: an independent legacy (residency-OFF) renderer's
+   reference captures match the prototype's departure pose, the
+   rapid-reverse overview, AND the lot-2 close pose (the surface the
+   eviction touched) BYTE FOR BYTE — the mechanism moves no pixel.
+   PPM digests (the pure-capture form): post-departure
+   `3d0232f4…`, rapid-reverse overview `ce6c4340…`, close pose
+   `b852bc8a…`; the failure cycle's previous-state captures
+   (`forced-failure-previous`, `late-completion-previous`) match the
+   departed scene byte for byte, and both recoveries match the
+   baseline digest `297ecae9…` — which equals the master cycle's
+   legacy reference overview digest ACROSS tests (the determinism
+   extends past the renderer).
+3. **THE CASE LIST.** Rapid reverse: the full row re-admits, the
+   overview + close captures byte-equal the reference, the counters
+   carry the win (exactly one counted re-upload). Shared textures:
+   the 7 shared identities stay resident across the departure
+   (`uploads` flat, `adoptions` growing, `resident=true`) — a row used
+   by five lots uploads ONCE and re-binds four times. Late completion:
+   the armed `StagingDrainTimeout` refuses the re-admission, the
+   quarantine holds the staged upload (the in-flight destination rule
+   — the census counts its staging, `mid_quarantine_staged_upload_
+   counted`), the retry's reconciliation releases it (the staged
+   entry evicts at its last reference), and the rebuild re-binds the
+   retained row with zero recopies + exactly one counted re-upload —
+   the re-bind arrives AFTER the request, through the transaction's
+   own retry law. Forced failure: the injected `ResidencyRebind`
+   refusal fires BEFORE any reference is taken (the state moves
+   nothing); the previous scene draws BYTE FOR BYTE; the retry (the
+   one-shot consumed) lands. Eviction: the departure's exclusive bytes
+   leave at the fence-waited retirement (census == ledger). Recovery:
+   evict-then-return = the win path above, proven with the counters.
+4. **THE PREVIOUS SCENE REMAINS USABLE UNTIL SUCCESS.** Every failed
+   attempt in both cycles leaves the live scene drawing byte-identically
+   (no torn/missing/blocked state anywhere in the logs); validation
+   0 throughout; the ladder's own failed-replacement law (typed
+   refusal, last-good) rides unchanged underneath.
+
+**The determinism class:** the panels, the digests, the counter
+figures, and the policy oracle's sets are DETERMINISTIC FACTS
+(compared pass-for-pass); the attach wall-clock (31.4 ms), the fence
+deltas, the VmHWM (125,676 KiB pass A), and the quarantine's retry
+attempt count (1 on both passes — printed-never-compared) are the
+E2 law's printed-never-pinned class. The identity digest is
+fixed-order/libm-free (platform-uniform by construction); the
+platform-uniform test contributions carry no cfgs (the Windows leg
+verifies empirically per t01).
+
+**The gates (all measured at this head, stagger-probed,
+CARGO_INCREMENTAL=0 + CARGO_BUILD_JOBS=4):** fmt 0; clippy
+workspace `--all-targets -D warnings` 0; the THREE feature
+compositions verified (the pure battery 12/12 under ALL THREE — E10
+holds; `render_street_product` EMPTY (0/0/0) sqlite-headless +
+0 passed/4 ignored presentation-only — the C3 shape + this lane's
++2); the device legs green on the pod lavapipe: the C2 ladder +
+the C4 checks + the C3 matrix (the street product contract legs —
+UNREGRESSED) + the two R4 legs (5/5, `device-legs-final3.log`);
+the count-gate selftest all-cases-green; the three doc legs
+(`ci-docs-gate.sh` + `cargo doc --locked --workspace --no-deps` +
+`cargo doc --locked -p engine-slice --no-default-features --no-deps`,
+unmasked exits); dep census UNMOVED (no dependency added — the
+engine-core sha256 is a pre-existing edge); register-drift 0.
+
+**The counts (the lease law — measured, relayed):** slice lib
+780→**783 passed / 3 ignored** at this head (+3 platform-uniform —
+the `street_residency` module's three pure tests; the sqlite-headless
+composition carries +0 — the module is presentation-gated). The
+`render_street_product` binary (ALREADY LISTED — no re-hop listing
+owed): **+2 ignored** (the two R4 device legs; the default
+composition reads 5 passed / 5 ignored, the C3-era 3 ignored + 2).
+No new binaries; no yml pins or selftest mirrors touched by this
+lane; the composed-head measurement is the ORCHESTRATOR's from these
+deltas.
+
+**The boundary laws (mechanically verifiable):** ZERO bytes in
+`renderer.rs`, `vulkan/passes/corner.rs` (#332's surface — the wave-3
+first lane's own prohibition, honoured: the mechanism rides the
+texture funnels + the context + the config, per the "prefer the
+existing C2 seam points" direction); the KEEP list untouched
+(PRCOOK02 family, the sampler state — `ExperimentalScenePolicy` and
+the D1 default UNFLIPPED (#332's open surface), the street product
+contract — the ladder/checks/matrix re-verified green at this head);
+the 16-MiB report rule + the streamed digests untouched; no new
+dependencies; nothing persists (every cook write is the run-local
+temp set, removed on drop; no project data touched; the evidence
+JSONs/PPMs are the lane's own run-local outputs); the frozen demo
+batteries byte-unmoved (the two additive `residency:
+Default::default()` lines in `render_orientation.rs` /
+`render_overflow.rs` name the OFF default for checkability — the
+selfsame discipline the P5 R1 budget lines ride).
+
+**The known limits (recorded, not hidden):** (1) the per-thread
+census bookmark holds the LAST-CONSTRUCTED residency-mode context —
+a second concurrent residency renderer on one thread shadows the
+first (the batteries construct sequentially; a future multi-residency
+consumer adds a keyed slot then); (2) a hit still regenerates the mip
+chain CPU-side before the funnel (the corner's own build step — the
+device copy is what the ruling's counters gate; a chain cache is a
+future CPU-side optimization, measured separately); (3) the
+transparency bookmark is a diagnostic handle — the mechanism never
+reads it (the state lives on the context); (4) the pool-unavailable
+fallback arm's staging-tail attribution is outside the mode-ON
+census's entry sum (image-only accounting — the fallback reads zero
+on every conformant device, the P5 R3 record's own census).
+
+**The return:** the prototype + the counters + the six-case battery +
+this record; the owner gates any promotion (the D1/D2 sibling lanes'
+surfaces untouched; the multi-scene generalization stays the flagged
+follow-up the C2 contract always named). The ladder's numbers remain
+the cost model for `Off` renderers; the ContentAddressed mode is
+EXPERIMENTAL, not a public contract — no default moves.

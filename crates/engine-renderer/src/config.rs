@@ -245,6 +245,15 @@ pub enum LifecycleFaultSite {
     /// flight under its ticket (the exact state the transaction must
     /// quarantine rather than roll back over).
     StagingDrainTimeout,
+    // ---- R4: the bounded single-scene residency prototype ----
+    /// The prototype's re-bind (adoption) probe — the RESIDENT-identity
+    /// hit that would re-bind instead of re-upload. The one-shot
+    /// ordinal-th matching hit returns `RendererError::InjectedFault`
+    /// BEFORE the reference is taken, so a failing re-bind leaves the
+    /// residency state untouched and the attach aborts through the
+    /// transaction's own rollback (the forced-failure witness: the
+    /// previous scene stays usable, the counter panels move nothing).
+    ResidencyRebind,
 }
 
 /// P5 §1.3 (A11/R1): the instance arena's configured HARD CAP — the
@@ -364,6 +373,13 @@ pub struct RenderConfig {
     /// (see [`RegionCapacity`]). Default = the closed form's
     /// per-slot share, 36,800.
     pub region_capacity: RegionCapacity,
+    /// R4 (owner ruling, bounded single-scene prototype): the
+    /// texture-residency preference — `Off` (the default) is the
+    /// landed whole-program law (every attach builds its own
+    /// textures), `ContentAddressed` arms the content-addressed
+    /// re-bind prototype (see `crate::residency`). Constructors that
+    /// name no residency behave exactly as the pre-R4 renderer.
+    pub residency: crate::residency::ResidencyPreference,
 }
 
 /// Frames simultaneously in flight (sync objects per slot). Fixed at 2 for

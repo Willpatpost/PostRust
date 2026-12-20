@@ -79,6 +79,11 @@ pub mod proxy_indirect;
 pub mod proxy_instances;
 pub mod proxy_mesh;
 pub mod resource_growth;
+// R4 (owner ruling, bounded single-scene prototype): the content-addressed
+// texture-residency MECHANISM core — identity digestion, the per-context
+// state, the per-thread census bookmark. The slice-side policy lives in
+// engine-slice; the renderer stays a mechanism (no storage knowledge).
+pub mod residency;
 pub mod scene;
 pub mod scene_culling;
 pub mod shadow_filter;
