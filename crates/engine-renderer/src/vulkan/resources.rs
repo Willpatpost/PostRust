@@ -914,6 +914,7 @@ mod lifecycle_fault_seam_tests {
             LifecycleFaultSite::SceneVertices,
             LifecycleFaultSite::FrameSubmit,
             LifecycleFaultSite::ProxyPipeline,
+            LifecycleFaultSite::ResidencyRebind,
         ] {
             assert!(advance_lifecycle_fault_plan(&mut plan, site).is_none());
             assert_eq!(plan, Some((LifecycleFaultSite::PoseGrowthIdle, 3)));

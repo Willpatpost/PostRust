@@ -404,6 +404,56 @@ pub fn plan_texture_upload(role: TextureRole, extent: (u32, u32)) -> TextureUplo
     }
 }
 
+/// R4 (owner ruling, bounded single-scene prototype): the policy
+/// oracle's CONTENT identity for one [`TextureAsset`](crate::TextureAsset)
+/// — the SAME derivation the upload funnels perform (the plan's format
+/// and depth, the cooked chain when present, the generated chain
+/// otherwise), so a slice-side policy computation and the mechanism's
+/// registration agree byte for byte. A chain-bearing asset whose
+/// generated chain refuses (a malformed base — the attach would refuse
+/// at the same generator) digests its BASE bytes instead: total,
+/// deterministic, and never compared (the attach fails before any
+/// binding happens).
+pub fn texture_identity_for_asset(
+    asset: &crate::TextureAsset,
+) -> crate::residency::TextureIdentity {
+    let plan = plan_texture_upload(asset.role, (asset.extent.width, asset.extent.height));
+    let format_raw = plan.format.as_raw();
+    if plan.mip_levels > 1 {
+        let chain: Vec<MipLevel> = match &asset.cooked {
+            Some(chain) => chain.clone(),
+            None => {
+                match generate_mip_chain(
+                    plan.semantics,
+                    types::Extent2D {
+                        width: asset.extent.width,
+                        height: asset.extent.height,
+                    },
+                    &asset.bytes,
+                ) {
+                    Ok(chain) => chain,
+                    Err(_) => {
+                        return crate::residency::identity_single_level(
+                            format_raw,
+                            asset.extent.width,
+                            asset.extent.height,
+                            &asset.bytes,
+                        );
+                    }
+                }
+            }
+        };
+        crate::residency::identity_chain(format_raw, &chain)
+    } else {
+        crate::residency::identity_single_level(
+            format_raw,
+            asset.extent.width,
+            asset.extent.height,
+            &asset.bytes,
+        )
+    }
+}
+
 impl ColorSemantics {
     /// The RGBA8 image format carrying these bytes: the `_SRGB` view
     /// (hardware decode at sample) for authored color, plain UNORM for
@@ -596,7 +646,7 @@ pub(crate) fn texel_bytes(format: types::Format) -> Result<u64, RendererError> {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Texture {
     pub image: types::Image,
     pub memory: types::DeviceMemory,
@@ -604,6 +654,12 @@ pub struct Texture {
     pub format: types::Format,
     pub extent: types::Extent2D,
     pub(crate) allocation_bytes: u64,
+    /// R4 residency prototype (ContentAddressed mode): this texture's
+    /// CONTENT identity — the destroy's currency for the cache-aware
+    /// release ([`crate::residency::release`]). `None` on every
+    /// Off-renderer texture and on every build that has not registered
+    /// yet — the landed raw-release law untouched.
+    pub(crate) identity: Option<crate::residency::TextureIdentity>,
 }
 
 impl Texture {
@@ -617,6 +673,36 @@ impl Texture {
     /// On a device that cannot back the pool, the retained per-object
     /// path runs instead (see [`Self::upload_unpooled`]).
     pub(crate) fn upload(
+        ctx: &VulkanContext,
+        format: types::Format,
+        extent: types::Extent2D,
+        texels: &[u8],
+    ) -> Result<Self, RendererError> {
+        // R4 residency intercept (ContentAddressed mode ONLY — the
+        // active() gate keeps every Off renderer's upload the landed
+        // path with ZERO added work): an identity HIT re-binds the
+        // resident texture (nothing staged, one reference); a MISS
+        // uploads as before and registers.
+        if !crate::residency::active(ctx) {
+            return Self::upload_uncached(ctx, format, extent, texels);
+        }
+        let identity = crate::residency::identity_single_level(
+            format.as_raw(),
+            extent.width,
+            extent.height,
+            texels,
+        );
+        if let Some(texture) = crate::residency::adopt(ctx, identity)? {
+            return Ok(texture);
+        }
+        let mut texture = Self::upload_uncached(ctx, format, extent, texels)?;
+        crate::residency::record_upload(ctx, identity, &mut texture, texels.len() as u64);
+        Ok(texture)
+    }
+
+    /// The upload body (the R4 wrapper above; the landed form
+    /// verbatim between the intercepts).
+    fn upload_uncached(
         ctx: &VulkanContext,
         format: types::Format,
         extent: types::Extent2D,
@@ -676,6 +762,36 @@ impl Texture {
     /// textures ride ONE submission. Only reachable with a live batch
     /// (the pool exists — no fallback arm needed here).
     pub(crate) fn upload_in(
+        batch: &mut StagingBatch<'_>,
+        ctx: &VulkanContext,
+        format: types::Format,
+        extent: types::Extent2D,
+        texels: &[u8],
+    ) -> Result<Self, RendererError> {
+        // R4 residency intercept (the `upload` wrapper's own form —
+        // the pooled single-level arm; the active() gate keeps every
+        // Off renderer verbatim; a hit stages NOTHING into the
+        // caller's batch and takes no destination registration).
+        if !crate::residency::active(ctx) {
+            return Self::upload_in_uncached(batch, ctx, format, extent, texels);
+        }
+        let identity = crate::residency::identity_single_level(
+            format.as_raw(),
+            extent.width,
+            extent.height,
+            texels,
+        );
+        if let Some(texture) = crate::residency::adopt(ctx, identity)? {
+            return Ok(texture);
+        }
+        let mut texture = Self::upload_in_uncached(batch, ctx, format, extent, texels)?;
+        crate::residency::record_upload(ctx, identity, &mut texture, texels.len() as u64);
+        Ok(texture)
+    }
+
+    /// The batched upload body (the R4 wrapper above; the landed form
+    /// verbatim between the intercepts).
+    fn upload_in_uncached(
         batch: &mut StagingBatch<'_>,
         ctx: &VulkanContext,
         format: types::Format,
@@ -1247,6 +1363,34 @@ impl Texture {
         format: types::Format,
         chain: &[MipLevel],
     ) -> Result<Self, RendererError> {
+        // R4 residency intercept (the `upload` wrapper's own form —
+        // the retained per-object chain arm; the active() gate keeps
+        // every Off renderer verbatim; a hit stages NOTHING and takes
+        // no registration).
+        if !crate::residency::active(ctx) {
+            return Self::upload_mip_chain_uncached(ctx, format, chain);
+        }
+        let identity = crate::residency::identity_chain(format.as_raw(), chain);
+        if let Some(texture) = crate::residency::adopt(ctx, identity)? {
+            return Ok(texture);
+        }
+        let mut texture = Self::upload_mip_chain_uncached(ctx, format, chain)?;
+        crate::residency::record_upload(
+            ctx,
+            identity,
+            &mut texture,
+            chain.iter().map(|mip| mip.texels.len() as u64).sum(),
+        );
+        Ok(texture)
+    }
+
+    /// The retained chain upload body (the R4 wrapper above; the
+    /// landed form verbatim between the intercepts).
+    fn upload_mip_chain_uncached(
+        ctx: &VulkanContext,
+        format: types::Format,
+        chain: &[MipLevel],
+    ) -> Result<Self, RendererError> {
         let bytes_per_pixel = texel_bytes(format)?;
         let Some(base) = chain.first() else {
             return Err(RendererError::Vulkan(
@@ -1618,6 +1762,35 @@ impl Texture {
         format: types::Format,
         chain: &[MipLevel],
     ) -> Result<Self, RendererError> {
+        // R4 residency intercept (the attach path's ONE-submit chain
+        // arm; the active() gate keeps every Off renderer verbatim —
+        // a hit stages NOTHING into the caller's batch and takes no
+        // destination registration).
+        if !crate::residency::active(ctx) {
+            return Self::upload_mip_chain_in_uncached(batch, ctx, format, chain);
+        }
+        let identity = crate::residency::identity_chain(format.as_raw(), chain);
+        if let Some(texture) = crate::residency::adopt(ctx, identity)? {
+            return Ok(texture);
+        }
+        let mut texture = Self::upload_mip_chain_in_uncached(batch, ctx, format, chain)?;
+        crate::residency::record_upload(
+            ctx,
+            identity,
+            &mut texture,
+            chain.iter().map(|mip| mip.texels.len() as u64).sum(),
+        );
+        Ok(texture)
+    }
+
+    /// The batched chain upload body (the R4 wrapper above; the landed
+    /// form verbatim between the intercepts).
+    fn upload_mip_chain_in_uncached(
+        batch: &mut StagingBatch<'_>,
+        ctx: &VulkanContext,
+        format: types::Format,
+        chain: &[MipLevel],
+    ) -> Result<Self, RendererError> {
         let bytes_per_pixel = texel_bytes(format)?;
         let Some(base) = chain.first() else {
             return Err(RendererError::Vulkan(
@@ -1680,6 +1853,21 @@ impl Texture {
         // take moves the handles out and leaves a null-default self,
         // so these are the texture's only releases.
         let texture = std::mem::take(self);
+        // R4 residency intercept: the cache consumes the release for a
+        // resident identity — `Kept` (still referenced by a live
+        // generation: nothing to destroy, the entry stays) or
+        // `Evicted` (the last reference released: the entry is gone
+        // from the table and the device destroys run HERE, the
+        // retirement's own fence-waited legality carrying them). Every
+        // other case resolves to the landed raw release verbatim (mode
+        // off, abandoned teardown, unknown identity).
+        let destroys_device_objects = matches!(
+            crate::residency::release(ctx, &texture),
+            crate::residency::Release::Raw | crate::residency::Release::Evicted
+        );
+        if !destroys_device_objects {
+            return;
+        }
         // idle or partial init. Every caller is an error path
         // on a never-installed texture (the never-submitted upload
         // rule) or a state teardown after `device_wait_idle` (the

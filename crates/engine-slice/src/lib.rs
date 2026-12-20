@@ -23,6 +23,12 @@ pub mod app {
     // (engine-core surfaces only, no renderer, no persistence) — the
     // no-sqlite composition keeps it, exactly as it keeps `play`.
     pub mod street_play;
+    // R4 (owner ruling): the slice-side residency policy — like the
+    // other presentation-gated app modules (the envelope wraps
+    // renderer-cooked artifacts), the no-sqlite composition keeps it
+    // only where the renderer exists.
+    #[cfg(feature = "presentation")]
+    pub mod street_residency;
 }
 #[cfg(feature = "sqlite")]
 pub mod app;
