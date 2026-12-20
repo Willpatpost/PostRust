@@ -10380,11 +10380,20 @@ leg would miss); near-x-1.1e-3-ratio-1000 and near-x-2e-3-ratio-1000
 (child rolls 1.1e-9 / 2e-9, x_w ≈ 1.1e-3 / 2e-3 — the anchor's own
 teeth, each confirmed by the closed-form chain); deep-nested-mixed-
 scales (the Y-leaves macroscopic, the damage on EVERY member — the
-member set's teeth). **BOTH-ACCEPT×12** — clean-reflection,
+member set's teeth). **BOTH-ACCEPT×13** — clean-reflection,
 nested-reflection, quarter-turn, quarter-turn-anisotropic,
 gimbal×6 (every pole cell and crossing at ≤ 1.7881393e-7),
 near-x-1e-3×3 (the admitted ceiling — the ratified harm class, the
-study's corridor property re-measured). **POSITION-ARTIFACT×1** —
+study's corridor property re-measured). [Row-count correction,
+post-verdict intake-fold 2026-12-20, D3REV gap-4: the enumerated
+BOTH-ACCEPT members sum to THIRTEEN — the true class split is
+6/13/1/1 = the 21 rows this section claims; the original ×12 header
+contradicted the section's own 21-row claim arithmetically. The
+owner-facing digest correction rides this fold; the D3REV
+interpretive gaps ride separately as named reservations in the
+return digest — they are reading-guides for the bound-shape
+decision, not edits to the trial's reasoning.]
+**POSITION-ARTIFACT×1** —
 large-translations-2p40 (pos-abs 1.048576e6 / pos-rel 1.4637361e-7 /
 dimensionless 1.7881393e-7 — the absolute leg ALONE fires on a
 dimensionless-clean construction: the census's one false-refusal
