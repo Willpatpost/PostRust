@@ -1109,13 +1109,29 @@ fn run_binary_with_stdin(args: &[&str], script: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn the engine-slice binary");
-    child
-        .stdin
-        .as_mut()
-        .expect("the piped stdin")
-        .write_all(script.as_bytes())
-        .expect("write the key script");
-    child.wait_with_output().expect("wait for the binary")
+    let mut script_pipe = child.stdin.take().expect("the piped stdin");
+    match script_pipe.write_all(script.as_bytes()) {
+        Ok(()) => {
+            drop(script_pipe);
+            child.wait_with_output().expect("wait for the binary")
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {
+            // The EPIPE of a fast-exiting child: a door that refuses
+            // at the open (the over-bound alias flood asserts a typed
+            // refusal) dies without reading its stdin, and on a
+            // loaded runner that exit can beat this write. EPIPE
+            // means the pipe's read end is CLOSED — the child already
+            // exited — so the unlanded script changes nothing about
+            // the run: reap the child and hand its real status and
+            // captured output to the test's own asserts, which are
+            // the verdict either way.
+            drop(script_pipe);
+            child
+                .wait_with_output()
+                .expect("reap the fast-exited child")
+        }
+        Err(err) => panic!("write the key script: {err}"),
+    }
 }
 
 /// THE TIMELINE DOOR (the D5 ruling's B6): the keyboard script drives
