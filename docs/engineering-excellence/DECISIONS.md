@@ -8201,9 +8201,13 @@ valuable-project rollout) is named below, untouched.
    section LAST (bounded by `COOK_ARTIFACT_MAX_BYTES` — the cook's
    own ceilings, the budget law applied to the envelope's members;
    the declared length must consume the remainder EXACTLY). The
-   artifact-last order is load-path economy: the parse extracts the artifact
-   by MOVING the envelope's tail (`split_off`), never copying —
-   only the small manifest is copied out. **The manifest rides IN the envelope** so the
+   artifact-last order is load-path economy: the parse extracts the
+   artifact as a BORROWED slice of the envelope, never copying — only
+   the small manifest is treated as text (doc-truth reconciliation
+   2026-12-20, the D2-R lane: this record described the phase's
+   original `split_off` extraction; the D2-STORAGE-REPAIR A2 repair
+   removed that re-allocation completely and the borrowed parser is
+   the current reader). **The manifest rides IN the envelope** so the
    project's art is self-describing (provenance + the identity row
    travel with the bytes; no neighboring-file trust — the desktop's
    "matched replacement + neighboring manifest" finding is
@@ -9344,7 +9348,12 @@ diff surface stays test + records only).
      `u64 tag length ‖ "postrust/cook-texture/1" ‖ u64 manifest length
      (≤ COOK_MANIFEST_MAX_BYTES) ‖ manifest text ‖ u64 artifact length
      (≤ COOK_ARTIFACT_MAX_BYTES, 64 MiB) ‖ PRCOOK02 artifact LAST`
-     (extracted by `split_off` — moved, never copied). Measured envelope
+     (the reader BORROWS: `parse_cook_texture_envelope` returns the
+     manifest and artifact as zero-copy slices into the envelope —
+     doc-truth reconciliation 2026-12-20, the D2-R lane: this text
+     described `split_off`; the D2-STORAGE-REPAIR A2 repair removed
+     that re-allocation completely and the borrowed parser is the
+     current reader, preserved by the D2-R repair). Measured envelope
      sizes in this matrix: 22,990 / 6,325 / 6,945 B (65×65 / 33×33 /
      45×27). The manifest is self-describing (name, license, source-
      sha256, cook-version, role, extent, levels, artifact-bytes,
