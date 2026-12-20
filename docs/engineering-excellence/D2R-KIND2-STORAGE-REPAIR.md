@@ -620,7 +620,7 @@ much of it the runtime uploads, and the cook emits what the runtime consumes):
 
 (All sixteen rungs: base_identical=true — level zero IS the source base at
 every role and shape; the 45×27 WorldMaterial rung IS the golden fixture's
-6556 B; the 65×65 fixture the review reran: 7 levels, 22,772 B artifact.)
+6556 B; the 65×65 fixture the review reran: 7 levels, 22,600 B artifact [fold at intake, D2AREV LOW-1: the 22,772 figure was WRONG — measured 22,600 = 72 header + 168 level rows + 22,360 payload (desktop rtx/main.log:87/90 + composed:114; the envelope figure 22,990 is the separate row); zero behavioral load].)
 
 ### 9.3 The manifest (the authoring text inside the envelope)
 
