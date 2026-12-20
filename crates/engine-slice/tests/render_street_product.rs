@@ -1406,3 +1406,1128 @@ fn the_check_expansion_covers_occluding_props_door_access_and_adjacent_lots() {
         peak_resident_kib().unwrap_or(0)
     );
 }
+
+// ===================================================================
+// C3 — the sign-edit survival matrix (post-A1, disposable data)
+// ===================================================================
+
+/// The C3 matrix (DESKTOP-HANDOFF §C.3, preserved as the reproducer in
+/// DECISIONS STREET-PRODUCT §3): one sign edit, made through the
+/// validate-before-store door that A1 landed, must survive reopen;
+/// neighbours and the shared assets stand verified by identity AND
+/// pixels; undo, redo, backup, clean restore and an unloaded lot are
+/// exercised on the full recovery path. EVERY project this matrix
+/// writes is DISPOSABLE — a fresh directory under the test runner's
+/// temp dir, removed at the leg's end; nothing new is ever frozen
+/// into project data.
+///
+/// The matrix's one structural truth, pinned rather than assumed:
+/// a durable attachment is a journaled REVISION, never an op-stack
+/// entry — the journal-recovered undo tail steps over authored
+/// moves/creates but expresses no attach step, so the sign edit
+/// SURVIVES the undo/redo walk (real rollback belongs to
+/// backup/clean-restore, which the backup leg proves in BOTH
+/// directions). The edit itself follows the A3 matrix's law: the
+/// respray registers as its OWN identity and the object's recorded
+/// set grows by the journaled append; the original identity's file
+/// stands (the retention floor).
+#[cfg(feature = "sqlite")]
+mod sign_edit_matrix {
+    use std::collections::HashSet;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    use engine_slice::app::{AssetDurability, AssetRef, ProjectService};
+    use engine_slice::backup::{backup_campaign, restore_backup, verify_backup};
+
+    /// The non-sign surface slots (the seven identities the whole row
+    /// SHARES — the shared-asset substrate of the charter's law).
+    const SHARED_SLOTS: [usize; 7] = [0, 2, 3, 4, 5, 6, 7];
+
+    /// The fresh-process child's driver variable (the A3 ladder's
+    /// pattern: the parent spawns this SAME binary with `--exact` +
+    /// this path; the child leg is otherwise a no-op, so the ordinary
+    /// matrix run is count-stable).
+    const C3_CHILD: &str = "STREET_C3_CHILD";
+
+    /// The monotonic per-process scratch counter (the nonce discipline
+    /// the ladder established: parallel threads can draw the same
+    /// nanosecond on coarse clocks).
+    static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    /// A DISPOSABLE scratch root — removed at the leg's end (the
+    /// "never freeze new project data" law: nothing here outlives the
+    /// leg, and nothing here is ever repo state).
+    fn scratch_root(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the clock is past the epoch")
+            .as_nanos();
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!(
+            "street-c3-{tag}-{seq}-{nanos}-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).expect("the disposable scratch root opens");
+        // THE PLATFORM-INVARIANT FORM (the CI portability fold, run
+        // 50552999630 — the macOS/Windows g1 class): the binding law's
+        // recorded roots canonicalize on the CREATION side (macOS
+        // proves it — /var vs /private; Windows proves it — the 8.3
+        // runneradmin-vs-short-name class), while the restore
+        // destination derives descriptors WITHOUT symlink resolution
+        // (location_descriptor's documented stability). A fixture that
+        // handed the SAME uncanonicalized root to both doors made them
+        // land in different spellings — the law refused a rebind that
+        // never happened. Canonicalizing the ONE scratch root at
+        // construction keeps every later spelling identical on all
+        // three OS — the law stated invariantly in the fixture: NO
+        // cfg-gate, NO platform-conditional pass, identical counts
+        // everywhere (Linux's canonicalize is an identity on a
+        // resolved /tmp, so its assertions — and its pins — stand
+        // verbatim; Windows' \\?\-prefixed canonical form rides the
+        // FA-20 verbatim-strip policy, ordinary and verbatim spellings
+        // of ONE root both restore).
+        std::fs::canonicalize(&root).expect("the scratch root resolves to its canonical form")
+    }
+
+    /// One authored identity's byte truth + digest truth (the reloads
+    /// compare against THESE, never against the store).
+    #[derive(Clone)]
+    struct Identity {
+        reference: AssetRef,
+        bytes: Vec<u8>,
+        digest: String,
+    }
+
+    /// One lot's authored art: the held object, its UNIQUE sign, and
+    /// the seven shared identities it also references.
+    struct LotArt {
+        object: u64,
+        sign: Identity,
+        shared: Vec<Identity>,
+    }
+
+    fn sign_asset(lot: usize) -> TextureAsset {
+        TextureAsset {
+            bytes: generated_sign_face(lot),
+            extent: TextureExtent {
+                width: SIGN_EXTENT.0,
+                height: SIGN_EXTENT.1,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::WorldMaterial,
+            cooked: None,
+        }
+    }
+
+    /// The respray: the sign band's signage base with a glyph pass
+    /// DISTINCT from [`generated_sign_face`]'s — a different seed
+    /// derivation, different multiplier, different threshold AND the
+    /// other half of the palette, so the bytes differ by construction
+    /// (the matrix ASSERTS the divergence, never assumes it).
+    fn resprayed_sign_asset(lot: usize) -> TextureAsset {
+        let (w, h) = SIGN_EXTENT;
+        let mut bytes = street_swatch_base(w, h, SwatchBand::Signage);
+        let mut state = 0xD1B54A32D192ED03_u64 ^ (lot as u64 + 7).wrapping_mul(0xBF58476D1CE4E5B9);
+        for block_y in 1..h / 2 {
+            for block_x in 1..w / 2 - 1 {
+                state = state
+                    .wrapping_mul(2862933555777941757)
+                    .wrapping_add(3037000493);
+                if (state >> 59) >= 9 {
+                    continue;
+                }
+                let shade = SWATCH_PALETTE[(state >> 37) as usize % 8];
+                let px = 2 * block_x;
+                let py = 2 * block_y;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let x = px + dx;
+                        let y = py + dy;
+                        if x >= w - 1 || y >= h - 1 {
+                            continue;
+                        }
+                        let index = ((y * w + x) * 4) as usize;
+                        bytes[index] = shade[0];
+                        bytes[index + 1] = shade[1];
+                        bytes[index + 2] = shade[2];
+                        bytes[index + 3] = 255;
+                    }
+                }
+            }
+        }
+        TextureAsset {
+            bytes,
+            extent: TextureExtent {
+                width: SIGN_EXTENT.0,
+                height: SIGN_EXTENT.1,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::WorldMaterial,
+            cooked: None,
+        }
+    }
+
+    /// The authoring door's cook (the A3 matrix's own sequence): an
+    /// honest source identity over the GENERATED bytes.
+    fn cook_source(source: &TextureAsset, name: &str) -> engine_renderer::cook::CookedAsset {
+        let identity = engine_renderer::cook::SourceIdentity {
+            name: name.to_owned(),
+            license: "generated — no acquired content".to_owned(),
+            source_sha256: engine_core::sha256::digest(&source.bytes),
+        };
+        engine_renderer::cook::cook_asset(source, &identity).expect("the street art cooks")
+    }
+
+    /// AUTHOR THE ROW: five lot objects on the street's own lot
+    /// offsets, twelve unique identities registered through the A1
+    /// door (five unique signs + seven row-shared), each lot holding
+    /// its sign and the shared set as journaled attachments.
+    fn author_row(project_dir: &Path) -> (ProjectService, Vec<LotArt>) {
+        let mut project =
+            ProjectService::create(project_dir).expect("the disposable project is created");
+        let mut shared = Vec::new();
+        for slot in SHARED_SLOTS {
+            let asset = product_texture(0, slot);
+            let cooked = cook_source(&asset, &format!("street-c3 shared slot {slot}"));
+            let registered = project
+                .register_cooked_texture(&cooked)
+                .expect("the shared identity registers through the A1 door");
+            assert!(
+                matches!(registered.durability, AssetDurability::Published { .. }),
+                "the first publication is the staged/verified/atomic door"
+            );
+            shared.push(Identity {
+                reference: registered.reference,
+                bytes: asset.bytes,
+                digest: hex32(&cooked.digest),
+            });
+        }
+        let mut lots = Vec::new();
+        for lot in 0..STREET_LOTS {
+            let object = project
+                .create_object(
+                    format!("Lot {lot}"),
+                    [STREET_LOT_PITCH * lot as f32, 0.0, 0.0],
+                )
+                .expect("the lot object is authored");
+            let sign = sign_asset(lot);
+            let cooked = cook_source(&sign, &format!("street-c3 sign lot {lot}"));
+            let registered = project
+                .register_cooked_texture(&cooked)
+                .expect("the sign identity registers through the A1 door");
+            assert!(
+                matches!(registered.durability, AssetDurability::Published { .. }),
+                "the sign's first publication is the staged/verified/atomic door"
+            );
+            let sign = Identity {
+                reference: registered.reference,
+                bytes: sign.bytes,
+                digest: hex32(&cooked.digest),
+            };
+            for identity in shared.iter().chain(std::iter::once(&sign)) {
+                project
+                    .attach_asset(object, identity.reference)
+                    .expect("the scene acknowledges the reference");
+            }
+            lots.push(LotArt {
+                object,
+                sign,
+                shared: shared.clone(),
+            });
+        }
+        (project, lots)
+    }
+
+    /// The recorded reference set (canonical order, hex) of one held
+    /// object — the document's own truth.
+    fn recorded_refs(project: &ProjectService, object: u64) -> Vec<String> {
+        project
+            .document()
+            .objects()
+            .iter()
+            .find(|held| held.id == object)
+            .expect("the held lot stands in the document")
+            .assets
+            .iter()
+            .map(|recorded| recorded.hash.hex())
+            .collect()
+    }
+
+    /// The identity law: reload one identity FROM THE STORE ALONE and
+    /// byte-compare against the authored truth + digest truth.
+    fn load_identity(project: &ProjectService, identity: &Identity) {
+        let loaded = project
+            .read_cooked_texture(&identity.reference)
+            .expect("the store reloads the identity");
+        assert_eq!(
+            loaded.asset.bytes, identity.bytes,
+            "the identity's bytes survive the store round trip exactly"
+        );
+        assert_eq!(
+            hex32(&loaded.digest),
+            identity.digest,
+            "the identity's cook digest survives the store round trip"
+        );
+    }
+
+    /// THE SIGN EDIT: the respray registers as its OWN identity
+    /// (divergence asserted, never assumed) and the object takes it as
+    /// the journaled append. Returns the respray's oracle truth.
+    fn edit_sign(project: &mut ProjectService, lot: usize, lots: &[LotArt]) -> Identity {
+        let source = resprayed_sign_asset(lot);
+        assert_ne!(
+            source.bytes, lots[lot].sign.bytes,
+            "the respray's bytes differ from the authored face (anti-vacuity)"
+        );
+        let cooked = cook_source(&source, &format!("street-c3 respray lot {lot}"));
+        let registered = project
+            .register_cooked_texture(&cooked)
+            .expect("the respray registers as its own identity");
+        assert_ne!(
+            registered.reference.hash, lots[lot].sign.reference.hash,
+            "the respray's envelope identity differs from the original's"
+        );
+        assert_ne!(
+            hex32(&cooked.digest),
+            lots[lot].sign.digest,
+            "the respray's cook digest differs from the original's"
+        );
+        project
+            .attach_asset(lots[lot].object, registered.reference)
+            .expect("the edited lot takes the respray (the journaled append)");
+        Identity {
+            reference: registered.reference,
+            bytes: source.bytes,
+            digest: hex32(&cooked.digest),
+        }
+    }
+
+    /// The journaled-append law: `after` is `before` PLUS exactly the
+    /// respray's hex (nothing else moved — the isolation law's set
+    /// form).
+    fn assert_grows_by(respray: &Identity, before: &[String], after: &[String]) {
+        let hex = respray.reference.hash.hex();
+        assert_eq!(
+            after.len(),
+            before.len() + 1,
+            "the edit appends exactly one reference"
+        );
+        let mut rest: Vec<&String> = after.iter().filter(|h| **h != hex).collect();
+        rest.sort();
+        let mut sorted_before: Vec<&String> = before.iter().collect();
+        sorted_before.sort();
+        assert_eq!(
+            rest, sorted_before,
+            "the edit's ONLY effect on the recorded set is the respray's append"
+        );
+    }
+
+    /// The fresh processes' truth files: every object's recorded set
+    /// (canonical order) + one oracle payload per authored identity.
+    fn write_expectations(root: &Path, project: &ProjectService, oracles: &[Identity]) {
+        let mut lines: Vec<String> = Vec::new();
+        for object in project.document().objects() {
+            let refs: Vec<String> = object
+                .assets
+                .iter()
+                .map(|recorded| recorded.hash.hex())
+                .collect();
+            lines.push(format!(
+                "object {} {}",
+                object.id,
+                if refs.is_empty() {
+                    "-".to_owned()
+                } else {
+                    refs.join(",")
+                }
+            ));
+        }
+        for oracle in oracles {
+            let hex = oracle.reference.hash.hex();
+            fs::write(root.join(format!("c3-oracle-{hex}")), &oracle.bytes).unwrap();
+            lines.push(format!("oracle {hex}"));
+        }
+        let mut text = lines.join("\n");
+        text.push('\n');
+        fs::write(root.join("c3-expectations"), text).unwrap();
+    }
+
+    /// Spawn ONE fresh process for the matrix (the A3 ladder's
+    /// `--exact` + env pattern) — the cross-process reopen witness.
+    fn spawn_c3_child(root: &Path) {
+        let child = Command::new(std::env::current_exe().expect("the test binary path"))
+            .args([
+                "--exact",
+                "sign_edit_matrix::sign_edit_matrix_fresh_child",
+                "--nocapture",
+            ])
+            .env(C3_CHILD, root)
+            .output()
+            .expect("the fresh-process C3 child spawns");
+        println!("{}", String::from_utf8_lossy(&child.stdout));
+        assert!(
+            child.status.success(),
+            "the C3 child failed:\n{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
+
+    /// One project's backup + verification (the project must be
+    /// CLOSED — a live session holding the journal ref refuses).
+    fn backup_project(project_dir: &Path, backup_dir: &Path) {
+        let report = backup_campaign(
+            &project_dir.join("store.db"),
+            &project_dir.join("journal.t1"),
+            backup_dir,
+        )
+        .expect("the closed project backs up");
+        verify_backup(backup_dir).expect("the backup verifies before the restore");
+        println!(
+            "STREET-C3: a chain of {} records over {} content objects backed up and verified",
+            report.summary.records, report.summary.content_objects
+        );
+    }
+
+    /// CLEAN RESTORE (the write-once journal-root binding's own shape,
+    /// the A3 ladder's): the live project moves out of reach and the
+    /// rebuild lands at its OWN path — the binding is absolute-path,
+    /// so a restore to any other path is a rebind the tool refuses.
+    /// The moved original stands beside (evidence preserved, never
+    /// repaired in place) until the leg's disposable cleanup.
+    fn restore_clean(backup_dir: &Path, project_dir: &Path, aside: &Path) {
+        if project_dir.exists() {
+            fs::rename(project_dir, aside).expect("the live project moves out of reach");
+        }
+        // The A3 ladder's shape: the rebuilt project lands in an
+        // EMPTY (never pre-populated) directory at its own path.
+        fs::create_dir(project_dir).expect("the empty target dir is created");
+        restore_backup(
+            backup_dir,
+            &project_dir.join("store.db"),
+            &project_dir.join("journal.t1"),
+        )
+        .expect("the backup restores into the clean root");
+    }
+
+    // ---- the legs ------------------------------------------------
+
+    /// LEG 1 — ONE SIGN EDIT SURVIVES REOPEN, with neighbour + shared
+    /// isolation on identity, the dedup law, the fresh-process child,
+    /// and the pre/post control: the edit's ONLY effect anywhere is
+    /// lot 2's journaled append.
+    #[test]
+    fn the_sign_edit_survives_reopen_with_neighbour_and_shared_isolation() {
+        let root = scratch_root("reopen");
+        let project_dir = root.join("project");
+        let (project, lots) = author_row(&project_dir);
+
+        // THE DEDUP LAW: re-cooking the same source under the SAME
+        // identity re-registers the SAME envelope (reimport detection
+        // — the store's, never a second file; a DIFFERENT source name
+        // is by construction a different envelope, hence a different
+        // identity).
+        let reuse = project
+            .register_cooked_texture(&cook_source(
+                &product_texture(0, SHARED_SLOTS[0]),
+                "street-c3 shared slot 0",
+            ))
+            .expect("the re-import registers");
+        assert_eq!(reuse.durability, AssetDurability::Reused);
+        assert_eq!(reuse.reference, lots[0].shared[0].reference);
+
+        // Every authored identity survives the FIRST close/open.
+        project.close().expect("the authored project closes");
+        let project = ProjectService::open(&project_dir).expect("the reopen");
+        for lot in &lots {
+            load_identity(&project, &lot.sign);
+        }
+        for identity in &lots[0].shared {
+            load_identity(&project, identity);
+        }
+        let before_refs = recorded_refs(&project, lots[2].object);
+        let authored_refs: Vec<Vec<String>> = lots
+            .iter()
+            .map(|lot| recorded_refs(&project, lot.object))
+            .collect();
+        project.close().expect("the pre-edit project closes");
+
+        // THE SIGN EDIT on lot 2, through the validate-before-store door.
+        let mut project = ProjectService::open(&project_dir).expect("the edit reopen");
+        let respray = edit_sign(&mut project, 2, &lots);
+        assert_grows_by(
+            &respray,
+            &before_refs,
+            &recorded_refs(&project, lots[2].object),
+        );
+        let mut oracles: Vec<Identity> = lots
+            .iter()
+            .map(|lot| Identity {
+                reference: lot.sign.reference,
+                bytes: lot.sign.bytes.clone(),
+                digest: lot.sign.digest.clone(),
+            })
+            .collect();
+        oracles.extend(lots[0].shared.iter().cloned());
+        oracles.push(Identity {
+            reference: respray.reference,
+            bytes: respray.bytes.clone(),
+            digest: respray.digest.clone(),
+        });
+        write_expectations(&root, &project, &oracles);
+        project.close().expect("the edited project closes");
+
+        // THE FRESH PROCESS: the edited matrix reloads from the store
+        // alone (the cross-process survival witness).
+        spawn_c3_child(&root);
+
+        // REOPEN: survival + isolation.
+        let project = ProjectService::open(&project_dir).expect("the post-edit reopen");
+        load_identity(&project, &respray);
+        for (lot, refs_before) in lots.iter().zip(&authored_refs) {
+            if lot.object == lots[2].object {
+                continue;
+            }
+            assert_eq!(
+                recorded_refs(&project, lot.object),
+                *refs_before,
+                "the neighbours' recorded sets are EXACTLY their authored sets — \
+                 the edit touched no other object"
+            );
+        }
+        for identity in &lots[0].shared {
+            project
+                .verify_asset(&identity.reference)
+                .expect("the shared file stands untouched on disk");
+            load_identity(&project, identity);
+        }
+        // The ORIGINAL sign file of the edited lot stands too (the
+        // retention floor: history revisions may still reference it).
+        load_identity(&project, &lots[2].sign);
+        project.close().expect("the post-edit project closes");
+        println!(
+            "STREET-C3 reopen: the respray survived reopen (identity + child), \
+             4 neighbours byte-set-unchanged, 7 shared identities untouched, \
+             the original sign retained"
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    /// THE MATRIX'S CHILD HALF (a no-op unless the parent drives it):
+    /// every object's recorded set against the expectations, every
+    /// oracle identity loaded from the STORE ALONE.
+    #[test]
+    fn sign_edit_matrix_fresh_child() {
+        let Some(root) = std::env::var_os(C3_CHILD).map(PathBuf::from) else {
+            return; // the ordinary run: the child leg stays a no-op
+        };
+        let expectations =
+            fs::read_to_string(root.join("c3-expectations")).expect("the expectations exist");
+        let project = ProjectService::open(&root.join("project"))
+            .expect("the fresh process opens the project");
+        let mut references: Vec<AssetRef> = Vec::new();
+        let mut sets_checked = 0;
+        for line in expectations.lines() {
+            if let Some(rest) = line.strip_prefix("object ") {
+                let (id, refs) = rest.split_once(' ').expect("the object line");
+                let id: u64 = id.parse().expect("the object id");
+                let held = project
+                    .document()
+                    .objects()
+                    .iter()
+                    .find(|object| object.id == id)
+                    .expect("the recorded object stands");
+                let recorded: Vec<String> = held.assets.iter().map(|r| r.hash.hex()).collect();
+                let expected: Vec<&str> = if refs == "-" {
+                    Vec::new()
+                } else {
+                    refs.split(',').collect()
+                };
+                assert_eq!(
+                    recorded, expected,
+                    "object {id}'s canonical reference order survives the journal round trip"
+                );
+                for reference in held.assets.iter().copied() {
+                    if !references.contains(&reference) {
+                        references.push(reference);
+                    }
+                }
+                sets_checked += 1;
+            }
+        }
+        let mut loaded = 0;
+        for line in expectations.lines() {
+            if let Some(hex) = line.strip_prefix("oracle ") {
+                let reference = *references
+                    .iter()
+                    .find(|reference| reference.hash.hex() == hex)
+                    .expect("every oracle is referenced by a held object");
+                let truth =
+                    fs::read(root.join(format!("c3-oracle-{hex}"))).expect("the oracle payload");
+                let loaded_texture = project
+                    .read_cooked_texture(&reference)
+                    .expect("the fresh process loads the identity from the store alone");
+                assert_eq!(
+                    loaded_texture.asset.bytes, truth,
+                    "the identity's bytes reproduce exactly in the fresh process"
+                );
+                loaded += 1;
+            }
+        }
+        project.close().expect("the child's handle closes");
+        println!(
+            "STREET-C3-CHILD: {sets_checked} recorded sets, {loaded} identities from the store alone"
+        );
+    }
+
+    /// LEG 2 — THE UNDO/REDO WALK: the durable edit SURVIVES the
+    /// journal-recovered history steps (the pinned structural truth:
+    /// an attachment is a revision, never an op — the walk steps the
+    /// authored move, never the attach), and the head the walk leaves
+    /// stands through another reopen.
+    #[test]
+    fn the_sign_edit_survives_the_undo_redo_walk_across_reopen() {
+        let root = scratch_root("undo-redo");
+        let project_dir = root.join("project");
+        let (mut project, lots) = author_row(&project_dir);
+        let authored_position = [STREET_LOT_PITCH, 0.0, 0.0];
+        let moved_position = [STREET_LOT_PITCH + 0.25, 0.0, 0.0];
+        project
+            .move_object(lots[1].object, moved_position)
+            .expect("the authored move journals");
+        let respray = edit_sign(&mut project, 2, &lots);
+        let respray_hex = respray.reference.hash.hex();
+        assert_eq!(
+            project.in_session_undo_depth(),
+            1,
+            "the authored MOVE mints an op-stack entry — the eight-per-lot \
+             attachments and the durable edit mint NONE (the structural truth: \
+             a durable attachment is a revision, never an op)"
+        );
+        project.close().expect("the edited project closes");
+
+        let mut project = ProjectService::open(&project_dir).expect("the reopen");
+        assert!(
+            project.can_undo() && project.in_session_undo_depth() == 0,
+            "the journal tail reopens where the op-stack died at close"
+        );
+        assert!(
+            recorded_refs(&project, lots[2].object).contains(&respray_hex),
+            "the durable edit stands at the reopened head"
+        );
+        let step = project.undo().expect("the undo step appends");
+        assert!(step.applied, "the walk steps the newest pair op");
+        assert_eq!(
+            step.translation,
+            Some(authored_position),
+            "the step restores the authored move's before-value \
+             (the attach expresses no step — the edit is not walked back)"
+        );
+        assert!(
+            recorded_refs(&project, lots[2].object).contains(&respray_hex),
+            "the sign edit SURVIVES the undo step"
+        );
+        load_identity(&project, &respray);
+        let step = project.redo().expect("the redo step appends");
+        assert!(step.applied, "the undone op offers its redo branch");
+        assert_eq!(step.translation, Some(moved_position));
+        assert!(
+            recorded_refs(&project, lots[2].object).contains(&respray_hex),
+            "the sign edit SURVIVES the redo step"
+        );
+        project.close().expect("the walked project closes");
+
+        let project = ProjectService::open(&project_dir).expect("the post-walk reopen");
+        assert!(
+            recorded_refs(&project, lots[2].object).contains(&respray_hex),
+            "the head the walk left (with the durable edit) is the reopened truth"
+        );
+        assert!(
+            !project.can_redo(),
+            "redo is the IN-SESSION branch — the reopened head, not a stack, \
+             is the durable truth (the honest boundary the walk ships)"
+        );
+        load_identity(&project, &respray);
+        project.close().expect("the post-walk project closes");
+        println!(
+            "STREET-C3 undo/redo: the durable sign edit survived the recovered walk (undo, redo, reopen)"
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    /// LEG 3 — BACKUP + CLEAN RESTORE in BOTH directions: the post-edit
+    /// backup restores the edit into a clean root (survival), and the
+    /// pre-edit backup restores the authored state WITHOUT it (the
+    /// honest rollback the undo walk deliberately does not provide).
+    #[test]
+    fn the_sign_edit_survives_backup_and_clean_restore() {
+        let root = scratch_root("backup");
+        let project_dir = root.join("project");
+        let (project, lots) = author_row(&project_dir);
+        project.close().expect("the authored project closes");
+        let authored_refs: Vec<Vec<String>> = {
+            let project = ProjectService::open(&project_dir).expect("the read");
+            let refs = lots
+                .iter()
+                .map(|lot| recorded_refs(&project, lot.object))
+                .collect();
+            project.close().expect("the read closes");
+            refs
+        };
+
+        let backup_pre = root.join("backup-pre");
+        backup_project(&project_dir, &backup_pre);
+
+        let mut project = ProjectService::open(&project_dir).expect("the edit reopen");
+        let respray = edit_sign(&mut project, 2, &lots);
+        project.close().expect("the edited project closes");
+        let backup_post = root.join("backup-post");
+        backup_project(&project_dir, &backup_post);
+
+        // An edit AFTER the post backup — the clean restore must
+        // DISCARD it (the restore is a real rollback, never a no-op).
+        let mut project = ProjectService::open(&project_dir).expect("the third session");
+        let post_backup_edit = edit_sign(&mut project, 3, &lots);
+        project.close().expect("the post-backup session closes");
+
+        // CLEAN RESTORE A (survival): the backed-up edit rebuilds into
+        // the clean (emptied) root, the post-backup edit is gone.
+        restore_clean(
+            &backup_post,
+            &project_dir,
+            &root.join("out-of-reach-edited"),
+        );
+        let project = ProjectService::open(&project_dir).expect("the restored project opens");
+        let refs = recorded_refs(&project, lots[2].object);
+        let respray_hex = respray.reference.hash.hex();
+        assert!(
+            refs.contains(&respray_hex),
+            "the restored project carries the backed-up sign edit"
+        );
+        load_identity(&project, &respray);
+        assert!(
+            !recorded_refs(&project, lots[3].object)
+                .contains(&post_backup_edit.reference.hash.hex()),
+            "the clean restore DISCARDS the post-backup edit"
+        );
+        for identity in lots
+            .iter()
+            .map(|lot| &lot.sign)
+            .chain(lots[0].shared.iter())
+        {
+            load_identity(&project, identity);
+        }
+        project.close().expect("the restored-edited project closes");
+
+        // CLEAN RESTORE B (rollback): the pre-edit backup restores the
+        // authored state exactly — the edit is ABSENT (this is the
+        // rollback path the undo walk deliberately is not).
+        restore_clean(
+            &backup_pre,
+            &project_dir,
+            &root.join("out-of-reach-restored"),
+        );
+        let project = ProjectService::open(&project_dir).expect("the pre-restore opens");
+        for (lot, refs) in lots.iter().zip(&authored_refs) {
+            assert_eq!(
+                recorded_refs(&project, lot.object),
+                *refs,
+                "the pre-edit restore reproduces the authored record EXACTLY \
+                 (the rollback direction is real)"
+            );
+        }
+        for lot in &lots {
+            load_identity(&project, &lot.sign);
+        }
+        project.close().expect("the restored-pre project closes");
+        println!(
+            "STREET-C3 backup: the edit survived backup/clean-restore; the pre-edit \
+             restore rolled it back exactly; the post-backup edit was discarded"
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    /// LEG 4 — THE UNLOADED LOT: lot 4's art is NEVER READ in the
+    /// editing session; the edit registers and attaches through the
+    /// A1 door regardless (the store never requires the lot loaded),
+    /// and the edit survives reopen with the first load on the other
+    /// side.
+    #[test]
+    fn the_sign_edit_survives_reopen_for_a_lot_never_loaded_in_the_editing_session() {
+        let root = scratch_root("unloaded");
+        let project_dir = root.join("project");
+        let (project, lots) = author_row(&project_dir);
+        project.close().expect("the authored project closes");
+
+        let mut project = ProjectService::open(&project_dir).expect("the edit reopen");
+        let before = recorded_refs(&project, lots[4].object);
+        // The session NEVER calls read_cooked_texture on any of lot
+        // 4's identities — the edit path below is the first touch.
+        let respray = edit_sign(&mut project, 4, &lots);
+        assert_grows_by(&respray, &before, &recorded_refs(&project, lots[4].object));
+        project.close().expect("the edit session closes");
+
+        let project = ProjectService::open(&project_dir).expect("the reopen");
+        let after = recorded_refs(&project, lots[4].object);
+        assert!(
+            after.contains(&respray.reference.hash.hex()),
+            "the unloaded lot's edit survived reopen"
+        );
+        load_identity(&project, &respray);
+        load_identity(&project, &lots[4].sign);
+        project.close().expect("the reopened project closes");
+        println!(
+            "STREET-C3 unloaded lot: lot 4's edit registered, attached and survived without its art ever being loaded in the editing session"
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    // ---- the device half ----------------------------------------
+
+    /// Bind the row's program to STORE-LOADED textures: every sign and
+    /// every shared surface comes from `read_cooked_texture`, never
+    /// from the authoring RAM (the pixels prove the STORE's truth).
+    fn store_textures(
+        project: &ProjectService,
+        lots: &[LotArt],
+        overrides: &[(usize, AssetRef)],
+    ) -> (Vec<TextureAsset>, Vec<(usize, TextureAsset)>) {
+        let signs = lots
+            .iter()
+            .enumerate()
+            .map(|(lot, art)| {
+                let reference = overrides
+                    .iter()
+                    .find(|(edited, _)| *edited == lot)
+                    .map(|(_, reference)| *reference)
+                    .unwrap_or(art.sign.reference);
+                project
+                    .read_cooked_texture(&reference)
+                    .expect("the store reloads the sign")
+                    .asset
+            })
+            .collect();
+        let shared = SHARED_SLOTS
+            .iter()
+            .copied()
+            .zip(lots[0].shared.iter())
+            .map(|(slot, identity)| {
+                (
+                    slot,
+                    project
+                        .read_cooked_texture(&identity.reference)
+                        .expect("the store reloads the shared art")
+                        .asset,
+                )
+            })
+            .collect();
+        (signs, shared)
+    }
+
+    fn bind_store_textures(
+        program: &mut SceneProgram,
+        source_plan: &[usize],
+        signs: &[TextureAsset],
+        shared: &[(usize, TextureAsset)],
+    ) {
+        for (index, &src) in source_plan.iter().enumerate() {
+            let lot = src / SLOT_COUNT;
+            let slot = src % SLOT_COUNT;
+            program.textures[index] = if slot == SIGN_SLOT {
+                signs[lot].clone()
+            } else {
+                shared
+                    .iter()
+                    .find(|(bound, _)| *bound == slot)
+                    .expect("the shared slot is bound")
+                    .1
+                    .clone()
+            };
+        }
+    }
+
+    fn capture_row(renderer: &mut Renderer, app: &mut ShellApp, aim: street::Aim) -> CapturedFrame {
+        for _ in 0..2 {
+            let _ = submit_product_frame(renderer, app, aim, false);
+        }
+        submit_product_frame(renderer, app, aim, true).expect("the pose draws")
+    }
+
+    fn changed_pixels(a: &CapturedFrame, b: &CapturedFrame) -> Vec<(u32, u32)> {
+        assert_eq!(a.bytes.len(), b.bytes.len(), "the captures share a size");
+        let (w, h) = FRAME_SIZE;
+        assert_eq!(a.bytes.len(), (w * h * 4) as usize, "the RGBA8 capture law");
+        (0..(w * h) as usize)
+            .filter(|&index| a.bytes[index * 4..index * 4 + 4] != b.bytes[index * 4..index * 4 + 4])
+            .map(|index| ((index as u32) % w, (index as u32) / w))
+            .collect()
+    }
+
+    /// The 4-neighbour dilation of a sign-band pixel set (the
+    /// containment law's boundary allowance — a texel-boundary filter
+    /// may bleed exactly one pixel; nothing farther is forgiven).
+    fn dilate(pixels: &[((u32, u32), [f32; 2])]) -> HashSet<(u32, u32)> {
+        let (w, h) = FRAME_SIZE;
+        let mut set = HashSet::new();
+        for ((x, y), _) in pixels {
+            for (dx, dy) in [(0_i64, 0_i64), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (*x as i64 + dx, *y as i64 + dy);
+                if nx >= 0 && ny >= 0 && (nx as u32) < w && (ny as u32) < h {
+                    set.insert((nx as u32, ny as u32));
+                }
+            }
+        }
+        set
+    }
+
+    /// The FULL sign-band set at a pose: every pixel whose center ray
+    /// hits the band (the 8px ring margin of the C4 `sign_pixels`
+    /// sampler is right for legibility sampling — the containment law
+    /// is a CONTAINMENT claim and uses every hit, ring included; a
+    /// pixel the solver hits at the frame edge may legitimately show
+    /// the respray).
+    fn band_pixels(lot_x: f32, aim: street::Aim) -> Vec<((u32, u32), [f32; 2])> {
+        let mut pixels = Vec::new();
+        for y in 0..FRAME_SIZE.1 {
+            for x in 0..FRAME_SIZE.0 {
+                if let Some(uv) = sign_uv_lot(lot_x, aim, (x, y)) {
+                    pixels.push(((x, y), uv));
+                }
+            }
+        }
+        pixels
+    }
+
+    /// THE DEVICE LEG — the pixel half of the matrix: the edit's
+    /// changed pixels are CONTAINED to the edited lots' sign bands
+    /// (the neighbours' and shared surfaces stand byte-identical);
+    /// the neighbours' own sign pixels are byte-identical; the
+    /// unloaded lot (4, never loaded in its edit session) renders its
+    /// respray when seen; and the backed-up state RESTORES to
+    /// byte-identical pixels.
+    #[test]
+    #[ignore = "requires a Vulkan drawable and validation layer"]
+    fn the_sign_edit_matrix_isolates_pixels_to_the_edited_sign() {
+        let _guard = sdl_lock();
+        let root = scratch_root("pixels");
+        let project_dir = root.join("project");
+        let (project, lots) = author_row(&project_dir);
+        project.close().expect("the authored project closes");
+
+        // PRE: the store is the only texture source (an identity load
+        // already proves the bytes; the bind below proves the draw).
+        let project = ProjectService::open(&project_dir).expect("the pre reopen");
+        let (signs, shared) = store_textures(&project, &lots, &[]);
+        project.close().expect("the pre project closes");
+        let (mut scene, plan) = product_scene_excluded(&[], false);
+        bind_store_textures(&mut scene, &plan, &signs, &shared);
+
+        let mut app = ShellApp::new(ShellConfig {
+            title: "C3 sign-edit pixel matrix".into(),
+            width: FRAME_SIZE.0,
+            height: FRAME_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the offscreen shell opens");
+
+        let overview = product_overview_pose();
+        let close4 = product_close_pose(4);
+        let mut timings: Vec<u128> = Vec::new();
+
+        let mut renderer = fresh_renderer(&mut app);
+        let (gpu_name, device_type, _) = hardware_of(&renderer);
+        renderer
+            .attach_program_experimental(scene, PerMaterialSamplers)
+            .expect("the store-bound row attaches under explicit B");
+        let t = std::time::Instant::now();
+        let pre = capture_row(&mut renderer, &mut app, overview);
+        timings.push(t.elapsed().as_millis());
+        let t = std::time::Instant::now();
+        let pre4 = capture_row(&mut renderer, &mut app, close4);
+        timings.push(t.elapsed().as_millis());
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "validation clean pre-edit"
+        );
+        drop(renderer);
+
+        // THE EDITS (lot 2 and — never loaded here — lot 4) + the
+        // backup at the edited state.
+        let mut project = ProjectService::open(&project_dir).expect("the edit reopen");
+        let respray2 = edit_sign(&mut project, 2, &lots);
+        let respray4 = edit_sign(&mut project, 4, &lots);
+        project.close().expect("the edited project closes");
+        let backup = root.join("backup");
+        backup_project(&project_dir, &backup);
+
+        // POST + RESTORED captures, both store-bound.
+        let overrides = [(2usize, respray2.reference), (4usize, respray4.reference)];
+        let project = ProjectService::open(&project_dir).expect("the post reopen");
+        let (signs, shared) = store_textures(&project, &lots, &overrides);
+        project.close().expect("the post project closes");
+        let (mut scene, plan) = product_scene_excluded(&[], false);
+        bind_store_textures(&mut scene, &plan, &signs, &shared);
+        let mut renderer = fresh_renderer(&mut app);
+        renderer
+            .attach_program_experimental(scene, PerMaterialSamplers)
+            .expect("the edited row attaches under explicit B");
+        let t = std::time::Instant::now();
+        let post = capture_row(&mut renderer, &mut app, overview);
+        timings.push(t.elapsed().as_millis());
+        let t = std::time::Instant::now();
+        let post4 = capture_row(&mut renderer, &mut app, close4);
+        timings.push(t.elapsed().as_millis());
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "validation clean post-edit"
+        );
+        drop(renderer);
+
+        // The CLEAN RESTORE beside the live project: the edited store
+        // moves out of reach, the rebuild lands at its own path, and
+        // the restored project must draw the SAME pixels.
+        restore_clean(&backup, &project_dir, &root.join("out-of-reach-edited"));
+        let project = ProjectService::open(&project_dir).expect("the restored project opens");
+        let (signs, shared) = store_textures(&project, &lots, &overrides);
+        project.close().expect("the restored project closes");
+        let (mut scene, plan) = product_scene_excluded(&[], false);
+        bind_store_textures(&mut scene, &plan, &signs, &shared);
+        let mut renderer = fresh_renderer(&mut app);
+        renderer
+            .attach_program_experimental(scene, PerMaterialSamplers)
+            .expect("the restored row attaches under explicit B");
+        let restored_frame = capture_row(&mut renderer, &mut app, overview);
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "validation clean restored"
+        );
+        drop(renderer);
+
+        // ---- the laws ----
+        let sign2 = dilate(&band_pixels(STREET_LOT_PITCH * 2.0, overview));
+        let sign4 = dilate(&band_pixels(STREET_LOT_PITCH * 4.0, overview));
+        let changed = changed_pixels(&pre, &post);
+        assert!(
+            !changed.is_empty(),
+            "the edits change pixels (anti-vacuity)"
+        );
+        let on_sign2 = changed.iter().filter(|p| sign2.contains(p)).count();
+        let on_sign4 = changed.iter().filter(|p| sign4.contains(p)).count();
+        assert!(on_sign2 > 0, "the resprayed lot-2 sign is visible (pixels)");
+        assert!(on_sign4 > 0, "the unloaded lot's respray renders when seen");
+        let outside: Vec<&(u32, u32)> = changed
+            .iter()
+            .filter(|p| !sign2.contains(p) && !sign4.contains(p))
+            .collect();
+        assert!(
+            outside.is_empty(),
+            "the containment law: every changed pixel lies in an edited lot's \
+             sign band (+1 boundary allowance) — neighbours and shared surfaces \
+             are byte-identical ({outside:?})"
+        );
+        for neighbour in [0usize, 1, 3] {
+            let band = band_pixels(STREET_LOT_PITCH * neighbour as f32, overview);
+            assert!(
+                !band.is_empty(),
+                "the neighbour's sign is visible in the pose"
+            );
+            for ((x, y), _) in &band {
+                let index = ((y * FRAME_SIZE.0 + x) * 4) as usize;
+                assert_eq!(
+                    pre.bytes[index..index + 4],
+                    post.bytes[index..index + 4],
+                    "neighbour lot {neighbour}'s sign pixels are byte-identical \
+                     across the edit (identity AND pixels)"
+                );
+            }
+        }
+        // The unloaded lot's close-pose pair: its band changes where
+        // seen; everything else in the frame stands.
+        let band4 = dilate(&band_pixels(STREET_LOT_PITCH * 4.0, close4));
+        let changed4 = changed_pixels(&pre4, &post4);
+        assert!(
+            changed4.iter().any(|p| band4.contains(p)),
+            "the close pose witnesses lot 4's respray"
+        );
+        let outside4: Vec<(u32, u32)> = changed4
+            .iter()
+            .copied()
+            .filter(|p| !band4.contains(p))
+            .collect();
+        assert!(
+            outside4.is_empty(),
+            "the containment law at the close pose: only lot 4's sign band \
+             changed (outside {} pixels {:?})",
+            outside4.len(),
+            &outside4[..outside4.len().min(8)],
+        );
+        // The restored state draws BYTE-IDENTICAL pixels (the backup
+        // reproduces the drawable truth, not merely the records).
+        assert_eq!(
+            restored_frame.bytes, post.bytes,
+            "the restored project's frame is byte-identical to the edited one"
+        );
+
+        let pre_path = write_evidence_ppm("signedit-pre-overview", &pre);
+        let post_path = write_evidence_ppm("signedit-post-overview", &post);
+        let restored_path = write_evidence_ppm("signedit-restored-overview", &restored_frame);
+        let software = gpu_name.contains("llvmpipe") || device_type == "cpu";
+        let result = json_obj(&[
+            ("workload", json_str("sign-edit-survival-matrix")),
+            ("adapter", json_str(&format!("{gpu_name} — {device_type}"))),
+            (
+                "device_note",
+                json_str(if software {
+                    "software device (llvmpipe) — software timings"
+                } else {
+                    "non-software device"
+                }),
+            ),
+            ("changed_overview", changed.len().to_string()),
+            ("changed_on_lot2_sign", on_sign2.to_string()),
+            ("changed_on_lot4_sign", on_sign4.to_string()),
+            ("unchanged_outside_bands", "law".into()),
+            ("neighbour_sign_lots_verified", "3".into()),
+            ("restored_frame", json_str("byte-identical")),
+            ("validation_errors", "0".into()),
+            (
+                "timings_software_device",
+                json_str(&format!("capture_ms {:?}", {
+                    let mut t = timings.clone();
+                    t.sort_unstable();
+                    t
+                })),
+            ),
+            (
+                "ppms",
+                json_str(
+                    [pre_path, post_path, restored_path]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(",")
+                        .as_str(),
+                ),
+            ),
+        ]);
+        println!("STREET-RESULT-SIGNEDIT: {result}");
+        let _ = write_evidence("result-signedit.json", result.as_bytes());
+        println!(
+            "STREET-C3 pixels: {} changed ({} lot 2, {} lot 4, 0 outside), 3 neighbours \
+             byte-identical, restored byte-identical, validation 0; host peak {} KiB",
+            changed.len(),
+            on_sign2,
+            on_sign4,
+            peak_resident_kib().unwrap_or(0)
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+}
