@@ -44,7 +44,7 @@ mode --window --dummy --frames
 mode --workflow-strip
 arg --abort-after-tick word
 arg --action-at word
-arg --app word new open move
+arg --app word new open move bind-sign
 arg --benchmark-perf-sweep word
 arg --budget word
 arg --cadence word irregular
