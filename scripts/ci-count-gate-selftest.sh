@@ -508,7 +508,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # (E-5 final removal, 2026-12-13) The parity battery RETIRES with ash:
 # ffi/abi.rs's 19 in-file tests die with the module (renderer 456 ->
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
-aggregate_passed=2219
+# (rb residency hop, 2026-12-20) the renderer shard pin 468->472 composed at 22ec8a8d (the orchestrator-measured 472/6/10 BOTH gates, exit 0; the lane enumeration +4 passed/+5 ignored/+1 result-line digit-exact) moves the aggregate 2219->2223 in the SAME commit (the lease law; core 816 + persist 935 + renderer 472 = 2223; the ignored + result sums and the census UNMOVED — g1/g2/g3 no-delta measured).
+aggregate_passed=2223
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -533,14 +534,16 @@ aggregate_passed=2219
 # (residue remediation, 2026-12-13) The parity battery +1:
 # renderer 455 -> 456; the shard sum control 2172 -> 2173 on this
 # branch (MEASURED at 7accdd5e).
-aggregate_ignored=4
+# (rb hop completion, 2026-12-20) the shard ignored aggregate follows the renderer pin 1->6: core 3 + persist 0 + renderer 6 = 9 — caught at THIS gate on the first hop attempt (the family-completeness lesson applied to the orchestrator hop itself: the passed aggregate moved, the ignored and result aggregates must move WITH it — the selftest is the proof the gate works).
+aggregate_ignored=9
 # (lane-0 fixup, 2026-12-20, the pr325 review's HIGH-1) The working branch's
 # renderer expected_ignored 0->1 (the ignored device test; measured three
 # ways — the desktop 465/1/9, the reviewer's pod lavapipe 465/0/1/9, the CI
 # renderer shards x3) moves the shard ignored sum 3 -> 4 (core 3 + persist 0
 # + renderer 1); the companion literal advanced in step — the lease law.
 # (deauth combined repair, 2026-12-19) The core shard's ignored +1: 2 -> 3.
-aggregate_results=48
+# (rb hop completion) the result-line aggregate follows the renderer pin 9->10 (the new residency_history binary adds one result line): 25 + 14 + 10 = 49.
+aggregate_results=49
 shard_sum_p=0
 shard_sum_i=0
 shard_sum_r=0
