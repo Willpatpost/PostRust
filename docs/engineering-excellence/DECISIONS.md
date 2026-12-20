@@ -10207,3 +10207,248 @@ bins 22 → **25** (+3 parse/vocabulary tests); the replay trio 5/12/14
 the trio green; headless no-default check clean; the full gate set
 (doc legs, docs gate, dep census, register drift, count selftest, g1
 verbatim) re-run at the final head after the rebase onto `3f6d7ff1`.
+
+## D3REC-SCOPED-RECONSTRUCTION — the isolated saved-form trial + the independent comparator + the false-refusal census (2026-12-20, lane-recorded on `ee/d3-reconstruction` off main `a51a2d8a`; the orchestrator's wave-2 desktop-handoff dispatch — the owner-adopted R3 ruling: the ratio-1,000,000 cutoff REJECTED on the owners' Windows rerun; the authorized work: the SCOPED SAVED-TRANSFORM RECONSTRUCTION implemented IN ISOLATION with an INDEPENDENT COMPARATOR, the TRIAL of the 1e-3 normalized-orientation / relative-scale / normalized-shear bounds, the case list, the false-refusal report — RETURN FOR REVIEW before any live-matrix-semantics change or position relaxation)
+
+**What this is**: the wave-2 D3 lane's deliverable — the #327 measured
+rule's matrix-recompute grammar executed over SCENE COLLECTIONS in
+isolation, with a tri-leg independent comparator, over the owner's
+case list, against the LIVE doors WITHOUT touching them. NO
+enforcement, NO live semantics change, NO production byte: the entire
+crates diff is the battery block inside `scene.rs`'s `cfg(test)`
+module (ONE hunk, pure insertions inside `mod tests` — the production
+reparent in service/edits.rs and every other production surface
+byte-identical, diff-proven at the lane head); the LIVE reparent keeps
+its per-axis translation recompute and every door (the 1e-3 descendant
+world-position tolerance, the sign-winding determinant rule, the
+singular-parent and non-finite refusals, the atomic refusal, the
+history's bit-exact reversal) untouched — their own witnesses green in
+the same runs. The 1e-3 anchor introduces NO new number (#327's
+measured corridor's own continuity — the ratified per-axis class's
+magnitude); no cutoff is proposed (the charter's proposal-first note:
+none taken — the position-bound SHAPE question is measured and
+returned for the owner, never enforced).
+
+**The trial unit** (the isolated reconstruction): for one reparent —
+W = the object's composed old world (the staged matrix seam), the
+candidate L′ = P_q⁻¹·W under the analytic inverse, the ACTUAL
+saved-form decomposition (`trs_decompose_to_stored`), the rebuild
+through `local_transform_matrix`, and the rebuilt chord P_q·rebuilt·D(m)
+against W·D(m) for EVERY member of the affected subtree (the production
+door's own member set; D(m) = the members' original locals below the
+reparented child, fixed-order). Four figures per member: position
+(absolute per-axis + the trial's relative form), orientation
+(normalized-column cell-max), scale (per-axis relative column-norm),
+shear (per-pair normalized column-dot divergence) — the measured
+rule's own legs. The tally instruments every transform composition.
+
+**THE INDEPENDENT COMPARATOR (three legs, none sharing arithmetic
+with the measured path)**:
+- leg one — the SECOND IMPLEMENTATION: orientation by the Frobenius
+  norm (ℓ2 against the primary's ℓ∞), scale by raw-dot column norms
+  (against max-abs-first), shear by the unit-vector distance identity
+  cos = 1 − ‖u−v‖²/2 (against the dot product) — the methodology-fork
+  catcher (the #327 record's own two-shear-forms cautionary tale).
+  Agreement within the stated slacks on every family; the two norms'
+  inequality cellmax ≤ fro ≤ 3·cellmax asserted per normalization
+  route above the cross-route noise floor (the 2⁴⁰ arm MEASURED the
+  fork: at the noise floor the ulp-of-coordinates enters each route's
+  normalization — the study's units finding — and the ℓ2-vs-ℓ∞
+  comparison is noise-vs-noise; below the floor both readings stay
+  clean, which is the property the bounds read).
+- leg two — the CLOSED-FORM WORLD CHAIN: every figure derived from
+  the construction's parameters through the house's bit-portable pair,
+  sharing NO matrix arithmetic: the candidate's columns, the YXZ
+  extraction's OWN roll formula ρ = atan2(sinθ/n0, cosθ/n1) — NOT the
+  local shear (the shear carries the (1 − 1/R²) column-dot factor the
+  Euler roll does not — they differ 1% at ratio 10, measured) — the
+  rebuilt columns, the normalized-column cell-max, the column-norm
+  errors, the swing r·‖Δcol1‖. Every law cell matches to 8-9 digits
+  (see the figures), INCLUDING the study's own grid line "x = 1 →
+  ori 7.07e-1 / scale 4.14e-1" reproduced through an independent
+  parameterization (the law's variable is x_w = R·sin ρ, NOT the local
+  shear — this lane's own first misread measured exactly the fork the
+  comparator exists to catch: three orders off). The local shear's
+  EXACT closed form (with the (1 − 1/R²) factor) matches the measured
+  shear to 7 digits at every grid cell.
+- leg three — the STUDY'S DIGITS through this lane's scene-entry
+  harness: the owner's witness (local shear 0.01, ori 0.99502665,
+  scale 9.048876, position < 1e-5), the uniform corridor's recorded
+  set (pos 9.536743e-7 / ori 1.7881393e-7 / scale 1.7881393e-7 /
+  shear 3.3350048e-8 — ulp-exact), the (2,1,1)×45° boundary
+  (2.5989324e-1 / 2.5000006e-1), the X-descendant (position 0e0,
+  linear verbatim) and the Y-descendant (4.999495e0 — digit-exact),
+  the exactly-zero classes (quarter turn, reflection: 0e0 on every
+  dimensionless leg, re-proven).
+
+**THE CASE LIST** (all in the isolation battery; the verdict matrix
+runs each row through the LIVE op on a real service AND the isolated
+reconstruction on the same read-back scene — the alignment by
+construction: the builder establishes structure through the real
+attaches, then normalizes every LOCAL to the spec triple through the
+value door, so the service scene IS the hand-built scene the study
+pins): scale-1000 (the owner's witness); the offset grandchild at
+0.5-on-Y (the owners' rerun cell) and the X-offset control; clean
+reflections (plain + nested, the winding composing to +1); quarter
+turns (plain + the anisotropic (2,1,1) representability probe);
+gimbal configurations (±π/2, ±(π/2−1e-3), ±(π/2+1e-3), ±(π/2+2e-3) —
+the POLE CROSSINGS are the wave-2 extension: the antipodal Euler
+identity carries the reconstruction through at the same noise floor,
+worst 1.7881393e-7 — the study's own corridor figure); large
+translations (the k = 2⁴⁰ / 2⁻³⁴ unit arms + the author1-d
+cancellation class at 458890.6/−424124.5); near-threshold cells
+straddling x_w = 1e-3 at three ratios (the admitted ceiling at 1e-3
+reads 9.999984e-4 — BELOW the anchor by 1.6e-9; the 1.1e-3 and 2e-3
+cells refuse); deeply nested mixed scales (the four-link forked
+ladder: the X-leaves position-exact through the mixed chain, the
+Y-leaves macroscopic, the damage reaching EVERY member — the member
+set's teeth).
+
+**THE VERDICT MATRIX** (21 rows; classes — CATCH: the reconstruction
+refuses a real damage the translation-only door cannot see, analytic
+confirmation on each; BOTH-ACCEPT; POSITION-ARTIFACT; DOOR-BINDING):
+**CATCH×6** — scale-1000-owner-witness (the door's position leg reads
+0e0; the reconstruction reads ori 9.9502665e-1 / scale-rel 9.048876e0
+/ shear 9.9503565e-1 — the owner's digits through the LIVE-door
+scene); offset-grandchild-Y (the member's pos-abs **4.999495e0** +
+pos-rel 4.4439974e-1 + all three dimensionless legs; the door's own
+translation-side reads 0e0 on BOTH members — the owners' rerun cell,
+circuit-complete); offset-grandchild-X (position 0e0, the linear
+breakage verbatim — the dimensionless legs catch what the position
+leg would miss); near-x-1.1e-3-ratio-1000 and near-x-2e-3-ratio-1000
+(child rolls 1.1e-9 / 2e-9, x_w ≈ 1.1e-3 / 2e-3 — the anchor's own
+teeth, each confirmed by the closed-form chain); deep-nested-mixed-
+scales (the Y-leaves macroscopic, the damage on EVERY member — the
+member set's teeth). **BOTH-ACCEPT×12** — clean-reflection,
+nested-reflection, quarter-turn, quarter-turn-anisotropic,
+gimbal×6 (every pole cell and crossing at ≤ 1.7881393e-7),
+near-x-1e-3×3 (the admitted ceiling — the ratified harm class, the
+study's corridor property re-measured). **POSITION-ARTIFACT×1** —
+large-translations-2p40 (pos-abs 1.048576e6 / pos-rel 1.4637361e-7 /
+dimensionless 1.7881393e-7 — the absolute leg ALONE fires on a
+dimensionless-clean construction: the census's one false-refusal
+class). **DOOR-BINDING×1** — large-translations-cancellation (the
+door refuses the 3.125e-2 cancellation class, installing NOTHING;
+the reconstruction's dimensionless legs read 0e0 and its absolute leg
+fires in the SAME class — the parity of both doors re-proven).
+
+**THE HEADLINE FINDING (the false-refusal census — the charter's item
+4, answered)**: across the whole matrix, the ONLY reconstruction
+refusal the door accepts WITHOUT real damage is the ABSOLUTE POSITION
+class at the k = 2⁴⁰ arm — #327's recorded units finding, re-measured
+digit-exact (pos-abs 1.048576e6 on a dimensionless-clean construction
+at 1.7881395e-7; the RELATIVE form 1.4637361e-7 passes the anchor
+with 4 orders of room). It is f32 rounding of the coordinate
+magnitudes at the matrix path, NOT geometric damage — under an
+absolute position bound a legitimate reparent at huge units IS
+refused. The remedy shape is #327's recorded one (relative or
+coordinate-scoped); the owner gates the shape — this lane MEASURES and
+returns, never proposes for enforcement. Second measured class:
+the DOOR-BINDING rows (the cancellation arm — the door's own f32
+cancellation at the 1e5–1e6 magnitudes crosses the ratified tolerance
+and refuses, installing nothing; the reconstruction's dimensionless
+legs stay clean and its absolute leg fires in the SAME class — the
+recompute and the rebuild carry the same rounding — the parity
+re-proves both doors at this head). Every other refused row carries
+analytic confirmation (the closed-form chain or the macro swing
+geometry): the CATCH class — real damage the translation-only door
+cannot see (the owner's 0.995/9.05 with ZERO position error; the
+Y-descendant's 4.999495 through a member whose own door-side world is
+exact) — is the wave-2 lane's answer to WHY the scoped reconstruction
+earns its place beside the doors: the doors protect the translation
+class; the matrix recompute's damage lives in the linear legs and the
+descendant chords, and only the member-set saved-form comparison sees
+it.
+
+**The amplification law's parameterization note** (a methodology
+correction for the record, measured): the study's grid law "x = shear
+× R" rides the grid's OWN parameterization (its child roll is
+θ = σ/ratio, so x = θR² = σ·ratio); the WORLD variable is
+x_w = R·sin ρ with ρ the extraction's roll (≈ the local shear, not
+equal to it — the (1 − 1/R²) factor). The owner's cell (R 1000, θ
+1e-5) reads local shear 0.01 and x_w ≈ 10 — one world law, two cells;
+the closed-form chain (leg two) reproduces every figure without the
+parameterization ambiguity.
+
+**The work-vs-unrelated-population proof** (the charter's item 4,
+second half): three instruments over the same fixed affected
+configuration at unrelated populations N ∈ {0, 16, 256, 2048} with
+the unrelated transforms POISONED (1e30 translations, wild rotations,
+mirrored scales — sentinels, not NaN: f32's max-family swallows NaN
+silently): (1) the TALLY — exactly the affected set's transforms are
+composed ([old chain ∪ new parent ∪ subtree] = 5 unique ids, 6
+composition calls) at EVERY N; unrelated ids NEVER composed; (2) the
+figure panel is BIT-IDENTICAL across every N (to_bits — the poison
+would surface as a moved bit; it never does); (3) the enumeration
+cost is reported honestly: the member scan passes over parent EDGES
+(the production door's own `subtree_members` shape) — 2 passes, edge
+reads 10 → 4106 linear in N, ZERO transform reads; the timing ladder
+prints medians/p99 (0.034 → 0.380 ms — the slope is the enumeration
+scan, recorded not asserted: environment noise is not the subject).
+The reconstruction's ARITHMETIC is flat in the population; the
+door's enumeration shape is the only O(N) term, inherited unchanged
+from the production door.
+
+**The doors, re-proven at this head** (none relaxed): the singular-
+parent refusal fires UPSTREAM of any recompute (the raw-save zero
+scale chain refuses typed, installing NOTHING both fields bit-exact —
+and the isolated harness SUBSCRIBES to the ordering: it returns None
+on a singular chain, never inventing a winding; the repaired chain
+composes clean); the cancellation-class tolerance refusal re-proven
+on the author1-d coordinates (installing nothing); the atomicity of
+every refusal row asserted (parent + local bit-exact unchanged); the
+sign-winding rule re-proven THROUGH the saved form (the candidate's
+determinant sign preserved bit-for-bit on every member of every row,
+nested reflections composing to +1); the bit-exact history and the
+full door suite green at head (the trs family + the reparent filters +
+the full slice lib, both profiles).
+
+**Gates** (all at the FINAL lane head, jobs=4, CARGO_INCREMENTAL=0,
+target `/tmp/opencode/target-d3-rec`, Linux x86-64 Pod; logs
+`~/.local/state/opencode/d3-rec-evidence/`, per-leg unmasked exit
+codes in `gate-chain-final.log`; the heavy legs staggered on foreign
+cargo per the dispatch — the first chain's clippy findings (7 lints:
+type_complexity ×4, unused binding, needless_range_loop,
+vec_init_then_push — all mechanical) recorded at `gate-clippy.log` and
+closed before the final chain): `cargo fmt --all -- --check` **0**;
+`cargo clippy --locked --workspace --all-targets -- -D warnings` **0**;
+the ADDENDUM doc trio (the #334 hazard class — intra-doc links to
+private items — this lane's deliverable touches NO public surface:
+the whole block is `cfg(test)`, rustdoc never sees it; the trio ran
+anyway, each with its `$?` captured directly):
+`ci-docs-gate.sh` **0**, `cargo doc --locked --workspace --no-deps`
+**0**, `cargo doc --locked -p engine-slice --no-default-features
+--no-deps` **0**; `ci-count-gate-selftest.sh all-cases-green` **0**;
+`register-drift-check.sh` **0**; `dep-census.sh` **0** (4/4/0/12/18 —
+all five green, no dependency movement); the slice lib (default)
+**769/0/3** (the baseline 760/0/3 at a51a2d8a + the 9 platform-
+uniform witnesses), the headless sqlite lib **391/0/2** (the same +9,
+membership grep-verified), the trs family **29/0** (the baseline 20 +
+9 — the structural figures bit-identical across the runs, the
+determinism law), the reparent filter **10/0** unchanged; the isolated
+battery itself **9/0** at the final head (`battery-final.log`, the
+full TRSEXP-D3REC panels; the run history `battery-run-1..5.log`
+records the comparator-fork finds en route — the run-1 compile
+findings, the run-3 law-variable fork the closed-form chain caught,
+the run-4 service-scene local-normalization find — each closed with
+its measurement, none weakened).
+
+**Counts** (the lease law — measured baseline at a51a2d8a in
+`baseline-full-lib.log` / `baseline-filters.log`; the lane moves NO
+pin and touches NO workflow or selftest mirror): slice lib (default)
+760/0/3 baseline → **769/0/3** (the +9 platform-uniform witnesses,
+names `trsexp_d3rec_*`, no cfg gates — verified present and green in
+BOTH profiles); headless sqlite lib 382/0/2 → **391/0/2** (the same
++9 — membership grep-verified; the baseline derived as total − 9,
+the witnesses being ungated and all present); the `trs` filter family
+20 → **29**; the `reparent` filter **10 → unchanged** (the lane's
+names carry no "reparent"). The composed-head measurement is the
+ORCHESTRATOR's from these deltas. No new binary: the count selftest
+green unchanged; no group-listing movement.
+
+**The return** (the charter's item 5): this lane RETURNS for review —
+the deliverable is the isolated trial + the tri-leg comparator + this
+report; the LIVE matrix-recompute stage and any position-bound shape
+are separate owner-gated steps. Nothing here enforces, proposes a new
+cutoff, touches renderer bytes, moves a dependency, or touches the
+package/digest/replay surfaces (the sibling lanes' owns).
