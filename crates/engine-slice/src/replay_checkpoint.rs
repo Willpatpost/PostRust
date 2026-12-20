@@ -112,7 +112,7 @@ pub const CHECKPOINT_CADENCE_TICKS: u64 = 30;
 /// report's own tick-0 snapshot).
 pub const CHECKPOINT_RETENTION: usize = 5;
 
-/// The bound on the ENGINE-OWNED name population (the D4 ruling's
+/// The bound on the ENGINE-NAME-GRAMMAR population (the D4 ruling's
 /// B3 — the proposal's dir(b), adopted): a directory whose owned-name
 /// count exceeds it refuses typed at the seek/session door BEFORE any
 /// sort (a hostile owned-name flood cannot force the sort or the
@@ -120,7 +120,12 @@ pub const CHECKPOINT_RETENTION: usize = 5;
 /// retention bound; the recorder writes at most [`CHECKPOINT_RETENTION`].
 /// The walk over FOREIGN entries stays O(entries) — the OS `read_dir`
 /// contract (dir(a), documented: foreign entries are never selected,
-/// never touched, only walked).
+/// never touched, only walked). Lane-R extends the same VALUE to the
+/// loose-claim population (the alias-flood bound — see the
+/// PROPOSAL-FIRST note above the private `inspect_checkpoint_dir`
+/// walker [a plain span by design: an intra-doc link from a PUBLIC
+/// item doc to a private item fails the rustdoc leg]), so no
+/// engine-name-grammar surface grows past it.
 pub const CHECKPOINT_OWNED_BOUND: usize = 64;
 
 /// The checkpoint wire's FIXED byte overhead (the owner's ratified
@@ -236,11 +241,13 @@ fn loose_checkpoint_tick(name: &str) -> Option<u64> {
 /// carries — the DUPLICATE-TICK AMBIGUITY (two or more names
 /// loose-parsing to the same tick: an owned exact spelling beside an
 /// alias, or two aliases — detected, never silently resolved; the
-/// operator resolves the directory) or the OWNED-NAME FLOOD (the
+/// operator resolves the directory), the OWNED-NAME FLOOD (the owned
 /// population past the bound — refused BEFORE any sort, so a hostile
-/// flood cannot force the sort surface). A missing directory is the
-/// empty listing (the floor's parity); foreign entries are walked,
-/// never selected, never touched.
+/// flood cannot force the sort surface), or the ALIAS-CLAIM FLOOD
+/// (the loose population past the bound — Lane-R's bounded work, see
+/// the PROPOSAL-FIRST note below). A missing directory is the empty
+/// listing (the floor's parity); foreign entries are walked, never
+/// selected, never touched.
 enum ListingInspection {
     /// The owned boundaries, ascending (bounded population).
     Ok { boundaries: Vec<u64> },
@@ -250,8 +257,31 @@ enum ListingInspection {
     /// The owned-name population past the bound (the count over the
     /// bound — the refusal names both).
     OwnedFlood { count: usize },
+    /// The LOOSE-claim population past the bound (Lane-R's alias-flood
+    /// bound — see the PROPOSAL-FIRST note on [`CHECKPOINT_OWNED_BOUND`]):
+    /// every loose-parseable name counts (owned spellings included),
+    /// refused typed BEFORE the ambiguity scan and any sort, so a
+    /// hostile alias flood cannot grow the claims' population and its
+    /// sorts as a separate unbounded surface.
+    AliasFlood { count: usize },
 }
 
+/// PROPOSAL-FIRST (Lane-R, the review's "Bound the work and measure"
+/// directive on `inspect_checkpoint_dir`): the bounded-enumeration law
+/// extends from the owned-name population to the LOOSE-claim
+/// population, at the same [`CHECKPOINT_OWNED_BOUND`] value. Before
+/// the bound the directory behaves exactly as the D4 ruling's B3
+/// prescribes (aliases ignored by selection, preserved by cleanup,
+/// duplicate ticks detected with their sorted claiming files — every
+/// claimant list is then within the bound, so every sort is bounded
+/// work). Past it the directory refuses `AliasFlood` typed at the
+/// doors — the acceptance of a past-bound loose flood (accepted,
+/// walked, and sorted-as-claims at unbounded cost) is retired as a
+/// trade: no reachable seek answer depends on claim arithmetic past
+/// the bound, and the walk's O(entries) time contract now carries an
+/// O(bound) memory and sort surface with it. The recorder never emits
+/// alias spellings, so no engine-written package sits on the refused
+/// side of this line.
 fn inspect_checkpoint_dir(root: &Path) -> std::io::Result<ListingInspection> {
     let dir = root.join(CHECKPOINT_DIR);
     let entries = match std::fs::read_dir(&dir) {
@@ -263,31 +293,54 @@ fn inspect_checkpoint_dir(root: &Path) -> std::io::Result<ListingInspection> {
         }
         Err(error) => return Err(error),
     };
+    // THE BOUNDED WALK: both engine-name-grammar populations are COUNTED
+    // fully but STORED no further than the bound's deciding value, so
+    // the walk's time is O(entries) (the `read_dir` contract) while its
+    // memory, the ambiguity scan, and every downstream sort stay within
+    // the bound no matter what the directory carries.
     let mut owned: Vec<u64> = Vec::new();
+    let mut owned_count = 0usize;
     // The ambiguity scan's claims (every loose-parseable name and the
-    // tick it carries) — counted through a hash map so the COMMON
-    // case (no ambiguity) costs one O(n) pass and NO sort.
+    // tick it carries) — counted through the whole walk, stored only
+    // while the population stays within the bound (past it the count
+    // alone decides, so the stored prefix is never consulted).
     let mut claims: Vec<(u64, String)> = Vec::new();
+    let mut claim_count = 0usize;
     for entry in entries {
         let Ok(entry) = entry else { continue };
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
         if let Some(tick) = checkpoint_tick_of(&name) {
-            owned.push(tick);
+            owned_count += 1;
+            if owned.len() <= CHECKPOINT_OWNED_BOUND {
+                owned.push(tick);
+            }
         }
         if let Some(tick) = loose_checkpoint_tick(&name) {
-            claims.push((tick, name));
+            claim_count += 1;
+            if claims.len() <= CHECKPOINT_OWNED_BOUND {
+                claims.push((tick, name));
+            }
         }
     }
-    // THE FLOOD BOUND BEFORE ANY SORT (the bounded-enumeration clause).
-    if owned.len() > CHECKPOINT_OWNED_BOUND {
-        return Ok(ListingInspection::OwnedFlood { count: owned.len() });
+    // THE FLOOD BOUNDS BEFORE ANY SORT (the bounded-enumeration clause).
+    // Both decide on the COUNTS alone, which are read-order independent,
+    // so the deciding arm is deterministic whatever order the directory
+    // walks in (the owned flood keeps the ambiguity-adjacent priority
+    // the pre-bound inspection had).
+    if owned_count > CHECKPOINT_OWNED_BOUND {
+        return Ok(ListingInspection::OwnedFlood { count: owned_count });
+    }
+    if claim_count > CHECKPOINT_OWNED_BOUND {
+        return Ok(ListingInspection::AliasFlood { count: claim_count });
     }
     // THE AMBIGUITY DETECTION (the duplicate-tick ruling): two names
-    // loose-parsing to the same tick. The ambiguous-tick list is
-    // sorted (the first — the canonical answer — reported); the
-    // claiming files are sorted before they ride the refusal line.
+    // loose-parsing to the same tick. The population is within the
+    // bound here, so the scan and the claimant sort are bounded work
+    // (the ambiguous-tick list is sorted — the first, the canonical
+    // answer — is reported; the claiming files are sorted before they
+    // ride the refusal line).
     let mut counts: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
     for (tick, _) in &claims {
         *counts.entry(*tick).or_insert(0) += 1;
@@ -482,6 +535,14 @@ pub enum CheckpointRefusal {
     /// refused typed at the door BEFORE any sort — a hostile
     /// owned-name flood cannot force the sort or ambiguity surface.
     OwnedFlood { count: usize, max: usize },
+    /// The loose-claim population (every loose-parseable name, owned
+    /// spellings included) exceeds [`CHECKPOINT_OWNED_BOUND`] (the
+    /// alias-flood bound, Lane-R): refused typed at the door BEFORE
+    /// the ambiguity scan or any sort, so a hostile alias flood
+    /// cannot grow the claim population and its sorts as a separate
+    /// unbounded surface. `count` is the total loose-claim population
+    /// the walk counted.
+    AliasFlood { count: usize, max: usize },
 }
 
 /// Resumes a session for a seek to `target`: the nearest retained
@@ -889,6 +950,9 @@ impl SeekVerdict {
                     CheckpointRefusal::OwnedFlood { count, max } => lines.push(format!(
                         "divergence checkpoint-owned-flood {count} max {max}"
                     )),
+                    CheckpointRefusal::AliasFlood { count, max } => lines.push(format!(
+                        "divergence checkpoint-alias-flood {count} max {max}"
+                    )),
                 }
             }
             SeekVerdict::Target { requested, total } => {
@@ -984,6 +1048,14 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
         ListingInspection::OwnedFlood { count } => {
             return Ok(SeekVerdict::Checkpoint {
                 detail: CheckpointRefusal::OwnedFlood {
+                    count,
+                    max: CHECKPOINT_OWNED_BOUND,
+                },
+            });
+        }
+        ListingInspection::AliasFlood { count } => {
+            return Ok(SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::AliasFlood {
                     count,
                     max: CHECKPOINT_OWNED_BOUND,
                 },
@@ -1261,8 +1333,10 @@ enum HeldCheckpoint {
 ///
 /// The held bytes' bound composes from the ratified ceilings: owned
 /// names ≤ [`CHECKPOINT_OWNED_BOUND`] (B3) × the boundary-consistent
-/// L2 ceiling per file (`342 + 26·boundary`), and every boundary ≤
-/// the report's own tick count, itself bounded by the 16 MiB report
+/// L2 ceiling per file (`342 + 26·boundary`), and every HELD boundary
+/// ≤ the report's own tick count — an invariant the open ENFORCES
+/// (the report-range filter drops unreachable beyond-boundary names
+/// before any read, Lane-R), itself bounded by the 16 MiB report
 /// ceiling (the M1 line guard) — worst case ≈ 490 MB for a hostile
 /// package at the composed bounds; the canonical package ≈ 29 KB.
 /// Flat in the directory's population; nothing unbounded rides it.
@@ -1278,10 +1352,11 @@ impl ReplaySession {
     /// Opens the package: the ONE admission (the verifier's own
     /// sequence — the same door the agent CLI drives), the bounded
     /// ambiguity-checked listing (the same inspection the seek door
-    /// runs), and every owned checkpoint's bytes held through the
-    /// door's own one-handle bounded read. A checkpoint read failure
-    /// is DEFERRED to the anchor — the door-parity law: the door
-    /// only touches a checkpoint when a seek anchors on it, so the
+    /// runs), and every owned checkpoint's bytes WITHIN THE REPORT'S
+    /// RANGE held through the door's own one-handle bounded read (the
+    /// report-range filter — Lane-R's stale law). A checkpoint read
+    /// failure is DEFERRED to the anchor — the door-parity law: the
+    /// door only touches a checkpoint when a seek anchors on it, so the
     /// recorded open-time failure replays there (same class), and a
     /// boundary no seek would anchor on never fails the open.
     ///
@@ -1310,7 +1385,41 @@ impl ReplaySession {
                     },
                 }));
             }
+            ListingInspection::AliasFlood { count } => {
+                return Ok(Err(SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::AliasFlood {
+                        count,
+                        max: CHECKPOINT_OWNED_BOUND,
+                    },
+                }));
+            }
         };
+        // THE REPORT-RANGE FILTER (Lane-R's stale-checkpoint identity
+        // law): a boundary ABOVE the report's own tick count is
+        // UNREACHABLE — the request door refuses targets outside
+        // `1..=total` and anchoring selects at-or-below the target, so
+        // no seek answer can ever read such a file. Holding its bytes
+        // is dead work that makes the generation identity flip when
+        // contents no answer can reach change (the owner's stale-240
+        // probe), and it breaks the memory bound documented below (the
+        // L2 ceiling scales with the NAMED boundary, which the
+        // report-range law now keeps within the report's own bound).
+        // The refused SHAPE is non-advertisement, not door refusal, and
+        // it is the verifier-consistent one: the report's range is
+        // already the universe every door stands on (the Target law),
+        // the timeline's marker law already hides these names, and the
+        // cleanup law already owns them for the next reset — a stale
+        // name beyond the report is an unreachable directory fact the
+        // engine neither hides nor punishes, it simply does not
+        // ADVERTISE it, holds it, or let it speak through the
+        // identity. An in-range checkpoint whose contents do not match
+        // its name keeps the established refusal path untouched (the
+        // anchored read refuses `TickMismatch`/`Counters` typed, exit
+        // 3 — fail-closed exactly as before).
+        let boundaries: Vec<u64> = boundaries
+            .into_iter()
+            .filter(|&boundary| boundary <= report.total_ticks)
+            .collect();
         let mut held = BTreeMap::new();
         for &boundary in &boundaries {
             let path = checkpoint_path(root, boundary);
@@ -1343,7 +1452,9 @@ impl ReplaySession {
         self.report.total_ticks
     }
 
-    /// The retained boundaries, ascending (the readable markers).
+    /// The retained boundaries within the report's range, ascending
+    /// (the readable markers; unreachable beyond-boundary names are
+    /// filtered at open and never advertised — Lane-R's stale law).
     #[must_use]
     pub fn boundaries(&self) -> &[u64] {
         &self.boundaries
@@ -1443,12 +1554,14 @@ impl ReplaySession {
 /// deterministic digest over the ADMITTED state — the report's own
 /// fields in fixed order (the Encoder's wire discipline: f32 axes as
 /// bit patterns, i8 axes as their two's-complement bits, no float
-/// formatting, no clocks, no paths) + every owned boundary's held
-/// state (bytes digest / typed refusal / io failure, ascending by
-/// tick). Two opens of the same package produce the byte-identical
-/// identity (the determinism witness pins it across processes); the
-/// identity names the admitted generation a session's answers are
-/// attributed to.
+/// formatting, no clocks, no paths) + every HELD boundary's state
+/// (bytes digest / typed refusal / io failure, ascending by tick) —
+/// held means the owned boundaries within the report's range, so no
+/// file no answer can reach speaks through the identity (Lane-R's
+/// stale law). Two opens of the same package produce the
+/// byte-identical identity (the determinism witness pins it across
+/// processes); the identity names the admitted generation a session's
+/// answers are attributed to.
 fn generation_identity(report: &Report, held: &BTreeMap<u64, HeldCheckpoint>) -> String {
     let mut encoder = engine_core::Encoder::new();
     encoder.write_str(REPLAY_GENERATION_DOMAIN);
@@ -4161,5 +4274,154 @@ mod tests {
                 .exists(),
             "the alias survives the prune"
         );
+    }
+
+    /// THE STALE-BEYOND-RANGE CHECKPOINT IS NEVER ADVERTISED (Lane-R,
+    /// the review's stale-240 control): a stale OWNED name above the
+    /// report's own end is unreachable — every door refuses targets
+    /// outside `1..=total`, so no seek answer can read it. The session
+    /// therefore neither holds its bytes, advertises it as a boundary,
+    /// nor lets its contents ride the generation identity: two opens
+    /// over CHANGED stale contents carry the SAME identity (the owner
+    /// probe's flip witness — pre-fix the identity churned). The
+    /// cleanup law is untouched (the stale owned name is the
+    /// recorder's to delete at the next reset) and the door's
+    /// walkable answer at every in-range target stands.
+    #[test]
+    fn the_stale_beyond_range_checkpoint_is_never_advertised() {
+        let root = fresh_dir("stale-beyond-range");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        // The probe's exact shape: `checkpoint-240.bin` carrying the
+        // boundary-210 bytes on a package whose report ends at 210.
+        let older = std::fs::read(checkpoint_path(&root, 210)).unwrap();
+        std::fs::write(checkpoint_path(&root, 240), &older).unwrap();
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package admits (the stale name is unreachable, not an admission failure)");
+        assert_eq!(
+            session.boundaries(),
+            &[90, 120, 150, 180, 210],
+            "the stale name never enters the advertised boundaries"
+        );
+        let first = session.generation_hex().to_owned();
+        for target in [1u64, 90, 120, 200, 210] {
+            assert_eq!(
+                session.seek(target).unwrap().exit_code(),
+                0,
+                "the reachable answers stand at {target}"
+            );
+        }
+        // The probe's control: ONLY the stale file's contents change
+        // (to the boundary-180 bytes). A fresh open carries the SAME
+        // identity — unreachable contents cannot speak through it.
+        std::fs::write(
+            checkpoint_path(&root, 240),
+            std::fs::read(checkpoint_path(&root, 180)).unwrap(),
+        )
+        .unwrap();
+        let reopened = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package admits");
+        assert_eq!(
+            reopened.generation_hex(),
+            first,
+            "the stale checkpoint's contents do not move the generation identity"
+        );
+        // The door answers walkably beside the stale name (targets are
+        // in range; the stale boundary is never anchored on).
+        assert_eq!(verify_seek(&root, 200).unwrap().exit_code(), 0);
+        // The cleanup law is PRESERVED: the stale owned spelling is
+        // still the recorder's to delete (non-advertisement is not
+        // ownership).
+        reset_checkpoint_dir(&root).unwrap();
+        assert!(
+            !checkpoint_path(&root, 240).exists(),
+            "the reset still owns the stale beyond-range spelling"
+        );
+    }
+
+    /// THE ALIAS-CLAIM FLOOD, TYPED AND BOUNDED (Lane-R's bounded
+    /// work, the proposal-first extension of the D4 enumeration law):
+    /// the loose-claim population — every name the loose grammar
+    /// parses, the surface the pre-bound inspection collected WHOLE
+    /// before testing the owned guard — is now itself bounded at
+    /// [`CHECKPOINT_OWNED_BOUND`]. AT the bound the directory stays
+    /// walkable (the owned-flood matrix's shape carries over); OVER it
+    /// the doors refuse `AliasFlood` typed, exit 3, naming the count —
+    /// byte-identical across repeats, owned-flood-priority kept when
+    /// both floods ride, and no claimant list or sort grows with the
+    /// flood. Alias SEMANTICS are preserved below the bound (the
+    /// ambiguity witnesses stand); the flood refuses, it never
+    /// selects.
+    #[test]
+    fn the_alias_claim_flood_refuses_typed_at_the_bound() {
+        // Zero-padded spellings: LOOSE claims the writer never emits,
+        // each a DISTINCT tick (no ambiguity — the flood is pure
+        // population, the exact shape the unbounded claims vector
+        // used to collect and scan).
+        let alias_flood = |root: &Path, count: u64| {
+            let dir = root.join(CHECKPOINT_DIR);
+            for tick in 300_000u64..300_000 + count {
+                std::fs::write(dir.join(format!("checkpoint-0{tick}.bin")), b"alias").unwrap();
+            }
+        };
+        // AT the bound (5 owned + 59 aliases = 64 claims): no refusal
+        // — the seek answers from the retained checkpoints.
+        let root = fresh_dir("alias-flood-at");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        alias_flood(&root, CHECKPOINT_OWNED_BOUND as u64 - 5);
+        assert_eq!(
+            verify_seek(&root, 200).unwrap().exit_code(),
+            0,
+            "at the bound the directory is still walkable"
+        );
+        // OVER the bound (5 owned + 60 aliases = 65 claims): typed
+        // refusal, the count named, exit 3 — deterministic across
+        // repeats (the counts decide, never the readdir order).
+        let root = fresh_dir("alias-flood-over");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        alias_flood(&root, CHECKPOINT_OWNED_BOUND as u64 - 4);
+        let first = verify_seek(&root, 200).unwrap();
+        match &first {
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::AliasFlood { count, max },
+            } => {
+                assert_eq!(*count, CHECKPOINT_OWNED_BOUND + 1);
+                assert_eq!(*max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the alias flood refuses as AliasFlood typed (got {other:?})"),
+        }
+        assert_eq!(
+            first.exit_code(),
+            3,
+            "the schema family carries the refusal"
+        );
+        let repeat = verify_seek(&root, 200).unwrap();
+        assert_eq!(
+            first.output_lines(),
+            repeat.output_lines(),
+            "the refusal is deterministic"
+        );
+        // The session door answers the SAME bytes (door parity).
+        match ReplaySession::open(&root) {
+            Ok(Err(verdict)) => assert_eq!(verdict.output_lines(), first.output_lines()),
+            other => panic!("the session refuses the alias flood too (got {other:?})"),
+        }
+        // Both floods riding: the OWNED flood keeps its priority (the
+        // deciding arm is a count fact, not a walk-order fact).
+        for tick in 1_000_000u64..1_000_000 + CHECKPOINT_OWNED_BOUND as u64 - 4 {
+            std::fs::write(
+                root.join(CHECKPOINT_DIR)
+                    .join(format!("checkpoint-{tick}.bin")),
+                b"flood",
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            verify_seek(&root, 200).unwrap(),
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::OwnedFlood { .. }
+            }
+        ));
     }
 }
