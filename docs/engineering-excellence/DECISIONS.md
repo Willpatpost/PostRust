@@ -10917,3 +10917,216 @@ multi-selection built (editor territory stays separate). No renderer bytes, no
 device legs (pure-CPU text), no new dependencies, generated disposable data,
 single scene. Gates at this head: fmt/clippy/count-selftest/docs-gate/doc-trio
 (CI-exact env) all exit 0. Evidence: `~/.local/state/opencode/ws-evidence/`.
+## C2-REPARENT-EVIDENCE-GAP — the matched-family table + the three position-rule candidates + the false-accept/false-refusal census (2026-12-20, lane-recorded on `ee/reparent-evidence` off main `9a36ce5c` = the #341 merge; the orchestrator's desktop-handoff wave BATCH C dispatch — the owner D3 ruling: "FUND THE NEXT EXPERIMENT, KEEP THE CURRENT RULE … TEST GENUINE ERRORS AT THE SAME SCALE BEFORE RELAXING ANYTHING", the adopted brief's batch-C task list verbatim)
+
+**What this is**: the C2 lane's deliverable — the REPARENT EVIDENCE GAP
+closed as a MEASUREMENT RETURN: matched PRESERVABLE and GENUINELY-DAMAGING
+family pairs at the origin and at large offsets INCLUDING 2⁴⁰, the
+WHOLE-SCENE translation CONTRASTED with large-LOCAL offsets, THREE
+candidate position rules (the ratified per-axis absolute / the relative /
+the coordinate-aware) scored against the isolated saved-form reconstruction
+with independent comparator legs, FALSE ACCEPT and FALSE REFUSAL counted
+SEPARATELY per rule per family, the undo/redo transitions and the one-ULP
+neighbourhoods probed, and the enumeration scan audited under AGENTS
+priority 3 — parent-edge reads counted ALONGSIDE transform calls as the
+unrelated population grows. DIAGNOSTIC ONLY: the LIVE matrix semantics,
+the absolute 1e-3 position rule and every existing door stay BYTE-IDENTICAL
+at this head (the crates diff is ONE pure-insertion hunk inside
+`scene.rs`'s `cfg(test)` module — the frozen prefix diff-proven; the
+production reparent in `service/edits.rs` and every other production
+surface untouched), NO new cutoff number (the 1e-3 anchor IS the D3REC
+anchor; the coordinate-aware floor `1.0` is the candidate's own scoped
+form, RETURNED for the owner, never proposed for enforcement), no pin
+edits, no renderer bytes, no dependencies, no build edits. The nine
+frozen `trsexp_d3rec_*` witnesses' figures are re-derived through the
+new battery's entries where the study pins them (the corridor set, the
+recorded swing digit, the (2,1,1)×45° boundary, the cancel-parity class) —
+the frozen test bodies themselves UNTOUCHED and green.
+
+**The table's shape** (the evidence battery `trsexp_c2_matched_pairs_score_three_position_rules`):
+46 cells — 23 origin + the same 23 at the whole-scene 2⁴⁰ shift (the
+dyadic frame `2⁴⁰·(1, −½, ¼)` rides EXACTLY through the translation-only
+door's arithmetic, isolating the reconstruction path's own reading) — over
+three ground-truth classes: PRESERVABLE (14+14), ADMITTED-CEILING (2+2,
+the study's x_w = 1e-3 corridor cell at both rolls), GENUINE-DAMAGE (7+7:
+the shear ladder at ±roll, the offset-grandchild swing at ±offset-sign,
+the mirrored attacker at ±roll, the (2,1,1)×45° broken boundary — every
+D cell's reading confirmed by the CLOSED-FORM amplification/swing law or
+the study's pinned figures before its classification is read). The
+five families: the uniform-power corridor (+ the pivot-offset arm), the
+shear ladder, the descendant swing (X/Y/Z corridor + the owner's Y cell),
+the reflection class (clean + the mirror attacker), the established
+seven-cell pole-crossing list, the representability pair (quarter turn +
+the boundary). Signs: roll ±, offset ±, pitch ±, the pivot quadrant, the
+mirror pair. Both transform-call and parent-edge-read instruments ride
+every population cell (the scan battery below).
+
+**THE HEADLINE CENSUS (the two error classes SEPARATE, per the brief)**:
+- **FALSE ACCEPTS: 0 of 42 opportunities** (the 14 GENUINE-DAMAGE cells ×
+  3 rules) — every same-scale genuine error CATCHES on every candidate, at
+  BOTH offsets: the owner-ordered first-class measurement. The 2⁴⁰ damage
+  cells' POSITION legs read 0e0 on TEN of the fourteen cells (all seven
+  shifted D cells included) — the damage there is PURELY dimensionless
+  (the unit-invariance law carries the 9.048876e0 scale / 9.995e-1
+  orientation breakage at every unit) — a POSITION-ONLY future rule would
+  miss every one of them; the four-leg rule (the dimensionless trio + a
+  position leg) catches all 14. The swing cells' position legs carry the
+  macro displacement at both frames (4.999495e0 origin; 5.4970024e12
+  shifted = the swing law × the frame's unit — the coordinate-side of the
+  record's "bit-identical at every unit" finding, measured to 7 digits).
+- **FALSE REFUSALS: 5 of 96 opportunities** (the 32 P/ceiling cells × 3
+  rules): FIVE, ALL on the ABSOLUTE rule, ALL at the whole-scene 2⁴⁰
+  frame, ALL position-ALONE artifacts (the recorded ulp-of-coordinates
+  class — the uniform arms read 131072 = 2¹⁷, the descendant-corridor
+  arms 32768 = 2¹⁵ and 131072; the dimensionless legs stay at the noise
+  floor 1.79e-7 / 1.19e-7 everywhere): the D3REC record's one
+  false-refusal class RE-MEASURED, now with the matched D arms proving
+  the absolute rule's firing was NEVER load-bearing for real damage (its
+  5 refusals are all artifacts; its 0 false accepts sit beside 14 legal
+  catches — the trade is one-sided). The RELATIVE and COORDINATE-AWARE
+  forms: 0 false refusals AND 0 false accepts at EVERY offset — the
+  clean window holds across the whole unit band (worst legitimate reading
+  2.23e-7, three orders under the anchor).
+- The admitted-ceiling arms PASS all three rules at both offsets (the
+  9.999984e-4 admitted band rides unit-invariantly through the 2⁴⁰
+  frame) — the corridor's admitted property re-proven at the owner's
+  unit extreme. The pole-crossing cells hold the frozen noise floor at
+  BOTH frames (the seven established cells at 2⁴⁰: worst 1.79e-7) — the
+  established pole cell's contract now measured at the large offset too.
+
+**The live-door contrast battery** (`trsexp_c2_large_offsets_confront_the_live_door`,
+the real op on the frozen row shape's builder): (a) the whole-scene 2⁴⁰
+PRESERVABLE arm — the door ACCEPTS (its arithmetic rides the dyadic grid
+exactly) while the reconstruction's absolute leg reads 3.2768e4 (2¹⁵
+class, position-only) — the frame-slide separates on the frame: the
+artifact is the reconstruction path's alone; the relative and
+coordinate-aware forms pass (5.96e-8). (b) the whole-scene 2⁴⁰
+GENUINE-DAMAGE arm — the door ACCEPTS (translation-blind, as the record
+establishes) while the reconstruction catches it on the dimensionless
+legs at 9.048876e0 with the POSITION exactly 0e0: the owner-ordered
+genuine error at the same scale, through the LIVE door's own scene — the
+cell the wave-2 record existed for, now at 2⁴⁰. (c)+(d) the author1-d
+cancellation class at the canonical and the 2⁴⁰-scaled magnitudes — the
+door REFUSES both (installing nothing, bit-exact, re-proven); the
+reconstruction's dimensionless legs read EXACTLY 0e0 (the pure-translation
+geometry) and its absolute leg fires in THE SAME class (3.125e-2
+canonical; 3.435974e10 = 3.125e-2 × 2⁴⁰ at the scaled arm — the
+cancellation error scales exactly with the unit) while the relative form
+stays clean (6.81e-8): DOOR-BINDING parity re-proven at both magnitude
+bands — and the honest trade it carries: the absolute position leg is the
+ONLY candidate that tracks the live cancellation refusal; the relative and
+coordinate-aware forms ADMIT that class (6.81e-8). Whether the future
+rule KEEPS the ratified cancellation refusal is the owner's explicit
+decision point (the D3 rec "never relaxed" was about the CURRENT door —
+this lane measures what each candidate shape does with it, never relaxes
+anything itself).
+
+**The one-ULP neighbourhoods** (`trsexp_c2_one_ulp_perturbations_hold_the_rule_set`):
+9 golden cells (one per family/class) × 4 construction targets (the
+parent ratio axis, the child roll — the cell's own pitch for the pole
+cell — and two child-local axes) × both bit directions: 71 probes
+executed, 1 SKIP named (the zero-valued reference's neighbours are
+denormals/NaN — outside the finite-normal contract). EVERY rule-set
+verdict HELD (zero flips on a 1-bit input step — the candidate rules and
+every arm's PASS/CATCH classification are ulp-stable); worst figure
+deviation 1.9073486e-6 (the damage cells' own law-sensitivity at 2⁻²³
+input perturbation), inside the corridor's separation band by four
+orders.
+
+**The undo/redo transitions** (`trsexp_c2_undo_redo_transitions_keep_the_scores_stable`,
+presentation-gated with the history stack): through the frozen pattern
+(door op → close → reopen — the journal's pair walk carries the recorded
+pair → undo → redo) with the new parent OFF the old one's coordinates (a
+real translation fact rides every accepted op): the accepted arms'
+undo/redo restore the parent ref + local triple BIT-EXACTLY and the
+isolated scoring panels (all eight figures per member as bits) return to
+the pre-op and post-op panels BIT-IDENTICALLY — the metric readings do
+not drift across the op cycle. The refusal arm: both fields bit-exact in
+memory AND durable, no history step, panel unchanged.
+
+**The population scan (AGENTS priority 3 — the bounded-composition
+claim's full evidence)** (`trsexp_c2_population_scan_counts_edges_not_transforms`):
+N ∈ {0, 2048, 16384} over the frozen affected configuration with the
+unrelated population POISONED (sentinels — a real read would surface):
+THE OWNER-CITED INSTRUMENTATION REPRODUCED EXACTLY — transform-composition
+calls = 6 at EVERY N, unique composed ids = 5 (the affected set exactly),
+parent-edge reads 10 → 4106 (the record's own pair), EXTENDED one decade:
+32778 at N = 16384 (= 2 passes × (5+N), the production door's own
+subtree-marking shape's census); the figure panel BIT-IDENTICAL across
+every N; every figure finite. The timing ladder prints for the record
+(medians 0.035 → 2.817 ms, p99 0.047 → 2.872 ms, 32 samples — no timing
+assert: environment noise is not the subject). THE AUDIT (priority 3):
+the reconstruction's ARITHMETIC is flat in the population (composer calls
+and the touched set demonstrably constant); the ONLY O(N) term of the
+whole path is the member scan's parent-EDGE reads — inherited UNCHANGED
+from the production door's own marking shape (the same adoption law,
+verified side by side: `subtree_members` in `service/edits.rs`). An
+adjacency index would flatten the scan to O(depth); that is a SEPARATE
+owner-gated design decision (a performance landing with its own
+measurement — not this lane's, not proposed as an enforcement change).
+
+**RECOMMENDATION (returned for the owner; nothing enforced)**: the
+COORDINATE-AWARE position form — `Δ ≤ 1e-3 · max(1, |orig|, |rebuilt|)`
+per axis — beside the ratified dimensionless trio, is the candidate that
+earns the owner's stage: clean window across the whole measured band
+(0 false refuses / 0 false accepts over 46 cells × 3 rules; worst
+clean-window position reading 2.23e-7 against the 9.05-class damage —
+the dimensionless legitimate worst stays the corridor's own 1.79e-7, and
+the admitted-ceiling arm's 9.999984e-4 sits sub-anchor by design),
+unit-safe at the
+owner's 2⁴⁰ extreme, AND identical to the ratified per-axis class below
+|coordinate| = 1 (the floor keeps the live door's own behaviour at unit
+scale — the relative form's denominator degenerates there, the design
+inference this battery's all-|coord|>1 cells bracket but do not probe:
+its floor-side advantage is reasoning, recorded as such). The RELATIVE
+form measures equivalently across this battery (identical verdicts on
+every cell — the forms separate only below unit coordinates) and stays
+cleaner at the cancel-parity class, but carries the degenerate-denominator
+risk at tiny coordinates unmeasured here. The ABSOLUTE form earns no
+stage as the future rule's shape — its 5 false refusals are ALL artifacts
+(the recorded units finding re-measured) while its only discriminating
+behaviour (tracking the live cancellation refusal) is a CURRENT-DOOR fact
+the owner may choose to keep explicitly rather than inherit implicitly.
+And the dimensionless trio's retention is FORCED by this battery
+independent of the position shape's choice: TEN of the fourteen genuine
+damage cells read EXACTLY 0e0 on every position leg — including ALL SEVEN
+at the 2⁴⁰ frame — the same-scale genuine errors live wherever the
+position leg cannot see. No physical-rerun flag on any cell: every leg
+ran on the pod's Linux x86-64 toolchain at 1.99.1 (fixed-order pure f32 +
+the bit-portable house pair — the determinism pillar's cross-platform
+claim applies; the owners' Windows confirmation gate rides any adopted
+shape as standing practice).
+
+**Gates** (all at the FINAL lane head, jobs=4, CARGO_INCREMENTAL=0,
+target `/tmp/opencode/target-c2`, staggered against the sibling lanes per
+the dispatch — logs `~/.local/state/opencode/c2-evidence/`, per-leg
+unmasked exits in `gate-chain.log` + `final-legs-driver.log`; the doc
+legs' first-pass failures were the lane's OWN unquoted `RUSTDOCFLAGS`
+env in the gate script — fixed and re-run clean, recorded not hidden):
+`cargo fmt --all -- --check` **0**; `cargo clippy --locked --workspace
+--all-targets -- -D warnings` **0** (the first chain caught THREE
+mechanical lints in the new battery — `.iter().nth()` → `.get()`, a
+range-loop index, a type alias — closed, the frozen legs untouched);
+`ci-count-gate-selftest.sh all-cases-green` **0**; the doc trio under the
+CI-exact env: `ci-docs-gate.sh` **0**, `cargo doc --locked --workspace
+--no-deps` **0** (RUSTDOCFLAGS=-D warnings), `cargo doc --locked -p
+engine-slice --no-default-features --no-deps` **0**; the trs family
+**34/0** (the baseline 29 + the lane's 5 — `trsexp_c2_*`, the count
+delta the composed-head measurement takes from here); the `reparent`
+filter **10/0** UNCHANGED (the lane's names carry no "reparent" substring
+— membership-grep discipline); the frozen `trsexp_d3rec_*` battery
+**9/0** (UNREGRESSED, the frozen bytes untouched — the prefix diff-proven
+byte-identical at every stage); the full slice lib **800/0/3** (the
+baseline 798 + the lane's 5 — FOUR platform-uniform witnesses + the
+presentation-gated undo/redo witness) and the headless sqlite lib
+**411/0/2** (the same surface minus the gated witness: default +5 /
+headless +4 — the
+composition measurement is the orchestrator's from these deltas; no pin
+moved, no group-listing movement, no new binary).
+
+**The return**: this lane RETURNS the table, the census and this record
+for review — the LIVE matrix-recompute stage, any position-bound shape,
+the cancel-parity keep-or-drop decision, and the scan-flattening
+candidate are SEPARATE owner-gated steps. The deliverable touches no
+live byte, proposes no cutoff for enforcement, and leaves every door,
+threshold, pin and frozen witness exactly as the record found them.
