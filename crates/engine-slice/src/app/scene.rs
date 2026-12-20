@@ -7618,4 +7618,1856 @@ mod tests {
         service.close().unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
+
+    // ═══════════════ LANE-C2 (ee/reparent-evidence) — BATCH C: THE
+    // REPARENT EVIDENCE GAP: matched PRESERVABLE and GENUINELY-DAMAGING
+    // family pairs at the origin and at large offsets INCLUDING 2⁴⁰,
+    // WHOLE-SCENE translation CONTRASTED with large-LOCAL offsets, THREE
+    // candidate position rules (the ratified per-axis absolute / the
+    // relative / the coordinate-aware) scored against the ISOLATED
+    // saved-form reconstruction with independent comparator legs, FALSE
+    // ACCEPT and FALSE REFUSAL counted SEPARATELY per rule per family,
+    // the undo/redo transitions and the one-ULP neighbourhoods probed,
+    // and the enumeration scan audited — parent-edge reads counted
+    // ALONGSIDE transform calls as the unrelated population grows (the
+    // bounded-composition claim's full evidence, AGENTS priority 3).
+    // DIAGNOSTIC ONLY: the LIVE matrix semantics, the 1e-3 position
+    // rule and every existing door stay byte-identical at this head —
+    // production surfaces untouched, the whole block is cfg(test), and
+    // every enforcement question is RETURNED for the owner, never
+    // decided. ═══════════════
+
+    /// The lane-C2 candidate position rules — the THREE shapes the
+    /// measured record's open position question carries (#327, DECISIONS
+    /// lines 9570-9572: the future rule's position bound "in RELATIVE
+    /// form (or scoped to the ratified coordinate class; the measured
+    /// necessity above — the absolute class is not units-invariant)").
+    /// The dimensionless trio (orientation / scale / shear) is CONSTANT
+    /// across candidates — the candidates answer the POSITION leg's
+    /// shape only. ANCHOR CONTINUITY: the 1e-3 anchor IS
+    /// [`D3REC_ANCHOR`] (no new number); the coordinate-aware floor
+    /// `1.0` keeps the ratified per-axis absolute class verbatim below
+    /// |coordinate| = 1 and relaxes only above it — the record's own
+    /// "scoped" remedy form. Nothing here is proposed for enforcement.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum C2Rule {
+        Absolute,
+        Relative,
+        CoordinateAware,
+    }
+
+    impl C2Rule {
+        fn label(&self) -> &'static str {
+            match self {
+                Self::Absolute => "absolute",
+                Self::Relative => "relative",
+                Self::CoordinateAware => "coordinate-aware",
+            }
+        }
+    }
+
+    /// The per-axis position reading under one candidate rule, RAW
+    /// (no threshold applied): the max over the three axes of
+    /// |rebuilt − original| under the rule's own normalization. The
+    /// absolute and relative readings re-derive the frozen
+    /// [`D3RecMember`] figures bit-for-bit (the same arithmetic in the
+    /// same order — `c2_score_cell` self-checks the equality at every
+    /// call); the coordinate-aware reading is the candidate's own
+    /// arithmetic.
+    fn c2_position_under(rule: C2Rule, member: &D3RecMember) -> f32 {
+        (0..3)
+            .map(|axis| {
+                let delta = (member.rebuilt_chord[3][axis] - member.original_chord[3][axis]).abs();
+                let magnitude = match rule {
+                    C2Rule::Absolute => 1.0,
+                    C2Rule::Relative => member.original_chord[3][axis]
+                        .abs()
+                        .max(member.rebuilt_chord[3][axis].abs())
+                        .max(f32::MIN_POSITIVE),
+                    C2Rule::CoordinateAware => 1.0f32
+                        .max(member.original_chord[3][axis].abs())
+                        .max(member.rebuilt_chord[3][axis].abs()),
+                };
+                delta / magnitude
+            })
+            .fold(0.0f32, f32::max)
+    }
+
+    /// The pre-registered ground-truth classes: PRESERVABLE (a
+    /// legitimate reparent — no real damage), ADMITTED-CEILING (a real
+    /// sub-ceiling damage inside the ratified tolerance's own admitted
+    /// class — the corridor's first damaged cell, neither a false
+    /// refusal nor a false accept), GENUINE-DAMAGE (the owner-ordered
+    /// first class: real damage confirmed by a CLOSED-FORM analysis leg
+    /// or a pinned study figure — the 2⁴⁰ counterpart of the record's
+    /// one dimensionless-clean construction).
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum C2Truth {
+        Preservable,
+        AdmittedCeiling,
+        GenuineDamage,
+    }
+
+    impl C2Truth {
+        fn label(&self) -> &'static str {
+            match self {
+                Self::Preservable => "PRESERVABLE",
+                Self::AdmittedCeiling => "ADMITTED-CEILING",
+                Self::GenuineDamage => "GENUINE-DAMAGE",
+            }
+        }
+    }
+
+    /// The offset shape a cell's scene rides: the origin base, or the
+    /// WHOLE-SCENE translation at 2⁴⁰ (every object's local translated
+    /// by the same dyadic offset — the frame slide). The offset is
+    /// dyadic so the translation-only door's arithmetic stays EXACT at
+    /// the class: the whole-scene arm isolates the reconstruction
+    /// path's own ulp-of-coordinates reading instead of borrowing a
+    /// rounding step from the offset itself.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum C2Offset {
+        Origin,
+        SceneShiftP40,
+    }
+
+    impl C2Offset {
+        fn label(&self) -> &'static str {
+            match self {
+                Self::Origin => "origin",
+                Self::SceneShiftP40 => "scene-shift-2p40",
+            }
+        }
+    }
+
+    /// The 2⁴⁰ unit and the lane's dyadic shift vector (exact at the
+    /// class: every coordinate below lands on an exact grid point).
+    const C2_UNIT_K: f32 = 1_099_511_627_776.0f32; // 2^40
+    const C2_SHIFT: [f32; 3] = [1.0, -0.5, 0.25];
+
+    /// The confirmation leg one cell carries: the analysis or pinned
+    /// figure that grounds its PRE-REGISTERED truth class — a cell's
+    /// classification is never read from its own verdict alone (the
+    /// CATCH-class analytic-confirmation contract, frozen-leg slacks
+    /// reused).
+    #[derive(Clone)]
+    enum C2Confirm {
+        None,
+        /// The study's uniform-corridor recorded set, re-pinned through
+        /// this battery's entry (leg three's digit-exact pattern).
+        CorridorEntryPin,
+        /// The parent-axis amplification law: the construction's own
+        /// (ratio, theta, radius) through the closed-form chain.
+        RollLaw(f32, f32, Option<f32>),
+        /// The (2,1,1)×45° broken boundary's recorded figures.
+        BoundaryFigures,
+        /// The gimbal pole cell's noise-floor contract.
+        PoleNoiseFloor,
+        /// The admitted-ceiling band gate (0.9e-3, anchor).
+        AdmittedCeiling,
+    }
+
+    /// One cell of the lane-C2 evidence table.
+    #[derive(Clone)]
+    struct C2Cell {
+        name: &'static str,
+        family: &'static str,
+        truth: C2Truth,
+        offset: C2Offset,
+        sign: f32,
+        spec: Vec<D3RecSpecRow>,
+        reparent: (usize, usize),
+        grandchild: Option<usize>,
+        confirm: C2Confirm,
+    }
+
+    impl C2Cell {
+        /// The same cell under the whole-scene 2⁴⁰ shift (the name
+        /// carries the offset; the corridor entry-pin does not
+        /// re-apply at the shifted frame — the pin belongs to the
+        /// study's unit-scale record).
+        fn with_scene_shift(mut self) -> Self {
+            self.offset = C2Offset::SceneShiftP40;
+            self.name = leaked(&format!("{}-at-scene2p40", self.name));
+            self.spec = self
+                .spec
+                .iter()
+                .map(|(name, parent, translation, rotation, scale)| {
+                    (
+                        *name,
+                        *parent,
+                        [
+                            translation[0] + C2_UNIT_K * C2_SHIFT[0],
+                            translation[1] + C2_UNIT_K * C2_SHIFT[1],
+                            translation[2] + C2_UNIT_K * C2_SHIFT[2],
+                        ],
+                        *rotation,
+                        *scale,
+                    )
+                })
+                .collect();
+            if let C2Confirm::CorridorEntryPin = self.confirm {
+                self.confirm = C2Confirm::None;
+            }
+            self
+        }
+    }
+
+    /// A table name living for the panel's whole run (the shifted and
+    /// perturbed cells' labels are built at runtime; ONE allocation
+    /// per label inside a cfg(test) table — the leak is the lifetime
+    /// the &'static str panel format needs).
+    fn leaked(label: &str) -> &'static str {
+        Box::leak(label.to_owned().into_boxed_str())
+    }
+
+    /// One rule's census over the table run: FALSE-REFUSALS (a
+    /// preservable/ceiling cell a rule catches) and FALSE-ACCEPTS (a
+    /// genuine-damage cell a rule passes) counted SEPARATELY per rule —
+    /// the two error classes carry different costs and the table must
+    /// let the owner see both.
+    #[derive(Default)]
+    struct C2Census {
+        false_refusals: [Vec<(&'static str, f32, bool)>; 3],
+        false_accepts: [Vec<&'static str>; 3],
+    }
+
+    /// One member's scored reading under the rule space.
+    struct C2Reading {
+        member: u64,
+        position_abs: f32,
+        position_rel: f32,
+        position_ca: f32,
+        dimless_worst: f32,
+        winding_ok: bool,
+        raws: [f32; 3],
+        catch_under: [bool; 3],
+    }
+
+    /// The cell runner: the isolated reconstruction on the cell's
+    /// scene, the rule-space scoring on the read-back figures, the
+    /// confirmation legs, and the census events. Structural violations
+    /// panic with the cell's name (never launders a broken input);
+    /// TRUTH-vs-verdict events are TALLIED for the census, never fatal
+    /// here — the battery's contract assertions run after every panel
+    /// has printed, so a finding lands as evidence first.
+    fn c2_score_cell(cell: &C2Cell, census: &mut C2Census) -> Vec<C2Reading> {
+        let objects = d3rec_scene(&cell.spec);
+        let child_id = cell.reparent.0 as u64 + 1;
+        let new_parent_id = cell.reparent.1 as u64 + 1;
+        let mut tally = D3RecTally::default();
+        let outcome = d3rec_reconstruct(&objects, child_id, Some(new_parent_id), &mut tally)
+            .unwrap_or_else(|| panic!("cell {}: the trial scene composes", cell.name));
+        assert!(
+            outcome.winding_ok,
+            "cell {}: the sign-winding rule must survive the saved form",
+            cell.name
+        );
+        // The confirmation legs (the analysis teeth — no arithmetic
+        // shared with the measured path).
+        match &cell.confirm {
+            C2Confirm::CorridorEntryPin => {
+                let child = &outcome.members[0];
+                assert!(
+                    (child.position_abs - 9.536743e-7).abs() < 1e-9
+                        && (child.orientation - 1.7881393e-7).abs() < 1e-9
+                        && (child.scale_abs - 1.7881393e-7).abs() < 1e-9
+                        && (child.shear - 3.3350048e-8).abs() < 1e-9,
+                    "cell {}: the uniform corridor's recorded set must reproduce \
+                     through the lane-C2 entry (pos {} ori {} scale {} shear {})",
+                    cell.name,
+                    child.position_abs,
+                    child.orientation,
+                    child.scale_abs,
+                    child.shear
+                );
+            }
+            C2Confirm::RollLaw(ratio, theta, radius) => {
+                let law = d3rec_analytic_roll_law(*ratio, *theta, *radius);
+                let child = &outcome.members[0];
+                assert!(
+                    (child.orientation - law[0]).abs() < 1e-5 + 1e-5 * law[0]
+                        && (child.scale_abs - law[1]).abs() < 1e-5 + 1e-5 * law[1],
+                    "cell {}: the measured ori/scale ({}/{}) must sit on the analytic \
+                     law ({}/{}) within the derivation slack",
+                    cell.name,
+                    child.orientation,
+                    child.scale_abs,
+                    law[0],
+                    law[1]
+                );
+                if radius.is_some()
+                    && let Some(member) = outcome.members.get(1)
+                {
+                    // The origin arm carries the study's recorded swing
+                    // digit band; the whole-scene-shifted arm carries the
+                    // SAME swing through the frame-scaled chord — the
+                    // unit-invariance law's coordinate-side counterpart
+                    // (the record's "bit-identical at every unit"
+                    // finding: the swing scales with the frame's unit —
+                    // measured law·2⁴⁰ to 7 digits at the shifted frame).
+                    let (target, slack) = match cell.offset {
+                        C2Offset::Origin => (law[2], 2e-3),
+                        C2Offset::SceneShiftP40 => (law[2] * C2_UNIT_K, 1e-5 * law[2] * C2_UNIT_K),
+                    };
+                    assert!(
+                        (member.position_abs - target).abs() < slack,
+                        "cell {}: the member's position swing {} must sit on the {} \
+                         swing-law target {target:e} (the {} frame's own scale)",
+                        cell.name,
+                        member.position_abs,
+                        if matches!(cell.offset, C2Offset::Origin) {
+                            "recorded"
+                        } else {
+                            "frame-scaled"
+                        },
+                        cell.offset.label(),
+                    );
+                }
+            }
+            C2Confirm::BoundaryFigures => {
+                let child = &outcome.members[0];
+                assert!(
+                    (child.orientation - 2.5989324e-1).abs() < 1e-6
+                        && (child.scale_abs - 2.5000006e-1).abs() < 1e-6,
+                    "cell {}: the (2,1,1)×45° boundary's recorded figures must \
+                     re-measure (ori {} scale {})",
+                    cell.name,
+                    child.orientation,
+                    child.scale_abs
+                );
+            }
+            C2Confirm::PoleNoiseFloor => {
+                let worst = outcome
+                    .members
+                    .iter()
+                    .map(|member| member.orientation.max(member.scale_rel).max(member.shear))
+                    .fold(0.0f32, f32::max);
+                assert!(
+                    worst < D3REC_ANCHOR,
+                    "cell {}: the pole cell's dimensionless worst must hold the \
+                     noise floor (measured {worst:e})",
+                    cell.name
+                );
+            }
+            C2Confirm::AdmittedCeiling => {
+                let child = &outcome.members[0];
+                assert!(
+                    child.orientation < D3REC_ANCHOR && child.orientation > 0.9e-3,
+                    "cell {}: the admitted-ceiling arm must read inside the \
+                     study's band (0.9e-3, 1e-3): orientation {}",
+                    cell.name,
+                    child.orientation
+                );
+            }
+            C2Confirm::None => {}
+        }
+        // The rule-space scoring on every member.
+        let mut readings = Vec::with_capacity(outcome.members.len());
+        for member in &outcome.members {
+            let raws = [
+                c2_position_under(C2Rule::Absolute, member),
+                c2_position_under(C2Rule::Relative, member),
+                c2_position_under(C2Rule::CoordinateAware, member),
+            ];
+            // The self-check: the re-derived readings equal the frozen
+            // figures bit-for-bit (a rule/carrier fork fails HERE).
+            assert_eq!(
+                raws[0].to_bits(),
+                member.position_abs.to_bits(),
+                "cell {}: the rule's absolute reading must re-derive the frozen figure",
+                cell.name
+            );
+            assert_eq!(
+                raws[1].to_bits(),
+                member.position_rel.to_bits(),
+                "cell {}: the rule's relative reading must re-derive the frozen figure",
+                cell.name
+            );
+            let dimless_worst = member.orientation.max(member.scale_rel).max(member.shear);
+            let dimensionless_fires = dimless_worst > D3REC_ANCHOR;
+            let catch_under = [
+                raws[0] > D3REC_ANCHOR || dimensionless_fires,
+                raws[1] > D3REC_ANCHOR || dimensionless_fires,
+                raws[2] > D3REC_ANCHOR || dimensionless_fires,
+            ];
+            readings.push(C2Reading {
+                member: member.member,
+                position_abs: member.position_abs,
+                position_rel: member.position_rel,
+                position_ca: raws[2],
+                dimless_worst,
+                winding_ok: member.winding_ok,
+                raws,
+                catch_under,
+            });
+        }
+        // The census events (SEPARATE per rule — the table's headline).
+        let dimensionless_clean = readings
+            .iter()
+            .all(|reading| reading.dimless_worst <= D3REC_ANCHOR);
+        for index in 0..3 {
+            match (cell.truth, readings.iter().any(|r| r.catch_under[index])) {
+                (C2Truth::Preservable | C2Truth::AdmittedCeiling, true) => {
+                    let fired = readings
+                        .iter()
+                        .find(|reading| reading.catch_under[index])
+                        .map_or(0.0, |reading| reading.raws[index]);
+                    census.false_refusals[index].push((cell.name, fired, dimensionless_clean));
+                }
+                (C2Truth::GenuineDamage, false) => census.false_accepts[index].push(cell.name),
+                _ => {}
+            }
+        }
+        readings
+    }
+
+    /// The lane-C2 cell list: the family constructors. The BASE shapes
+    /// reuse the study's own constructions digit-for-digit (the
+    /// corridor trio, the owner's amplifier, the offset grandchildren,
+    /// the reflection and quarter-turn classes, the established
+    /// pole-cell list, the (2,1,1)×45° boundary) so every figure stays
+    /// comparable against the frozen record. The origin band carries 21
+    /// cells; the shifted band mirrors every cell at the whole-scene
+    /// 2⁴⁰ frame.
+    fn c2_case_cells() -> Vec<C2Cell> {
+        let mut cells: Vec<C2Cell> = Vec::new();
+        // F1 — the uniform-power corridor (P): the study's uniform
+        // class + the pivot-offset arm (the child's own local pivot at
+        // a distinct quadrant — the pivot-offset item's origin side).
+        for (name, child_translation) in [
+            ("uniform-power-origin", [1.25, 0.5, -1.5f32]),
+            (
+                "uniform-power-pivot-neg-quadrant-origin",
+                [-3.5, 2.25, 0.75],
+            ),
+        ] {
+            cells.push(C2Cell {
+                name,
+                family: "uniform-power",
+                truth: C2Truth::Preservable,
+                offset: C2Offset::Origin,
+                sign: 1.0,
+                spec: vec![
+                    (
+                        "OldParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.3, 0.4, 0.5],
+                        [1.0; 3],
+                    ),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.3, 0.4, 0.5],
+                        [2.0; 3],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        child_translation,
+                        [0.2, 0.3, 0.4],
+                        [1.0; 3],
+                    ),
+                ],
+                reparent: (2, 1),
+                grandchild: None,
+                confirm: if child_translation[0] == 1.25 {
+                    C2Confirm::CorridorEntryPin
+                } else {
+                    C2Confirm::None
+                },
+            });
+        }
+        // F2 — the shear lattice: the admitted-ceiling P arms (+/-)
+        // and the anchor-crossing D arms at BOTH signs (the owner's
+        // amplifier class, the closed-form law's own gates).
+        for (name, theta, truth) in [
+            (
+                "shear-lattice-ceiling-plus-origin",
+                1e-9f32,
+                C2Truth::AdmittedCeiling,
+            ),
+            (
+                "shear-lattice-ceiling-minus-origin",
+                -1e-9f32,
+                C2Truth::AdmittedCeiling,
+            ),
+            (
+                "shear-lattice-damage-plus-origin",
+                1e-5f32,
+                C2Truth::GenuineDamage,
+            ),
+            (
+                "shear-lattice-damage-minus-origin",
+                -1e-5f32,
+                C2Truth::GenuineDamage,
+            ),
+        ] {
+            let confirm = match truth {
+                C2Truth::AdmittedCeiling => C2Confirm::AdmittedCeiling,
+                C2Truth::GenuineDamage => C2Confirm::RollLaw(1000.0, theta, None),
+                C2Truth::Preservable => C2Confirm::None,
+            };
+            cells.push(C2Cell {
+                name,
+                family: "shear-lattice",
+                truth,
+                offset: C2Offset::Origin,
+                sign: if theta > 0.0 { 1.0 } else { -1.0 },
+                spec: vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0; 3],
+                        [1000.0, 1.0, 1.0],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.0, 0.0, theta],
+                        [1.0; 3],
+                    ),
+                ],
+                reparent: (2, 1),
+                grandchild: None,
+                confirm,
+            });
+        }
+        // F3 — the descendant swing: the P corridor (three offset
+        // grandchildren — the legitimate descendant control) and the
+        // owner D cell at BOTH offset signs (the swing law's gate; the
+        // X-offset column-0 law rides by construction).
+        for (name, offset) in [
+            ("descendant-corridor-x-origin", [0.5, 0.0, 0.0f32]),
+            ("descendant-corridor-y-origin", [0.0, 0.5, 0.0f32]),
+            ("descendant-corridor-z-origin", [0.0, 0.0, 0.5f32]),
+        ] {
+            cells.push(C2Cell {
+                name,
+                family: "descendant-swing",
+                truth: C2Truth::Preservable,
+                offset: C2Offset::Origin,
+                sign: 1.0,
+                spec: vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.3, 0.4, 0.5],
+                        [2.0; 3],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.1, 0.2, 0.3],
+                        [1.0; 3],
+                    ),
+                    ("Grandchild", Some(2), offset, [0.0; 3], [1.0; 3]),
+                ],
+                reparent: (2, 1),
+                grandchild: Some(3),
+                confirm: C2Confirm::None,
+            });
+        }
+        for sign in [1.0f32, -1.0] {
+            let theta = sign * 1e-5;
+            cells.push(C2Cell {
+                name: if sign > 0.0 {
+                    "descendant-swing-plus-origin"
+                } else {
+                    "descendant-swing-minus-origin"
+                },
+                family: "descendant-swing",
+                truth: C2Truth::GenuineDamage,
+                offset: C2Offset::Origin,
+                sign,
+                spec: vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0; 3],
+                        [1000.0, 1.0, 1.0],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.0, 0.0, theta],
+                        [1.0; 3],
+                    ),
+                    (
+                        "Grandchild",
+                        Some(2),
+                        [0.0, sign * 0.5, 0.0],
+                        [0.0; 3],
+                        [1.0; 3],
+                    ),
+                ],
+                reparent: (2, 1),
+                grandchild: Some(3),
+                confirm: C2Confirm::RollLaw(1000.0, theta, Some(0.5)),
+            });
+        }
+        // F4 — the reflection class: the clean P arm (the exactly-zero
+        // dimensionless leg) and the mirror-attacker D arms at both
+        // rolls (the winding's signed scale carries the sign through;
+        // the law's unit-column normalization gates the figures at both
+        // signs).
+        cells.push(C2Cell {
+            name: "reflection-clean-origin",
+            family: "reflection",
+            truth: C2Truth::Preservable,
+            offset: C2Offset::Origin,
+            sign: 1.0,
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [-2.0, 1.0, 1.0],
+                ),
+                ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (2, 1),
+            grandchild: None,
+            confirm: C2Confirm::None,
+        });
+        for sign in [1.0f32, -1.0] {
+            let theta = sign * 1e-5;
+            cells.push(C2Cell {
+                name: if sign > 0.0 {
+                    "reflection-mirror-damage-plus-origin"
+                } else {
+                    "reflection-mirror-damage-minus-origin"
+                },
+                family: "reflection",
+                truth: C2Truth::GenuineDamage,
+                offset: C2Offset::Origin,
+                sign,
+                spec: vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0; 3],
+                        [-1000.0, 1.0, 1.0],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.0, 0.0, theta],
+                        [1.0; 3],
+                    ),
+                ],
+                reparent: (2, 1),
+                grandchild: None,
+                confirm: C2Confirm::RollLaw(1000.0, theta, None),
+            });
+        }
+        // F5 — the established pole-crossing cells (the case matrix's
+        // named item): all seven at the origin — the noise-floor
+        // contract re-proven through this battery's entries; BOTH
+        // signs ride the cell list's own pitch signs.
+        for (name, pitch) in [
+            (
+                "pole-crossing-plus-half-pi-origin",
+                std::f32::consts::FRAC_PI_2,
+            ),
+            (
+                "pole-crossing-minus-half-pi-origin",
+                -std::f32::consts::FRAC_PI_2,
+            ),
+            (
+                "pole-crossing-plus-half-pi-minus-1e-3-origin",
+                std::f32::consts::FRAC_PI_2 - 1e-3,
+            ),
+            (
+                "pole-crossing-minus-half-pi-plus-1e-3-origin",
+                -std::f32::consts::FRAC_PI_2 + 1e-3,
+            ),
+            (
+                "pole-crossing-plus-half-pi-plus-1e-3-origin",
+                std::f32::consts::FRAC_PI_2 + 1e-3,
+            ),
+            (
+                "pole-crossing-plus-half-pi-plus-2e-3-origin",
+                std::f32::consts::FRAC_PI_2 + 2e-3,
+            ),
+            (
+                "pole-crossing-minus-half-pi-minus-2e-3-origin",
+                -std::f32::consts::FRAC_PI_2 - 2e-3,
+            ),
+        ] {
+            cells.push(C2Cell {
+                name,
+                family: "pole-crossing",
+                truth: C2Truth::Preservable,
+                offset: C2Offset::Origin,
+                sign: if pitch > 0.0 { 1.0 } else { -1.0 },
+                spec: vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    ("NewParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [pitch, 0.3, 0.4],
+                        [1.0; 3],
+                    ),
+                ],
+                reparent: (2, 1),
+                grandchild: None,
+                confirm: C2Confirm::PoleNoiseFloor,
+            });
+        }
+        // F6 — the representability pair: the exactly-representable
+        // quarter turn (P, the exactly-zero class) and the broken
+        // (2,1,1)×45° boundary (D by the study's pinned figures — the
+        // dimensionless legs' own teeth at unit attacker scale).
+        cells.push(C2Cell {
+            name: "quarter-turn-origin",
+            family: "representability",
+            truth: C2Truth::Preservable,
+            offset: C2Offset::Origin,
+            sign: 1.0,
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+                    [1.0; 3],
+                ),
+                ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (2, 1),
+            grandchild: None,
+            confirm: C2Confirm::None,
+        });
+        cells.push(C2Cell {
+            name: "boundary-45deg-origin",
+            family: "representability",
+            truth: C2Truth::GenuineDamage,
+            offset: C2Offset::Origin,
+            sign: 1.0,
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [2.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, std::f32::consts::FRAC_PI_4],
+                    [1.0; 3],
+                ),
+            ],
+            reparent: (2, 1),
+            grandchild: None,
+            confirm: C2Confirm::BoundaryFigures,
+        });
+        // The WHOLE-SCENE 2⁴⁰ shift of every cell (the offset contrast:
+        // the frame slide vs the origin frame).
+        let shifted: Vec<C2Cell> = cells
+            .iter()
+            .cloned()
+            .map(C2Cell::with_scene_shift)
+            .collect();
+        cells.extend(shifted);
+        cells
+    }
+
+    /// MEASUREMENT (LANE-C2 BATCH C — THE EVIDENCE TABLE): every cell
+    /// scored under the three candidate position rules against the
+    /// isolated reconstruction; FALSE-REFUSALS and FALSE-ACCEPTS counted
+    /// SEPARATELY per rule; the origin band holds the ratified window on
+    /// every leg and the large-offset band carries the recorded artifact
+    /// class (position-alone, absolute-rule-only).
+    #[test]
+    fn trsexp_c2_matched_pairs_score_three_position_rules() {
+        let cells = c2_case_cells();
+        let mut census = C2Census::default();
+        let mut origin_cells = 0usize;
+        let mut shifted_cells = 0usize;
+        for cell in &cells {
+            match cell.offset {
+                C2Offset::Origin => origin_cells += 1,
+                C2Offset::SceneShiftP40 => shifted_cells += 1,
+            }
+            let readings = c2_score_cell(cell, &mut census);
+            println!(
+                "TRSEXP-C2 TABLE cell={} family={} truth={} offset={} sign={:+.0} \
+                 members={}",
+                cell.name,
+                cell.family,
+                cell.truth.label(),
+                cell.offset.label(),
+                cell.sign,
+                readings.len()
+            );
+            for reading in &readings {
+                println!(
+                    "TRSEXP-C2 TABLE   member {}: pos-abs={:e} pos-rel={:e} pos-ca={:e} \
+                     dimless={:e} winding-ok={} | absolute={}{} relative={}{} \
+                     coord-aware={}{}",
+                    reading.member,
+                    reading.position_abs,
+                    reading.position_rel,
+                    reading.position_ca,
+                    reading.dimless_worst,
+                    reading.winding_ok,
+                    reading.raws[0],
+                    if reading.catch_under[0] {
+                        " CATCH"
+                    } else {
+                        " PASS"
+                    },
+                    reading.raws[1],
+                    if reading.catch_under[1] {
+                        " CATCH"
+                    } else {
+                        " PASS"
+                    },
+                    reading.raws[2],
+                    if reading.catch_under[2] {
+                        " CATCH"
+                    } else {
+                        " PASS"
+                    },
+                );
+            }
+        }
+        // The census: per rule, the two error classes SEPARATE.
+        let rules = [C2Rule::Absolute, C2Rule::Relative, C2Rule::CoordinateAware];
+        for (index, rule) in rules.into_iter().enumerate() {
+            println!(
+                "TRSEXP-C2 CENSUS rule={}: false-refusals={} {:?} false-accepts={} {:?}",
+                rule.label(),
+                census.false_refusals[index].len(),
+                census.false_refusals[index],
+                census.false_accepts[index].len(),
+                census.false_accepts[index],
+            );
+        }
+        println!("TRSEXP-C2 TABLE cells: origin={origin_cells} scene-shift-2p40={shifted_cells}");
+        // (a) The measurement's headline: NO rule passes genuine damage
+        // (the owner-ordered same-scale damage must CATCH on every
+        // candidate — a false accept is a stop-and-report finding, and
+        // the census carries its names).
+        for (index, rule) in rules.into_iter().enumerate() {
+            assert!(
+                census.false_accepts[index].is_empty(),
+                "the false-accept census: a genuine-damage cell passed {} — {:?} \
+                 (the same-scale damage must CATCH on every candidate)",
+                rule.label(),
+                census.false_accepts[index],
+            );
+        }
+        // (b) The relative and coordinate-aware forms hold the ratified
+        // window at EVERY offset (their measured claim).
+        for index in [1usize, 2] {
+            assert!(
+                census.false_refusals[index].is_empty(),
+                "the {:?} form refused a legitimate cell at every offset — {:?} \
+                 (its measured claim is the clean window)",
+                rules[index].label(),
+                census.false_refusals[index],
+            );
+        }
+        // (c) The absolute form's false refusals exist ONLY in the
+        // large-offset band and ONLY as position-alone artifacts (the
+        // recorded units finding — the census entries carry the
+        // evidence).
+        for (name, _fired, dimensionless_clean) in census.false_refusals[0].clone() {
+            let cell = cells
+                .iter()
+                .find(|cell| cell.name == name)
+                .unwrap_or_else(|| panic!("the census names cell {name} — it exists"));
+            assert!(
+                cell.offset == C2Offset::SceneShiftP40,
+                "absolute-rule false refusal {name} sits at {} — the origin band must \
+                 hold on every leg",
+                cell.offset.label()
+            );
+            assert!(
+                dimensionless_clean,
+                "absolute-rule false refusal {name} fired a DIMENSIONLESS leg — the \
+                 artifact class is position-alone (the study's units finding)",
+            );
+        }
+        println!(
+            "TRSEXP-C2 TABLE DONE: {} cells ({origin_cells}+{shifted_cells}); \
+             false-accepts=0 (contract); absolute false-refusals confined to the \
+             large-offset artifact band",
+            cells.len()
+        );
+    }
+
+    /// MEASUREMENT (LANE-C2 BATCH C — THE LARGE-OFFSET CONTRAST AT THE
+    /// LIVE DOOR): the translation-only door's verdicts on the offset
+    /// arms THROUGH THE REAL OP (the frozen row shape's own builder),
+    /// the whole-scene 2⁴⁰ contrast (frame slide: the door rides exact
+    /// dyadic arithmetic; the reconstruction alone carries the
+    /// ulp-of-coordinates artifact) versus the author1-d cancellation
+    /// class at both the canonical and the 2⁴⁰-scaled local magnitudes
+    /// (door-binding: both doors recompute the SAME rounding — the
+    /// parity re-proven, the absolute leg the only candidate that tracks
+    /// the door's own refusal).
+    #[test]
+    fn trsexp_c2_large_offsets_confront_the_live_door() {
+        let shifted_spec = |spec: Vec<D3RecSpecRow>| -> Vec<D3RecSpecRow> {
+            spec.iter()
+                .map(|(name, parent, translation, rotation, scale)| {
+                    (
+                        *name,
+                        *parent,
+                        [
+                            translation[0] + C2_UNIT_K * C2_SHIFT[0],
+                            translation[1] + C2_UNIT_K * C2_SHIFT[1],
+                            translation[2] + C2_UNIT_K * C2_SHIFT[2],
+                        ],
+                        *rotation,
+                        *scale,
+                    )
+                })
+                .collect()
+        };
+        // (a) The whole-scene 2⁴⁰ P arm: the door accepts (the
+        // translation-only arithmetic is exact at the dyadic class); the
+        // reconstruction's ABSOLUTE leg reads the ulp-of-coordinates
+        // artifact (the recorded (1e5, 1e7) band) while the dimensionless
+        // trio stays clean and the relative / coordinate-aware forms
+        // pass.
+        let arm_a = D3RecRow {
+            name: "door-shift-p40-preservable",
+            spec: shifted_spec(vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.3, 0.4, 0.5],
+                    [2.0; 3],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.2, 0.3, 0.4],
+                    [1.0; 3],
+                ),
+            ]),
+            reparent: (2, 1),
+            grandchild: None,
+            door_accepts: true,
+            dimensionless_ok: true,
+            position_class: "artifact",
+            analytic: None,
+        };
+        // (b) The whole-scene 2⁴⁰ GENUINE-DAMAGE arm: the owner-ordered
+        // same-scale cell — the door CANNOT see it (its per-axis
+        // translation recompute reads zero) and ACCEPTS; the
+        // reconstruction's dimensionless legs catch it at the
+        // unit-invariant law (the 0.995-class breakage rides through).
+        let arm_b = D3RecRow {
+            name: "door-shift-p40-genuine-damage",
+            spec: shifted_spec(vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [1000.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, 1e-5],
+                    [1.0; 3],
+                ),
+            ]),
+            reparent: (2, 1),
+            grandchild: None,
+            door_accepts: true,
+            dimensionless_ok: false,
+            position_class: "shift-damage",
+            analytic: Some((1000.0, 1e-5, None)),
+        };
+        // (c) The author1-d cancellation class, canonical magnitudes: the
+        // door REFUSES (the ratified absolute class — installing nothing);
+        // the reconstruction's dimensionless legs stay EXACTLY zero (a
+        // pure-translation geometry) and its absolute leg fires in the
+        // SAME class (the parity of both doors).
+        let arm_c = D3RecRow {
+            name: "door-cancellation-author1d",
+            spec: vec![
+                (
+                    "NewParent",
+                    None,
+                    [-424_124.5, 0.0, 0.0],
+                    [0.0; 3],
+                    [1.0; 3],
+                ),
+                ("Child", None, [458_890.6, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (1, 0),
+            grandchild: None,
+            door_accepts: false,
+            dimensionless_ok: true,
+            position_class: "door-parity",
+            analytic: None,
+        };
+        // (d) The SAME class at the 2⁴⁰ local magnitudes (the large-LOCAL
+        // offset arm — power-of-two scaling preserves the mantissa
+        // rounding exactly, so the cancellation error scales with the
+        // coordinates: the door's refusal deepens and the reconstruction
+        // tracks it — the parity re-proven at the owner's unit extreme).
+        let scale40 = |c: [f32; 3]| [c[0] * C2_UNIT_K, c[1] * C2_UNIT_K, c[2] * C2_UNIT_K];
+        let arm_d = D3RecRow {
+            name: "door-cancellation-author1d-2p40",
+            spec: vec![
+                (
+                    "NewParent",
+                    None,
+                    scale40([-424_124.5, 0.0, 0.0]),
+                    [0.0; 3],
+                    [1.0; 3],
+                ),
+                (
+                    "Child",
+                    None,
+                    scale40([458_890.6, 0.0, 0.0]),
+                    [0.0; 3],
+                    [1.0; 3],
+                ),
+            ],
+            reparent: (1, 0),
+            grandchild: None,
+            door_accepts: false,
+            dimensionless_ok: true,
+            position_class: "door-parity",
+            analytic: None,
+        };
+        for row in [arm_a, arm_b, arm_c, arm_d] {
+            let mut scene = D3RecDoorScene::new(&row);
+            let child_id = scene.id(row.reparent.0);
+            let new_parent_id = scene.id(row.reparent.1);
+            let pre_op = scene.objects().to_vec();
+            let mut tally = D3RecTally::default();
+            let reconstruction =
+                d3rec_reconstruct(&pre_op, child_id, Some(new_parent_id), &mut tally);
+            let door = scene
+                .service
+                .set_object_parent(child_id, Some(new_parent_id));
+            let door_accepts = door.is_ok();
+            assert_eq!(
+                door_accepts,
+                row.door_accepts,
+                "arm {}: the LIVE door's verdict moved (expected {}, refused op: {:?})",
+                row.name,
+                row.door_accepts,
+                door.err().map(|error| error.to_string()),
+            );
+            if !door_accepts {
+                let after = scene
+                    .service
+                    .object_with(child_id)
+                    .expect("the object survives the refusal");
+                assert_eq!(
+                    after.parent,
+                    pre_op
+                        .iter()
+                        .find(|object| object.id == child_id)
+                        .and_then(|object| object.parent),
+                    "arm {}: the refused op installed nothing (the parent)",
+                    row.name
+                );
+                assert_eq!(
+                    after.translation.map(f32::to_bits),
+                    pre_op
+                        .iter()
+                        .find(|object| object.id == child_id)
+                        .map(|object| object.translation.map(f32::to_bits))
+                        .expect("the pre-op object"),
+                    "arm {}: the refused op installed nothing (the local)",
+                    row.name
+                );
+            }
+            let outcome = reconstruction.expect("the arm composes (non-singular chains)");
+            let child = &outcome.members[0];
+            let dimensionless = child.orientation.max(child.scale_rel).max(child.shear);
+            let dimensionless_clean = dimensionless <= D3REC_ANCHOR;
+            assert_eq!(
+                dimensionless_clean, row.dimensionless_ok,
+                "arm {}: the reconstruction's dimensionless verdict moved",
+                row.name
+            );
+            println!(
+                "TRSEXP-C2 DOOR arm {}: door={} dimensionless={:e} pos-abs={:e} \
+                 pos-rel={:e} winding-ok={}",
+                row.name,
+                door_accepts,
+                dimensionless,
+                child.position_abs,
+                child.position_rel,
+                outcome.winding_ok
+            );
+            match row.position_class {
+                "artifact" => {
+                    // The whole-scene slide: the door's world reads are
+                    // EXACT (dyadic class); the reconstruction alone
+                    // carries the ulp-of-coordinates finding — a
+                    // position-only firing (the recorded units finding;
+                    // the magnitude is construction-specific: 3.2768e4
+                    // in this dyadic-exact layout, the frozen row-16
+                    // construction reads 1.048576e6).
+                    assert!(
+                        child.position_abs > 1e3,
+                        "arm {}: the shifted frame must fire the absolute position \
+                         leg position-ONLY (measured {} — the ulp-of-coordinates \
+                         class; a reading at or under the anchor would miss the \
+                         artifact band entirely)",
+                        row.name,
+                        child.position_abs
+                    );
+                    assert!(
+                        child.position_rel < D3REC_ANCHOR,
+                        "arm {}: the relative form must pass at the shifted frame \
+                         (measured {})",
+                        row.name,
+                        child.position_rel
+                    );
+                    let coordinate_aware = c2_position_under(C2Rule::CoordinateAware, child);
+                    assert!(
+                        coordinate_aware < D3REC_ANCHOR,
+                        "arm {}: the coordinate-aware form must pass at the shifted \
+                         frame (measured {coordinate_aware:e})",
+                        row.name
+                    );
+                }
+                "door-parity" => {
+                    // The cancellation class: the dimensionless trio is
+                    // EXACTLY zero (a pure-translation geometry — a fork
+                    // that moves it would fail here), the absolute leg
+                    // fires in the door's own class, and the relative form
+                    // stays clean (the remedy shapes' evidence).
+                    assert!(
+                        child.orientation == 0.0
+                            && child.scale_abs == 0.0
+                            && child.shear == 0.0
+                            && child.scale_rel == 0.0,
+                        "arm {}: the pure-translation geometry's dimensionless legs \
+                         must be EXACTLY zero (ori {} scale {} shear {} scale-rel {})",
+                        row.name,
+                        child.orientation,
+                        child.scale_abs,
+                        child.shear,
+                        child.scale_rel
+                    );
+                    assert!(
+                        child.position_abs > D3REC_ANCHOR,
+                        "arm {}: the absolute leg must fire in the door's own \
+                         cancellation class (measured {})",
+                        row.name,
+                        child.position_abs
+                    );
+                    assert!(
+                        child.position_rel < D3REC_ANCHOR,
+                        "arm {}: the relative form must stay clean at the parity \
+                         class (measured {})",
+                        row.name,
+                        child.position_rel
+                    );
+                    if row.name.ends_with("2p40") {
+                        assert!(
+                            child.position_abs > 1e9,
+                            "arm {}: the 2⁴⁰-scaled arm's cancellation error must scale \
+                             with the coordinates (measured {} — the expected \
+                             ~3.4e10 class)",
+                            row.name,
+                            child.position_abs
+                        );
+                    }
+                }
+                _ => {
+                    // The genuine-damage arm at the shifted frame: the
+                    // door accepts (translation-blind) and the
+                    // reconstruction's dimensionless LEGS catch it — the
+                    // owner-ordered same-scale measurement at the law.
+                    assert!(
+                        dimensionless > D3REC_ANCHOR,
+                        "arm {}: the genuine damage at the shifted frame must catch \
+                         on the dimensionless legs (measured {dimensionless:e})",
+                        row.name
+                    );
+                    let law = d3rec_analytic_roll_law(1000.0, 1e-5, None);
+                    assert!(
+                        (child.orientation - law[0]).abs() < 1e-5 + 1e-5 * law[0],
+                        "arm {}: the shifted-frame orientation {} must sit on the \
+                         unit-invariant law {} (the breakage is dimensionless-\
+                         invariant)",
+                        row.name,
+                        child.orientation,
+                        law[0]
+                    );
+                }
+            }
+            scene.finish();
+        }
+        println!(
+            "TRSEXP-C2 DOOR DONE: the whole-scene slide separates on the frame (door \
+             exact, reconstruction artifact band); the cancellation class binds BOTH \
+             doors at both magnitude bands"
+        );
+    }
+
+    /// MEASUREMENT (LANE-C2 BATCH C — THE ONE-ULP NEIGHBOURHOODS): the
+    /// candidate rules AND the arms' rule-set verdicts survive a one-bit
+    /// perturbation of the construction's own inputs (the ratio axis,
+    /// the child's roll, the child's local pivot): the perturbed cell's
+    /// per-rule catch-set must EQUAL the reference cell's (no rule flips
+    /// on a 1-ULP input step — the metric-stability claim), and every
+    /// figure's deviation prints against the reference. The perturbation
+    /// walks f32's bit space directly (the neighbours' own); every
+    /// perturbed field stays a finite normal at this battery's
+    /// magnitudes.
+    #[test]
+    fn trsexp_c2_one_ulp_perturbations_hold_the_rule_set() {
+        let cells = c2_case_cells();
+        // The golden subset: one arm per class across the families (the
+        // reference set the neighbourhoods probe).
+        let names = [
+            "uniform-power-origin",
+            "shear-lattice-ceiling-plus-origin",
+            "shear-lattice-damage-plus-origin",
+            "descendant-corridor-y-origin",
+            "descendant-swing-plus-origin",
+            "reflection-clean-origin",
+            "reflection-mirror-damage-plus-origin",
+            "pole-crossing-plus-half-pi-origin",
+            "boundary-45deg-origin",
+        ];
+        assert_eq!(names.len(), 9, "the golden reference set is complete");
+        for name in names {
+            let golden_cell = cells
+                .iter()
+                .find(|cell| cell.name == name)
+                .unwrap_or_else(|| panic!("golden cell {name} exists"));
+            // The pole cell's rotation target is its pitch (axis 0); the
+            // rest carry the roll (axis 2).
+            let rotation_index = if golden_cell.family == "pole-crossing" {
+                0
+            } else {
+                2
+            };
+            let targets: [(usize, C2Field, usize); 4] = [
+                (golden_cell.reparent.1, C2Field::Scale, 0),
+                (golden_cell.reparent.0, C2Field::Rotation, rotation_index),
+                (golden_cell.reparent.0, C2Field::Translation, 0),
+                (golden_cell.reparent.0, C2Field::Translation, 1),
+            ];
+            let reference = c2_score_cell(golden_cell, &mut C2Census::default());
+            let reference_sets: Vec<[bool; 3]> = reference
+                .iter()
+                .map(|reading| reading.catch_under)
+                .collect();
+            for (row_index, field, field_index) in targets {
+                for direction in [1i32, -1] {
+                    // The walk's own contract: a FINITE-NORMAL
+                    // neighbourhood. A zero-valued reference walks into
+                    // the denormal/NaN region (−1 bit on +0.0 is NaN) —
+                    // outside the probe's class, named here and skipped.
+                    let current = match field {
+                        C2Field::Translation => golden_cell.spec[row_index].2[field_index],
+                        C2Field::Rotation => golden_cell.spec[row_index].3[field_index],
+                        C2Field::Scale => golden_cell.spec[row_index].4[field_index],
+                    };
+                    let stepped = f32::from_bits(current.to_bits().wrapping_add(direction as u32));
+                    if !stepped.is_finite() || stepped == 0.0 {
+                        println!(
+                            "TRSEXP-C2 ULP cell={name} row={row_index} {field:?}[{field_index}] \
+                             direction={direction:+}: SKIP — the stepped value leaves the \
+                             finite-normal band (the zero-valued reference's neighbours are \
+                             denormals/NaN); the probe covers finite-normal neighbourhoods"
+                        );
+                        continue;
+                    }
+                    let spec =
+                        perturb_spec(&golden_cell.spec, row_index, field, field_index, direction);
+                    let perturbed = C2Cell {
+                        name: leaked(&format!(
+                            "{}-{}{field_index}-{direction}-{}",
+                            golden_cell.name,
+                            match field {
+                                C2Field::Translation => "t",
+                                C2Field::Rotation => "r",
+                                C2Field::Scale => "s",
+                            },
+                            if row_index == golden_cell.reparent.0 {
+                                "child"
+                            } else {
+                                "parent"
+                            }
+                        )),
+                        family: golden_cell.family,
+                        truth: golden_cell.truth,
+                        offset: golden_cell.offset,
+                        sign: golden_cell.sign,
+                        spec,
+                        reparent: golden_cell.reparent,
+                        grandchild: golden_cell.grandchild,
+                        confirm: C2Confirm::None,
+                    };
+                    let mut census = C2Census::default();
+                    let readings = c2_score_cell(&perturbed, &mut census);
+                    assert_eq!(readings.len(), reference.len(), "the member set held");
+                    for (reading, reference_set) in readings.iter().zip(&reference_sets) {
+                        assert_eq!(
+                            reading.catch_under, *reference_set,
+                            "cell {} perturbation row={row_index} {field:?}[{field_index}] \
+                             {direction:+}: the rule-set verdict FLIPPED ({:?} vs \
+                             reference {:?}) — a 1-ULP input step moving a candidate \
+                             verdict is a stability finding",
+                            golden_cell.name, reading.catch_under, reference_set,
+                        );
+                    }
+                    let deviation = readings
+                        .iter()
+                        .zip(reference.iter())
+                        .map(|(reading, reference)| {
+                            (reading.position_abs - reference.position_abs)
+                                .abs()
+                                .max((reading.dimless_worst - reference.dimless_worst).abs())
+                        })
+                        .fold(0.0f32, f32::max);
+                    println!(
+                        "TRSEXP-C2 ULP cell={name} row={row_index} {field:?}[{field_index}] \
+                         direction={direction:+}: rule-set HELD; worst figure deviation \
+                         = {deviation:e}",
+                    );
+                    // The deviation band: the recorded corridor's own
+                    // order-of-magnitude separation (the legitimate
+                    // classes read ≤ 1.7881393e-7, the broken class
+                    // ≥ 9.85e-2 — the band sits four orders below the
+                    // smallest measured damage signal: a fork that moves
+                    // readings materially fails HERE, the perturbation's
+                    // own ulp step never does).
+                    assert!(
+                        deviation < 1e-5,
+                        "cell {} perturbation row={row_index} {field:?}[{field_index}] \
+                         {direction:+}: the figure deviation {deviation:e} exceeds the \
+                         corridor's separation band",
+                        golden_cell.name,
+                    );
+                }
+            }
+        }
+        println!(
+            "TRSEXP-C2 ULP DONE: 9 golden cells × 4 targets × both directions — every \
+             rule-set verdict HELD (no flips), every deviation inside the corridor band"
+        );
+    }
+
+    /// The construction field one perturbation targets.
+    #[derive(Clone, Copy, std::fmt::Debug)]
+    enum C2Field {
+        Translation,
+        Rotation,
+        Scale,
+    }
+
+    /// The spec clone with one field perturbed by `direction`
+    /// representation steps at `field_index` on the row at `row_index`
+    /// (the neighbours' own; every value this battery perturbs is a
+    /// finite normal at its magnitude).
+    fn perturb_spec(
+        spec: &[D3RecSpecRow],
+        row_index: usize,
+        field: C2Field,
+        field_index: usize,
+        direction: i32,
+    ) -> Vec<D3RecSpecRow> {
+        spec.iter()
+            .enumerate()
+            .map(|(index, (name, parent, translation, rotation, scale))| {
+                if index != row_index {
+                    return (*name, *parent, *translation, *rotation, *scale);
+                }
+                let step =
+                    |value: f32| f32::from_bits(value.to_bits().wrapping_add(direction as u32));
+                match field {
+                    C2Field::Translation => {
+                        let mut perturbed = *translation;
+                        perturbed[field_index] = step(perturbed[field_index]);
+                        (*name, *parent, perturbed, *rotation, *scale)
+                    }
+                    C2Field::Rotation => {
+                        let mut perturbed = *rotation;
+                        perturbed[field_index] = step(perturbed[field_index]);
+                        (*name, *parent, *translation, perturbed, *scale)
+                    }
+                    C2Field::Scale => {
+                        let mut perturbed = *scale;
+                        perturbed[field_index] = step(perturbed[field_index]);
+                        (*name, *parent, *translation, *rotation, perturbed)
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// MEASUREMENT (LANE-C2 BATCH C — THE UNDO/REDO TRANSITIONS): the
+    /// history's bit-exact reversal law on the offset arms, through the
+    /// frozen pattern (door op → close → REOPEN — the recorded pair
+    /// durable through the journal's own pair walk → UNDO — the
+    /// recorded parent ref and local triple restored VERBATIM, never
+    /// recomputed → REDO — the forward pair re-applied): the isolated
+    /// scoring re-runs at every transition and the restored scene's
+    /// figures must be BIT-IDENTICAL to the pre-op panel (undo) and the
+    /// post-op panel (redo) — the metric readings do not drift across
+    /// the op cycle. The refusal arm installs NOTHING (both fields
+    /// bit-exact in memory and durable after the reopen), journals no
+    /// step, and the scored panel stays at the pre-op reading. The
+    /// arms' doors recompute a CHANGING local (the new parent sits off
+    /// the old one's coordinates), so every transition carries a real
+    /// translation fact alongside the edge. Presentation-gated with the
+    /// history stack itself.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn trsexp_c2_undo_redo_transitions_keep_the_scores_stable() {
+        // The isolated panel: every member's scored figures as bits (the
+        // transition equivalence reads this — a bit moved is a drift
+        // finding).
+        let panel = |objects: &[SceneObject], child: u64, parent: u64| -> Vec<(u64, [u32; 8])> {
+            let mut tally = D3RecTally::default();
+            d3rec_reconstruct(objects, child, Some(parent), &mut tally)
+                .expect("the arm's chain composes")
+                .members
+                .iter()
+                .map(|member| {
+                    (
+                        member.member,
+                        [
+                            member.position_abs.to_bits(),
+                            member.position_rel.to_bits(),
+                            c2_position_under(C2Rule::CoordinateAware, member).to_bits(),
+                            member.orientation.to_bits(),
+                            member.scale_abs.to_bits(),
+                            member.scale_rel.to_bits(),
+                            member.shear.to_bits(),
+                            member.winding_ok as u32,
+                        ],
+                    )
+                })
+                .collect()
+        };
+        let readable = |service: &ProjectService, id: u64| {
+            let object = service.object_with(id).expect("the object is readable");
+            (
+                object.parent,
+                object.translation.map(f32::to_bits),
+                object.rotation.map(f32::to_bits),
+                object.scale.map(f32::to_bits),
+            )
+        };
+        // The arms: the new parent sits OFF the old one's coordinates
+        // in both accepted arms (the door's recompute carries a real
+        // translation fact); the third is the author1-d cancellation
+        // class (the door refuses).
+        let arms: [(&str, Vec<D3RecSpecRow>, bool); 3] = [
+            (
+                "undo-redo-arm-preservable",
+                vec![
+                    (
+                        "OldParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.3, 0.4, 0.5],
+                        [1.0; 3],
+                    ),
+                    (
+                        "NewParent",
+                        None,
+                        [14.0, -7.0, 5.0],
+                        [0.3, 0.4, 0.5],
+                        [2.0; 3],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.2, 0.3, 0.4],
+                        [1.0; 3],
+                    ),
+                ],
+                true,
+            ),
+            (
+                "undo-redo-arm-invisible-damage",
+                vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [14.0, -7.0, 5.0],
+                        [0.0; 3],
+                        [1000.0, 1.0, 1.0],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.0, 0.0, 1e-5],
+                        [1.0; 3],
+                    ),
+                ],
+                true,
+            ),
+            (
+                "undo-redo-arm-cancellation-refusal",
+                vec![
+                    (
+                        "NewParent",
+                        None,
+                        [-424_124.5, 0.0, 0.0],
+                        [0.0; 3],
+                        [1.0; 3],
+                    ),
+                    ("Child", None, [458_890.6, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+                ],
+                false,
+            ),
+        ];
+        for (name, spec, door_accepts) in arms {
+            let row = D3RecRow {
+                name,
+                spec,
+                reparent: if door_accepts { (2, 1) } else { (1, 0) },
+                grandchild: None,
+                door_accepts,
+                dimensionless_ok: true,
+                position_class: "exact",
+                analytic: None,
+            };
+            let mut scene = D3RecDoorScene::new(&row);
+            let dir = scene.root.join("project");
+            let child = scene.id(row.reparent.0);
+            let new_parent = scene.id(row.reparent.1);
+            // BOTH panels score the SAME trial edge (child → new
+            // parent): the isolated trial composes the object's old
+            // world from wherever it stands and weights the rebuilt
+            // chord against it — the pre-op and post-op states differ
+            // only through the op's own locals, and both restorations
+            // must return their own panel bit-for-bit.
+            let pre_state = readable(&scene.service, child);
+            let pre_panel = panel(scene.objects(), child, new_parent);
+            let door = scene.service.set_object_parent(child, Some(new_parent));
+            if !door_accepts {
+                assert!(door.is_err(), "arm {name}: the door refuses");
+                // The atomic refusal: nothing installed in memory.
+                assert_eq!(
+                    readable(&scene.service, child),
+                    pre_state,
+                    "arm {name}: the refused op installed NEITHER field"
+                );
+                let refused_panel = panel(scene.objects(), child, new_parent);
+                assert_eq!(
+                    refused_panel, pre_panel,
+                    "arm {name}: the refused op left the scored panel untouched"
+                );
+                scene.service.close().unwrap();
+                // The durable side: the reopen sees the pre-op state.
+                let reopened = ProjectService::open(&dir).unwrap();
+                assert_eq!(
+                    readable(&reopened, child),
+                    pre_state,
+                    "arm {name}: the refusal left nothing durable either"
+                );
+                reopened.close().unwrap();
+                fs::remove_dir_all(&scene.root).unwrap();
+                println!(
+                    "TRSEXP-C2 UNDO-REDO arm {name}: the door refused — both fields \
+                     bit-exact in memory and durable, panel unchanged"
+                );
+                continue;
+            }
+            door.expect("arm {name}: the accepted arm's door");
+            let post_state = readable(&scene.service, child);
+            let post_panel = panel(scene.objects(), child, new_parent);
+            scene.service.close().unwrap();
+            // THE REOPEN: the recorded pair durable (the journal's own
+            // pair walk), the post-op state readable.
+            let mut reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                readable(&reopened, child),
+                post_state,
+                "arm {name}: the reopen carries the op's state"
+            );
+            // THE UNDO: the recorded parent + local restored
+            // BIT-EXACTLY (the exact-inverse law — never recomputed).
+            let step = reopened.undo().expect("arm {name}: the undo applies");
+            assert!(step.applied, "arm {name}: the undo applied");
+            assert_eq!(
+                step.object,
+                Some(child),
+                "arm {name}: the undo targets the op's object"
+            );
+            assert_eq!(
+                readable(&reopened, child),
+                pre_state,
+                "arm {name}: the undo restored the recorded parent ref and local triple \
+                 BIT-EXACTLY"
+            );
+            let undo_panel = panel(reopened.objects(), child, new_parent);
+            assert_eq!(
+                undo_panel, pre_panel,
+                "arm {name}: the restored scene's scored panel is BIT-IDENTICAL to the \
+                 pre-op panel"
+            );
+            // THE REDO: the forward pair re-applied verbatim.
+            let step = reopened.redo().expect("arm {name}: the redo applies");
+            assert!(step.applied, "arm {name}: the redo applied");
+            assert_eq!(
+                step.object,
+                Some(child),
+                "arm {name}: the redo targets the op's object"
+            );
+            assert_eq!(
+                readable(&reopened, child),
+                post_state,
+                "arm {name}: the redo re-applied the op's state bit-for-bit"
+            );
+            let redo_panel = panel(reopened.objects(), child, new_parent);
+            assert_eq!(
+                redo_panel, post_panel,
+                "arm {name}: the redone scene's scored panel is BIT-IDENTICAL to the \
+                 post-op panel"
+            );
+            reopened.close().unwrap();
+            fs::remove_dir_all(&scene.root).unwrap();
+            println!(
+                "TRSEXP-C2 UNDO-REDO arm {name}: door accepted through the reopen; undo \
+                 restored pre-state + pre-panel BIT-EXACT; redo restored post-state + \
+                 post-panel BIT-EXACT — the scored readings do not drift across the op \
+                 cycle"
+            );
+        }
+        println!(
+            "TRSEXP-C2 UNDO-REDO DONE: the history's bit-exact reversal carries the \
+             isolated scoring across both transitions; the atomic refusal left memory, \
+             the durable store and the panel untouched"
+        );
+    }
+    /// MEASUREMENT (LANE-C2 BATCH C — THE POPULATION SCAN, AGENTS
+    /// PRIORITY 3): the bounded-composition claim's full evidence —
+    /// parent-edge reads counted ALONGSIDE transform calls as the
+    /// unrelated population grows (N = 0 / 2048 / 16384, the frozen
+    /// record's own instrumentation extended one decade): the
+    /// reconstruction's transform work is FLAT in the population (exactly
+    /// the affected set's ids composed, the count constant) while the
+    /// member scan's parent-EDGE reads grow linearly (2 passes × (5 + N)
+    /// — the production door's own subtree-marking shape, inherited
+    /// unchanged: the only O(N) term of the whole path). The figure
+    /// panel stays BIT-IDENTICAL across every N with the unrelated
+    /// population POISONED (sentinels, not NaN — a real read would
+    /// surface in the figures); the timing ladder prints medians/p99 for
+    /// the record (no timing assert — environment noise is not the
+    /// subject; the structural instruments carry the claim).
+    #[test]
+    fn trsexp_c2_population_scan_counts_edges_not_transforms() {
+        let affected = |unrelated_count: usize| {
+            let mut spec: Vec<D3RecSpecRow> = vec![
+                ("OldRoot", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewRoot",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [1000.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, 1e-5],
+                    [1.0; 3],
+                ),
+                ("GrandchildX", Some(2), [0.5, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+                ("GrandchildY", Some(2), [0.0, 0.5, 0.0], [0.0; 3], [1.0; 3]),
+            ];
+            if unrelated_count > 0 {
+                spec.push((
+                    "UnrelatedRoot",
+                    None,
+                    [1e30, -1e30, 1e30],
+                    [1234.5, -5678.9, 9012.3],
+                    [-1e30, 1e30, -1e29],
+                ));
+                for index in 0..unrelated_count - 1 {
+                    spec.push((
+                        "Unrelated",
+                        Some(5),
+                        [1e29 + index as f32, 0.0, 0.0],
+                        [0.0, index as f32, 0.0],
+                        [-(index as f32 + 1.0), 1.0, 1.0],
+                    ));
+                }
+            }
+            spec
+        };
+        let populations = [0usize, 2048, 16384];
+        /// The population scan's cross-N instruments: the N=0 panel,
+        /// the unique-id count and the transform-call count.
+        type C2PopulationBaseline = (Vec<(u64, [u32; 7])>, usize, usize);
+        let mut baseline: Option<C2PopulationBaseline> = None;
+        let mut transform_calls: Option<usize> = None;
+        for unrelated_count in populations {
+            let objects = d3rec_scene(&affected(unrelated_count));
+            let mut tally = D3RecTally::default();
+            let outcome = d3rec_reconstruct(&objects, 3, Some(2), &mut tally)
+                .expect("the affected configuration composes");
+            // The transform work: exactly the affected set's ids, the
+            // count CONSTANT across the population (the frozen record's
+            // own instrument — 6 calls, 5 unique ids).
+            let allowed = [1u64, 2, 3, 4, 5];
+            for touched in tally.unique_touched() {
+                assert!(
+                    allowed.contains(touched),
+                    "N={unrelated_count}: the reconstruction composed the transform \
+                     of unrelated id {touched} — the scope leaked",
+                );
+            }
+            assert_eq!(
+                tally.unique_touched().len(),
+                allowed.len(),
+                "N={unrelated_count}: the transform work is flat ({} unique ids — \
+                 the affected set exactly)",
+                tally.unique_touched().len()
+            );
+            match transform_calls {
+                None => transform_calls = Some(tally.touched_order.len()),
+                Some(count) => assert_eq!(
+                    tally.touched_order.len(),
+                    count,
+                    "N={unrelated_count}: the transform-call count moved against the \
+                     N=0 reading — the arithmetic is NOT flat in the population",
+                ),
+            }
+            // The enumeration cost: the scan's passes are depth-bounded
+            // (the adoption law), the EDGE reads 2 passes × (5 + N) —
+            // reported (and pinned) honestly, never transform work.
+            let expected_reads = 2 * (5 + unrelated_count);
+            assert_eq!(
+                tally.parent_field_reads, expected_reads,
+                "N={unrelated_count}: the enumeration's edge reads must be exactly the \
+                 production door's shape (2 passes × (5 + N) = {expected_reads})",
+            );
+            let panel: Vec<(u64, [u32; 7])> = outcome
+                .members
+                .iter()
+                .map(|member| {
+                    (
+                        member.member,
+                        [
+                            member.position_abs.to_bits(),
+                            member.position_rel.to_bits(),
+                            c2_position_under(C2Rule::CoordinateAware, member).to_bits(),
+                            member.orientation.to_bits(),
+                            member.scale_abs.to_bits(),
+                            member.scale_rel.to_bits(),
+                            member.shear.to_bits(),
+                        ],
+                    )
+                })
+                .collect();
+            match &baseline {
+                None => {
+                    baseline = Some((
+                        panel,
+                        tally.unique_touched().len(),
+                        tally.touched_order.len(),
+                    ))
+                }
+                Some((base_panel, _, _)) => assert_eq!(
+                    panel, *base_panel,
+                    "N={unrelated_count}: the figure panel moved against the N=0 \
+                     baseline — the unrelated data entered the arithmetic (the poison \
+                     would surface here)",
+                ),
+            }
+            for member in &outcome.members {
+                assert!(
+                    member.position_abs.is_finite()
+                        && member.orientation.is_finite()
+                        && member.scale_rel.is_finite()
+                        && member.shear.is_finite(),
+                    "N={unrelated_count}: a figure went non-finite",
+                );
+            }
+            println!(
+                "TRSEXP-C2 POPULATION N={unrelated_count}: transform-call count={} \
+                 unique-ids={} scan-passes={} parent-edge-reads={} (the enumeration is \
+                 the production door's own shape — edges, never transforms; the record \
+                 cites 10 → 4106 across 0 → 2048, this ladder extends it)",
+                tally.touched_order.len(),
+                tally.unique_touched().len(),
+                tally.scan_passes,
+                tally.parent_field_reads,
+            );
+        }
+        let expected_transform_calls = transform_calls.expect("the first reading exists");
+        // The timing ladder — printed for the record only (the
+        // structural instruments above carry the assertion; a timing
+        // assert in a shared test binary is flake, not evidence).
+        use std::time::Instant;
+        for unrelated_count in [0usize, 512, 2048, 16384] {
+            let objects = d3rec_scene(&affected(unrelated_count));
+            let mut samples = Vec::with_capacity(32);
+            for _ in 0..32 {
+                let mut tally = D3RecTally::default();
+                let started = Instant::now();
+                let outcome = d3rec_reconstruct(&objects, 3, Some(2), &mut tally)
+                    .expect("the timing cell composes");
+                samples.push(started.elapsed().as_secs_f64() * 1e3);
+                std::hint::black_box(&outcome);
+            }
+            samples.sort_by(|a, b| a.total_cmp(b));
+            let median = samples[16];
+            let p99 = samples[(samples.len() - 1) * 99 / 100];
+            println!(
+                "TRSEXP-C2 POPULATION TIMING N={unrelated_count}: median={median:.6}ms \
+                 p99={p99:.6}ms (32 samples; the slope across the ladder is the \
+                 record — no assertion: environment noise is not the subject)",
+            );
+        }
+        println!(
+            "TRSEXP-C2 POPULATION DONE: transform work flat ({expected_transform_calls} \
+             calls, 5 unique ids at EVERY N); parent-edge reads 10 → 4106 → 32778 \
+             across N = 0/2048/16384 (2 passes × (5+N) — the ONLY O(N) term, \
+             inherited from the production door's subtree-marking shape; the \
+             reconstruction's arithmetic is flat: the bounded-composition claim holds \
+             with the enumeration cost recorded, not asserted)",
+        );
+    }
 }
