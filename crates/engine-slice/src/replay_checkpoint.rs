@@ -4647,4 +4647,575 @@ mod tests {
             other => panic!("the session door refuses the same shape (got {other:?})"),
         }
     }
+
+    /// THE MIXED-SPELLING TOTAL-CLAIM BOUNDARY (the owners' adoption
+    /// verification, mixed-grammar cells): the bound counts the TOTAL
+    /// loose-parsable population — canonical names included — whatever
+    /// spellings carry it. Distinct mixed combinations of the writer's
+    /// exact spellings, the zero-padded alias and the explicit-plus
+    /// alias reach 64 claims and stay walkable (the distribution
+    /// between the grammars is not a deciding fact); one claim past 64
+    /// — in any mix of the three spellings — refuses `AliasFlood`
+    /// typed with the FULL counted total, exit 3, byte-identical at
+    /// both doors; five claims past report the full 69 (the refusal
+    /// never clips to the bound). The refused open is READ-ONLY: the
+    /// flooded inventory, the stale names and every foreign name
+    /// survive it untouched.
+    #[test]
+    fn the_total_claim_bound_decides_on_mixed_spellings() {
+        // Write `pads` zero-padded and `pluses` explicit-plus alias
+        // names, each a DISTINCT tick (the flood is pure population —
+        // no ambiguity rides it), above the report's range.
+        let mixed_aliases = |root: &Path, pads: u64, pluses: u64| {
+            let dir = root.join(CHECKPOINT_DIR);
+            for tick in 300_000u64..300_000 + pads {
+                std::fs::write(dir.join(format!("checkpoint-0{tick}.bin")), b"pad").unwrap();
+            }
+            for tick in 400_000u64..400_000 + pluses {
+                std::fs::write(dir.join(format!("checkpoint-+{tick}.bin")), b"plus").unwrap();
+            }
+        };
+        let claim_total = |pads: u64, pluses: u64| 5 + pads + pluses; // the 5 canonical count too.
+        // AT 64 in three different mixed distributions (the canonical
+        // package's 5 retained names are part of every total): the
+        // directory stays walkable — the bound is the TOTAL, never a
+        // per-grammar count.
+        for (pads, pluses) in [(20, 39), (39, 20), (32, 27)] {
+            assert_eq!(claim_total(pads, pluses), CHECKPOINT_OWNED_BOUND as u64);
+            let root = fresh_dir(&format!("mixed-at-{pads}-{pluses}"));
+            crate::replay_report::record_canonical_package(&root).unwrap();
+            mixed_aliases(&root, pads, pluses);
+            std::fs::write(root.join(CHECKPOINT_DIR).join("notes.txt"), b"foreign").unwrap();
+            assert_eq!(
+                verify_seek(&root, 200).unwrap().exit_code(),
+                0,
+                "{pads} padded + {pluses} plus + 5 canonical = 64 claims stays walkable"
+            );
+        }
+        // ONE past the bound, mixed all three spellings (5 canonical +
+        // 30 padded + 30 plus = 65): typed `AliasFlood`, the FULL count,
+        // exit 3, the established line, both doors byte-identical, and
+        // a READ-ONLY refusal (nothing the directory carries is touched).
+        let root = fresh_dir("mixed-over-one");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        mixed_aliases(&root, 30, 30);
+        let dir = root.join(CHECKPOINT_DIR);
+        let foreign = dir.join("notes.txt");
+        std::fs::write(&foreign, b"foreign").unwrap();
+        let door = verify_seek(&root, 200).unwrap();
+        match &door {
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::AliasFlood { count, max },
+            } => {
+                assert_eq!(*count, CHECKPOINT_OWNED_BOUND + 1);
+                assert_eq!(*max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the mixed flood refuses as AliasFlood typed (got {other:?})"),
+        }
+        assert_eq!(door.exit_code(), 3, "the schema family carries the refusal");
+        assert!(
+            door.output_lines()
+                .contains(&"divergence checkpoint-alias-flood 65 max 64".to_owned()),
+            "the refusal names the exact total: {:?}",
+            door.output_lines()
+        );
+        match ReplaySession::open(&root) {
+            Ok(Err(verdict)) => assert_eq!(
+                verdict.output_lines(),
+                door.output_lines(),
+                "the session door answers the same bytes"
+            ),
+            other => panic!("the session refuses the mixed flood too (got {other:?})"),
+        }
+        // The refused open is READ-ONLY (the adopted rule): the flood,
+        // the canonical set and the foreign name all stand exactly as
+        // they were — the door refuses, it never deletes.
+        assert_eq!(std::fs::read_to_string(&foreign).unwrap(), "foreign");
+        assert_eq!(
+            std::fs::read(dir.join("checkpoint-0300000.bin")).unwrap(),
+            b"pad".to_vec(),
+            "the refused open leaves the flood's own names standing"
+        );
+        assert_eq!(
+            retained_checkpoints(&root),
+            vec![90, 120, 150, 180, 210],
+            "the refused inspection leaves the owned set standing"
+        );
+        assert_eq!(
+            std::fs::read_dir(root.join(CHECKPOINT_DIR))
+                .unwrap()
+                .count(),
+            5 + 60 + 1,
+            "5 owned + 60 aliases + the foreign file survive the refusal untouched"
+        );
+        // FIVE past the bound: the refusal reports the FULL count (69),
+        // never a clipped one (the adopted rule's "report the FULL
+        // count + schema exit 3").
+        let root = fresh_dir("mixed-over-five");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        mixed_aliases(&root, 32, 32);
+        match verify_seek(&root, 200).unwrap() {
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::AliasFlood { count, max },
+            } => {
+                assert_eq!(count, CHECKPOINT_OWNED_BOUND + 5);
+                assert_eq!(max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the five-past flood reports the full total (got {other:?})"),
+        }
+    }
+
+    /// THE AMBIGUITY DIAGNOSTIC IS A CREATION-ORDER FACT'S ABSENCE
+    /// (reversed creation orders): the same three claimant names for
+    /// one tick — the writer's exact spelling beside the zero-padded
+    /// and the explicit-plus alias — created in forward order, in
+    /// swapped order, and with the whole creation sequence REVERSED
+    /// (the canonical name last), refuse `Ambiguous` with the same
+    /// tick and the same sorted claiming-file list, byte-identical
+    /// across the directories: the diagnostic is a set fact (sorted
+    /// claimants, lowest ambiguous tick), never an artifact of the
+    /// order the names were written or the directory walked in.
+    #[test]
+    fn the_ambiguity_diagnostic_survives_reversed_creation_order() {
+        let expected_files = || {
+            vec![
+                "checkpoint-+90.bin".to_owned(),
+                "checkpoint-0090.bin".to_owned(),
+                "checkpoint-90.bin".to_owned(),
+            ]
+        };
+        // Order A (forward): the recorder writes checkpoint-90 first,
+        // then +90, then 0090.
+        let forward = fresh_dir("amb-order-forward");
+        crate::replay_report::record_canonical_package(&forward).unwrap();
+        std::fs::write(
+            forward.join(CHECKPOINT_DIR).join("checkpoint-+90.bin"),
+            b"plus",
+        )
+        .unwrap();
+        std::fs::write(
+            forward.join(CHECKPOINT_DIR).join("checkpoint-0090.bin"),
+            b"padded",
+        )
+        .unwrap();
+        // Order B (swapped aliases): the same content, aliases in the
+        // opposite creation order.
+        let swapped = fresh_dir("amb-order-swapped");
+        crate::replay_report::record_canonical_package(&swapped).unwrap();
+        std::fs::write(
+            swapped.join(CHECKPOINT_DIR).join("checkpoint-0090.bin"),
+            b"padded",
+        )
+        .unwrap();
+        std::fs::write(
+            swapped.join(CHECKPOINT_DIR).join("checkpoint-+90.bin"),
+            b"plus",
+        )
+        .unwrap();
+        // Order C (the whole creation sequence reversed): 0090 first,
+        // +90 next, the canonical exact spelling LAST.
+        let reversed = fresh_dir("amb-order-reversed");
+        crate::replay_report::record_canonical_package(&reversed).unwrap();
+        let canonical_path = checkpoint_path(&reversed, 90);
+        let canonical_bytes = std::fs::read(&canonical_path).unwrap();
+        std::fs::remove_file(&canonical_path).unwrap();
+        std::fs::write(
+            reversed.join(CHECKPOINT_DIR).join("checkpoint-0090.bin"),
+            b"padded",
+        )
+        .unwrap();
+        std::fs::write(
+            reversed.join(CHECKPOINT_DIR).join("checkpoint-+90.bin"),
+            b"plus",
+        )
+        .unwrap();
+        std::fs::write(&canonical_path, canonical_bytes).unwrap();
+        // All three directories refuse the SAME typed fact.
+        let first = match verify_seek(&forward, 90).unwrap() {
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::Ambiguous { tick, files },
+            } => {
+                assert_eq!(tick, 90);
+                assert_eq!(files, expected_files(), "the claimants ride sorted");
+                verify_seek(&forward, 90).unwrap().output_lines()
+            }
+            other => panic!("three claimants refuse as Ambiguous (got {other:?})"),
+        };
+        for (label, root) in [("swapped", &swapped), ("reversed", &reversed)] {
+            match verify_seek(root, 90).unwrap() {
+                SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::Ambiguous { tick, files },
+                } => {
+                    assert_eq!(tick, 90, "{label}: the ambiguous tick stands");
+                    assert_eq!(files, expected_files(), "{label}: the sorted list stands");
+                }
+                other => panic!("{label}: the reversal refuses as Ambiguous (got {other:?})"),
+            }
+            assert_eq!(
+                verify_seek(root, 90).unwrap().output_lines(),
+                first,
+                "{label}: the refusal bytes are identical to the forward order"
+            );
+        }
+    }
+
+    /// THE OWNED-OVERFLOW AND THE ALIAS FLOOD ARE DISTINCT PATHS (the
+    /// adopted precedence: owned flood precedes alias flood, then
+    /// ambiguity): at 64 owned names the directory stands (both
+    /// counts exactly at the bound); ONE alias past carries the SAME
+    /// 64-owned directory into `AliasFlood` — the alias arm decides
+    /// with the owned population AT the bound; ONE more OWNED name
+    /// carries it into `OwnedFlood` — a different class, a different
+    /// refusal line, with the identical total claim count (65) that
+    /// the alias arm also saw. The classes never blur: identical
+    /// counts, distinct paths, owned priority when both ride.
+    #[test]
+    fn the_owned_overflow_and_the_alias_flood_are_distinct_paths() {
+        let owned_flood = |root: &Path, count: u64| {
+            for tick in 1_000_000u64..1_000_000 + count {
+                std::fs::write(
+                    root.join(CHECKPOINT_DIR)
+                        .join(format!("checkpoint-{tick}.bin")),
+                    b"owned",
+                )
+                .unwrap();
+            }
+        };
+        // AT the bound on BOTH counts (5 + 59 owned = 64 owned, 64
+        // loose): walkable — neither arm decides at equality.
+        let at = fresh_dir("owned-at-both");
+        crate::replay_report::record_canonical_package(&at).unwrap();
+        owned_flood(&at, CHECKPOINT_OWNED_BOUND as u64 - 5);
+        assert_eq!(
+            verify_seek(&at, 200).unwrap().exit_code(),
+            0,
+            "64 owned names, 64 claims: neither flood arm decides at the bound"
+        );
+        // ONE ALIAS past (owned stays 64, claims 65): the ALIAS path.
+        let alias_arm = fresh_dir("owned-at-alias-over");
+        crate::replay_report::record_canonical_package(&alias_arm).unwrap();
+        owned_flood(&alias_arm, CHECKPOINT_OWNED_BOUND as u64 - 5);
+        std::fs::write(
+            alias_arm
+                .join(CHECKPOINT_DIR)
+                .join("checkpoint-0300000.bin"),
+            b"the one past",
+        )
+        .unwrap();
+        let alias_refusal = verify_seek(&alias_arm, 200).unwrap();
+        match &alias_refusal {
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::AliasFlood { count, max },
+            } => {
+                assert_eq!(*count, CHECKPOINT_OWNED_BOUND + 1);
+                assert_eq!(*max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the alias arm decides with owned AT the bound (got {other:?})"),
+        }
+        assert_eq!(alias_refusal.exit_code(), 3);
+        // ONE OWNED name past (owned 65, claims 65 — the SAME total):
+        // the OWNED path — a distinct class naming itself, not the
+        // alias class the same count wore in the directory above.
+        let owned_arm = fresh_dir("owned-over");
+        crate::replay_report::record_canonical_package(&owned_arm).unwrap();
+        owned_flood(&owned_arm, CHECKPOINT_OWNED_BOUND as u64 - 4);
+        let owned_refusal = verify_seek(&owned_arm, 200).unwrap();
+        match &owned_refusal {
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::OwnedFlood { count, max },
+            } => {
+                assert_eq!(*count, CHECKPOINT_OWNED_BOUND + 1);
+                assert_eq!(*max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the owned arm refuses as OwnedFlood typed (got {other:?})"),
+        }
+        assert_eq!(owned_refusal.exit_code(), 3);
+        // The paths print apart (the refusal lines name their classes —
+        // the identical 65/64 numbers never blur them).
+        let alias_line = alias_refusal
+            .output_lines()
+            .into_iter()
+            .find(|line| line.starts_with("divergence checkpoint-"))
+            .unwrap();
+        let owned_line = owned_refusal
+            .output_lines()
+            .into_iter()
+            .find(|line| line.starts_with("divergence checkpoint-"))
+            .unwrap();
+        assert_eq!(alias_line, "divergence checkpoint-alias-flood 65 max 64");
+        assert_eq!(owned_line, "divergence checkpoint-owned-flood 65 max 64");
+        // Ambiguity stands BEHIND both flood arms (the adopted
+        // precedence): a directory carrying both a duplicate-tick pair
+        // and a past-bound loose population reports the FLOOD, never
+        // the ambiguity the flood directory also carries.
+        let both = fresh_dir("flood-over-ambiguity");
+        crate::replay_report::record_canonical_package(&both).unwrap();
+        std::fs::write(
+            both.join(CHECKPOINT_DIR).join("checkpoint-+90.bin"),
+            b"plus",
+        )
+        .unwrap();
+        for tick in 300_000u64..300_000 + CHECKPOINT_OWNED_BOUND as u64 - 4 {
+            std::fs::write(
+                both.join(CHECKPOINT_DIR)
+                    .join(format!("checkpoint-0{tick}.bin")),
+                b"pad",
+            )
+            .unwrap();
+        }
+        assert!(
+            matches!(
+                verify_seek(&both, 90).unwrap(),
+                SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::AliasFlood { .. }
+                }
+            ),
+            "the alias flood is typed BEFORE the ambiguity scan (the adopted precedence)"
+        );
+    }
+
+    /// BEYOND-REPORT NAMES COUNT FOR INSPECTION AND NEVER SERVE (the
+    /// two layers' distinct accounting for stale names, in the ALIAS
+    /// spelling the stale battery carried only as an owned name): the
+    /// LISTING layer is report-agnostic — every loose name counts
+    /// toward the bound, in range or past the total; the SERVING layer
+    /// never lets a beyond-total name serve (the horizon is the
+    /// report's total) or be advertised; the CLEANUP law owns the
+    /// exact spellings only — an alias-stale survives the reset while
+    /// an owned-stale does not. One beyond-report alias past the
+    /// 64-claim directory refuses the doors: a name that can NEVER
+    /// serve can still close the door (bounded inspection is a
+    /// directory fact, not a serving-reachability fact).
+    #[test]
+    fn beyond_report_names_count_for_inspection_and_never_serve() {
+        let root = fresh_dir("beyond-report-count");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        let dir = root.join(CHECKPOINT_DIR);
+        std::fs::write(dir.join("notes.txt"), b"foreign").unwrap();
+        // 58 IN-RANGE distinct padded aliases (claims 63) + ONE
+        // beyond-total padded alias (tick 240 past the report's 210):
+        // 64 claims — walkable.
+        for tick in 1u64..1 + 58 {
+            std::fs::write(dir.join(format!("checkpoint-0{tick}.bin")), b"pad").unwrap();
+        }
+        let stale_alias = dir.join("checkpoint-0000240.bin");
+        std::fs::write(&stale_alias, b"beyond the total").unwrap();
+        assert_eq!(
+            verify_seek(&root, 200).unwrap().exit_code(),
+            0,
+            "64 claims (59 in-range names + the beyond-total alias) walk"
+        );
+        // The serving half: the beyond-total alias is never advertised
+        // and never serves — the boundaries stay the recorder's five,
+        // and the seek to the exact total anchors on the IN-RANGE
+        // boundary 210 (the horizon serves; the beyond-total name
+        // rides no answer).
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the directory admits (the beyond-total alias is unreachable, not a refusal)");
+        assert_eq!(session.boundaries(), &[90, 120, 150, 180, 210]);
+        let at_total = session.seek(210).unwrap();
+        assert_eq!(at_total.exit_code(), 0);
+        assert!(
+            at_total
+                .output_lines()
+                .contains(&"from-checkpoint 210".to_owned()),
+            "the horizon boundary serves the total: {:?}",
+            at_total.output_lines()
+        );
+        // The listing half: the beyond-total name COUNTED toward the
+        // bound (the listing carries no report knowledge) — one more
+        // beyond-total alias crosses 64 and closes BOTH doors typed.
+        std::fs::write(dir.join("checkpoint-0000241.bin"), b"one past").unwrap();
+        let door = verify_seek(&root, 200).unwrap();
+        assert!(
+            matches!(
+                door,
+                SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::AliasFlood { count: 65, max: 64 }
+                }
+            ),
+            "a name that can never serve still counts at the listing layer: {door:?}"
+        );
+        match ReplaySession::open(&root) {
+            Ok(Err(verdict)) => assert_eq!(verdict.output_lines(), door.output_lines()),
+            other => panic!("the session closes on the beyond-total count too (got {other:?})"),
+        }
+        // The cleanup half (separate from both): the reset owns the
+        // EXACT spellings and nothing else — the beyond-total ALIAS
+        // spellings survive it (with the foreign name), while the
+        // recorder's own names clear. The stale law keeps owned
+        // beyond-total spellings deletable (the owned variant is
+        // pinned by the stale battery); alias preservation is spelling
+        // law, never range law.
+        reset_checkpoint_dir(&root).unwrap();
+        assert!(
+            stale_alias.exists(),
+            "the reset never deletes alias spellings, in range or beyond the report"
+        );
+        assert!(
+            dir.join("checkpoint-0000241.bin").exists(),
+            "the flood's beyond-total aliases survive too (cleanup never consults the bound)"
+        );
+        assert!(dir.join("notes.txt").exists(), "the foreign name survives");
+        assert_eq!(
+            retained_checkpoints(&root),
+            Vec::<u64>::new(),
+            "the cleanup cleared every owned spelling (the recording's own set)"
+        );
+    }
+
+    /// THE RETAINED SET MEASURED AT RECORD, CLEANUP AND INSPECTION AS
+    /// THREE SEPARATE OBSERVABLES (the ruling's separation, the
+    /// WASHER LAW carried): on ONE poisoned directory — the canonical
+    /// five beside a 70-name alias flood, a beyond-report owned stale
+    /// name, a foreign file and a subdirectory — the three paths give
+    /// three independently measured answers: INSPECTION refuses the
+    /// whole directory typed (71 claims past 64), READ-ONLY; RECORD
+    /// (the recorder's own path: reset, record, prune) never consults
+    /// the door — it rebuilds its five-boundary retained set THROUGH
+    /// the refused directory and preserves every name it does not own;
+    /// CLEANUP (the reset alone) clears ALL owned spellings — measured
+    /// with SEVENTY owned names, past the inspection bound — because
+    /// its walk is total by necessity. THE WASHER LAW (recorded,
+    /// measured, never inferred): the inspection path's 64 bound
+    /// bounds the LISTING SURFACE at the doors by construction; the
+    /// record and cleanup paths carry their OWN accounting (full
+    /// walks — 70 removals measured, a 71-claim record measured) and
+    /// NO whole-inventory boundedness claim rides the inspection path.
+    #[test]
+    fn the_retained_set_is_measured_at_record_cleanup_and_inspection_separately() {
+        // One poison recipe, applied fresh to each path's directory.
+        let poison = |root: &Path| {
+            crate::replay_report::record_canonical_package(root).unwrap();
+            let dir = root.join(CHECKPOINT_DIR);
+            for tick in 300_000u64..300_000 + 65 {
+                std::fs::write(dir.join(format!("checkpoint-0{tick}.bin")), b"alias").unwrap();
+            }
+            std::fs::write(
+                checkpoint_path(root, 240),
+                std::fs::read(checkpoint_path(root, 210)).unwrap(),
+            )
+            .unwrap();
+            std::fs::write(dir.join("notes.txt"), b"foreign").unwrap();
+            std::fs::create_dir_all(dir.join("subdir")).unwrap();
+        };
+        // 1 — INSPECTION measures the refusal (the whole-directory
+        // claim total: 5 canonical + 65 aliases + the beyond-total
+        // OWNED name loose-parses too = 71), and the refusal is
+        // READ-ONLY on everything it refuses.
+        let inspection = fresh_dir("three-way-inspection");
+        poison(&inspection);
+        let door = verify_seek(&inspection, 200).unwrap();
+        assert!(
+            matches!(
+                door,
+                SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::AliasFlood { count: 71, max: 64 }
+                }
+            ),
+            "the listing counts the WHOLE directory, owned spellings included: {door:?}"
+        );
+        match ReplaySession::open(&inspection) {
+            Ok(Err(verdict)) => assert_eq!(verdict.output_lines(), door.output_lines()),
+            other => panic!("the session refuses the same inventory (got {other:?})"),
+        }
+        let dir = inspection.join(CHECKPOINT_DIR);
+        assert!(
+            dir.join("subdir").is_dir()
+                && std::fs::read_to_string(dir.join("notes.txt")).unwrap() == "foreign"
+                && checkpoint_path(&inspection, 240).exists()
+                && retained_checkpoints(&inspection) == vec![90, 120, 150, 180, 210, 240],
+            "the refused inspection touched nothing (read-only refusal — even the \
+             stale name's OWNED spelling stands in the listing)"
+        );
+        // 2 — RECORD measures its own retained set THROUGH the refused
+        // directory: the recorder never consults the doors, rebuilds
+        // exactly the CHECKPOINT_RETENTION boundaries, clears the
+        // beyond-total owned name at its reset, and PRESERVES every
+        // alias and foreign name (cleanup semantics preserved at the
+        // record path).
+        let record = fresh_dir("three-way-record");
+        poison(&record);
+        crate::replay_report::record_canonical_package(&record)
+            .expect("the record path answers where the doors refuse (separate accounting)");
+        assert_eq!(
+            retained_checkpoints(&record),
+            vec![90, 120, 150, 180, 210],
+            "the RECORD path's retained set is its own retention (measured, not the doors' verdict)"
+        );
+        assert_eq!(
+            CHECKPOINT_RETENTION, 5,
+            "the record-side retained count IS the retention bound"
+        );
+        let dir = record.join(CHECKPOINT_DIR);
+        assert!(
+            !checkpoint_path(&record, 240).exists(),
+            "the record's reset owns the beyond-total OWNED spelling"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .filter(|entry| {
+                    entry
+                        .as_ref()
+                        .unwrap()
+                        .file_name()
+                        .to_str()
+                        .unwrap()
+                        .starts_with("checkpoint-0300")
+                })
+                .count(),
+            65,
+            "the record path preserved all 65 aliases (it never deletes what it does not own)"
+        );
+        assert!(dir.join("notes.txt").exists() && dir.join("subdir").is_dir());
+        // And the doors STILL refuse after the record (the paths stay
+        // independent: the record's success never reopens the listing
+        // surface — 5 owned + 65 preserved aliases = 70 claims).
+        assert!(
+            matches!(
+                verify_seek(&record, 200).unwrap(),
+                SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::AliasFlood { count: 70, max: 64 }
+                }
+            ),
+            "the record path never laundered the refused inventory"
+        );
+        // 3 — CLEANUP measures a TOTAL walk: SEVENTY owned names —
+        // past the inspection bound, a directory the doors refuse with
+        // OwnedFlood — clear completely under the reset, because the
+        // cleanup's accounting is bounded by NOTHING except the
+        // directory itself. Foreign and alias names survive.
+        let cleanup = fresh_dir("three-way-cleanup");
+        crate::replay_report::record_canonical_package(&cleanup).unwrap();
+        let dir = cleanup.join(CHECKPOINT_DIR);
+        for boundary in [90u64, 120, 150, 180, 210] {
+            std::fs::remove_file(checkpoint_path(&cleanup, boundary)).unwrap();
+        }
+        for tick in 1_000_000u64..1_000_000 + 70 {
+            std::fs::write(dir.join(format!("checkpoint-{tick}.bin")), b"owned").unwrap();
+        }
+        std::fs::write(dir.join("checkpoint-01234567.bin"), b"alias").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"foreign").unwrap();
+        assert!(
+            matches!(
+                verify_seek(&cleanup, 1).unwrap(),
+                SeekVerdict::Checkpoint {
+                    detail: CheckpointRefusal::OwnedFlood { count: 70, max: 64 }
+                }
+            ),
+            "inspection refuses this directory (70 owned past the bound)…"
+        );
+        reset_checkpoint_dir(&cleanup).unwrap();
+        assert_eq!(
+            retained_checkpoints(&cleanup),
+            Vec::<u64>::new(),
+            "…while CLEANUP walks and clears all SEVENTY (the inspection bound does NOT carry the cleanup path)"
+        );
+        assert!(
+            dir.join("checkpoint-01234567.bin").exists() && dir.join("notes.txt").exists(),
+            "the cleanup keeps what it does not own"
+        );
+    }
 }
