@@ -332,6 +332,18 @@ fn peak_resident_kib() -> Option<u64> {
     })
 }
 
+fn host_peak_label() -> String {
+    peak_resident_kib().map_or_else(|| "unavailable".into(), |peak| peak.to_string())
+}
+
+fn device_note(gpu_name: &str, device_type: &str) -> &'static str {
+    if gpu_name.contains("llvmpipe") || device_type == "cpu" {
+        "software device"
+    } else {
+        "non-software device"
+    }
+}
+
 fn evidence_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("STREET_EVIDENCE_DIR").map(std::path::PathBuf::from)
 }
@@ -594,10 +606,10 @@ type LadderFact = (String, String);
 
 /// The PRINTED-NEVER-PINNED class (the E2 law): wall-clock attach,
 /// the fence-wait counter, and the host peak are run-dependent
-/// software-device observables — reported in the evidence JSON, never
+/// observables — reported in the evidence JSON, never
 /// compared pass-to-pass.
 const PRINT_ONLY_FACT_KEYS: [&str; 3] = [
-    "rung1_attach_wall_ms_software",
+    "rung1_attach_wall_ms",
     "rung1_upload_wait_ns_delta",
     "host_peak_kib",
 ];
@@ -641,6 +653,45 @@ fn run_ladder(app: &mut ShellApp, tag: &str) -> Vec<LadderFact> {
             cooked.artifact_bytes, cooked.manifest_bytes
         ),
     );
+
+    // ---- identical visibility: a pose that CANNOT see lot 2 ----
+    // (the selection is deterministic: the first candidate pose whose
+    // lot-2 bounds are GUARANTEED outside the frame)
+    let excl_candidates = [
+        ("east-look", aim_at([22.0, 2.5, 3.0], [44.0, 2.0, 3.4])),
+        ("down-row-west", aim_at([38.0, 1.8, 5.0], [4.0, 2.2, 1.0])),
+    ];
+    let excl = excl_candidates
+        .iter()
+        .find(|(_, aim)| lot_outside_frame(*aim, 2))
+        .expect("a candidate pose must exclude lot 2 (the ladder's visibility law)");
+    let excl_aim = excl.1;
+    // Finish the independent reference before the ladder takes the window.
+    // Windows swapchains cannot share this native window concurrently.
+    // The all-resident reference at the SAME pose: a fresh renderer
+    // over the full row, its textures loaded from the SAME retained
+    // cooked identities (the real-files story, one source).
+    let mut reference_renderer = fresh_renderer(app);
+    let (mut reference_scene, reference_plan) = product_scene_excluded(&[], false);
+    reference_scene.textures = reference_plan
+        .iter()
+        .map(|&i| loaded_from_cooked(&cooked, i))
+        .collect();
+    reference_renderer
+        .attach_program_experimental(reference_scene, PerMaterialSamplers)
+        .expect("the all-resident reference attaches");
+    for _ in 0..2 {
+        let _ = submit_product_frame(&mut reference_renderer, app, excl_aim, false);
+    }
+    let reference_excl =
+        submit_product_frame(&mut reference_renderer, app, excl_aim, true).expect("draws");
+    assert_eq!(
+        reference_renderer.stats().validation_errors,
+        0,
+        "reference validation: {:?}",
+        reference_renderer.stats().recent_validation
+    );
+    drop(reference_renderer);
 
     let mut renderer = fresh_renderer(app);
     let (gpu_name, device_type, api_version) = hardware_of(&renderer);
@@ -708,6 +759,16 @@ fn run_ladder(app: &mut ShellApp, tag: &str) -> Vec<LadderFact> {
     );
     fact(
         &mut facts,
+        "rung1_descriptor_writes",
+        (after.descriptor_writes - before.descriptor_writes).to_string(),
+    );
+    fact(
+        &mut facts,
+        "rung1_upload_submits",
+        (after.upload_submits - before.upload_submits).to_string(),
+    );
+    fact(
+        &mut facts,
         "rung1_staging_delta",
         (after.staging_pool_bytes - before.staging_pool_bytes).to_string(),
     );
@@ -718,7 +779,7 @@ fn run_ladder(app: &mut ShellApp, tag: &str) -> Vec<LadderFact> {
     );
     fact(
         &mut facts,
-        "rung1_attach_wall_ms_software",
+        "rung1_attach_wall_ms",
         format!("{attach_ms:.3}"),
     );
     assert!(
@@ -730,36 +791,7 @@ fn run_ladder(app: &mut ShellApp, tag: &str) -> Vec<LadderFact> {
         "the resident census never drops below the device floor"
     );
 
-    // ---- identical visibility: a pose that CANNOT see lot 2 ----
-    // (the selection is deterministic: the first candidate pose whose
-    // lot-2 bounds are GUARANTEED outside the frame)
-    let excl_candidates = [
-        ("east-look", aim_at([22.0, 2.5, 3.0], [44.0, 2.0, 3.4])),
-        ("down-row-west", aim_at([38.0, 1.8, 5.0], [4.0, 2.2, 1.0])),
-    ];
-    let excl = excl_candidates
-        .iter()
-        .find(|(_, aim)| lot_outside_frame(*aim, 2))
-        .expect("a candidate pose must exclude lot 2 (the ladder's visibility law)");
-    let excl_aim = excl.1;
     let post_excl = submit_product_frame(&mut renderer, app, excl_aim, true).expect("draws");
-    // The all-resident reference at the SAME pose: a fresh renderer
-    // over the full row, its textures loaded from the SAME retained
-    // cooked identities (the real-files story, one source).
-    let mut reference_renderer = fresh_renderer(app);
-    let (mut reference_scene, reference_plan) = product_scene_excluded(&[], false);
-    reference_scene.textures = reference_plan
-        .iter()
-        .map(|&i| loaded_from_cooked(&cooked, i))
-        .collect();
-    reference_renderer
-        .attach_program_experimental(reference_scene, PerMaterialSamplers)
-        .expect("the all-resident reference attaches");
-    for _ in 0..2 {
-        let _ = submit_product_frame(&mut reference_renderer, app, excl_aim, false);
-    }
-    let reference_excl =
-        submit_product_frame(&mut reference_renderer, app, excl_aim, true).expect("draws");
     assert_eq!(
         post_excl.bytes, reference_excl.bytes,
         "the identical-visibility law: at the same pose with lot 2 \
@@ -791,6 +823,16 @@ fn run_ladder(app: &mut ShellApp, tag: &str) -> Vec<LadderFact> {
             &mut facts,
             &format!("{rung}_descriptor_delta"),
             (after.descriptor_sets - before.descriptor_sets).to_string(),
+        );
+        fact(
+            &mut facts,
+            &format!("{rung}_descriptor_writes"),
+            (after.descriptor_writes - before.descriptor_writes).to_string(),
+        );
+        fact(
+            &mut facts,
+            &format!("{rung}_upload_submits"),
+            (after.upload_submits - before.upload_submits).to_string(),
         );
         assert!(delta > 0, "every further departure releases bytes");
     }
@@ -860,20 +902,13 @@ fn run_ladder(app: &mut ShellApp, tag: &str) -> Vec<LadderFact> {
         renderer.stats().recent_validation
     );
     fact(&mut facts, "validation_errors", "0".into());
-    fact(
-        &mut facts,
-        "host_peak_kib",
-        peak_resident_kib().unwrap_or(0).to_string(),
-    );
+    fact(&mut facts, "host_peak_kib", host_peak_label());
 
     // The machine-readable result line + evidence (timings labeled
-    // SOFTWARE-DEVICE; the comparison facts never carry them).
+    // by the actual device class; the comparison facts never carry them).
     let adapter = format!("{gpu_name} — {device_type}, Vulkan {api_version}");
     println!("PRODUCT: ladder {tag}: adapter {adapter}");
-    println!(
-        "PRODUCT: ladder {tag} host peak {} KiB",
-        peak_resident_kib().unwrap_or(0)
-    );
+    println!("PRODUCT: ladder {tag} host peak {} KiB", host_peak_label());
     let _ = write_evidence(
         &format!("result-product-ladder-{tag}.json"),
         format!(
@@ -891,7 +926,7 @@ fn run_ladder(app: &mut ShellApp, tag: &str) -> Vec<LadderFact> {
                 ),
                 (
                     "device_note",
-                    json_str("software device (llvmpipe) — software timings")
+                    json_str(device_note(&gpu_name, &device_type))
                 ),
                 (
                     "facts",
@@ -939,8 +974,8 @@ fn the_lot_residency_ladder_measures_departure_against_the_all_resident_referenc
          printed-never-pinned class is excluded by name)"
     );
     println!(
-        "PRODUCT: ladder determinism: {} facts, pass A == pass B",
-        pass_a.len()
+        "PRODUCT: ladder determinism: {} comparable facts, pass A == pass B",
+        deterministic_facts(&pass_a).len()
     );
 }
 
@@ -1079,6 +1114,14 @@ fn the_check_expansion_covers_occluding_props_door_access_and_adjacent_lots() {
     }
     let plain_frame =
         submit_product_frame(&mut renderer, &mut app, occlusion_pose, true).expect("draws");
+
+    assert_eq!(
+        renderer.stats().validation_errors,
+        0,
+        "plain row validation: {:?}",
+        renderer.stats().recent_validation
+    );
+    drop(renderer);
 
     // ---- the props scene at the same pose ----
     // (a fresh renderer: one live scene per renderer — the demo's
@@ -1371,7 +1414,7 @@ fn the_check_expansion_covers_occluding_props_door_access_and_adjacent_lots() {
         ("adapter", json_str(&adapter)),
         (
             "device_note",
-            json_str("software device (llvmpipe) — software timings"),
+            json_str(device_note(&gpu_name, &device_type)),
         ),
         (
             "build",
@@ -1389,7 +1432,7 @@ fn the_check_expansion_covers_occluding_props_door_access_and_adjacent_lots() {
         ("adjacent_lots_checked", adjacent_checked.to_string()),
         ("validation_errors", "0".into()),
         (
-            "timings_software_device",
+            "timings",
             json_str(&format!(
                 "cpu_ms {{\"p50\":{cpu_p50:.2},\"p99\":{cpu_p99:.2}}}, gpu {gpu_tail}"
             )),
@@ -1403,7 +1446,7 @@ fn the_check_expansion_covers_occluding_props_door_access_and_adjacent_lots() {
          close 1 lot; validation 0; host peak {} KiB",
         changed.len(),
         occluded_sign_pixels,
-        peak_resident_kib().unwrap_or(0)
+        host_peak_label()
     );
 }
 
@@ -2479,27 +2522,23 @@ mod sign_edit_matrix {
         let pre_path = write_evidence_ppm("signedit-pre-overview", &pre);
         let post_path = write_evidence_ppm("signedit-post-overview", &post);
         let restored_path = write_evidence_ppm("signedit-restored-overview", &restored_frame);
-        let software = gpu_name.contains("llvmpipe") || device_type == "cpu";
         let result = json_obj(&[
             ("workload", json_str("sign-edit-survival-matrix")),
             ("adapter", json_str(&format!("{gpu_name} — {device_type}"))),
             (
                 "device_note",
-                json_str(if software {
-                    "software device (llvmpipe) — software timings"
-                } else {
-                    "non-software device"
-                }),
+                json_str(device_note(&gpu_name, &device_type)),
             ),
             ("changed_overview", changed.len().to_string()),
             ("changed_on_lot2_sign", on_sign2.to_string()),
             ("changed_on_lot4_sign", on_sign4.to_string()),
-            ("unchanged_outside_bands", "law".into()),
+            ("unchanged_outside_bands", outside.is_empty().to_string()),
+            ("changed_outside_bands", outside.len().to_string()),
             ("neighbour_sign_lots_verified", "3".into()),
             ("restored_frame", json_str("byte-identical")),
             ("validation_errors", "0".into()),
             (
-                "timings_software_device",
+                "timings",
                 json_str(&format!("capture_ms {:?}", {
                     let mut t = timings.clone();
                     t.sort_unstable();
@@ -2526,7 +2565,7 @@ mod sign_edit_matrix {
             changed.len(),
             on_sign2,
             on_sign4,
-            peak_resident_kib().unwrap_or(0)
+            host_peak_label()
         );
         fs::remove_dir_all(&root).expect("the disposable scratch is removed");
     }
