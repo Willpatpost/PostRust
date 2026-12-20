@@ -4429,9 +4429,9 @@ mod active_sign_coldstart {
     /// on its attach set (two doors naming one identity is ambiguity,
     /// and ambiguity refuses — fail closed).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    struct Assignment {
-        definition: u64,
-        reference: AssetRef,
+    pub(super) struct Assignment {
+        pub(super) definition: u64,
+        pub(super) reference: AssetRef,
     }
 
     /// THE RECOVERY LAW — the lane's whole claim, in five steps, all
@@ -4440,7 +4440,7 @@ mod active_sign_coldstart {
     /// caller supplies a reference, a binding remembered from
     /// authoring, a file walk, or session state; `None` means the
     /// project does not name exactly one active sign for this object.
-    fn recover_active_sign(project: &ProjectService, object: u64) -> Option<Assignment> {
+    pub(super) fn recover_active_sign(project: &ProjectService, object: u64) -> Option<Assignment> {
         let document = project.document();
         let held = document.objects().iter().find(|held| held.id == object)?;
         let definition = document.definition_with(held.definition?)?;
@@ -5343,6 +5343,1058 @@ mod active_sign_coldstart {
         println!(
             "STREET-SIG-CONTROL re-instation=caught pre-edit=caught binding-level=caught \
              upward-pass=confirmed"
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+}
+
+// ===================================================================
+// EXPERIENCE-CONNECT — one complete experience flow through the
+// assignment door, driven identically from the scripted surface and
+// the human surface, saved and reopened in a fresh session, and
+// drawn at the pod's real viewing resolution.
+//
+// THE FLOW. A generated sign face (the row's own art) binds to an
+// object through the ONE shared command `ProjectService::bind_sign`
+// — the composition the active-sign cold-start battery proved, now
+// owned by the service: mint the single-reference definition named
+// "<object name> sign" through the composition boundary (the D2A law
+// gates the newly introduced reference), then switch the object's
+// instance pointer in its own journaled revision. The scripted
+// client (`--app bind-sign`) and the human (the hub's bind form,
+// witnessed by the lib battery) drive THAT command; this module
+// proves (1) the flow's service-level truth across a genuine fresh
+// reopen, (2) the scripted arm and the shared command produce the
+// SAME binding witness, and (3) at 1280×720 — Night Market's own
+// viewing resolution — the reopened project's ACTIVE assignment is
+// what draws: visible at the arrival pose with its lettering
+// resolving, the rebind's pixels CONTAINED to the bound lot's band,
+// zero pixels changed at a look-away pose, a wet ground reflecting
+// the row, and the wet-capable program drawing the legacy (dry)
+// truth BYTE-IDENTICALLY until a frame asks for wet.
+//
+// THE CONTROLS. The look-away frame (every lot behind the camera):
+// the rebind changes ZERO pixels there — the changed-pixel claim is
+// non-vacuous only because the uniform control holds. The legacy
+// reference: an independent attach of the same store-bound row with
+// `ground: None` (the street's historical shape) captures
+// byte-identical to the wet-capable program's dry frames — the
+// GroundPlan is inert data until `SceneFrame.wet` asks for it.
+//
+// The pixel claims are DEVICE MEASUREMENTS on the driven adapter
+// (software-labeled via `device_note` when the adapter is lavapipe),
+// captured with the battery's UNCHANGED capture machinery at the
+// window's real extent; the reflection and lettering bars are
+// calibrated from this pod's measured runs (inferred-from-measurement
+// thresholds, not analytic laws). The store is the ONLY texture
+// source: every bound byte below is read back through the reopened
+// project's own recovery law — never a remembered binding.
+// ===================================================================
+
+mod experience_connect {
+    use std::collections::HashSet;
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+
+    use super::active_sign_coldstart::recover_active_sign;
+    use super::sign_edit_matrix::{
+        Identity, LotArt, SHARED_SLOTS, bind_store_textures, cook_source, recorded_refs,
+        scratch_root, sign_asset, store_textures,
+    };
+    use super::*;
+
+    use engine_renderer::{GroundPlan, GroundRole, WetFrame};
+    use engine_slice::app::{AssetDurability, ProjectService};
+    use engine_slice::math::{camera_rotation, camera_view, mul, perspective};
+
+    /// The pod's real viewing resolution — Night Market's own SIZE
+    /// (the street batteries' 256×256 analysis frames stay what they
+    /// are; this flow is witnessed at the resolution a human sees).
+    const VIEW_SIZE: (u32, u32) = (1280, 720);
+
+    /// The flow's rebind: lot 2's sign switches onto lot 3's OWN
+    /// generated face — a different EXISTING identity, no new art.
+    const REBIND_LOT: usize = 2;
+    const FACE_TAKE: usize = 3;
+
+    // ---- the projection machinery AT AN ARBITRARY EXTENT ----
+    // `common/street.rs` stays byte-frozen (three batteries share its
+    // 256 law); these are its shape generalized to the window extent,
+    // the same house math (`FOV_Y`, `NEAR`, `FAR`, true aspect) at
+    // the viewing resolution.
+
+    fn view_proj_at(aim: street::Aim, size: (u32, u32)) -> engine_slice::math::Mat4 {
+        mul(
+            &perspective(
+                street::FOV_Y,
+                size.0 as f32 / size.1 as f32,
+                street::NEAR,
+                street::FAR,
+            ),
+            &camera_view(aim.eye, aim.yaw, aim.pitch, 0.0),
+        )
+    }
+
+    /// The pixel's center ray at the given extent (the mirror of
+    /// `street::pixel_ray` with the window's true aspect).
+    fn pixel_ray_at(aim: street::Aim, size: (u32, u32), pixel: (u32, u32)) -> [f32; 3] {
+        let ndc_x = 2.0 * (pixel.0 as f32 + 0.5) / size.0 as f32 - 1.0;
+        let ndc_y = 1.0 - 2.0 * (pixel.1 as f32 + 0.5) / size.1 as f32;
+        let aspect = size.0 as f32 / size.1 as f32;
+        let ray_camera = [
+            ndc_x * aspect / street::focal(),
+            ndc_y / street::focal(),
+            -1.0,
+        ];
+        let rotation = camera_rotation(aim.yaw, aim.pitch, 0.0);
+        [
+            rotation[0][0] * ray_camera[0]
+                + rotation[1][0] * ray_camera[1]
+                + rotation[2][0] * ray_camera[2],
+            rotation[0][1] * ray_camera[0]
+                + rotation[1][1] * ray_camera[1]
+                + rotation[2][1] * ray_camera[2],
+            rotation[0][2] * ray_camera[0]
+                + rotation[1][2] * ray_camera[1]
+                + rotation[2][2] * ray_camera[2],
+        ]
+    }
+
+    /// The analytic sign-band UV of one pixel at the given extent
+    /// (the mirror of `street::sign_uv_lot`).
+    fn sign_uv_at(
+        lot_x: f32,
+        aim: street::Aim,
+        size: (u32, u32),
+        pixel: (u32, u32),
+    ) -> Option<[f32; 2]> {
+        let ray = pixel_ray_at(aim, size, pixel);
+        if ray[2] >= 0.0 {
+            return None;
+        }
+        let distance = -aim.eye[2] / ray[2];
+        if distance <= 0.0 {
+            return None;
+        }
+        let hit_x = aim.eye[0] + distance * ray[0];
+        let hit_y = aim.eye[1] + distance * ray[1];
+        let u = (hit_x - (lot_x - SHOP_FRONT_HALF_WIDTH)) * 0.25;
+        let v = (hit_y - SHOP_SIGN_BOTTOM) * 2.5;
+        ((0.0..=2.0).contains(&u) && (0.0..=2.0).contains(&v)).then_some([u, v])
+    }
+
+    /// Every pixel whose center ray hits the band (the containment
+    /// set — the full hit set, ring included, the C3 law's shape).
+    fn band_pixels_at(lot_x: f32, aim: street::Aim) -> Vec<((u32, u32), [f32; 2])> {
+        let mut pixels = Vec::new();
+        for y in 0..VIEW_SIZE.1 {
+            for x in 0..VIEW_SIZE.0 {
+                if let Some(uv) = sign_uv_at(lot_x, aim, VIEW_SIZE, (x, y)) {
+                    pixels.push(((x, y), uv));
+                }
+            }
+        }
+        pixels
+    }
+
+    /// The 4-neighbour dilation at the viewing extent (the
+    /// containment law's +1 boundary allowance).
+    fn dilate_view(pixels: &[((u32, u32), [f32; 2])]) -> HashSet<(u32, u32)> {
+        let mut set = HashSet::new();
+        for ((x, y), _) in pixels {
+            for (dx, dy) in [(0_i64, 0_i64), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (*x as i64 + dx, *y as i64 + dy);
+                if nx >= 0 && ny >= 0 && (nx as u32) < VIEW_SIZE.0 && (ny as u32) < VIEW_SIZE.1 {
+                    set.insert((nx as u32, ny as u32));
+                }
+            }
+        }
+        set
+    }
+
+    fn changed_view(a: &CapturedFrame, b: &CapturedFrame) -> Vec<(u32, u32)> {
+        assert_eq!(a.bytes.len(), b.bytes.len(), "the captures share a size");
+        let (w, h) = VIEW_SIZE;
+        assert_eq!(a.bytes.len(), (w * h * 4) as usize, "the RGBA8 capture law");
+        assert_eq!(
+            (a.width, a.height),
+            VIEW_SIZE,
+            "the capture took the window extent"
+        );
+        (0..(w * h) as usize)
+            .filter(|&index| a.bytes[index * 4..index * 4 + 4] != b.bytes[index * 4..index * 4 + 4])
+            .map(|index| ((index as u32) % w, (index as u32) / w))
+            .collect()
+    }
+
+    /// The texel-boundary margin of one sign-band UV (the safe-pixel
+    /// sampler's own axis law, at the sign extent).
+    fn texel_margin(uv: [f32; 2]) -> f32 {
+        let axis = |value: f32, extent: u32| {
+            let texel_space = value * extent as f32 - 0.5;
+            0.5 - (texel_space - texel_space.round()).abs()
+        };
+        axis(uv[0], SIGN_EXTENT.0).min(axis(uv[1], SIGN_EXTENT.1))
+    }
+
+    /// The pixels brightened by the wet pass, Night Market's law:
+    /// the LOWER QUARTER of the (top-first) capture, any channel up
+    /// by more than 30 — merely darkening the road passes a plain
+    /// difference test; this one requires RETURNED LIGHT.
+    fn brightened_lower_quarter(wet: &CapturedFrame, dry: &CapturedFrame) -> usize {
+        let offset = wet.bytes.len() * 3 / 4;
+        wet.bytes[offset..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dry.bytes[offset..].as_chunks::<4>().0)
+            .filter(|(a, b)| (0..3).any(|i| a[i].saturating_sub(b[i]) > 30))
+            .count()
+    }
+
+    // ---- the capture machinery at the viewing extent ----
+
+    fn submit_view_frame(
+        renderer: &mut Renderer,
+        app: &mut ShellApp,
+        aim: street::Aim,
+        post: bool,
+        wet: bool,
+    ) -> CapturedFrame {
+        // The reflection pass lives inside the post chain's scene
+        // pass (Night Market's own driving form: post is the wet
+        // frame's carrier).
+        assert!(!wet || post, "a wet frame rides the post chain");
+        renderer.request_frame_capture().expect("capture requested");
+        let presented = renderer
+            .submit_frame(FrameSubmission {
+                camera: FrameCamera {
+                    view_proj: view_proj_at(aim, VIEW_SIZE),
+                    eye: aim.eye,
+                },
+                output: OutputTarget {
+                    window_size: VIEW_SIZE,
+                },
+                layers: DynamicLayers::default(),
+                scene: Some(SceneFrame {
+                    light: street_light(),
+                    shadows: None,
+                    population_snapshot: None,
+                    population: None,
+                    sky: None,
+                    post,
+                    wet: wet.then_some(WetFrame { ripple: None }),
+                }),
+            })
+            .expect("the view frame presents")
+            .presented;
+        assert!(presented);
+        let _ = app.frame();
+        renderer
+            .take_frame_capture()
+            .expect("the capture is read back")
+            .expect("one capture per request")
+    }
+
+    /// Two warm-up frames then the captured one (the C3 capture row's
+    /// stability discipline at the window's real extent).
+    fn capture_view(
+        renderer: &mut Renderer,
+        app: &mut ShellApp,
+        aim: street::Aim,
+        post: bool,
+        wet: bool,
+    ) -> CapturedFrame {
+        for _ in 0..2 {
+            let _ = submit_view_frame(renderer, app, aim, post, wet);
+        }
+        submit_view_frame(renderer, app, aim, post, wet)
+    }
+
+    // ---- the poses (world geometry; the extent belongs to the
+    // projection, not the camera) ----
+
+    /// The arrival pose: close on the bound lot, the sign band
+    /// centred (the C3/C4 close pose's own shape).
+    fn arrival_pose(lot: usize) -> street::Aim {
+        product_close_pose(lot)
+    }
+
+    /// A pose with the road plate filling the frame's lower half —
+    /// the wet pair's seat (the receiver must be ON screen for a
+    /// reflection to land on).
+    fn wet_pose() -> street::Aim {
+        aim_at([16.0, 2.6, 14.0], [16.0, 2.2, 0.0])
+    }
+
+    /// The look-away pose: eye on the street line, turned AWAY (all
+    /// lots behind the camera plane) — the uniform control frame.
+    fn look_away_pose() -> street::Aim {
+        aim_at([16.0, 2.0, 30.0], [16.0, 2.0, 40.0])
+    }
+
+    // ---- the wet-capable program (existing public surfaces only) ----
+
+    /// The row's WET PLAN in the Night Market's own role shape (one
+    /// primitive per draw): the receiver is the bound lot's road
+    /// plate (slot 6, the y = 0 quad), and the reflected roles are
+    /// every lot's brick, sign, awning, and door surfaces. Pure
+    /// DATA until a frame asks `wet`.
+    fn ground_plan(draws: &[std::ops::Range<u32>]) -> GroundPlan {
+        let role = |lot: usize, slot: usize| GroundRole {
+            primitive: (lot * SLOT_COUNT + slot) as u32,
+            range: draws[lot * SLOT_COUNT + slot].clone(),
+        };
+        GroundPlan {
+            receiver: role(REBIND_LOT, 6),
+            receiver_plane_y: 0.0,
+            reflected: (0..STREET_LOTS)
+                .flat_map(|lot| [0usize, 1, 2, 3].map(move |slot| role(lot, slot)))
+                .collect(),
+        }
+    }
+
+    // ---- the flow's authoring on the SHARED command ----
+
+    /// Author the row WITHOUT the bind: the five lot objects, the
+    /// seven shared surfaces on the attach door, and the five
+    /// EXISTING generated sign faces registered through the A1 door.
+    /// The signs are deliberately NOT attached (two doors naming one
+    /// identity is the ambiguity the recovery law refuses) and NO
+    /// definition is minted — the bind itself is the flow.
+    fn author_row_unsigned(project_dir: &Path) -> (ProjectService, Vec<LotArt>) {
+        let mut project =
+            ProjectService::create(project_dir).expect("the disposable project is created");
+        let mut shared = Vec::new();
+        for slot in SHARED_SLOTS {
+            let asset = product_texture(0, slot);
+            let cooked = cook_source(&asset, &format!("experience shared slot {slot}"));
+            let registered = project
+                .register_cooked_texture(&cooked)
+                .expect("the shared identity registers through the A1 door");
+            assert!(
+                matches!(registered.durability, AssetDurability::Published { .. }),
+                "the first publication is the staged/verified/atomic door"
+            );
+            shared.push(Identity {
+                reference: registered.reference,
+                bytes: asset.bytes,
+                digest: hex32(&cooked.digest),
+            });
+        }
+        let mut lots = Vec::new();
+        for lot in 0..STREET_LOTS {
+            let object = project
+                .create_object(
+                    format!("Lot {lot}"),
+                    [STREET_LOT_PITCH * lot as f32, 0.0, 0.0],
+                )
+                .expect("the lot object is authored");
+            let sign = sign_asset(lot);
+            let cooked = cook_source(&sign, &format!("experience sign lot {lot}"));
+            let registered = project
+                .register_cooked_texture(&cooked)
+                .expect("the sign identity registers through the A1 door");
+            for identity in &shared {
+                project
+                    .attach_asset(object, identity.reference)
+                    .expect("the scene acknowledges the shared reference");
+            }
+            lots.push(LotArt {
+                object,
+                sign: Identity {
+                    reference: registered.reference,
+                    bytes: sign.bytes,
+                    digest: hex32(&cooked.digest),
+                },
+                shared: shared.clone(),
+            });
+        }
+        (project, lots)
+    }
+
+    /// THE FLOW'S AUTHORING: the unsigned row, then EVERY lot's own
+    /// generated face bound through the one shared command (the
+    /// exact call the hub's bind form and `--app bind-sign` drive).
+    fn author_bound_row(project_dir: &Path, label: &str) -> (ProjectService, Vec<LotArt>) {
+        let (mut project, lots) = author_row_unsigned(project_dir);
+        for art in &lots {
+            project
+                .bind_sign(art.object, art.sign.reference)
+                .unwrap_or_else(|error| panic!("{label}: the flow's bind commits: {error}"));
+        }
+        (project, lots)
+    }
+
+    /// The flow's service-level truth: a bound row SAVED and reopened
+    /// in a fresh session names every lot's own generated face active
+    /// (the recovery law, read from the reopened project alone), the
+    /// store serves the GENERATED face bytes for the active
+    /// assignment, the bound sign never rides the attach set, and the
+    /// flow's rebind — lot 2 onto face 3, the SAME command — switches
+    /// what the reopened project names, leaving the superseded
+    /// definition standing as history that nothing instantiates.
+    #[test]
+    fn the_flow_binds_survives_a_fresh_reopen_and_switches_through_the_same_door() {
+        let root = scratch_root("flow");
+        let project_dir = root.join("project");
+        let (project, lots) = author_bound_row(&project_dir, "the authored flow");
+        project.close().expect("the authored project closes");
+
+        // THE FRESH REOPEN: the project alone names each lot's OWN
+        // generated face, and the store serves exactly the generated
+        // bytes for it (the only texture source, the only selector).
+        let project = ProjectService::open(&project_dir).expect("the cold reopen");
+        for (lot, art) in lots.iter().enumerate() {
+            let active = recover_active_sign(&project, art.object)
+                .expect("the reopened project names exactly one active sign");
+            assert_eq!(
+                active.reference, art.sign.reference,
+                "lot {lot}'s active IS its bind"
+            );
+            assert_eq!(
+                project
+                    .read_cooked_texture(&active.reference)
+                    .expect("the store serves the active face")
+                    .asset
+                    .bytes,
+                generated_sign_face(lot),
+                "the active assignment serves the GENERATED face bytes"
+            );
+            assert!(
+                !recorded_refs(&project, art.object).contains(&art.sign.reference.hash.hex()),
+                "lot {lot}'s bound sign rides the definition alone, never the attach set"
+            );
+        }
+        project.close().expect("the reopened project closes");
+
+        // THE SWITCH: the SAME shared command binds lot 2 onto face
+        // 3 — a different EXISTING identity, no new art.
+        let mut project = ProjectService::open(&project_dir).expect("the switch reopen");
+        let superseded = project
+            .document()
+            .objects()
+            .iter()
+            .find(|held| held.id == lots[REBIND_LOT].object)
+            .expect("the lot stands")
+            .definition
+            .expect("the lot instantiates its bind");
+        project
+            .bind_sign(lots[REBIND_LOT].object, lots[FACE_TAKE].sign.reference)
+            .expect("the rebind commits through the same door");
+        project.close().expect("the switched project closes");
+
+        let project = ProjectService::open(&project_dir).expect("the post-switch reopen");
+        let active = recover_active_sign(&project, lots[REBIND_LOT].object)
+            .expect("the reopened project names the switch");
+        assert_eq!(
+            active.reference, lots[FACE_TAKE].sign.reference,
+            "the active assignment IS the rebind"
+        );
+        assert_ne!(active.definition, superseded, "the instance pointer moved");
+        let prior = project
+            .definition_with(superseded)
+            .expect("the superseded definition stands in the document");
+        assert_eq!(prior.assets.as_slice(), [lots[REBIND_LOT].sign.reference]);
+        assert!(
+            project
+                .document()
+                .objects()
+                .iter()
+                .all(|held| held.definition != Some(superseded)),
+            "nothing instantiates the superseded definition (history, never active)"
+        );
+        // Lot 3 is untouched by lot 2's switch — its own bind stands.
+        let lot_three = recover_active_sign(&project, lots[FACE_TAKE].object)
+            .expect("lot 3 still names its own active sign");
+        assert_eq!(lot_three.reference, lots[FACE_TAKE].sign.reference);
+        project.close().expect("the witness project closes");
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    /// THE DUAL-SURFACE IDENTITY: two identically-authored projects —
+    /// one bound IN-PROCESS through the shared command (what the
+    /// hub's human bind form calls), one bound by the REAL BINARY's
+    /// scripted arm (`--app bind-sign`, a fresh process per bind) —
+    /// produce the SAME binding witness from their own fresh reopens:
+    /// the same minted definition IDs, the same `"<object> sign"`
+    /// names, the same single-reference sets, the same recorded
+    /// (attach) sets. The typed refusals answer identically from both
+    /// surfaces too. What is compared is the BINDING, never the
+    /// sqlite container's bytes.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn the_scripted_arm_and_the_shared_command_produce_the_same_binding() {
+        let root = scratch_root("dual");
+        let in_process = root.join("in-process");
+        let scripted = root.join("scripted");
+
+        // SURFACE ONE: the shared command, in-process (the human
+        // surface's own implementation — the hub form calls exactly
+        // this).
+        let (project, lots) = author_bound_row(&in_process, "the in-process surface");
+        project.close().expect("the in-process project closes");
+
+        // SURFACE TWO: the same authoring, then the REAL BINARY binds
+        // every lot from a fresh process per bind.
+        let (project, lots_two) = author_row_unsigned(&scripted);
+        let pairs: Vec<(u64, String)> = lots_two
+            .iter()
+            .map(|art| (art.object, art.sign.reference.hash.hex()))
+            .collect();
+        project.close().expect("the scripted project closes");
+        let scripted_path = scripted.to_str().unwrap();
+        for (object, hex) in &pairs {
+            let output = Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+                .args([
+                    "--app",
+                    "bind-sign",
+                    scripted_path,
+                    &object.to_string(),
+                    hex,
+                ])
+                .output()
+                .expect("the real binary spawns");
+            assert!(
+                output.status.success(),
+                "the scripted bind committed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains(&format!("object {object} \"Lot"))
+                    && stdout.contains(&format!("bound sign {hex}")),
+                "the success line names the bind: {stdout}"
+            );
+        }
+
+        // THE WITNESSES: the two reopened projects answer IDENTICALLY
+        // (definition IDs, names, single-reference sets, attach sets
+        // — the object IDs match by construction).
+        let witness =
+            |dir: &Path, lots: &[LotArt]| -> Vec<(u64, String, Vec<String>, Vec<String>)> {
+                let project = ProjectService::open(dir).expect("the witness reopen");
+                let rows: Vec<(u64, String, Vec<String>, Vec<String>)> = lots
+                    .iter()
+                    .map(|art| {
+                        let active = recover_active_sign(&project, art.object)
+                            .expect("the witness project names an active sign");
+                        let definition = project
+                            .definition_with(active.definition)
+                            .expect("the active definition stands");
+                        (
+                            active.definition,
+                            definition.name.clone(),
+                            definition
+                                .assets
+                                .iter()
+                                .map(|reference| reference.hash.hex())
+                                .collect(),
+                            recorded_refs(&project, art.object),
+                        )
+                    })
+                    .collect();
+                project.close().expect("the witness project closes");
+                rows
+            };
+        let one = witness(&in_process, &lots);
+        let two = witness(&scripted, &lots_two);
+        assert_eq!(
+            one.len(),
+            STREET_LOTS,
+            "anti-vacuity: every lot carries a witness"
+        );
+        for (row, (definition, name, references, recorded)) in one.iter().enumerate() {
+            assert_eq!(
+                *definition, two[row].0,
+                "lot {row}'s minted definition ID matches"
+            );
+            assert_eq!(
+                name,
+                &format!("Lot {row} sign"),
+                "the definition is named the object's sign"
+            );
+            assert_eq!(name, &two[row].1);
+            assert_eq!(references, &vec![lots[row].sign.reference.hash.hex()]);
+            assert_eq!(
+                *references, two[row].2,
+                "lot {row}'s single reference matches"
+            );
+            assert_eq!(*recorded, two[row].3, "lot {row}'s attach set matches");
+        }
+
+        // THE TYPED REFUSALS ANSWER IDENTICALLY: an unknown object
+        // refuses from the in-process door with the same sentence the
+        // scripted arm prints (the shared command's own refusal,
+        // never a surface-specific rewrite).
+        let mut project = ProjectService::open(&in_process).unwrap();
+        let refusal = project
+            .bind_sign(999, lots[0].sign.reference)
+            .expect_err("the unknown object refuses in-process too");
+        let in_process_text = refusal.to_string();
+        project.close().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+            .args(["--app", "bind-sign", scripted_path, "999", &pairs[0].1])
+            .output()
+            .expect("the real binary spawns");
+        assert!(!output.status.success());
+        let scripted_text = String::from_utf8_lossy(&output.stderr).to_string();
+        let core = in_process_text
+            .lines()
+            .find(|line| line.contains("no object with ID 999"))
+            .expect("the in-process refusal names the id");
+        assert!(
+            scripted_text.contains(core.trim()),
+            "the scripted refusal carries the same sentence:\n{scripted_text}"
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    /// THE DEVICE LEG at the pod's real viewing resolution (1280×720
+    /// — Night Market's own extent; `#[ignore]`d, driven on the
+    /// vendored lavapipe by the evidence run and SOFTWARE-labeled
+    /// through `device_note`). The flow end to end through the
+    /// pixels: author the row on the shared command, close, reopen
+    /// (the project alone names every active assignment and the
+    /// store is the ONLY texture source), draw; the LEGACY control
+    /// (an independent `ground: None` attach of the same store-bound
+    /// row) draws the dry truth BYTE-IDENTICALLY — the GroundPlan is
+    /// inert data until a frame asks `wet`; the flow's rebind (lot 2
+    /// onto face 3, the same command) then changes pixels ONLY
+    /// inside the bound lot's sign band (+1 dilation) at the arrival
+    /// and overview poses, changes ZERO pixels at the look-away pose
+    /// (the uniform control), leaves every neighbour band
+    /// byte-identical, and the reopened project's ACTIVE assignment
+    /// is exactly what draws: the arrival pose resolves the new
+    /// face's lettering (the C4 close oracle against the STORE's
+    /// bytes, plus the ink/gap contrast law), and the wet ground
+    /// RETURNS LIGHT (Night Market's brightened-lower-quarter law,
+    /// pod-calibrated) reproducibly.
+    #[test]
+    #[ignore = "requires a Vulkan drawable and validation layer"]
+    fn the_bound_sign_draws_from_the_reopened_project_at_the_viewing_resolution() {
+        let _guard = sdl_lock();
+        let root = scratch_root("experience-view");
+        let project_dir = root.join("project");
+
+        // PHASE 1 — author the flow (every lot bound to its own
+        // generated face through the shared command), then close:
+        // what follows are all FRESH sessions.
+        let (project, lots) = author_bound_row(&project_dir, "the device flow");
+        project.close().expect("the authored project closes");
+
+        let lot_x = STREET_LOT_PITCH * REBIND_LOT as f32;
+        let arrival = arrival_pose(REBIND_LOT);
+        let overview = product_overview_pose();
+        let look = look_away_pose();
+        let wet_view = wet_pose();
+
+        // PHASE 2 — the PRE captures: reopen, read the active
+        // assignments the PROJECT names, bind the store bytes, draw.
+        let project = ProjectService::open(&project_dir).expect("the pre reopen");
+        let mut pre_overrides = Vec::new();
+        for (lot, art) in lots.iter().enumerate() {
+            let active = recover_active_sign(&project, art.object)
+                .expect("the reopened project names every active sign");
+            assert_eq!(
+                active.reference, art.sign.reference,
+                "lot {lot}'s active IS its bind"
+            );
+            pre_overrides.push((lot, active.reference));
+        }
+        let (pre_signs, pre_shared) = store_textures(&project, &lots, &pre_overrides);
+        project.close().expect("the pre project closes");
+        for (lot, face) in pre_signs.iter().enumerate() {
+            assert_eq!(
+                face.bytes,
+                generated_sign_face(lot),
+                "the pre row serves the generated faces from the store"
+            );
+        }
+
+        let mut app = ShellApp::new(ShellConfig {
+            title: "experience-connect viewing resolution".into(),
+            width: VIEW_SIZE.0,
+            height: VIEW_SIZE.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the viewing-resolution shell opens");
+
+        let (mut scene, plan) = product_scene_excluded(&[], false);
+        scene.ground = Some(ground_plan(&scene.mesh.draws));
+        bind_store_textures(&mut scene, &plan, &pre_signs, &pre_shared);
+        let mut renderer = fresh_renderer(&mut app);
+        let (gpu_name, device_type, _) = hardware_of(&renderer);
+        renderer
+            .attach_program_experimental(scene, PerMaterialSamplers)
+            .expect("the wet-capable store-bound row attaches under explicit B");
+        let pre_arrival = capture_view(&mut renderer, &mut app, arrival, false, false);
+        let pre_overview = capture_view(&mut renderer, &mut app, overview, false, false);
+        let pre_look = capture_view(&mut renderer, &mut app, look, false, false);
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "validation clean pre-edit"
+        );
+        drop(renderer);
+
+        // THE LEGACY CONTROL: an independent attach of the SAME
+        // store-bound row WITHOUT a ground plan — the street's
+        // historical shape — draws the same dry truth byte-for-byte.
+        let (mut legacy, legacy_plan) = product_scene_excluded(&[], false);
+        assert!(
+            legacy.ground.is_none(),
+            "the legacy shape is the street's own dry program"
+        );
+        bind_store_textures(&mut legacy, &legacy_plan, &pre_signs, &pre_shared);
+        let mut renderer = fresh_renderer(&mut app);
+        renderer
+            .attach_program_experimental(legacy, PerMaterialSamplers)
+            .expect("the legacy store-bound row attaches");
+        let legacy_arrival = capture_view(&mut renderer, &mut app, arrival, false, false);
+        let legacy_overview = capture_view(&mut renderer, &mut app, overview, false, false);
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "validation clean on the legacy attach"
+        );
+        drop(renderer);
+        assert_eq!(
+            legacy_arrival.bytes, pre_arrival.bytes,
+            "the wet-capable program draws the legacy dry truth BYTE-IDENTICALLY at the \
+             arrival pose (the GroundPlan is inert data until a frame asks wet)"
+        );
+        assert_eq!(
+            legacy_overview.bytes, pre_overview.bytes,
+            "the wet-capable program draws the legacy dry truth BYTE-IDENTICALLY at the \
+             overview pose"
+        );
+
+        // PHASE 3 — the flow's operation, a fresh session: the SAME
+        // shared command binds lot 2 onto lot 3's own existing face.
+        let mut project = ProjectService::open(&project_dir).expect("the rebind reopen");
+        project
+            .bind_sign(lots[REBIND_LOT].object, lots[FACE_TAKE].sign.reference)
+            .expect("the rebind commits through the shared command");
+        project.close().expect("the rebound project closes");
+
+        // PHASE 4 — the POST captures: a fresh reopen NAMES the swap
+        // (before any renderer exists), the store serves the new
+        // bytes, and the row draws.
+        let project = ProjectService::open(&project_dir).expect("the post reopen");
+        let mut post_overrides = Vec::new();
+        for (lot, art) in lots.iter().enumerate() {
+            let active = recover_active_sign(&project, art.object)
+                .expect("the reopened project names every active sign");
+            post_overrides.push((lot, active.reference));
+        }
+        assert_eq!(
+            post_overrides[REBIND_LOT].1, lots[FACE_TAKE].sign.reference,
+            "the reopened project alone names the swap"
+        );
+        let (post_signs, post_shared) = store_textures(&project, &lots, &post_overrides);
+        project.close().expect("the post project closes");
+        assert_eq!(
+            post_signs[REBIND_LOT].bytes,
+            generated_sign_face(FACE_TAKE),
+            "the swapped slot serves lot 3's GENERATED face, read from the store"
+        );
+
+        let (mut scene, plan) = product_scene_excluded(&[], false);
+        scene.ground = Some(ground_plan(&scene.mesh.draws));
+        bind_store_textures(&mut scene, &plan, &post_signs, &post_shared);
+        let mut renderer = fresh_renderer(&mut app);
+        renderer
+            .attach_program_experimental(scene, PerMaterialSamplers)
+            .expect("the rebound wet-capable row attaches");
+        let post_arrival = capture_view(&mut renderer, &mut app, arrival, false, false);
+        let post_overview = capture_view(&mut renderer, &mut app, overview, false, false);
+        let post_look = capture_view(&mut renderer, &mut app, look, false, false);
+        let post_wet = capture_view(&mut renderer, &mut app, wet_view, true, true);
+        let post_wet_again = capture_view(&mut renderer, &mut app, wet_view, true, true);
+        let post_wet_dry = capture_view(&mut renderer, &mut app, wet_view, true, false);
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "validation clean post-edit"
+        );
+        drop(renderer);
+
+        // ---- THE LAWS ----
+
+        // 1. The bound band DOMINATES the arrival pose (anti-vacuity
+        //    for every arrival-pose claim below).
+        let band_arrival = band_pixels_at(lot_x, arrival);
+        let band_overview = band_pixels_at(lot_x, overview);
+        assert!(
+            band_arrival.len() > 20_000,
+            "the bound sign band is visible at the arrival pose (band pixels: {})",
+            band_arrival.len()
+        );
+        assert!(
+            band_overview.len() > 300,
+            "the bound sign band is visible at the overview pose (band pixels: {})",
+            band_overview.len()
+        );
+
+        // 2. THE CONTAINMENT LAW at both poses: the rebind's changed
+        //    pixels all sit inside the bound lot's band (+1).
+        let band_set_arrival = dilate_view(&band_arrival);
+        let changed_arrival = changed_view(&pre_arrival, &post_arrival);
+        let outside_arrival: Vec<(u32, u32)> = changed_arrival
+            .iter()
+            .copied()
+            .filter(|p| !band_set_arrival.contains(p))
+            .collect();
+        assert!(
+            !changed_arrival.is_empty() && outside_arrival.is_empty(),
+            "the containment law at the arrival pose: the rebind changes {} pixels, ALL \
+             inside the bound band (+1); outside: {} {:#?}",
+            changed_arrival.len(),
+            outside_arrival.len(),
+            &outside_arrival[..outside_arrival.len().min(8)],
+        );
+        let band_set_overview = dilate_view(&band_overview);
+        let changed_overview = changed_view(&pre_overview, &post_overview);
+        let outside_overview: Vec<(u32, u32)> = changed_overview
+            .iter()
+            .copied()
+            .filter(|p| !band_set_overview.contains(p))
+            .collect();
+        assert!(
+            !changed_overview.is_empty() && outside_overview.is_empty(),
+            "the containment law at the overview pose: the rebind changes {} pixels, ALL \
+             inside the bound band (+1); outside: {} {:#?}",
+            changed_overview.len(),
+            outside_overview.len(),
+            &outside_overview[..outside_overview.len().min(8)],
+        );
+
+        // 3. Every NEIGHBOUR band is byte-identical across the rebind
+        //    (identity AND pixels — the neighbours were never touched).
+        let mut neighbour_pixels_checked = 0_usize;
+        for neighbour in (0..STREET_LOTS).filter(|lot| *lot != REBIND_LOT) {
+            for ((x, y), _) in band_pixels_at(STREET_LOT_PITCH * neighbour as f32, overview) {
+                let index = ((y * VIEW_SIZE.0 + x) * 4) as usize;
+                assert_eq!(
+                    pre_overview.bytes[index..index + 4],
+                    post_overview.bytes[index..index + 4],
+                    "neighbour lot {neighbour}'s sign pixels are byte-identical across \
+                     the rebind"
+                );
+                neighbour_pixels_checked += 1;
+            }
+        }
+        assert!(
+            neighbour_pixels_checked > 1_000,
+            "anti-vacuity: neighbour bands were seen"
+        );
+
+        // 4. THE UNIFORM CONTROL: at the look-away pose (every lot
+        //    behind the camera) the rebind changes ZERO pixels — the
+        //    containment claim is non-vacuous because this holds.
+        let changed_look = changed_view(&pre_look, &post_look);
+        assert!(
+            changed_look.is_empty(),
+            "the look-away frame is UNIFORM across the rebind (changed: {changed_look:?})"
+        );
+
+        // 5. LETTERING resolves at the arrival pose against the
+        //    STORE's bytes: the C4 close oracle at the safe pixel
+        //    (tolerance 2 — level-0 service at this distance), and
+        //    the ink/gap contrast law across the texel-centred band
+        //    pixels. The face is the ACTIVE assignment read from the
+        //    REOPENED project — the flow's own bytes.
+        let face = &post_signs[REBIND_LOT].bytes;
+        let (safe_pixel, safe_uv, safe_margin) = safe_sign_pixel(&band_arrival)
+            .expect("the band carries texel-safe pixels at the arrival pose");
+        assert!(
+            safe_margin >= 0.25,
+            "the safe pixel is texel-centred (margin {safe_margin})"
+        );
+        let safe_expected = lit_pixel(
+            bilinear_texel(face, SIGN_EXTENT, safe_uv),
+            [0.0, 0.0, 1.0],
+            sign_world_lot(lot_x, safe_uv),
+            arrival.eye,
+        );
+        let safe_sampled = post_arrival.pixel_rgba(safe_pixel.0, safe_pixel.1);
+        assert!(
+            channel_distance(safe_sampled, safe_expected) <= 2,
+            "the bound face's lettering resolves at the arrival pose \
+             (sampled {safe_sampled:?} vs expected {safe_expected:?})"
+        );
+        let mut sampled_pairs: Vec<(u64, u64)> = Vec::new();
+        for (pixel, uv) in &band_arrival {
+            if texel_margin(*uv) < 0.4 {
+                continue;
+            }
+            let expected = lit_pixel(
+                bilinear_texel(face, SIGN_EXTENT, *uv),
+                [0.0, 0.0, 1.0],
+                sign_world_lot(lot_x, *uv),
+                arrival.eye,
+            );
+            let expected_luma =
+                (u64::from(expected[0]) + u64::from(expected[1]) + u64::from(expected[2])) / 3;
+            let sampled = post_arrival.pixel_rgba(pixel.0, pixel.1);
+            let luma = (u64::from(sampled[0]) + u64::from(sampled[1]) + u64::from(sampled[2])) / 3;
+            sampled_pairs.push((expected_luma, luma));
+        }
+        // The face's OWN lit luminance range defines the classes (the
+        // generated face is a dark ground with brighter glyph blocks;
+        // absolute thresholds would silently misread the palette).
+        let split = |pairs: &[(u64, u64)]| -> (Vec<u64>, Vec<u64>, u64, u64) {
+            let expected: Vec<u64> = pairs.iter().map(|(e, _)| *e).collect();
+            let mut sorted = expected.clone();
+            sorted.sort_unstable();
+            let (min, max) = (sorted[0], sorted[sorted.len() - 1]);
+            let mid = (min + max) / 2;
+            let mut ink: Vec<u64> = Vec::new();
+            let mut gap: Vec<u64> = Vec::new();
+            for (expected_luma, luma) in pairs {
+                if *expected_luma < mid {
+                    ink.push(*luma);
+                } else if *expected_luma > mid {
+                    gap.push(*luma);
+                }
+            }
+            ink.sort_unstable();
+            gap.sort_unstable();
+            (ink, gap, min, max)
+        };
+        let (ink, gap, face_min, face_max) = split(&sampled_pairs);
+        let mean = |v: &[u64]| v.iter().sum::<u64>() / v.len() as u64;
+        println!(
+            "STREET-EXP lettering: face luminance [{face_min}, {face_max}] sampled={} ink={} gap={} \
+             ink_mean={} p90={} gap_mean={} p10={}",
+            sampled_pairs.len(),
+            ink.len(),
+            gap.len(),
+            if ink.is_empty() { 0 } else { mean(&ink) },
+            if ink.is_empty() {
+                0
+            } else {
+                ink[ink.len() * 9 / 10]
+            },
+            if gap.is_empty() { 0 } else { mean(&gap) },
+            if gap.is_empty() {
+                0
+            } else {
+                gap[gap.len() / 10]
+            },
+        );
+        assert!(
+            face_max > face_min + 40,
+            "the bound face carries a real dark/bright split (lit luminance \
+             [{face_min}, {face_max}])"
+        );
+        assert!(
+            ink.len() > 300 && gap.len() > 300,
+            "the bound face carries real ink and gap cells at the pose ({} ink, {} gap)",
+            ink.len(),
+            gap.len(),
+        );
+        assert!(
+            mean(&gap) > mean(&ink) + 30 && ink[ink.len() * 9 / 10] < gap[gap.len() / 10],
+            "the lettering resolves: the gap cells draw brighter than the ink cells with \
+             SEPARATED distributions (ink mean {}, gap mean {})",
+            mean(&ink),
+            mean(&gap),
+        );
+
+        // 6. THE WET GROUND RETURNS LIGHT (Night Market's law at the
+        //    pod's own extent, pod-calibrated bar): the wet frame
+        //    brightens the receiver's screen region — merely dark
+        //    road would pass a plain difference test, this one
+        //    requires returned light — and the wet frames reproduce
+        //    byte-identically.
+        assert_ne!(
+            post_wet.bytes, post_wet_dry.bytes,
+            "the wet pass changes the frame (anti-vacuity)"
+        );
+        assert_eq!(
+            post_wet.bytes, post_wet_again.bytes,
+            "wet frames reproduce byte-identically"
+        );
+        let brightened = brightened_lower_quarter(&post_wet, &post_wet_dry);
+        println!("STREET-EXP reflection: lower-quarter brightened pixels = {brightened}");
+        assert!(
+            brightened > 5_000,
+            "the wet ground reflects the row back as LIGHT ({brightened} lower-quarter \
+             pixels brightened — shopfront law, pod-calibrated)"
+        );
+
+        // ---- the evidence (device-measured on this adapter; the
+        // software-device label rides device_note; the reflection and
+        // lettering bars are INFERRED from this pod's measured runs)
+        let ppms: Vec<String> = [
+            ("experience-post-close", &post_arrival),
+            ("experience-post-overview", &post_overview),
+            ("experience-post-wet", &post_wet),
+            ("experience-look-away", &post_look),
+        ]
+        .into_iter()
+        .filter_map(|(name, frame)| write_evidence_ppm(name, frame))
+        .collect();
+        let result = json_obj(&[
+            (
+                "workload",
+                json_str("experience-connect-viewing-resolution"),
+            ),
+            ("adapter", json_str(&format!("{gpu_name} — {device_type}"))),
+            (
+                "device_note",
+                json_str(device_note(&gpu_name, &device_type)),
+            ),
+            ("view", json_str("1280x720")),
+            (
+                "pixel_law",
+                json_str(
+                    "device-measured on this adapter; reflection and lettering bars pod-calibrated (inferred from measured runs)",
+                ),
+            ),
+            ("legacy_dry_identity", json_str("byte-identical")),
+            ("changed_arrival", changed_arrival.len().to_string()),
+            (
+                "changed_arrival_outside_band",
+                outside_arrival.len().to_string(),
+            ),
+            ("changed_overview", changed_overview.len().to_string()),
+            (
+                "changed_overview_outside_band",
+                outside_overview.len().to_string(),
+            ),
+            ("changed_look_away", changed_look.len().to_string()),
+            (
+                "neighbour_pixels_verified",
+                neighbour_pixels_checked.to_string(),
+            ),
+            ("lettering_ink", ink.len().to_string()),
+            ("lettering_gap", gap.len().to_string()),
+            ("lettering_ink_mean", mean(&ink).to_string()),
+            ("lettering_gap_mean", mean(&gap).to_string()),
+            ("wet_brightened_lower_quarter", brightened.to_string()),
+            ("wet_reproducible", json_str("byte-identical")),
+            ("validation_errors", "0".into()),
+            ("ppms", json_str(&ppms.join(","))),
+        ]);
+        println!("STREET-RESULT-EXPERIENCE: {result}");
+        let _ = write_evidence("result-experience.json", result.as_bytes());
+        println!(
+            "STREET-EXP experience: containment arrival={} overview={} look-away=0 neighbours={} \
+             bytes-verified, lettering ink/gap {}/{} ({}/{} mean), wet brightened {brightened}, \
+             legacy byte-identical, validation 0; host peak {}",
+            changed_arrival.len(),
+            changed_overview.len(),
+            neighbour_pixels_checked,
+            ink.len(),
+            gap.len(),
+            mean(&ink),
+            mean(&gap),
+            host_peak_label(),
         );
         fs::remove_dir_all(&root).expect("the disposable scratch is removed");
     }

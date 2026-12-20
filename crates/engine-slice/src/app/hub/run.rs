@@ -146,10 +146,10 @@ impl NavRouter {
         picker_open: bool,
     ) -> NavGates {
         let project = matches!(hub.screen, Screen::Project(_));
-        let (play_live, import_live, entry_live, drag_in_flight) = match &hub.screen {
+        let (play_live, modal_live, entry_live, drag_in_flight) = match &hub.screen {
             Screen::Project(state) => (
                 state.play.is_some(),
-                state.import.is_some(),
+                state.import.is_some() || state.bind.is_some(),
                 state.inspector.is_active(),
                 state.edit.drag_in_flight(),
             ),
@@ -186,7 +186,7 @@ impl NavRouter {
         // bounds and refuses, the documented residual waste).
         let frame_eligible = project
             && !play_live
-            && !import_live
+            && !modal_live
             && !entry_live
             && !drag_in_flight
             && !picker_live
@@ -208,7 +208,7 @@ impl NavRouter {
         NavGates {
             project_screen: project,
             play_live,
-            import_live,
+            modal_live,
             entry_live,
             drag_in_flight,
             picker_live,
@@ -561,11 +561,13 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 // machine's working rotation drives the LOCAL
                 // frame's basis, live through a rotation gesture —
                 // the frame's own visible feedback). Hidden while a
-                // play session or the import form owns the screen
-                // (the never-fight halves) and on the grounded
-                // machine (nothing is selected to carry a gizmo).
+                // play session or a modal form (import or bind) owns
+                // the screen (the never-fight halves) and on the
+                // grounded machine (nothing is selected to carry a
+                // gizmo).
                 if state.play.is_none()
                     && state.import.is_none()
+                    && state.bind.is_none()
                     && state.edit.selected()
                     && !state.edit.grounded()
                     && let Some(world) = state.current_translation(state.edit.held())

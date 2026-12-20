@@ -5008,4 +5008,245 @@ mod tests {
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+
+    // ───────── the shared sign-bind command (the experience-
+    // connect lane): `ProjectService::bind_sign` is the ONE command
+    // the scripted client (`--app bind-sign`) and the human (the
+    // hub bind form) drive identically. These lib legs hold the
+    // command's OWN contract — the composition it commits through
+    // the assignment door, the reopen law that names the binding
+    // active (the active-sign cold-start battery's recovery law,
+    // read from the reopened project alone), the switch, and the
+    // typed refusals. The pixel + cross-surface proofs ride the
+    // street batteries; nothing here re-opens the D2A/SIG laws. ─────────
+
+    /// THE RECOVERY LAW, read from the GIVEN reopened project alone
+    /// (the active-sign cold-start battery's five steps, mirrored):
+    /// the object (stable ID) → its instantiated definition → its
+    /// single kind-2 reference, which the object must NOT also carry
+    /// on its attach set. `None` = the project names no single active
+    /// sign for this object. No caller supplies a reference, a
+    /// remembered binding, a file walk, or session state.
+    #[cfg(feature = "presentation")]
+    fn active_assignment(project: &ProjectService, object: u64) -> Option<(u64, AssetRef)> {
+        let document = project.document();
+        let held = document.objects().iter().find(|held| held.id == object)?;
+        let definition = document.definition_with(held.definition?)?;
+        let [reference] = definition.assets.as_slice() else {
+            return None;
+        };
+        if reference.kind != AssetKind::CookedTexture {
+            return None;
+        }
+        if held
+            .assets
+            .iter()
+            .any(|recorded| recorded.hash == reference.hash)
+        {
+            return None;
+        }
+        Some((definition.id, *reference))
+    }
+
+    /// THE SHARED BIND COMMAND end to end: two distinct cooked
+    /// identities, one object; the command binds the first, a genuine
+    /// fresh reopen names it active by the recovery law; a SECOND
+    /// bind through the SAME command switches the active assignment
+    /// and leaves the prior definition standing in the document (the
+    /// superseded history the recovery law never selects). The bind
+    /// never touches the op stack (assignments never ride it — the
+    /// C3 structural truth, witnessed from the command's side).
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn the_bind_sign_command_binds_switches_and_survives_a_fresh_reopen() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let object = project
+            .create_object("Market Stall".to_owned(), [0.0, 0.0, 0.0])
+            .expect("the object is authored");
+
+        let first = cooked_swatch(33, 17);
+        let second_source = {
+            let mut source = cook_swatch(33, 17);
+            source.bytes[4] ^= 0x10;
+            source
+        };
+        let second = engine_renderer::cook::cook_asset(
+            &second_source,
+            &engine_renderer::cook::SourceIdentity {
+                name: "the second swatch".into(),
+                license: "generated — no acquired content".into(),
+                source_sha256: engine_core::sha256::digest(&second_source.bytes),
+            },
+        )
+        .expect("the second swatch cooks");
+        assert_ne!(
+            first.artifact, second.artifact,
+            "anti-vacuity: distinct cooks"
+        );
+        let first_ref = project
+            .register_cooked_texture(&first)
+            .expect("the first identity registers")
+            .reference;
+        let second_ref = project
+            .register_cooked_texture(&second)
+            .expect("the second identity registers")
+            .reference;
+        assert_ne!(
+            first_ref, second_ref,
+            "the two signs are distinct identities"
+        );
+
+        let undo_before = project.in_session_undo_depth();
+        let definition_one = project
+            .bind_sign(object, first_ref)
+            .expect("the first bind commits through the assignment door");
+        // The command minted NO op-stack entry (the assignment is an
+        // asset-only transition, never an undoable move).
+        assert_eq!(
+            project.in_session_undo_depth(),
+            undo_before,
+            "the bind never rides the op stack"
+        );
+        // The command left the sign OFF the object's attach set (the
+        // two-door ambiguity the recovery law refuses).
+        let attached = project
+            .document()
+            .objects()
+            .iter()
+            .find(|held| held.id == object)
+            .expect("the object stands")
+            .assets
+            .clone();
+        assert!(
+            !attached.iter().any(|held| held.hash == first_ref.hash),
+            "the bound sign is carried ONLY by the instantiated definition"
+        );
+        project.close().unwrap();
+
+        // THE FRESH REOPEN: the reopened project ALONE names the first
+        // bind active (no supplied reference, no remembered binding).
+        let mut project = ProjectService::open(&dir).unwrap();
+        let (active_def, active_ref) =
+            active_assignment(&project, object).expect("the reopened project names an active sign");
+        assert_eq!(active_ref, first_ref, "the active sign IS the first bind");
+        assert_eq!(
+            active_def, definition_one,
+            "the named definition is the bind's"
+        );
+        assert_eq!(
+            project
+                .read_cooked_texture(&active_ref)
+                .expect("the store serves the active sign")
+                .asset
+                .bytes,
+            cook_swatch(33, 17).bytes,
+            "the active assignment serves the first swatch's bytes"
+        );
+
+        // THE SWITCH: the SAME command binds the second identity; the
+        // reopened head now names the second active.
+        project
+            .bind_sign(object, second_ref)
+            .expect("the second bind commits through the same door");
+        project.close().unwrap();
+
+        let project = ProjectService::open(&dir).unwrap();
+        let (active_def2, active_ref2) =
+            active_assignment(&project, object).expect("the reopened project names the switch");
+        assert_eq!(
+            active_ref2, second_ref,
+            "the active sign IS the second bind"
+        );
+        assert_ne!(
+            active_def2, definition_one,
+            "the instantiated definition moved"
+        );
+        // The prior definition STANDS as the superseded history —
+        // present in the document, un-instantiated, never selected.
+        let prior = project
+            .definition_with(definition_one)
+            .expect("the superseded definition stands in the document");
+        assert_eq!(prior.assets.as_slice(), [first_ref]);
+        assert!(
+            project
+                .document()
+                .objects()
+                .iter()
+                .all(|held| held.definition != Some(definition_one)),
+            "no object instantiates the superseded definition (history, never active)"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// THE TYPED REFUSALS: the shared command refuses a foreign
+    /// reference and a missing object TYPED, having committed nothing
+    /// (the project stays whole — no definition minted, no pointer
+    /// moved, no reopen surprise).
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn the_bind_sign_command_refuses_typed_and_commits_nothing() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let object = project
+            .create_object("Corner Stall".to_owned(), [0.0, 0.0, 0.0])
+            .expect("the object is authored");
+
+        // A NON-cooked-texture identity refuses at the door (a sign is
+        // a texture, not a mesh).
+        let mesh_ref = AssetRef {
+            kind: AssetKind::StaticMesh,
+            hash: Hash::from_bytes(&[0xAB; 32]).expect("32 bytes"),
+        };
+        let refusal = project
+            .bind_sign(object, mesh_ref)
+            .expect_err("a mesh reference is not a sign");
+        assert!(
+            refusal.to_string().contains("cooked-texture"),
+            "the wrong-kind refusal names the required kind (got '{refusal}')"
+        );
+
+        // An UNKNOWN object refuses by id.
+        let cooked = cooked_swatch(9, 9);
+        let sign = project
+            .register_cooked_texture(&cooked)
+            .expect("the sign registers")
+            .reference;
+        let refusal = project
+            .bind_sign(999, sign)
+            .expect_err("a missing object refuses");
+        assert!(
+            refusal.to_string().contains("no object with ID 999"),
+            "the missing-object refusal names the id (got '{refusal}')"
+        );
+
+        // NOTHING committed: the object instantiates no definition and
+        // the document mints no definition at all.
+        let held = project
+            .document()
+            .objects()
+            .iter()
+            .find(|held| held.id == object)
+            .expect("the object stands");
+        assert_eq!(
+            held.definition, None,
+            "the refused binds minted no instance"
+        );
+        assert!(
+            project.document().definitions().is_empty(),
+            "the refused binds minted no definition"
+        );
+        project.close().unwrap();
+
+        let project = ProjectService::open(&dir).unwrap();
+        assert!(
+            active_assignment(&project, object).is_none(),
+            "the reopened project names no active sign — the refusals left nothing"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 }

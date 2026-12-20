@@ -1,6 +1,10 @@
 //! Hub screens and ordered input dispatch for a single bound campaign.
 #[cfg(test)]
 mod battery;
+/// EXPERIENCE-CONNECT: the human half of the shared sign-bind command
+/// (the bind form's open/confirm/cancel — the import form's own shape
+/// driving `ProjectService::bind_sign`).
+mod bind;
 mod composition;
 mod focus;
 mod import;
@@ -42,6 +46,8 @@ fn structural_edit_refusal(state: &ProjectScreen) -> Option<&'static str> {
         Some("Stop the play session before editing the scene.")
     } else if state.import.is_some() {
         Some("Finish or cancel the import before editing the scene.")
+    } else if state.bind.is_some() {
+        Some("Finish or cancel the bind before editing the scene.")
     } else if state.edit.drag_in_flight() {
         Some("Release or cancel the drag before editing the scene.")
     } else {
@@ -116,6 +122,20 @@ enum Action {
     /// M5: cancel the live import form (Esc, or the form's own
     /// Cancel button).
     CancelImport,
+    /// EXPERIENCE-CONNECT: open the bind form — the one-field entry of
+    /// a REGISTERED sign identity (the cooked-texture hex) bound to
+    /// the outliner's selection, falling back to the first object
+    /// (the import flow's own address-the-selection law). The human
+    /// half of the SHARED sign command: the hub and `--app bind-sign`
+    /// drive the same `ProjectService::bind_sign` through the
+    /// assignment door.
+    BindSign,
+    /// EXPERIENCE-CONNECT: confirm the live bind form (Enter, or the
+    /// form's own Bind button).
+    ConfirmBind,
+    /// EXPERIENCE-CONNECT: cancel the live bind form (Esc, or the
+    /// form's Cancel button) — the draft discards, nothing edits.
+    CancelBind,
     /// Phase 1 (a): create one object — the New Object gesture
     /// (the structural authoring opener; the object spawns at the
     /// deterministic compass point its minted id names).
@@ -220,6 +240,11 @@ struct ProjectScreen {
     /// while live the form owns the keyboard and consumes presses;
     /// Enter imports, Esc cancels, every other gesture waits).
     import: Option<PathField>,
+    /// EXPERIENCE-CONNECT: the bind form's live sign-identity entry —
+    /// the same modal sub-state shape as the import form (while live
+    /// the form owns the keyboard; Enter binds through the shared
+    /// command, Esc discards the draft).
+    bind: Option<PathField>,
     /// M5: the placed-mesh composition (the crate-mesh
     /// replacement) — see [`Composition`].
     composition: Composition,
@@ -1008,6 +1033,9 @@ impl Hub {
                 self.confirm_import(MAX_PREVIEW_VERTICES)
             }
             (Screen::Project(_), Action::CancelImport) => self.cancel_import(),
+            (Screen::Project(_), Action::BindSign) => self.open_bind_form(),
+            (Screen::Project(_), Action::ConfirmBind) => self.confirm_bind(),
+            (Screen::Project(_), Action::CancelBind) => self.cancel_bind(),
             (Screen::Project(_), Action::CreateObject) => self.create_object(),
             (Screen::Project(_), Action::DuplicateObject) => self.duplicate_object(),
             (Screen::Project(_), Action::DeleteObject) => self.delete_object(),
@@ -1021,14 +1049,14 @@ impl Hub {
     }
 
     fn focus_scope(&self) -> (std::mem::Discriminant<Screen>, Option<PlayPhase>, bool) {
-        let (phase, importing) = match &self.screen {
+        let (phase, modal) = match &self.screen {
             Screen::Project(state) => (
                 state.play.as_ref().map(PlaySession::phase),
-                state.import.is_some(),
+                state.import.is_some() || state.bind.is_some(),
             ),
             _ => (None, false),
         };
-        (std::mem::discriminant(&self.screen), phase, importing)
+        (std::mem::discriminant(&self.screen), phase, modal)
     }
 
     /// Whether a play session is live on the project screen.
@@ -1417,6 +1445,14 @@ impl Hub {
             self.error = field.insert(text).err().map(str::to_owned);
             return;
         }
+        // EXPERIENCE-CONNECT: the live bind form takes it next (the
+        // same modal raw-event path).
+        if let Screen::Project(state) = &mut self.screen
+            && let Some(field) = state.bind.as_mut()
+        {
+            self.error = field.insert(text).err().map(str::to_owned);
+            return;
+        }
         if let Some(field) = self.screen.text_field() {
             self.error = field.insert(text).err().map(str::to_owned);
         }
@@ -1486,6 +1522,38 @@ impl Hub {
                     KeyRoute::ImportEntry
                 }
                 _ => KeyRoute::ImportEntry,
+            };
+        }
+        // EXPERIENCE-CONNECT: the live bind form owns the keyboard —
+        // the same modal shape (Enter binds through the shared
+        // command, Esc cancels, Ctrl+V pastes an identity, the
+        // editing keys work; button shortcuts, undo/redo, and the
+        // transform keys all suspend — a B typed into the field is a
+        // draft character, never a re-open). No Browse: the identity
+        // is typed or pasted, never a file.
+        if let Screen::Project(state) = &mut self.screen
+            && let Some(field) = state.bind.as_mut()
+        {
+            return match (key, shortcut) {
+                (Keycode::Return | Keycode::KpEnter, _) if !repeat => {
+                    KeyRoute::Action(Action::ConfirmBind)
+                }
+                (Keycode::Escape, _) => KeyRoute::Action(Action::CancelBind),
+                (Keycode::A, true) => {
+                    field.select_all = true;
+                    KeyRoute::BindEntry
+                }
+                (Keycode::V, true) if !repeat => KeyRoute::PastePath,
+                (Keycode::Backspace | Keycode::Delete, _) => {
+                    field.delete(key == Keycode::Backspace);
+                    self.error = None;
+                    KeyRoute::BindEntry
+                }
+                (Keycode::Left | Keycode::Right | Keycode::Home | Keycode::End, _) => {
+                    field.move_caret(key);
+                    KeyRoute::BindEntry
+                }
+                _ => KeyRoute::BindEntry,
             };
         }
         let action = if repeat {
@@ -1632,7 +1700,7 @@ impl Hub {
             KeyRoute::GizmoScale => self.set_gizmo_mode(gizmo::GizmoMode::Scale),
             KeyRoute::GizmoFrame => self.toggle_gizmo_frame(),
             KeyRoute::GizmoSnapStep(up) => self.cycle_gizmo_snap(up),
-            KeyRoute::Entry | KeyRoute::ImportEntry | KeyRoute::None => {}
+            KeyRoute::Entry | KeyRoute::ImportEntry | KeyRoute::BindEntry | KeyRoute::None => {}
         }
     }
 
@@ -1851,6 +1919,12 @@ impl Hub {
         if state.import.is_some() {
             return ProjectPress::Hud;
         }
+        // EXPERIENCE-CONNECT: the live bind form owns the pointer
+        // too — same modal shape (the form ends through its keys,
+        // never a surprise).
+        if state.bind.is_some() {
+            return ProjectPress::Hud;
+        }
         // The active entry first: a press inside its own field keeps
         // it (consumed); a press anywhere else ends it (the draft
         // discards — never a surprise commit) and the press routes
@@ -2013,6 +2087,9 @@ enum KeyRoute {
     /// never-fight contract's import half (the form owns the
     /// keyboard exactly as a live inspector entry does).
     ImportEntry,
+    /// EXPERIENCE-CONNECT: the live bind form consumed the key (a
+    /// draft edit) — the same modal key half as the import form.
+    BindEntry,
     /// Nothing to do.
     None,
 }

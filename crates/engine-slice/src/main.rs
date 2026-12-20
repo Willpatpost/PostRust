@@ -371,7 +371,19 @@ struct EncounterArgs {
 enum ProjectAction {
     New,
     Open,
-    Move { id: u64, translation: [f32; 3] },
+    Move {
+        id: u64,
+        translation: [f32; 3],
+    },
+    /// THE SCRIPTED BIND SURFACE: bind one EXISTING registered sign
+    /// identity to one object through the shared command
+    /// (`ProjectService::bind_sign` — the same implementation the
+    /// hub's human bind form drives; the assignment door the
+    /// active-sign cold-start battery proved).
+    BindSign {
+        id: u64,
+        sign: engine_slice::app::AssetRef,
+    },
 }
 
 /// The one parsed command (E11): typed per-mode options, validated
@@ -996,9 +1008,20 @@ fn parse_app(args: &[String]) -> Result<Command, String> {
             let translation = [coordinate(x)?, coordinate(y)?, coordinate(z)?];
             (root, ProjectAction::Move { id, translation })
         }
+        [flag, action, _, id, hex] if flag == "--app" && action == "bind-sign" => {
+            let root = engine_slice::soak_scenario::value_after("--app bind-sign", args, 1)?;
+            let id = parse_u64("object ID", id)?;
+            let hash = engine_persist::hash::Hash::from_hex(hex)
+                .ok_or_else(|| format!("expected a 64-hex-digit sign identity, got {hex:?}"))?;
+            let sign = engine_slice::app::AssetRef {
+                kind: engine_slice::app::AssetKind::CookedTexture,
+                hash,
+            };
+            (root, ProjectAction::BindSign { id, sign })
+        }
         _ => {
             return Err(
-                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z>"
+                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z> or --app bind-sign <directory> <id> <sign-hex>"
                     .to_owned(),
             );
         }
@@ -1797,6 +1820,9 @@ Project commands
   --app open <directory>             Recover an editor project (SQLite)
   --app move <directory> <id> <x> <y> <z>
                                     Save an authored object translation (SQLite)
+  --app bind-sign <directory> <id> <sign-hex>
+                                    Bind a registered cooked-texture sign identity to an
+                                    object through the assignment door (SQLite)
 
 Interactive modes
   --stdin                            The interactive workbench prompt (stdin CLI)
@@ -1991,6 +2017,32 @@ fn main() {
                             object.id,
                             object.name,
                             object.translation,
+                        );
+                        project.close()?;
+                        line
+                    }
+                    ProjectAction::BindSign { id, sign } => {
+                        // The scripted half of the SHARED bind command:
+                        // the same `ProjectService::bind_sign` the hub's
+                        // human form drives. The success line names the
+                        // bound object, the sign identity, and the minted
+                        // definition — the witness a scripted client reads
+                        // back (never a hash-free "ok").
+                        let mut project = ProjectService::open(&root)?;
+                        let definition = project.bind_sign(id, sign)?;
+                        let object = project
+                            .object_with(id)
+                            .cloned()
+                            .ok_or_else(|| format!("the scene has no object with ID {id}"))?;
+                        let line = format!(
+                            "saved project {:?} at {} (tick {})\nobject {} {:?} bound sign {} through definition {}",
+                            project.name(),
+                            project.root().display(),
+                            project.clock_tick(),
+                            object.id,
+                            object.name,
+                            sign.hash.hex(),
+                            definition,
                         );
                         project.close()?;
                         line

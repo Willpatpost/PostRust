@@ -11303,3 +11303,153 @@ the cancel-parity keep-or-drop decision, and the scan-flattening
 candidate are SEPARATE owner-gated steps. The deliverable touches no
 live byte, proposes no cutoff for enforcement, and leaves every door,
 threshold, pin and frozen witness exactly as the record found them.
+
+---
+
+# LANE: experience-connect — bind one generated sign through the
+# assignment door; one command, two surfaces, a real fresh reopen,
+# and the pixels that prove it (2026-12-20, branch `ee/experience-connect`)
+
+**The question this lane answers.** The SIG cold-start battery proved
+the recovery law (a reopened project alone names its active sign
+assignment) and D2A proved the storage gate, but NO USER COULD BIND a
+sign through a durable operation, and nothing had witnessed the binding
+at the pod's real viewing resolution. The charter: ONE complete flow —
+bind, save, genuinely reopen, and see it draw identically from a
+scripted client and from the human surface — with honest controls, not
+breadth.
+
+**The bind operation (no new mechanism — the ONE proven door).**
+`ProjectService::bind_sign(object, sign)` (service/edits.rs) composes
+exactly the two journaled doors the active-sign cold-start battery
+proved: a NEW single-reference definition named `"<object name> sign"`
+commits through the composition boundary (the D2A law gates the newly
+introduced reference — stored envelope first, always), then the
+object's instance pointer switches in its own revision. The sign never
+also rides the object's attach set (the two-door ambiguity the recovery
+law refuses). Rebind = the same command with a different existing
+identity; the superseded definition stands in the document as history
+that nothing instantiates. Durability is carried honestly (a
+non-Accepted pointer append surfaces as the typed `ServiceError::
+Durability`). HISTORY-SLOT DISCOVERY and the M5 assignment-op were NOT
+needed and NOT touched — the recovery law names the active assignment;
+the history is never read by the binding path (the owner-held
+conventions stand).
+
+**One command, both surfaces (the identity is the claim).**
+- Scripted: `--app bind-sign <dir> <object-id> <sign-hex>` (main.rs) —
+  fresh process, typed parse pass (the SHELL-01 shared value-take leg
+  extended to the new arm), witness success line.
+- Human: the hub's bind form (hub/bind.rs + hub.rs actions B/Enter/Esc
+  + the BIND_BUTTONS table) — the import form's own modal law (form
+  owns keyboard AND pointer; Enter commits, Esc discards; structural
+  edits refuse while live; `NavGates.import_live` GENERALIZED to
+  `modal_live`, doc updated — the honest name for the shared gate).
+  Target = outliner selection, fallback first object (the import
+  flow's P0-EDITOR-2 law).
+The dual-surface witness (`experience_connect::
+the_scripted_arm_and_the_shared_command_produce_the_same_binding`):
+two identically-authored projects — one bound in-process (the human
+surface's exact call), one bound by the REAL BINARY's arm (a fresh
+process per bind) — produce IDENTICAL binding witnesses from their own
+fresh reopens (minted definition IDs, `"<object> sign"` names,
+single-reference sets, attach sets) and answer typed refusals with the
+same sentence. The BINDING is compared, never the sqlite container
+bytes.
+
+**The device battery at the pod's real viewing resolution (1280×720 —
+Night Market's own extent).** `tests/render_street_product.rs`'s new
+`experience_connect` module: the flow authors five lot objects with the
+seven shared surfaces (attach door) and five EXISTING generated sign
+faces (A1 door), binds every lot's own face through the shared command,
+closes; a fresh reopen names every binding active, binds the scene with
+the STORE as the only texture source, and draws. The laws, MEASURED on
+the vendored lavapipe (SOFTWARE-labeled via `device_note`; the capture
+machinery UNCHANGED, sized to the window extent):
+- ARRIVAL VISIBILITY: the bound band dominates the close pose
+  (>20 000 solved pixels; anti-vacuity for every claim below).
+- CONTAINMENT (the rebind: lot 2 → face 3, the same command): changed
+  pixels 321 146 (arrival) / 1 288 (overview), ZERO outside the bound
+  band's +1 dilation at BOTH poses; 5 712 neighbour-band pixels
+  byte-identical across the swap.
+- UNIFORM CONTROL: at the look-away pose (every lot behind the camera)
+  the rebind changes ZERO pixels — the containment claim is
+  non-vacuous because this holds.
+- LEGACY CONTROL: an independent `ground: None` attach of the same
+  store-bound row (the street's historical dry shape) draws BYTE-
+  IDENTICAL to the wet-capable program's dry frames at both poses —
+  the `GroundPlan` is inert data until a frame asks `wet`.
+- LETTERING: the C4 close oracle (tolerance 2) against the STORE's
+  bytes at the safe pixel, plus the ink/gap contrast law across the
+  texel-centred band — classes FACE-DERIVED (the face's own lit range
+  [41, 144], mid-split; absolute thresholds misread the dark palette —
+  the first measurement run caught that): ink 7 284 px (mean 68,
+  p90 89) vs gap 10 855 px (mean 106, p10 93) — separated
+  distributions.
+- REFLECTION: Night Market's brightened-lower-quarter law at this
+  extent: 50 966 lower-quarter pixels return light (bar 5 000,
+  pod-calibrated — INFERRED from measured runs, not an analytic law);
+  wet frames reproduce byte-identically. Validation errors 0 in every
+  session. The projection mirrors for the wider window live in the
+  module (`common/street.rs` stays byte-frozen — three batteries share
+  its 256 law).
+The wet pair rides the existing public surfaces (`SceneProgram.ground`
+= `GroundPlan`, `SceneFrame.wet` = `WetFrame`, the post-chain carrier —
+Night Market's driving form): ZERO renderer bytes.
+
+**Preservations witnessed, not asserted.** Night Market untouched
+(example battery byte-identical at base and head); its `--check` rig
+re-run green on the same vendored ICD (exit 0: 27 269 brightened
+pixels, ORBIT/MISO/KITE/LUNA/HACHI lettering contrast, "validation
+complete, wet return identical") — log in the lane's evidence
+directory. The workflow strip was not touched; its lib battery (JSON
+double-run determinism + key-script routing) ran green inside the full
+sweep. The SIG/D2A batteries ran green unchanged (the recovery-law
+helpers' visibility was WIDENED `pub(super)` for reuse — bodies
+untouched).
+
+**Decisions taken (recorded per the tie-break law).**
+1. The hub's success line stays SILENT (like import) — the binding's
+   witness is the reopened document, not the widget; the scripted arm
+   prints the witness line (a scripted client needs one).
+2. `KeyRoute::BindEntry` is a NEW variant (not a reuse of
+   `ImportEntry`): the battery can name which modal consumed a key.
+3. The dual-surface comparison is the BINDING WITNESS, not container
+   bytes (the storage encoding is not the contract; the reopened
+   document is).
+4. The lettering classes derive from the face's own lit range —
+   absolute luma thresholds are a palette assumption the measurement
+   refuted (first run: 15 616 ink / 0 gap against a [41, 144] face).
+5. The wet pair poses on the receiver's plate (`wet_pose`, eye z = 14)
+   — a reflection must land ON screen to be counted; the arrival /
+   overview / look-away poses stay the containment law's.
+
+**Gates** (all at the final lane head, `CARGO_TARGET_DIR=/tmp/opencode/
+target-exp`, `CARGO_INCREMENTAL=0`; logs `/tmp/opencode/exp-evidence/
+gate-chain.log` + `~/.local/state/opencode/exp-evidence/`):
+`cargo fmt --all -- --check` **0**; `cargo clippy --locked --workspace
+--all-targets -- -D warnings` first pass **101** (one lint in the
+lane's OWN device leg — a needless index loop; fixed and re-run clean
+**0**, recorded not hidden); headless clippy
+(`-p engine-slice --no-default-features --all-targets`) **0**;
+`bash scripts/ci-count-gate-selftest.sh all-cases-green` **0**;
+doc trio CI-exact (`RUSTDOCFLAGS=-D warnings`): `scripts/
+ci-docs-gate.sh` **0**, `cargo doc --locked --workspace --no-deps`
+**0**, `cargo doc --locked -p engine-slice --no-default-features
+--no-deps` **0**; `engine-slice --lib` full **812 passed / 0 failed /
+3 ignored**; `cli_corpus` full **30/0**; `render_street_product` pure
+**18 passed / 9 ignored**; the full `--ignored` device sweep **9
+passed / 0 failed** (all device legs, this pod's vendored lavapipe);
+`night_market --check` **0**. The post-lint-fix device re-run of the
+new leg reproduced its measurements byte-for-byte (lettering
+7 284/10 855, brightened 50 966).
+
+**Count families crossed** (measured at head vs base, reported per the
+lease — NO pin or selftest-mirror edit): engine-slice LIB **+3** legs
+(scene/assets.rs 42→44 service-command legs, hub/battery.rs 60→61
+human-surface leg); cli_corpus **29→30** (+1 arm leg, 1 existing
+SHELL-01 leg extended — that extension does not move the count);
+render_street_product **24→27** (+2 pure, +1 `#[ignore]`d device leg;
+the binary's ignored total moves 9→10). Projection for the gate (for
+the orchestrator's measured re-pin, not claimed here): expected
+1 281→1 287, ignored 76→77, results 69 unmoved (no new binaries).

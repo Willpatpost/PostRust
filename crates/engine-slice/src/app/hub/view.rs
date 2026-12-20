@@ -139,6 +139,7 @@ const PROJECT_BUTTONS: &[Button] = &[
     button(Action::DuplicateObject, Keycode::D, "Duplicate", "D"),
     button(Action::DeleteObject, Keycode::Delete, "Delete", "Del"),
     button(Action::Import, Keycode::I, "Import", "I"),
+    button(Action::BindSign, Keycode::B, "Bind Sign", "B"),
     button(Action::Play, Keycode::P, "Play", "P"),
     button(Action::Close, Keycode::C, "Close Project", "C"),
     QUIT,
@@ -147,6 +148,10 @@ const IMPORT_BUTTONS: &[Button] = &[
     button(Action::ConfirmImport, Keycode::Return, "Import", "Enter"),
     BROWSE,
     button(Action::CancelImport, Keycode::Escape, "Cancel", "Esc"),
+];
+const BIND_BUTTONS: &[Button] = &[
+    button(Action::ConfirmBind, Keycode::Return, "Bind", "Enter"),
+    button(Action::CancelBind, Keycode::Escape, "Cancel", "Esc"),
 ];
 const PLAY_STEP: Button = button(Action::Step, Keycode::T, "Step Tick", "T");
 const PLAY_STOP: Button = button(Action::Stop, Keycode::Escape, "Stop", "Esc");
@@ -175,14 +180,17 @@ impl Screen {
             Self::Recent { .. } => RECENT_BUTTONS,
             Self::Settings(_) => SETTINGS_BUTTONS,
             Self::Guides => GUIDE_BUTTONS,
-            Self::Project(state) => {
-                match (&state.import, state.play.as_ref().map(PlaySession::phase)) {
-                    (Some(_), _) => IMPORT_BUTTONS,
-                    (None, Some(PlayPhase::Running)) => PLAY_RUNNING_BUTTONS,
-                    (None, Some(PlayPhase::Paused)) => PLAY_PAUSED_BUTTONS,
-                    (None, None) => PROJECT_BUTTONS,
-                }
-            }
+            Self::Project(state) => match (
+                &state.import,
+                &state.bind,
+                state.play.as_ref().map(PlaySession::phase),
+            ) {
+                (Some(_), _, _) => IMPORT_BUTTONS,
+                (_, Some(_), _) => BIND_BUTTONS,
+                (None, None, Some(PlayPhase::Running)) => PLAY_RUNNING_BUTTONS,
+                (None, None, Some(PlayPhase::Paused)) => PLAY_PAUSED_BUTTONS,
+                (None, None, None) => PROJECT_BUTTONS,
+            },
         }
     }
 }
@@ -390,6 +398,21 @@ impl HubView {
                             prompt: "Choose a glTF or GLB file containing one static mesh.",
                             label: "Asset file",
                             error_title: "Could not import the mesh",
+                            field,
+                        },
+                        error,
+                    );
+                } else if let Some(field) = state.bind.as_ref() {
+                    self.rect(layout, layout.canvas(), DIM);
+                    self.surface(layout, card, EDGE, PANEL);
+                    self.form(
+                        layout,
+                        hub,
+                        Form {
+                            title: "Bind Sign",
+                            prompt: "Enter the 64-hex identity of a registered sign texture.",
+                            label: "Sign identity",
+                            error_title: "Could not bind the sign",
                             field,
                         },
                         error,
