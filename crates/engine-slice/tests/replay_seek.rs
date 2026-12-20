@@ -1238,17 +1238,12 @@ fn the_timeline_door_drives_the_keyboard_script_on_one_verdict_path() {
     );
 }
 
-/// THE TIMELINE DOOR's divergence laws: the first divergence pins at
-/// the known failure, the next position never crosses it, and a
-/// matching window after it leaves the capped position standing (the
-/// doctoring precedes the run — the session holds the admitted
-/// generation, zero disk contact after open).
-#[test]
-fn the_timeline_door_pins_the_first_divergence_and_the_stop_law() {
-    let package = record_canonical("timeline-divergent");
-    // Doctor tick 91's dynamics row (valid shape, wrong value).
+/// Doctor tick 91's dynamics row (valid shape, wrong value): the
+/// shared tamper for the tick-91 witnesses — the row keeps its true
+/// trace digest while its dynamics field claims an impossible state.
+fn doctor_tick_91_dynamics(package: &Path) {
     let report_path = package.join("report.txt");
-    let text = read_report(&package);
+    let text = read_report(package);
     let needle = "tick: 91 ";
     let mut doctored = String::with_capacity(text.len());
     let mut found = false;
@@ -1270,6 +1265,18 @@ fn the_timeline_door_pins_the_first_divergence_and_the_stop_law() {
     }
     assert!(found, "the tick 91 row was found");
     std::fs::write(&report_path, doctored.as_bytes()).unwrap();
+}
+
+/// THE TIMELINE DOOR's divergence laws: the first divergence pins at
+/// the known failure, the next position never crosses it, and a
+/// matching window after it leaves the capped position standing (the
+/// doctoring precedes the run — the session holds the admitted
+/// generation, zero disk contact after open).
+#[test]
+fn the_timeline_door_pins_the_first_divergence_and_the_stop_law() {
+    let package = record_canonical("timeline-divergent");
+    // Doctor tick 91's dynamics row (valid shape, wrong value).
+    doctor_tick_91_dynamics(&package);
 
     let script = "goto 90\ngoto 91\ngoto 120\n";
     let output = run_binary_with_stdin(&["--replay-timeline", package.to_str().unwrap()], script);
@@ -1337,29 +1344,7 @@ fn the_timeline_door_pins_the_first_divergence_and_the_stop_law() {
 #[test]
 fn the_first_jump_to_120_reports_a_window_not_a_prefix_at_the_door() {
     let package = record_canonical("timeline-120-first");
-    let report_path = package.join("report.txt");
-    let text = read_report(&package);
-    let needle = "tick: 91 ";
-    let mut doctored = String::with_capacity(text.len());
-    let mut found = false;
-    for line in text.lines() {
-        if !found && line.starts_with(needle) {
-            found = true;
-            let trace = line
-                .split(" trace=")
-                .nth(1)
-                .and_then(|rest| rest.split(" dynamics=").next())
-                .expect("the tick row carries its fields");
-            doctored.push_str(&format!(
-                "tick: 91 trace={trace} dynamics=0000000000000000\n"
-            ));
-        } else {
-            doctored.push_str(line);
-            doctored.push('\n');
-        }
-    }
-    assert!(found, "the tick 91 row was found");
-    std::fs::write(&report_path, doctored.as_bytes()).unwrap();
+    doctor_tick_91_dynamics(&package);
 
     let output = run_binary_with_stdin(
         &["--replay-timeline", package.to_str().unwrap()],
@@ -1402,6 +1387,118 @@ fn the_first_jump_to_120_reports_a_window_not_a_prefix_at_the_door() {
             && states[2].contains("verdict=0"),
         "the matching window never crosses the failure: {}",
         states[2]
+    );
+}
+
+/// THE TICK-91 FIRST-FAILURE CAP IS ORDER-INDEPENDENT AT THE DOOR
+/// (BOTH traversal orders): the REVERSE script — 91 FIRST, then the
+/// honest 120 window, then 91 again — reveals on the first query and
+/// CLAMPS (a diverged seek never advances the position: a fresh
+/// session stands at 0, and the honest 120 window then lands the
+/// display exactly at the cap, 90); the FORWARD script (the named
+/// 120-first witness, `goto 120 / goto 91 / goto 120`) reveals later
+/// from a display standing at 120, which clamps to the same 90. The
+/// legitimate difference between the orders is only WHERE the display
+/// stood before the clamp; once the positions stand equal, the
+/// machine-readable state lines are BYTE-IDENTICAL across the two
+/// packages — the reveal at the standing 90 and the capped-120
+/// answer. The cap is the package's fact: the divergence pinned at
+/// 91, the position at 90, the prefix at 0, the 120 window vouching
+/// exactly its point — never the traversal the door was walked in.
+#[test]
+fn the_tick_91_first_failure_cap_is_order_independent_at_the_timeline_door() {
+    // REVERSE order: the reveal comes first.
+    let reversed = record_canonical("timeline-91-first");
+    doctor_tick_91_dynamics(&reversed);
+    let output = run_binary_with_stdin(
+        &["--replay-timeline", reversed.to_str().unwrap()],
+        "goto 91\ngoto 120\ngoto 91\n",
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "the door exits 0: {stdout}");
+    let states: Vec<String> = stdout
+        .lines()
+        .filter(|line| line.contains("replay-timeline: requested="))
+        .map(|line| line.to_owned())
+        .collect();
+    assert_eq!(states.len(), 3, "one state line per query: {stdout}");
+    // The FIRST query reveals: the divergence pins at 91, the
+    // position CLAMPS (a fresh session stands at 0 — a diverged seek
+    // vouches nothing and never advances the position to the anchor),
+    // no window stands, verdict 6. (`requested` names the IN-FLIGHT
+    // request; the synchronous door prints after completion, when the
+    // field has already returned to `-` — the completion law.)
+    assert_eq!(
+        states[0],
+        "replay-timeline: requested=- displayed=0 verified=0 window=- divergence=91 verdict=6 refusal=-",
+        "91-first reveals and caps on the first query"
+    );
+    // The later 120: the window's own evidence stands (verdict 0) and
+    // the MATCH ARM advances the position only TO the cap — from 0
+    // the honest 120 window lands the display exactly at 90, the
+    // boundary beneath the known failure.
+    assert_eq!(
+        states[1],
+        "replay-timeline: requested=- displayed=90 verified=0 window=120-120 divergence=91 verdict=0 refusal=-",
+        "the matching window cannot cross the known failure"
+    );
+    // The repeat of 91: the position stands at 90 (clamped, it is
+    // already there), the window clears (a divergence vouches
+    // nothing), the same pinned verdict answers.
+    assert_eq!(
+        states[2],
+        "replay-timeline: requested=- displayed=90 verified=0 window=- divergence=91 verdict=6 refusal=-",
+        "the reveal re-answers at the standing position"
+    );
+    // The strip carries the X marker in the reverse order too.
+    assert!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("replay-timeline: strip |"))
+            .any(|line| line.contains('X')),
+        "the strip pins the divergence marker: {stdout}"
+    );
+    // FORWARD order (the named 120-first traversal): the same
+    // doctoring, the opposite first query.
+    let forward = record_canonical("timeline-order-compare");
+    doctor_tick_91_dynamics(&forward);
+    let output = run_binary_with_stdin(
+        &["--replay-timeline", forward.to_str().unwrap()],
+        "goto 120\ngoto 91\ngoto 120\n",
+    );
+    let forward_out = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "the door exits 0: {forward_out}");
+    let forward_states: Vec<String> = forward_out
+        .lines()
+        .filter(|line| line.contains("replay-timeline: requested="))
+        .map(|line| line.to_owned())
+        .collect();
+    assert_eq!(forward_states.len(), 3);
+    // Before the reveal the orders differ by design: the forward door
+    // displayed 120 with no known failure.
+    assert!(
+        forward_states[0].contains("displayed=120")
+            && forward_states[0].contains("divergence=-")
+            && forward_states[0].contains("window=120-120"),
+        "the pre-reveal states legitimately differ: {}",
+        forward_states[0]
+    );
+    // After the reveal, at a STANDING position the two traversals
+    // answer the SAME bytes: the forward reveal at 120→91 (clamping
+    // the display to 90) is the reverse order's repeat of 91 at the
+    // standing 90, byte for byte; and the capped 120 answer is the
+    // same line in both orders. The cap is the package's fact — the
+    // only legitimate difference is where the display stood BEFORE
+    // the clamp (0 vs 120), never what the cap is.
+    assert_eq!(
+        forward_states[1], states[2],
+        "the reveal at the standing position is order-independent (forward {:?} vs reverse {:?})",
+        forward_states[1], states[2]
+    );
+    assert_eq!(
+        forward_states[2], states[1],
+        "the capped 120 answer is order-independent (forward {:?} vs reverse {:?})",
+        forward_states[2], states[1]
     );
 }
 

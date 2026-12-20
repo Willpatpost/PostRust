@@ -67,6 +67,21 @@
 //! else. Mode [`ResidencyPreference::Off`] is today's law verbatim
 //! (whole-program replacement; every attach builds its own textures;
 //! zero behavioral bytes move for any non-residency renderer).
+//!
+//! ## The accounting census (the bounded-accounting measure)
+//!
+//! The mode carries two accounting surfaces beside the per-identity
+//! records, both charged at the mechanism's own touch sites and both
+//! zero-work under `Off` (no state exists there): the
+//! [`LifetimeTotals`] (the panel totals kept O(1) per charge
+//! INDEPENDENT of the history length — the per-identity-detail
+//! separation; the snapshot's `total_*` fields stay history-derived
+//! and the witnesses pin the two equal) and the [`LookupWork`]
+//! (scans and examined rows of the two linear searches: the
+//! identity-table walk over `history` and the live-table walk). The
+//! `history` vector itself is retained per the R4 forensic law
+//! unchanged — the census MEASURES its growth; no retention policy
+//! moves without its trade being returned and ratified.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -200,6 +215,22 @@ struct LiveEntry {
     allocation_bytes: u64,
 }
 
+/// The live-table linear walk in its counted form: the hit position
+/// (if any) and the entries EXAMINED — the scan stops at the hit, so
+/// the step count is the position it stopped at, plus one. Every
+/// live-table touch of the mechanism rides this helper, keeping the
+/// [`LookupWork`] census exact.
+fn live_scan(state: &ResidencyState, identity: TextureIdentity) -> (Option<usize>, u64) {
+    let mut steps = 0u64;
+    for (position, entry) in state.live.iter().enumerate() {
+        steps += 1;
+        if entry.identity == identity {
+            return (Some(position), steps);
+        }
+    }
+    (None, steps)
+}
+
 /// The CUMULATIVE per-identity counters (the ruling's proof panel) —
 /// history survives entry removal, so an identity's whole cycle
 /// (upload, adopt, evict, re-upload) reads as ONE record.
@@ -214,14 +245,59 @@ struct IdentityCounters {
     resident_bytes: u64,
 }
 
+/// The LIFETIME totals, kept per state (never per identity): every
+/// charge updates one fixed row, so the totals read O(1) regardless
+/// of how long `history` has grown. This is the separation of the
+/// lifetime totals from the per-identity DETAIL — the totals stand on
+/// their own, the `history` records stay the forensic panel they
+/// refine, and the battery witnesses the snapshot's history-derived
+/// `total_*` fields equal these counters at every sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LifetimeTotals {
+    /// Device uploads staged over the whole run.
+    pub uploads: u64,
+    /// Bytes staged for copy across those uploads.
+    pub copied_bytes: u64,
+    /// Re-binds of resident textures over the whole run.
+    pub adoptions: u64,
+    /// Last-reference releases over the whole run.
+    pub evictions: u64,
+    /// Bytes released across those evictions.
+    pub evicted_bytes: u64,
+}
+
+/// The lookup-work census of the state's two LINEAR searches: the
+/// identity-table walk (every counters charge scans `history` by
+/// first-touch position — a hit stops at the row, a create-miss
+/// charges the rows examined) and the live-table walk (the adopt
+/// probe, the adopt reference, the release position, the abandon
+/// arms). Exact counts, not timings: the slopes are the deterministic
+/// currency, read at growing history lengths against FIXED live
+/// content. Charged only on the residency path (mode `Off` holds no
+/// state and runs no scans).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LookupWork {
+    /// Identity-table scans performed (every `counters` charge).
+    pub identity_scans: u64,
+    /// Rows examined across those identity scans.
+    pub identity_steps: u64,
+    /// Live-table scans performed (adopt probe/hit, release, abandon).
+    pub live_scans: u64,
+    /// Entries examined across those live scans.
+    pub live_steps: u64,
+}
+
 /// The prototype's device-side state (one per residency-mode
 /// context). `live` orders by first registration — deterministic
 /// across identical cycles; `history` records every identity the
-/// cycle touched, in first-touch order.
+/// cycle touched, in first-touch order. `totals` and `lookup` are
+/// the accounting census (see the module's accounting section).
 #[derive(Default)]
 pub(crate) struct ResidencyState {
     live: Vec<LiveEntry>,
     history: Vec<(TextureIdentity, IdentityCounters)>,
+    totals: LifetimeTotals,
+    lookup: LookupWork,
     abandoned: bool,
     /// The teardown dedup set (ABANDON arm only): the frozen corner
     /// destroy loop walks EVERY table entry — an identity's original
@@ -280,20 +356,72 @@ pub struct ResidencySnapshot {
     pub total_adoptions: u64,
     pub total_evictions: u64,
     pub total_evicted_bytes: u64,
+    /// The lifetime totals as charged (O(1) per charge, independent
+    /// of the history length — the per-identity-detail separation;
+    /// equals the sums above by construction, witnessed).
+    pub lifetime_totals: LifetimeTotals,
+    /// The lookup-work census of the state's two linear searches
+    /// (the history walk and the live walk — exact counts).
+    pub lookup_work: LookupWork,
 }
 
 impl ResidencyState {
     /// The history row for an identity (created on first touch —
-    /// first-touch order makes the snapshot deterministic).
+    /// first-touch order makes the snapshot deterministic). Every
+    /// call charges the identity-scan census: a hit examines
+    /// `position + 1` rows, a create-miss examined all rows before
+    /// the push.
     fn counters_mut(&mut self, identity: TextureIdentity) -> &mut IdentityCounters {
         let position = match self.history.iter().position(|(id, _)| *id == identity) {
-            Some(position) => position,
+            Some(position) => {
+                self.lookup.identity_scans += 1;
+                self.lookup.identity_steps += (position + 1) as u64;
+                position
+            }
             None => {
+                self.lookup.identity_scans += 1;
+                self.lookup.identity_steps += self.history.len() as u64;
                 self.history.push((identity, IdentityCounters::default()));
                 self.history.len() - 1
             }
         };
         &mut self.history[position].1
+    }
+
+    /// The one upload charge: the identity's row AND the lifetime
+    /// totals, from ONE touch (the totals never re-read `history`).
+    /// Mirrors the previous inline charge exactly — same values,
+    /// same first-touch order.
+    fn charge_upload(
+        &mut self,
+        identity: TextureIdentity,
+        allocation_bytes: u64,
+        staged_bytes: u64,
+    ) {
+        let counters = self.counters_mut(identity);
+        counters.uploads += 1;
+        counters.copied_bytes += staged_bytes;
+        counters.resident = true;
+        counters.resident_bytes = allocation_bytes;
+        self.totals.uploads += 1;
+        self.totals.copied_bytes += staged_bytes;
+    }
+
+    /// The one re-bind charge (row + lifetime totals, one touch).
+    fn charge_adoption(&mut self, identity: TextureIdentity) {
+        self.counters_mut(identity).adoptions += 1;
+        self.totals.adoptions += 1;
+    }
+
+    /// The one eviction charge (row + lifetime totals, one touch).
+    fn charge_eviction(&mut self, identity: TextureIdentity, allocation_bytes: u64) {
+        let counters = self.counters_mut(identity);
+        counters.evictions += 1;
+        counters.evicted_bytes += allocation_bytes;
+        counters.resident = false;
+        counters.resident_bytes = 0;
+        self.totals.evictions += 1;
+        self.totals.evicted_bytes += allocation_bytes;
     }
 
     /// Teardown marker (set BEFORE any destroy runs): the destroy
@@ -325,6 +453,8 @@ impl ResidencyState {
             total_adoptions: 0,
             total_evictions: 0,
             total_evicted_bytes: 0,
+            lifetime_totals: self.totals,
+            lookup_work: self.lookup,
         };
         for (identity, counters) in &self.history {
             snapshot.records.push(ResidencyRecord {
@@ -369,28 +499,38 @@ pub(crate) fn adopt(
     let Some(state) = ctx.residency_state() else {
         return Ok(None);
     };
-    let miss = {
+    let (miss, probe_steps) = {
         let state = state.borrow();
-        state.abandoned || !state.live.iter().any(|entry| entry.identity == identity)
+        let (hit, steps) = live_scan(&state, identity);
+        (state.abandoned || hit.is_none(), steps)
     };
     if miss {
+        let mut state = state.borrow_mut();
+        state.lookup.live_scans += 1;
+        state.lookup.live_steps += probe_steps;
         return Ok(None);
     }
     ctx.check_lifecycle_fault(crate::LifecycleFaultSite::ResidencyRebind)?;
     let mut state = state.borrow_mut();
+    state.lookup.live_scans += 1;
+    state.lookup.live_steps += probe_steps;
     let adopted = {
-        let Some(entry) = state.live.iter_mut().find(|e| e.identity == identity) else {
+        let (hit, steps) = live_scan(&state, identity);
+        state.lookup.live_scans += 1;
+        state.lookup.live_steps += steps;
+        let Some(position) = hit else {
             // Unreachable on one thread (no device call sits between
             // the probe and this borrow); the defensive arm keeps it
             // total.
             return Ok(None);
         };
+        let entry = &mut state.live[position];
         entry.refs += 1;
         let mut clone = entry.texture.clone();
         clone.allocation_bytes = 0;
         clone
     };
-    state.counters_mut(identity).adoptions += 1;
+    state.charge_adoption(identity);
     Ok(Some(adopted))
 }
 
@@ -421,11 +561,7 @@ pub(crate) fn record_upload(
         refs: 1,
         allocation_bytes,
     });
-    let counters = state.counters_mut(identity);
-    counters.uploads += 1;
-    counters.copied_bytes += staged_bytes;
-    counters.resident = true;
-    counters.resident_bytes = allocation_bytes;
+    state.charge_upload(identity, allocation_bytes, staged_bytes);
 }
 
 /// The cheap mode gate for the upload funnels: `false` on every
@@ -459,20 +595,35 @@ pub(crate) fn release(ctx: &crate::vulkan::VulkanContext, texture: &Texture) -> 
     };
     let mut state = state.borrow_mut();
     if state.abandoned {
-        if !state.live.iter().any(|entry| entry.identity == identity) {
+        let (hit, steps) = live_scan(&state, identity);
+        state.lookup.live_scans += 1;
+        state.lookup.live_steps += steps;
+        if hit.is_none() {
             return Release::Raw;
         }
-        if state.abandon_released.contains(&identity) {
+        // The dedup ledger is live-bounded too — its walk rides the
+        // same census axis.
+        let mut ledger_steps = 0u64;
+        let mut already_released = false;
+        for seen in state.abandon_released.iter() {
+            ledger_steps += 1;
+            if *seen == identity {
+                already_released = true;
+                break;
+            }
+        }
+        state.lookup.live_scans += 1;
+        state.lookup.live_steps += ledger_steps;
+        if already_released {
             return Release::Kept;
         }
         state.abandon_released.push(identity);
         return Release::Evicted;
     }
-    let Some(position) = state
-        .live
-        .iter()
-        .position(|entry| entry.identity == identity)
-    else {
+    let (position, steps) = live_scan(&state, identity);
+    state.lookup.live_scans += 1;
+    state.lookup.live_steps += steps;
+    let Some(position) = position else {
         return Release::Raw;
     };
     state.live[position].refs = state.live[position].refs.saturating_sub(1);
@@ -480,11 +631,7 @@ pub(crate) fn release(ctx: &crate::vulkan::VulkanContext, texture: &Texture) -> 
         return Release::Kept;
     }
     let allocation_bytes = state.live[position].allocation_bytes;
-    let counters = state.counters_mut(identity);
-    counters.evictions += 1;
-    counters.evicted_bytes += allocation_bytes;
-    counters.resident = false;
-    counters.resident_bytes = 0;
+    state.charge_eviction(identity, allocation_bytes);
     state.live.remove(position);
     Release::Evicted
 }
@@ -517,4 +664,179 @@ pub(crate) fn unregister_trace(state: &Rc<RefCell<ResidencyState>>) {
 /// diagnostic handle, never the mechanism's state.
 pub fn trace_snapshot() -> Option<ResidencySnapshot> {
     TRACE.with(|cell| cell.borrow().clone().map(|state| state.borrow().snapshot()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(byte: u8) -> TextureIdentity {
+        identity_single_level(1, 1, 1, &[byte])
+    }
+
+    /// B-iii (the separation): the O(1) lifetime totals equal the
+    /// history-derived panel totals at every sample of a mixed
+    /// upload/adopt/evict cycle — the two accounting surfaces cannot
+    /// drift while the mechanism charges one site.
+    #[test]
+    fn lifetime_totals_equal_the_history_derived_panel_totals() {
+        let mut state = ResidencyState::default();
+        let fixed: Vec<TextureIdentity> = (0..12u8).map(id).collect();
+        for identity in &fixed {
+            state.charge_upload(*identity, 1024, 1024);
+        }
+        let mut departed: Vec<TextureIdentity> = Vec::new();
+        for cycle in 0..29u16 {
+            for identity in &fixed {
+                state.charge_adoption(*identity);
+            }
+            let novel = id(128 + cycle as u8);
+            state.charge_upload(novel, 2048, 2048);
+            if let Some(old) = departed.last() {
+                state.charge_eviction(*old, 2048);
+            }
+            departed.push(novel);
+        }
+        let snapshot = state.snapshot();
+        let derived = LifetimeTotals {
+            uploads: snapshot.total_uploads,
+            copied_bytes: snapshot.total_copied_bytes,
+            adoptions: snapshot.total_adoptions,
+            evictions: snapshot.total_evictions,
+            evicted_bytes: snapshot.total_evicted_bytes,
+        };
+        assert_eq!(snapshot.lifetime_totals, derived);
+        assert_eq!(snapshot.lifetime_totals.uploads, 12 + 29);
+        assert_eq!(snapshot.lifetime_totals.adoptions, 12 * 29);
+        assert_eq!(snapshot.lifetime_totals.evictions, 28);
+    }
+
+    /// B-ii (the lookup-work slope, exact currency): the NOVEL
+    /// replacement cycle — the owner's long-session shape (fixed
+    /// live content, one novel identity per replacement) — charges
+    /// the history walk the closed form below: constant re-touches
+    /// of the resident head PLUS one create-miss and one
+    /// recent-tail hit per replacement, both proportional to the
+    /// history length. The per-replacement charge therefore GROWS
+    /// with history (cumulative steps are quadratic) while the live
+    /// set stays fixed — the CPU history cost the owner's finding
+    /// names, measured in deterministic units.
+    #[test]
+    fn novel_identity_cycle_lookup_work_grows_with_history() {
+        const FIXED: usize = 12;
+        let mut state = ResidencyState::default();
+        let fixed: Vec<TextureIdentity> = (0..FIXED as u8).map(id).collect();
+        for identity in &fixed {
+            state.charge_upload(*identity, 0, 0);
+        }
+        let head_steps = state.lookup.identity_steps;
+        assert_eq!(
+            head_steps,
+            (0..FIXED as u64).sum::<u64>(),
+            "create-miss walk"
+        );
+
+        let mut last_novel: Option<TextureIdentity> = None;
+        let mut per_cycle: Vec<u64> = Vec::new();
+        let mut previous = head_steps;
+        for cycle in 0..64u16 {
+            for identity in &fixed {
+                state.charge_adoption(*identity);
+            }
+            let novel = id(128 + cycle as u8);
+            state.charge_upload(novel, 0, 0);
+            if let Some(old) = last_novel {
+                state.charge_eviction(old, 0);
+            }
+            last_novel = Some(novel);
+            let steps = state.lookup.identity_steps;
+            per_cycle.push(steps - previous);
+            previous = steps;
+        }
+        // The closed form (derived, not recorded): create-miss at
+        // history length FIXED + cycle, tail hit at FIXED + cycle
+        // (from the second cycle), plus the constant head walk.
+        let head_per_cycle: u64 = (1..=FIXED as u64).sum();
+        let expected: Vec<u64> = (0..64u64)
+            .map(|k| {
+                head_per_cycle + (FIXED as u64 + k) + if k == 0 { 0 } else { FIXED as u64 + k }
+            })
+            .collect();
+        assert_eq!(per_cycle, expected, "exact per-cycle step charges");
+        // The slope statement: the last cycle examines more history
+        // than the first by the growth the quadratic term predicts
+        // (and the LIVE side stays untouched by this path — no live
+        // walk rides the charge helpers).
+        assert!(
+            per_cycle[63] > per_cycle[0] * 2,
+            "per-replacement lookup work grows with history: {:?} -> {:?}",
+            per_cycle[0],
+            per_cycle[63]
+        );
+        assert_eq!(state.lookup.live_scans, 0);
+        assert_eq!(
+            state.history.len(),
+            FIXED + 64,
+            "history grows one row per novel"
+        );
+    }
+
+    /// The contrast cell (the bounded shape): a SWAP between two
+    /// already-known identities charges the SAME per-touch walk
+    /// forever — history stays at the touched set, lookup work is
+    /// linear in touches (flat per replacement). Novel content, not
+    /// replacement itself, is what moves the history census.
+    #[test]
+    fn bounded_identity_cycle_keeps_history_flat() {
+        let a = id(1);
+        let b = id(2);
+        let mut state = ResidencyState::default();
+        state.charge_upload(a, 0, 0);
+        state.charge_upload(b, 0, 0);
+        for _ in 0..200 {
+            state.charge_adoption(a);
+            state.charge_adoption(b);
+        }
+        assert_eq!(state.history.len(), 2);
+        // a sits at position 0, b at position 1: every touch costs
+        // 1 and 2 steps — exactly linear, no growth term. (The
+        // uploads cost 0 and 1: create-misses examine the rows
+        // present before the push.)
+        assert_eq!(state.lookup.identity_steps, 1 + 200 * 3);
+        let first_100 = state.lookup.identity_steps;
+        for _ in 0..100 {
+            state.charge_adoption(a);
+            state.charge_adoption(b);
+        }
+        assert_eq!(
+            state.lookup.identity_steps - first_100,
+            (first_100 - 1) / 2,
+            "the next 100 cycles cost exactly what the last 100 cost"
+        );
+    }
+
+    /// The determinism pillar: identical charge sequences produce
+    /// byte-identical snapshots (records, totals, AND the census) —
+    /// the census rides the mechanism's deterministic order, never a
+    /// clock or a hash seed.
+    #[test]
+    fn identical_cycles_count_identically() {
+        let run = || {
+            let mut state = ResidencyState::default();
+            let ids: Vec<TextureIdentity> = (0..6u8).map(id).collect();
+            for round in 0..5 {
+                for (position, identity) in ids.iter().enumerate() {
+                    if round == 0 {
+                        state.charge_upload(*identity, position as u64, position as u64);
+                    } else {
+                        state.charge_adoption(*identity);
+                    }
+                }
+                state.charge_eviction(ids[3], 3);
+                state.charge_upload(ids[3], 3, 3);
+            }
+            state.snapshot()
+        };
+        assert_eq!(format!("{:?}", run()), format!("{:?}", run()));
+    }
 }
