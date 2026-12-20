@@ -6110,6 +6110,33 @@ own leg state: Windows RUN and recorded (the owner's rig,
 21,390,950,400 comparisons worst 1 ulp), macOS still open pending
 the mac CI leg the E8 lane specced.]**
 
+**[DEAUTH-DESKTOP truth-up, 2026-12-20 — the EXHAUSTIVE-SWEEP half
+is CLOSED on the retained witnesses:** the macOS leg named above ran
+as the hosted job "macos-15 atan2 exhaustive (the DEAUTH protocol's
+macOS leg)" and PASSED (job `155997143951`, CI run `50556530407`,
+https://github.com/Willpatpost/PostRust/actions/runs/50556530407/job/155997143951
+— the retained `ci-331.json`), joining the Windows owner-rig sweep
+already recorded above; the battery legs RE-RAN green on the owner's
+Windows MSVC host at main `5a89be96` (tree `37bee0b5`) — 15 input
+tests passed, zero failures, six PROTOCOL LEG lines printed (pointer-
+ray residual census 0/64; orbit-sweep ray census 0/4,000 with the
+base libm's 816; the authored-bit triples with reload identity + the
+same-encoding no-op HOLD; the case-33 document 115 B, offset-103
+byte `0x64`, X bits `3f8c4f64`; the navigated constrained document
+216 B with its sha256 + authored bits; the encoded-documents save/
+reopen/undo/redo walk byte-identical) — commands.txt protocol leg
+exit 0; all witnesses retained at
+`~/.local/state/opencode/desktop-evidence-5a89be96/`; the review
+there states the rerun did NOT repeat the exhaustive sweep locally
+and ran no local Mac — the exhaustive claims rest on the owner-rig
+Windows record above and the CI macOS job). The cross-host
+comparison of the protocol legs passed as "input-math cross-host"
+(job `156000502570`, same run). The cross-platform claim is now as
+wide as the three native hosts plus the cross-host diff. THIS TRUTH-
+UP IS THE PASS RECORD ONLY — the ENCOUNTER look-at boundary keeps
+its own entries (the boundary note in this entry + INPUTDET ruling
+5), unmerged and unchanged by any pass record.]**
+
 **Counts (the lease, relayed — never self-pinned):** engine-core
 lib 522/0/1 → **528/0/2** (+6 passed, +1 ignored protocol leg —
 the CORE shard composes 801/2/25 → **807/3/25** Linux, 730/1/18 →
@@ -6920,7 +6947,14 @@ Windows/macOS protocol legs (MARKED OPEN, the commands in the
 banner) **[E8 truth-up, 2026-12-18: the battery legs ran green on
 all three native hosts (CI run `50241799210`); the macOS atan2
 exhaustive sweep remains the one open native leg — the E8
-entry]**.
+entry]** **[DEAUTH-DESKTOP truth-up, 2026-12-20: that last native
+leg CLOSED — the macOS atan2 exhaustive CI job passed in run
+`50556530407` (job `155997143951`), the Windows rerun (15 tests,
+six protocol lines) is the retained `protocol.log` in
+`~/.local/state/opencode/desktop-evidence-5a89be96/`, and the
+cross-host diff job passed; the DEAUTH-ATAN2 ruling-4 truth-up
+carries the witnesses. The encounter benchmark's scripted intent
+(ruling 5b) stays its own separately-recorded boundary.]**.
 
 ## E1-AUTHORED-WORK-REPAIR — the baseline reconciliation + the history durability propagation + the zoom-clamp restoration (2026-12-18, lane-recorded on `ee/authored-repair` off main `21814363`; the owner-adopted handoff-21814363's first lane, brief "First protect authored work")
 
@@ -7331,6 +7365,11 @@ worst 1 ulp vs the narrowed reference, host f32 seam divergent
 467,286, 352.57s release) beside the Linux runs already retained
 (`~/.local/state/opencode/atan2-evidence/`). **The macOS
 exhaustive remains the one open native leg** — see ruling 4.
+**[2026-12-20 CLOSED: the spec'd mac CI leg ran and passed as
+"macos-15 atan2 exhaustive (the DEAUTH protocol's macOS leg)", job
+`155997143951` of CI run `50556530407` (retained `ci-331.json`,
+`~/.local/state/opencode/desktop-evidence-5a89be96/`); the
+DEAUTH-ATAN2 ruling-4 truth-up carries the full witness set.]**
 
 **Ruling 2 — the stale open markers corrected WITH SCOPE (the
 doc-truth defect class: a doc that lies is a defect).** The
@@ -8162,9 +8201,13 @@ valuable-project rollout) is named below, untouched.
    section LAST (bounded by `COOK_ARTIFACT_MAX_BYTES` — the cook's
    own ceilings, the budget law applied to the envelope's members;
    the declared length must consume the remainder EXACTLY). The
-   artifact-last order is load-path economy: the parse extracts the artifact
-   by MOVING the envelope's tail (`split_off`), never copying —
-   only the small manifest is copied out. **The manifest rides IN the envelope** so the
+   artifact-last order is load-path economy: the parse extracts the
+   artifact as a BORROWED slice of the envelope, never copying — only
+   the small manifest is treated as text (doc-truth reconciliation
+   2026-12-20, the D2-R lane: this record described the phase's
+   original `split_off` extraction; the D2-STORAGE-REPAIR A2 repair
+   removed that re-allocation completely and the borrowed parser is
+   the current reader). **The manifest rides IN the envelope** so the
    project's art is self-describing (provenance + the identity row
    travel with the bytes; no neighboring-file trust — the desktop's
    "matched replacement + neighboring manifest" finding is
@@ -8575,7 +8618,20 @@ coverage item, NOT qualified by the rig session (the session's L-C
 legs covered the scene pair and the atlas; the legacy overlay pair
 was never drawn). It rides the register's open-items inventory for
 the owner's normal dispatch; the scene pair and the compiler proof
-stand on their own.
+stand on their own. **[CLOSED 2026-12-20 — the coverage item closed
+on the owner's Windows rerun: the focused `legacy_overlay_draws` leg
+(the test-only selection of the original overlay pair) passed on
+BOTH physical adapters at main `5a89be96` — `rtx/legacy exit=0` and
+`amd/legacy exit=0` (`cargo test --offline --locked -p
+engine-renderer --lib legacy_overlay_draws -- --ignored --nocapture`;
+RTX 5070 Ti + integrated Radeon; the retained `commands.txt` +
+`START-HERE.md` + `REVIEW.md` at
+`~/.local/state/opencode/desktop-evidence-5a89be96/` — the package's
+earlier `*/overlay` exit-101 legs were setup retries excluded from
+the measured set; the rerun review: "the focused legacy test passed
+here on both physical adapters"). Production text stays on the
+atlas; the signed E65 scope unchanged. The register's D7 row carries
+the closure.]**
 
 **The follow-on law (the arc's living-spec clause).** New WGSL syntax
 in future renderer features needs compiler tests first — the corpus
@@ -9292,7 +9348,12 @@ diff surface stays test + records only).
      `u64 tag length ‖ "postrust/cook-texture/1" ‖ u64 manifest length
      (≤ COOK_MANIFEST_MAX_BYTES) ‖ manifest text ‖ u64 artifact length
      (≤ COOK_ARTIFACT_MAX_BYTES, 64 MiB) ‖ PRCOOK02 artifact LAST`
-     (extracted by `split_off` — moved, never copied). Measured envelope
+     (the reader BORROWS: `parse_cook_texture_envelope` returns the
+     manifest and artifact as zero-copy slices into the envelope —
+     doc-truth reconciliation 2026-12-20, the D2-R lane: this text
+     described `split_off`; the D2-STORAGE-REPAIR A2 repair removed
+     that re-allocation completely and the borrowed parser is the
+     current reader, preserved by the D2-R repair). Measured envelope
      sizes in this matrix: 22,990 / 6,325 / 6,945 B (65×65 / 33×33 /
      45×27). The manifest is self-describing (name, license, source-
      sha256, cook-version, role, extent, levels, artifact-bytes,

@@ -1156,44 +1156,51 @@ fn the_timeline_door_drives_the_keyboard_script_on_one_verdict_path() {
 
     // The machine-checkable state sequence (post-run state per key):
     // home 1/1, the step walk 2-5, the marker hop 90, the scrub 119,
-    // the 180 seek, the esc after execution a no-op, End 210, the
-    // StepBack: displayed 209 vs verified 210 — the state distinction
-    // made visible; the refusals carry precise text and leave the
-    // position standing.
+    // the 180 seek, the esc after it a no-op, End 210, the StepBack:
+    // displayed 209 vs the verified PREFIX 5 vs the window 180-209 —
+    // the state distinction made visible (a checkpoint jump vouches
+    // its WINDOW, never the prefix; the snapshot seeks 1..=5 are the
+    // only evidence the prefix stands on); the refusals carry precise
+    // text and leave the position standing.
     let states: Vec<&str> = stdout
         .lines()
         .filter(|line| line.contains("replay-timeline: requested="))
         .map(|line| line.split("replay-timeline: requested=").nth(1).unwrap())
         .collect();
     assert_eq!(states.len(), 13, "one state line per key: {stdout}");
-    // The state law per key: the displayed/verified pair (extracted
-    // ahead of the divergence/verdict/refusal fields the line carries).
-    let pairs: Vec<String> = states
+    // The state law per key: the displayed/verified/window triple
+    // (extracted ahead of the divergence/verdict/refusal fields the
+    // line carries).
+    let triples: Vec<String> = states
         .iter()
         .map(|state| {
             let (_, rest) = state.split_once("displayed=").unwrap();
             let (displayed, rest) = rest.split_once(' ').unwrap();
             let (_, rest) = rest.split_once("verified=").unwrap();
-            let verified = rest.split(' ').next().unwrap();
-            format!("displayed={displayed} verified={verified}")
+            let (verified, rest) = rest.split_once(' ').unwrap();
+            let window = rest.split(' ').next().unwrap();
+            format!("displayed={displayed} verified={verified} {window}")
         })
         .collect();
-    let want_pairs = [
-        "displayed=1 verified=1", // home
-        "displayed=2 verified=2", // fwd x4
-        "displayed=3 verified=3",
-        "displayed=4 verified=4",
-        "displayed=5 verified=5",
-        "displayed=90 verified=90",   // marker hop
-        "displayed=119 verified=119", // the scrub
-        "displayed=180 verified=180", // the 180 seek (synchronous)
-        "displayed=180 verified=180", // esc after execution: no-op
-        "displayed=210 verified=210", // End
-        "displayed=209 verified=210", // StepBack: displayed vs verified
-        "displayed=209 verified=210", // the 211 refusal: position stands
-        "displayed=209 verified=210", // the u64::MAX refusal: position stands
+    let want_triples = [
+        "displayed=1 verified=1 window=1-1", // home (snapshot replay — evidence)
+        "displayed=2 verified=2 window=1-2", // fwd x4 (snapshot replays)
+        "displayed=3 verified=3 window=1-3",
+        "displayed=4 verified=4 window=1-4",
+        "displayed=5 verified=5 window=1-5",
+        "displayed=90 verified=5 window=90-90", // marker hop: a point vouch
+        "displayed=119 verified=5 window=90-119", // the scrub: a window, not a prefix
+        "displayed=180 verified=5 window=180-180", // the 180 seek (synchronous)
+        "displayed=180 verified=5 window=180-180", // esc after a Match: no-op
+        "displayed=210 verified=5 window=210-210", // End: the final point vouch
+        "displayed=209 verified=5 window=180-209", // StepBack: position vs evidence
+        "displayed=209 verified=5 window=180-209", // the 211 refusal: position stands
+        "displayed=209 verified=5 window=180-209", // the u64::MAX refusal: position stands
     ];
-    assert_eq!(pairs, want_pairs, "the state law holds per key: {stdout}");
+    assert_eq!(
+        triples, want_triples,
+        "the state law holds per key: {stdout}"
+    );
     // The refusals carry precise text.
     assert!(states[11].contains("refusal=goto 211 is outside the report's ticks 1..=210"));
     assert!(states[12].contains("refusal=goto 18446744073709551615 is outside"));
@@ -1275,9 +1282,12 @@ fn the_timeline_door_pins_the_first_divergence_and_the_stop_law() {
         .map(|line| line.to_owned())
         .collect();
     assert_eq!(states.len(), 3);
-    // The failure at 91: divergence pinned, position capped, verdict 6.
+    // The failure at 91: divergence pinned, position capped, verdict 6,
+    // no window standing (a divergence vouches nothing).
     assert!(
         states[1].contains("displayed=90")
+            && states[1].contains("verified=0")
+            && states[1].contains("window=-")
             && states[1].contains("divergence=91")
             && states[1].contains("verdict=6"),
         "the failure at 91 pins + caps: {}",
@@ -1301,10 +1311,202 @@ fn the_timeline_door_pins_the_first_divergence_and_the_stop_law() {
         "the strip pins the divergence marker: {stdout}"
     );
     // The honest 120 window matches — but the position stays capped
-    // at 90 (the known failure stands).
+    // at 90 (the known failure stands), the prefix stands at 0, and
+    // the Match's vouch is its point window (Lane-R: a matching
+    // checkpoint window is not a verified prefix).
     assert!(
-        states[2].contains("displayed=90") && states[2].contains("verdict=0"),
+        states[2].contains("displayed=90")
+            && states[2].contains("verified=0")
+            && states[2].contains("window=120-120")
+            && states[2].contains("verdict=0"),
         "the matching window cannot advance past the known failure: {}",
         states[2]
+    );
+}
+
+/// THE 120-VS-91 WITNESS AT THE DOOR (Lane-R's named review case,
+/// 120-FIRST — the owner probe's exact script order): the first query
+/// jumps to 120, whose checkpoint window matches while tick 91 (in
+/// the skipped gap) is wrong; the state must report the WINDOW, never
+/// a 120-tick verified prefix. Pre-fix this printed
+/// `displayed=120 verified=120 divergence=-`; the machine-readable
+/// `verified` field now reads 0 and the vouch rides the printed
+/// `window=120-120`. The follow-up 91 query pins the failure and caps
+/// the position; the closing 120 query keeps the window's evidence
+/// while position and prefix stand behind the failure.
+#[test]
+fn the_first_jump_to_120_reports_a_window_not_a_prefix_at_the_door() {
+    let package = record_canonical("timeline-120-first");
+    let report_path = package.join("report.txt");
+    let text = read_report(&package);
+    let needle = "tick: 91 ";
+    let mut doctored = String::with_capacity(text.len());
+    let mut found = false;
+    for line in text.lines() {
+        if !found && line.starts_with(needle) {
+            found = true;
+            let trace = line
+                .split(" trace=")
+                .nth(1)
+                .and_then(|rest| rest.split(" dynamics=").next())
+                .expect("the tick row carries its fields");
+            doctored.push_str(&format!(
+                "tick: 91 trace={trace} dynamics=0000000000000000\n"
+            ));
+        } else {
+            doctored.push_str(line);
+            doctored.push('\n');
+        }
+    }
+    assert!(found, "the tick 91 row was found");
+    std::fs::write(&report_path, doctored.as_bytes()).unwrap();
+
+    let output = run_binary_with_stdin(
+        &["--replay-timeline", package.to_str().unwrap()],
+        "goto 120\ngoto 91\ngoto 120\n",
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "the door exits 0: {stdout}");
+    let states: Vec<String> = stdout
+        .lines()
+        .filter(|line| line.contains("replay-timeline: requested="))
+        .map(|line| line.to_owned())
+        .collect();
+    assert_eq!(states.len(), 3, "one state line per query: {stdout}");
+    // The FIRST jump: the window matches; the prefix claim is 0 (the
+    // misleading pre-fix `verified=120` is gone) and the vouch is the
+    // boundary point.
+    assert!(
+        states[0].contains("displayed=120")
+            && states[0].contains("verified=0")
+            && states[0].contains("window=120-120")
+            && states[0].contains("divergence=-")
+            && states[0].contains("verdict=0"),
+        "the first jump reports a window, not a prefix: {}",
+        states[0]
+    );
+    // 91 reveals the failure: pinned, position capped behind it.
+    assert!(
+        states[1].contains("displayed=90")
+            && states[1].contains("divergence=91")
+            && states[1].contains("verdict=6"),
+        "the failure at 91 pins and caps: {}",
+        states[1]
+    );
+    // The closing 120: the window's evidence stands (verdict 0) while
+    // position and prefix stay capped.
+    assert!(
+        states[2].contains("displayed=90")
+            && states[2].contains("verified=0")
+            && states[2].contains("window=120-120")
+            && states[2].contains("verdict=0"),
+        "the matching window never crosses the failure: {}",
+        states[2]
+    );
+}
+
+/// THE STALE-BEYOND-RANGE CHECKPOINT AT THE DOOR (the owner probe's
+/// control, mounted on the timeline): a stale owned checkpoint named
+/// 240 on a package ending at 210 is UNREACHABLE — the session opens
+/// (exit 0), never advertises 240 as a marker, and its generation
+/// identity does NOT move when only the stale file's contents change.
+/// Pre-fix the identity flipped between the two opens (the probe's
+/// `Change in unreachable file contents changes held generation:
+/// True`); the door now answers the probe's honest answer, False.
+#[test]
+fn the_stale_beyond_range_checkpoint_never_moves_the_generation_at_the_door() {
+    let package = record_canonical("timeline-stale-240");
+    let stale = package.join("checkpoints").join("checkpoint-240.bin");
+    std::fs::write(
+        &stale,
+        std::fs::read(checkpoint_path(&package, 210)).unwrap(),
+    )
+    .unwrap();
+    let generation_of = |package: &Path| -> String {
+        let output =
+            run_binary_with_stdin(&["--replay-timeline", package.to_str().unwrap()], "end\n");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "the door opens: {stdout}");
+        let opened = stdout
+            .lines()
+            .find(|line| line.starts_with("replay-timeline: opened "))
+            .expect("the opened line prints");
+        assert!(
+            opened.contains("markers 90,120,150,180,210"),
+            "the stale 240 is never advertised as a marker: {opened}"
+        );
+        opened
+            .split("generation ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .expect("the generation identity")
+            .to_owned()
+    };
+    let first = generation_of(&package);
+    // Only the stale file's contents change (the probe's control).
+    std::fs::write(
+        &stale,
+        std::fs::read(checkpoint_path(&package, 180)).unwrap(),
+    )
+    .unwrap();
+    let second = generation_of(&package);
+    assert_eq!(
+        first, second,
+        "unreachable contents cannot churn the held generation"
+    );
+    // The in-range checkpoints still refuse NOTHING and still verify:
+    // the honest end-of-report seek answers.
+    let output = run_binary(&["--replay-seek", package.to_str().unwrap(), "210"]);
+    assert!(
+        output.status.success(),
+        "the reachable seek stands beside the stale name"
+    );
+    std::fs::remove_file(&stale).unwrap();
+}
+
+/// THE ALIAS-CLAIM FLOOD AT THE DOOR (Lane-R's bounded work): 60
+/// zero-padded alias spellings (each a distinct tick) push the
+/// loose-claim population to 65 — past the bound the doors refuse
+/// `AliasFlood` typed (exit 3, the count named); at 59 (64 claims)
+/// the package stays walkable (the accepted side of the line is
+/// unchanged). The refusal is the SAME verdict surface the owned flood
+/// rides (no new exit code); the package bytes are untouched.
+#[test]
+fn the_alias_claim_flood_refuses_typed_at_the_door() {
+    // AT the bound: 5 owned + 59 distinct aliases = 64 claims.
+    let package = record_canonical("alias-flood-at-door");
+    let dir = checkpoints_dir(&package);
+    // The package's five retained boundaries are claims too (the
+    // loose grammar parses the writer's spellings), so 59 aliases
+    // stand AT [`CHECKPOINT_OWNED_BOUND`] and 60 cross it.
+    const AT_BOUND_ALIASES: u64 = 59;
+    for tick in 300_000u64..300_000 + AT_BOUND_ALIASES {
+        std::fs::write(dir.join(format!("checkpoint-0{tick}.bin")), b"alias").unwrap();
+    }
+    let output = run_binary_with_stdin(&["--replay-timeline", package.to_str().unwrap()], "end\n");
+    assert!(
+        output.status.success(),
+        "at the bound the directory is walkable: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    for tick in 300_000u64..300_000 + AT_BOUND_ALIASES {
+        std::fs::remove_file(dir.join(format!("checkpoint-0{tick}.bin"))).unwrap();
+    }
+    // OVER the bound: 5 owned + 60 aliases = 65 claims — typed
+    // refusal, exit 3, the count and max named on the schema line.
+    for tick in 300_000u64..300_001 + AT_BOUND_ALIASES {
+        std::fs::write(dir.join(format!("checkpoint-0{tick}.bin")), b"alias").unwrap();
+    }
+    let output = run_binary_with_stdin(&["--replay-timeline", package.to_str().unwrap()], "end\n");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "the alias flood refuses with the schema exit code: {stdout}"
+    );
+    assert!(
+        stdout.contains("verdict schema")
+            && stdout.contains("divergence checkpoint-alias-flood 65 max 64"),
+        "the refusal names the class and the count: {stdout}"
     );
 }

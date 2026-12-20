@@ -2118,8 +2118,12 @@ fn main() {
                     None => "-".to_owned(),
                 };
                 let refusal_field = controller.refusal().unwrap_or("-").to_owned();
+                let window_field = match controller.window() {
+                    Some((start, end)) => format!("{start}-{end}"),
+                    None => "-".to_owned(),
+                };
                 println!(
-                    "replay-timeline: requested={requested_field} displayed={} verified={} divergence={divergence_field} verdict={verdict_field} refusal={refusal_field}",
+                    "replay-timeline: requested={requested_field} displayed={} verified={} window={window_field} divergence={divergence_field} verdict={verdict_field} refusal={refusal_field}",
                     controller.displayed(),
                     controller.verified()
                 );

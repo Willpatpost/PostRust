@@ -27,6 +27,20 @@
 //!   position and the verified frontier only up to the pinned first
 //!   divergence's boundary (the marker bounds the position — the C2
 //!   design's shipped choice).
+//! * **A WINDOW is not a PREFIX** (Lane-R, the review's replay-accuracy
+//!   finding): a completed Match vouches for its WINDOW — the anchor
+//!   row's validation plus every replayed row ([`TimelineController::
+//!   window`]) — which is NOT the claim that the history is verified
+//!   from tick 1. The verified field is the CONTIGUOUS verified
+//!   PREFIX: it advances to a Match's end only when that Match's
+//!   window touches the prefix (a checkpoint jump vouches for its
+//!   boundary point alone; the report's own tick-0 snapshot anchors
+//!   the one seek shape that vouches from tick 1). The first jump to
+//!   120 over a package broken at 91 therefore reports
+//!   `displayed=120 verified=0 window=120-120` — the window is the
+//!   honest evidence, the prefix stays where evidence ends. The
+//!   distinction rides the machine-checkable state and the printed
+//!   state line; the bounded window seek itself is untouched.
 //! * **A later failure at 121 must retain 91** — the first divergence
 //!   is the package's answer; a later one never overwrites it (the
 //!   earliest is kept, with its carried lines).
@@ -46,15 +60,19 @@
 //! * **Zero package writes** — the whole interaction surface reads
 //!   only (the scrubbing law's battery pins it byte-for-byte).
 //!
-//! ## The state (requested / displayed / verified distinguished)
+//! ## The state (requested / displayed / verified / window distinguished)
 //!
-//! The controller's state machine separates the three tick notions
-//! the ruling names: **requested** (the pending target — `None` when
-//! idle or cancelled), **displayed** (the last completed seek's
-//! position — the strip's cursor; it steps backward like any
-//! position), and **verified** (the furthest tick a completed Match
-//! has vouched for — monotonic, capped by the pinned first
-//! divergence). A refused request leaves the displayed position
+//! The controller's state machine separates the four tick notions:
+//! **requested** (the pending target — `None` when idle or cancelled),
+//! **displayed** (the last completed seek's position — the strip's
+//! cursor; it steps backward like any position), **verified** (the
+//! CONTIGUOUS verified PREFIX — the furthest tick `P` such that every
+//! row `1..=P` was vouched by completed Matches whose windows chained
+//! from tick 1; it advances ONLY with that evidence, and a pinned
+//! first divergence caps it), and **window** (the last completed
+//! Match's vouched row range — the anchor validation's boundary plus
+//! the replayed rows; `None` when the last completed seek refused or
+//! diverged). A refused request leaves the displayed position
 //! standing; a cancelled request yields no verdict at all.
 //!
 //! ## Determinism discipline
@@ -114,9 +132,17 @@ pub struct TimelineController {
     current: u64,
     /// The pending (or superseded) target.
     requested: Option<u64>,
-    /// The verified frontier (the furthest tick a completed Match
-    /// has vouched for — monotonic, capped by the first divergence).
+    /// The CONTIGUOUS verified PREFIX (every row `1..=verified`
+    /// vouched by completed Matches whose windows chained from tick 1
+    /// — advances only with that evidence, capped by the first
+    /// divergence).
     verified: u64,
+    /// The last completed Match's vouched WINDOW (start row..=end
+    /// row — the anchor validation's boundary plus the replayed
+    /// rows); `None` when the last completed seek refused or
+    /// diverged (a cancelled or superseded seek leaves it standing —
+    /// it produced no verdict).
+    window: Option<(u64, u64)>,
     /// The pinned first divergence (the EARLIEST — a later failure
     /// never overwrites it) + the verdict lines carried for display.
     divergence: Option<(u64, Vec<String>)>,
@@ -154,6 +180,7 @@ impl TimelineController {
             current: 0,
             requested: None,
             verified: 0,
+            window: None,
             divergence: None,
             refusal: None,
             last_verdict: None,
@@ -188,11 +215,26 @@ impl TimelineController {
         self.current
     }
 
-    /// The verified frontier (the furthest tick a completed Match
-    /// has vouched for).
+    /// The verified CONTIGUOUS PREFIX (the furthest tick such that
+    /// every row from tick 1 up to it has been vouched by chained
+    /// completed Matches — see the WINDOW-is-not-a-PREFIX law).
     #[must_use]
     pub fn verified(&self) -> u64 {
         self.verified
+    }
+
+    /// The last completed Match's vouched WINDOW (start row..=end
+    /// row): the anchor validation's boundary plus every replayed
+    /// row — from a tick-0 snapshot anchor this is `1..=target` (the
+    /// whole-run vouch); from a checkpoint anchor it is
+    /// `boundary..=target` (a point vouch at an exact-boundary jump,
+    /// where no tick was replayed). This is the machine-readable
+    /// WINDOW/PREFIX distinction: `verified()` states how far the
+    /// CONTIGUOUS evidence reaches; `window()` states what the last
+    /// Match actually vouched.
+    #[must_use]
+    pub fn window(&self) -> Option<(u64, u64)> {
+        self.window
     }
 
     /// The pending target (`None` when idle or cancelled).
@@ -282,13 +324,17 @@ impl TimelineController {
     ///
     /// * `Match` — the displayed position advances to the target,
     ///   capped by the pinned first divergence (a matching window
-    ///   cannot advance past a known failure); the verified frontier
-    ///   rises monotonically to the same cap.
-    /// * `Execution` — the first divergencepins at the EARLIEST tick
+    ///   cannot advance past a known failure); the vouched window
+    ///   becomes the Match's (anchor boundary..=target, from tick 1
+    ///   for a snapshot anchor), and the verified PREFIX rises to the
+    ///   target only when that window touches the prefix (evidence
+    ///   only — a checkpoint jump vouches for its point alone).
+    /// * `Execution` — the first divergence pins at the EARLIEST tick
     ///   ever reported (a later failure never overwrites it); the
-    ///   displayed position and the verified frontier never pass it.
+    ///   displayed position and the verified prefix never pass it, and
+    ///   no window stands.
     /// * A refused target (`Target` / `Admission` / `Checkpoint`) —
-    ///   the completed position stands.
+    ///   the completed position stands; no window stands.
     /// * Cancellation (the in-flight flag) — NO verdict: the position
     ///   stands (never a partial Match).
     /// * A LATE completion (the request generation moved under it —
@@ -332,21 +378,44 @@ impl TimelineController {
         };
         self.last_verdict = Some(verdict.clone());
         match &verdict {
-            SeekVerdict::Match { sought_tick, .. } => {
+            SeekVerdict::Match {
+                sought_tick,
+                from_checkpoint,
+                ..
+            } => {
+                // THE WINDOW (the honest vouch): a Match validates the
+                // anchor row at `from_checkpoint` plus every replayed
+                // row to the target; a tick-0 snapshot anchor carries
+                // no boundary row of its own, so its vouch starts at
+                // tick 1.
+                let window_start = (*from_checkpoint).max(1);
+                let window_end = *sought_tick;
+                self.window = Some((window_start, window_end));
                 let cap = self
                     .divergence
                     .as_ref()
                     .map_or(u64::MAX, |(tick, _)| tick.saturating_sub(1));
-                let advanced = (*sought_tick).min(cap);
-                self.current = advanced;
-                self.verified = self.verified.max(advanced);
+                // The displayed position: the seek's landing, capped
+                // by the pinned first divergence (a matching window
+                // cannot advance past a known failure).
+                self.current = window_end.min(cap);
+                // THE PREFIX ADVANCES ONLY WITH EVIDENCE: the
+                // contiguous run 1..=verified grows to the window's
+                // end only when the window TOUCHES the run (an
+                // exact-boundary checkpoint jump vouches for its
+                // point alone — the gap it skipped is not evidence);
+                // the cap holds, so the prefix never crosses a known
+                // failure either.
+                if window_start <= self.verified.saturating_add(1) {
+                    self.verified = self.verified.max(window_end.min(cap));
+                }
             }
             SeekVerdict::Execution { first_tick, .. } => {
                 let first = *first_tick;
                 // THE FIRST-DIVERGENCE LAW: the EARLIEST tick is the
                 // package's answer — a later failure never
                 // overwrites it (its lines ride the carried verdict);
-                // the marker bounds the position and the frontier.
+                // the marker bounds the position and the prefix.
                 let keep = self.divergence.as_ref().is_none_or(|entry| first < entry.0);
                 if keep {
                     self.divergence = Some((first, verdict.output_lines()));
@@ -354,12 +423,16 @@ impl TimelineController {
                 let cap = first.saturating_sub(1);
                 self.current = self.current.min(cap);
                 self.verified = self.verified.min(cap);
+                // A divergence vouches nothing: no window stands.
+                self.window = None;
             }
             SeekVerdict::Target { .. }
             | SeekVerdict::Admission(_)
             | SeekVerdict::Checkpoint { .. } => {
                 // The refused request leaves the completed position
-                // standing (the read-only surface's own refusal).
+                // standing (the read-only surface's own refusal) and
+                // vouches no window.
+                self.window = None;
             }
         }
         self.requested = None;
@@ -589,12 +662,16 @@ mod tests {
         let mut controller = TimelineController::open(session);
         controller.press(TimelineKey::Goto(90));
         controller.run_pending();
+        assert_eq!(controller.window(), Some((90, 90)));
+        assert_eq!(controller.verified(), 0, "a point jump vouches no prefix");
         controller.press(TimelineKey::Goto(91));
         controller.run_pending();
         assert_eq!(controller.divergence().map(|(tick, _)| tick), Some(91));
         assert_eq!(controller.displayed(), 90);
+        assert_eq!(controller.window(), None, "a divergence vouches no window");
         // The honest 120 window matches — but the known failure
-        // stands: neither position nor frontier crosses it.
+        // stands: neither position nor prefix crosses it, and the
+        // Match's vouch is its point window, not a prefix claim.
         controller.press(TimelineKey::Goto(120));
         controller.run_pending();
         assert!(matches!(
@@ -602,7 +679,12 @@ mod tests {
             Some(SeekVerdict::Match { .. })
         ));
         assert_eq!(controller.displayed(), 90, "the marker bounds the position");
-        assert_eq!(controller.verified(), 90, "the frontier cannot cross it");
+        assert_eq!(
+            controller.window(),
+            Some((120, 120)),
+            "the exact-boundary jump vouches its boundary point"
+        );
+        assert_eq!(controller.verified(), 0, "the prefix never crosses it");
         // The later failure at 121 retains 91 (the earliest stands).
         controller.press(TimelineKey::Goto(121));
         controller.run_pending();
@@ -650,27 +732,56 @@ mod tests {
         );
     }
 
-    /// THE STATE DISTINCTION (the ruling's B6 clause): requested /
-    /// displayed / verified are three distinct notions — a completed
-    /// Match advances displayed and verified; StepBack moves displayed
-    /// backward while verified stays monotonic; Cancel clears
-    /// requested without touching either.
+    /// THE STATE DISTINCTION (the ruling's B6 clause, extended by the
+    /// WINDOW/PREFIX law): requested / displayed / verified / window
+    /// are four distinct notions — a checkpoint-window Match advances
+    /// displayed and the window but NOT the prefix (the gap it skipped
+    /// is no evidence); the snapshot-anchored seek vouches from tick 1
+    /// and a window that touches the prefix then advances it; StepBack
+    /// moves displayed backward while the prefix stands; Cancel clears
+    /// requested without touching any of them.
     #[test]
     fn the_state_distinguishes_requested_displayed_and_verified() {
         let (_root, mut controller) = canonical_controller("state-law");
-        // A Match to 119 (anchor 90): displayed 119, verified 119.
+        // A Match to 119 (anchor 90): displayed 119, window 90-119 —
+        // but the prefix stands at 0 (6..=89 was never replayed).
         controller.press(TimelineKey::Goto(119));
         assert_eq!(controller.requested(), Some(119));
         controller.run_pending();
         assert_eq!(controller.requested(), None, "the request consumed");
         assert_eq!(controller.displayed(), 119);
-        assert_eq!(controller.verified(), 119);
-        // StepBack: displayed steps back; verified stays monotonic.
+        assert_eq!(controller.window(), Some((90, 119)));
+        assert_eq!(
+            controller.verified(),
+            0,
+            "a window with a gap vouches no prefix"
+        );
+        // The snapshot-anchored seek to 89 replays every row from 1:
+        // the prefix rises to 89 (the window is 1-89 — it touches 0).
+        controller.press(TimelineKey::Goto(89));
+        controller.run_pending();
+        assert_eq!(controller.window(), Some((1, 89)));
+        assert_eq!(
+            controller.verified(),
+            89,
+            "the contiguous replay IS evidence"
+        );
+        // The 119 window again now TOUCHES the prefix (90 <= 89+1):
+        // the prefix advances on that evidence.
+        controller.press(TimelineKey::Goto(119));
+        controller.run_pending();
+        assert_eq!(
+            controller.verified(),
+            119,
+            "the touching window advances it"
+        );
+        // StepBack: displayed steps back; the prefix stands (it is
+        // evidence, not a position).
         controller.press(TimelineKey::StepBack);
         controller.run_pending();
         assert_eq!(controller.displayed(), 118);
-        assert_eq!(controller.verified(), 119, "verified is monotonic");
-        // Cancel: requested clears; both positions stand.
+        assert_eq!(controller.verified(), 119, "the prefix is not a position");
+        // Cancel: requested clears; everything else stands.
         controller.press(TimelineKey::Goto(180));
         controller.press(TimelineKey::Cancel);
         assert!(controller.requested().is_none());
@@ -681,6 +792,158 @@ mod tests {
             "the cancelled request never ran"
         );
         assert_eq!(controller.verified(), 119);
+        assert_eq!(
+            controller.window(),
+            Some((90, 118)),
+            "no verdict, no new window (the StepBack Match's stands)"
+        );
+    }
+
+    /// THE 120-VS-91 WITNESS (Lane-R's named review case, 120-FIRST
+    /// order): a FIRST jump to 120 over a package broken at 91 matches
+    /// — the checkpoint window at 120 is valid — but the state must
+    /// report it as a WINDOW, never as verified continuous history.
+    /// Pre-fix this sequence reported `displayed=120 verified=120
+    /// divergence=-`; now `displayed=120 verified=0 window=120-120`
+    /// and the machine-readable `verified()` stays where the evidence
+    /// ends while the later failure at 91 caps the position.
+    #[test]
+    fn the_first_jump_to_120_reports_a_window_not_a_prefix() {
+        let root = fresh_dir("witness-120-first");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        doctor_report_tick_dynamics(&root, 91);
+        let session = crate::replay_checkpoint::ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package admits");
+        let mut controller = TimelineController::open(session);
+        // The first jump to 120: the exact-boundary checkpoint seek
+        // re-VALIDATES tick 120's row (and its continuation state) — a
+        // point vouch. The mismatching row 91 sits in the gap it
+        // skipped, so the prefix claim is 0, not 120.
+        controller.press(TimelineKey::Goto(120));
+        controller.run_pending();
+        assert!(matches!(
+            controller.last_verdict(),
+            Some(SeekVerdict::Match {
+                sought_tick: 120,
+                replayed_ticks: 0,
+                ..
+            })
+        ));
+        assert_eq!(
+            controller.displayed(),
+            120,
+            "the position is the seek's landing"
+        );
+        assert_eq!(
+            controller.window(),
+            Some((120, 120)),
+            "the vouch is the boundary point"
+        );
+        assert_eq!(
+            controller.verified(),
+            0,
+            "the misleading 120-prefix claim is gone"
+        );
+        assert_eq!(controller.divergence(), None, "nothing has touched 91 yet");
+        // The second order: 91 reveals the failure — the earliest
+        // divergence pins, the position caps behind it, and the
+        // prefix (already honest at 0) stays capped.
+        controller.press(TimelineKey::Goto(91));
+        controller.run_pending();
+        assert!(matches!(
+            controller.last_verdict(),
+            Some(SeekVerdict::Execution { first_tick: 91, .. })
+        ));
+        assert_eq!(controller.divergence().map(|(tick, _)| tick), Some(91));
+        assert_eq!(controller.displayed(), 90);
+        assert_eq!(controller.verified(), 0);
+        assert_eq!(controller.window(), None, "the divergence vouches nothing");
+        // Back to 120: the window still matches (the review's "the
+        // report stayed unchanged during the queries" — a real
+        // window), but position and prefix stand capped behind 91.
+        controller.press(TimelineKey::Goto(120));
+        controller.run_pending();
+        assert!(matches!(
+            controller.last_verdict(),
+            Some(SeekVerdict::Match {
+                sought_tick: 120,
+                ..
+            })
+        ));
+        assert_eq!(
+            controller.displayed(),
+            90,
+            "the known failure bounds the position"
+        );
+        assert_eq!(controller.verified(), 0, "and the prefix");
+        assert_eq!(
+            controller.window(),
+            Some((120, 120)),
+            "the window's evidence stands"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// THE PREFIX-EVIDENCE LAW: the contiguous prefix chains ONLY
+    /// through touching windows — checkpoint-only jumps (exact
+    /// boundaries, zero replayed ticks) advance it when they touch,
+    /// leave it standing when they skip, and a backward step never
+    /// lowers it (it is evidence, not position).
+    #[test]
+    fn the_prefix_advances_only_with_contiguous_evidence() {
+        let (_root, mut controller) = canonical_controller("prefix-evidence");
+        // Checkpoint-only jumps with gaps: windows without prefix.
+        controller.press(TimelineKey::Goto(90));
+        controller.run_pending();
+        assert_eq!(controller.window(), Some((90, 90)));
+        assert_eq!(controller.verified(), 0);
+        controller.press(TimelineKey::Goto(210));
+        controller.run_pending();
+        assert_eq!(
+            controller.window(),
+            Some((210, 210)),
+            "a distant point jump"
+        );
+        assert_eq!(controller.verified(), 0, "still no contiguous evidence");
+        // The snapshot replay 1..=89 is evidence from tick 1.
+        controller.press(TimelineKey::Goto(89));
+        controller.run_pending();
+        assert_eq!(controller.window(), Some((1, 89)));
+        assert_eq!(controller.verified(), 89);
+        // 90 touches 89+1: the point vouch extends the chain by one.
+        controller.press(TimelineKey::Goto(90));
+        controller.run_pending();
+        assert_eq!(controller.verified(), 90);
+        // The window 90-119 starts ON the prefix: it chains to 119.
+        controller.press(TimelineKey::Goto(119));
+        controller.run_pending();
+        assert_eq!(controller.window(), Some((90, 119)));
+        assert_eq!(controller.verified(), 119);
+        // StepForward to 120: the exact-boundary point vouch at 120
+        // touches 119+1 — the chain holds across a checkpoint-only
+        // jump with no gap.
+        controller.press(TimelineKey::StepForward);
+        controller.run_pending();
+        assert_eq!(controller.window(), Some((120, 120)));
+        assert_eq!(controller.verified(), 120);
+        // A jump to 210 skips the gap 121..=209: the point vouch
+        // stands alone; the prefix holds at 120.
+        controller.press(TimelineKey::Goto(210));
+        controller.run_pending();
+        assert_eq!(controller.window(), Some((210, 210)));
+        assert_eq!(controller.verified(), 120, "skipped rows are not evidence");
+        // Backtracking: displayed steps back; the prefix is evidence
+        // already gathered — a backward position never lowers it.
+        controller.press(TimelineKey::StepBack);
+        controller.run_pending();
+        assert_eq!(controller.displayed(), 209);
+        assert_eq!(controller.window(), Some((180, 209)));
+        assert_eq!(
+            controller.verified(),
+            120,
+            "the prefix stands on backtracking"
+        );
     }
 
     /// THE COALESCING LAW (preserved from the design): rapid direction
@@ -719,11 +982,17 @@ mod tests {
         controller.run_pending();
         assert_eq!(controller.displayed(), 100);
         let verdict_before = controller.last_verdict().cloned();
+        let window_before = controller.window();
         controller.press(TimelineKey::Goto(180));
         controller.request_cancellation();
         controller.run_pending();
         assert!(controller.requested().is_none(), "the request consumed");
         assert_eq!(controller.displayed(), 100, "the position stands");
+        assert_eq!(
+            controller.window(),
+            window_before,
+            "a cancelled seek produces no verdict and no new window"
+        );
         assert_eq!(
             controller.last_verdict(),
             verdict_before.as_ref(),
