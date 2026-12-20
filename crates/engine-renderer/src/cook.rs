@@ -720,6 +720,79 @@ pub fn manifest_artifact_digest(manifest: &str) -> Result<[u8; 32], CookError> {
     parse_hex_32(value)
 }
 
+/// Parses the manifest's `source-sha256` row — the authoring-side
+/// provenance CLAIM (a SHA-256 over the SOURCE RGBA8 base the cook
+/// consumed). The same bounded, CLOSED contract
+/// [`manifest_artifact_digest`] carries (the bound first, the header
+/// row, the closed one-row-per-key table, no duplicates, every row
+/// one line); a manifest without the row refuses.
+pub fn manifest_source_digest(manifest: &str) -> Result<[u8; 32], CookError> {
+    // THE BOUND FIRST (bounded reads and parsing — a padded or
+    // bloated manifest refuses before any row work).
+    if manifest.len() > COOK_MANIFEST_MAX_BYTES {
+        return Err(CookError::Malformed(format!(
+            "the manifest is {} B but the manifest ceiling is {} B (bounded \
+              reads — the manifest refuses before any row is parsed)",
+            manifest.len(),
+            COOK_MANIFEST_MAX_BYTES
+        )));
+    }
+    const HEADER: &str = "postrust-cook-manifest v1";
+    let mut lines = manifest.lines();
+    let Some(header) = lines.next() else {
+        return Err(CookError::Malformed("the manifest is empty".into()));
+    };
+    if header != HEADER {
+        return Err(CookError::Malformed(format!(
+            "the manifest's first row is '{header}' but the contract's header is \
+              '{HEADER}'"
+        )));
+    }
+    let mut source_row: Option<&str> = None;
+    let mut seen: [bool; 9] = [false; 9];
+    const KEYS: [&str; 9] = [
+        "name",
+        "license",
+        "source-sha256",
+        "cook-version",
+        "role",
+        "extent",
+        "levels",
+        "artifact-bytes",
+        "artifact-sha256",
+    ];
+    for line in lines {
+        let Some((key, value)) = line.split_once(": ") else {
+            return Err(CookError::Malformed(format!(
+                "the row '{line}' is not a 'key: value' row (the manifest is a \
+                  closed row set — ambiguous content refuses)"
+            )));
+        };
+        let Some(index) = KEYS.iter().position(|known| *known == key) else {
+            return Err(CookError::Malformed(format!(
+                "the row key '{key}' is not in the manifest's table (a closed row \
+                  set — unknown content refuses)"
+            )));
+        };
+        if seen[index] {
+            return Err(CookError::Malformed(format!(
+                "the manifest carries more than one {key} row (a duplicate or \
+                  forged row — refuse, never guess which is real)"
+            )));
+        }
+        seen[index] = true;
+        if key == "source-sha256" {
+            source_row = Some(value);
+        }
+    }
+    let Some(value) = source_row else {
+        return Err(CookError::Malformed(
+            "the manifest carries no source-sha256 row".into(),
+        ));
+    };
+    parse_hex_32(value)
+}
+
 /// Validates that a cook manifest carries ALL NINE defined fields
 /// (the A1 "complete defined fields" law). The closed-table parser
 /// ([`manifest_artifact_digest`]) already refuses unknown keys,
@@ -970,6 +1043,44 @@ pub fn validate_cook_manifest_values(manifest: &str, artifact: &[u8]) -> Result<
     validate_manifest_extent(manifest, artifact)
 }
 
+/// THE SOURCE-CLAIM LAW (the desktop review's digest-swap finding):
+/// the manifest's `source-sha256` row claims the authored SOURCE
+/// base, and the artifact's RGBA8 LEVEL ZERO preserves that base
+/// EXACTLY at every role (the generator's own base passthrough —
+/// `level zero == the source bytes`, witnessed at every role and
+/// shape). The publication seams therefore CAN re-derive the claim:
+/// the row must equal SHA-256 over the artifact's level-zero bytes.
+/// A swapped, stale or foreign NONZERO digest — the desk's case: a
+/// real digest of a DIFFERENT source — refuses here (the all-zero
+/// placeholder class stays refused earlier, at the values law).
+///
+/// WHAT THIS PROVES: the claimed pixel content is CONSISTENT with
+/// the stored pixels. WHAT IT CANNOT PROVE: the author, the license
+/// or the source's real identity — a consistent claim can still be
+/// somebody else's true digest of other content (authentication of
+/// provenance is an owner decision, never this law's claim).
+///
+/// `level_zero` is the CALLER's own bytes, BORROWED (the validated
+/// slice, or the load's already-materialized base): no copy, no
+/// whole-artifact re-read — ONE hash pass over the level-zero span.
+pub fn validate_source_claim(manifest: &str, level_zero: &[u8]) -> Result<(), CookError> {
+    let claimed = manifest_source_digest(manifest)?;
+    let actual = engine_core::sha256::digest(level_zero);
+    if claimed != actual {
+        return Err(CookError::Malformed(format!(
+            "the manifest's source-sha256 row {} does not describe the pixel \
+              content it names (the artifact's RGBA8 level zero — {} B — hashes \
+                to {}): the source claim is inconsistent with the stored pixels; \
+                this law verifies content consistency, it cannot certify the \
+                 author, the license or the source's real identity",
+            hex(&claimed[..4]),
+            level_zero.len(),
+            hex(&actual[..4])
+        )));
+    }
+    Ok(())
+}
+
 /// THE KIND-2 PUBLICATION KITCHEN — ONE agreement law for every seam
 /// that touches a manifest/artifact pair (the desktop review's core
 /// defect: the typed registration path, the generic store's envelope
@@ -991,7 +1102,12 @@ pub fn validate_cook_manifest_values(manifest: &str, artifact: &[u8]) -> Result<
 ///    core: magic, version, reserved, extent domain, texel size, level
 ///    table, totals, the recomputed v2 digest — with NO chain
 ///    materialization, so the validation seams carry ZERO copies);
-/// 5. the PUBLIC digest contract when the caller holds the cooked
+/// 5. the SOURCE-CLAIM law ([`validate_source_claim`]): the
+///    provenance row re-derived against the artifact's RGBA8 LEVEL
+///    ZERO — the validated slice the structure pass just bounded
+///    (borrowed; one hash pass over the level-zero span; content
+///    consistency only, never an author/license certification);
+/// 6. the PUBLIC digest contract when the caller holds the cooked
 ///    pair ([`CookedAsset`]`::digest` — documented as equal to the
 ///    embedded digest and the manifest's row; a divergent public
 ///    field refuses, because the direct writers publish an asset whose
@@ -1019,7 +1135,18 @@ pub fn validate_cooked_pair(
     let expected = manifest_artifact_digest(manifest)?;
     validate_cook_manifest_fields(manifest)?;
     validate_cook_manifest_values(manifest, artifact)?;
-    validate_cooked_artifact(artifact, Some(expected))?;
+    let validated = validate_cooked_artifact(artifact, Some(expected))?;
+    // THE SOURCE-CLAIM LAW (step 5): the structure pass just bounded
+    // every level row — the level-zero slice is taken from the
+    // CALLER's OWN artifact buffer (borrowed; the floor rule pins it
+    // to the base extent, its contiguous offsets and lengths bounded
+    // in-bounds), ONE hash pass over the span, no copy and no second
+    // whole-artifact traversal (the v2 digest pass above stands
+    // alone; the claim hashes a DIFFERENT domain).
+    let (_, _, level_zero_offset, level_zero_length) = validated.levels[0];
+    let level_zero = &artifact[validated.payload_start + level_zero_offset as usize
+        ..validated.payload_start + level_zero_offset as usize + level_zero_length as usize];
+    validate_source_claim(manifest, level_zero)?;
     if let Some(public) = public_digest
         && public != expected
     {
@@ -1147,8 +1274,9 @@ fn validate_cooked_artifact(
     if artifact.len() < (COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES) as usize {
         return malformed(format!(
             "the artifact is {len} B but the smallest admissible artifact is {} B \
-             (header + one level row)",
-            COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES
+             (the 72 B header + a 24 B level row + the 4 B RGBA8 texel floor — a \
+               payloadless artifact is never admissible)",
+            COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES + 4
         ));
     }
     if artifact[..8] != COOK_MAGIC {
@@ -2904,5 +3032,209 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// THE SOURCE-CLAIM LAW (the desktop review's digest-swap
+    /// finding, closed): the manifest's `source-sha256` row replaced
+    /// with ANOTHER REAL NONZERO digest (the review's exact fixtures:
+    /// the 65×65 pair's row swapped for a 17×17 source's actual
+    /// digest, the artifact intact) refuses at the pair kitchen and at
+    /// the PAIRED WRITER — with a good destination preserved — while
+    /// the honest pair passes everywhere. The all-zero placeholder
+    /// class stays refused EARLIER (the values law — unchanged), so
+    /// the two refusal classes stay distinct. WHAT THE LAW PROVES:
+    /// content consistency of the claimed pixels against the stored
+    /// RGBA8 level zero — it cannot certify the author or license.
+    #[test]
+    fn a_swapped_nonzero_source_digest_refuses_at_the_pair_seams_and_preserves_the_destination() {
+        let source = source_asset(65, 65);
+        let pair = cook_asset(&source, &source_identity(&source)).expect("the 65×65 cooks");
+        let other = source_asset(17, 17);
+        let foreign = engine_core::sha256::digest(&other.bytes);
+        assert_ne!(
+            foreign, [0_u8; 32],
+            "the swapped digest is real and nonzero"
+        );
+
+        // The review's own doctoring shape: the source ROW replaced,
+        // the artifact untouched (the row swap is pure manifest text).
+        let original_row = pair
+            .manifest
+            .lines()
+            .find(|line| line.starts_with("source-sha256: "))
+            .expect("the fixture's source row reads");
+        let foreign_row = format!("source-sha256: {}", hex(&foreign));
+        assert_ne!(original_row, foreign_row.as_str());
+        let mut swapped = pair.clone();
+        swapped.manifest = pair.manifest.replace(original_row, &foreign_row);
+
+        // 1. THE KITCHEN refuses (the typed publication law — every
+        // validate-only seam runs this one door): the earlier laws
+        // PASS (a real nonzero digest is well-formed), so the
+        // source-claim law is the refusal's OWN cause.
+        let error = validate_cooked_pair(&swapped.manifest, &swapped.artifact, Some(pair.digest))
+            .expect_err("the swapped source claim refuses at the kitchen");
+        match &error {
+            CookError::Malformed(detail) => {
+                assert!(
+                    detail.contains("source-sha256") && detail.contains("level zero"),
+                    "the refusal names the source row and the level-zero law (got '{detail}')"
+                );
+                assert!(
+                    detail.contains("cannot certify"),
+                    "the refusal states its own scope (got '{detail}')"
+                );
+            }
+            other => panic!("the swapped claim refuses as Malformed (got {other})"),
+        }
+        // THE HONEST PAIR passes the same kitchen (the control).
+        validate_cooked_pair(&pair.manifest, &pair.artifact, Some(pair.digest))
+            .expect("the honest pair passes the kitchen");
+
+        // 2. THE PAIRED WRITER refuses and the destination stands.
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("cook-source-claim-{}.manifest", std::process::id()));
+        write_cooked_manifest(&path, &pair).expect("the honest manifest writes");
+        let refused = write_cooked_manifest(&path, &swapped)
+            .expect_err("the swapped pair refuses at the manifest writer");
+        assert!(
+            matches!(refused, CookError::Malformed(_)),
+            "the writer refusal is the kitchen's own (got {refused})"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("the destination reads back"),
+            pair.manifest,
+            "the refused manifest write displaced nothing"
+        );
+
+        // 3. The claim law DIRECT — the borrowed level-zero span, the
+        // honest manifest against it passes; the swapped one refuses.
+        let levels = u32::from_le_bytes(pair.artifact[24..28].try_into().unwrap()) as usize;
+        let payload_start = (COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES * levels as u64) as usize;
+        let level_zero = &pair.artifact[payload_start..payload_start + 65 * 65 * 4];
+        validate_source_claim(&pair.manifest, level_zero).expect("the honest claim holds");
+        assert!(validate_source_claim(&swapped.manifest, level_zero).is_err());
+        let _ = std::fs::remove_file(&path);
+
+        // 4. The class ORDER stays distinct: the ALL-ZERO placeholder
+        // class refuses at the values law (unchanged), BEFORE the
+        // claim law can run.
+        let zero_row = format!("source-sha256: {}", hex(&[0_u8; 32]));
+        let zeroed = pair.manifest.replace(original_row, &zero_row);
+        assert_ne!(zeroed, pair.manifest);
+        assert!(
+            validate_cook_manifest_values(&zeroed, &pair.artifact).is_err(),
+            "the all-zero placeholder still refuses at the values law"
+        );
+
+        // 5. THE MEASUREMENT PANEL (printed, never asserted — the E2
+        // discipline): the source-claim pass hashes the level-zero
+        // span EXACTLY ONCE (the 512² rung: 1,048,576 B — a BORROWED
+        // slice, no copy, no second whole-artifact traversal; the v2
+        // digest pass stands alone). VmHWM beside the window.
+        let big = source_asset(512, 512);
+        let big_cooked = cook_asset(&big, &source_identity(&big)).expect("the 512² cooks");
+        let peak_before = peak_resident_kib();
+        validate_cooked_pair(
+            &big_cooked.manifest,
+            &big_cooked.artifact,
+            Some(big_cooked.digest),
+        )
+        .expect("the honest 512² pair passes");
+        let peak_after = peak_resident_kib();
+        println!(
+            "D2A: the source-claim law at 512×512 — claim pass hashes {} B (level \
+              zero, borrowed; ONE pass), window peak resident {} → {} KiB (VmHWM where \
+              the OS exposes it; printed, never an asserted pin)",
+            512 * 512 * 4,
+            peak_before
+                .map(|kib| kib.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+            peak_after
+                .map(|kib| kib.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+        );
+    }
+
+    /// THE LEVEL-ZERO PRESERVATION LAW at every role and shape (the
+    /// desktop review's spec correction, witnessed): the artifact's
+    /// RGBA8 level zero IS the authored base, byte for byte, at all
+    /// FOUR roles (the generator's own base passthrough) — so the
+    /// manifest's provenance row is re-derivable at every publication
+    /// seam, and the kitchen's source-claim law holds on honest
+    /// pairs everywhere. The PRINTED panel is the corrected §9.2
+    /// figure source (MEASURED at head): the 100-B floor (72 header +
+    /// 24 level row + 4 texel — every role at 1×1), WorldMaterial's
+    /// full chain (8×8: 4 levels, 508 B), the single-level roles (8×8:
+    /// 1 level, 352 B), odd shapes (33×17, 45×27 — the 45×27 rung's
+    /// artifact length IS the golden fixture's 6,556 B).
+    #[test]
+    fn the_level_zero_preserves_the_source_base_at_every_role_and_pins_the_spec_table() {
+        let roles = [
+            TextureRole::WorldMaterial,
+            TextureRole::PixelArt,
+            TextureRole::GlyphAtlas,
+            TextureRole::ProceduralSceneAlbedo,
+        ];
+        for role in roles {
+            for (width, height) in [(1_u32, 1_u32), (8, 8), (33, 17), (45, 27)] {
+                let mut source = source_asset(width, height);
+                source.role = role;
+                let cooked =
+                    cook_asset(&source, &source_identity(&source)).expect("the source cooks");
+                // The whole publication law runs on the honest pair.
+                let digest =
+                    validate_cooked_pair(&cooked.manifest, &cooked.artifact, Some(cooked.digest))
+                        .expect("the honest pair passes the kitchen");
+                assert_eq!(digest, cooked.digest);
+                // LEVEL ZERO IS THE BASE — byte for byte, every role.
+                let loaded = load_cooked_artifact_bytes(&cooked.artifact, Some(cooked.digest))
+                    .expect("the artifact loads");
+                assert_eq!(
+                    loaded.asset.bytes, source.bytes,
+                    "{role:?} {width}×{height}: level zero preserves the base byte-for-byte"
+                );
+                // The claim law holds at the validated span.
+                let levels =
+                    u32::from_le_bytes(cooked.artifact[24..28].try_into().unwrap()) as usize;
+                let payload_start =
+                    (COOK_HEADER_BYTES + COOK_LEVEL_ROW_BYTES * levels as u64) as usize;
+                let packed = (width * height * 4) as usize;
+                validate_source_claim(
+                    &cooked.manifest,
+                    &cooked.artifact[payload_start..payload_start + packed],
+                )
+                .expect("the honest claim holds at the level-zero span");
+                // The corrected table's exact figures (MEASURED).
+                let expected_levels = if role == TextureRole::WorldMaterial {
+                    1 + width.max(height).ilog2()
+                } else {
+                    1
+                };
+                assert_eq!(
+                    levels as u32, expected_levels,
+                    "{role:?} {width}×{height}: the plan's depth"
+                );
+                let chain_payload: u64 = (0..expected_levels)
+                    .map(|level| {
+                        let w = (width >> level).max(1) as u64;
+                        let h = (height >> level).max(1) as u64;
+                        w * h * 4
+                    })
+                    .sum();
+                assert_eq!(
+                    cooked.artifact.len() as u64,
+                    COOK_HEADER_BYTES
+                        + COOK_LEVEL_ROW_BYTES * expected_levels as u64
+                        + chain_payload,
+                    "{role:?} {width}×{height}: the artifact is header + rows + payload"
+                );
+                println!(
+                    "D2A §9.2: {role:?} {width}×{height} levels={levels} bytes={} \
+                      base_identical=true",
+                    cooked.artifact.len()
+                );
+            }
+        }
     }
 }
