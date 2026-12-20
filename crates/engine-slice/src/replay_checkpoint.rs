@@ -122,7 +122,9 @@ pub const CHECKPOINT_RETENTION: usize = 5;
 /// contract (dir(a), documented: foreign entries are never selected,
 /// never touched, only walked). Lane-R extends the same VALUE to the
 /// loose-claim population (the alias-flood bound — see the
-/// PROPOSAL-FIRST note above [`inspect_checkpoint_dir`]), so no
+/// PROPOSAL-FIRST note above the private `inspect_checkpoint_dir`
+/// walker [a plain span by design: an intra-doc link from a PUBLIC
+/// item doc to a private item fails the rustdoc leg]), so no
 /// engine-name-grammar surface grows past it.
 pub const CHECKPOINT_OWNED_BOUND: usize = 64;
 
