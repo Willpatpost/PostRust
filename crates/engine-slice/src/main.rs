@@ -237,6 +237,7 @@ fn mode_keyword(token: &str) -> Option<&str> {
         | "--replay-seek"
         | "--replay-batch"
         | "--replay-timeline"
+        | "--workflow-strip"
         | "--stdin"
         | "--sim"
         | "--demo-persist"
@@ -415,6 +416,15 @@ enum Command {
     /// every press answers with the machine-checkable state + the
     /// fixed-width strip (the fixed-size capture form).
     ReplayTimeline {
+        root: PathBuf,
+    },
+    /// WS (the wave-3 workflow strip): the keyboard-operable human
+    /// strip over the SAME session as the timeline door — the view
+    /// layer adds explicit focus, the proven-range rendering, the
+    /// visible first-failure/cancellation/late-answer ledger, the
+    /// fixed-size capture block, and the machine-readable JSON panel.
+    /// Additive: no existing door's behavior changes.
+    WorkflowStrip {
         root: PathBuf,
     },
     Benchmark(Benchmark),
@@ -660,6 +670,7 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--replay-seek" => parse_seek_mode(mode, args),
         "--replay-batch" => parse_batch_mode(mode, args),
         "--replay-timeline" => parse_timeline_mode(mode, args),
+        "--workflow-strip" => parse_strip_mode(mode, args),
         "--benchmark-persistence" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::Persistence))
         }
@@ -888,6 +899,35 @@ fn parse_timeline_mode(mode: &str, args: &[String]) -> Result<Command, String> {
         ));
     }
     Ok(Command::ReplayTimeline {
+        root: PathBuf::from(dir),
+    })
+}
+
+/// `--workflow-strip <package-dir>` — the WS workflow strip door: one
+/// value (the package directory) through the shared value-take, and
+/// NOTHING else (the package modes' discipline, one-value edition — a
+/// typo'd extra option refuses loudly, never a silent ignore). The
+/// door opens the SAME session the timeline door opens and hands the
+/// controller to the view layer; the agent/CLI contract is untouched.
+fn parse_strip_mode(mode: &str, args: &[String]) -> Result<Command, String> {
+    let position = args
+        .iter()
+        .position(|arg| arg == mode)
+        .expect("the strip mode was selected");
+    let dir = engine_slice::soak_scenario::value_after(mode, args, position)?;
+    let leftovers: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != position && *index != position + 1)
+        .map(|(_, token)| token.as_str())
+        .collect();
+    if !leftovers.is_empty() {
+        return Err(format!(
+            "{mode} takes exactly one package directory (got {})",
+            leftovers.join(" ")
+        ));
+    }
+    Ok(Command::WorkflowStrip {
         root: PathBuf::from(dir),
     })
 }
@@ -1860,6 +1900,15 @@ Headless modes
                                   and answers each press with the machine-checkable state and the
                                   fixed-width strip (the fixed-size capture form; `quit` or EOF
                                   ends the script)
+  --workflow-strip <package-dir>
+                                  The human workflow strip over the SAME session (additive view —
+                                  the CLI contract is untouched): reads a key script from stdin
+                                  (tab / fwd / back / marker / home / end / esc / goto <tick> /
+                                  scrub <tick> / run / cancel-run <tick> / up / down) and answers
+                                  each key with the fixed-size capture block (focus, the
+                                  requested/displayed state, the proven ranges, the visible event
+                                  ledger for first-failure / cancellation / late answers) and the
+                                  machine-readable JSON state panel; `quit` or EOF ends the script
 
 Benchmarks
   --benchmark-render | --benchmark-encounter | --benchmark-persistence
@@ -2140,6 +2189,64 @@ fn main() {
                     for line in verdict.output_lines() {
                         println!("replay-verify: {line}");
                     }
+                }
+            }
+        }
+        Command::WorkflowStrip { root } => {
+            // WS (the wave-3 workflow strip): the human strip over
+            // the SAME session the timeline door opens — the strip is
+            // a view/input layer, never a second state-holder. One
+            // admission, the ONE verdict path (the same answers the
+            // agent CLI gets); every key answers with the fixed-size
+            // capture block and the machine-readable JSON panel (the
+            // door itself is a thin print loop — the whole body lives
+            // in the view, witnessed by its battery). `quit` or EOF
+            // ends the script; the exit is 0.
+            let session = match engine_slice::replay_checkpoint::ReplaySession::open(&root) {
+                Ok(Ok(session)) => session,
+                Ok(Err(verdict)) => {
+                    for line in verdict.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
+                    std::process::exit(verdict.exit_code());
+                }
+                Err(error) => {
+                    eprintln!("error: reading the package failed: {error}");
+                    std::process::exit(1);
+                }
+            };
+            let controller = engine_slice::timeline::TimelineController::open(session);
+            let mut strip = engine_slice::workflow_strip::WorkflowStrip::open(controller);
+            println!(
+                "workflow-strip: opened generation {} total {} markers {}",
+                strip.controller().generation_hex(),
+                strip.controller().total(),
+                strip
+                    .controller()
+                    .markers()
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            use std::io::BufRead as _;
+            for line in std::io::stdin().lock().lines() {
+                let line = match line {
+                    Ok(line) => line,
+                    Err(error) => {
+                        eprintln!("error: reading the key script failed: {error}");
+                        std::process::exit(1);
+                    }
+                };
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if trimmed == "quit" {
+                    break;
+                }
+                for out in strip.handle_line(trimmed) {
+                    println!("{out}");
                 }
             }
         }
@@ -3382,6 +3489,63 @@ mod tests {
         assert!(parse_timeline_key("sideways").is_err());
         assert!(parse_timeline_key("goto later").is_err());
         assert!(parse_timeline_key("goto").is_err());
+    }
+
+    /// The workflow-strip door's parse discipline (WS, the wave-3
+    /// strip): the door is its own mode over the same package shape
+    /// — one value, and NOTHING else (the package modes' discipline,
+    /// one-value edition); the timeline door's contract is untouched.
+    #[test]
+    fn workflow_strip_takes_exactly_one_package_directory() {
+        match parse(&["--workflow-strip", "some-package"]) {
+            Ok(Command::WorkflowStrip { root }) => {
+                assert_eq!(root, std::path::PathBuf::from("some-package"));
+            }
+            Ok(_) => panic!("the strip mode must resolve to its command"),
+            Err(message) => panic!("the strip mode must parse: {message}"),
+        }
+        assert!(refusal(&["--workflow-strip"]).contains("--workflow-strip requires a value"));
+        assert!(
+            refusal(&["--workflow-strip", "pkg", "--extra"])
+                .contains("--workflow-strip takes exactly one package directory")
+        );
+        // The ambiguity law holds over the new keyword: two different
+        // modes never share an invocation (the strip does not ride
+        // the timeline door, it stands beside it).
+        assert!(
+            refusal(&["--workflow-strip", "pkg", "--replay-timeline", "other"])
+                .contains("ambiguous mode selection")
+        );
+    }
+
+    /// The strip's key vocabulary (the view's input surface): the
+    /// controller's keys, the strip's own routing (`tab`/`up`/
+    /// `down`), the deferred `scrub`, the `run`, and the scripted
+    /// in-flight `cancel-run`; anything else refuses precisely.
+    #[test]
+    fn the_strip_key_vocabulary_parses_precisely() {
+        use engine_slice::timeline::TimelineKey;
+        use engine_slice::workflow_strip::{StripKey, parse_strip_key};
+        assert_eq!(parse_strip_key("tab").unwrap(), StripKey::Tab);
+        assert_eq!(parse_strip_key("up").unwrap(), StripKey::Up);
+        assert_eq!(parse_strip_key("down").unwrap(), StripKey::Down);
+        assert_eq!(parse_strip_key("run").unwrap(), StripKey::Run);
+        assert_eq!(
+            parse_strip_key("fwd").unwrap(),
+            StripKey::Timeline(TimelineKey::StepForward)
+        );
+        assert_eq!(
+            parse_strip_key("goto 119").unwrap(),
+            StripKey::Timeline(TimelineKey::Goto(119))
+        );
+        assert_eq!(parse_strip_key("scrub 100").unwrap(), StripKey::Defer(100));
+        assert_eq!(
+            parse_strip_key("cancel-run 200").unwrap(),
+            StripKey::CancelRun(200)
+        );
+        assert!(parse_strip_key("shuffle").is_err());
+        assert!(parse_strip_key("scrub soon").is_err());
+        assert!(parse_strip_key("cancel-run").is_err());
     }
 
     /// SHELL-27 (nov29audit): `--window` accepts `--frames <n>` so a

@@ -10863,3 +10863,57 @@ call a spanning near pose "out" while its pixels fill the frame — the
 panel reports BOTH verdicts per lot (identity verdict + band-pixel
 count) and the byte-level neighbour law carries the containment claim;
 no claim in this record rests on the corner rule alone.
+
+## WS-WORKFLOW-STRIP-PROTOTYPE — the human/agent workflow strip: a VIEW/INPUT layer over the ONE session (focus, proven ranges, visible failure/cancel/late-answer events, fixed-size captures, deterministic key script, JSON panels) (2026-12-20, Lane WS (flash), off main `34284ff5` = the #339 merge; the owner-adopted WAVE-3/desktop-handoff "Human and agent workflow" item — "Keep the CLI … prototype a keyboard-operable, readable strip over the same session … Return fixed-size captures, a deterministic key script and corresponding machine-readable state")
+
+**The shape.** `crates/engine-slice/src/workflow_strip.rs` — `WorkflowStrip`
+WRAPS the `TimelineController` (which owns the shared `ReplaySession`: one
+admission, the ONE verdict path) and adds only VIEW state (focus, a bounded
+event ledger, the ledger selection, the script sequence, the armed-cancel
+target). It never forks the session and writes nothing (the battery pins the
+package's digest invariance through the whole named script). The door
+`--workflow-strip <package-dir>` is a thin print loop over the view's
+`handle_line`; the agent/CLI contract is UNTOUCHED (the timeline door and the
+`--stdin` workbench are byte-unchanged — the `replay_seek` battery stays green
+verbatim and the owners' `replay_probe.py` re-runs PROBE_EXIT=0 at this head:
+stale-240 False, exit-6-at-91, the package-bytes law).
+
+**What is surfaced vs re-implemented.** The controller's laws are observed via
+its public accessors, never duplicated: the WINDOW-is-not-a-PREFIX fact renders
+(`=` verified-prefix / `~` window / `X` painted-LAST proven track, the same
+tick→cell geometry), the first-failure pin/retention becomes the named
+`first-failure`/`failure-retained`/`failure-held` events, the in-flight
+cancellation (the SAME session hook the hub key thread sets — scripted as
+`cancel-run`) becomes the named `cancelled-in-flight` NO-verdict event, and
+coalescing (the synchronous face of the generation-gated late-answer discard,
+which the timeline battery pins) names the dropped request. The generation
+discard branch itself is UNREACHABLE in the single-threaded synchronous door —
+recorded here as the honest boundary of what the prototype can show.
+**Trade (recorded):** a small `Snapshot` diff in the view instead of additive
+observers on `timeline.rs` — zero churn on the landed SB surface, at the cost
+of re-observing six public fields per turn (pure reads, no allocation law
+unbroken off-path).
+
+**Focus is routing, not a label.** Two regions (`timeline`, `events`); `tab`
+moves focus, every capture's first line names it, and a key aimed at the
+unfocused region refuses visibly (`route-refusal`) WITHOUT reaching the
+controller. Fixed-size capture law: 4 lines × 71 chars at every script point
+(truncation marks itself `...`); the JSON panel carries the parsed state in
+fixed key order (the battery pins order, values-as-accessors, quote escaping).
+`KEY_SCRIPT` is the committed, reproducible deliverable (the battery pins the
+live-door double-run byte identity; evidence transcript SHA-256 recorded).
+
+**Peripheral law.** The new keyword rides the ONE shared CLI table
+(`postrust-completion.txt` mode+arg lines, `Test-PostRustCompletion.ps1`
+parser/sample entries — the CI completions battery is the parser-drift gate);
+bash battery green locally, pwsh battery INFERRED (no pwsh on the pod,
+CI-empirical). **Multi-selection audit (the brief's condition):** the scoped
+design EXISTS on main as a recorded scope — DESKTOP-HANDOFF "Editor
+follow-up" (stable IDs, mixed hierarchy transforms, selection order, gizmo
+cancellation, atomic history, equivalent agent commands), RULINGS D9,
+EDITOR-ROADMAP's future-work note, DECISIONS `#review218`'s affected-fields
+witness — so per the brief the lane STOPS at the audit: no strip-side
+multi-selection built (editor territory stays separate). No renderer bytes, no
+device legs (pure-CPU text), no new dependencies, generated disposable data,
+single scene. Gates at this head: fmt/clippy/count-selftest/docs-gate/doc-trio
+(CI-exact env) all exit 0. Evidence: `~/.local/state/opencode/ws-evidence/`.

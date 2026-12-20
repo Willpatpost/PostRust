@@ -134,7 +134,11 @@ mod test_allocations;
 pub mod timeline;
 #[cfg(feature = "presentation")]
 pub mod window_demo;
+// WS (the wave-3 human/agent workflow strip): a pure-CPU view/input
+// layer over the timeline controller's ONE session — no renderer, no
+// persistence, no feature gate (the headless composition keeps it).
 pub mod worker;
+pub mod workflow_strip;
 pub mod world;
 
 // (dec2 flake corrective, 2026-12-04) The shared per-test-binary temp-root
