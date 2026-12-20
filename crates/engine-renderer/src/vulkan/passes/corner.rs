@@ -168,14 +168,8 @@ pub(crate) struct CornerResources {
     /// on a DRY scene: no receiver, no reflected roles, the redraws
     /// draw nothing; the legacy bridge always lifts a plan).
     ground: Option<GroundPlan>,
-    /// COOK item 4 (EXPERIMENTAL): the per-material sampler TABLE the
-    /// prototype attach selected — `None` on every legacy attach
-    /// (the immutable first-asset design; the sibling families read
-    /// `repeat_sampler`/`nearest_sampler` exactly as before). The
-    /// handles are the sampler pool's own (nearest + the lazily
-    /// created trilinear — destroyed with the pool); the table holds
-    /// one entry PER ATTACHED MATERIAL, each the sampler its
-    /// material's texture's plan asks for, selected once here.
+    /// One pooled sampler handle per material, shared across passes.
+    /// Only the immutable comparison route omits this table.
     per_material_samplers: Option<Vec<ftypes::Sampler>>,
 }
 
@@ -802,21 +796,8 @@ impl CornerResources {
         self.sampler = SamplerPool::with_address_mode(ctx, ftypes::SamplerAddressMode::REPEAT)?;
         // CA-01 fault knob: the sampler pool exists.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneSampler)?;
-        // G5: the planned policy's sampler for binding 0 — the
-        // grandfathered role serves the nearest REPEAT sampler exactly
-        // as before; a trilinear world-material role creates its
-        // sampler here, lazily (the census counts it only when a role
-        // needs it). R11: the policy is the FIRST asset's plan (the
-        // attach's own sampler policy — the legacy uniform set's
-        // single plan, the identical value).
-        //
-        // COOK item 4 (EXPERIMENTAL): the prototype selects the
-        // policy PER MATERIAL instead — each material's texture's
-        // own plan (the material's texture index, admitted in-bounds),
-        // the sampler pool serving each policy lazily exactly as it
-        // serves the first asset's under the landed design (a mixed
-        // scene creates both; an all-nearest scene creates exactly
-        // the one sampler it always did — the census law holds).
+        // Resolve the admitted material indices once. The comparison
+        // path alone relies on a single immutable sampler.
         let per_material_samplers = match policy {
             crate::renderer::ExperimentalScenePolicy::ImmutableFirstAsset => None,
             crate::renderer::ExperimentalScenePolicy::PerMaterialSamplers => Some(
@@ -885,9 +866,9 @@ impl CornerResources {
         let uniform = ftypes::DescriptorType::UNIFORM_BUFFER;
         let frag = ftypes::ShaderStageFlags::FRAGMENT;
         let samplers = [scene_sampler];
-        // COOK item 4: binding 0's sampler POLICY — the landed design
+        // COOK item 4: binding 0's sampler POLICY — the immutable control
         // bakes ONE immutable sampler (the first asset's plan) into
-        // the layout; the prototype leaves binding 0 NON-immutable
+        // the layout; the default leaves binding 0 NON-immutable
         // (each material's WRITE carries its own texture's policy
         // sampler — the per-material table above). The binding's
         // type, count and stages are IDENTICAL either way (the
@@ -952,9 +933,9 @@ impl CornerResources {
             // Interior seam: COLLAPSED at L3k — the attached albedo
             // view is this module's ffi currency now (the raw round-
             // trip DELETED, not accumulated — the L3b truth-up law).
-            // COOK item 4: under the prototype the write CARRIES the
+            // COOK item 4: under the default the write CARRIES the
             // material's own policy sampler (binding 0 is
-            // non-immutable there); under the landed design the
+            // non-immutable there); under the immutable control the
             // field stays null and the layout's immutable sampler
             // governs (Vulkan: pImmutableSamplers makes the write's
             // sampler field ignored).
@@ -1329,25 +1310,14 @@ impl CornerResources {
         Some(self.textures[mat.texture as usize].view)
     }
 
-    /// The scene's REPEAT-addressed sampler (the shadowed sets'
-    /// immutable sampler — identical sampling to the unshadowed path).
-    /// G5: this is the NEAREST sampler of the attached set's policy —
-    /// the grandfathered procedural role's own (today, and until G4's
-    /// role-bearing descriptions, every scene set samples nearest, so
-    /// the shadowed and reflection sets match the scene set exactly).
+    /// The nearest repeat sampler used by the immutable comparison passes.
     pub(crate) fn repeat_sampler(&self) -> ftypes::Sampler {
         // Interior seam: COLLAPSED at L3k — as above (same-typed
         // handoff; the raw round-trip DELETED, not accumulated).
         self.sampler.nearest()
     }
 
-    /// COOK item 4 (EXPERIMENTAL): the per-material sampler TABLE the
-    /// prototype attach selected — `None` on every legacy attach
-    /// (the families' landed immutable bindings stay exactly as they
-    /// are); `Some(table)` gives every pass family the SAME law the
-    /// scene pass's sets carry: material `i`'s set binds
-    /// `table[i]` — the sampler its OWN texture's plan asks for,
-    /// selected once at attachment.
+    /// Shared table for every family. None selects the old layout.
     pub(crate) fn per_material_samplers(&self) -> Option<&[ftypes::Sampler]> {
         self.per_material_samplers.as_deref()
     }

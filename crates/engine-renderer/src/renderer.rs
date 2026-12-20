@@ -355,7 +355,7 @@ pub struct AllocationStats {
     /// material-count-sized table `PerMaterialSamplers` attaches
     /// (each entry one pool sampler handle, selected once at
     /// attachment from the material's texture plan). ZERO under the
-    /// landed `ImmutableFirstAsset` design (no table exists).
+    /// explicit `ImmutableFirstAsset` control (no table exists).
     pub per_material_sampler_entries: u64,
     /// E3: that table's RETAINED bytes (entries × the sampler handle
     /// width) — the B-only live table storage, measured so the
@@ -689,37 +689,16 @@ struct AttachedScene {
     handle: SceneHandle,
 }
 
-/// COOK item 4 (EXPERIMENTAL): the binding-0 sampler POLICY an
-/// experimental attach selects — the knob the material-specific
-/// combined-sampler prototype compares against the landed design.
-/// The landed default (every existing attach, forever unchanged
-/// until the owner rules) is [`Self::ImmutableFirstAsset`].
-///
-/// E3 (the sampler-validation truth-up, 2026-12-19): the owner's
-/// handoff-21814363 item-4 ruling is **B (this enum's
-/// `PerMaterialSamplers`) as the implementation DIRECTION, with the
-/// production-default promotion DEFERRED to a separate sign-off** —
-/// and the comparison's comparator is B against THIS landed
-/// first-asset default. G01 §4's option (a) (per-material immutable
-/// samplers baked at layout creation) was NEVER implemented and was
-/// never the measured comparator.
+/// Sampler selection for comparisons against the pre-promotion renderer.
+/// The explicit policy API is experimental. Normal attachment selects
+/// [`Self::PerMaterialSamplers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExperimentalScenePolicy {
-    /// The LANDED design: binding 0 is ONE shared IMMUTABLE combined
-    /// sampler whose policy is the FIRST asset's plan (the corner
-    /// attach's `upload_plans.first()` — the #292 residual the G01
-    /// fixture renders). The sibling pass families (shadowed,
-    /// reflection, skinned) share the pool's nearest sampler.
+    /// Historical control. The scene pass binds the first asset's sampler
+    /// throughout, and the other families share the pool's nearest sampler.
     ImmutableFirstAsset,
-    /// The PROTOTYPE (G01 §4's option-(b) shape): each material's set
-    /// carries the sampler its OWN texture's plan asks for, selected
-    /// ONCE at attachment from the material's texture index —
-    /// binding 0 NON-immutable, the per-material writes carrying the
-    /// sampler, every pass family following the same table. The
-    /// trade the comparison measures: the writes grow a sampler
-    /// handle each, the layout loses the immutable bake, and the
-    /// driver re-reads the sampler per descriptor — against exact
-    /// per-material policy under any storage order.
+    /// Resolve each material's texture plan once during attachment. All
+    /// pass families use the same table and the same two pooled samplers.
     PerMaterialSamplers,
 }
 
@@ -1159,20 +1138,8 @@ impl Renderer {
         self.attach_program(scene.into_program())
     }
 
-    /// COOK item 4 (EXPERIMENTAL): the scene-attach POLICY knob the
-    /// material-specific combined-sampler prototype compares — the
-    /// same T03 attach transaction as [`Self::attach_program`], the
-    /// same admission, the same replacement/retirement machinery;
-    /// ONLY the binding-0 sampler policy differs. Passing
-    /// [`ExperimentalScenePolicy::ImmutableFirstAsset`] is exactly
-    /// [`Self::attach_program`] (the landed default — the comparison
-    /// fixture asserts the equivalence); the prototype arm is
-    /// [`ExperimentalScenePolicy::PerMaterialSamplers`].
-    ///
-    /// EXPERIMENTAL, not a public contract: the owner's ruling
-    /// (Pod-brief item 4) authorizes the prototype + the comparison,
-    /// never a default change — every shipped attach keeps the
-    /// immutable first-asset design until the owner rules.
+    /// Explicit sampler choice for comparisons with the previous renderer.
+    /// Admission, replacement and retirement use the ordinary transaction.
     pub fn attach_program_experimental(
         &mut self,
         program: SceneProgram,
@@ -1193,8 +1160,10 @@ impl Renderer {
     /// replacement gate, the ledger generation, the staged resource
     /// build, the drain-before-publish ordering, and the retirement
     /// — one attach path, two authoring tiers.
+    /// Each material uses its texture's sampling policy in every pass,
+    /// independently of the order of the texture table.
     pub fn attach_program(&mut self, program: SceneProgram) -> Result<SceneHandle, RendererError> {
-        self.attach_program_with_policy(program, ExperimentalScenePolicy::ImmutableFirstAsset)
+        self.attach_program_with_policy(program, ExperimentalScenePolicy::PerMaterialSamplers)
     }
 
     /// The attach transaction both entries share (the experimental

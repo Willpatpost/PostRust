@@ -16,7 +16,12 @@ use engine_shell::{DriverPreference, ShellApp, ShellConfig};
 use engine_slice::corner_demo::corner_submission;
 use engine_slice::corner_scene::{attach_corner_scene, corner_bounds};
 
-fn check_patch(renderer: &mut Renderer, size: (u32, u32), material: usize, light: LightParams) {
+fn check_patch(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    material: usize,
+    light: LightParams,
+) -> Vec<u8> {
     // Orthographic 2 m square on the ground or on the +Z facade at z=-6.
     // The building crops lie fully within the SW concrete and SE stone faces.
     let cx = [0., -12., 12.][material];
@@ -110,6 +115,7 @@ fn check_patch(renderer: &mut Renderer, size: (u32, u32), material: usize, light
         "material {material}, light {:?}, 240x240 framebuffer pixels: max RGB error {largest_error}/255",
         light.dir_toward_light
     );
+    frame.bytes
 }
 
 #[test]
@@ -148,9 +154,11 @@ fn corner_pixels_match_oracle_and_warmed_route_reuses_allocations() {
         light_color: [0.6, 0.5, 0.7],
         ambient: [0.08, 0.09, 0.1],
     };
-    for light in [highlight, day_preset(), night_preset()] {
+    let lights = [highlight, day_preset(), night_preset()];
+    let mut ordinary = Vec::new();
+    for light in lights {
         for material in 0..3 {
-            check_patch(&mut renderer, size, material, light);
+            ordinary.push(check_patch(&mut renderer, size, material, light));
         }
     }
     let warm = renderer.allocations();
@@ -212,6 +220,25 @@ fn corner_pixels_match_oracle_and_warmed_route_reuses_allocations() {
         ),
         (4, 2, 4, 2)
     );
+    // The original nearest-only artwork must survive the sampler change
+    // byte for byte, including pixels outside the analytical centre crop.
+    renderer
+        .attach_program_experimental(
+            engine_slice::corner_scene::corner_scene_description().into_program(),
+            engine_renderer::ExperimentalScenePolicy::ImmutableFirstAsset,
+        )
+        .unwrap();
+    let mut frames = ordinary.into_iter();
+    for light in lights {
+        for material in 0..3 {
+            let legacy = check_patch(&mut renderer, size, material, light);
+            assert!(
+                frames.next().unwrap() == legacy,
+                "corner differs at material {material}, {light:?}"
+            );
+        }
+    }
+    println!("All nine corner frames match the immutable sampler control");
     assert_eq!(
         renderer.stats().validation_errors,
         0,
