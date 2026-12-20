@@ -494,7 +494,7 @@ the golden pins prove it cross-platform).
 | Seam | Runs |
 |---|---|
 | `cook_asset` (authoring) | extent domain; one-line identity fields; source-digest == base's actual hash; checked size budget BEFORE chain generation; RGBA8 source law; tight packing; generator/plan agreement; manifest ceiling; emits digest-bound v2 artifact + deterministic manifest |
-| `write_cooked_artifact` | whole-pair revalidation (kitchen) BEFORE the destination is touched |
+| `write_cooked_artifact` | artifact-side revalidation BEFORE the destination is touched (public digest identity included — PRE-EXISTING at base; the §2 untouched-list seam; runs NO manifest-text laws) — folded per review LOW-1 at intake 2026-12-20: the original cell read "whole-pair revalidation (kitchen)"; this seam runs the artifact side only |
 | `write_cooked_manifest` | whole-pair revalidation (kitchen) BEFORE the destination is touched (D2-R) |
 | `register_cooked_texture` (typed) | envelope aggregate bound → parse → kitchen(incl. public digest) → staged/verified/atomic publication (A1) |
 | `register_asset` (generic) | the store's bound + admission (domain-agnostic by contract — opaque bytes are its deliberate low-level surface; a kind-2-CLAIMED envelope is not validated here: see the protection point) |
@@ -550,6 +550,12 @@ the refused append never reached the journal).
   ENTIRE nine-row manifest text pins — 333 B, measured at the lane head
   (`the_manifest_text_pins_the_authoring_golden`; the print shows the
   text beside the assertion):
+  - `name: fixture swatch`,
+    `license: generated — no acquired content`
+    (the two rows added at the intake fold 2026-12-20 per INFO-1 — the
+    rows above are copied byte-exact from the authoring golden test's
+    GOLDEN_MANIFEST literal at head; the initial enumeration carried 7
+    of 9)
   - `source-sha256: bc525c0c5ed721b65980b64b9111c7fc36c4ee44c417e91d2fa45f5378940583`
   - `cook-version: 2`, `role: WorldMaterial`, `extent: 45x27`,
     `levels: 6`, `artifact-bytes: 6556`
