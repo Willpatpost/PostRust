@@ -123,10 +123,11 @@ pub struct TimelineController {
     /// The report's own tick count — length from the REPORT (the
     /// ruling's law; never the markers', never the last verdict's).
     total: u64,
-    /// The retained boundaries within the report's range (the
-    /// readable markers — a boundary above the report's range is not
-    /// this timeline's to show; the directory fact stays in the
-    /// session's listing).
+    /// The readable markers — the SERVING SURFACE's boundaries, taken
+    /// as the session hands them: the serving layer has already
+    /// dropped every beyond-horizon name at open (Lane-R's stale
+    /// law, one structure at every door), so the marker set IS the
+    /// served set by construction and no second filter runs here.
     markers: Vec<u64>,
     /// The displayed position (the last completed seek's position).
     current: u64,
@@ -167,12 +168,11 @@ impl TimelineController {
     /// state — nothing verified yet).
     pub fn open(session: ReplaySession) -> Self {
         let total = session.total_ticks();
-        let markers = session
-            .boundaries()
-            .iter()
-            .copied()
-            .filter(|boundary| *boundary <= total)
-            .collect();
+        // The markers ARE the serving surface: the session's listing
+        // is already report-scoped (the serving layer's horizon
+        // mint — Lane-R's stale law), so the timeline takes it as
+        // handed rather than re-deriving the horizon.
+        let markers = session.boundaries().to_vec();
         TimelineController {
             session,
             total,
@@ -195,8 +195,9 @@ impl TimelineController {
         self.total
     }
 
-    /// The readable markers (the retained boundaries within the
-    /// report's range, ascending).
+    /// The readable markers (the serving surface as the session hands
+    /// it: the retained boundaries within the report's own horizon,
+    /// ascending).
     #[must_use]
     pub fn markers(&self) -> &[u64] {
         &self.markers

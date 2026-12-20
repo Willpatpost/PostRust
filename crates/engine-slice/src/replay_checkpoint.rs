@@ -365,6 +365,118 @@ fn inspect_checkpoint_dir(root: &Path) -> std::io::Result<ListingInspection> {
     Ok(ListingInspection::Ok { boundaries: owned })
 }
 
+// ------------------------------------------------------------------
+// THE TWO DECISION LAYERS (the D4 ruling's door shape, the separation
+// the session-bounds brief carries): the LISTING layer decides what
+// the directory's OWNERSHIP + AMBIGUITY facts are (the owner-reported
+// "which files the grammar selects, and which directory facts refuse
+// it"); the SERVING layer decides which of those facts can actually
+// SERVE the admitted report. Neither layer sees the other's input:
+// the listing walk carries NO report knowledge, and the serving mint
+// carries NO directory knowledge. The two doors run the same sequence
+// (the listing step, then the serving mint), so the layers are
+// structurally distinct at every call site — with no observable
+// contract moved: the doors keep their typed refusals verbatim, and
+// the serving range keeps the report-total filter's semantics (the
+// stale law it inherited from Lane-R).
+// ------------------------------------------------------------------
+
+/// One bounded, ambiguity-checked directory walk's TYPED DECISION
+/// (the listing layer's output): the owned boundaries the engine-name
+/// grammar selects, or the typed refusal the directory carries. Every
+/// classification rides the ONE map [`ListingInspection::into_listing`],
+/// so a directory fact is classified the same at every door; which
+/// owned names can then serve the admitted report is the serving
+/// layer's separate decision ([`serving_surface`]).
+#[derive(Debug)]
+enum InspectedListing {
+    /// The owned boundaries the grammar selects (ascending, bounded).
+    Owned { boundaries: Vec<u64> },
+    /// The typed refusal the directory carries (the ambiguity /
+    /// flood classes — the refusal shape the doors replay verbatim).
+    Refused(CheckpointRefusal),
+}
+
+impl ListingInspection {
+    /// THE LISTING LAYER'S TYPED MAP: the bounded inspection's
+    /// decision — the owned boundaries pass through, and every
+    /// directory fact (the duplicate-tick ambiguity with its sorted
+    /// claiming files, the owned-name flood, the alias-claim flood)
+    /// maps to its established [`CheckpointRefusal`], the exact
+    /// classes the doors' batteries pin. Deterministic on the walk's
+    /// counts (read-order independent), and the one classification
+    /// both decision doors share.
+    fn into_listing(self) -> InspectedListing {
+        match self {
+            ListingInspection::Ok { boundaries } => InspectedListing::Owned { boundaries },
+            ListingInspection::Ambiguous { tick, files } => {
+                InspectedListing::Refused(CheckpointRefusal::Ambiguous { tick, files })
+            }
+            ListingInspection::OwnedFlood { count } => {
+                InspectedListing::Refused(CheckpointRefusal::OwnedFlood {
+                    count,
+                    max: CHECKPOINT_OWNED_BOUND,
+                })
+            }
+            ListingInspection::AliasFlood { count } => {
+                InspectedListing::Refused(CheckpointRefusal::AliasFlood {
+                    count,
+                    max: CHECKPOINT_OWNED_BOUND,
+                })
+            }
+        }
+    }
+}
+
+/// The LISTING LAYER's step at both decision doors: ONE bounded,
+/// ambiguity-checked walk ([`inspect_checkpoint_dir`]) mapped through
+/// the ONE typed map ([`ListingInspection::into_listing`]). The
+/// uncancellable verifier door and the replay session door both run
+/// THIS step — the directory's ownership + ambiguity facts are
+/// classified identically whatever the report carries and whatever
+/// the call site is.
+fn admitted_listing(root: &Path) -> std::io::Result<InspectedListing> {
+    Ok(inspect_checkpoint_dir(root)?.into_listing())
+}
+
+/// THE SERVING LAYER'S MINT (the separation's serving half — where
+/// the serving range meets the admitted report): of the owned
+/// boundaries the listing layer selects, ONLY the ones at or below
+/// the admitted report's own tick count can SERVE a seek answer. The
+/// report's range is the universe every door stands on (the request
+/// door refuses targets outside `1..=total`; anchoring selects at or
+/// below the target), so a boundary ABOVE the horizon is unreachable:
+/// no seek answer, at any target, can ever read such a file. The
+/// horizon itself is INCLUDED — a boundary exactly at the report's
+/// total serves a seek to the total (an exact-boundary anchor).
+///
+/// The refusal shape is non-advertisement, not a door refusal
+/// (Lane-R's stale law, now one named structure at both doors): the
+/// cleanup law still owns every stale exact spelling (the reset
+/// deletes them), the serving surface never advertises a dropped
+/// name, and the generation identity never lets unreachable contents
+/// speak through it. An in-range checkpoint whose contents disagree
+/// with its name keeps the established typed refusals untouched
+/// (`TickMismatch`/`Counters` at the anchored read — fail-closed
+/// exactly as before).
+///
+/// THE PAYLOAD HORIZON (the retention law this mint carries): this
+/// is the ONE place a checkpoint's bytes can enter a replay session's
+/// memory — every held payload is an owned name within the report's
+/// horizon, read through the door's one-handle bounded read at its
+/// boundary-consistent ceiling. No payload past the horizon is
+/// retained at any door. The report itself is the admitted report's
+/// own structure (the 16 MiB report rule governs its ingestion —
+/// ruled unchanged), and the asset payload is never held at all (the
+/// streamed digests — ruled unchanged; the deferred additional asset
+/// limits stay deferred, per the brief).
+fn serving_surface(total_ticks: u64, owned: Vec<u64>) -> Vec<u64> {
+    owned
+        .into_iter()
+        .filter(|&boundary| boundary <= total_ticks)
+        .collect()
+}
+
 /// The nearest retained boundary at or below `tick` (the anchor a
 /// seek resumes from; `None` means the report's own tick-0
 /// snapshot anchors the replay).
@@ -565,11 +677,13 @@ pub fn seek_anchor(
     seek_anchor_from_boundaries(root, snapshot, target, &boundaries)
 }
 
-/// The anchor resume over an ALREADY-INSPECTED boundary list (the
-/// decision doors share one directory walk: [`verify_seek`] and the
-/// replay session inspect once — flood bound, ambiguity detection,
-/// bounded sort — then anchor from the result; this is the same
-/// resume [`seek_anchor`] performs, over the list it hands in).
+/// The anchor resume over an ALREADY-MINTED SERVING SURFACE (the two
+/// decision doors share the same two-layer sequence: [`verify_seek`]
+/// and the replay session run the listing layer's walk + typed map
+/// and the serving layer's horizon mint once each, then anchor from
+/// the surface they hand in; this is the same resume [`seek_anchor`]
+/// performs — the nearest selected boundary at or below the target —
+/// over the surface it is handed).
 fn seek_anchor_from_boundaries(
     root: &Path,
     snapshot: [f32; 3],
@@ -1032,36 +1146,24 @@ pub fn verify_seek(root: &Path, target: u64) -> std::io::Result<SeekVerdict> {
             total: report.total_ticks,
         });
     }
-    // THE BOUNDED, AMBIGUITY-CHECKED INSPECTION (the D4 ruling's B3):
-    // one directory walk before any anchor — the owned-name flood
-    // bound (refused BEFORE any sort) and the duplicate-tick ambiguity
-    // (detected, never silently resolved). The anchored resume runs
-    // over the inspected list: one walk per call, the same frequency
-    // the pre-ruling listing had.
-    let boundaries = match inspect_checkpoint_dir(root)? {
-        ListingInspection::Ok { boundaries } => boundaries,
-        ListingInspection::Ambiguous { tick, files } => {
-            return Ok(SeekVerdict::Checkpoint {
-                detail: CheckpointRefusal::Ambiguous { tick, files },
-            });
-        }
-        ListingInspection::OwnedFlood { count } => {
-            return Ok(SeekVerdict::Checkpoint {
-                detail: CheckpointRefusal::OwnedFlood {
-                    count,
-                    max: CHECKPOINT_OWNED_BOUND,
-                },
-            });
-        }
-        ListingInspection::AliasFlood { count } => {
-            return Ok(SeekVerdict::Checkpoint {
-                detail: CheckpointRefusal::AliasFlood {
-                    count,
-                    max: CHECKPOINT_OWNED_BOUND,
-                },
-            });
+    // THE TWO LAYERS, IN ORDER (the D4 ruling's door shape — the
+    // session-bounds brief's separation): the LISTING layer — the
+    // bounded, ambiguity-checked walk the ruling's B3 carries,
+    // refused typed through the ONE shared map (the owned-name flood
+    // bound — refused BEFORE any sort — and the duplicate-tick
+    // ambiguity, detected never silently resolved) — then the SERVING
+    // layer, whose mint scopes the owned names to the report's own
+    // horizon (a boundary above the report's total is unreachable at
+    // every target, so it never joins this door's surface either —
+    // the serving rule is stated once, the mint's). One walk per
+    // call, the same frequency the pre-ruling listing had.
+    let owned = match admitted_listing(root)? {
+        InspectedListing::Owned { boundaries } => boundaries,
+        InspectedListing::Refused(detail) => {
+            return Ok(SeekVerdict::Checkpoint { detail });
         }
     };
+    let boundaries = serving_surface(report.total_ticks, owned);
     let anchor = match seek_anchor_from_boundaries(root, report.snapshot, target, &boundaries)? {
         Ok(anchor) => anchor,
         Err(detail) => return Ok(SeekVerdict::Checkpoint { detail }),
@@ -1333,13 +1435,15 @@ enum HeldCheckpoint {
 ///
 /// The held bytes' bound composes from the ratified ceilings: owned
 /// names ≤ [`CHECKPOINT_OWNED_BOUND`] (B3) × the boundary-consistent
-/// L2 ceiling per file (`342 + 26·boundary`), and every HELD boundary
-/// ≤ the report's own tick count — an invariant the open ENFORCES
-/// (the report-range filter drops unreachable beyond-boundary names
-/// before any read, Lane-R), itself bounded by the 16 MiB report
-/// ceiling (the M1 line guard) — worst case ≈ 490 MB for a hostile
-/// package at the composed bounds; the canonical package ≈ 29 KB.
-/// Flat in the directory's population; nothing unbounded rides it.
+/// L2 ceiling per file (`342 + 26·boundary`), and every HELD
+/// boundary ≤ the report's own tick count — the serving layer's mint
+/// (`serving_surface`) enforcing the horizon BEFORE any read (Lane-R;
+/// the mint is the ONE path checkpoint payload can ride into a
+/// session, so nothing past the report's horizon is retained at any
+/// door), itself bounded by the 16 MiB report ceiling (the M1 line
+/// guard) — worst case ≈ 490 MB for a hostile package at the composed
+/// bounds; the canonical package ≈ 29 KB. Flat in the directory's
+/// population; nothing unbounded rides it.
 #[derive(Debug)]
 pub struct ReplaySession {
     report: Report,
@@ -1350,15 +1454,19 @@ pub struct ReplaySession {
 
 impl ReplaySession {
     /// Opens the package: the ONE admission (the verifier's own
-    /// sequence — the same door the agent CLI drives), the bounded
-    /// ambiguity-checked listing (the same inspection the seek door
-    /// runs), and every owned checkpoint's bytes WITHIN THE REPORT'S
-    /// RANGE held through the door's own one-handle bounded read (the
-    /// report-range filter — Lane-R's stale law). A checkpoint read
-    /// failure is DEFERRED to the anchor — the door-parity law: the
-    /// door only touches a checkpoint when a seek anchors on it, so the
-    /// recorded open-time failure replays there (same class), and a
-    /// boundary no seek would anchor on never fails the open.
+    /// sequence — the same door the agent CLI drives), then the two
+    /// decision layers in their structural order — the LISTING layer
+    /// (the bounded, ambiguity-checked walk the D4 ruling's B3
+    /// carries, refused typed through the ONE shared map) and the
+    /// SERVING layer (the horizon mint scopes the owned names to the
+    /// report's own tick count — Lane-R's stale law, now one named
+    /// structure at both doors) — then holds the serving surface's
+    /// bytes THROUGH THE DOOR'S OWN one-handle bounded read. A
+    /// checkpoint read failure is DEFERRED to the anchor — the
+    /// door-parity law: the door only touches a checkpoint when a
+    /// seek anchors on it, so the recorded open-time failure replays
+    /// there (same class), and a boundary no seek would anchor on
+    /// never fails the open.
     ///
     /// # Errors
     ///
@@ -1370,56 +1478,19 @@ impl ReplaySession {
             Ok(report) => report,
             Err(verdict) => return Ok(Err(SeekVerdict::Admission(verdict))),
         };
-        let boundaries = match inspect_checkpoint_dir(root)? {
-            ListingInspection::Ok { boundaries } => boundaries,
-            ListingInspection::Ambiguous { tick, files } => {
-                return Ok(Err(SeekVerdict::Checkpoint {
-                    detail: CheckpointRefusal::Ambiguous { tick, files },
-                }));
-            }
-            ListingInspection::OwnedFlood { count } => {
-                return Ok(Err(SeekVerdict::Checkpoint {
-                    detail: CheckpointRefusal::OwnedFlood {
-                        count,
-                        max: CHECKPOINT_OWNED_BOUND,
-                    },
-                }));
-            }
-            ListingInspection::AliasFlood { count } => {
-                return Ok(Err(SeekVerdict::Checkpoint {
-                    detail: CheckpointRefusal::AliasFlood {
-                        count,
-                        max: CHECKPOINT_OWNED_BOUND,
-                    },
-                }));
+        let owned = match admitted_listing(root)? {
+            InspectedListing::Owned { boundaries } => boundaries,
+            InspectedListing::Refused(detail) => {
+                return Ok(Err(SeekVerdict::Checkpoint { detail }));
             }
         };
-        // THE REPORT-RANGE FILTER (Lane-R's stale-checkpoint identity
-        // law): a boundary ABOVE the report's own tick count is
-        // UNREACHABLE — the request door refuses targets outside
-        // `1..=total` and anchoring selects at-or-below the target, so
-        // no seek answer can ever read such a file. Holding its bytes
-        // is dead work that makes the generation identity flip when
-        // contents no answer can reach change (the owner's stale-240
-        // probe), and it breaks the memory bound documented below (the
-        // L2 ceiling scales with the NAMED boundary, which the
-        // report-range law now keeps within the report's own bound).
-        // The refused SHAPE is non-advertisement, not door refusal, and
-        // it is the verifier-consistent one: the report's range is
-        // already the universe every door stands on (the Target law),
-        // the timeline's marker law already hides these names, and the
-        // cleanup law already owns them for the next reset — a stale
-        // name beyond the report is an unreachable directory fact the
-        // engine neither hides nor punishes, it simply does not
-        // ADVERTISE it, holds it, or let it speak through the
-        // identity. An in-range checkpoint whose contents do not match
-        // its name keeps the established refusal path untouched (the
-        // anchored read refuses `TickMismatch`/`Counters` typed, exit
-        // 3 — fail-closed exactly as before).
-        let boundaries: Vec<u64> = boundaries
-            .into_iter()
-            .filter(|&boundary| boundary <= report.total_ticks)
-            .collect();
+        // THE SERVING SURFACE (the horizon the held payloads ride):
+        // the mint is the ONE place a checkpoint's bytes can enter
+        // this session's memory — every held boundary sits at or
+        // below the report's own tick count, read at its
+        // boundary-consistent ceiling (the payload-horizon law; the
+        // mint's doc carries the full form).
+        let boundaries = serving_surface(report.total_ticks, owned);
         let mut held = BTreeMap::new();
         for &boundary in &boundaries {
             let path = checkpoint_path(root, boundary);
@@ -1452,9 +1523,11 @@ impl ReplaySession {
         self.report.total_ticks
     }
 
-    /// The retained boundaries within the report's range, ascending
-    /// (the readable markers; unreachable beyond-boundary names are
-    /// filtered at open and never advertised — Lane-R's stale law).
+    /// The SERVING SURFACE — the owned boundaries within the
+    /// report's own horizon, ascending (the readable markers; the
+    /// serving mint at open drops every beyond-horizon name BEFORE
+    /// any read, so such a name is never advertised and never held —
+    /// Lane-R's stale law, carried by the shared serving layer).
     #[must_use]
     pub fn boundaries(&self) -> &[u64] {
         &self.boundaries
@@ -4423,5 +4496,155 @@ mod tests {
                 detail: CheckpointRefusal::OwnedFlood { .. }
             }
         ));
+    }
+
+    /// THE TWO DECISION LAYERS STAY STRUCTURALLY SEPARATED (the
+    /// session-bounds brief's separation — unit witness): the
+    /// LISTING layer's map is ONE typed function every door shares
+    /// (each directory fact maps to its ESTABLISHED refusal — the
+    /// schema classes the doors' batteries pin — and the owned
+    /// boundaries pass through), and the SERVING layer is the
+    /// report's horizon alone (the boundary AT the total serves —
+    /// the horizon is inclusive; every beyond-horizon name is
+    /// dropped, unreachable at every target — Lane-R's stale law).
+    /// Neither layer sees the other's input: the map takes the
+    /// walk's decision, never a report; the mint takes the horizon,
+    /// never a directory.
+    #[test]
+    fn the_listing_map_and_the_serving_mint_are_separate_layers() {
+        // The listing layer's map: every directory fact carries its
+        // established refusal (the max the doors name).
+        match (ListingInspection::Ambiguous {
+            tick: 90,
+            files: vec![
+                "checkpoint-+90.bin".to_owned(),
+                "checkpoint-90.bin".to_owned(),
+            ],
+        })
+        .into_listing()
+        {
+            InspectedListing::Refused(CheckpointRefusal::Ambiguous { tick, files }) => {
+                assert_eq!(tick, 90);
+                assert_eq!(files.len(), 2, "the sorted claiming files ride");
+            }
+            other => panic!("the ambiguity maps to its established class (got {other:?})"),
+        }
+        match (ListingInspection::OwnedFlood { count: 65 }).into_listing() {
+            InspectedListing::Refused(CheckpointRefusal::OwnedFlood { count, max }) => {
+                assert_eq!(count, 65);
+                assert_eq!(max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the owned flood maps to its established class (got {other:?})"),
+        }
+        match (ListingInspection::AliasFlood { count: 50_000 }).into_listing() {
+            InspectedListing::Refused(CheckpointRefusal::AliasFlood { count, max }) => {
+                assert_eq!(count, 50_000);
+                assert_eq!(max, CHECKPOINT_OWNED_BOUND);
+            }
+            other => panic!("the alias flood maps to its established class (got {other:?})"),
+        }
+        match (ListingInspection::Ok {
+            boundaries: vec![90, 120],
+        })
+        .into_listing()
+        {
+            InspectedListing::Owned { boundaries } => assert_eq!(boundaries, vec![90, 120]),
+            other => panic!("the owned boundaries pass through the map (got {other:?})"),
+        }
+        // The serving mint: the report's horizon INCLUDED; everything
+        // beyond it dropped (the unreachable-at-every-target names).
+        assert_eq!(
+            serving_surface(210, vec![90, 120, 150, 180, 210, 240, 241, u64::MAX]),
+            vec![90, 120, 150, 180, 210],
+            "the horizon is inclusive (210 serves) and the beyond-horizon drop"
+        );
+    }
+
+    /// THE PAYLOAD HORIZON BENEATH AN ALIAS HEAVY INVENTORY (the
+    /// coexistence witness): a walkable AT-the-bound inventory (6
+    /// owned spellings — the canonical 5 + the stale beyond-horizon
+    /// 240 — beside 58 zero-padded alias claims: 64 loose claims, the
+    /// bound exactly) where the serving mint STILL drops the stale
+    /// name from the held payloads. The listing layer refuses nothing
+    /// AT the bound; the serving layer hides the beyond-horizon name
+    /// beneath the inventory (its contents changing cannot move the
+    /// generation identity — the unreachable file never speaks, the
+    /// payload-horizon law); the aliases stay ignored by selection
+    /// and preserved; and the ONE claim past the bound (65) refuses
+    /// BOTH doors typed — R's established AliasFlood shape, proven
+    /// beside the coexisting stale name.
+    #[test]
+    fn the_payload_horizon_holds_beneath_an_alias_inventory() {
+        let root = fresh_dir("sb-horizon-inventory");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        // The probe's stale shape: checkpoint-240 carrying the
+        // boundary-210 bytes on a report ending at 210.
+        let stale = root.join(CHECKPOINT_DIR).join("checkpoint-240.bin");
+        std::fs::write(&stale, std::fs::read(checkpoint_path(&root, 210)).unwrap()).unwrap();
+        // The alias claims: zero-padded, distinct ticks (no
+        // ambiguity — pure population), 58 of them (6 + 58 = 64 — AT
+        // the bound).
+        for tick in 300_000u64..300_000 + (CHECKPOINT_OWNED_BOUND as u64 - 6) {
+            std::fs::write(
+                root.join(CHECKPOINT_DIR)
+                    .join(format!("checkpoint-0{tick}.bin")),
+                b"alias",
+            )
+            .unwrap();
+        }
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the inventory sits AT the bound: the directory stays walkable");
+        assert_eq!(
+            session.boundaries(),
+            &[90, 120, 150, 180, 210],
+            "the serving surface is the report's horizon even beneath the \
+             inventory (the stale name never serves, the aliases never select)"
+        );
+        for target in [1u64, 90, 200, 210] {
+            assert_eq!(
+                session.seek(target).unwrap().exit_code(),
+                0,
+                "the session answers walkably at {target}"
+            );
+            assert_eq!(
+                verify_seek(&root, target).unwrap().exit_code(),
+                0,
+                "the door answers walkably at {target}"
+            );
+        }
+        // THE PAYLOAD-HORIZON WITNESS: the stale file's contents
+        // change and the generation identity does not move — the held
+        // payloads are exactly the serving surface's (the mint is
+        // the one path checkpoint bytes ride into the session).
+        let first = session.generation_hex().to_owned();
+        std::fs::write(&stale, std::fs::read(checkpoint_path(&root, 180)).unwrap()).unwrap();
+        let reopened = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the package still admits");
+        assert_eq!(
+            reopened.generation_hex(),
+            first,
+            "the beyond-horizon contents never speak through the identity \
+             beneath the inventory"
+        );
+        // ONE claim past the bound (59 aliases + 6 owned = 65): the
+        // established AliasFlood shape at BOTH doors, byte-identical.
+        std::fs::write(
+            root.join(CHECKPOINT_DIR).join("checkpoint-0300058.bin"),
+            b"the one past",
+        )
+        .unwrap();
+        let door = verify_seek(&root, 200).unwrap();
+        assert!(matches!(
+            door,
+            SeekVerdict::Checkpoint {
+                detail: CheckpointRefusal::AliasFlood { count: 65, max: 64 }
+            }
+        ));
+        match ReplaySession::open(&root) {
+            Ok(Err(verdict)) => assert_eq!(verdict.output_lines(), door.output_lines()),
+            other => panic!("the session door refuses the same shape (got {other:?})"),
+        }
     }
 }
