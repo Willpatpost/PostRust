@@ -471,7 +471,10 @@ impl StreetPlaySession {
         }
     }
 
-    fn execute_tick(&mut self, tick: u64) {
+    /// Execute one recorded tick (the per-tick cadence's unit — the
+    /// integration walk samples per tick through this same door, so
+    /// the route's execution stays ONE implementation).
+    pub(crate) fn execute_tick(&mut self, tick: u64) {
         match segment_of(tick).phase {
             StreetPhase::Teleport => self.execute_teleport(),
             StreetPhase::EntryRestore => self.execute_entry_restore(),

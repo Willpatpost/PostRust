@@ -35,6 +35,7 @@ pub mod play;
 // compiled, headless-safe, no renderer seam (the lot-residency
 // interface contract is documented before any crossing).
 mod scene;
+pub mod street_integration;
 pub mod street_play;
 // R4 (owner ruling, bounded single-scene prototype): the SLICE-SIDE
 // residency policy — which identities a departure retains versus

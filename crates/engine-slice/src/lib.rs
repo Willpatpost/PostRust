@@ -23,6 +23,10 @@ pub mod app {
     // (engine-core surfaces only, no renderer, no persistence) — the
     // no-sqlite composition keeps it, exactly as it keeps `play`.
     pub mod street_play;
+    // The wave-3 product integration mapping (the recorded route's
+    // witness-pose surface): pure CPU over `street_play` alone, so the
+    // no-sqlite composition keeps it exactly as it keeps the route.
+    pub mod street_integration;
     // R4 (owner ruling): the slice-side residency policy — like the
     // other presentation-gated app modules (the envelope wraps
     // renderer-cooked artifacts), the no-sqlite composition keeps it
