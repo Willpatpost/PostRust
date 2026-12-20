@@ -10917,3 +10917,176 @@ multi-selection built (editor territory stays separate). No renderer bytes, no
 device legs (pure-CPU text), no new dependencies, generated disposable data,
 single scene. Gates at this head: fmt/clippy/count-selftest/docs-gate/doc-trio
 (CI-exact env) all exit 0. Evidence: `~/.local/state/opencode/ws-evidence/`.
+
+## DESKTOP-WAVE-2-RECORDS — the 9a36ce5c adoptions (2026-12-20, Lane REC (flash), on ee/replay-control-records off main 9a36ce5c)
+
+**What this record is.** The closeout records the owners' 2026-12-20
+desktop-handoff wave requires: the AliasFlood acceptance (with the
+disclosure the ruling itself demands), the D8 supersession marking, the
+#333 Windows recheck evidence, and the E6-5 keep-closed line. The
+register refresh these words truth to rides
+[PROGRAM-REGISTER.md](PROGRAM-REGISTER.md) (#334 refreshed to its
+actual state, the #335–#341 landing rows added, the #332 row held at
+its exact open state). The test work these records cite — the mixed-
+spelling bound, the reversed-creation ambiguity, the owned/alias flood
+separation, the beyond-report accounting, the tick-91 both-order cap,
+and the record/cleanup/inspection three-way measurement — landed in the
+same branch (`replay_checkpoint.rs` lib battery + `tests/replay_seek.rs`).
+
+### 1 · The AliasFlood rule — ACCEPTED, with the required disclosure
+
+The owners' ruling (desktop package `PostRust-review-9a36ce5c`,
+REVIEW.md "Replay · Accept the precise existing AliasFlood rule",
+adopted 2026-12-20), in substance: **ACCEPT the existing #334 limit —
+no new limit.** The exact rule as adopted:
+
+- the bound is **64 TOTAL loose-parsable names, including the
+  canonical names**;
+- above 64: refuse typed, **report the FULL count**, schema exit 3;
+- the deciding order: **owned flood, then alias flood, then ambiguity**;
+- inspection counts the full directory, retains at most 65 per list;
+- **NO further acceptance limits** are introduced or implied;
+- the read-only refusal (a refused open touches nothing) and the
+  cleanup semantics (reset owns only the exact spellings; aliases and
+  foreign names survive) are PRESERVED law, not new law;
+- proposal-first practice continues going forward.
+
+**THE DISCLOSURE the ruling requires, recorded plainly: the
+implementation PRECEDED the approval.** The bound shipped on main with
+#334 — feature commit `c3092fa9`, merged `175894c5` (2026-12-20,
+06:19Z, landing #122) — several hours BEFORE the owners' 2026-12-20
+desktop decision adopted it (the same day, the review package adopted
+17:39Z). The lane's PROPOSAL-FIRST note above `inspect_checkpoint_dir`
+recorded the lane-side proposal at implementation time; the OWNER-side
+adoption is this section. The dates stand as they happened.
+
+**The owners' verification, and where it is extended.** Desktop: five
+canonical plus 59 distinct zero-padded claims passed; five plus 60
+produced `checkpoint-alias-flood 65 max 64`, exit 3. The same-day
+battery extension (this branch) carries the mixed-grammar cells the
+adoption covers: `the_total_claim_bound_decides_on_mixed_spellings`
+(64 walkable in three canonical/padded/plus distributions; one past
+refuses 65 and five past refuses the FULL 69; the refused open provably
+read-only), `the_owned_overflow_and_the_alias_flood_are_distinct_paths`
+(64/64 walkable; owned AT + one alias past = AliasFlood; one owned past
+= OwnedFlood at the IDENTICAL 65 total; flood typed before the
+ambiguity scan), `beyond_report_names_count_for_inspection_and_never_serve`
+(a name past the report total still counts at the listing layer and
+serves at none), `the_ambiguous_diagnostic_survives_reversed_creation_order`
+(three creation orders, byte-identical refusals), and the ruling's kept
+boundary — "Keep the admission scan distinct from recording and cleanup.
+Audit the recorder and cleanup uses separately" — witnessed by
+`the_retained_set_is_measured_at_record_cleanup_and_inspection_separately`
+(ONE poisoned directory: INSPECTION refuses the whole 71-claim inventory
+typed and READ-ONLY; RECORD rebuilds its five boundaries THROUGH the
+refused directory, clearing its own names and preserving every alias
+and foreign name; CLEANUP clears SEVENTY owned names — past the
+inspection bound — because its walk is total).
+
+**The boundedness line (measured, never inferred):** the 64 bound
+bounds the LISTING SURFACE at the doors, by construction — that is what
+the inspection path proves. The RECORD and CLEANUP paths carry their
+own accounting (full walks; the battery measures a 70-name cleanup and
+a 71-claim record pass), and NOTHING in this record or the batteries
+claims the WHOLE INVENTORY is bounded because the inspection path is.
+The walk's O(entries) time stays the read_dir contract on every path.
+
+### 2 · D8 — the takeover IS recorded; the preparation is marked SUPERSEDED
+
+The owners' 2026-12-20 ruling: "Confirm the reported D8 takeover in the
+pod administrative record before marking the earlier preparation
+superseded. If the migration is recorded, mark the obsolete prep
+superseded."
+
+**Confirmed against the pod administrative record** —
+`~/.local/state/opencode/model-switch-runbook.md`, STATUS banner
+"EXECUTED 2026-12-19T19:55Z, VARIANT 'FULL QWEN' (owner-directed)": the
+GLM 5.3 → odu/qwen4-35b-a3b#high migration executed across the board
+(default model + agents, automations re-armed, five lane runners
+re-dispatched and verified alive 19:53Z); the **Ergo deferral** in the
+same record ("Ergo has been down for days and re-incorporation is a
+LATER owner decision ('we'll see')", the `ergo-hard` slot kept the
+reserved INACTIVE Ergo slot); the **review-lead v3 succession** in the
+same record's item (4) ("Review-lead v2 (GLM) RETIRED → v3 live on
+qwen, registered 19:52Z"), corroborated by
+`~/.local/state/opencode/v3-wake-qwen.log` (the v3 wake, its
+registration at 19:52:04Z) and the earlier standing of the
+administrative plan `~/.local/state/opencode/MORNING-BRIEF-2026-12-19.md`
+(the B8 row: "Dec-21 forced qwen succession / Dec-22 hard", "NO
+takeover without" the owner — the authorization the execution carries).
+
+**The mark:** the D8-era preparation in
+[DESKTOP-HANDOFF.md](DESKTOP-HANDOFF.md) §D (the Dec-21/22 date
+discipline, the rehearsed-qwen-fallback rehearsal, the recovery/
+rollback/single-writer prep, the Ergo health duty) is marked
+**SUPERSEDED** in place, dated 2026-12-20, citing this record. The
+takeover rode Will's explicit authorization — the D8 gate ("Model
+routing and actual succession still require explicit owner approval",
+[RULINGS.md](RULINGS.md) 2026-12-19 entry) was EXERCISED, not bypassed.
+**No routing change rides this marking.**
+
+### 3 · The #333 Windows recheck, exactly (both adapters) + the platform line
+
+The desktop package's facts, retained verbatim-where-quoted in
+`~/.local/state/opencode/desktop-evidence-9a36ce5c/` (SHA-256
+`b722bf2b73f674eeda0f65923db61e848aacff9f85452aaa54d4a1904d83cfcc`):
+
+- Windows devices: NVIDIA GeForce RTX 5070 Ti and integrated AMD Radeon
+  Graphics (REVIEW.md "What the cards showed").
+- **At the exact #333 merge `a51a2d8a` both adapters passed all three
+  physical street tests**; each adapter's ten original captures matched
+  its main run; **at main and at the combined tree each adapter passed
+  all eight physical street tests**; the legacy overlay test passed on
+  each card on main; the local input-math selection passed 15 tests
+  (`rtx/market.log` / `amd/market.log`: "validation complete, wet
+  return identical" on both).
+- Night Market: lettering, reflections and the wet-ENTRY in-memory
+  re-capture passed on both devices at 1280×720 (REVIEW.md "Visual
+  scope"; previews + per-market logs retained in the package).
+- **Platform line (the washer law):** the macOS evidence is HOSTED
+  macOS CI only (`ci.json`: runs 50582659016 and 50611209930, each 28
+  jobs incl. the `macos-15` legs) — **NO new physical Mac session took
+  place**, and this record claims nothing beyond the hosted witness.
+- **E6-5 STAYS CLOSED** (the desktop ruling's own line, "Keep E6-5
+  closed"): the signed E65 PIXEL-IDENTITY VERDICT: PASS
+  (`E65-OWNER-DECISION.md`, #291 `40c77918`, [RULINGS.md](RULINGS.md)
+  2026-12-18 entry) stands un-reopened; nothing in this wave touched
+  the rig or its scope.
+
+### 4 · The #332 state law
+
+The row records NOTHING about a merge until the owners' actual merge
+happens. Current recorded state (gh + local, 2026-12-20): PR #332 OPEN,
+head `c7133f9db79cf9becc087357e94b19f00605aef1`, `mergedAt` null; the
+composed tree `4b49de35685ba75cf7d7214df635ab46baeb2a09`
+(`git merge-tree --write-tree 9a36ce5c c7133f9d`, exit 0 — reproduced
+on the pod); the desktop's composed checks are cited where they live
+(the retained package), not re-claimed here.
+
+### 5 · Evidence chain for THIS record (every check: command + exit + tree)
+
+Tree for all legs: the branch `ee/replay-control-records` at push
+(off main `9a36ce5c`, tree `639ab19df0fbd3fa953e1a0afc7fced9467fd98a`);
+raw logs at `~/.local/state/opencode/rec-evidence/`; builds targeted at
+`/tmp/opencode/target-rec` (CARGO_TARGET_DIR), CARGO_INCREMENTAL=0,
+-j4.
+
+| Leg | Command | Exit |
+|---|---|---|
+| fmt | `cargo fmt --all -- --check` | 0 |
+| clippy | `cargo clippy --locked --workspace --all-targets -j4 -- -D warnings` | 0 |
+| lib replay battery | `cargo test --locked -p engine-slice --lib` | 0 — 800 passed, 3 ignored |
+| replay_seek | `cargo test --locked -p engine-slice --test replay_seek` | 0 — 21 passed |
+| fixture + transfer | `cargo test --locked -p engine-slice --test replay_fixture --test replay_transfer` | 0 — 5 + 14 passed |
+| count-gate | `bash scripts/ci-count-gate-selftest.sh` | 0 — all cases green |
+| docs gate + register drift | `bash scripts/ci-docs-gate.sh` (RUSTDOCFLAGS=-D warnings) | 0 — all cases green, all marked claims green |
+| doc-trio | `cargo doc --locked --workspace --no-deps`; `cargo doc --locked -p engine-slice --no-default-features --no-deps` | 0 + 0 |
+
+**What this wave did NOT touch:** the D2R-KIND2 file (lane A), the
+residency module (lane B), the isolation-research harness (lane C), the
+#332 sampler surface (`renderer.rs`/`corner.rs`/`render_corner.rs`/
+`render_mip_levels.rs` — ZERO bytes), pins and selftest mirrors (no
+pin moved; the new batteries are the count ADDITIONS the composed-head
+hop will measure: +6 lib tests, +1 replay_seek test expected),
+dependencies (none), and live behavior (Part 1 is tests + measurement;
+Part 2 is records).

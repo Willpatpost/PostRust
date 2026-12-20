@@ -167,6 +167,23 @@ retained scene and generated uploads. Keep it as the visual reference.
   recovery checkpoint, rollback, single writer and independent review.
   Report Ergo health. No routing change or takeover without Will's explicit
   authorization.
+  **[SUPERSEDED — 2026-12-20, Lane REC record (`DECISIONS.md#desktop-wave-2-records--the-9a36ce5c-adoptions-2026-12-20-lane-rec-flash-on-ee-replay-control-records-off-main-9a36ce5c-lane-rec-flash-on-ee-replay-control-records-off-main-9a36ce5c`).**
+  The owners' 2026-12-20 ruling: "Confirm the reported D8 takeover in the
+  pod administrative record before marking the earlier preparation
+  superseded. If the migration is recorded, mark the obsolete prep
+  superseded." The migration IS recorded:
+  `~/.local/state/opencode/model-switch-runbook.md` — STATUS EXECUTED
+  2026-12-19T19:55Z, variant "FULL QWEN", owner-directed GLM 5.3 →
+  odu/qwen4-35b-a3b#high (Ergo deferral: re-incorporation "a LATER owner
+  decision"; the ergo-hard slot kept INACTIVE); review-lead v2 (GLM) →
+  v3 (qwen) succession registered 19:52Z (the runbook item 4, corroborated
+  by `~/.local/state/opencode/v3-wake-qwen.log`). The takeover itself rode
+  the owner's explicit authorization — the D8 clause it needed was
+  exercised, not bypassed. This marking records the PREP's disposition:
+  the fallback rehearsal, the Dec-21/22 date discipline and the Ergo
+  health-report duty are obsolete (the switch happened 2026-12-19). NO
+  ROUTING CHANGE rides this marking and none of the durable law above is
+  amended.**]
 - **D9.** No rebaseline. Keep workload v1, `294d41058f3de5f8`, engine,
   state, save and dependency pins. Record any unexpected drift immediately.
 
