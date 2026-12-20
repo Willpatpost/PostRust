@@ -717,8 +717,9 @@ jobs:
           # 465/0/9 at the hopped head (main's 461 + the lane's +4;
           # the log retained at cook2-evidence/tests-renderer-hopped.log).
           # (d2r re-hop-3 completion, 2026-12-20) the RENDERER-RELEASE pin: the D2 lane's +3 renderer witnesses (cook.rs — the authoring-golden + the pair-kitchen family) moved the measured actual 465 -> 468 — PROVEN by the CI deterministically across all three OSes (the paired RELEASE-COUNT + SHARD-COUNT mismatches "468 != 465", run 50590878305 — the top-level ubuntu/windows jobs + the three renderer shard jobs), by the lane's postfix renderer gate green (RENDERER-EXIT=0 in the postfix gate log), and re-derived by the D2CONF review child (its fix directive). This COMPLETES the hop my b06aaae0 left incomplete (it moved the g1 family only — the miss disclosed in the D2CONF relay + the brief's lease-completeness rule). ignored 1 + results 9 UNMOVED; the selftest shard aggregate moves 2216 -> 2219 in the SAME commit per the lease law.
-          expected=468
-          expected_results=9
+          # (rb residency hop, 2026-12-20) RENDERER-RELEASE: MEASURED at the composed tree 22ec8a8d (the RB lane off main 9a36ce5c) by the ORCHESTRATOR's own runs — the shard + the release BOTH 472 passed / 6 ignored / 10 result-lines, exit 0: the lane's new binary tests/residency_history.rs contributes +4 passed (the device-free unit witnesses incl. the closed-form step charge) +5 ignored (the lavapipe device legs) +1 result-line; the lane projection confirmed digit-exact (THE RUN IS THE PIN SOURCE).
+          expected=472
+          expected_results=10
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
           # --locked --offline, this step's own awk, exit 0):
@@ -2288,11 +2289,12 @@ jobs:
           # uniform, zero cfg gates): the COMPOSED lease MEASURED
           # 465/0/9 at the hopped head (main's 461 + the lane's +4;
           # the log retained at cook2-evidence/tests-renderer-hopped.log).
-          expected=468
+          # (rb residency hop, 2026-12-20) SHARD-RENDERER: MEASURED 472/6/10 at the composed tree 22ec8a8d (the orchestrator's own run, exit 0 — the release gate same; the lane enumeration confirmed digit-exact).
+          expected=472
           # One explicit Vulkan draw of the legacy overlay pair. Desktop
           # cargo test -p engine-renderer measured 465 passed, 1 ignored, 9 summaries.
-          expected_ignored=1
-          expected_results=9
+          expected_ignored=6
+          expected_results=10
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           results=$(grep -o 'test result:' tests-shard-renderer.log | wc -l)
