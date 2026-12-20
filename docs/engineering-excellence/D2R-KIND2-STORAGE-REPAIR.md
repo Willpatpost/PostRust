@@ -16,6 +16,25 @@ the probe driver and three gate legs; every heavy leg probed
 Evidence: `~/.local/state/opencode/d2r-evidence/` (PVC) — raw logs of
 every run named below.
 
+**D2A AMENDMENT (2026-12-20, branch `ee/d2a-kind2-gaps` off main `9a36ce5c` —
+the #341 merge)**: the NEW desktop-handoff wave (package
+`PostRust-review-9a36ce5c`, owner-adopted 2026-12-20T17:39Z; archive
+`~/.local/state/opencode/desktop-evidence-9a36ce5c/`) owner-adjudicated the
+kind-2 gaps inside this record's scope, rerunning the missing-reference case
+through public project calls + a fresh service: EVERY saved reference in its
+table came back unreadable (attach refused only on the desktop default;
+`save_document` and the definition seam accepted-and-persisted on BOTH
+compositions), a swapped NONZERO source digest passed every seam (this
+record's §9.3 "the base travels nowhere / the publication seams cannot
+re-derive it" claim is STALE — the current cook preserves RGBA8 level zero
+exactly), and §9.2's minimum-artifact figure omitted the 4 B texel floor
+(100 B, not 96 B). D2A closes the three gaps (validation-only + the commit
+policy — ZERO format-byte motion, the KEEP list intact at §5), amends §9.2 /
+§9.3 and every affected table, recovery case and compatibility claim, and
+returns the DECISION LIST to the owners (ratified-ask material stays the
+owners'; this record is amended only). Evidence:
+`~/.local/state/opencode/d2a-evidence/` (PVC).
+
 ---
 
 ## 1. The reproduced base behavior (probe recon, this tree)
@@ -96,9 +115,17 @@ the anchors the review named; tests + docs are the bulk. Six hunks:
    whole kind-2 text law — ahead of any mutation (document, journal and
    every existing reference preserved on refusal; the service-layer
    `Refusal` vocabulary carries the class name: recoverable
-   missing-asset vs structural failure). This is where an agent or user
-   is told a texture reference was SAVED: no API choice can commit an
-   unusable kind-2 reference through this door.
+   missing-asset vs structural failure).
+   *(D2A AMENDMENT: the protection point MOVED UP to the COMPOSITION
+   BOUNDARY — `validate_revision_references`, run by
+   `append_under_authority` before ANY journal work — because the owner
+   reproduced the gap on doors this hunk did not cover: the raw
+   `save_document` and the definition seam persisted a new reference on
+   BOTH compositions, every saved reference came back unreadable. The
+   boundary is the one journal path EVERY write rides, so ONE policy now
+   guards every revision door; the attach-local arm was removed as
+   redundant (the boundary covers it), and the kind-substitution naming
+   law stays at the door. See §2a.)*
 
 **Deliberately untouched (the preserved contracts):**
 `register_asset` (the generic store stays domain-agnostic — its opaque
@@ -112,17 +139,129 @@ structural class with a named detail; no API surface change);
 `cook_asset`/`cook_texture_envelope`/the artifact builder (zero format
 bytes — validation-only repair, the A1 precedent's shape).
 
-**Feature boundary (unchanged, recorded):** the whole kind-2 surface
-(`COOK_TEXTURE_DOMAIN`, `CookTextureError`, the envelope builder/parser,
-typed register/read, the attach gate's kind-2 arm) is
-`#[cfg(feature = "presentation")]` — exactly the E10 split already on
-main. The headless composition (`--no-default-features --features
-sqlite`) compiles no renderer edge (the workflow's own graph guard pins
-it) and keeps the store's inert-bytes behavior for kind-2 records it
-cannot consume; a kind-2 reference committed in a headless build can
-never read as usable anywhere (the read gate is total), and the headless
-surface tests + the graph guard are the matrix legs that prove the
-boundary. No new renderer dependency enters any headless build.
+**Feature boundary (AMENDED by D2A — recorded):** the kind-2 CONTENT surface
+(`CookTextureError`, the envelope builder/parser, typed register/read) stays
+`#[cfg(feature = "presentation")]` — exactly the E10 split already on main.
+The headless composition (`--no-default-features --features sqlite`) still
+compiles no renderer edge (the workflow's own graph guard pins it). What
+D2A CHANGED: the kind-2 COMMIT policy is no longer presentation-conditional —
+the composition boundary guards EVERY newly introduced kind-2 reference in
+EVERY composition. Where the renderer is compiled the gate runs the whole
+text law; where it is not, the boundary runs the FEATURE-INDEPENDENT FLOOR:
+the named envelope must be reachable in the store and hash to its identity
+(the same recoverable/structural classes), and its leading domain tag must
+be the `postrust/cook-texture/1` reservation (a foreign kind's bytes under a
+texture reference refuse — the recorded naming, never silently reinterpreted;
+the tag read is the store's own bounded first-word read — no duplicated
+parser, no new renderer edge). The floor guards REACHABILITY and KIND-DOMAIN;
+the cook's content law belongs to the renderer compositions. An
+already-committed headless record keeps the store's inert-bytes behavior
+(the opaque contract), and can never read as usable ANYWHERE (the typed read
+gate in every renderer build refuses what the floor did not law-check — and
+the headless surface refuses every presentation mode with its typed message).
+No new renderer dependency enters any headless build.
+
+### 2a. D2A — the publication-gap repair (the owner's D2 ruling, every hunk named)
+
+The owner's rerun (public project calls, close, fresh service) reproduced
+three gaps this record predates; D2A closes them OWNER-SCOPE — the committed
+reference must be readable where it is committed, the source claim must be
+checkable where it is published, and the spec figures must be right. Seven
+production hunks (validation-only + commit policy; the builder, the envelope
+format and the store contract carry ZERO bytes):
+
+1. **`engine-renderer/src/cook.rs` — `manifest_source_digest` (new, pub).**
+   The manifest's `source-sha256` row through the SAME bounded, closed,
+   duplicate-free table parse `manifest_artifact_digest` carries (a manifest
+   without the row refuses). One text law per function; the manifest is
+   ≤ 4 KiB, so the parse is a bounded text walk — no artifact byte touched.
+2. **`engine-renderer/src/cook.rs` — `validate_source_claim` (new, pub).**
+   THE SOURCE-CLAIM LAW: the row must equal SHA-256 over the artifact's
+   RGBA8 LEVEL ZERO — the generator's own base passthrough makes level zero
+   the authored base byte-for-byte AT EVERY ROLE (witnessed: all four roles
+   × 1×1/8×8/33×17/45×27, `the_level_zero_preserves_the_source_base_at_every_role_and_pins_the_spec_table`),
+   so the claim is re-derivable at every seam that validates the pair. The
+   bytes are BORROWED (the caller's own buffer); ONE hash pass over
+   the level-zero span; no copy, no whole-artifact re-read. WHAT IT PROVES:
+   the claimed pixel content is CONSISTENT with the stored pixels. WHAT IT
+   CANNOT PROVE: the author, the license, the source's real identity — a
+   consistent claim can still be somebody else's true digest of other
+   content (authentication stays an owner decision; the error text says so).
+3. **`engine-renderer/src/cook.rs` — `validate_cooked_pair` (kitchen, step 5
+   added).** The claim runs INSIDE the one kitchen, after the artifact's
+   structure pass has bounded the level table (the level-zero slice comes
+   from the validated rows — no second structural pass anywhere). Every
+   validate-only seam therefore gains the law at once: typed registration
+   (`register_cooked_texture`), the PAIRED WRITER (`write_cooked_manifest`),
+   the composition boundary's commit gate, and the read seam's text law.
+   The all-zero placeholder class still refuses EARLIER (the values law) —
+   the classes stay distinct. `write_cooked_artifact` carries no manifest
+   and is unchanged (artifact-side only, per the intake fold).
+4. **`engine-slice/src/app/scene/assets.rs` — the boundary
+   (`validate_revision_references`, new; `append_under_authority` calls it).**
+   The ONE policy for newly introduced references: before ANY journal work,
+   the candidate's asset union (objects AND definitions — `asset_table()`,
+   the deduplicated canonical union) is merged against the held value's; a
+   NEW kind-2 reference (present in the candidate, absent from the held —
+   only the CHANGED references are ever validated; a no-op save never
+   reaches the boundary) commits only through the composition's kind-2
+   gate. The merge walk is linear in the held union, allocation-free beyond
+   the two derived tables, no store read for an unchanged reference.
+   REOPEN is NEVER gated — an old damaged project stays openable and
+   repairable; re-introduction (the restore/duplicate seams carry a held
+   reference back as NEW) passes the gate again, so the heal runs BEFORE
+   the reference re-enters a revision.
+5. **`engine-slice/src/app/scene/assets.rs` — `validate_kind_two_commit`
+   split by composition.** The presentation arm is the whole law unchanged
+   (envelope exists + identity + parse + kitchen). The headless arm is the
+   FEATURE-INDEPENDENT FLOOR (the charter's viable-check branch: no new
+   renderer edge, no duplicated parser): reachability + identity via the
+   store's own read (the same two classes named), then the leading domain
+   tag through the store's bounded first-word read (`engine_core::Decoder`,
+   `MAX_TAG_LEN`) against the reservation — `COOK_TEXTURE_DOMAIN` un-cfg'd
+   as the store-side naming law every composition shares. The narrower
+   alternative (refuse EVERY newly introduced kind-2 reference headless as
+   an unsupported operation) is a STRICTER tightening, offered to the owners
+   in the decision list — the floor is the implemented, least-privilege
+   shape: a headless-committed pair still never reads as usable anywhere.
+6. **`engine-slice/src/app/scene/assets.rs` — `attach_asset` door + removed
+   local arm.** The attach-local gate is REMOVED as redundant (the boundary
+   covers every append this door makes); the kind-substitution refusal
+   (the recorded naming) stays at the door, ordered before the boundary's
+   law; empty-scene and unknown-id refusals unchanged.
+7. **`engine-slice/src/app/scene/assets.rs` — `read_cooked_texture` +
+   `assets.rs` comment/message corrections.** The typed read now runs the
+   source-claim law AFTER the load, against the level-zero bytes the load
+   ALREADY MATERIALIZED (one hash pass; no copy; the structure pass stays
+   exactly once). The reader's minimum-length message and the class-2 test
+   comment name the true floor: 100 B (72 + 24 + 4 — a payloadless
+   artifact is never admissible; the pre-amendment text carried §9.2's
+   96 B figure; no behavioral refusal class moved: a 96–99 B artifact
+   already refused at the level-packing law).
+
+**Deliberately untouched by D2A (the preserved contracts):** `cook_asset`
+and the whole builder (the authoring law already verifies the row against
+the actual base — and the level-zero identity makes the published claim
+re-derivable WITHOUT it re-checking anything new); `register_asset` (the
+opaque store contract — the generic seam STILL publishes doctored envelopes,
+deliberately); `parse_cook_texture_envelope`/`CookedTextureEnvelope` (the
+borrowed zero-copy parser); `CookError`/`CookTextureError`/`AssetError`
+enum shapes (every new refusal rides the existing classes); the §5 KEEP list
+layout/version/64-MiB/manifest-limit/low-level-store — ALL stand; the #332
+sampler surface (`renderer.rs`, `corner.rs`, `render_corner.rs`,
+`render_mip_levels.rs`) — ZERO bytes; pins, selftest mirrors and workflow
+files — ZERO bytes; `render_street_product.rs` — ZERO bytes (one-writer).
+
+**The D2A test map (observation → permanent test):**
+
+| Owner observation (the rerun) | Permanent test |
+|---|---|
+| missing reference: attach refused only on desktop default; document + definition accepted on BOTH; unreadable after reopen | `every_revision_door_guards_a_newly_introduced_texture_reference` (assets.rs — every door × four content classes × clean projects; honest control commits + reads at every door) |
+| refusal must leave the project whole | `a_refused_publication_leaves_memory_journal_backup_and_store_untouched` (assets.rs — memory, journal, store, assets, PRIOR BACKUP byte-identical; restore trace) |
+| ordinary edits; damaged-project recovery | `ordinary_edits_validate_only_changed_references_and_damaged_projects_stay_repairable` (assets.rs — changed-only validation; open ungated; re-introduction gated; heal + restore witnessed) |
+| swapped NONZERO source digest accepted end to end | `a_swapped_nonzero_source_digest_refuses_at_every_project_seam` (assets.rs) + `a_swapped_nonzero_source_digest_refuses_at_the_pair_seams_and_preserves_the_destination` (cook.rs — kitchen + paired writer + destination preserved + class order + 512² panel) |
+| headless doors accepted-and-persisted everything | `the_headless_composition_guards_newly_introduced_texture_references` + `the_headless_floor_keeps_damaged_projects_openable_and_repairable` (assets.rs — cfg(not(presentation)); floor classes + floor pass + heal) |
+| §9.2 figures (100 B floor; role/shape bytes) | `the_level_zero_preserves_the_source_base_at_every_role_and_pins_the_spec_table` (cook.rs — prints the corrected panel; asserts the exact figures) |
 
 ## 3. Behavior definitions (the charter's step 5)
 
@@ -293,6 +432,53 @@ named below):
   first driver; fixed to the launch kit's env, re-run green — the
   failed log `gate-devices.log` retained beside the green one).
 
+**(D2A gates — 2026-12-20, this lane head `ee/d2a-kind2-gaps`; this pod,
+Rust/Cargo 1.99.1, `CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4`, every heavy
+leg stagger-probed — one sibling cargo residency observed, deferred/
+retried per the lease; raw logs under
+`~/.local/state/opencode/d2a-evidence/`, each named below):**
+
+- **reproduction** — the owner's `storage-diagnostics.patch` applied
+  (`git apply --check` then apply) ONLY to a disposable export of
+  `9a36ce5c` (`/tmp/opencode/d2a-repro`; the patch NEVER touched the lane
+  branch): default + headless runs print the owner's own table exactly
+  (`ai-reproduce.log` — attach refused only on the desktop default;
+  document + definition accepted on BOTH; the swapped nonzero digest
+  accepted end to end; the printed spec panel: every role 1×1 → 100 B,
+  WorldMaterial 8×8 → 4 levels/508 B, single-level roles 8×8 → 352 B,
+  base_identical=true at every rung).
+- **fmt** — `cargo fmt --all -- --check` → exit 0 (the new code went
+  through one format pass; no outstanding diff).
+- **clippy ×3** — workspace `--locked --all-targets -D warnings` → 0;
+  headless (`--no-default-features --features sqlite --all-targets`) → 0;
+  presentation-without-sqlite (`--no-default-features --features
+  presentation --lib --bins`) → 0 (`gate-clippy.log`).
+- **slice lib** — default **799 passed / 0 failed / 3 ignored**; headless
+  **409 passed / 0 failed / 2 ignored** (`aii-slice-lib-both.log`).
+- **slice --all-targets (default)** — every target green, exit 0
+  (`gate-slice-alltargets.log`; the cook_storage ladder, the cli_corpus
+  joint acceptance, the street-product batteries, the hub corpus, the
+  replay/seek/transfer legs and the census shards all included).
+- **renderer package** — lib **388 passed / 0 failed / 1 ignored** + the
+  integration shards green, exit 0 (`gate-renderer-package.log`).
+- **E10 headless gate (the workflow's own clauses, run verbatim)** —
+  compile 0; GRAPH GUARD CLEAN (no engine-renderer/engine-shell/sdl/ash/
+  vulkan/naga/cmake node in the headless composition); lib + bins +
+  `presentation_feature` (5) + `headless_surface` (2) green; FINGERPRINT
+  PARITY headless == default (`gate-e10-matrix.log`); the headless matrix
+  legs: replay_fixture 5, replay_seek 20, replay_transfer 14,
+  street_product 14 — all exit 0; the presentation-only typed
+  backend-refusal battery 1/0.
+- **scripts** — `ci-count-gate-selftest.sh all-cases-green` → "all cases
+  green", exit 0; `register-drift-check.sh` → "all marked claims green";
+  `dep-census.sh` → "all five counts green" (`gate-scripts.log` —
+  re-run after the final record amendments, same exit-0 trio).
+- **golden witnesses** — head goldens green in the renderer lib run
+  (zero builder bytes); the base-tree cross-check GREEN on `9a36ce5c`
+  (`golden-base-crosscheck.log`, `GOLDEN-EXIT=0`; §9.10).
+- **devices** — UNCHANGED from §6's lavapipe leg (D2A moves no device
+  code; the cook_storage ladder re-ran in the all-targets leg above).
+
 ## 7. Count deltas (the lease law — recorded, never pinned here)
 
 New permanent tests — the measured deltas the composed head will carry
@@ -320,6 +506,24 @@ NO selftest mirror, NO workflow file):
   **Windows**: platform-uniform additions (no platform cfgs).
 - The count selftest's structural cases stay green at this head
   (measured — §6); the pin literals themselves are untouched.
+
+**(D2A count deltas — 2026-12-20, recorded, never pinned here; the
+orchestrator measures + pins the composed head):**
+
+- **slice lib, default composition: +4 passed** (the four D2A batteries —
+  the door matrix, the refusal-invariance witness, the changed-references/
+  recovery law, the digest-swap project seams; the diagnostic patch's own
+  two tests NEVER landed — disposable copies only, per the lease law).
+- **slice lib, headless shape: +2 passed** (the floor's door battery + the
+  floor's recovery law; the E10 boundary holds — no renderer edge entered,
+  the graph guard re-proved clean).
+- **renderer lib: +2 passed** (the source-claim law battery + the
+  level-zero/spec-table witness); renderer package projection: the same +2
+  on the lib shard (the integration shards carry no new tests).
+- **test binaries UNMOVED** (no new listed binaries); **g1 result-line
+  set UNMOVED**; Windows legs: platform-uniform additions (no platform
+  cfgs). Expected-count literals, the selftest mirrors and the workflow
+  files: ZERO bytes moved by this lane.
 
 ---
 
@@ -385,9 +589,13 @@ Then the level table: `levels` rows × 24 B (LE: width u32, height u32,
 offset u64, length u64), floor-rule extents against the BASE, tight
 4-B/texel lengths, contiguous ascending offsets from 0, no gaps/overlap.
 Then the payload: the levels' RGBA8 texels concatenated in chain order.
-Smallest admissible artifact: 96 B (header + one row). The 64 MiB
-whole-artifact ceiling (incl. header + table): the largest square
-CHAIN-bearing extent inside it is 3547²; a 2048² chain packs
+**Smallest admissible artifact: 100 B (D2A correction — the 72 B header +
+one 24 B level row + the 4 B RGBA8 texel floor: a payloadless artifact is
+never admissible; the pre-amendment text carried 96 B, omitting the texel;
+the reader's minimum-length message names the true floor).** The 64 MiB
+whole-artifact ceiling (incl. header + table) — KEPT unchanged (owner:
+"Keep that ceiling") — still bounds the largest square CHAIN-bearing extent
+at **3547²**; a 2048² chain packs
 22,369,980 B total (72 + 288 + 22,369,620; 12 levels — charter-exact,
 re-derived at the A2 repair); a full 4096² RGBA8 chain does NOT fit
 (89,478,484 B payload) and neither does its single level (67,108,960 B)
@@ -396,6 +604,23 @@ writer + both readers, enforced identically; the budget control's
 asserted refusal totals pin it). The whole-file golden: the 45×27
 fixture's artifact digest pins format-level cross-platform
 (`27eee991…60d43`, `the_artifact_bytes_pin_a_format_level_golden_digest`).
+
+**The role/shape table (D2A correction — MEASURED at the D2A lane head; the
+panel prints from `the_level_zero_preserves_the_source_base_at_every_role_and_pins_the_spec_table`)**:
+ONLY WorldMaterial carries the full chain today — the other three roles are
+single-level (the generator derives the full chain; the role's plan says how
+much of it the runtime uploads, and the cook emits what the runtime consumes):
+
+| Role | 1×1 | 8×8 | 33×17 | 45×27 |
+|---|---|---|---|---|
+| WorldMaterial | 1 level, 100 B | 4 levels, 508 B | 6 levels, 3144 B | 6 levels, 6556 B |
+| PixelArt | 1 level, 100 B | 1 level, 352 B | 1 level, 2340 B | 1 level, 4956 B |
+| GlyphAtlas | 1 level, 100 B | 1 level, 352 B | 1 level, 2340 B | 1 level, 4956 B |
+| ProceduralSceneAlbedo | 1 level, 100 B | 1 level, 352 B | 1 level, 2340 B | 1 level, 4956 B |
+
+(All sixteen rungs: base_identical=true — level zero IS the source base at
+every role and shape; the 45×27 WorldMaterial rung IS the golden fixture's
+6556 B; the 65×65 fixture the review reran: 7 levels, 22,772 B artifact.)
 
 ### 9.3 The manifest (the authoring text inside the envelope)
 
@@ -432,12 +657,22 @@ boundary verifies the row against the actual base — `cook_asset`
 refuses a stale/placeholder/conflicting provenance there — and the
 publication seams refuse the zero signature because a zero digest names
 no source); `extent` == the header's `WxH`. Completeness: all nine rows
-present (a digest-only manifest refuses). Scope disclosure: the
-source row's VALUE-BASE agreement is enforced at the AUTHORING boundary
-only — the base bytes travel nowhere inside the envelope, so the
-publication seams cannot re-derive it there (verified by construction:
-`identity.source_sha256 == sha256(source.bytes)` is checked before any
-artifact exists; the envelope carries the claim, not the base).
+present (a digest-only manifest refuses). (D2A) The source row also passes the
+SOURCE-CLAIM LAW at BOTH the publication and the read seams
+(`validate_source_claim`, kitchen step 5): the row must equal SHA-256
+over the artifact's RGBA8 LEVEL ZERO — the bytes every role's generator
+passes through from the authored base (level zero == the source bytes at
+every role and shape, witnessed), so the claim is re-derivable from the
+stored artifact alone. The law's scope, stated exactly: it verifies the
+CONSISTENCY of the claimed pixel content against the stored pixels; it
+CANNOT certify the license, the author, or the source's real identity (a
+consistent claim can still be somebody else's true digest of other
+content — authentication of provenance stays an owner decision). The
+authoring law is unchanged (`identity.source_sha256 ==
+sha256(source.bytes)` is checked before any artifact exists); what D2A
+corrects is the disclosure: the base DOES travel inside the envelope —
+as level zero, exactly preserved — so the publication seams CAN and now
+DO re-derive the claim there (content consistency only).
 
 ### 9.4 The three identities (+ the public field)
 
@@ -445,7 +680,7 @@ artifact exists; the envelope carries the claim, not the base).
 |---|---|---|---|
 | store identity (`AssetRef::hash`) | SHA-256 over the WHOLE stored envelope (length prefixes + tag + manifest + artifact) | the scene record's 32 B + the store file name (`assets/<64 lowercase hex>`) | the store (stat/hash/verify/dedup/reimport) |
 | embedded cook digest (`artifact-sha256` row == header digest) | SHA-256 over the artifact's canonical v2 domain (header[0..40] ‖ table ‖ payload) | the manifest row + the artifact header | the hardened reader (identity check), the kitchen |
-| source SHA-256 | SHA-256 over the authored RGBA8 SOURCE base | the manifest's `source-sha256` row (authoring-side; the RUNTIME never reads it) | the authoring boundary (`cook_asset`) |
+| source SHA-256 | SHA-256 over the authored RGBA8 SOURCE base | the manifest's `source-sha256` row (authoring-side; the RUNTIME never reads it) | the authoring boundary (`cook_asset`); **(D2A)** the publication AND read seams re-derive it against the artifact's RGBA8 level zero (`validate_source_claim` — content consistency only, never author/license certification) |
 
 NEVER CONFLATED (the round-trip battery pins the distinctness: the
 whole-envelope identity ≠ the embedded digest — different domains,
@@ -495,11 +730,11 @@ the golden pins prove it cross-platform).
 |---|---|
 | `cook_asset` (authoring) | extent domain; one-line identity fields; source-digest == base's actual hash; checked size budget BEFORE chain generation; RGBA8 source law; tight packing; generator/plan agreement; manifest ceiling; emits digest-bound v2 artifact + deterministic manifest |
 | `write_cooked_artifact` | artifact-side revalidation BEFORE the destination is touched (public digest identity included — PRE-EXISTING at base; the §2 untouched-list seam; runs NO manifest-text laws) — folded per review LOW-1 at intake 2026-12-20: the original cell read "whole-pair revalidation (kitchen)"; this seam runs the artifact side only |
-| `write_cooked_manifest` | whole-pair revalidation (kitchen) BEFORE the destination is touched (D2-R) |
-| `register_cooked_texture` (typed) | envelope aggregate bound → parse → kitchen(incl. public digest) → staged/verified/atomic publication (A1) |
+| `write_cooked_manifest` | whole-pair revalidation (kitchen) BEFORE the destination is touched (D2-R; the PAIRED WRITER — **(D2A)** the kitchen now carries the source-claim law, step 5) |
+| `register_cooked_texture` (typed) | envelope aggregate bound → parse → kitchen(incl. public digest + **(D2A)** source claim) → staged/verified/atomic publication (A1) |
 | `register_asset` (generic) | the store's bound + admission (domain-agnostic by contract — opaque bytes are its deliberate low-level surface; a kind-2-CLAIMED envelope is not validated here: see the protection point) |
-| `attach_asset` kind 2 (commit) | stored envelope exists + identity + parse + kitchen text law (structural vs recoverable classes named) (D2-R) |
-| `read_cooked_texture` | store integrity → envelope shape → field completeness + value laws (D2-R) → hardened structure + identity (one structural pass) → runtime asset |
+| the COMPOSITION BOUNDARY (every revision door: attach, raw save, value + structural edits, definition create/remove/restore, object remove/restore/duplicate) **(D2A)** | NEW kind-2 references only (changed-references merge walk; no-op saves never reach it): presentation = stored envelope exists + identity + parse + whole kitchen text law incl. the source claim; headless = the FEATURE-INDEPENDENT FLOOR (reachability + identity + the domain-tag reservation); structural vs recoverable classes named; REOPEN NEVER GATED |
+| `read_cooked_texture` | store integrity → envelope shape → field completeness + value laws (D2-R) → hardened structure + identity (one structural pass) → **(D2A)** source claim against the load's own level-zero bytes (one hash pass, no copy) → runtime asset |
 | `load_cooked_artifact(_bytes)` | the hardened reader (structure + v2 digest + identity) — unchanged |
 
 ### 9.8 Rollback-reader behavior
@@ -531,14 +766,59 @@ Three classes, all typed, none rewritten silently:
 3. **Missing identity** — the recoverable class: restore the file at
    its identity and the reference heals (content addressing; witnessed
    end to end incl. the commit path).
+
+**(D2A) The boundary's recovery law extends the three classes to every
+revision door:**
+
+- **New vs held.** The gate runs on NEWLY INTRODUCED kind-2 references
+   only (the candidate-vs-held union merge — `validate_revision_references`);
+   held references are never re-validated on an ordinary edit, and REOPEN
+   is never gated — an old damaged project stays openable whatever its
+   store holds. A held damaged reference refuses at USE (the read/commit
+   seams, named class) until the heal, exactly as class 3 above.
+- **Re-introduction is gated; the heal precedes it.** Removing the holder
+   (object or definition) retires its references from the held union; the
+   restore seam then re-introduces them as NEW — fail-closed (recoverable
+   class named) until the identity is republished (re-registration /
+   content-addressed re-cook), after which the SAME restoration commits
+   and the pair reads (witnessed both compositions:
+   `ordinary_edits_validate_only_changed_references_and_damaged_projects_stay_repairable`,
+   `the_headless_floor_keeps_damaged_projects_openable_and_repairable`).
+- **Structural refusal vs recoverable error** — named at every seam, both
+   compositions: recoverable = "restore the asset file at its identity and
+   retry (content addressing heals the reference)"; structural = "fail
+   closed, never repaired, never silently rewritten; the evidence stands,
+   the project stays usable, and every existing reference and the good
+   destination are preserved".
+- **OLD RECORDS NEWLY REFUSED (D2A audit):** the only class the
+   source-claim law newly refuses is the DOCTORED/STALE-SOURCE-ROW one (a
+   manifest row that does not describe the stored pixels — the owner's
+   swapped-digest case). No honest record can be: every record `cook_asset`
+   ever published carries the row of its actual base, and level zero
+   preserves that base exactly (witnessed at every role/shape; every
+   pre-existing battery and golden stays green at this head; the base-tree
+   cross-check reproduces the goldens byte-for-byte — §9.10). Such a
+   refused old record follows class 2: commit refuses, readback refuses,
+   its bytes are NEVER rewritten, and the v1 re-cook policy finishes the
+   story (regeneration IS the migration).
+- A reference a HEADLESS build committed under the floor that later fails
+   the text law (in any renderer build) refuses at the typed read —
+   structural class — with its bytes standing beside the honest re-cook
+   (the class-2 path). Nothing is deleted by any of these paths.
+
 Backup law: the FA-11 asset-inclusive set rides envelopes as opaque
 content-addressed bytes; a restore from any backup reproduces the `/1`
 form EXACTLY (no silent rewrite exists on any path); a damaged store
 heals via the backup chain (the A3 recovery leg demonstrates; the
-cook_storage ladder re-pins it). Journal replay: recorded references are read back through the codec
-(the gate NEVER re-runs on replayed history — it applies at COMMIT and
-at USE; a replay cannot turn a refused commit into a committed one —
-the refused append never reached the journal).
+cook_storage ladder re-pins it). A refused publication additionally leaves
+the PRIOR BACKUP byte-identical (witnessed:
+`a_refused_publication_leaves_memory_journal_backup_and_store_untouched` —
+journal, store, assets and the backup tree hashed before/after; the
+restore trace reopens the baseline reference set). Journal replay: recorded references are read back through the codec
+(the gate NEVER re-runs on replayed history — it applies at COMMIT — the
+boundary, before any journal work — and at USE; a replay cannot turn a
+refused commit into a committed one — the refused append never reached
+the journal).
 
 ### 9.10 Pre-change golden files (+ the old-build check)
 
@@ -576,6 +856,21 @@ the refused append never reached the journal).
 - The desktop evidence's own retained golden figures stay valid: the
   2048² envelope 22,370,385 B / artifact 22,369,980 B (charter-exact,
   the A2 record's digits).
+- **D2A witness re-run (2026-12-20, this lane):** the builder carries ZERO
+  bytes from D2A (validation-only + the commit policy), so both golden pins
+  stand UNMOVED and green at this head (`the_artifact_bytes_pin_a_format_level_golden_digest`,
+  `the_manifest_text_pins_the_authoring_golden` — the renderer lib run). The
+  old-build cross-check re-ran in the D2-R pattern: the base tree `9a36ce5c`
+  in a disposable worktree with `tests/d2a_golden_crosscheck.rs` THERE
+  (never landed): the base tree's OWN code reproduces both goldens
+  byte-for-byte — `the_base_tree_produces_the_head_goldens_byte_identically`
+  GREEN, exit 0 (log
+  `~/.local/state/opencode/d2a-evidence/golden-base-crosscheck.log`,
+  2026-12-20). The same test witnesses the source-claim law's consistency
+  premise on BASE-produced bytes (level zero == the base; the golden source
+  row re-derives from the level-zero span). Old-reader equivalence is
+  transitive through byte identity: the format did not move, so a base
+  reader reads this head's bytes identically.
 
 ### 9.11 Compatibility matrix
 
@@ -591,6 +886,13 @@ the refused append never reached the journal).
 | attach same-hash different-kind → refuses | refuses (ordering preserved: naming law before the kind-2 gate) |
 | re-attach recorded reference → no-op | no-op |
 | re-register same pair → `Reused` | `Reused` |
+| **(D2A — owner rerun at 9a36ce5c)** `save_document` carrying a new kind-2 reference → persisted, unreadable after reopen | refuses unless the law passes — EVERY composition (the boundary) |
+| **(D2A)** `create_definition` / `set_object_definition` carrying a new kind-2 reference → accepted + persisted on BOTH | refuses unless the law passes (the definition introduction is the gate; the assignment door carries no new asset reference) |
+| **(D2A)** headless attach of a never-registered reference → accepted + persisted | refuses, recoverable class named (the floor) |
+| **(D2A)** headless attach of foreign-kind bytes under a texture kind → accepted + persisted | refuses, structural class (the domain-tag reservation) |
+| **(D2A)** swapped NONZERO source row (artifact intact) → manifest write + typed registration + attach + reopen + typed decode ALL succeeded (owner rerun) | refuses at the kitchen (typed registration, paired writer), at the boundary (every commit door), and at the typed read; the generic store STILL publishes the opaque envelope (its contract); never rewritten |
+| **(D2A)** honest records (every pre-existing battery + golden + the street art) | UNCHANGED — green at this head (no honest record is newly refused) |
+| **(D2A)** damaged-project open / heal path | UNCHANGED — reopen never gated; re-introduction gated until the heal (witnessed both compositions) |
 
 ### 9.12 What the ratification is asked to decide (NOT decided here)
 
@@ -601,8 +903,32 @@ value-laws table); the acceptance tightening recorded in §9.11 (the new
 build's acceptance ⊂ the old build's — nothing to migrate); live-caller
 exposure (the editor's import gesture) and the public compatibility
 promise (discriminant 2 as a surface) — BOTH still owner-gated and HELD;
-valuable-project rollout — HELD. No envelope byte, no domain tag, no
-discriminant, no constant moved by this repair.
+valuable-project rollout — HELD. **(D2A adds, for the owners' separate
+DECISION LIST — delivered beside this record, ratified-ask material stays
+the owners'; this lane amended the record only):**
+
+1. The COMPOSITION-BOUNDARY policy as the ONE kind-2 commit law (every
+   revision door; new-references-only validation; reopen never gated) —
+   replacing the attach-local protection point.
+2. The HEADLESS FLOOR (reachability + identity + domain-tag reservation) as
+   the feature-independent check — versus the NARROWER alternative the
+   charter allowed (refusing every newly introduced kind-2 reference in the
+   headless composition as an unsupported operation). The floor is the
+   implemented, least-privilege shape; the broader refusal is the owners'
+   call to direct.
+3. The SOURCE-CLAIM law (`validate_source_claim`) as a content-CONSISTENCY
+   commitment — explicitly NOT an author/license certification (the error
+   text and §9.3 say so).
+4. The §9.2/§9.3 corrections as the ratified spec: the 100-B minimum
+   (72 + 24 + 4 — payloadless never admissible), the role/shape table
+   (only WorldMaterial carries the full chain today), and the level-zero
+   scope disclosure.
+5. Confirmation that the KEEP list stands: layout, version, 64-MiB
+   whole-artifact ceiling, manifest limit and the low-level opaque store —
+   all unmoved by D2A (zero format bytes; §9.10 witnesses).
+
+No envelope byte, no domain tag, no discriminant, no constant moved by
+this lane's repair.
 
 ---
 

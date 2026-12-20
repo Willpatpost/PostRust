@@ -109,7 +109,7 @@ use engine_persist::hash::Hash;
 use engine_persist::{MediumError, StoredObject};
 
 use super::super::service::{ProjectService, SaveOutcome, ServiceError, ServiceResult};
-use super::{AssetKind, AssetRef};
+use super::{AssetKind, AssetRef, SceneDocument};
 
 // (FA-06) The backup tool's directory-sync arm classification —
 // REUSED here (the pub enum) so the asset store records the same
@@ -756,8 +756,11 @@ fn write_staged_payload(staged: &mut fs::File, payload: &[u8]) -> io::Result<()>
 // row is read.
 
 /// The cook-texture envelope's domain tag (the trailing `1` is the
-/// envelope's format version — any envelope change bumps it).
-#[cfg(feature = "presentation")]
+/// envelope's format version — any envelope change bumps it). The
+/// reservation is kind-law in EVERY composition (the store's own
+/// naming): the presentation arm parses the whole envelope against
+/// it; the headless boundary floor reads exactly this tag (no
+/// renderer edge, no duplicated parser — the envelope's first word).
 pub const COOK_TEXTURE_DOMAIN: &str = "postrust/cook-texture/1";
 
 /// A typed cook-texture refusal: the store's own vocabulary carried
@@ -1016,12 +1019,13 @@ impl ProjectService {
     /// (the pipeline's own no-op rule), and the same identity
     /// under a different kind refuses — the reference's kind is
     /// the recorded naming, never silently reinterpreted. A NEW
-    /// kind-2 reference additionally passes the kind-2 commit gate
-    /// below (D2-R): its stored envelope must exist and pass the
-    /// whole kind-2 law BEFORE the scene records it — the API
-    /// divergence below the store (typed vs generic registration)
-    /// cannot commit an unusable texture reference through this
-    /// door. The
+    /// kind-2 reference passes the kind-2 commit law at the
+    /// COMPOSITION BOUNDARY (D2-R amendment): this door's append
+    /// runs the law like every other revision door's — its stored
+    /// envelope must exist and pass the law BEFORE the scene records
+    /// it — the API divergence below the store (typed vs generic
+    /// registration) cannot commit an unusable texture reference
+    /// through this door. The
     /// EMPTY scene refuses at the door by name (P2-2: the edit
     /// channel addresses one HELD object, and the emptied document
     /// holds none — never the compatibility view's stand-in).
@@ -1071,23 +1075,12 @@ impl ProjectService {
                 reference.hash
             )));
         }
-        // D2-R — THE KIND-2 COMMIT GATE (the protection point): a
-        // NEW kind-2 reference is committed to the authored scene
-        // only after its STORED envelope passes the whole kind-2
-        // law. This is where an agent or user is told the reference
-        // was SAVED as a usable texture — the typed-registration and
-        // generic-registration APIs may diverge below (the store is
-        // domain-agnostic; opaque bytes are its deliberate
-        // low-level contract, and the existing batteries pin it),
-        // but no API can commit an unusable kind-2 reference here:
-        // the gate reads the stored envelope and refuses typed
-        // ahead of any mutation, preserving the good destination
-        // (the document, the journal and every existing reference
-        // untouched on refusal).
-        #[cfg(feature = "presentation")]
-        if reference.kind == AssetKind::CookedTexture {
-            self.validate_kind_two_commit(&reference)?;
-        }
+        // (D2-R amendment) The kind-2 commit law is NOT run at this
+        // door: the composition boundary (every revision append) runs
+        // it for EVERY newly introduced kind-2 reference — this door's
+        // reference rides the same append the boundary guards, so no
+        // API choice commits an unusable kind-2 reference (the
+        // protection-point law, widened to every revision door).
         let at = object
             .assets
             .partition_point(|recorded| recorded.hash < reference.hash);
@@ -1214,10 +1207,16 @@ impl ProjectService {
     /// COMPLETENESS and every row's VALUE agreement with the artifact
     /// (the desktop review's readback gap: a digest-only manifest and
     /// a false-extent pair each "decoded" at base — readback now runs
-    /// the SAME text law registration enforces), and the hardened
+    /// the SAME text law registration enforces), the hardened
     /// cook reader (structure; the manifest's digest row — read
     /// through the strict closed parser — is the identity check the
-    /// artifact must pass). Every refusal is typed
+    /// artifact must pass), and the SOURCE-CLAIM law
+    /// ([`validate_source_claim`](engine_renderer::cook::validate_source_claim)
+    /// — the manifest's provenance row re-derived against the
+    /// artifact's RGBA8 level zero, whose bytes the load has already
+    /// materialized: content consistency of the claimed pixels ONLY,
+    /// never an authentication of author or license). Every refusal
+    /// is typed
     /// ([`CookTextureError`]); nothing is repaired, and a failed
     /// read displaces nothing (the last good stays loaded wherever
     /// the caller holds it). The failure CLASSES stay distinct: the
@@ -1248,19 +1247,33 @@ impl ProjectService {
             .map_err(CookTextureError::Cook)?;
         let expected = engine_renderer::cook::manifest_artifact_digest(parsed.manifest)
             .map_err(CookTextureError::Cook)?;
-        engine_renderer::cook::load_cooked_artifact_bytes(parsed.artifact, Some(expected))
-            .map_err(CookTextureError::Cook)
+        let loaded =
+            engine_renderer::cook::load_cooked_artifact_bytes(parsed.artifact, Some(expected))
+                .map_err(CookTextureError::Cook)?;
+        // THE SOURCE-CLAIM LAW at the read seam (the desktop review's
+        // digest-swap finding): the provenance row is re-derived
+        // against the artifact's RGBA8 level zero — the bytes the
+        // load ALREADY MATERIALIZED (its base level; no additional
+        // copy, one hash pass over the span, no second structure
+        // pass). Content consistency only — never an author/license
+        // certification.
+        engine_renderer::cook::validate_source_claim(parsed.manifest, &loaded.asset.bytes)
+            .map_err(CookTextureError::Cook)?;
+        Ok(loaded)
     }
 
-    /// The kind-2 commit validation for [`Self::attach_asset`] (the
-    /// protection point's law): the stored envelope named by the
-    /// reference must EXIST, hash to its identity, parse as the
-    /// cook-texture form, and pass the whole kind-2 text law
+    /// The kind-2 commit validation for the COMPOSITION BOUNDARY (the
+    /// revision-publication law, widened by the D2-R amendment to
+    /// EVERY door that makes a reference part of a saved scene): the
+    /// stored envelope named by the reference must EXIST, hash to its
+    /// identity, parse as the cook-texture form, and pass the whole
+    /// kind-2 text law
     /// ([`validate_cooked_pair`](engine_renderer::cook::validate_cooked_pair)
-    /// — no public digest here: the commit gate holds no cooked
+    /// — no public digest here: the boundary holds no cooked
     /// pair; the store's identity is the envelope's whole-object
     /// hash, and the embedded-digest identity check runs inside the
-    /// gate against the manifest's row).
+    /// gate against the manifest's row — the source-claim law is part
+    /// of that kitchen).
     ///
     /// The failure CLASSES name their own law, never silently
     /// conflated: the recoverable missing-asset class (the store does
@@ -1307,6 +1320,118 @@ impl ProjectService {
                       commits to the authored scene"
                 ))
             })?;
+        Ok(())
+    }
+
+    /// THE HEADLESS FLOOR of the kind-2 commit law (the desktop
+    /// review's divergence, closed WITHOUT a renderer edge and
+    /// WITHOUT a duplicated parser): the headless composition carries
+    /// no engine-renderer (the E10 split), so the cook's TEXT law —
+    /// the envelope's manifest/artifact sections — cannot run here.
+    /// What the boundary CAN verify feature-independently, and does:
+    /// the envelope NAMED by the reference is reachable in the store
+    /// and hashes to its identity (the same two classes the whole law
+    /// names — recoverable missing vs structural), and its FIRST word
+    /// — the length-prefixed domain tag the store's own bounded read
+    /// yields — is the cook-texture reservation (a foreign kind's
+    /// bytes under a texture reference refuse; the recorded naming,
+    /// never silently reinterpreted). The floor guards REACHABILITY
+    /// and KIND-DOMAIN; the cook's content law belongs to the
+    /// compositions that carry the renderer (a headless-committed
+    /// reference still never reads as usable ANYWHERE — the typed
+    /// read gate in every renderer build refuses what the floor did
+    /// not law-check; nothing consumes the bytes headlessly).
+    #[cfg(not(feature = "presentation"))]
+    fn validate_kind_two_commit(&self, reference: &AssetRef) -> Result<(), ServiceError> {
+        let refusal = |detail: String| ServiceError::Refusal(detail);
+        let envelope = match self.read_asset(reference) {
+            Ok(bytes) => bytes,
+            Err(AssetError::Missing { hash }) => {
+                return Err(refusal(format!(
+                    "the texture reference {hash} names an asset the store does not \
+                      hold — the recoverable missing-asset class: restore the asset \
+                      file at its identity and retry (content addressing heals the \
+                      reference); it is never silently registered or rewritten"
+                )));
+            }
+            Err(other) => {
+                return Err(refusal(format!(
+                    "the texture reference's stored envelope could not be read ({other}) \
+                      — a structural failure: fail closed, never repaired, never \
+                      silently rewritten"
+                )));
+            }
+        };
+        let hash = reference.hash;
+        // THE KIND-DOMAIN LAW: the envelope's first word (the store's
+        // own bounded read — a tag length and the tag; NO manifest,
+        // NO artifact, NO cook constant).
+        let mut decoder = engine_core::Decoder::new(&envelope);
+        let domain = decoder
+            .read_str(MAX_TAG_LEN, "kind-two-commit-floor")
+            .map_err(|error| {
+                refusal(format!(
+                    "the stored object under texture reference {hash} is not the admitted \
+                  envelope form ({error}) — a structural failure: the reference never \
+                  commits to the authored scene"
+                ))
+            })?;
+        if domain != COOK_TEXTURE_DOMAIN {
+            return Err(refusal(format!(
+                "the stored object's domain is '{domain}' but the cook-texture pipeline \
+                  requires '{COOK_TEXTURE_DOMAIN}' (a foreign kind's bytes under a \
+                  texture reference — never reinterpreted) — a structural failure: the \
+                  reference never commits to the authored scene"
+            )));
+        }
+        Ok(())
+    }
+
+    /// THE COMPOSITION BOUNDARY (the D2-R amendment — the desktop
+    /// review's publication gaps, ONE policy): every revision the
+    /// project publishes passes HERE before any journal work — the
+    /// single door EVERY write path rides (the raw save, the edit
+    /// channel's value seam, the structural seam, the asset attach;
+    /// `append_under_authority` is the one journal path). A NEWLY
+    /// INTRODUCED kind-2 reference — present in the candidate's asset
+    /// union, absent from the held value's — commits only through the
+    /// kind-2 gate of THIS composition (the whole text law where the
+    /// renderer is compiled; the feature-independent floor where it
+    /// is not). Only the CHANGED references are validated: the held
+    /// union re-saved unchanged costs a linear merge walk and no
+    /// store read, and a no-op save never reaches the boundary at
+    /// all. A refusal is typed ahead of any mutation — the held
+    /// document, the journal and every existing reference stand
+    /// untouched (the preservation rule). REOPEN is NEVER gated: an
+    /// old damaged project stays openable and repairable (its held
+    /// references commit nowhere new; re-introducing one — even a
+    /// restored object's — passes the gate again, so the heal path
+    /// runs before the reference re-enters a revision).
+    pub(in crate::app) fn validate_revision_references(
+        &self,
+        candidate: &SceneDocument,
+    ) -> ServiceResult<()> {
+        // Both tables are the deduplicated union of the object AND
+        // definition reference sets, sorted by (identity, kind) — the
+        // merge walk is linear in the held union, allocation-free
+        // beyond the two derived tables, and O(unrelated) work is
+        // zero (an unchanged reference costs its one comparison).
+        let held = self.document().asset_table();
+        let next = candidate.asset_table();
+        let mut cursor = 0;
+        for reference in &next {
+            let key = (reference.hash, reference.kind.discriminant());
+            while cursor < held.len() && (held[cursor].hash, held[cursor].kind.discriminant()) < key
+            {
+                cursor += 1;
+            }
+            let already_held =
+                cursor < held.len() && (held[cursor].hash, held[cursor].kind.discriminant()) == key;
+            if already_held || reference.kind != AssetKind::CookedTexture {
+                continue;
+            }
+            self.validate_kind_two_commit(reference)?;
+        }
         Ok(())
     }
 }
@@ -3305,7 +3430,8 @@ mod tests {
         );
 
         // CLASS 2 — ONE-BYTE ARTIFACT: the artifact is shorter than
-        // the minimum admissible size (header + one level row). The
+        // the minimum admissible size (100 B — the 72 B header + a
+        // 24 B level row + the 4 B texel floor). The
         // envelope builds (the aggregate bound passes) but the
         // hardened reader refuses the truncated artifact.
         let one_byte = engine_renderer::cook::CookedAsset {
@@ -4048,5 +4174,838 @@ mod tests {
                 .map(|kib| kib.to_string())
                 .unwrap_or_else(|| "unavailable".into()),
         );
+    }
+
+    // ───────────────── the D2A publication-door battery (the desktop
+    // review's D2 table — owner-observed: EVERY newly introduced
+    // unpublished reference SAVED and came back unreadable; the
+    // composition boundary now guards every revision door). Each case
+    // starts in a CLEAN project; the diagnostic patches stay
+    // diagnostic — these are the permanent assertions. ─────────
+
+    /// Hand-bakes a cook-texture ENVELOPE through the store's own
+    /// wire form (the domain tag, the manifest section, the artifact
+    /// section) — the fixture the headless floor commits and the
+    /// presentation arm's malformed-shape class doctored. The
+    /// artifact-length override forges a section that does not
+    /// consume the envelope exactly (truncation/trailing class).
+    fn hand_baked_cook_envelope(
+        manifest: &str,
+        artifact: &[u8],
+        artifact_len_override: Option<u64>,
+    ) -> Vec<u8> {
+        let mut encoder = Encoder::new();
+        encoder.write_str(COOK_TEXTURE_DOMAIN);
+        encoder.write_bytes(manifest.as_bytes());
+        encoder.write_u64(artifact_len_override.unwrap_or(artifact.len() as u64));
+        encoder.write_bytes(artifact);
+        encoder.into_bytes()
+    }
+
+    /// THE OWNER'S TABLE, PINNED AT EVERY DOOR (the D2A repair): a
+    /// newly introduced kind-2 reference commits through NO revision
+    /// door unless it passes the kind-2 law — the raw save and the
+    /// definition seam included (base: both accepted-and-persisted on
+    /// BOTH compositions, every saved reference came back unreadable;
+    /// desktop attach already refused). Each content class × each
+    /// door runs in a CLEAN project; the refusal names its OWN class
+    /// (recoverable missing vs structural); memory and the durable
+    /// truth hold nothing new after the refusal; and the honest
+    /// control commits through the SAME doors and reads back.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn every_revision_door_guards_a_newly_introduced_texture_reference() {
+        // The four content classes the review's reproduction exercised.
+        for class in ["missing", "foreign-kind", "corrupt", "malformed-envelope"] {
+            for door in ["attach", "document", "definition"] {
+                let root = scratch_root();
+                let dir = root.join("project");
+                let mut project = ProjectService::create(&dir).unwrap();
+                let reference = match class {
+                    "missing" => AssetRef {
+                        kind: AssetKind::CookedTexture,
+                        hash: hash_object(&admitted_bytes(b"d2a-missing", 64)),
+                    },
+                    "foreign-kind" => {
+                        project
+                            .register_asset(
+                                AssetKind::CookedTexture,
+                                admitted_bytes(b"d2a-foreign-kind", 128),
+                            )
+                            .expect("the opaque store publishes the foreign bytes (its contract)")
+                            .reference
+                    }
+                    "corrupt" => {
+                        let envelope = cook_texture_envelope(&cooked_swatch(17, 17))
+                            .expect("the envelope builds");
+                        let reference = project
+                            .register_asset(AssetKind::CookedTexture, envelope)
+                            .expect("the envelope publishes")
+                            .reference;
+                        // The stored bytes no longer hash to the name
+                        // (the store's own Corrupt class).
+                        fs::write(
+                            dir.join(ASSET_DIR).join(reference.hash.hex()),
+                            b"d2a-tampered",
+                        )
+                        .unwrap();
+                        reference
+                    }
+                    _ => {
+                        let envelope = hand_baked_cook_envelope(
+                            "postrust-cook-manifest v1\n",
+                            &[7; 8],
+                            Some(999),
+                        );
+                        project
+                            .register_asset(AssetKind::CookedTexture, envelope)
+                            .expect("the malformed envelope publishes (opaque)")
+                            .reference
+                    }
+                };
+                let message = match door {
+                    "attach" => project
+                        .attach_asset(1, reference)
+                        .expect_err("the commit door refuses the unpublished reference")
+                        .to_string(),
+                    "document" => {
+                        let mut object = project.object().clone();
+                        object.assets.push(reference);
+                        let next = project.document().with_object(object).unwrap();
+                        project
+                            .save_document(&next)
+                            .expect_err("the whole-document door refuses")
+                            .to_string()
+                    }
+                    _ => project
+                        .create_definition("sign".into(), vec![reference])
+                        .expect_err("the definition door refuses")
+                        .to_string(),
+                };
+                // The refusal names its OWN class — never conflated.
+                let expected_class = if class == "missing" {
+                    "recoverable missing-asset"
+                } else {
+                    "structural failure"
+                };
+                assert!(
+                    message.contains(expected_class),
+                    "{class} via {door}: the refusal names {expected_class} (got '{message}')"
+                );
+                // MEMORY untouched by the refusal.
+                assert!(
+                    !project.asset_references().contains(&reference),
+                    "{class} via {door}: no reference committed in-session"
+                );
+                assert!(
+                    project.document().definitions().is_empty(),
+                    "{class} via {door}: no definition committed in-session"
+                );
+                // The DURABLE truth: reopen holds nothing new either.
+                project.close().unwrap();
+                let reopened = ProjectService::open(&dir).unwrap();
+                assert!(
+                    !reopened.asset_references().contains(&reference),
+                    "{class} via {door}: the reopened scene holds no new reference"
+                );
+                assert!(
+                    reopened.document().definitions().is_empty(),
+                    "{class} via {door}: the reopened document holds no definition"
+                );
+                reopened.close().unwrap();
+                fs::remove_dir_all(root).unwrap();
+            }
+        }
+
+        // THE HONEST CONTROL — the same three doors commit, and the
+        // reopened project reads the pair back (the objective's own
+        // shape: an edited binding survives the cold start).
+        for door in ["attach", "document", "definition"] {
+            let root = scratch_root();
+            let dir = root.join("project");
+            let mut project = ProjectService::create(&dir).unwrap();
+            let cooked = cooked_swatch(17, 17);
+            let reference = project
+                .register_cooked_texture(&cooked)
+                .expect("the honest pair registers")
+                .reference;
+            let definition = match door {
+                "attach" => {
+                    project.attach_asset(1, reference).expect("attach commits");
+                    None
+                }
+                "document" => {
+                    let mut object = project.object().clone();
+                    object.assets.push(reference);
+                    let next = project.document().with_object(object).unwrap();
+                    project.save_document(&next).expect("the save commits");
+                    None
+                }
+                _ => {
+                    let id = project
+                        .create_definition("sign".into(), vec![reference])
+                        .expect("the definition commits");
+                    project
+                        .set_object_definition(1, Some(id))
+                        .expect("the assignment commits");
+                    Some(id)
+                }
+            };
+            project.close().unwrap();
+            let reopened = ProjectService::open(&dir).unwrap();
+            assert!(
+                reopened.document().asset_table().contains(&reference),
+                "{door}: the honest reference survived the cold start"
+            );
+            reopened
+                .read_cooked_texture(&reference)
+                .expect("{door}: the honest pair reads back");
+            if let Some(id) = definition {
+                let held = reopened
+                    .document()
+                    .definition_with(id)
+                    .expect("the definition survived");
+                assert!(
+                    held.assets.contains(&reference),
+                    "the definition carries the honest reference"
+                );
+                assert_eq!(
+                    reopened.object().definition,
+                    Some(id),
+                    "the instance still names the definition after the reopen"
+                );
+            }
+            reopened.close().unwrap();
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// THE PRESERVATION RULE AT THE BOUNDARY (the charter's invariance
+    /// list): a refused publication leaves MEMORY, REVISIONS, the
+    /// JOURNAL, the SCENE, the PRIOR BACKUP and every REACHABLE BYTE
+    /// exactly as they were. The baseline: one honest committed pair,
+    /// the project closed, a backup campaign taken of THAT state.
+    /// Every door then refuses against the live session; the durable
+    /// tree (journal, store, assets) re-hashes byte-identically; and
+    /// the backup restores into the project's own path — the restored
+    /// project opens with the baseline reference set intact.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_refused_publication_leaves_memory_journal_backup_and_store_untouched() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let cooked = cooked_swatch(17, 17);
+        let honest = project
+            .register_cooked_texture(&cooked)
+            .expect("the honest pair registers")
+            .reference;
+        project
+            .attach_asset(1, honest)
+            .expect("the honest pair attaches");
+        project.close().unwrap();
+
+        // The durable-tree snapshot (walk order canonicalized).
+        let tree = |base: &Path| -> Vec<(String, Vec<u8>)> {
+            let mut entries = Vec::new();
+            let mut stack = vec![base.to_path_buf()];
+            while let Some(path) = stack.pop() {
+                if path.is_dir() {
+                    for child in fs::read_dir(&path).expect("the directory lists") {
+                        stack.push(child.expect("the entry reads").path());
+                    }
+                } else {
+                    entries.push((
+                        path.strip_prefix(base)
+                            .expect("under the base")
+                            .display()
+                            .to_string(),
+                        fs::read(&path).expect("the file reads"),
+                    ));
+                }
+            }
+            entries.sort();
+            entries
+        };
+        let baseline_tree = tree(&dir);
+        let honest_path = dir.join(ASSET_DIR).join(honest.hash.hex());
+        let baseline_honest_bytes = fs::read(&honest_path).expect("the honest envelope reads");
+
+        // The prior BACKUP of the closed state.
+        let backup_dir = root.join("backup");
+        crate::backup::backup_campaign(&dir.join("store.db"), &dir.join("journal.t1"), &backup_dir)
+            .expect("the closed project backs up");
+        let baseline_backup = tree(&backup_dir);
+
+        // The refused expedition: three doors against the live session.
+        let mut project = ProjectService::open(&dir).unwrap();
+        let baseline_refs = project.asset_references().to_vec();
+        let missing = AssetRef {
+            kind: AssetKind::CookedTexture,
+            hash: hash_object(&admitted_bytes(b"d2a-invariance", 64)),
+        };
+        for round in 0..3 {
+            let message = match round {
+                0 => project
+                    .attach_asset(1, missing)
+                    .expect_err("the attach door refuses")
+                    .to_string(),
+                1 => {
+                    let mut object = project.object().clone();
+                    // The canonical insertion point (ascending by
+                    // identity — the section's own order law).
+                    let at = object
+                        .assets
+                        .partition_point(|recorded| recorded.hash < missing.hash);
+                    object.assets.insert(at, missing);
+                    let next = project.document().with_object(object).unwrap();
+                    project
+                        .save_document(&next)
+                        .expect_err("the document door refuses")
+                        .to_string()
+                }
+                _ => project
+                    .create_definition("sign".into(), vec![missing])
+                    .expect_err("the definition door refuses")
+                    .to_string(),
+            };
+            assert!(
+                message.contains("recoverable missing-asset"),
+                "the refusal names the recoverable class (got '{message}')"
+            );
+            assert_eq!(
+                project.asset_references(),
+                baseline_refs.as_slice(),
+                "the refused round left the in-memory scene untouched"
+            );
+            assert!(
+                project.document().definitions().is_empty(),
+                "the refused round committed no definition"
+            );
+        }
+        project.close().unwrap();
+
+        // The durable tree is UNCHANGED: the journal's bytes, the
+        // store's bytes, and every reachable asset byte (no new
+        // identity published; the honest envelope untouched).
+        assert_eq!(
+            tree(&dir),
+            baseline_tree,
+            "the refusals moved no durable byte (journal, store, assets)"
+        );
+        assert_eq!(
+            fs::read(&honest_path).expect("the honest envelope reads"),
+            baseline_honest_bytes,
+            "the reachable bytes are untouched"
+        );
+        // The PRIOR BACKUP is unchanged too.
+        assert_eq!(
+            tree(&backup_dir),
+            baseline_backup,
+            "the refusals touched no backup byte"
+        );
+
+        // THE RESTORE TRACE: the backup restores into the project's
+        // own path (the journal-root binding's write-once law) and the
+        // restored project opens with the baseline reference set.
+        fs::rename(&dir, root.join("live-relocated")).unwrap();
+        fs::create_dir(&dir).unwrap();
+        crate::backup::restore_backup(&backup_dir, &dir.join("store.db"), &dir.join("journal.t1"))
+            .expect("the backup restores into the clean location");
+        let restored = ProjectService::open(&dir).expect("the restored project opens");
+        assert_eq!(
+            restored.asset_references(),
+            baseline_refs.as_slice(),
+            "the restore reproduces the baseline reference set"
+        );
+        restored
+            .read_cooked_texture(&honest)
+            .expect("the restored project reads the honest pair");
+        restored.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// ONLY CHANGED REFERENCES VALIDATE — and a damaged project stays
+    /// OPENABLE and REPAIRABLE (the recovery law): an ordinary edit
+    /// over an unchanged reference list commits freely (the boundary's
+    /// cost is the linear merge walk, no store read); reopen NEVER
+    /// gates (the missing envelope's project opens with its held
+    /// reference intact); re-introducing the damaged reference — even
+    /// through the restore primitive — is gated fail-closed until the
+    /// heal (re-registration republishes the identity; content
+    /// addressing), after which the SAME restoration commits and the
+    /// pair reads.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn ordinary_edits_validate_only_changed_references_and_damaged_projects_stay_repairable() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let cooked = cooked_swatch(33, 33);
+        let registered = project
+            .register_cooked_texture(&cooked)
+            .expect("the pair registers")
+            .reference;
+        project
+            .attach_asset(1, registered)
+            .expect("the pair attaches");
+
+        // An UNRELATED VALID EDIT over the unchanged reference list:
+        // the boundary validates nothing new (the held reference is
+        // not re-read); the move commits.
+        project
+            .move_object(1, [2.0, 0.0, -1.0])
+            .expect("the ordinary edit commits over the held reference");
+
+        // THE DAMAGE: the stored envelope goes missing — the
+        // recoverable class, seeded AFTER a committed gate.
+        fs::remove_file(dir.join(ASSET_DIR).join(registered.hash.hex())).unwrap();
+        project.close().unwrap();
+
+        // REOPEN NEVER GATES: the old damaged project opens, holding
+        // its reference until a use refuses it.
+        let mut project = ProjectService::open(&dir).unwrap();
+        assert!(
+            project.asset_references().contains(&registered),
+            "the damaged project opens with its held reference intact"
+        );
+        assert!(
+            matches!(
+                project.read_cooked_texture(&registered),
+                Err(CookTextureError::Store(_))
+            ),
+            "the damaged pair refuses at USE (the read seam), not at open"
+        );
+
+        // Another ordinary edit over the damaged held reference:
+        // still free (no new reference, no store read from the gate).
+        project
+            .move_object(1, [2.5, 0.0, -1.25])
+            .expect("the second ordinary edit commits over the damaged held reference");
+
+        // RE-INTRODUCTION is gated: the removal retires the reference
+        // from the held union; the restoration re-introduces it as
+        // NEW — refused until the heal.
+        let removed = project.remove_object(1).expect("the removal commits");
+        let refused = project
+            .restore_object(removed.clone())
+            .expect_err("the damaged reference re-entering refuses");
+        assert!(
+            refused.to_string().contains("recoverable missing-asset"),
+            "the re-introduction refusal names the recoverable class (got '{refused}')"
+        );
+
+        // THE HEAL: re-registration republishes the IDENTITY (content
+        // addressing); the SAME restoration now commits and the pair
+        // reads — the repair path, whole.
+        let republished = project
+            .register_cooked_texture(&cooked)
+            .expect("the heal republishes");
+        assert_eq!(
+            republished.reference, registered,
+            "the healed identity is the SAME reference (content-addressed)"
+        );
+        project
+            .restore_object(removed)
+            .expect("the healed restoration commits");
+        project
+            .read_cooked_texture(&registered)
+            .expect("the healed pair reads");
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// THE DIGEST-SWAP AT EVERY PROJECT SEAM (the desktop review's
+    /// second finding): the source row replaced with ANOTHER REAL
+    /// NONZERO digest (a 17×17 source's actual digest riding a 65×65
+    /// artifact — the review's own fixtures), the artifact intact.
+    /// Base: manifest write, typed registration, attach, reopen and
+    /// typed decode ALL succeeded. Now: the typed registration and
+    /// the PAIRED WRITER refuse at the kitchen; the generic store
+    /// STILL publishes the opaque envelope (its deliberate contract);
+    /// every revision door refuses the commit; the typed READ refuses
+    /// (content consistency — never an author/license certification);
+    /// and the honest pair round-trips beside them. The measurement
+    /// panel prints: the claim pass hashes the level-zero span exactly
+    /// once (borrowed), VmHWM beside the window.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_swapped_nonzero_source_digest_refuses_at_every_project_seam() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let cooked = cooked_swatch(65, 65);
+        let foreign_source = cook_swatch(17, 17);
+        let foreign_digest = engine_core::sha256::digest(&foreign_source.bytes);
+        let original_row = cooked
+            .manifest
+            .lines()
+            .find(|line| line.starts_with("source-sha256: "))
+            .expect("the fixture's source row reads");
+        let foreign_row = format!(
+            "source-sha256: {}",
+            foreign_digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
+        assert_ne!(original_row, foreign_row.as_str());
+        let mut swapped = cooked.clone();
+        swapped.manifest = cooked.manifest.replace(original_row, &foreign_row);
+
+        // 1. THE TYPED PUBLICATION refuses (the kitchen, with the
+        // public digest contract).
+        let typed = project
+            .register_cooked_texture(&swapped)
+            .expect_err("the swapped pair refuses typed registration");
+        assert!(
+            typed
+                .to_string()
+                .contains("the manifest's source-sha256 row"),
+            "the typed refusal names the source row (got '{typed}')"
+        );
+        // 2. THE PAIRED WRITER refuses — the same kitchen.
+        let writer_dir = root.join("written");
+        fs::create_dir(&writer_dir).unwrap();
+        let manifest_path = writer_dir.join("swapped.manifest");
+        let wrote = engine_renderer::cook::write_cooked_manifest(&manifest_path, &swapped);
+        assert!(
+            wrote.is_err(),
+            "the swapped pair refuses at the manifest writer"
+        );
+        assert!(!manifest_path.exists(), "nothing was written");
+        // 3. The GENERIC store still publishes the opaque envelope
+        // (its deliberate low-level contract — preserved).
+        let envelope = cook_texture_envelope(&swapped).expect("the envelope builds");
+        let generic = project
+            .register_asset(AssetKind::CookedTexture, envelope)
+            .expect("the opaque store publishes the inert bytes (its contract)")
+            .reference;
+        // 4. EVERY REVISION DOOR refuses the commit.
+        let attach = project
+            .attach_asset(1, generic)
+            .expect_err("the attach door refuses");
+        assert!(
+            attach.to_string().contains("structural failure"),
+            "the commit refusal names the structural class (got '{attach}')"
+        );
+        let mut object = project.object().clone();
+        object.assets.push(generic);
+        let next = project.document().with_object(object).unwrap();
+        let saved = project
+            .save_document(&next)
+            .expect_err("the document door refuses");
+        assert!(
+            saved.to_string().contains("structural failure"),
+            "the save refusal names the structural class (got '{saved}')"
+        );
+        let defined = project
+            .create_definition("sign".into(), vec![generic])
+            .expect_err("the definition door refuses");
+        assert!(
+            defined.to_string().contains("structural failure"),
+            "the definition refusal names the structural class (got '{defined}')"
+        );
+        // 5. THE TYPED READ refuses (base decoded the swapped pair).
+        let decoded = project
+            .read_cooked_texture(&generic)
+            .expect_err("the typed read refuses the swapped claim");
+        assert!(
+            matches!(
+                decoded,
+                CookTextureError::Cook(engine_renderer::cook::CookError::Malformed(_))
+            ),
+            "the read refusal is the structural class (got '{decoded}')"
+        );
+        // 6. THE HONEST CONTROL — registers, commits, survives the
+        // cold start and reads.
+        let honest = project
+            .register_cooked_texture(&cooked)
+            .expect("the honest pair registers");
+        project
+            .attach_asset(1, honest.reference)
+            .expect("the honest pair attaches");
+        project.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert!(
+            reopened
+                .document()
+                .asset_table()
+                .contains(&honest.reference),
+            "the honest reference survived the cold start"
+        );
+        assert!(
+            !reopened.document().asset_table().contains(&generic),
+            "the swapped envelope committed nothing"
+        );
+        reopened
+            .read_cooked_texture(&honest.reference)
+            .expect("the honest pair reads back");
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        // 7. THE MEASUREMENT PANEL (printed, never asserted): the
+        // commit gate on the stored envelope hashes the level-zero
+        // span EXACTLY ONCE (256² rung — 262,144 B, borrowed from the
+        // read buffer; no copy, no second whole-artifact pass). VmHWM
+        // beside the window.
+        let rung = cooked_swatch(256, 256);
+        let peak_before = peak_resident_kib();
+        let rung_envelope = cook_texture_envelope(&rung).expect("the rung's envelope builds");
+        let rung_parsed = parse_cook_texture_envelope(&rung_envelope).expect("the envelope parses");
+        engine_renderer::cook::validate_cooked_pair(
+            rung_parsed.manifest,
+            rung_parsed.artifact,
+            Some(rung.digest),
+        )
+        .expect("the honest rung passes the kitchen");
+        let peak_after = peak_resident_kib();
+        println!(
+            "D2A: the source-claim law at the project seams — 256×256 rung: claim \
+              pass hashes {} B (level zero, borrowed; ONE pass); kitchen window peak \
+              resident {} → {} KiB (VmHWM where the OS exposes it; printed, never an \
+              asserted pin)",
+            256 * 256 * 4,
+            peak_before
+                .map(|kib| kib.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+            peak_after
+                .map(|kib| kib.to_string())
+                .unwrap_or_else(|| "unavailable".into()),
+        );
+    }
+
+    // ───────────────── the HEADLESS FLOOR battery (no renderer
+    // compiled: the boundary's feature-independent check — the E10
+    // composition carries NO renderer edge and NO duplicated parser)
+    // ─────────────────
+
+    /// THE HEADLESS DOORS (the owner's table on the SQLite
+    /// composition): base — every newly introduced unpublished
+    /// reference was accepted-and-persisted through ALL THREE doors.
+    /// The floor now refuses the MISSING class (the recoverable, named
+    /// as such) and the FOREIGN-KIND class (the stored bytes' domain
+    /// tag is not the cook-texture reservation), at every door, in
+    /// clean projects; a store-held cook-domain envelope commits
+    /// through the SAME doors (the floor guards reachability and
+    /// kind-domain — the cook's content law belongs to the renderer
+    /// compositions; a headless-committed pair still never reads as
+    /// usable ANYWHERE, the typed read gate in every renderer build
+    /// refusing what the floor did not law-check); usable object AND
+    /// definition references both trace; and an unrelated valid edit
+    /// commits untouched.
+    #[cfg(not(feature = "presentation"))]
+    #[test]
+    fn the_headless_composition_guards_newly_introduced_texture_references() {
+        for class in ["missing", "foreign-kind"] {
+            for door in ["attach", "document", "definition"] {
+                let root = scratch_root();
+                let dir = root.join("project");
+                let mut project = ProjectService::create(&dir).unwrap();
+                let reference = match class {
+                    "missing" => AssetRef {
+                        kind: AssetKind::CookedTexture,
+                        hash: hash_object(&admitted_bytes(b"d2a-headless-missing", 64)),
+                    },
+                    _ => {
+                        project
+                            .register_asset(
+                                AssetKind::CookedTexture,
+                                admitted_bytes(b"d2a-headless-foreign", 128),
+                            )
+                            .expect("the opaque store publishes the foreign bytes (its contract)")
+                            .reference
+                    }
+                };
+                let message = match door {
+                    "attach" => project
+                        .attach_asset(1, reference)
+                        .expect_err("the attach door refuses")
+                        .to_string(),
+                    "document" => {
+                        let mut object = project.object().clone();
+                        object.assets.push(reference);
+                        let next = project.document().with_object(object).unwrap();
+                        project
+                            .save_document(&next)
+                            .expect_err("the whole-document door refuses")
+                            .to_string()
+                    }
+                    _ => project
+                        .create_definition("sign".into(), vec![reference])
+                        .expect_err("the definition door refuses")
+                        .to_string(),
+                };
+                let expected_class = if class == "missing" {
+                    "recoverable missing-asset"
+                } else {
+                    "structural failure"
+                };
+                assert!(
+                    message.contains(expected_class),
+                    "{class} via {door}: the floor refuses naming {expected_class} \
+                      (got '{message}')"
+                );
+                assert!(
+                    !project.asset_references().contains(&reference)
+                        && project.document().definitions().is_empty(),
+                    "{class} via {door}: nothing committed in-session"
+                );
+                project.close().unwrap();
+                let reopened = ProjectService::open(&dir).unwrap();
+                assert!(
+                    !reopened.document().asset_table().contains(&reference),
+                    "{class} via {door}: the reopened scene holds nothing new"
+                );
+                reopened.close().unwrap();
+                fs::remove_dir_all(root).unwrap();
+            }
+        }
+
+        // THE FLOOR PASS: a store-held cook-domain envelope commits
+        // through the same doors — object and definition references
+        // both trace, and the reopened project reads the bytes back
+        // exactly (reachability is the floor's whole claim).
+        for door in ["attach", "document", "definition"] {
+            let root = scratch_root();
+            let dir = root.join("project");
+            let mut project = ProjectService::create(&dir).unwrap();
+            let envelope =
+                hand_baked_cook_envelope("postrust-cook-manifest v1\n", &[0xAB; 16], None);
+            let reference = project
+                .register_asset(AssetKind::CookedTexture, envelope.clone())
+                .expect("the envelope publishes")
+                .reference;
+            match door {
+                "attach" => project
+                    .attach_asset(1, reference)
+                    .expect("the floor commits the reachable cook-domain reference"),
+                "document" => {
+                    let mut object = project.object().clone();
+                    object.assets.push(reference);
+                    let next = project.document().with_object(object).unwrap();
+                    project.save_document(&next).expect("the save commits");
+                }
+                _ => {
+                    let id = project
+                        .create_definition("sign".into(), vec![reference])
+                        .expect("the definition commits");
+                    project
+                        .set_object_definition(1, Some(id))
+                        .expect("the assignment commits");
+                }
+            }
+            project.close().unwrap();
+            let reopened = ProjectService::open(&dir).unwrap();
+            assert!(
+                reopened.document().asset_table().contains(&reference),
+                "{door}: the floor-committed reference survived the cold start"
+            );
+            assert_eq!(
+                reopened.read_asset(&reference).expect("the bytes read"),
+                envelope,
+                "{door}: the stored bytes are the envelope, exactly"
+            );
+            reopened.close().unwrap();
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        // An UNRELATED VALID EDIT over the unchanged reference list
+        // commits (the floor's cost is the merge walk, no store read).
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let envelope = hand_baked_cook_envelope("postrust-cook-manifest v1\n", &[1; 8], None);
+        let reference = project
+            .register_asset(AssetKind::CookedTexture, envelope)
+            .expect("the envelope publishes")
+            .reference;
+        project
+            .attach_asset(1, reference)
+            .expect("the attach commits");
+        project
+            .move_object(1, [1.5, 0.0, -0.75])
+            .expect("the ordinary edit commits over the held reference");
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// THE FLOOR'S RECOVERY LAW (no renderer edge anywhere, old
+    /// projects stay whole): a committed reference whose file goes
+    /// missing keeps its project OPENABLE (reopen is never gated);
+    /// ordinary edits over the damaged held reference stay free;
+    /// re-introduction (the restore primitive) refuses until the heal
+    /// (re-registration republishes the identity); the healed
+    /// restoration commits and the bytes read back exactly; and a
+    /// non-kind-2 registration commits beside it untouched (the
+    /// opaque store's contract under its other kinds).
+    #[cfg(not(feature = "presentation"))]
+    #[test]
+    fn the_headless_floor_keeps_damaged_projects_openable_and_repairable() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let envelope = hand_baked_cook_envelope("postrust-cook-manifest v1\n", &[0xCD; 12], None);
+        let registered = project
+            .register_asset(AssetKind::CookedTexture, envelope.clone())
+            .expect("the envelope publishes")
+            .reference;
+        let mesh = project
+            .register_asset(
+                AssetKind::StaticMesh,
+                admitted_bytes(b"d2a-headless-mesh", 96),
+            )
+            .expect("the mesh registers");
+        project
+            .attach_asset(1, registered)
+            .expect("the pair attaches");
+        project
+            .attach_asset(1, mesh.reference)
+            .expect("the mesh reference attaches beside it");
+        project.close().unwrap();
+
+        // THE DAMAGE + THE OPEN: the file goes missing; the project
+        // opens holding its reference (reopen is never gated).
+        fs::remove_file(dir.join(ASSET_DIR).join(registered.hash.hex())).unwrap();
+        let mut project = ProjectService::open(&dir).expect("the damaged project opens");
+        assert!(
+            project.asset_references().contains(&registered),
+            "the damaged project opens with its held reference intact"
+        );
+        project
+            .move_object(1, [2.25, 0.0, -1.5])
+            .expect("the ordinary edit commits over the damaged held reference");
+
+        // RE-INTRODUCTION refuses until the heal.
+        let removed = project.remove_object(1).expect("the removal commits");
+        let refused = project
+            .restore_object(removed.clone())
+            .expect_err("the damaged reference re-entering refuses");
+        assert!(
+            refused.to_string().contains("recoverable missing-asset"),
+            "the re-introduction refusal names the recoverable class (got '{refused}')"
+        );
+
+        // THE HEAL: re-registration republishes the identity; the same
+        // restoration commits; the bytes read back exactly.
+        let republished = project
+            .register_asset(AssetKind::CookedTexture, envelope)
+            .expect("the heal republishes");
+        assert_eq!(
+            republished.reference, registered,
+            "the healed identity is the SAME reference (content-addressed)"
+        );
+        project
+            .restore_object(removed)
+            .expect("the healed restoration commits");
+        assert_eq!(
+            project
+                .read_asset(&registered)
+                .expect("the healed bytes read"),
+            hand_baked_cook_envelope("postrust-cook-manifest v1\n", &[0xCD; 12], None),
+            "the healed bytes are the envelope, exactly"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 }
