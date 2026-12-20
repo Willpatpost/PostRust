@@ -11,7 +11,8 @@
 //!
 //! A renderer constructed with
 //! [`ResidencyPreference::ContentAddressed`] carries a per-context
-//! [`ResidencyState`]: the upload funnels in the texture module look
+//! `ResidencyState` (pub(crate) — plain span by the public-docs
+//! discipline): the upload funnels in the texture module look
 //! every uploaded texture's CONTENT identity up before staging a
 //! single byte. An identity HIT re-binds the resident device texture
 //! (a handle clone, one reference) and copies NOTHING; a miss uploads
@@ -75,9 +76,10 @@ use crate::RendererError;
 use crate::vulkan::textures::{MipLevel, Texture};
 
 /// The attach-time RESIDENCY preference a renderer is constructed
-/// with (the [`RenderConfig`](crate::RenderConfig) knob): [`Off`] is
+/// with (the [`RenderConfig`](crate::RenderConfig) knob):
+/// [`ResidencyPreference::Off`] is
 /// the landed law — whole-program replacement, every attach uploads
-/// its own textures — and [`ContentAddressed`] arms the R4 prototype:
+/// its own textures — and [`ResidencyPreference::ContentAddressed`] arms the R4 prototype:
 /// uploaded textures register by CONTENT identity and identical
 /// content re-binds instead of re-uploading across replacements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
