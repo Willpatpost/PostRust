@@ -10722,3 +10722,144 @@ surfaces untouched; the multi-scene generalization stays the flagged
 follow-up the C2 contract always named). The ladder's numbers remain
 the cost model for `Off` renderers; the ContentAddressed mode is
 EXPERIMENTAL, not a public contract — no default moves.
+
+## PRODUCT-INTEGRATION — the wave-3 product integration: the recorded collision route drawn over the real example geometry, the full product cycle exercised through the integration mode, the gallery originals retained (2026-12-20, Lane PI (flash), off main `649eb3f3` = the #338 merge)
+
+**The charter** (POD-BRIEF item "Product integration", verbatim): map
+the real example geometry to the collision route and retain the
+original gallery poses; deliver a distinct runnable integration mode
+or example with the SAME controller available to an agent; generated
+disposable data only; after the storage repair exercise one sign edit,
+undo/redo, departure, re-entry, restart and clean restore; record
+visible neighbors by identity and pixels; return per-pose captures
+(PPM where pure) + structured facts (JSON panels); timing runs
+separate from validation and readback. Every device figure below is
+SOFTWARE-DEVICE (the pod's llvmpipe 19.1.7, Vulkan 1.4.305 — the
+vendored `vulkan-trixie` stack); no physical-GPU claim is made.
+
+**The surface, in three pieces.** (1) `crates/engine-slice/src/app/
+street_integration.rs` (NEW, pure, feature-independent — the E10
+fallback keeps it beside `street_play`): the mapping between the
+RECORDED route and the camera surface. `integration_walk()` runs the
+actual 1082-tick recorded script through `StreetPlaySession` (the same
+controller the agent path uses — the route module's ONE tick door,
+`execute_tick`, widened `pub(crate)`; no re-scripted stand-in) and
+samples ONE named witness pose per route segment (the segment's last
+tick, `POSE_NAMES` zipped with the segment table — a segment-table
+change without the pose-name decision panics at the pin). The camera
+law floats the eye at 4.5 m — strictly above the collision table's
+own ceiling (the 4.2 m lamps; drift-gated against
+`street_static_colliders`) so the witness can never embed in the
+geometry it witnesses — gazing forward along the player's own heading
+through the engine's libm-free `sin_cos`. TWO real consumers (the pure
+battery + the device battery) carry the module; it is a mapping, not a
+framework. (2) The PURE legs join the LISTED `street_product` binary:
+the pose mirror (bit-for-bit sample determinism, the camera law at
+every pose) + the SAME-CONTROLLER PARITY leg: the integration walk's
+trace fingerprint equals BOTH agent-path cadences AND the sampled
+feet/yaw are the very words a fresh per-tick session reaches (the
+mapping witnesses the route, it never moves it). (3) The DEVICE legs
+join the LISTED `render_street_product` binary as
+`mod product_integration` (the C3 matrix's sqlite-inside-presentation
+gate), reusing the matrix's own machinery (widened `pub(super)` —
+ZERO behavior change; the C3 legs re-verified IDENTICAL below): the
+textures are STORE-loaded (`read_cooked_texture` — the pixels prove
+the store, never authoring RAM) and everything is DISPOSABLE (temp
+scratch, removed at the leg's end; no repo state, no persisted user
+data).
+
+**PI-1 — the walk drawn over the real geometry** (device, retained
+`result-pi-walk.json` + ten `pi-route-*.ppm` + eight
+`pi-gallery-*.ppm`): all ten witness poses capture the product row
+WITH the collision table's own prop geometry (the ONE prop table —
+walls/sidewalks/props from the same source of truth) store-bound;
+visible neighbours are RECORDED by IDENTITY (the conservative
+corner-rule verdict per lot — reported as such, its distant-pose
+soundness caveat respected: the pixel level carries the truth) AND BY
+PIXELS (the per-lot sign-band hit counts: door-stop 6144 band pixels
+across the visible lots; the teleport pose honestly records the row
+BEHIND the camera: band 0, all lots out) + the per-prop projected
+bbox by name. The route fingerprint 5f396d7b809316b7 (the recorded
+route's — printed, the parity is ASSERTED in the pure leg). THE
+GALLERY RETENTION: the ORIGINAL gallery poses — definitions byte-
+unmoved (the diff proves it), the frozen batteries re-verified
+IDENTICAL at this head — draw BYTE-IDENTICALLY through the
+integration binding across independent bindings (digests retained);
+the same pose recaptures byte-identically; validation 0.
+
+**PI-2 — THE FULL CYCLE THROUGH THE INTEGRATION MODE** (device,
+retained `result-pi-cycle.json`): author the row (disposable) →
+door-pose baseline store-bound → **ONE sign edit** (the respray
+registers through the A1/D2R kitchen as its OWN identity, the
+journaled append; `edit_appends_one` true; 3901 changed pixels, 3901
+ON the dilated lot-2 band — containment exact at a ROUTE pose) →
+**UNDO/REDO** (the C3 structural truth walked in-mode: the walk steps
+the authored move — the translation values pin — and the durable edit
+SURVIVES) → neighbours stand verified by IDENTITY (five authored
+recorded sets re-read, twelve store loads) AND PIXELS (both visible
+neighbour bands byte-identical across the edit) → **DEPARTURE**
+through the R4 seam: the policy (`street_residency`) releases exactly
+the EDITED sign's identity (evicted == [respray], retained 11, the
+panel's non-resident set agrees), zero retained recopies, 5,632 B
+released, NO visible pixel moved at the exclusion pose; the superseded
+AUTHORED sign's identity retired at the edit re-attach (evictions 1 —
+the retention floor stands: its store file survives, reload-verified)
+→ **RE-ENTRY**: exactly ONE identity re-uploads (u1→u2), the door pose
+draws BYTE-IDENTICALLY → **RESTART**: the fresh process (the C3
+matrix's own child witness) reloads SIX recorded sets and THIRTEEN
+identities from the store alone, and a fresh renderer over a reopened
+project draws the door pose BYTE-IDENTICALLY → **CLEAN RESTORE**: the
+post-edit backup, a later lot-3 edit DISCARDED, the restored project
+draws the door pose BYTE-IDENTICALLY — ONE digest (03db9503…) across
+post-edit/re-entry/restart/restore; validation 0 throughout; the
+panel carries the residency lines verbatim.
+
+**PI-3 — timings SEPARATE** (device, `result-pi-timing.json`): a
+capture-free loop (30 frames over the ten poses), NO validation
+readback — the correctness legs never time, this leg never asserts
+correctness. SOFTWARE-DEVICE, debug build: CPU p50 2.74/p99 12.39 ms
+(run 1) — 3.25/7.76 (head re-run), GPU p50 1.51–1.74/p99 ~11.6
+(llvmpipe; printed, never pinned).
+
+**The boundary laws** (mechanically verifiable): ZERO renderer bytes;
+the D1 sampler files (`renderer.rs`, `corner.rs`, `render_corner.rs`,
+`render_mip_levels.rs`) ZERO bytes by this lane; no CLI change (the
+workflow-strip item stays its own lane); no multi-scene API; the
+renderer gained no project-storage knowledge (the policy stays the
+slice-side `street_residency` half — PI-2 crosses it, not the
+renderer); the KEEP lists untouched; NO new dependencies (census
+4/4/0/12/18 green); no new test binaries (both batteries LISTED — the
+listing/census pins unmoved); the yml pins and selftest mirrors
+UNTOUCHED (the count families crossed, for the orchestrator's composed
+measurement: g1 passed +5 platform-uniform (lib +3 `street_integration`
+module tests, `street_product` +2), g1 ignored +3 (`render_street_product`
+device legs, the same presentation-gated family), result lines +0;
+Win composes +5/+3 — zero platform cfgs, the CI windows leg empirical;
+selftest heavy pass sum +5, heavy ignored sum +3, heavy result sum +
+census 91 UNMOVED).
+
+**The gates** (all measured at this head; stagger-probed,
+`CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4`): fmt 0; clippy ×4 legs 0
+(workspace `--all-targets`, slice sqlite-headless `--all-targets`,
+slice presentation-only `--lib --bins`, all `-D warnings`); the count
+selftest ALL CASES GREEN exit 0; THE DOC-TRIO UNDER CI-EXACT ENV
+(`RUSTDOCFLAGS="-D warnings"`): `cargo doc --workspace --no-deps` 0 +
+`cargo doc -p engine-slice --no-default-features --no-deps` 0 (the
+#338 lesson applied — the amended package rule) + `ci-docs-gate.sh`
+0; register-drift check green; dep census 4/4/0/12/18; the THREE
+feature compositions green (`street_product` 14/0 under all three —
+E10 holds; `render_street_product` 5p/8i default, EMPTY
+sqlite-headless, 0p/4i presentation-only — the module's sqlite gate
+compiles it out); THE WHOLE DEVICE BATTERY re-verified AT THIS HEAD
+IDENTICAL to the records: C3 matrix 425 changed (210/215, 0 outside),
+3 neighbours byte-identical, restored byte-identical; C4 checks 261/7,
+counters by pose/quality unchanged; the C2 ladder pass A == pass B;
+the R4 master + failure cycles pass A == pass B; validation 0
+throughout. Evidence: `~/.local/state/opencode/pi-evidence/` (PVC) —
+the PPMs, the three result JSONs, the head-device full-battery log;
+builds rode `/tmp` (the campaign lesson). **The gap-washer note**: the
+corner-rule verdict is sound for distant poses (the C2 usage) and can
+call a spanning near pose "out" while its pixels fill the frame — the
+panel reports BOTH verdicts per lot (identity verdict + band-pixel
+count) and the byte-level neighbour law carries the containment claim;
+no claim in this record rests on the corner rule alone.
