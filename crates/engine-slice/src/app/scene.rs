@@ -5066,4 +5066,2556 @@ mod tests {
         );
         assert!(costs.iter().all(|(_, cost)| cost.is_finite()));
     }
+
+    // ═══════════════ D3 WAVE-2 (ee/d3-reconstruction) — the SCOPED
+    // SAVED-TRANSFORM RECONSTRUCTION trial: the #327 measured rule's
+    // matrix-recompute grammar executed in ISOLATION with an
+    // INDEPENDENT COMPARATOR, over the owner's falsified-ratio case
+    // list, against the LIVE doors WITHOUT touching them. The whole
+    // block is diagnostic: it enforces NOTHING, changes no live
+    // semantics (the production reparent in service/edits.rs stays
+    // byte-identical at this head — diff-proven), and introduces no
+    // new cutoff (the 1e-3 anchor is #327's measured corridor's own
+    // continuity — the ratified per-axis class's magnitude, DECISIONS
+    // D3-REPARENT-DIAGNOSTICS lines 9495-9523). ═══════════════
+
+    /// The trial anchor: 1e-3 on the three DIMENSIONLESS legs
+    /// (normalized-column orientation cell-max, per-axis RELATIVE
+    /// column-norm scale error, per-pair normalized column-dot shear
+    /// divergence) + the ratified per-axis 1e-3 position class for
+    /// the fourth leg. #327's measured support: every legitimate
+    /// class reads ≤ 1.7881393e-7, the broken class ≥ 9.85e-2 — the
+    /// corridor [1.79e-7, 9.85e-2] carries ANY anchor inside it; 1e-3
+    /// introduces no new number. DIAGNOSTIC ONLY — nothing enforced.
+    const D3REC_ANCHOR: f32 = 1e-3;
+
+    /// The work-vs-population tally: which ids had their TRANSFORM
+    /// composed (the effective closure's own calls — the reconstruction
+    ///'s actual arithmetic scope), how many enumeration passes and
+    /// parent-field reads the member scan cost (the production door's
+    /// own `subtree_members` shape — a scan touches parent EDGES,
+    /// never transforms), and the touched set itself for the
+    /// membership assertions.
+    #[derive(Default)]
+    struct D3RecTally {
+        touched_order: Vec<u64>,
+        unique_touched: Vec<u64>,
+        scan_passes: usize,
+        parent_field_reads: usize,
+    }
+
+    impl D3RecTally {
+        fn touch(&mut self, id: u64) {
+            self.touched_order.push(id);
+            if !self.unique_touched.contains(&id) {
+                self.unique_touched.push(id);
+            }
+        }
+
+        fn unique_touched(&self) -> &[u64] {
+            &self.unique_touched
+        }
+    }
+
+    /// One subtree member's saved-form reconstruction figures — the
+    /// measured rule's comparison unit: the rebuilt chord
+    /// P_q·rebuilt·D(m) against the original W·D(m), SAME-FRAME.
+    /// `position_rel` divides each axis by max(|orig|, |rebuilt|) —
+    /// the TRIAL's measurement of the relative position shape (#327
+    /// left the rule's position bound open: relative vs
+    /// coordinate-scoped absolute; both forms ride here, neither is
+    /// proposed for enforcement).
+    struct D3RecMember {
+        member: u64,
+        position_abs: f32,
+        position_rel: f32,
+        orientation: f32,
+        scale_abs: f32,
+        scale_rel: f32,
+        shear: f32,
+        winding_ok: bool,
+        rebuilt_chord: crate::math::Mat4,
+        original_chord: crate::math::Mat4,
+    }
+
+    /// The reconstruction outcome: the whole trial unit for one case —
+    /// the original world, the new parent's world, the saved-form
+    /// rebuilt local, the candidate local's own shear, the winding
+    /// check, and one figure set per subtree member.
+    struct D3RecOutcome {
+        world: crate::math::Mat4,
+        parent_q: crate::math::Mat4,
+        rebuilt: crate::math::Mat4,
+        local_shear: f32,
+        winding_ok: bool,
+        members: Vec<D3RecMember>,
+    }
+
+    /// One spec row: (name, parent spec index or None for a root,
+    /// translation, rotation, scale) — the scene-row unit every trial
+    /// builder and the verdict matrix share (the alias keeps the row
+    /// shape in ONE place).
+    type D3RecSpecRow = (&'static str, Option<usize>, [f32; 3], [f32; 3], [f32; 3]);
+
+    /// A hand-built trial scene: ids 1..n in spec order, explicit
+    /// parent edges (the trial rows parent the reparented child under
+    /// a SECOND root, which the linear chain form cannot express).
+    fn d3rec_scene(spec: &[D3RecSpecRow]) -> Vec<SceneObject> {
+        spec.iter()
+            .enumerate()
+            .map(
+                |(index, (name, parent, translation, rotation, scale))| SceneObject {
+                    id: 1 + index as u64,
+                    name: (*name).to_owned(),
+                    translation: *translation,
+                    rotation: *rotation,
+                    scale: *scale,
+                    parent: parent.map(|parent| parent as u64 + 1),
+                    ..SceneObject::default()
+                },
+            )
+            .collect()
+    }
+
+    /// THE ISOLATED SAVED-FORM RECONSTRUCTION (the measured rule's own
+    /// grammar, DECISIONS #327 lines 9495-9523, executed over a scene
+    /// collection): W = the reparented object's composed old world
+    /// (the staged matrix seam, root-first — the old chain may itself
+    /// be a root chain), the candidate local L′ = P_q⁻¹·W under the
+    /// analytic inverse, the ACTUAL saved-form decomposition
+    /// (`trs_decompose_to_stored` — signed column-norm scales under
+    /// the determinant-sign winding, the YXZ-principal Euler pair)
+    /// rebuilt through `local_transform_matrix`, the rebuilt chord
+    /// P_q·rebuilt·D(m) against W·D(m) for EVERY member of the
+    /// affected subtree (the production door's own member set — the
+    /// descendant chord D(m) is the product of the members' ORIGINAL
+    /// locals below the reparented child, fixed-order
+    /// left-associative). The new parent is a ROOT (the study's
+    /// single-link P_q grammar — a chained new parent would need the
+    /// composed world's own inverse, a different seam). Returns
+    /// `None` when a DOOR parity precondition fails (a zero scale
+    /// axis up the reparented object's or the new parent's chain —
+    /// the production singular-parent refusal fires UPSTREAM of any
+    /// matrix recompute, so the harness never invents a winding for a
+    /// singular chain); panics with a named message on a corrupt
+    /// trial scene (the study's diagnostic law — never launders a
+    /// broken input into figures). The tally instruments every
+    /// transform composition: the reconstruction's arithmetic scope is
+    /// exactly the two parent chains plus the subtree — unrelated
+    /// scene data is enumerated (parent edges only, the door's own
+    /// scan shape), never composed.
+    fn d3rec_reconstruct(
+        objects: &[SceneObject],
+        id: u64,
+        new_parent: Option<u64>,
+        tally: &mut D3RecTally,
+    ) -> Option<D3RecOutcome> {
+        objects
+            .iter()
+            .find(|object| object.id == id)
+            .expect("the trial scene holds the reparented object");
+        // The door-parity precondition: BOTH composed winding signs
+        // must be non-zero (the singular-parent refusal door's own
+        // condition) — the production singular refusal fires before
+        // any matrix recompute could run, so a singular chain here
+        // names a door ordering fact, never a reconstruction input.
+        for chain_id in [id, new_parent?].into_iter() {
+            match super::composed_winding_sign(objects, chain_id, &trs_durable) {
+                Some(0) => return None,
+                Some(_) => {}
+                None => panic!("the trial chain composes (the forest law)"),
+            }
+        }
+        let parent_object = match new_parent {
+            None => unreachable!("the parity walk above returned for None"),
+            Some(new_parent) => objects
+                .iter()
+                .find(|object| object.id == new_parent)
+                .expect("the trial scene holds the new parent"),
+        };
+        d3rec_requires(
+            parent_object.parent.is_none(),
+            "the trial rows keep the new parent a root — the study's \
+             single-link P_q grammar (a chained new parent would need the \
+             composed world's own inverse, a different seam)",
+        );
+        {
+            // The seam's effective hook is an `Fn` bound — the
+            // recording goes through a RefCell (the closure stays
+            // Fn; the tally folds the recorded ids in after the
+            // walk, fixed order).
+            let recorded = std::cell::RefCell::new(Vec::new());
+            let eff = |queried: &SceneObject| {
+                recorded.borrow_mut().push(queried.id);
+                trs_durable(queried)
+            };
+            // The original world W over the staged matrix seam
+            // (the translation-only fast path and the root-first
+            // matrix path are the seam's own — one arithmetic
+            // class with every future consumer).
+            let world = super::composed_world_transform_over(objects, id, &eff)
+                .expect("the forest law composes the old world");
+            for recorded_id in recorded.borrow().iter() {
+                tally.touch(*recorded_id);
+            }
+            tally.touch(parent_object.id);
+            let (pq_t, pq_r, pq_s) = trs_durable(parent_object);
+            let parent_q = super::local_transform_matrix(&pq_t, &pq_r, &pq_s);
+            // The candidate: L′ = P_q⁻¹·W (the matrix-recompute
+            // stage's own arithmetic — the study's analytic
+            // inverse of one T·R·S).
+            let inverse = trs_inverse(&pq_t, &pq_r, &pq_s);
+            let local_prime = crate::math::mul(&inverse, &world);
+            let local_shear = trs_shear_of(&local_prime);
+            let (stored_t, stored_euler, stored_scale, _) = trs_decompose_to_stored(&local_prime);
+            let rebuilt = super::local_transform_matrix(&stored_t, &stored_euler, &stored_scale);
+            // The sign-winding re-proof THROUGH the reconstruction:
+            // the saved-form's winding rule (exactly one negative
+            // axis on a reflected local) must preserve the
+            // candidate's determinant sign bit-for-bit.
+            let winding_ok =
+                scale_safe_winding(&local_prime).signum() == scale_safe_winding(&rebuilt).signum();
+            // The member set: the production door's own adoption
+            // shape (each pass adopts the children of the adopted;
+            // id-sorted document order — deterministic), tallied.
+            let mut members = vec![id];
+            loop {
+                tally.scan_passes += 1;
+                let mut adopted = false;
+                for scanned in objects {
+                    tally.parent_field_reads += 1;
+                    if let Some(parent) = scanned.parent
+                        && members.contains(&parent)
+                        && !members.contains(&scanned.id)
+                    {
+                        members.push(scanned.id);
+                        adopted = true;
+                    }
+                }
+                if !adopted {
+                    break;
+                }
+            }
+            // Per member: the descendant chord D(m) (the original
+            // locals below the reparented child, child-first
+            // product), both chords, and the four figures plus the
+            // position forms.
+            let mut figure_sets = Vec::with_capacity(members.len());
+            for member in &members {
+                // The path child→member, collected member-first,
+                // then reversed to the child-first product order.
+                let mut path = Vec::new();
+                let mut current = *member;
+                while current != id {
+                    let link = objects
+                        .iter()
+                        .find(|object| object.id == current)
+                        .expect("the subtree member composes");
+                    path.push(link);
+                    current = link.parent.expect("the member's chain reaches the child");
+                }
+                path.reverse();
+                let mut descendant = crate::math::identity();
+                for link in &path {
+                    tally.touch(link.id);
+                    let local = super::local_transform_matrix(
+                        &link.translation,
+                        &link.rotation,
+                        &link.scale,
+                    );
+                    descendant = crate::math::mul(&descendant, &local);
+                }
+                let original_chord = crate::math::mul(&world, &descendant);
+                let rebuilt_chord =
+                    crate::math::mul(&crate::math::mul(&parent_q, &rebuilt), &descendant);
+                let column =
+                    |m: &crate::math::Mat4, index: usize| [m[index][0], m[index][1], m[index][2]];
+                let position_abs = (0..3)
+                    .map(|axis| (rebuilt_chord[3][axis] - original_chord[3][axis]).abs())
+                    .fold(0.0f32, f32::max);
+                let position_rel = (0..3)
+                    .map(|axis| {
+                        let delta = (rebuilt_chord[3][axis] - original_chord[3][axis]).abs();
+                        let magnitude = original_chord[3][axis]
+                            .abs()
+                            .max(rebuilt_chord[3][axis].abs())
+                            .max(f32::MIN_POSITIVE);
+                        delta / magnitude
+                    })
+                    .fold(0.0f32, f32::max);
+                let mut scale_abs = 0.0f32;
+                let mut scale_rel = 0.0f32;
+                for index in 0..3 {
+                    let rebuilt_norm = scale_safe_norm(&column(&rebuilt_chord, index));
+                    let world_norm = scale_safe_norm(&column(&original_chord, index));
+                    let delta = (rebuilt_norm - world_norm).abs();
+                    scale_abs = scale_abs.max(delta);
+                    scale_rel = scale_rel.max(delta / world_norm.max(f32::MIN_POSITIVE));
+                }
+                figure_sets.push(D3RecMember {
+                    member: *member,
+                    position_abs,
+                    position_rel,
+                    orientation: trs_cell_max(
+                        &trs_normalize_columns(&rebuilt_chord),
+                        &trs_normalize_columns(&original_chord),
+                    ),
+                    scale_abs,
+                    scale_rel,
+                    shear: trs_world_shear_between(&rebuilt_chord, &original_chord),
+                    winding_ok,
+                    rebuilt_chord,
+                    original_chord,
+                });
+            }
+            Some(D3RecOutcome {
+                world,
+                parent_q,
+                rebuilt,
+                local_shear,
+                winding_ok,
+                members: figure_sets,
+            })
+        }
+    }
+
+    /// Small local assert (the message names the trial precondition).
+    fn d3rec_requires(condition: bool, message: &str) {
+        assert!(condition, "D3REC precondition: {message}");
+    }
+
+    /// The bound verdict for one member under the trial anchor: each
+    /// dimensionless leg against 1e-3, the position leg in BOTH forms
+    /// (the ratified per-axis absolute class and the trial's relative
+    /// measurement). Returns the failing legs (empty = under the
+    /// anchor on every leg) — the false-refusal analysis reads this
+    /// against the door's own verdict, never instead of it.
+    fn d3rec_bound_verdict(member: &D3RecMember) -> Vec<&'static str> {
+        let mut failing = Vec::new();
+        if member.orientation > D3REC_ANCHOR {
+            failing.push("orientation");
+        }
+        if member.scale_rel > D3REC_ANCHOR {
+            failing.push("scale");
+        }
+        if member.shear > D3REC_ANCHOR {
+            failing.push("shear");
+        }
+        if member.position_abs > D3REC_ANCHOR {
+            failing.push("position-absolute");
+        }
+        if member.position_rel > D3REC_ANCHOR {
+            failing.push("position-relative");
+        }
+        failing
+    }
+
+    /// THE INDEPENDENT COMPARATOR (leg one): a SECOND implementation of
+    /// the same four figures by DIFFERENT arithmetic — orientation by
+    /// the FROBENIUS norm of the normalized-column difference (an
+    /// ℓ2 aggregation against the primary's ℓ∞ cell-max, bounded by
+    /// the two norms' own inequality cellmax ≤ fro ≤ 3·cellmax), scale
+    /// by the raw-dot column norms (the primary's max-abs-first form
+    /// against this direct form — the safe-range assertion below names
+    /// the bound where the direct squares cannot overflow: entries up
+    /// to 1e18 square to 1e36 against f32's 3.4e38 range), and shear
+    /// by the unit-vector DISTANCE identity cos = 1 − ‖u−v‖²/2 (the
+    /// primary's dot-product cosine against this distance route — two
+    /// independent trigonometric-free paths to the same cosine). The
+    /// comparator exists to catch a methodology fork in the primary
+    /// path (the #327 record's own cautionary tale: the tree carried
+    /// TWO shear forms and the pin caught the divergence) — agreement
+    /// within the stated tolerances is the leg's contract.
+    fn d3rec_second_pass(rebuilt: &crate::math::Mat4, original: &crate::math::Mat4) -> [f32; 4] {
+        let column = |m: &crate::math::Mat4, index: usize| [m[index][0], m[index][1], m[index][2]];
+        let raw_norm = |vector: &[f32; 3]| {
+            for value in vector {
+                d3rec_requires(
+                    value.is_finite() && value.abs() <= 1e18,
+                    "the second pass's raw-dot norms are range-guarded (squares up to \
+                     1e36 against f32's range)",
+                );
+            }
+            (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt()
+        };
+        // The orientation: Frobenius over the normalized-column pair.
+        let normalized = |m: &crate::math::Mat4| {
+            let mut normalized = crate::math::identity();
+            for (index, normalized_column) in normalized.iter_mut().enumerate().take(3) {
+                let vector = column(m, index);
+                let norm = raw_norm(&vector);
+                d3rec_requires(norm > 0.0, "the trial columns are non-degenerate");
+                for row in 0..3 {
+                    normalized_column[row] = vector[row] / norm;
+                }
+            }
+            normalized
+        };
+        let rebuilt_normalized = normalized(rebuilt);
+        let original_normalized = normalized(original);
+        let mut frobenius = 0.0f32;
+        for index in 0..3 {
+            for row in 0..3 {
+                let delta = rebuilt_normalized[index][row] - original_normalized[index][row];
+                frobenius += delta * delta;
+            }
+        }
+        let orientation = frobenius.sqrt();
+        // The position: the per-axis loop (the primary's own semantics,
+        // this module's own code).
+        let mut position = 0.0f32;
+        for axis in 0..3 {
+            position = position.max((rebuilt[3][axis] - original[3][axis]).abs());
+        }
+        // The scale: the raw-dot relative norms.
+        let mut scale_rel = 0.0f32;
+        for index in 0..3 {
+            let rebuilt_norm = raw_norm(&column(rebuilt, index));
+            let original_norm = raw_norm(&column(original, index));
+            let delta = (rebuilt_norm - original_norm).abs();
+            scale_rel = scale_rel.max(delta / original_norm.max(f32::MIN_POSITIVE));
+        }
+        // The shear: the distance-identity cosines, per pair.
+        let unit = |m: &crate::math::Mat4, index: usize| {
+            let vector = column(m, index);
+            let norm = raw_norm(&vector);
+            [vector[0] / norm, vector[1] / norm, vector[2] / norm]
+        };
+        let cosine_distance = |a: &[f32; 3], b: &[f32; 3]| {
+            let mut squared = 0.0f32;
+            for axis in 0..3 {
+                let delta = a[axis] - b[axis];
+                squared += delta * delta;
+            }
+            1.0 - 0.5 * squared
+        };
+        let mut shear = 0.0f32;
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            let rebuilt_cos = cosine_distance(&unit(rebuilt, i), &unit(rebuilt, j));
+            let original_cos = cosine_distance(&unit(original, i), &unit(original, j));
+            shear = shear.max((rebuilt_cos - original_cos).abs());
+        }
+        [position, orientation, scale_rel, shear]
+    }
+
+    /// THE INDEPENDENT COMPARATOR (leg two): the CLOSED-FORM WORLD
+    /// chain of the sheared class — every figure derived from the
+    /// construction's own parameters through the house's bit-portable
+    /// pair, sharing NO matrix arithmetic with the measured path. The
+    /// chain, exact for this family (old parent unit, new parent
+    /// (R,1,1), child roll θ): the candidate's columns
+    /// col0 = (cosθ/R, sinθ), col1 = (−sinθ/R, cosθ) with norms
+    /// n0, n1; the YXZ extraction of the stored rotation reads
+    /// pitch = yaw = 0 exactly (the z column is untouched) and the
+    /// roll ρ = atan2(sinθ/n0, cosθ/n1) — the EXTRACTION's own
+    /// formula, NOT the local shear s (the shear carries the
+    /// (1 − 1/R²) column-dot factor the Euler roll does not — the two
+    /// differ by 1% at ratio 10, measured); the rebuilt world's
+    /// columns are then (R·cosρ·n0, sinρ·n0) and (−R·sinρ·n1,
+    /// cosρ·n1), against the original (cosθ, sinθ) and (−sinθ, cosθ)
+    /// — orientation = the normalized-column cell-max, scale = the
+    /// per-axis column-norm error, swing(r) = r·‖rebuilt col1 −
+    /// original col1‖. The measured path and this chain differ only
+    /// by accumulation order (~1e-7 at these cells); the call sites'
+    /// tolerances carry 100× room — enough to catch any methodology
+    /// fork (the wrong variable, the wrong frame, an order of
+    /// magnitude wrong: this lane's own first misread of the law
+    /// measured exactly such a fork, three orders off), never an ulp
+    /// chase.
+    fn d3rec_analytic_roll_law(ratio: f32, theta: f32, radius: Option<f32>) -> [f32; 3] {
+        let (sin_theta, cos_theta) = engine_core::sin_cos(theta);
+        // The candidate's columns and norms (the det = 1/R > 0: no
+        // reflection in this family — the signed-scale winding never
+        // fires).
+        let col0 = [cos_theta / ratio, sin_theta];
+        let col1 = [-sin_theta / ratio, cos_theta];
+        let norm0 = engine_core::hypot(col0[0], col0[1]);
+        let norm1 = engine_core::hypot(col1[0], col1[1]);
+        // The extraction's roll (the family's exact pitch = yaw = 0).
+        let (sin_rho, cos_rho) =
+            engine_core::sin_cos(engine_core::atan2(sin_theta / norm0, cos_theta / norm1));
+        // The rebuilt world's columns (P_q = diag(R,1,1) over the
+        // saved form (n0, n1, 1) at roll ρ) and the original's.
+        let rebuilt_col0 = [ratio * cos_rho * norm0, sin_rho * norm0];
+        let rebuilt_col1 = [-ratio * sin_rho * norm1, cos_rho * norm1];
+        let original_col0 = [cos_theta, sin_theta];
+        let original_col1 = [-sin_theta, cos_theta];
+        // The orientation: the normalized-column cell-max over both
+        // columns (the z column is ẑ on both sides — zero delta).
+        let rebuilt_col0_norm = engine_core::hypot(rebuilt_col0[0], rebuilt_col0[1]);
+        let rebuilt_col1_norm = engine_core::hypot(rebuilt_col1[0], rebuilt_col1[1]);
+        let original_col0_norm = engine_core::hypot(original_col0[0], original_col0[1]);
+        let original_col1_norm = engine_core::hypot(original_col1[0], original_col1[1]);
+        let mut orientation = 0.0f32;
+        for (rebuilt_column, original_column, rebuilt_norm, original_norm) in [
+            (
+                rebuilt_col0,
+                original_col0,
+                rebuilt_col0_norm,
+                original_col0_norm,
+            ),
+            (
+                rebuilt_col1,
+                original_col1,
+                rebuilt_col1_norm,
+                original_col1_norm,
+            ),
+        ] {
+            for axis in 0..2 {
+                let delta = (rebuilt_column[axis] / rebuilt_norm
+                    - original_column[axis] / original_norm)
+                    .abs();
+                orientation = orientation.max(delta);
+            }
+        }
+        // The scale: the per-axis column-norm error (the z axis reads
+        // 1 against 1 — zero).
+        let scale_abs = (rebuilt_col0_norm - original_col0_norm)
+            .abs()
+            .max((rebuilt_col1_norm - original_col1_norm).abs());
+        // The swing: the Y-offset chord's translation delta.
+        let swing = match radius {
+            None => 0.0,
+            Some(radius) => {
+                let dx = rebuilt_col1[0] - original_col1[0];
+                let dy = rebuilt_col1[1] - original_col1[1];
+                radius * engine_core::hypot(dx, dy)
+            }
+        };
+        [orientation, scale_abs, swing]
+    }
+
+    /// The EXACT closed-form local shear of the sheared class's
+    /// candidate — the stronger form of the θR idealization (the
+    /// idealization carries a systematic (1 − 1/R²) correction that
+    /// reads −1% at ratio 10, the study's own grid rows showing it:
+    /// "x = 1e-3 → ori 9.9e-4", not 1.0e-3). L′ = diag(1/R, 1, 1)·
+    /// Rz(θ): col0 = (cosθ/R, sinθ, 0), col1 = (−sinθ/R, cosθ, 0),
+    /// col2 = ẑ — the (0,2) and (1,2) pairs read exactly 0 and the
+    /// (0,1) pair reads sinθ·cosθ·(1 − 1/R²) over the two column
+    /// norms. The comparator's own derivation — sharing no arithmetic
+    /// with the matrix path.
+    fn d3rec_analytic_local_shear(ratio: f32, theta: f32) -> f32 {
+        let (sin_theta, cos_theta) = engine_core::sin_cos(theta);
+        let inverse_ratio_squared = 1.0 / (ratio * ratio);
+        let numerator = (sin_theta * cos_theta * (1.0 - inverse_ratio_squared)).abs();
+        let col0 = (cos_theta / ratio * (cos_theta / ratio) + sin_theta * sin_theta).sqrt();
+        let col1 = (sin_theta / ratio * (sin_theta / ratio) + cos_theta * cos_theta).sqrt();
+        numerator / (col0 * col1)
+    }
+
+    /// The verdict matrix's row: one case of the owner's list — the
+    /// scenes, the op under test, and the EXPECTED classification the
+    /// battery pins (the trial's return-for-review contract: a future
+    /// head that moves a verdict fails here by name).
+    struct D3RecRow {
+        name: &'static str,
+        /// The scene: one [`D3RecSpecRow`] per object.
+        spec: Vec<D3RecSpecRow>,
+        /// The reparented object's spec index and the new parent's.
+        reparent: (usize, usize),
+        /// The grandchild's spec index when the row carries one (the
+        /// member-set leg reads it by id).
+        grandchild: Option<usize>,
+        /// The expected door verdict (the LIVE op's acceptance — the
+        /// translation-only world model's own verdict, never the
+        /// reconstruction's).
+        door_accepts: bool,
+        /// The expected reconstruction verdict under the anchor on the
+        /// DIMENSIONLESS legs (orientation/scale/shear) — the
+        /// position legs are classified separately (the absolute class
+        /// is #327's recorded units-dependent finding, measured below).
+        dimensionless_ok: bool,
+        /// The expected position-class reading: "exact" (within the
+        /// ratified absolute class), "artifact" (the absolute class
+        /// fires on a dimensionless-clean construction — the recorded
+        /// ulp-of-coordinates finding; the relative form must pass),
+        /// or "macro" (a real displacement the translation-only door
+        /// cannot see — the descendant-scope leg's teeth).
+        position_class: &'static str,
+        /// The analytic x-law confirmation for the sheared class
+        /// (θ·R), when the row carries one.
+        analytic: Option<(f32, f32, Option<f32>)>,
+    }
+
+    /// The case-list rows (the owner's charter list, digit-for-digit
+    /// where the #327 record pins them): scale-1000; the offset
+    /// grandchild (the 0.5-on-Y case); clean reflections (plain and
+    /// nested); quarter turns (plain and anisotropic); gimbal
+    /// configurations; large translations (the k = 2⁴⁰ unit arm and
+    /// the author1-d cancellation class); near-threshold cells
+    /// straddling x = 1e-3; deeply nested mixed scales.
+    fn d3rec_case_rows() -> Vec<D3RecRow> {
+        let mut rows: Vec<D3RecRow> = Vec::with_capacity(21);
+        // Row 1 — the owner's witness: scale-1000 parent, child roll
+        // 1e-5. The translation-only door sees ZERO position error and
+        // accepts; the reconstruction sees ori 0.995 / scale 9.05 and
+        // refuses — the true catch (the damage is real: the x-law
+        // confirms), the door's blindness is the wave-2 lane's reason
+        // to exist.
+        rows.push(D3RecRow {
+            name: "scale-1000-owner-witness",
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [1000.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, 1e-5],
+                    [1.0; 3],
+                ),
+            ],
+            reparent: (2, 1),
+            grandchild: None,
+            door_accepts: true,
+            dimensionless_ok: false,
+            position_class: "exact",
+            analytic: Some((1000.0, 1e-5, None)),
+        });
+        // Row 2 — the offset grandchild, 0.5 on Y (the owner's Windows
+        // rerun cell): the child's own position error is ZERO; the
+        // Y-offset member swings 4.999495 world-units through the
+        // rebuilt chord — the translation-only door measures ZERO for
+        // every member and accepts; the reconstruction's member set
+        // catches the macro displacement.
+        rows.push(D3RecRow {
+            name: "offset-grandchild-Y",
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [1000.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, 1e-5],
+                    [1.0; 3],
+                ),
+                ("Grandchild", Some(2), [0.0, 0.5, 0.0], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (2, 1),
+            grandchild: Some(3),
+            door_accepts: true,
+            dimensionless_ok: false,
+            position_class: "macro",
+            analytic: Some((1000.0, 1e-5, Some(0.5))),
+        });
+        // Row 3 — the X-offset grandchild (the column-0 law's control):
+        // the position stays exact while the linear breakage compounds
+        // verbatim — the dimensionless legs catch what the position
+        // leg would miss.
+        rows.push(D3RecRow {
+            name: "offset-grandchild-X",
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [1000.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, 1e-5],
+                    [1.0; 3],
+                ),
+                ("Grandchild", Some(2), [0.5, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (2, 1),
+            grandchild: Some(3),
+            door_accepts: true,
+            dimensionless_ok: false,
+            position_class: "exact",
+            analytic: Some((1000.0, 1e-5, None)),
+        });
+        // Row 4 — the clean reflection: the sign must SURVIVE the
+        // signed scale and the world survive the storage round trip
+        // (measured EXACTLY 0 on the dimensionless legs — #327's
+        // corridor). Not a false refusal: both verdicts accept.
+        rows.push(D3RecRow {
+            name: "clean-reflection",
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [-2.0, 1.0, 1.0],
+                ),
+                ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (2, 1),
+            grandchild: None,
+            door_accepts: true,
+            dimensionless_ok: true,
+            position_class: "exact",
+            analytic: None,
+        });
+        // Row 5 — the nested reflection: a mirrored grandchild under
+        // the reparented child (the winding composes to +1 — the door's
+        // sign rule and the reconstruction's winding check must agree;
+        // the descendant keeps its own locals verbatim).
+        rows.push(D3RecRow {
+            name: "nested-reflection",
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [-2.0, 1.0, 1.0],
+                ),
+                ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+                (
+                    "Mirror",
+                    Some(2),
+                    [0.5, 0.0, 0.0],
+                    [0.0; 3],
+                    [-1.0, 1.0, 1.0],
+                ),
+            ],
+            reparent: (2, 1),
+            grandchild: Some(3),
+            door_accepts: true,
+            dimensionless_ok: true,
+            position_class: "exact",
+            analytic: None,
+        });
+        // Row 6 — the quarter turn: exactly representable, measured
+        // EXACTLY 0 (#327's corridor).
+        rows.push(D3RecRow {
+            name: "quarter-turn",
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+                    [1.0; 3],
+                ),
+                ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (2, 1),
+            grandchild: None,
+            door_accepts: true,
+            dimensionless_ok: true,
+            position_class: "exact",
+            analytic: None,
+        });
+        // Row 7 — the quarter turn under an anisotropic (2,1,1) parent:
+        // the representability probe at the corridor's edge — the
+        // candidate stays exactly decomposable (the column norms are
+        // the axis scales, the rotation proper), expected at the noise
+        // floor. (The (2,1,1)×45° BROKEN boundary stays pinned by the
+        // #327 battery itself; this row measures the legitimate side of
+        // the same family.)
+        rows.push(D3RecRow {
+            name: "quarter-turn-anisotropic",
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+                    [2.0, 1.0, 1.0],
+                ),
+                ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (2, 1),
+            grandchild: None,
+            door_accepts: true,
+            dimensionless_ok: true,
+            position_class: "exact",
+            analytic: None,
+        });
+        // Rows 8-13 — the gimbal configurations: the child's pitch at
+        // the actual singularities ±π/2 and their 1e-3 and 2e-3
+        // neighbours on BOTH sides (the pole CROSSINGS are the wave-2
+        // extension — #327 measured the inside neighbours only; the
+        // antipodal Euler identity (yaw, pitch, roll) ≡ (yaw+π, π−pitch,
+        // roll+π) must carry the reconstruction through the pole at the
+        // same noise floor).
+        for (name, pitch) in [
+            ("gimbal-pitch-plus-half-pi", std::f32::consts::FRAC_PI_2),
+            ("gimbal-pitch-minus-half-pi", -std::f32::consts::FRAC_PI_2),
+            (
+                "gimbal-pitch-plus-half-pi-minus-1e-3",
+                std::f32::consts::FRAC_PI_2 - 1e-3,
+            ),
+            (
+                "gimbal-pitch-minus-half-pi-plus-1e-3",
+                -std::f32::consts::FRAC_PI_2 + 1e-3,
+            ),
+            (
+                "gimbal-pitch-plus-half-pi-plus-1e-3",
+                std::f32::consts::FRAC_PI_2 + 1e-3,
+            ),
+            (
+                "gimbal-pitch-plus-half-pi-plus-2e-3",
+                std::f32::consts::FRAC_PI_2 + 2e-3,
+            ),
+        ] {
+            rows.push(D3RecRow {
+                name,
+                spec: vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    ("NewParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [pitch, 0.3, 0.4],
+                        [1.0; 3],
+                    ),
+                ],
+                reparent: (2, 1),
+                grandchild: None,
+                door_accepts: true,
+                dimensionless_ok: true,
+                position_class: "exact",
+                analytic: None,
+            });
+        }
+        // Row 14 — the near-threshold cells straddling x = 1e-3 at
+        // three ratios (the study's grid row x = 1e-3 IS the admitted
+        // damage ceiling: ori 9.9e-4 sits BELOW the anchor); the
+        // 1.1e-3 and 2e-3 cells sit ABOVE it and refuse. The x-law
+        // confirms each cell's reading — the anchor's own positioning,
+        // measured, never proposed.
+        for (name, ratio, theta) in [
+            ("near-x-1e-3-ratio-10", 10.0f32, 1e-5),
+            ("near-x-1e-3-ratio-100", 100.0, 1e-7),
+            ("near-x-1e-3-ratio-1000", 1000.0, 1e-9),
+            ("near-x-1.1e-3-ratio-1000", 1000.0, 1.1e-9),
+            ("near-x-2e-3-ratio-1000", 1000.0, 2e-9),
+        ] {
+            // The expected dimensionless verdict comes from the SAME
+            // closed-form law the comparator leg rides (the measured
+            // reading is confirmed against it separately — the row's
+            // own classification contract).
+            let predicted_orientation = d3rec_analytic_roll_law(ratio, theta, None)[0];
+            rows.push(D3RecRow {
+                name,
+                spec: vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0; 3],
+                        [ratio, 1.0, 1.0],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.0, 0.0, theta],
+                        [1.0; 3],
+                    ),
+                ],
+                reparent: (2, 1),
+                grandchild: None,
+                door_accepts: true,
+                dimensionless_ok: predicted_orientation <= D3REC_ANCHOR,
+                position_class: "exact",
+                analytic: Some((ratio, theta, None)),
+            });
+        }
+        // Row 15 — the deeply nested mixed scales: the reparented
+        // child carries a four-link forked ladder below it (LinkX and
+        // LinkY branches, each one link deep past the fork; mixed
+        // non-uniform scales, rotations, translation offsets — the
+        // member set's depth legs) — the X-offset leaves stay
+        // position-exact (the column-0 law), the Y-offset leaves swing
+        // macroscopically, and the linear legs compound.
+        rows.push(D3RecRow {
+            name: "deep-nested-mixed-scales",
+            spec: vec![
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [1000.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, 1e-5],
+                    [1.0; 3],
+                ),
+                (
+                    "LinkA",
+                    Some(2),
+                    [0.5, 0.0, 0.0],
+                    [0.1, 0.0, 0.0],
+                    [2.0, 1.0, 1.0],
+                ),
+                (
+                    "LinkB",
+                    Some(3),
+                    [0.25, 0.0, 0.0],
+                    [0.0, -0.2, 0.0],
+                    [1.0, 2.0, 1.0],
+                ),
+                (
+                    "LeafY",
+                    Some(4),
+                    [0.0, 0.5, 0.0],
+                    [0.0, 0.0, 0.0],
+                    [1.0, 1.0, 2.0],
+                ),
+            ],
+            reparent: (2, 1),
+            grandchild: Some(5),
+            door_accepts: true,
+            dimensionless_ok: false,
+            position_class: "macro",
+            analytic: Some((1000.0, 1e-5, None)),
+        });
+        // Row 16 — the large-translation grid arm (k = 2⁴⁰): the
+        // door's chain-sum is grid-exact and accepts; the
+        // reconstruction's DIMENSIONLESS legs stay at the noise floor
+        // while its ABSOLUTE position leg reads the recorded
+        // ulp-of-coordinates class (~1e6) on a dimensionless-clean
+        // construction — the trial's one expects false refusal under
+        // the absolute position class, and the relative form (measured
+        // here) is the remedy shape #327 recorded. The classification
+        // is pinned, never proposed.
+        let k40 = 2.0f32.powi(40);
+        rows.push(D3RecRow {
+            name: "large-translations-2p40",
+            spec: vec![
+                (
+                    "OldParent",
+                    None,
+                    [10.0 * k40, -5.0 * k40, 3.0 * k40],
+                    [0.3, 0.4, 0.5],
+                    [1.0; 3],
+                ),
+                (
+                    "NewParent",
+                    None,
+                    [10.0 * k40, -5.0 * k40, 3.0 * k40],
+                    [0.3, 0.4, 0.5],
+                    [2.0 * k40, 2.0 * k40, 2.0 * k40],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25 * k40, 0.5 * k40, -1.5 * k40],
+                    [0.2, 0.3, 0.4],
+                    [1.0; 3],
+                ),
+            ],
+            reparent: (2, 1),
+            grandchild: None,
+            door_accepts: true,
+            dimensionless_ok: true,
+            position_class: "artifact",
+            analytic: None,
+        });
+        // Row 17 — the author1-d cancellation class (the witness's own
+        // coordinates): the door's f32 cancellation at the 1e5–1e6
+        // magnitudes crosses the ratified tolerance and REFUSES
+        // (installing nothing); the reconstruction's dimensionless
+        // legs stay clean (no rotation, no shear — a pure translation
+        // geometry). The door binds; the reconstruction adds nothing —
+        // the ratified behavior, re-proven at this head, never relaxed.
+        rows.push(D3RecRow {
+            name: "large-translations-cancellation",
+            spec: vec![
+                (
+                    "NewParent",
+                    None,
+                    [-424_124.5, 0.0, 0.0],
+                    [0.0; 3],
+                    [1.0; 3],
+                ),
+                ("Child", None, [458_890.6, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+            ],
+            reparent: (1, 0),
+            grandchild: None,
+            door_accepts: false,
+            dimensionless_ok: true,
+            position_class: "door-parity",
+            analytic: None,
+        });
+        rows
+    }
+
+    /// The service-built scene for one verdict-matrix row: every
+    /// object created, the non-target edges attached (the setup
+    /// attaches asserted accepted), rotation/scale authored, and the
+    /// post-setup readable state (the model side composes over the
+    /// READ-BACK locals — the alignment is by construction, never by
+    /// hand-computed offsets). The op under test is NOT run here — the
+    /// caller runs it and reads the verdict (the door's own).
+    struct D3RecDoorScene {
+        service: ProjectService,
+        root: std::path::PathBuf,
+        ids: Vec<u64>,
+    }
+
+    impl D3RecDoorScene {
+        fn new(row: &D3RecRow) -> Self {
+            let root = scratch_root();
+            let dir = root.join("project");
+            let mut service = ProjectService::create(&dir).unwrap();
+            let mut ids = Vec::with_capacity(row.spec.len());
+            for (name, _, translation, _, _) in &row.spec {
+                ids.push(
+                    service
+                        .create_object((*name).to_owned(), *translation)
+                        .unwrap(),
+                );
+            }
+            for (index, (_, _, _, rotation, scale)) in row.spec.iter().enumerate() {
+                service.set_object_rotation(ids[index], *rotation).unwrap();
+                service.set_object_scale(ids[index], *scale).unwrap();
+            }
+            // The setup attaches: every edge EXCEPT the op under test
+            // (the reparented child's own spec edge is p_old — the
+            // setup attach that brings the row to its pre-op state).
+            for (index, (_, parent, _, _, _)) in row.spec.iter().enumerate() {
+                if let Some(parent) = parent {
+                    service
+                        .set_object_parent(ids[index], Some(ids[*parent]))
+                        .unwrap_or_else(|error| {
+                            panic!("row {} setup attach {index}: {error}", row.name)
+                        });
+                }
+            }
+            // The local normalization: the setup attaches preserve
+            // WORLD (the door's own law — an attached object's current
+            // world becomes its new local by recompute), so the tree's
+            // locals would ride the attach order, not the spec. The
+            // value door rewrites each LOCAL to the spec triple — the
+            // row's construction becomes IDENTICAL to the hand-built
+            // scene the study pins (structure from the attaches,
+            // locals from the value operation). The read-back assert
+            // is the alignment's own proof.
+            for (index, (_, _, translation, _, _)) in row.spec.iter().enumerate() {
+                service
+                    .move_object(ids[index], *translation)
+                    .unwrap_or_else(|error| {
+                        panic!("row {} local normalize {index}: {error}", row.name)
+                    });
+                assert_eq!(
+                    service.object_with(ids[index]).unwrap().translation,
+                    *translation,
+                    "row {} object {index}: the spec local is durable",
+                    row.name
+                );
+            }
+            Self { service, root, ids }
+        }
+
+        fn objects(&self) -> &[SceneObject] {
+            self.service.objects()
+        }
+
+        fn id(&self, spec_index: usize) -> u64 {
+            self.ids[spec_index]
+        }
+
+        fn finish(self) {
+            self.service.close().unwrap();
+            fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    /// WITNESS (the D3 wave-2 lane — TRIAL leg three: the study's
+    /// digits through THIS lane's harness): the isolated
+    /// reconstruction must reproduce every figure #327 RECORDED
+    /// (DECISIONS D3-REPARENT-DIAGNOSTICS) — the owner's witness
+    /// (local shear 0.01, ori 0.995, scale 9.05, position ~0), the
+    /// uniform corridor's recorded set (pos 9.536743e-7, ori/scale
+    /// 1.7881393e-7, shear 3.3350048e-8), the (2,1,1)×45° boundary
+    /// (ori 2.5989324e-1, scale 2.5000006e-1), and both descendant
+    /// cells (X exact position with the linear breakage verbatim; Y
+    /// 4.999495). The recorded figures are the study's own methodology
+    /// pins; this harness re-derives them through the scene-object
+    /// entry (the reader's shape) with the SAME hoisted metric helpers
+    /// — a fork between the two entries fails here by digit.
+    #[test]
+    fn trsexp_d3rec_harness_pins_the_study_figures() {
+        // The owner's witness through the scene entry.
+        let objects = d3rec_scene(&[
+            ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            (
+                "NewParent",
+                None,
+                [10.0, -5.0, 3.0],
+                [0.0; 3],
+                [1000.0, 1.0, 1.0],
+            ),
+            (
+                "Child",
+                Some(0),
+                [1.25, 0.5, -1.5],
+                [0.0, 0.0, 1e-5],
+                [1.0; 3],
+            ),
+        ]);
+        let mut tally = D3RecTally::default();
+        let outcome =
+            d3rec_reconstruct(&objects, 3, Some(2), &mut tally).expect("the witness composes");
+        let child = &outcome.members[0];
+        println!(
+            "TRSEXP-D3REC OWNER (scene entry): local shear={:e} | pos={:e} ori={:e} \
+             scale-abs={:e} scale-rel={:e} shear={:e} winding-ok={}",
+            outcome.local_shear,
+            child.position_abs,
+            child.orientation,
+            child.scale_abs,
+            child.scale_rel,
+            child.shear,
+            outcome.winding_ok
+        );
+        assert!(
+            (outcome.local_shear - 0.01).abs() < 1e-6
+                && (child.orientation - 0.995).abs() < 5e-4
+                && (child.scale_abs - 9.05).abs() < 5e-3
+                && child.position_abs < 1e-5
+                && outcome.winding_ok,
+            "the owner's witness must reproduce through the scene entry: shear {}, ori {}, \
+             scale {}, pos {}",
+            outcome.local_shear,
+            child.orientation,
+            child.scale_abs,
+            child.position_abs
+        );
+        // The outcome's own matrices compose consistently: the rebuilt
+        // chord's translation against the original world (the owner
+        // cell's translation preservation — S·S⁻¹ = I on the
+        // translation path — read through the stored outcome).
+        let chord_translation = crate::math::mul(&outcome.parent_q, &outcome.rebuilt)[3];
+        assert!(
+            (0..3).all(|axis| (chord_translation[axis] - outcome.world[3][axis]).abs() < 1e-3),
+            "the stored outcome's rebuilt chord must carry the original translation (the \
+             owner cell: reconstructed {:?} vs original {:?})",
+            chord_translation,
+            outcome.world[3]
+        );
+        // The uniform corridor's recorded set (the study's own
+        // integrity pin — the hoisted-helper figures through THIS
+        // entry).
+        let objects = d3rec_scene(&[
+            (
+                "OldParent",
+                None,
+                [10.0, -5.0, 3.0],
+                [0.3, 0.4, 0.5],
+                [1.0; 3],
+            ),
+            (
+                "NewParent",
+                None,
+                [10.0, -5.0, 3.0],
+                [0.3, 0.4, 0.5],
+                [2.0; 3],
+            ),
+            (
+                "Child",
+                Some(0),
+                [1.25, 0.5, -1.5],
+                [0.2, 0.3, 0.4],
+                [1.0; 3],
+            ),
+        ]);
+        let mut tally = D3RecTally::default();
+        let outcome =
+            d3rec_reconstruct(&objects, 3, Some(2), &mut tally).expect("the corridor composes");
+        let child = &outcome.members[0];
+        println!(
+            "TRSEXP-D3REC UNIFORM CORRIDOR (scene entry): pos={:e} ori={:e} scale-abs={:e} \
+             scale-rel={:e} shear={:e}",
+            child.position_abs, child.orientation, child.scale_abs, child.scale_rel, child.shear
+        );
+        assert!(
+            (child.position_abs - 9.536743e-7).abs() < 1e-9
+                && (child.orientation - 1.7881393e-7).abs() < 1e-9
+                && (child.scale_abs - 1.7881393e-7).abs() < 1e-9
+                && (child.shear - 3.3350048e-8).abs() < 1e-9,
+            "the uniform corridor's recorded figures must reproduce through the scene \
+             entry to the ulp (pos {}, ori {}, scale {}, shear {})",
+            child.position_abs,
+            child.orientation,
+            child.scale_abs,
+            child.shear
+        );
+        // The (2,1,1)×45° boundary (the study's second integrity pin).
+        let objects = d3rec_scene(&[
+            ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            (
+                "NewParent",
+                None,
+                [10.0, -5.0, 3.0],
+                [0.0; 3],
+                [2.0, 1.0, 1.0],
+            ),
+            (
+                "Child",
+                Some(0),
+                [1.25, 0.5, -1.5],
+                [0.0, 0.0, std::f32::consts::FRAC_PI_4],
+                [1.0; 3],
+            ),
+        ]);
+        let mut tally = D3RecTally::default();
+        let outcome =
+            d3rec_reconstruct(&objects, 3, Some(2), &mut tally).expect("the boundary composes");
+        let child = &outcome.members[0];
+        assert!(
+            (child.orientation - 2.5989324e-1).abs() < 1e-6
+                && (child.scale_abs - 2.5000006e-1).abs() < 1e-6,
+            "the (2,1,1)×45° boundary must reproduce the recorded figures (ori {}, scale {})",
+            child.orientation,
+            child.scale_abs
+        );
+        // Both descendant cells (the owner's construction with the
+        // grandchild): X exact position with the linear verbatim; Y
+        // the 4.999495 swing (the owner's rerun digit, tolerance the
+        // derivation slack — the study's own pin was the >1.0
+        // inequality; the lane pins the digit with the record's own
+        // 2e-3 documented slack).
+        for (offset, expected_position, macroscopic) in [
+            ([0.5, 0.0, 0.0], 0.0f32, false),
+            ([0.0, 0.5, 0.0], 4.999_495f32, true),
+        ] {
+            let objects = d3rec_scene(&[
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [1000.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, 1e-5],
+                    [1.0; 3],
+                ),
+                ("Grandchild", Some(2), offset, [0.0; 3], [1.0; 3]),
+            ]);
+            let mut tally = D3RecTally::default();
+            let outcome = d3rec_reconstruct(&objects, 3, Some(2), &mut tally)
+                .expect("the descendants compose");
+            let grandchild = &outcome.members[1];
+            let child = &outcome.members[0];
+            println!(
+                "TRSEXP-D3REC DESCENDANT {offset:?} (scene entry): pos={:e} ori={:e} \
+                 scale-abs={:e} (child pos={:e} ori={:e})",
+                grandchild.position_abs,
+                grandchild.orientation,
+                grandchild.scale_abs,
+                child.position_abs,
+                child.orientation
+            );
+            if macroscopic {
+                assert!(
+                    (grandchild.position_abs - expected_position).abs() < 2e-3
+                        && (grandchild.orientation - child.orientation).abs() < 1e-6,
+                    "the Y-offset descendant must read the recorded {} within the \
+                     derivation slack (measured {}, the child's own ori {})",
+                    expected_position,
+                    grandchild.position_abs,
+                    child.orientation
+                );
+            } else {
+                assert!(
+                    grandchild.position_abs < 1e-5
+                        && (grandchild.orientation - child.orientation).abs() < 1e-6
+                        && (grandchild.scale_abs - child.scale_abs).abs() < 1e-6,
+                    "the X-offset descendant: the position stays exact ({}) while the \
+                     linear breakage compounds verbatim (ori {} vs {})",
+                    grandchild.position_abs,
+                    grandchild.orientation,
+                    child.orientation
+                );
+            }
+        }
+        // The exactly-zero classes: the quarter turn and the clean
+        // reflection read EXACTLY 0 on the dimensionless legs (the
+        // study's own recorded fact, re-proven through this entry).
+        for (name, new_parent_scale, child_rotation) in [
+            ("quarter-turn", [1.0f32; 3], [0.0f32; 3]),
+            ("reflection", [-2.0f32, 1.0, 1.0], [0.0f32; 3]),
+        ] {
+            let rotation = if name == "quarter-turn" {
+                [0.0, std::f32::consts::FRAC_PI_2, 0.0]
+            } else {
+                child_rotation
+            };
+            let objects = d3rec_scene(&[
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    rotation,
+                    new_parent_scale,
+                ),
+                ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+            ]);
+            let mut tally = D3RecTally::default();
+            let outcome =
+                d3rec_reconstruct(&objects, 3, Some(2), &mut tally).expect("the class composes");
+            let child = &outcome.members[0];
+            println!(
+                "TRSEXP-D3REC {name} (scene entry): ori={:e} scale-abs={:e} shear={:e} \
+                 pos={:e}",
+                child.orientation, child.scale_abs, child.shear, child.position_abs
+            );
+            assert!(
+                child.orientation == 0.0 && child.scale_abs == 0.0 && child.shear == 0.0,
+                "the {name} must read EXACTLY 0 on the dimensionless legs (the recorded \
+                 fact): ori {}, scale {}, shear {}",
+                child.orientation,
+                child.scale_abs,
+                child.shear
+            );
+            assert!(child.position_abs < 1e-3);
+        }
+    }
+
+    /// MEASUREMENT (the D3 wave-2 lane — TRIAL leg one: the SECOND
+    /// implementation): every case family's rebuilt/original chord pair
+    /// read through the independent comparator (Frobenius orientation,
+    /// raw-dot scale norms, distance-identity shear cosines) must agree
+    /// with the primary path within the stated tolerances, and the two
+    /// norms' own inequality (cellmax ≤ fro ≤ 3·cellmax) must hold —
+    /// the methodology-fork catcher (the #327 record's two-shear-forms
+    /// cautionary tale). The families: the owner's witness, the clean
+    /// reflection, the quarter turn, the anisotropic quarter turn, the
+    /// gimbal poles and crossings, the near-threshold cells, the
+    /// k = 2⁴⁰ unit arm, and the deep mixed ladder.
+    #[test]
+    fn trsexp_d3rec_second_pass_agrees_on_every_family() {
+        let agree = |name: &str, rebuilt: &crate::math::Mat4, original: &crate::math::Mat4| {
+            let second = d3rec_second_pass(rebuilt, original);
+            let cellmax = trs_cell_max(
+                &trs_normalize_columns(rebuilt),
+                &trs_normalize_columns(original),
+            );
+            let position = (0..3)
+                .map(|axis| (rebuilt[3][axis] - original[3][axis]).abs())
+                .fold(0.0f32, f32::max);
+            let column =
+                |m: &crate::math::Mat4, index: usize| [m[index][0], m[index][1], m[index][2]];
+            let mut scale_rel = 0.0f32;
+            for index in 0..3 {
+                let rebuilt_norm = scale_safe_norm(&column(rebuilt, index));
+                let world_norm = scale_safe_norm(&column(original, index));
+                scale_rel = scale_rel
+                    .max((rebuilt_norm - world_norm).abs() / world_norm.max(f32::MIN_POSITIVE));
+            }
+            let shear = trs_world_shear_between(rebuilt, original);
+            println!(
+                "TRSEXP-D3REC SECOND-PASS {name}: pos {position:e} vs {:e} | ori(fro) {:e} \
+                 vs cellmax {:e} | scale-rel {:e} vs {:e} | shear(dist) {:e} vs {:e}",
+                second[0], second[1], cellmax, second[2], scale_rel, second[3], shear
+            );
+            // The norms' own inequality: cellmax ≤ fro ≤ 3·cellmax —
+            // asserted per normalization route whenever the signal
+            // clears the cross-route noise. The 2⁴⁰ arm MEASURED the
+            // fork: at the noise floor the ulp-of-coordinates enters
+            // EACH route's own normalization (~1e-7 at these units —
+            // the study's units finding), and the ℓ2-vs-ℓ∞ comparison
+            // is noise-vs-noise (fro 1.07e-7 vs cellmax 1.79e-7 —
+            // both clean); below the floor the contract is that both
+            // readings stay under the anchor, which is the property
+            // the bounds read.
+            if cellmax >= 1e-6 {
+                assert!(
+                    second[1] >= cellmax * (1.0 - 1e-6) && second[1] <= 3.0 * cellmax + 1e-6,
+                    "the {name}: the Frobenius orientation {:e} must sit within the two \
+                     norms' inequality against the cell-max {:e}",
+                    second[1],
+                    cellmax
+                );
+            } else {
+                assert!(
+                    second[1] < 1e-3 && cellmax < 1e-3,
+                    "the {name}: below the cross-route noise floor both orientation \
+                     readings must stay clean (fro {:e} vs cellmax {:e})",
+                    second[1],
+                    cellmax
+                );
+            }
+            assert!(
+                (second[0] - position).abs() < 1e-6 + 1e-6 * position,
+                "the {name}: the position legs diverge ({} vs {})",
+                second[0],
+                position
+            );
+            assert!(
+                (second[2] - scale_rel).abs() < 1e-5 + 1e-5 * scale_rel,
+                "the {name}: the scale legs diverge beyond the raw-dot vs max-abs ulp slack \
+                 ({} vs {})",
+                second[2],
+                scale_rel
+            );
+            assert!(
+                (second[3] - shear).abs() < 1e-5,
+                "the {name}: the shear legs diverge beyond the distance-vs-dot cosine slack \
+                 ({} vs {})",
+                second[3],
+                shear
+            );
+        };
+        // The trial scene families (the same constructions the matrix
+        // battery and the verdict rows read).
+        let families: Vec<(&'static str, Vec<D3RecSpecRow>)> = vec![
+            (
+                "owner-witness",
+                vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0; 3],
+                        [1000.0, 1.0, 1.0],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.0, 0.0, 1e-5],
+                        [1.0; 3],
+                    ),
+                    ("Grandchild", Some(2), [0.0, 0.5, 0.0], [0.0; 3], [1.0; 3]),
+                ],
+            ),
+            (
+                "clean-reflection",
+                vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0; 3],
+                        [-2.0, 1.0, 1.0],
+                    ),
+                    ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+                ],
+            ),
+            (
+                "quarter-turn-anisotropic",
+                vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0, std::f32::consts::FRAC_PI_2, 0.0],
+                        [2.0, 1.0, 1.0],
+                    ),
+                    ("Child", Some(0), [1.25, 0.5, -1.5], [0.0; 3], [1.0; 3]),
+                ],
+            ),
+            (
+                "gimbal-pole-crossing",
+                vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    ("NewParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [std::f32::consts::FRAC_PI_2 + 1e-3, 0.3, 0.4],
+                        [1.0; 3],
+                    ),
+                ],
+            ),
+            (
+                "near-threshold-x-1.1e-3",
+                vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0; 3],
+                        [1000.0, 1.0, 1.0],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.0, 0.0, 1.1e-6],
+                        [1.0; 3],
+                    ),
+                ],
+            ),
+            ("units-2p40", {
+                let k = 2.0f32.powi(40);
+                vec![
+                    (
+                        "OldParent",
+                        None,
+                        [10.0 * k, -5.0 * k, 3.0 * k],
+                        [0.3, 0.4, 0.5],
+                        [1.0; 3],
+                    ),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0 * k, -5.0 * k, 3.0 * k],
+                        [0.3, 0.4, 0.5],
+                        [2.0 * k, 2.0 * k, 2.0 * k],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25 * k, 0.5 * k, -1.5 * k],
+                        [0.2, 0.3, 0.4],
+                        [1.0; 3],
+                    ),
+                ]
+            }),
+            (
+                "deep-mixed-ladder",
+                vec![
+                    ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                    (
+                        "NewParent",
+                        None,
+                        [10.0, -5.0, 3.0],
+                        [0.0; 3],
+                        [1000.0, 1.0, 1.0],
+                    ),
+                    (
+                        "Child",
+                        Some(0),
+                        [1.25, 0.5, -1.5],
+                        [0.0, 0.0, 1e-5],
+                        [1.0; 3],
+                    ),
+                    (
+                        "LinkA",
+                        Some(2),
+                        [0.5, 0.0, 0.0],
+                        [0.1, 0.0, 0.0],
+                        [2.0, 1.0, 1.0],
+                    ),
+                    (
+                        "LinkB",
+                        Some(3),
+                        [0.25, 0.0, 0.0],
+                        [0.0, -0.2, 0.0],
+                        [1.0, 2.0, 1.0],
+                    ),
+                    (
+                        "LeafY",
+                        Some(4),
+                        [0.0, 0.5, 0.0],
+                        [0.0, 0.0, 0.0],
+                        [1.0, 1.0, 2.0],
+                    ),
+                ],
+            ),
+        ];
+        for (name, spec) in &families {
+            let objects = d3rec_scene(spec);
+            let mut tally = D3RecTally::default();
+            let outcome = d3rec_reconstruct(&objects, 3, Some(2), &mut tally)
+                .unwrap_or_else(|| panic!("the {name} family composes"));
+            for member in &outcome.members {
+                agree(
+                    &format!("{name}/member-{}", member.member),
+                    &member.rebuilt_chord,
+                    &member.original_chord,
+                );
+            }
+        }
+    }
+
+    /// MEASUREMENT (the D3 wave-2 lane — TRIAL leg two: the CLOSED
+    /// FORM): the sheared class's readings must match the analytic
+    /// amplification law derived from the construction's own
+    /// parameters — the owner's cell digit-for-digit within the
+    /// derivation slack, the whole near-threshold x-grid, and the
+    /// Y-offset grandchild's swing law. A methodology fork (the wrong
+    /// shear form, a mis-scoped member set, a wrong frame) moves the
+    /// readings off the law and fails here by row — the comparator is
+    /// CLOSED-FORM, sharing no arithmetic with the matrix path.
+    #[test]
+    fn trsexp_d3rec_the_analytic_law_gates_the_sheared_class() {
+        // The near-threshold x-grid at three ratios (the study's grid
+        // law extended across the anchor): x = θ·R; the orientation
+        // saturates at x/√(1+x²), the scale at √(1+x²) − 1.
+        for (ratio, theta) in [
+            (10.0f32, 1e-4),
+            (100.0, 1e-5),
+            (1000.0, 1e-6),
+            (1000.0, 1.1e-6),
+            (1000.0, 2e-6),
+        ] {
+            let objects = d3rec_scene(&[
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewParent",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [ratio, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, theta],
+                    [1.0; 3],
+                ),
+            ]);
+            let mut tally = D3RecTally::default();
+            let outcome =
+                d3rec_reconstruct(&objects, 3, Some(2), &mut tally).expect("the law cell composes");
+            let child = &outcome.members[0];
+            let law = d3rec_analytic_roll_law(ratio, theta, None);
+            let shear_law = d3rec_analytic_local_shear(ratio, theta);
+            let x = theta * ratio;
+            println!(
+                "TRSEXP-D3REC LAW ratio={ratio:e} theta={theta:e} (x={x:e}): measured ori={:e} \
+                 scale-abs={:e} vs analytic {} / {} | measured local shear={:e} vs exact \
+                 shear-law {shear_law:e} (the θR idealization {x:e})",
+                child.orientation, child.scale_abs, law[0], law[1], outcome.local_shear
+            );
+            // The exact chain and the measured path differ only by
+            // accumulation order (~1e-7 at these cells): the tolerance
+            // is 1e-5 absolute + 1e-5 relative — 100× room, four orders
+            // below the smallest measured signal (9.9e-4).
+            assert!(
+                (child.orientation - law[0]).abs() < 1e-5 + 1e-5 * law[0]
+                    && (child.scale_abs - law[1]).abs() < 1e-5 + 1e-5 * law[1],
+                "the law cell ratio={ratio:e} θ={theta:e}: the measured ori {} / scale {} \
+                 must sit on the analytic {} / {} within the derivation slack",
+                child.orientation,
+                child.scale_abs,
+                law[0],
+                law[1]
+            );
+            // The local shear reads the EXACT closed-form law (the
+            // θR idealization's own (1 − 1/R²) correction included —
+            // measured −1% at ratio 10, the study's own grid row
+            // "x = 1e-3 → ori 9.9e-4" carrying it); the slack names
+            // the f32 composition noise at these magnitudes (≤ 1e-6
+            // measured at the witness cell) with 4x room — still four
+            // orders below the smallest cell signal.
+            assert!(
+                (outcome.local_shear - shear_law).abs() < 4e-6 + 1e-5 * x,
+                "the local shear at ratio={ratio:e} θ={theta:e} must read the exact law \
+                 {shear_law:e} (the θR idealization {x:e} corrected) — measured {}",
+                outcome.local_shear
+            );
+        }
+        // The Y-offset grandchild's swing law (the owner's rerun cell):
+        // radius × ‖(R sin ρ − θ, cos ρ − 1, 0)‖ with ρ ≈ θR.
+        let objects = d3rec_scene(&[
+            ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            (
+                "NewParent",
+                None,
+                [10.0, -5.0, 3.0],
+                [0.0; 3],
+                [1000.0, 1.0, 1.0],
+            ),
+            (
+                "Child",
+                Some(0),
+                [1.25, 0.5, -1.5],
+                [0.0, 0.0, 1e-5],
+                [1.0; 3],
+            ),
+            ("Grandchild", Some(2), [0.0, 0.5, 0.0], [0.0; 3], [1.0; 3]),
+        ]);
+        let mut tally = D3RecTally::default();
+        let outcome =
+            d3rec_reconstruct(&objects, 3, Some(2), &mut tally).expect("the swing composes");
+        let grandchild = &outcome.members[1];
+        let law = d3rec_analytic_roll_law(1000.0, 1e-5, Some(0.5));
+        println!(
+            "TRSEXP-D3REC LAW Y-SWING: measured {:e} vs analytic {:e} (the recorded \
+             4.999495e0)",
+            grandchild.position_abs, law[2]
+        );
+        // The exact chain and the measured path differ only by
+        // accumulation order (~1e-7 at the owner cell); the 2e-3
+        // documented slack carries 20× room and still catches any fork
+        // (a wrong variable reads 0.005 or ≥ 10 — this lane's own first
+        // misread of the law measured exactly that fork, three orders
+        // off).
+        assert!(
+            (grandchild.position_abs - law[2]).abs() < 2e-3
+                && (grandchild.position_abs - 4.999_495).abs() < 2e-3,
+            "the Y-swing must sit on the analytic law ({}) AND the recorded 4.999495 \
+             (measured {})",
+            law[2],
+            grandchild.position_abs
+        );
+        // The x_w = 1e-3 cell IS the admitted damage ceiling (the
+        // study's corridor property): the orientation reads
+        // 9.999995e-4 — BELOW the anchor, the harm class the ratified
+        // tolerance itself admits.
+        let objects = d3rec_scene(&[
+            ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            (
+                "NewParent",
+                None,
+                [10.0, -5.0, 3.0],
+                [0.0; 3],
+                [1000.0, 1.0, 1.0],
+            ),
+            (
+                "Child",
+                Some(0),
+                [1.25, 0.5, -1.5],
+                [0.0, 0.0, 1e-9],
+                [1.0; 3],
+            ),
+        ]);
+        let mut tally = D3RecTally::default();
+        let outcome =
+            d3rec_reconstruct(&objects, 3, Some(2), &mut tally).expect("the ceiling composes");
+        let child = &outcome.members[0];
+        println!(
+            "TRSEXP-D3REC ADMITTED-CEILING x_w=1e-3: ori={:e} (< the 1e-3 anchor by {})",
+            child.orientation,
+            D3REC_ANCHOR - child.orientation
+        );
+        assert!(
+            child.orientation < D3REC_ANCHOR && child.orientation > 0.9e-3,
+            "the x_w = 1e-3 cell must read just under the anchor (the study's first admitted \
+             damaged cell: measured {})",
+            child.orientation
+        );
+    }
+
+    /// MEASUREMENT (the D3 wave-2 lane — THE VERDICT MATRIX): every
+    /// case-list row run through BOTH the LIVE op (the real
+    /// `set_object_parent` on a real service — the doors' own verdicts,
+    /// their own atomicity, never re-implemented) and the isolated
+    /// reconstruction (the same scene read back, the same members).
+    /// The classification per row: CATCH (the reconstruction refuses a
+    /// real damage the translation-only door cannot see — the x-law
+    /// or the descendant geometry confirms), BOTH-ACCEPT (legitimate,
+    /// both verdicts clean), DOOR-BINDING (the door's ratified absolute
+    /// position class refuses at the cancellation magnitudes; the
+    /// reconstruction's dimensionless legs stay clean), POSITION-
+    /// ARTIFACT (the absolute position leg fires on a dimensionless-
+    /// clean construction — #327's recorded ulp-of-coordinates finding;
+    /// the relative form passes). A FALSE REFUSAL is any row where the
+    /// reconstruction refuses while the door accepts AND no real damage
+    /// exists — the matrix pins the expected verdicts so any head that
+    /// moves one fails HERE by name (the return-for-review contract:
+    /// nothing here changes the live path).
+    #[test]
+    fn trsexp_d3rec_case_list_verdict_matrix() {
+        for row in d3rec_case_rows() {
+            let mut scene = D3RecDoorScene::new(&row);
+            let (child_index, new_parent_index) = row.reparent;
+            let child_id = scene.id(child_index);
+            let new_parent_id = scene.id(new_parent_index);
+            // The pre-op state: the model side composes over the
+            // READ-BACK locals (the alignment by construction).
+            let pre_op = scene.objects().to_vec();
+            let mut tally = D3RecTally::default();
+            let reconstruction =
+                d3rec_reconstruct(&pre_op, child_id, Some(new_parent_id), &mut tally);
+            // The op under test — the LIVE door, the real seams.
+            let door = scene
+                .service
+                .set_object_parent(child_id, Some(new_parent_id));
+            let door_accepts = door.is_ok();
+            let refusal = door.err().map(|error| error.to_string());
+            // The door's atomicity, re-proven on the refusal rows: a
+            // refused op installs NEITHER field, bit-exact.
+            if !door_accepts {
+                let after = scene
+                    .service
+                    .object_with(child_id)
+                    .expect("the object survives the refusal");
+                assert_eq!(
+                    after.parent,
+                    pre_op
+                        .iter()
+                        .find(|object| object.id == child_id)
+                        .and_then(|object| object.parent),
+                    "row {}: the refused op installed nothing (the parent)",
+                    row.name
+                );
+                assert_eq!(
+                    after.translation.map(f32::to_bits),
+                    pre_op
+                        .iter()
+                        .find(|object| object.id == child_id)
+                        .map(|object| object.translation.map(f32::to_bits))
+                        .expect("the pre-op object"),
+                    "row {}: the refused op installed nothing (the local)",
+                    row.name
+                );
+            }
+            // The reconstruction's verdict under the anchor.
+            let dimensionless_failing = |member: &D3RecMember| {
+                member.orientation > D3REC_ANCHOR
+                    || member.scale_rel > D3REC_ANCHOR
+                    || member.shear > D3REC_ANCHOR
+            };
+            let outcome = reconstruction.expect("the trial row composes (non-singular chains)");
+            let dimensionless_ok = outcome
+                .members
+                .iter()
+                .all(|member| !dimensionless_failing(member));
+            let position_verdicts: Vec<(&u64, f32, f32)> = outcome
+                .members
+                .iter()
+                .map(|member| (&member.member, member.position_abs, member.position_rel))
+                .collect();
+            let absolute_position_ok = position_verdicts
+                .iter()
+                .all(|(_, absolute, _)| *absolute <= D3REC_ANCHOR);
+            let relative_position_ok = position_verdicts
+                .iter()
+                .all(|(_, _, relative)| *relative <= D3REC_ANCHOR);
+            // The grandchild's cell when the row carries one.
+            if let Some(grandchild_index) = row.grandchild {
+                let grandchild_id = scene.id(grandchild_index);
+                let member = outcome
+                    .members
+                    .iter()
+                    .find(|member| member.member == grandchild_id)
+                    .expect("the member set covers the grandchild (the door's own scope)");
+                match row.position_class {
+                    "macro" => assert!(
+                        member.position_abs > 1.0,
+                        "row {}: the member must swing macroscopically (measured {})",
+                        row.name,
+                        member.position_abs
+                    ),
+                    "exact" => assert!(
+                        member.position_abs < 1e-3,
+                        "row {}: the grandchild's position must stay exact (measured {})",
+                        row.name,
+                        member.position_abs
+                    ),
+                    _ => {}
+                }
+            }
+            // The analytic confirmation (the CATCH class's teeth).
+            if let Some((ratio, theta, radius)) = row.analytic {
+                let law = d3rec_analytic_roll_law(ratio, theta, radius);
+                let child = &outcome.members[0];
+                assert!(
+                    (child.orientation - law[0]).abs() < 1e-4 + 1e-4 * law[0],
+                    "row {}: the child's orientation {} must sit on the analytic law {} \
+                     (x = θR = {})",
+                    row.name,
+                    child.orientation,
+                    law[0],
+                    theta * ratio
+                );
+            }
+            // THE CLASSIFICATION (pinned per row — the trial's return).
+            let classification = if !door_accepts {
+                assert!(
+                    row.dimensionless_ok,
+                    "row {}: a door-binding row must leave the dimensionless legs clean",
+                    row.name
+                );
+                "DOOR-BINDING"
+            } else if !dimensionless_ok {
+                "CATCH"
+            } else if !absolute_position_ok && relative_position_ok {
+                "POSITION-ARTIFACT"
+            } else {
+                "BOTH-ACCEPT"
+            };
+            println!(
+                "TRSEXP-D3REC MATRIX {}: door={} reconstruction-dimensionless-ok={} \
+                 position(abs/rel ok)={}/{} class={}",
+                row.name,
+                door_accepts,
+                dimensionless_ok,
+                absolute_position_ok,
+                relative_position_ok,
+                classification
+            );
+            for member in &outcome.members {
+                println!(
+                    "TRSEXP-D3REC MATRIX {} member {}: pos-abs={:e} pos-rel={:e} \
+                     ori={:e} scale-rel={:e} shear={:e} failing={:?}",
+                    row.name,
+                    member.member,
+                    member.position_abs,
+                    member.position_rel,
+                    member.orientation,
+                    member.scale_rel,
+                    member.shear,
+                    d3rec_bound_verdict(member)
+                );
+            }
+            assert_eq!(
+                door_accepts, row.door_accepts,
+                "row {}: the LIVE door's verdict moved ({} — {:?})",
+                row.name, door_accepts, refusal
+            );
+            assert_eq!(
+                dimensionless_ok, row.dimensionless_ok,
+                "row {}: the reconstruction's dimensionless verdict moved",
+                row.name
+            );
+            match row.position_class {
+                "artifact" => assert!(
+                    !absolute_position_ok && relative_position_ok,
+                    "row {}: the absolute position class must fire on a dimensionless-clean \
+                     construction while the relative form passes (abs ok {}, rel ok {})",
+                    row.name,
+                    absolute_position_ok,
+                    relative_position_ok
+                ),
+                "macro" => assert!(
+                    !absolute_position_ok,
+                    "row {}: the macro displacement must fire the absolute position class",
+                    row.name
+                ),
+                "door-parity" => assert!(
+                    !absolute_position_ok && relative_position_ok,
+                    "row {}: the reconstruction's absolute position leg must fire in the \
+                     door's own cancellation class (the recompute and the rebuild carry \
+                     the same f32 rounding at these magnitudes) while the relative form \
+                     passes (abs ok {}, rel ok {})",
+                    row.name,
+                    absolute_position_ok,
+                    relative_position_ok
+                ),
+                _ => assert!(
+                    absolute_position_ok,
+                    "row {}: the position must stay within the ratified absolute class",
+                    row.name
+                ),
+            }
+            assert!(
+                outcome.members.iter().all(|member| member.winding_ok),
+                "row {}: the sign-winding rule must survive the saved form on every member",
+                row.name
+            );
+            scene.finish();
+        }
+        // The false-refusal census (the charter's item 4, answered):
+        // across the whole matrix the ONLY reconstruction refusal the
+        // door accepts WITHOUT real damage is the POSITION-ARTIFACT
+        // class — #327's recorded units finding, re-measured; the
+        // relay names it. Every other refused row carries analytic
+        // confirmation (the x-law or the macro swing geometry).
+        let rows = d3rec_case_rows();
+        let artifacts = rows
+            .iter()
+            .filter(|row| row.position_class == "artifact")
+            .count();
+        assert_eq!(
+            artifacts, 1,
+            "the false-refusal census: exactly one artifact row (the k = 2⁴⁰ arm)"
+        );
+    }
+
+    /// MEASUREMENT (the D3 wave-2 lane — the gimbal pole crossings):
+    /// #327 measured the singularities' INSIDE neighbours; the wave-2
+    /// extension crosses the poles themselves (π/2 ± 1e-3 and ±2e-3 —
+    /// the antipodal Euler identity must carry the reconstruction
+    /// through). Every row must read the same noise floor as the
+    /// study's recorded singularity cells (~2e-7 class) — a pole
+    /// crossing that reads above the anchor is a FALSE-REFUSAL class
+    /// the relay must name (the trial's own boundary: this battery is
+    /// where such a class would first surface, red, by name).
+    #[test]
+    fn trsexp_d3rec_gimbal_pole_crossings_hold_the_noise_floor() {
+        let mut worst = 0.0f32;
+        for (name, pitch) in [
+            ("+pi/2", std::f32::consts::FRAC_PI_2),
+            ("-pi/2", -std::f32::consts::FRAC_PI_2),
+            ("+pi/2-1e-3", std::f32::consts::FRAC_PI_2 - 1e-3),
+            ("-pi/2+1e-3", -std::f32::consts::FRAC_PI_2 + 1e-3),
+            ("+pi/2+1e-3", std::f32::consts::FRAC_PI_2 + 1e-3),
+            ("+pi/2+2e-3", std::f32::consts::FRAC_PI_2 + 2e-3),
+            ("-pi/2-2e-3", -std::f32::consts::FRAC_PI_2 - 2e-3),
+        ] {
+            let objects = d3rec_scene(&[
+                ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                ("NewParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [pitch, 0.3, 0.4],
+                    [1.0; 3],
+                ),
+            ]);
+            let mut tally = D3RecTally::default();
+            let outcome = d3rec_reconstruct(&objects, 3, Some(2), &mut tally)
+                .unwrap_or_else(|| panic!("the {name} cell composes"));
+            let child = &outcome.members[0];
+            let dimensionless = child.orientation.max(child.scale_rel).max(child.shear);
+            // The second implementation must agree at the pole too.
+            let second = d3rec_second_pass(&child.rebuilt_chord, &child.original_chord);
+            println!(
+                "TRSEXP-D3REC GIMBAL {name} (pitch={pitch:e}, yaw 0.3, roll 0.4): \
+                 dimensionless worst={dimensionless:e} (ori {:e} scale-rel {:e} shear {:e}) \
+                 | second-pass ori(fro)={:e} pos={:e}",
+                child.orientation, child.scale_rel, child.shear, second[1], second[0]
+            );
+            assert!(
+                dimensionless < 1e-3,
+                "the gimbal cell {name} must stay under the anchor — a pole crossing above \
+                 it is a false-refusal class (measured worst {dimensionless:e})",
+            );
+            assert!(
+                (second[3] - child.shear).abs() < 1e-5,
+                "the {name} cell's shear legs must agree across implementations ({} vs {})",
+                second[3],
+                child.shear
+            );
+            worst = worst.max(dimensionless);
+        }
+        println!("TRSEXP-D3REC GIMBAL worst across every pole cell: {worst:e}");
+        assert!(worst < 1e-3);
+    }
+
+    /// MEASUREMENT (the D3 wave-2 lane — the large translations): the
+    /// position class's unit-dependence measured through the scene
+    /// entry at both unit extremes — the dimensionless trio at the
+    /// noise floor everywhere (the units-invariant law), the ABSOLUTE
+    /// position class failing at k = 2⁴⁰ on the ulp-of-coordinates
+    /// reading (~1e6, #327's recorded finding) while the RELATIVE form
+    /// passes (~1e-7). The classification is the trial's headline
+    /// false-refusal finding: under an absolute position bound, a
+    /// dimensionless-clean legitimate reparent at huge units IS
+    /// refused; the remedy shape (#327 recorded it, the owner gates
+    /// it) is the relative or coordinate-scoped form — measured here,
+    /// never proposed for enforcement.
+    #[test]
+    fn trsexp_d3rec_large_translations_measure_the_position_class() {
+        for k in [2.0f32.powi(-34), 2.0f32.powi(40)] {
+            let objects = d3rec_scene(&[
+                (
+                    "OldParent",
+                    None,
+                    [10.0 * k, -5.0 * k, 3.0 * k],
+                    [0.3, 0.4, 0.5],
+                    [1.0; 3],
+                ),
+                (
+                    "NewParent",
+                    None,
+                    [10.0 * k, -5.0 * k, 3.0 * k],
+                    [0.3, 0.4, 0.5],
+                    [2.0 * k, 2.0 * k, 2.0 * k],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25 * k, 0.5 * k, -1.5 * k],
+                    [0.2, 0.3, 0.4],
+                    [1.0; 3],
+                ),
+            ]);
+            let mut tally = D3RecTally::default();
+            let outcome = d3rec_reconstruct(&objects, 3, Some(2), &mut tally)
+                .expect("the unit cell composes");
+            let child = &outcome.members[0];
+            let dimensionless = child.orientation.max(child.scale_rel).max(child.shear);
+            println!(
+                "TRSEXP-D3REC UNITS k={k:e}: dimensionless={dimensionless:e} pos-abs={:e} \
+                 pos-rel={:e}",
+                child.position_abs, child.position_rel
+            );
+            // The dimensionless trio: the units-invariant law at every
+            // unit (the study's corridor figure re-measured).
+            assert!(
+                dimensionless < 1e-3,
+                "the k={k:e} cell: the dimensionless figures must stay at the noise floor \
+                 (measured {dimensionless:e})"
+            );
+            if k < 1.0 {
+                assert!(
+                    child.position_abs < 1e-3 && child.position_rel < 1e-3,
+                    "the k={k:e} cell: both position forms hold at small units (abs {}, rel {})",
+                    child.position_abs,
+                    child.position_rel
+                );
+            } else {
+                // The recorded finding, re-measured: the absolute class
+                // reads the coordinate-magnitude ulp (~1.4e6 at these
+                // coordinates) while the relative form stays at ~1e-7.
+                assert!(
+                    child.position_abs > 1e5 && child.position_abs < 1e7,
+                    "the k={k:e} cell must reproduce the recorded ulp-of-coordinates class \
+                     (measured {} — the recorded 1.048576e6)",
+                    child.position_abs
+                );
+                assert!(
+                    child.position_rel < 1e-3,
+                    "the k={k:e} cell: the RELATIVE position form must pass (measured {}) — \
+                     the remedy shape #327 recorded",
+                    child.position_rel
+                );
+            }
+        }
+    }
+
+    /// MEASUREMENT (the D3 wave-2 lane — the deep nested mixed-scale
+    /// ladder): the member set's depth legs. The reparented child
+    /// carries a four-link forked ladder (mixed non-uniform scales, rotations,
+    /// translation offsets) below it; the reconstruction must (a) reach
+    /// EVERY leaf (the door's own scope), (b) keep the X-direction leaf
+    /// position-exact through the mixed chain (the column-0 law is
+    /// issuer-invariant — the spurious roll leaves column 0 intact),
+    /// (c) swing the Y-direction leaf macroscopically (the broken
+    /// column × the offsets × the issuer scales), and (d) carry finite,
+    /// bounded figures at every link (the compounding is the owner-law,
+    /// never an explosion — the figures stay under the ≤-10 class the
+    /// amplification law bounds).
+    #[test]
+    fn trsexp_d3rec_deep_nest_member_ladder() {
+        let objects = d3rec_scene(&[
+            ("OldParent", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+            (
+                "NewParent",
+                None,
+                [10.0, -5.0, 3.0],
+                [0.0; 3],
+                [1000.0, 1.0, 1.0],
+            ),
+            (
+                "Child",
+                Some(0),
+                [1.25, 0.5, -1.5],
+                [0.0, 0.0, 1e-5],
+                [1.0; 3],
+            ),
+            (
+                "LinkX",
+                Some(2),
+                [0.5, 0.0, 0.0],
+                [0.1, 0.0, 0.0],
+                [2.0, 1.0, 1.0],
+            ),
+            (
+                "LinkY",
+                Some(2),
+                [0.0, 0.5, 0.0],
+                [0.0, 0.0, 0.05],
+                [1.0, 2.0, 1.0],
+            ),
+            (
+                "DeepA",
+                Some(3),
+                [0.25, 0.0, 0.0],
+                [0.0, -0.2, 0.0],
+                [1.0, 1.0, 2.0],
+            ),
+            (
+                "DeepB",
+                Some(4),
+                [0.0, 0.25, 0.0],
+                [0.3, 0.0, 0.0],
+                [1.0, 1.0, 0.5],
+            ),
+        ]);
+        let mut tally = D3RecTally::default();
+        let outcome =
+            d3rec_reconstruct(&objects, 3, Some(2), &mut tally).expect("the ladder composes");
+        // (a) The member set: child + the four links (the forked
+        // ladder: LinkX→DeepA and LinkY→DeepB), every leaf reached.
+        assert_eq!(
+            outcome.members.len(),
+            5,
+            "the member set must cover the whole subtree (the door's own scope): {}",
+            outcome.members.len()
+        );
+        let by_member: Vec<u64> = outcome.members.iter().map(|member| member.member).collect();
+        assert_eq!(
+            by_member,
+            vec![3, 4, 5, 6, 7],
+            "the adoption order is the document's own"
+        );
+        for member in &outcome.members {
+            println!(
+                "TRSEXP-D3REC LADDER member {}: pos-abs={:e} pos-rel={:e} ori={:e} \
+                 scale-rel={:e} shear={:e} winding-ok={}",
+                member.member,
+                member.position_abs,
+                member.position_rel,
+                member.orientation,
+                member.scale_rel,
+                member.shear,
+                member.winding_ok
+            );
+            assert!(
+                member.position_abs.is_finite()
+                    && member.orientation.is_finite()
+                    && member.scale_rel.is_finite()
+                    && member.shear.is_finite()
+                    && member.winding_ok,
+                "the ladder keeps finite figures and the winding at every link (member {})",
+                member.member
+            );
+            // (d) The compounding stays on the owner-law class.
+            assert!(
+                member.orientation < 10.0 && member.scale_rel < 10.0 && member.shear < 10.0,
+                "the ladder's figures stay bounded by the amplification law's class \
+                 (member {}: ori {} scale {} shear {})",
+                member.member,
+                member.orientation,
+                member.scale_rel,
+                member.shear
+            );
+        }
+        // (b) The X-direction leaves stay position-exact through the
+        // mixed chain (column 0 untouched by the spurious roll).
+        let link_x = outcome
+            .members
+            .iter()
+            .find(|member| member.member == 4)
+            .expect("LinkX");
+        let deep_a = outcome
+            .members
+            .iter()
+            .find(|member| member.member == 6)
+            .expect("DeepA");
+        assert!(
+            link_x.position_abs < 1e-3 && deep_a.position_abs < 1e-3,
+            "the X-direction leaves must stay position-exact through the mixed chain \
+             (LinkX {}, DeepA {})",
+            link_x.position_abs,
+            deep_a.position_abs
+        );
+        // (c) The Y-direction leaves swing macroscopically (the broken
+        // column × the offsets — the member set's teeth).
+        let link_y = outcome
+            .members
+            .iter()
+            .find(|member| member.member == 5)
+            .expect("LinkY");
+        let deep_b = outcome
+            .members
+            .iter()
+            .find(|member| member.member == 7)
+            .expect("DeepB");
+        assert!(
+            link_y.position_abs > 0.5 && deep_b.position_abs > 0.5,
+            "the Y-direction leaves must swing macroscopically (LinkY {}, DeepB {}) — the \
+             translation-only door sees ZERO for every one of them",
+            link_y.position_abs,
+            deep_b.position_abs
+        );
+        // The member set's teeth: the damage reaches EVERY member — a
+        // rule bounding only the reparented object would miss the whole
+        // ladder (the study's own descendant finding, generalized: the
+        // linear breakage rides the chord into every link below).
+        for member in &outcome.members {
+            assert!(
+                member.orientation > D3REC_ANCHOR
+                    || member.scale_rel > D3REC_ANCHOR
+                    || member.shear > D3REC_ANCHOR,
+                "the ladder's damage must reach every member (member {}: ori {} scale-rel {} \
+                 shear {} — all under the anchor: the member set would miss it)",
+                member.member,
+                member.orientation,
+                member.scale_rel,
+                member.shear
+            );
+        }
+    }
+
+    /// MEASUREMENT (the D3 wave-2 lane — WORK VS UNRELATED POPULATION):
+    /// the reconstruction must not touch unrelated scene data. Proof by
+    /// three instruments over the same fixed affected configuration:
+    /// (1) the TALLY — the ids whose transforms were composed are
+    /// exactly the two parent chains plus the subtree (the affected
+    /// set), unrelated ids NEVER composed, and the composition count is
+    /// flat in the population; (2) the BIT-IDENTITY of every figure
+    /// across unrelated populations N ∈ {0, 16, 256, 2048} with the
+    /// unrelated objects carrying POISONED transforms (sentinel values
+    /// a real read would surface — 1e30 translations, wild rotations,
+    /// mirrored scales): bit-identical panels prove the unrelated data
+    /// never entered the arithmetic; (3) the ENUMERATION cost is
+    /// reported honestly — the member scan passes over parent EDGES
+    /// (the production door's own `subtree_members` shape), O(N) edge
+    /// reads, ZERO transform reads — the timing ladder prints the
+    /// medians/p99 for the record (no timing ASSERT: the environment's
+    /// noise is not the measurement's subject; the structural
+    /// instruments above are).
+    #[test]
+    fn trsexp_d3rec_work_vs_unrelated_population_is_flat_and_blind() {
+        // The affected configuration (fixed across every N): the old
+        // root, the reparented child with two grandchildren, the new
+        // (1000,1,1) parent — the affected set is ids 1..5.
+        let affected = |unrelated_count: usize| {
+            let mut spec: Vec<D3RecSpecRow> = vec![
+                ("OldRoot", None, [10.0, -5.0, 3.0], [0.0; 3], [1.0; 3]),
+                (
+                    "NewRoot",
+                    None,
+                    [10.0, -5.0, 3.0],
+                    [0.0; 3],
+                    [1000.0, 1.0, 1.0],
+                ),
+                (
+                    "Child",
+                    Some(0),
+                    [1.25, 0.5, -1.5],
+                    [0.0, 0.0, 1e-5],
+                    [1.0; 3],
+                ),
+                ("GrandchildX", Some(2), [0.5, 0.0, 0.0], [0.0; 3], [1.0; 3]),
+                ("GrandchildY", Some(2), [0.0, 0.5, 0.0], [0.0; 3], [1.0; 3]),
+            ];
+            // The unrelated population: a separate root plus the fan,
+            // every transform POISONED (a real read would surface in
+            // the figures — sentinels, not NaN: f32's max-family
+            // comparisons swallow NaN silently, sentinels cannot hide).
+            if unrelated_count > 0 {
+                spec.push((
+                    "UnrelatedRoot",
+                    None,
+                    [1e30, -1e30, 1e30],
+                    [1234.5, -5678.9, 9012.3],
+                    [-1e30, 1e30, -1e29],
+                ));
+                for index in 0..unrelated_count - 1 {
+                    spec.push((
+                        "Unrelated",
+                        Some(5),
+                        [1e29 + index as f32, 0.0, 0.0],
+                        [0.0, index as f32, 0.0],
+                        [-(index as f32 + 1.0), 1.0, 1.0],
+                    ));
+                }
+            }
+            spec
+        };
+        let mut baseline: Option<Vec<(u64, [u32; 7])>> = None;
+        for unrelated_count in [0usize, 16, 256, 2048] {
+            let objects = d3rec_scene(&affected(unrelated_count));
+            let mut tally = D3RecTally::default();
+            let outcome = d3rec_reconstruct(&objects, 3, Some(2), &mut tally)
+                .expect("the affected configuration composes");
+            // (1) The tally: exactly the affected set's transforms were
+            // composed — the old chain (OldRoot, Child), the new chain
+            // (NewRoot), the subtree (Child, GrandchildX, GrandchildY).
+            let allowed = [1u64, 2, 3, 4, 5];
+            for touched in tally.unique_touched() {
+                assert!(
+                    allowed.contains(touched),
+                    "population N={unrelated_count}: the reconstruction composed the \
+                     transform of unrelated id {touched} — the scope leaked"
+                );
+            }
+            assert_eq!(
+                tally.unique_touched().len(),
+                allowed.len(),
+                "population N={unrelated_count}: the transform work is flat in the \
+                 population ({} unique ids composed — the affected set exactly)",
+                tally.unique_touched().len()
+            );
+            // The enumeration cost: the scan passes are depth-bounded
+            // (the adoption law), the edge reads O(N) — REPORTED, never
+            // transform work.
+            println!(
+                "TRSEXP-D3REC POPULATION N={unrelated_count}: unique-transform-composed={:?} \
+                 transform-composition-calls={} scan-passes={} parent-edge-reads={} (the \
+                 enumeration is the door's own shape — edges, never transforms)",
+                tally.unique_touched(),
+                tally.touched_order.len(),
+                tally.scan_passes,
+                tally.parent_field_reads
+            );
+            // (2) The BIT-IDENTITY of every figure across populations.
+            let panel: Vec<(u64, [u32; 7])> = outcome
+                .members
+                .iter()
+                .map(|member| {
+                    (
+                        member.member,
+                        [
+                            member.position_abs.to_bits(),
+                            member.position_rel.to_bits(),
+                            member.orientation.to_bits(),
+                            member.scale_abs.to_bits(),
+                            member.scale_rel.to_bits(),
+                            member.shear.to_bits(),
+                            member.winding_ok as u32,
+                        ],
+                    )
+                })
+                .collect();
+            match &baseline {
+                None => baseline = Some(panel),
+                Some(baseline) => assert_eq!(
+                    panel, *baseline,
+                    "population N={unrelated_count}: the figure panel moved against the \
+                     N=0 baseline — the unrelated data entered the arithmetic (the poison \
+                     would surface here)"
+                ),
+            }
+            // Every figure finite (the poison never entered).
+            for member in &outcome.members {
+                assert!(
+                    member.position_abs.is_finite()
+                        && member.orientation.is_finite()
+                        && member.scale_rel.is_finite()
+                        && member.shear.is_finite(),
+                    "population N={unrelated_count}: a figure went non-finite"
+                );
+            }
+        }
+        // (3) The timing ladder — printed for the record only (the
+        // structural instruments above carry the assertion; a timing
+        // assert in a shared test binary is flake, not evidence).
+        use std::time::Instant;
+        for unrelated_count in [0usize, 64, 512, 2048] {
+            let objects = d3rec_scene(&affected(unrelated_count));
+            let mut samples = Vec::with_capacity(32);
+            for _ in 0..32 {
+                let mut tally = D3RecTally::default();
+                let started = Instant::now();
+                let outcome = d3rec_reconstruct(&objects, 3, Some(2), &mut tally)
+                    .expect("the timing cell composes");
+                samples.push(started.elapsed().as_secs_f64() * 1e3);
+                std::hint::black_box(&outcome);
+            }
+            samples.sort_by(|a, b| a.total_cmp(b));
+            let median = samples[16];
+            let p99 = samples[(samples.len() - 1) * 99 / 100];
+            println!(
+                "TRSEXP-D3REC POPULATION TIMING N={unrelated_count}: median={median:.6}ms \
+                 p99={p99:.6}ms (32 samples; the slope across the ladder is the record — \
+                 no assertion: environment noise is not the subject)"
+            );
+        }
+    }
+
+    /// WITNESS (the D3 wave-2 lane — the door ordering, re-proven at
+    /// this head): the SINGULAR-parent refusal fires UPSTREAM of any
+    /// matrix recompute (the edit door itself refuses zero-scale
+    /// authoring; a legacy save carrying a zero scale chain still
+    /// reaches the reparent door, which refuses typed — the raw-save
+    /// shape of the P0-EDITOR-2 witness), and the isolated harness
+    /// subscribes to the same ordering: given a singular new parent
+    /// chain the harness returns `None` (the door-parity precondition)
+    /// — it never invents a winding for a singular chain, never
+    /// computes a candidate the production path would have refused
+    /// before the recompute could run. The door's atomicity re-proves
+    /// with it (nothing installed, both fields bit-exact), and the
+    /// repaired chain clears the precondition and composes clean
+    /// (a translation-only repair reads the noise floor).
+    #[test]
+    fn trsexp_d3rec_singular_parent_door_precedes_the_harness() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let parent = service.object().id;
+        let child = service
+            .create_object("Child".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        // The singular parent: a raw-saved zero scale axis (the edit
+        // doors refuse authoring it — the raw save door is the
+        // existing-save form).
+        let singular = {
+            let mut object = service.object_with(parent).unwrap().clone();
+            object.scale = [1.0, 0.0, 1.0];
+            object
+        };
+        let edited = service.document().with_object(singular).unwrap();
+        service.save_document(&edited).unwrap();
+        let refusal = service
+            .set_object_parent(child, Some(parent))
+            .expect_err("the singular parent chain refuses the reparent");
+        assert!(
+            refusal.to_string().contains("singular"),
+            "the refusal names the inverse-unavailable rule: {refusal}"
+        );
+        assert_eq!(
+            service.object_with(child).unwrap().parent,
+            None,
+            "the refused op installed nothing"
+        );
+        assert_eq!(
+            service.object_with(child).unwrap().translation,
+            [1.0, 0.0, 0.0],
+            "the refused op installed NEITHER field"
+        );
+        // The harness subscribes to the same ordering: the singular
+        // chain names the door-parity precondition — `None`, never an
+        // invented winding.
+        let objects = service.objects().to_vec();
+        let mut tally = D3RecTally::default();
+        assert!(
+            d3rec_reconstruct(&objects, child, Some(parent), &mut tally).is_none(),
+            "the harness must refuse the singular chain (the door fires upstream)"
+        );
+        // The repaired chain: a nonzero scale through the edit door,
+        // the same reparent accepted, and the harness composes clean
+        // (a translation-only geometry reads the noise floor on every
+        // dimensionless leg).
+        service.set_object_scale(parent, [1.0, 1.0, 1.0]).unwrap();
+        service.set_object_parent(child, Some(parent)).unwrap();
+        let objects = service.objects().to_vec();
+        let mut tally = D3RecTally::default();
+        let outcome = d3rec_reconstruct(&objects, child, Some(parent), &mut tally)
+            .expect("the repaired chain composes");
+        let child_member = &outcome.members[0];
+        println!(
+            "TRSEXP-D3REC SINGULAR-DOOR repaired chain: ori={:e} scale-rel={:e} \
+             shear={:e} pos={:e} winding-ok={}",
+            child_member.orientation,
+            child_member.scale_rel,
+            child_member.shear,
+            child_member.position_abs,
+            outcome.winding_ok
+        );
+        assert!(
+            outcome.winding_ok
+                && child_member.orientation < 1e-3
+                && child_member.scale_rel < 1e-3
+                && child_member.shear < 1e-3
+                && child_member.position_abs < 1e-3,
+            "the repaired translation-only chain must read clean under the anchor \
+             (ori {}, scale-rel {}, shear {}, pos {})",
+            child_member.orientation,
+            child_member.scale_rel,
+            child_member.shear,
+            child_member.position_abs
+        );
+        service.close().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
