@@ -868,7 +868,7 @@ jobs:
           # (g01, 2026-12-19) The mip fixture's two device tests on
           # the CI lavapipe legs (the render_corner shape).
           SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_mip_levels -- --ignored --nocapture
-      - name: Parse the three GPU street reports (lavapipe)
+      - name: Parse the GPU street and product reports (lavapipe)
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -886,6 +886,68 @@ jobs:
           PY
           SDL_VIDEODRIVER=offscreen cargo run --locked -p engine-slice --example night_market -- --check "$STREET_EVIDENCE_DIR/night"
           SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test cook_storage -- --ignored --nocapture --test-threads=1
+          # (street-windows fix, 2026-12-20) The PRODUCT reports ride the
+          # same evidence dir: the residency ladder (two passes), the
+          # check expansion and the sign-edit survival matrix run their
+          # ignored device legs on this lavapipe leg, then EVERY product
+          # report must parse as STRICT JSON (no bare tokens — the #331
+          # emitted `law` regression class; no NaN/Infinity constants)
+          # and carry its field contract.
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_street_product -- --ignored --nocapture --test-threads=1
+          python3 - <<'PY'
+          import json, os, pathlib
+          def reject_const(name):
+              raise AssertionError(f"non-JSON constant in report: {name}")
+          def strict(path):
+              return json.loads(path.read_text(), parse_constant=reject_const)
+          root = pathlib.Path(os.environ["STREET_EVIDENCE_DIR"])
+          DEVICE_NOTES = {"software device", "non-software device"}
+          def hex64(s):
+              return len(s) == 64 and all(c in "0123456789abcdef" for c in s)
+          for tag in ("product-ladder-a", "product-ladder-b"):
+              data = strict(root / f"result-product-ladder-{tag}.json")
+              assert data["workload"] == f"product-ladder-{tag}", data
+              assert data["device_note"] in DEVICE_NOTES, data
+              assert data["build"] in ("debug", "release"), data
+              facts = dict(pair.split("=", 1) for pair in data["facts"].split(";"))
+              assert facts["unique_identities"] == "12", facts
+              assert facts["validation_errors"] == "0", facts
+              for law in ("identical_visibility_byte_equal",
+                          "rapid_reverse_byte_equal", "last_good_byte_equal"):
+                  assert facts[law] == "true", facts
+              assert facts["failed_reload_refusal"] == "DigestMismatch", facts
+              assert int(facts["rung1_texture_before"]) > int(facts["rung1_texture_after"]), facts
+              for rung in ("rung1", "rung2a", "rung2b"):
+                  assert int(facts[f"{rung}_texture_delta"]) > 0, (rung, facts)
+                  for key in ("descriptor_delta", "descriptor_writes", "upload_submits"):
+                      assert int(facts[f"{rung}_{key}"]) >= 0, (rung, key, facts)
+              for key in ("rung1_staging_delta", "rung1_attach_wall_ms",
+                          "rung1_upload_wait_ns_delta", "host_peak_kib"):
+                  assert key in facts, facts
+              hashes = data["reference_hashes"].split(",")
+              assert hashes and all(hex64(h) for h in hashes), data
+          data = strict(root / "result-product-checks.json")
+          assert data["workload"] == "product-check-expansion", data
+          assert data["device_note"] in DEVICE_NOTES, data
+          assert data["validation_errors"] == 0, data
+          assert int(data["changed_pixels"]) > 0, data
+          for key in ("occluded_sign_pixels", "legibility_lots",
+                      "adjacent_lots_checked"):
+              assert int(data[key]) >= 0, (key, data)
+          assert "timings" in data and "counters_by_pose" in data, data
+          data = strict(root / "result-signedit.json")
+          assert data["workload"] == "sign-edit-survival-matrix", data
+          assert data["device_note"] in DEVICE_NOTES, data
+          assert isinstance(data["unchanged_outside_bands"], bool), data
+          assert data["unchanged_outside_bands"] is True, data
+          assert data["changed_outside_bands"] == 0, data
+          assert int(data["changed_overview"]) > 0, data
+          assert int(data["changed_on_lot2_sign"]) > 0, data
+          assert int(data["changed_on_lot4_sign"]) > 0, data
+          assert data["neighbour_sign_lots_verified"] == 3, data
+          assert data["restored_frame"] == "byte-identical", data
+          assert data["validation_errors"] == 0, data
+          PY
       # (Cycle 6-E, the merge-blocking equivalence gate) The N-vs-1
       # instanced-draw proof: the SAME population as N single-instance
       # draws vs ONE instanced draw per kind must produce byte-equal
