@@ -510,7 +510,11 @@ n=$(grep -c 'expected_results=' "$wf")
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
 # (rb residency hop, 2026-12-20) the renderer shard pin 468->472 composed at 22ec8a8d (the orchestrator-measured 472/6/10 BOTH gates, exit 0; the lane enumeration +4 passed/+5 ignored/+1 result-line digit-exact) moves the aggregate 2219->2223 in the SAME commit (the lease law; core 816 + persist 935 + renderer 472 = 2223; the ignored + result sums and the census UNMOVED — g1/g2/g3 no-delta measured).
 # (d2a kind-2-gaps hop, 2026-12-20) composed at deda50e1: renderer 472->474 BOTH gates (+2 lib, ignored/results unmoved) — the aggregate 2223->2225 and the heavy-pass 1624->1628 move in the SAME commit (every follower enumerated — lease-COMPLETENESS; the ignored 9 + results 49 + heavy-i 97 + heavy-r 103 + census 91 UNMOVED). Orchestrator-measured (d2a-evidence/orch-measure.log); THE RUN IS THE PIN SOURCE.
-aggregate_passed=2225
+# (after-rain candidate b7f986a0, 2026-12-21) renderer debug/release measured
+# 476/8/10; core 816/3/25, persist 935/0/14, g1 1290/80/69, g2 104/14/14,
+# g3 260/7/20 unchanged. Aggregate passed 2225 -> 2227 and ignored 9 -> 11;
+# result, heavy-sum, and census families unchanged.
+aggregate_passed=2227
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -536,7 +540,8 @@ aggregate_passed=2225
 # renderer 455 -> 456; the shard sum control 2172 -> 2173 on this
 # branch (MEASURED at 7accdd5e).
 # (rb hop completion, 2026-12-20) the shard ignored aggregate follows the renderer pin 1->6: core 3 + persist 0 + renderer 6 = 9 — caught at THIS gate on the first hop attempt (the family-completeness lesson applied to the orchestrator hop itself: the passed aggregate moved, the ignored and result aggregates must move WITH it — the selftest is the proof the gate works).
-aggregate_ignored=9
+# Renderer ignored 6 -> 8; aggregate ignored 9 -> 11 (core 3 + persist 0 + renderer 8).
+aggregate_ignored=11
 # (lane-0 fixup, 2026-12-20, the pr325 review's HIGH-1) The working branch's
 # renderer expected_ignored 0->1 (the ignored device test; measured three
 # ways — the desktop 465/1/9, the reviewer's pod lavapipe 465/0/1/9, the CI
