@@ -5242,8 +5242,8 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// A sign assignment replaces the instance pointer without destroying
-    /// an existing generic definition or making its references unreadable.
+    /// Binding a sign requires explicit detachment of a non-sign role.
+    /// The kit remains reusable, including after a later sign switch.
     #[cfg(feature = "presentation")]
     #[test]
     fn the_bind_sign_command_preserves_a_generic_definition_history() {
@@ -5274,17 +5274,48 @@ mod tests {
             .unwrap()
             .reference;
 
-        let bound = project
-            .bind_sign(object, sign)
-            .expect("a generic instance definition is superseded, not a refusal");
+        let mut journal = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let before = journal.head().unwrap();
+        let len = size(&dir.join("journal.t1"));
+        assert!(project.bind_sign(object, sign).is_err());
+        assert_eq!(
+            project.object_with(object).unwrap().definition,
+            Some(generic)
+        );
+        assert_eq!(project.document().definitions().len(), 1);
+        assert_eq!(journal.head().unwrap(), before);
+        assert_eq!(size(&dir.join("journal.t1")), len);
+        project.close().unwrap();
+        let mut project = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            project.object_with(object).unwrap().definition,
+            Some(generic)
+        );
+
+        project.set_object_definition(object, None).unwrap();
+        let bound = project.bind_sign(object, sign).unwrap();
         assert_ne!(bound, generic);
         assert_eq!(project.object_with(object).unwrap().definition, Some(bound));
         assert!(project.document().definition_with(generic).is_some());
         project.close().unwrap();
 
-        let project = ProjectService::open(&dir).unwrap();
+        let mut project = ProjectService::open(&dir).unwrap();
         assert_eq!(project.active_sign(object), Some((bound, sign)));
         assert!(project.document().definition_with(generic).is_some());
+        project
+            .set_object_definition(object, Some(generic))
+            .unwrap();
+        let before = journal.head().unwrap();
+        assert!(
+            project.bind_sign(object, sign).is_err(),
+            "even a reusable sign needs explicit detachment"
+        );
+        assert_eq!(journal.head().unwrap(), before);
+        assert_eq!(
+            project.object_with(object).unwrap().definition,
+            Some(generic)
+        );
+        drop(journal);
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

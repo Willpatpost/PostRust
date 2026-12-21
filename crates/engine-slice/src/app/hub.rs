@@ -192,25 +192,6 @@ struct Composition {
     stale: bool,
 }
 
-/// The project screen's whole state: the open campaign beside its
-/// interactive edit machine, the M3 undo op-stack, the M4
-/// journal-as-undo adapter's recovered history tail, the
-/// outliner's shared selection, and the inspector's numeric entry
-/// — created together at open (the machine's working translation
-/// starts at the durable one; the op history starts EMPTY — the
-/// in-session minting surface is born empty at open and dies at
-/// close, the m3e contract — while the journal-recovered tail
-/// beside it holds the restart-surviving history the M4M5 chain
-/// directive §1b lands: the scene-family chain's transitions
-/// diffed into before/after pairs at open) — plus the M4 play
-/// session (`None` while editing): while a session is live the
-/// EDITOR surfaces freeze (the edit machine stops stepping, the
-/// panels and their shortcuts suspend — the never-fight
-/// contract's play half) and hold their whole state verbatim, so
-/// stopping returns the authored room exactly as it was — plus
-/// the M5 import/place state: the modal import form's path entry
-/// while live, and the placed-mesh composition (see
-/// [`Composition`]).
 /// One readable sign preset offered by the human bind form. The hash remains
 /// the command's stable identity; the name is presentation only.
 #[derive(Clone)]
@@ -274,6 +255,25 @@ impl BindPresetState {
     }
 }
 
+/// The project screen's whole state: the open campaign beside its
+/// interactive edit machine, the M3 undo op-stack, the M4
+/// journal-as-undo adapter's recovered history tail, the
+/// outliner's shared selection, and the inspector's numeric entry
+/// — created together at open (the machine's working translation
+/// starts at the durable one; the op history starts EMPTY — the
+/// in-session minting surface is born empty at open and dies at
+/// close, the m3e contract — while the journal-recovered tail
+/// beside it holds the restart-surviving history the M4M5 chain
+/// directive §1b lands: the scene-family chain's transitions
+/// diffed into before/after pairs at open) — plus the M4 play
+/// session (`None` while editing): while a session is live the
+/// EDITOR surfaces freeze (the edit machine stops stepping, the
+/// panels and their shortcuts suspend — the never-fight
+/// contract's play half) and hold their whole state verbatim, so
+/// stopping returns the authored room exactly as it was — plus
+/// the M5 import/place state: the modal import form's path entry
+/// while live, and the placed-mesh composition (see
+/// [`Composition`]).
 struct ProjectScreen {
     /// The one project/application boundary (R2-D2): the runtime,
     /// authored document, and undo history are the service's — the
@@ -1517,6 +1517,11 @@ impl Hub {
             && let Some(field) = state.bind.as_mut()
         {
             self.error = field.insert(text).err().map(str::to_owned);
+            if self.error.is_none()
+                && let Some(presets) = &mut state.bind_presets
+            {
+                presets.selected = None;
+            }
             return;
         }
         if let Some(field) = self.screen.text_field() {
@@ -1602,6 +1607,7 @@ impl Hub {
         {
             if matches!(key, Keycode::Up | Keycode::Down) && !repeat {
                 state.navigate_bind_presets(key == Keycode::Down);
+                self.error = None;
                 return KeyRoute::BindEntry;
             }
             if let Some(field) = state.bind.as_mut() {
@@ -1617,6 +1623,9 @@ impl Hub {
                     (Keycode::V, true) if !repeat => KeyRoute::PastePath,
                     (Keycode::Backspace | Keycode::Delete, _) => {
                         field.delete(key == Keycode::Backspace);
+                        if let Some(presets) = &mut state.bind_presets {
+                            presets.selected = None;
+                        }
                         self.error = None;
                         KeyRoute::BindEntry
                     }

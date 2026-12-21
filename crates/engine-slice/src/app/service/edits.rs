@@ -450,12 +450,16 @@ impl ProjectService {
                 held.id, sign.hash
             )));
         }
-        if let Some(definition) = held.definition
-            && self.document.sign_texture(definition) == Some(sign)
-            && self.active_sign(object).is_some()
-        {
-            self.validate_kind_two_commit(&sign)?;
-            return Ok(definition);
+        if let Some(definition) = held.definition {
+            let current = self.document.sign_texture(definition).ok_or_else(|| {
+                ServiceError::Refusal(
+                    "Detach the current non-sign definition before binding a sign.".into(),
+                )
+            })?;
+            if current == sign {
+                self.validate_kind_two_commit(&sign)?;
+                return Ok(definition);
+            }
         }
 
         let object_id = held.id;

@@ -72,35 +72,27 @@ impl Hub {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
-        let preset = state
-            .bind_presets
-            .as_ref()
-            .and_then(BindPresetState::selected_reference);
         let Some(field) = state.bind.as_ref() else {
             return;
         };
-        let draft = field.value.trim().to_owned();
-        let sign = if draft.is_empty() {
-            if let Some(sign) = preset {
-                sign
-            } else {
-                self.error = Some("Enter the sign's 64-hex identity to bind.".to_owned());
-                self.refocus_path_field();
-                return;
-            }
-        } else {
-            let Some(hash) = Hash::from_hex(&draft) else {
-                self.error = Some(format!(
-                    "The sign identity must be exactly 64 hex digits (got {} characters).",
-                    draft.chars().count()
-                ));
-                self.refocus_path_field();
-                return;
-            };
-            AssetRef {
-                kind: AssetKind::CookedTexture,
-                hash,
-            }
+        // Navigation fills the same draft as typing. Only visible input can commit.
+        let draft = field.value.trim();
+        if draft.is_empty() {
+            self.error = Some("Enter the sign's 64-hex identity to bind.".to_owned());
+            self.refocus_path_field();
+            return;
+        }
+        let Some(hash) = Hash::from_hex(draft) else {
+            self.error = Some(format!(
+                "The sign identity must be exactly 64 hex digits (got {} characters).",
+                draft.chars().count()
+            ));
+            self.refocus_path_field();
+            return;
+        };
+        let sign = AssetRef {
+            kind: AssetKind::CookedTexture,
+            hash,
         };
         let target = state
             .outliner

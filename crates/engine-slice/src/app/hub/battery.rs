@@ -7122,6 +7122,38 @@ pub(super) mod tests {
                 .all(|held| held.definition != Some(definition_one)),
             "no object instantiates the superseded definition (history, never active)"
         );
+        // A cleared or overwritten preset must never win over the visible draft.
+        hub.apply(Action::BindSign);
+        hub.key_route(Keycode::Down, false, false);
+        hub.key_route(Keycode::Backspace, false, false);
+        hub.apply(Action::ConfirmBind);
+        assert!(hub.error.is_some(), "empty preset draft must refuse");
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        assert!(state.bind.as_ref().unwrap().value.is_empty());
+        assert_eq!(state.bind_presets.as_ref().unwrap().selected, None);
+        assert_eq!(
+            state.service.active_sign(crate_id),
+            Some((definition_two, second.reference))
+        );
+        hub.key_route(Keycode::Down, false, false);
+        assert!(hub.error.is_none());
+        hub.text(&second.reference.hash.hex());
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        assert_eq!(state.bind_presets.as_ref().unwrap().selected, None);
+        hub.apply(Action::ConfirmBind);
+        assert!(hub.error.is_none());
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        assert_eq!(
+            state.service.active_sign(crate_id),
+            Some((definition_two, second.reference))
+        );
+
         // THE PRESET KEYBOARD DOOR: Down/Down/Up selects the first readable
         // definition, Enter confirms it through the same command, and the
         // alternating switch reuses rather than minting a definition.
