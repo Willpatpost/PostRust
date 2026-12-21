@@ -124,7 +124,10 @@ elif [ -d /tmp/opencode/vulkan-trixie ]; then
 else
   DEVICE_LABEL="ambient environment, no ICD override — the system loader resolves the device"
 fi
-export SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-offscreen}
+# Preserve the native window driver on the desktop.
+if [ -d /tmp/opencode/vulkan-trixie ] && [ -z "${SDL_VIDEODRIVER:-}" ]; then
+  export SDL_VIDEODRIVER=offscreen
+fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/opencode/target-use}
 export CARGO_INCREMENTAL=0
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
@@ -254,7 +257,7 @@ python3 scripts/use-route-summary.py "$OUT" > "$OUT/summary.log" 2>&1 \
   echo "warm trials: $TRIALS; cold trials: $COLD_TRIALS; serial; profile $PROFILE"
   echo "axes: cpu_p50_p99 | gpu_p50_p99 | deadline_misses(cpu|gpu separate) | transfer_bytes | residency — never merged"
   echo "hygiene: validation+captures live in the correctness leg only"
-  echo "cold boundary: process start -> shell open -> device init -> program bind -> attach -> FIRST PRESENT; the first cold sample is the first presented frame"
+  echo "cold boundary: first frame sampled without warmup. Setup through first present tracked separately, excluding process launch"
   echo "failures: $failures"
 } > "$OUT/README.txt"
 

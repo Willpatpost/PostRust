@@ -126,6 +126,8 @@ def load_runs(root, pass_name):
                 "cold_boundary": record["cold_boundary"],
                 "scene_attach_bytes": record["scene_attach_bytes"],
                 "edit_swap_bytes": record["edit_swap_bytes"],
+                "setup_to_present_ms": record.get("setup_to_present_ms"),
+                "edit_to_present_ms": record.get("edit_to_present_ms"),
                 "edit_commit_ms": record["edit_commit_ms"],
                 "edit_swap_ms": record["edit_swap_ms"],
                 "peak_resident_kib": record["peak_resident_kib"],
@@ -169,6 +171,8 @@ def axis_summary(runs):
 
 def transfer_and_residency(runs):
     return {
+        "setup_to_present_ms": dist([r["setup_to_present_ms"] for r in runs if r["setup_to_present_ms"] is not None]),
+        "edit_to_present_ms": dist([r["edit_to_present_ms"] for r in runs if r["edit_to_present_ms"] is not None]),
         "scene_attach_bytes": sorted({r["scene_attach_bytes"] for r in runs}),
         "edit_swap_bytes": sorted({r["edit_swap_bytes"] for r in runs}),
         "edit_commit_ms": dist([r["edit_commit_ms"] for r in runs if r["edit_commit_ms"] is not None]),
@@ -254,6 +258,9 @@ def summarize(root):
                 f"{(f'{gpu_p50:.3f}' if isinstance(gpu_p50, float) else gpu_p50):>11} {(f'{gpu_p99:.3f}' if isinstance(gpu_p99, float) else gpu_p99):>11} {sum(gpu['misses_per_run']):>9}  {ax['transfer_bytes']['per_class_per_run'][0]:>7}"
             )
         tr = section["transfer_and_residency"]
+        for field in ("setup_to_present_ms", "edit_to_present_ms"):
+            if tr[field]:
+                lines.append(f"{field} median {tr[field]['median']:.3f} ms (wall time, separate from frame samples)")
         lines.append(f"transfer: scene attach {tr['scene_attach_bytes']} B; edit swap {tr['edit_swap_bytes']} B (commit {tr['edit_commit_ms'] and round(tr['edit_commit_ms']['median'], 1)} ms, swap {tr['edit_swap_ms'] and round(tr['edit_swap_ms']['median'], 1)} ms — separate named samples)")
         lines.append(f"residency: peak resident {tr['peak_resident_kib'] and tr['peak_resident_kib']['median']} KiB; texture census {tr['texture_bytes_census']} B; residency trace {tr['residency_trace_present']}")
     (root / "SUMMARY.md").write_text("\n".join(lines) + "\n")
