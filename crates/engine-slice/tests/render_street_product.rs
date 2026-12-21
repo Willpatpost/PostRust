@@ -17,6 +17,14 @@
 //! witnessed; the check expansion adds occluding props, door access
 //! and adjacent visible lots with structured counters by pose and
 //! quality, PPMs, and timings kept separate from validation.
+//!
+//! The file also carries the REPRESENTATIVE-USE release-route harness
+//! (`mod representative_use`, WAVE-4 item 3): the warm/cold passes
+//! over the stationary/walking/reversal/teleport/edit frame classes
+//! with the four separated axes, driven by `scripts/use-route.sh`
+//! with the pinned configuration in `scripts/use-route.env` —
+//! measurement legs, `#[ignore]`d on the standing rule, never a CI
+//! gate; the runner is measurement tooling like perf-baseline.sh.
 
 #![cfg(feature = "presentation")]
 
@@ -358,11 +366,21 @@ fn write_evidence(name: &str, content: &[u8]) -> Option<std::path::PathBuf> {
 
 /// Writes one capture as a PPM (P6 — the desktop-viewable form the
 /// charter's C4 item asks for) from the raw tightly-packed BGRA8
-/// rows; returns its SHA-256.
+/// rows; returns its SHA-256. The header declares the CAPTURE's OWN
+/// dimensions (the review LOW fix, 2026-12-20: the header used to
+/// self-declare the fixture's 256×256 FRAME_SIZE even over 1280×720
+/// device payloads — a lying header and a digest of the lying file;
+/// the header, the payload, and the digest now always agree).
 fn write_evidence_ppm(name: &str, frame: &CapturedFrame) -> Option<String> {
     let dir = evidence_dir()?;
     std::fs::create_dir_all(&dir).expect("the evidence dir creates");
-    let (w, h) = FRAME_SIZE;
+    let (w, h) = (frame.width, frame.height);
+    assert_eq!(
+        frame.bytes.len(),
+        (w as usize) * (h as usize) * 4,
+        "the PPM writer takes tightly-packed {w}×{h} BGRA8 rows ({})",
+        frame.bytes.len()
+    );
     let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
     out.reserve(frame.bytes.len());
     for chunk in frame.bytes.chunks_exact((w * 4) as usize) {
@@ -6396,6 +6414,990 @@ mod experience_connect {
             mean(&gap),
             host_peak_label(),
         );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+}
+
+// ===================================================================
+// REPRESENTATIVE USE — the release-route measurement harness
+// (WAVE-4 SECOND BATCH ITEM 3, 2026-12-20)
+// ===================================================================
+
+/// THE REPRESENTATIVE-USE ROUTE (the wave-4 charter's item 3): a
+/// repeatable release route through the named frame classes —
+/// STATIONARY, WALKING, REVERSAL, TELEPORT, EDIT — at FIXED
+/// resolution and presentation settings, with WARM (steady-state) and
+/// COLD (fresh-process) passes, reported on FOUR SEPARATE AXES that
+/// are never merged: (1) CPU frame-work p50/p99, (2) GPU render-pass
+/// p50/p99 (software-ICd-labeled on this pod; the owner rig carries
+/// the real-GPU numbers), (3) frame-deadline misses against the
+/// documented budget, (4) transfer bytes (per-frame dynamic uploads
+/// plus the scene-attach texture transfer), and (5) bounded residency
+/// (device-memory/texture accounting + the process high-water mark)
+/// — axes (4) and (5) are counters and marks, never averaged into
+/// any timing number.
+///
+/// THE COLD BOUNDARY (the cold leg's own record repeats it): process
+/// start → ShellApp::new → Renderer::new → store reads + program
+/// bind → attach_program_experimental → FIRST PRESENT. The cold leg
+/// performs NO warmup: its first sampled frame IS the session's
+/// first presented frame, so the startup costs (device work,
+/// pipeline build, first uploads) stand inside the cold samples. The
+/// warm leg runs the house warmup discipline (the corner route's
+/// `WARMUP` shape: discard a fixed prefix, sample the steady state)
+/// per class before sampling. Cold and warm samples are recorded in
+/// SEPARATE files and never mixed.
+///
+/// TIMING HYGIENE (the established gate pattern): captures and
+/// validation are OUT of the timing legs entirely — both timing legs
+/// run with validation OFF (the leg asserts `validation_active ==
+/// false` before sampling) and never request a capture; the
+/// dedicated CORRECTNESS leg below runs validation ON, captures
+/// PPMs, and verifies the edit survives a reopen — it measures
+/// nothing and is never read as timing evidence.
+///
+/// THE FRAME BUDGET (documented, the `frame_grouping` law's number):
+/// 16 666 667 ns = 1/60 s (the `--fps 60` product default). A
+/// sample's CPU number missing the budget and a GPU sample missing
+/// the budget are counted SEPARATELY, per class, and reported as
+/// two miss counts per class, never combined.
+///
+/// SAME CONTENT, SAME CAMERA: the pose table below is fixed pure
+/// float math (no RNG, no wall-clock input), the content is the
+/// Night Market row authored through the SHARED bind command (every
+/// lot bound at authoring, the EDIT segment rebinds through the same
+/// command — the #135 surface inside representative use), and the
+/// knobs (resolution, sample counts, budget) are pinned once in
+/// `scripts/use-route.env`, exported identically for every pass by
+/// `scripts/use-route.sh`. The A/B protocol compares two builds of
+/// the SAME tree with the SAME table; the paired-comparison
+/// arithmetic lives in `scripts/use-route-summary.py`.
+mod representative_use {
+    use std::fs;
+    use std::path::Path;
+    use std::time::Instant;
+
+    use super::*;
+
+    use super::active_sign_coldstart::recover_active_sign;
+    use super::sign_edit_matrix::{
+        Identity, LotArt, SHARED_SLOTS, bind_store_textures, cook_source, scratch_root, sign_asset,
+        store_textures,
+    };
+
+    use engine_slice::app::{AssetDurability, AssetRef, ProjectService};
+    use engine_slice::math::{camera_view, mul, perspective};
+
+    /// The documented frame budget: 1/60 s in nanoseconds (the
+    /// `frame_grouping` law's number, the product's `--fps 60`
+    /// default). Override knob `USE_BUDGET_NS`.
+    fn budget_ns() -> u64 {
+        knob("USE_BUDGET_NS", 16_666_667)
+    }
+
+    /// One pinned knob: the baked default IS the value recorded in
+    /// `scripts/use-route.env`; the kit script exports the file for
+    /// every pass, so every pass runs the identical configuration.
+    /// A non-integer value panics loudly (never a silent fallback).
+    fn knob(name: &str, default: u64) -> u64 {
+        match std::env::var(name) {
+            Ok(value) => value
+                .parse()
+                .unwrap_or_else(|_| panic!("{name} requires an integer (got {value:?})")),
+            Err(_) => default,
+        }
+    }
+
+    /// The route's fixed presentation geometry.
+    fn view_size() -> (u32, u32) {
+        (
+            knob("USE_WIDTH", 1280) as u32,
+            knob("USE_HEIGHT", 720) as u32,
+        )
+    }
+
+    /// The five named classes, in the fixed schedule order.
+    const CLASSES: [&str; 5] = ["stationary", "walking", "reversal", "teleport", "edit"];
+
+    struct ClassPlan {
+        warmup: u64,
+        samples: u64,
+    }
+
+    /// The fixed per-class plan (warm pass): warmup frames discarded,
+    /// then samples measured. Cold pass: NO warmup, samples capped at
+    /// `USE_COLD_SAMPLES`. Defaults are the pinned release-route
+    /// shape mirrored in `scripts/use-route.env`.
+    fn warm_plan() -> [ClassPlan; 5] {
+        [
+            ClassPlan {
+                warmup: knob("USE_STILL_WARMUP", 60),
+                samples: knob("USE_STILL_SAMPLES", 120),
+            },
+            ClassPlan {
+                warmup: knob("USE_WALK_WARMUP", 30),
+                samples: knob("USE_WALK_SAMPLES", 120),
+            },
+            ClassPlan {
+                warmup: knob("USE_REVERSAL_WARMUP", 30),
+                samples: knob("USE_REVERSAL_SAMPLES", 120),
+            },
+            ClassPlan {
+                warmup: knob("USE_TELEPORT_WARMUP", 20),
+                samples: knob("USE_TELEPORT_SAMPLES", 60),
+            },
+            ClassPlan {
+                warmup: knob("USE_EDIT_WARMUP", 30),
+                samples: knob("USE_EDIT_SAMPLES", 60),
+            },
+        ]
+    }
+
+    fn cold_samples() -> u64 {
+        knob("USE_COLD_SAMPLES", 40)
+    }
+
+    /// The route's two anchor poses (the row's overview and the lot 2
+    /// close-up — the file's own product poses, fixed by
+    /// construction). The WALK interpolates between them; the
+    /// REVERSAL replays the same table backwards (same camera,
+    /// reversed); the TELEPORT discontinuously jumps between the two
+    /// anchors; STATIONARY and EDIT hold the overview.
+    fn anchors() -> (street::Aim, street::Aim) {
+        (product_overview_pose(), product_close_pose(2))
+    }
+
+    /// The WALK table: `n` poses from the overview to the close-up.
+    /// Pure deterministic float math — identical values every run on
+    /// every platform (presentation-only camera bits, never an
+    /// authored byte). The look-at tracks the anchors' own targets
+    /// (the `product_overview_pose`/`product_close_pose(2)` aim
+    /// points, lerped), the eye travels the street axis.
+    fn walk_table(n: u64) -> Vec<street::Aim> {
+        let (overview, close) = anchors();
+        (0..n)
+            .map(|k| {
+                let t = if n <= 1 {
+                    0.0
+                } else {
+                    k as f32 / (n - 1) as f32
+                };
+                let lerp =
+                    |a: [f32; 3], b: [f32; 3]| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t);
+                let eye = lerp(overview.eye, close.eye);
+                // The anchors' look-at points, restated from the same
+                // constants the pose helpers use (overview aims
+                // [16, 2, 0]; the lot 2 close aims [16, 3.6, 0]).
+                let target = lerp([16.0, 2.0, 0.0], [2.0 * STREET_LOT_PITCH, 3.6, 0.0]);
+                aim_at(eye, target)
+            })
+            .collect()
+    }
+
+    /// The pose a class presents at its sampled frame `k` of `n`.
+    fn class_pose(class: usize, k: u64, n: u64, table: &[street::Aim]) -> street::Aim {
+        let (overview, close) = anchors();
+        match class {
+            0 => overview,
+            1 => table[k as usize],
+            2 => table[(n - 1 - k) as usize],
+            3 => {
+                // The discontinuity at the class's midpoint: hold the
+                // close pose, then ONE jump to the overview, hold.
+                if k < n / 2 { close } else { overview }
+            }
+            _ => overview,
+        }
+    }
+
+    /// One sampled frame's raw record (the separated per-frame
+    /// quantities: CPU work, GPU pass time, dynamic upload bytes;
+    /// residency is a boundary counter, never per-frame).
+    struct Sample {
+        class: &'static str,
+        seq: u64,
+        cpu_ns: u64,
+        gpu_ms: Option<f64>,
+        uploaded_bytes: u64,
+    }
+
+    /// The view projection at the route's fixed extent (the street
+    /// fixture's own constants, the true aspect — the mirror of the
+    /// experience module's `view_proj_at`).
+    fn view_proj(aim: street::Aim, size: (u32, u32)) -> engine_slice::math::Mat4 {
+        mul(
+            &perspective(
+                street::FOV_Y,
+                size.0 as f32 / size.1 as f32,
+                street::NEAR,
+                street::FAR,
+            ),
+            &camera_view(aim.eye, aim.yaw, aim.pitch, 0.0),
+        )
+    }
+
+    /// The timing leg's renderer: the product's presentation shape
+    /// with validation OFF (the hygiene law: validation stays out of
+    /// every timing sample; the correctness leg runs it ON).
+    fn timing_renderer(app: &mut ShellApp) -> Renderer {
+        Renderer::new(
+            app.window(),
+            RenderConfig {
+                demo_scene: DemoScenePreference::Omitted,
+                validation: ValidationPreference::Off,
+                ..Default::default()
+            },
+        )
+        .expect("the timing renderer constructs")
+    }
+
+    /// Author the representative content: the Night Market row — the
+    /// seven row-shared identities plus each lot's UNIQUE sign, with
+    /// the sign deliberately OUT of the attach set (the #135 flow's
+    /// shape: a bound sign rides the definition alone) and EVERY lot
+    /// bound to its own generated face through the SHARED bind
+    /// command (#135 — representative use includes the authoring
+    /// binds), then close and reopen: from here the STORE is the only
+    /// texture source, the same fresh-session truth the device legs
+    /// witness.
+    fn author_use_row(project_dir: &Path) -> (ProjectService, Vec<LotArt>) {
+        let mut project =
+            ProjectService::create(project_dir).expect("the route project is created");
+        let mut shared = Vec::new();
+        for slot in SHARED_SLOTS {
+            let asset = product_texture(0, slot);
+            let cooked = cook_source(&asset, &format!("representative-use shared slot {slot}"));
+            let registered = project
+                .register_cooked_texture(&cooked)
+                .expect("the shared identity registers through the A1 door");
+            assert!(
+                matches!(registered.durability, AssetDurability::Published { .. }),
+                "the first publication is the staged/verified/atomic door"
+            );
+            shared.push(Identity {
+                reference: registered.reference,
+                bytes: asset.bytes,
+                digest: hex32(&cooked.digest),
+            });
+        }
+        let mut lots = Vec::new();
+        for lot in 0..STREET_LOTS {
+            let object = project
+                .create_object(
+                    format!("Lot {lot}"),
+                    [STREET_LOT_PITCH * lot as f32, 0.0, 0.0],
+                )
+                .expect("the lot object is authored");
+            let sign = sign_asset(lot);
+            let cooked = cook_source(&sign, &format!("representative-use sign lot {lot}"));
+            let registered = project
+                .register_cooked_texture(&cooked)
+                .expect("the sign identity registers through the A1 door");
+            for identity in &shared {
+                project
+                    .attach_asset(object, identity.reference)
+                    .expect("the scene acknowledges the shared reference");
+            }
+            let sign = Identity {
+                reference: registered.reference,
+                bytes: sign.bytes,
+                digest: hex32(&cooked.digest),
+            };
+            project
+                .bind_sign(object, sign.reference)
+                .expect("the route authors every lot through the shared bind command");
+            lots.push(LotArt {
+                object,
+                sign,
+                shared: shared.clone(),
+            });
+        }
+        project.close().expect("the authored route project closes");
+        let project = ProjectService::open(project_dir).expect("the route project reopens");
+        for (lot, art) in lots.iter().enumerate() {
+            let active = recover_active_sign(&project, art.object)
+                .unwrap_or_else(|| panic!("lot {lot}'s bind stands after reopen"));
+            assert_eq!(
+                active.reference, art.sign.reference,
+                "lot {lot}'s active IS its bind"
+            );
+        }
+        (project, lots)
+    }
+
+    /// The store-served, project-named program: the row bound to the
+    /// bytes the REOPENED project names (never the authoring RAM).
+    fn bound_program(
+        project: &ProjectService,
+        lots: &[LotArt],
+        rebind: Option<(usize, AssetRef)>,
+    ) -> (SceneProgram, u64) {
+        let overrides: Vec<(usize, AssetRef)> =
+            rebind.map(|(lot, r)| vec![(lot, r)]).unwrap_or_default();
+        let (signs, shared) = store_textures(project, lots, &overrides);
+        let (mut program, source_plan) = product_scene_excluded(&[], false);
+        bind_store_textures(&mut program, &source_plan, &signs, &shared);
+        let transfer_bytes = program.textures.iter().map(|t| t.bytes.len() as u64).sum();
+        (program, transfer_bytes)
+    }
+
+    /// One route frame: poll → submit (present inside) → the CPU span
+    /// ends at the submit call's return (the corner route's
+    /// poll-to-present quantity, including Vulkan waits); the shell's
+    /// post-present event pump sits OUTSIDE the span. Returns
+    /// (cpu_ns, dynamic upload bytes, presented, lagged GPU ms).
+    fn submit_route_frame(
+        renderer: &mut Renderer,
+        app: &mut ShellApp,
+        input: &mut engine_shell::InputSnapshot,
+        pose: street::Aim,
+        size: (u32, u32),
+    ) -> (u64, u64, bool, Option<f64>) {
+        let start = Instant::now();
+        app.frame_into(input);
+        assert!(!input.quit_requested, "the route is not interrupted");
+        let frame = renderer
+            .submit_frame(FrameSubmission {
+                camera: FrameCamera {
+                    view_proj: view_proj(pose, size),
+                    eye: pose.eye,
+                },
+                output: OutputTarget { window_size: size },
+                layers: DynamicLayers::default(),
+                scene: Some(SceneFrame {
+                    light: street_light(),
+                    shadows: None,
+                    population_snapshot: None,
+                    population: None,
+                    sky: None,
+                    post: false,
+                    wet: None,
+                }),
+            })
+            .expect("the route frame submits");
+        let cpu_ns = start.elapsed().as_nanos() as u64;
+        let _ = app.frame();
+        (
+            cpu_ns,
+            frame.geometry.uploaded_bytes,
+            frame.presented,
+            frame.gpu_render_ms,
+        )
+    }
+
+    /// THE ROUTE. `pass` is "warm" or "cold"; the cold pass runs NO
+    /// warmup and caps per-class samples (the cold boundary stated in
+    /// the module doc). Raw per-frame records go to
+    /// `use-samples-<pass>.jsonl`; the record (with the per-class
+    /// percentiles, misses, transfers, and residency, and the hygiene
+    /// statement) goes to `result-use-<pass>.json` as STRICT JSON.
+    fn run_route(pass: &'static str) {
+        let _guard = sdl_lock();
+        let root = scratch_root(&format!("use-{pass}"));
+        let project_dir = root.join("project");
+        let budget = budget_ns();
+        let size = view_size();
+        let plans = warm_plan();
+        let cold_cap = cold_samples();
+
+        // The authored, store-truth content (outside timing: the
+        // route's per-frame samples measure presentation, the
+        // authoring is setup — the record states its wall cost).
+        let author_start = Instant::now();
+        let (project, lots) = author_use_row(&project_dir);
+        let (program, scene_attach_bytes) = bound_program(&project, &lots, None);
+        project.close().expect("the store-read project closes");
+        let author_ms = author_start.elapsed().as_secs_f64() * 1000.0;
+
+        // The CAMERA FINGERPRINT: every sampled pose's bit patterns,
+        // in sample order (the A/B pairing check: two builds compare
+        // only when the camera digest agrees — "same camera" is a
+        // measured equality, never an assertion).
+        let mut camera_bits: Vec<u8> = Vec::new();
+
+        let mut app = ShellApp::new(ShellConfig {
+            title: format!("representative use — {pass} pass"),
+            width: size.0,
+            height: size.1,
+            target_fps: knob("USE_FPS_TARGET", 60) as u32,
+            driver: DriverPreference::Real,
+        })
+        .expect("the route shell opens");
+
+        let mut renderer = timing_renderer(&mut app);
+        assert!(
+            !renderer.stats().validation_active,
+            "the timing pass runs with validation OFF (the hygiene law)"
+        );
+        let attach_start = Instant::now();
+        renderer
+            .attach_program_experimental(program, PerMaterialSamplers)
+            .expect("the store-bound row attaches");
+        let attach_ms = attach_start.elapsed().as_secs_f64() * 1000.0;
+        let (gpu_name, device_type, _) = hardware_of(&renderer);
+
+        let lag = engine_renderer::config::FRAMES_IN_FLIGHT as u64;
+        let mut samples: Vec<Sample> = Vec::new();
+        // Submission-slot attribution (the corner route's discipline):
+        // a timestamp result belongs to the PREVIOUS submission in the
+        // slot — the map runs submission index → sampled-frame index
+        // (`None` for warmup/drain submissions, which no GPU result
+        // may attach to).
+        let mut submission_sample: Vec<Option<usize>> = Vec::new();
+        let mut submission = 0_u64;
+        let mut input = engine_shell::InputSnapshot::default();
+        let residency_start = renderer.allocations();
+
+        // Per-class boundary marks (residency + transfer: separate
+        // axes, never averaged into timings).
+        let mut per_class: Vec<json::ClassRecord> = Vec::new();
+        let edit_lot = 2_usize;
+        let mut edit_commit_ms = f64::NAN;
+        let mut edit_swap_ms = f64::NAN;
+        let mut edit_swap_bytes = 0_u64;
+
+        for (class, class_name) in CLASSES.iter().enumerate() {
+            let plan = &plans[class];
+            let n = (if pass == "cold" {
+                plan.samples.min(cold_cap)
+            } else {
+                plan.samples
+            })
+            .max(1);
+            let warmup = if pass == "cold" { 0 } else { plan.warmup };
+
+            if class == 4 {
+                // THE EDIT: the shared bind command switches lot 2
+                // onto another EXISTING identity, then the renderer
+                // takes the row through its ONLY whole-program
+                // interface (the ladder's documented replacement
+                // path). The commit and the swap are recorded as
+                // SEPARATE named samples, never inside the frame
+                // distributions.
+                let commit_start = Instant::now();
+                let mut project = ProjectService::open(&project_dir).expect("the edit reopen");
+                let target = lots[3].sign.reference;
+                project
+                    .bind_sign(lots[edit_lot].object, target)
+                    .expect("the edit's rebind commits through the shared command");
+                project.close().expect("the edited project closes");
+                edit_commit_ms = commit_start.elapsed().as_secs_f64() * 1000.0;
+
+                let swap_start = Instant::now();
+                let project = ProjectService::open(&project_dir).expect("the post-edit reopen");
+                let active = recover_active_sign(&project, lots[edit_lot].object)
+                    .expect("the reopened project names the switch");
+                assert_eq!(
+                    active.reference, lots[3].sign.reference,
+                    "the rebind IS active"
+                );
+                let (program, transfer) = bound_program(&project, &lots, Some((edit_lot, target)));
+                project.close().expect("the post-edit project closes");
+                drop(renderer);
+                renderer = timing_renderer(&mut app);
+                renderer
+                    .attach_program_experimental(program, PerMaterialSamplers)
+                    .expect("the edited row replaces the whole program");
+                edit_swap_bytes = transfer;
+                edit_swap_ms = swap_start.elapsed().as_secs_f64() * 1000.0;
+            }
+
+            let table = walk_table(n.max(2));
+            let class_start = samples.len();
+            for k in 0..(warmup + n) {
+                let pose = if k < warmup {
+                    class_pose(class, k.min(n - 1), n.max(2), &table)
+                } else {
+                    class_pose(class, (k - warmup).min(n - 1), n.max(2), &table)
+                };
+                let (cpu_ns, uploaded, presented, gpu_ms) =
+                    submit_route_frame(&mut renderer, &mut app, &mut input, pose, size);
+                assert!(presented, "the route frame presents");
+                if k >= warmup {
+                    let seq = samples.len() - class_start;
+                    for word in pose
+                        .eye
+                        .into_iter()
+                        .map(f32::to_bits)
+                        .chain([pose.yaw.to_bits(), pose.pitch.to_bits()])
+                    {
+                        camera_bits.extend(word.to_le_bytes());
+                    }
+                    samples.push(Sample {
+                        class: class_name,
+                        seq: seq as u64,
+                        cpu_ns,
+                        gpu_ms: None,
+                        uploaded_bytes: uploaded,
+                    });
+                    submission_sample.push(Some(samples.len() - 1));
+                } else {
+                    submission_sample.push(None);
+                }
+                if let Some(ms) = gpu_ms
+                    && submission >= lag
+                {
+                    // The result is the PREVIOUS submission in this slot.
+                    if let Some(Some(index)) = submission_sample.get((submission - lag) as usize) {
+                        samples[*index].gpu_ms = Some(ms);
+                    }
+                }
+                submission += 1;
+            }
+            // Drain the lag so the class's last timestamp results land
+            // (the corner route's drain submissions are OUTSIDE the
+            // measured window and are never sampled).
+            for _ in 0..lag {
+                let (_, _, _, gpu_ms) =
+                    submit_route_frame(&mut renderer, &mut app, &mut input, anchors().0, size);
+                submission_sample.push(None);
+                if let Some(ms) = gpu_ms
+                    && submission >= lag
+                    && let Some(Some(index)) = submission_sample.get((submission - lag) as usize)
+                {
+                    samples[*index].gpu_ms = Some(ms);
+                }
+                submission += 1;
+            }
+            per_class.push(json::class_record(
+                class_name,
+                &samples[class_start..],
+                budget,
+                &renderer.allocations(),
+            ));
+        }
+
+        let residency_end = renderer.allocations();
+        // The bounded residency accounting door (R4): present when the
+        // thread holds the trace context; recorded AS-IS when absent.
+        let residency_trace = engine_renderer::residency::trace_snapshot().map(|snapshot| {
+            format!(
+                "{{\"live_identities\":{},\"total_uploads\":{},\"total_copied_bytes\":{},\"total_adoptions\":{},\"total_evictions\":{},\"total_evicted_bytes\":{}}}",
+                snapshot.live_identities,
+                snapshot.total_uploads,
+                snapshot.total_copied_bytes,
+                snapshot.total_adoptions,
+                snapshot.total_evictions,
+                snapshot.total_evicted_bytes
+            )
+        });
+        let validation_errors = renderer.stats().validation_errors;
+        assert_eq!(
+            validation_errors, 0,
+            "the timing pass leaves validation clean"
+        );
+        drop(renderer);
+        drop(app);
+
+        // THE RECORD — strict JSON, the four axes stated separately.
+        let gpu_samples = samples.iter().filter(|s| s.gpu_ms.is_some()).count();
+        let raw = samples
+            .iter()
+            .map(|s| {
+                format!(
+                    "{{\"class\":{},\"seq\":{},\"cpu_ns\":{},\"gpu_ms\":{},\"uploaded_bytes\":{}}}",
+                    json_str(s.class),
+                    s.seq,
+                    s.cpu_ns,
+                    s.gpu_ms.map_or("null".to_owned(), |ms| format!("{ms:.6}")),
+                    s.uploaded_bytes
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let samples_path = format!("use-samples-{pass}.jsonl");
+        let _ = write_evidence(&samples_path, raw.as_bytes());
+        let result = json_obj(&[
+            ("workload", json_str("representative-use")),
+            ("pass", json_str(pass)),
+            (
+                "build",
+                json_str(if cfg!(debug_assertions) {
+                    "debug"
+                } else {
+                    "release"
+                }),
+            ),
+            ("adapter", json_str(&format!("{gpu_name} — {device_type}"))),
+            (
+                "device_note",
+                json_str(device_note(&gpu_name, &device_type)),
+            ),
+            (
+                "gpu_timestamps_supported",
+                json_str(&(gpu_samples > 0).to_string()),
+            ),
+            (
+                "gpu_axis",
+                json_str(if gpu_samples > 0 {
+                    "GPU timestamps measured on this adapter (software-ICd label per device_note; the owner rig carries the real-GPU axis)"
+                } else {
+                    "GPU timestamps UNSUPPORTED on this adapter — the GPU axis stands empty here; the owner rig carries it"
+                }),
+            ),
+            ("view", json_str(&format!("{}x{}", size.0, size.1))),
+            ("budget_ns", budget.to_string()),
+            (
+                "budget_source",
+                json_str("frame_grouping law: 1/60 s = 16666667 ns"),
+            ),
+            (
+                "hygiene",
+                json_str(
+                    "validation OFF + zero captures in timing legs; the correctness leg carries them",
+                ),
+            ),
+            (
+                "cold_boundary",
+                json_str(if pass == "cold" {
+                    "first sampled frame IS the session's first present: process start, shell open, device init, program bind, attach, first present are all INSIDE the cold samples"
+                } else {
+                    "not the cold pass: per-class warmup frames precede every sample"
+                }),
+            ),
+            (
+                "axes",
+                json_str(
+                    "cpu_p50_p99|gpu_p50_p99|deadline_misses|transfer_bytes|residency — reported separately, never merged",
+                ),
+            ),
+            (
+                "classes",
+                json_str(
+                    &per_class
+                        .iter()
+                        .map(|c| c.summary())
+                        .collect::<Vec<_>>()
+                        .join(";"),
+                ),
+            ),
+            (
+                "class_records",
+                format!(
+                    "[{}]",
+                    per_class
+                        .iter()
+                        .map(|c| c.json())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+            ),
+            ("scene_attach_bytes", scene_attach_bytes.to_string()),
+            ("edit_swap_bytes", edit_swap_bytes.to_string()),
+            ("edit_commit_ms", json::finite_or_null(edit_commit_ms)),
+            ("edit_swap_ms", json::finite_or_null(edit_swap_ms)),
+            ("author_ms", format!("{author_ms:.3}")),
+            ("attach_ms", format!("{attach_ms:.3}")),
+            (
+                "residency_start",
+                json_str(&json::allocations_json(&residency_start)),
+            ),
+            (
+                "residency_end",
+                json_str(&json::allocations_json(&residency_end)),
+            ),
+            (
+                "residency_trace",
+                residency_trace.map_or_else(|| "null".to_owned(), |value| json_str(&value)),
+            ),
+            (
+                "peak_resident_kib",
+                peak_resident_kib().map_or_else(|| "null".to_owned(), |v| v.to_string()),
+            ),
+            (
+                "camera_digest",
+                json_str(&hex32(&engine_core::sha256::digest(&camera_bits))),
+            ),
+            ("samples", samples.len().to_string()),
+            ("samples_file", json_str(&samples_path)),
+        ]);
+        let _ = write_evidence(&format!("result-use-{pass}.json"), result.as_bytes());
+        println!("USE-RESULT-{pass}: {result}");
+        println!(
+            "USE-{pass}: {} samples over {} classes; peak {} (software-device label per device_note)",
+            samples.len(),
+            CLASSES.len(),
+            host_peak_label()
+        );
+        fs::remove_dir_all(&root).expect("the disposable scratch is removed");
+    }
+
+    /// The strict-JSON helpers for the route record (the file's own
+    /// emitter shape; non-finite numbers become null — CI's strict
+    /// parse refuses bare NaN/Infinity).
+    mod json {
+        use super::{Sample, json_str};
+        use engine_renderer::AllocationStats;
+
+        pub(super) fn finite_or_null(value: f64) -> String {
+            if value.is_finite() {
+                format!("{value:.3}")
+            } else {
+                "null".to_owned()
+            }
+        }
+
+        /// The house estimator (sort + nearest rank, the shape
+        /// `benchmark::report` uses): p50 is the median, p99 the
+        /// 99th percentile index. NEVER an average.
+        pub(super) fn percentile(sorted: &[u64], q: f64) -> u64 {
+            if sorted.is_empty() {
+                return 0;
+            }
+            let index = ((sorted.len() as f64 - 1.0) * q).round() as usize;
+            sorted[index]
+        }
+
+        pub(super) struct ClassRecord {
+            pub(super) name: &'static str,
+            pub(super) n: u64,
+            pub(super) cpu_p50_ns: u64,
+            pub(super) cpu_p99_ns: u64,
+            pub(super) cpu_misses: u64,
+            pub(super) gpu_samples: u64,
+            pub(super) gpu_p50_ms: f64,
+            pub(super) gpu_p99_ms: f64,
+            pub(super) gpu_misses: u64,
+            pub(super) transfer_bytes: u64,
+            pub(super) frame_bytes_max: u64,
+            pub(super) residency_device_memory: u64,
+            pub(super) residency_texture_bytes: u64,
+        }
+
+        pub(super) fn class_record(
+            name: &'static str,
+            samples: &[Sample],
+            budget: u64,
+            allocations: &AllocationStats,
+        ) -> ClassRecord {
+            let mut cpu: Vec<u64> = samples.iter().map(|s| s.cpu_ns).collect();
+            cpu.sort_unstable();
+            let gpu: Vec<f64> = samples.iter().filter_map(|s| s.gpu_ms).collect();
+            let mut gpu_sorted = gpu.clone();
+            gpu_sorted.sort_by(|a, b| a.total_cmp(b));
+            let gpu_misses = gpu.iter().filter(|ms| **ms * 1.0e6 > budget as f64).count() as u64;
+            let pct_gpu = |q: f64| -> f64 {
+                if gpu_sorted.is_empty() {
+                    0.0
+                } else {
+                    gpu_sorted[((gpu_sorted.len() as f64 - 1.0) * q).round() as usize]
+                }
+            };
+            ClassRecord {
+                name,
+                n: samples.len() as u64,
+                cpu_p50_ns: percentile(&cpu, 0.50),
+                cpu_p99_ns: percentile(&cpu, 0.99),
+                cpu_misses: cpu.iter().filter(|ns| **ns > budget).count() as u64,
+                gpu_samples: gpu.len() as u64,
+                gpu_p50_ms: pct_gpu(0.50),
+                gpu_p99_ms: pct_gpu(0.99),
+                gpu_misses,
+                transfer_bytes: samples.iter().map(|s| s.uploaded_bytes).sum(),
+                frame_bytes_max: samples.iter().map(|s| s.uploaded_bytes).max().unwrap_or(0),
+                residency_device_memory: allocations.device_memory,
+                residency_texture_bytes: allocations.texture_bytes,
+            }
+        }
+
+        impl ClassRecord {
+            pub(super) fn summary(&self) -> String {
+                format!(
+                    "{}:n={} cpu_p50={}ns cpu_p99={}ns cpu_miss={} gpu_n={} gpu_p50={:.3}ms gpu_p99={:.3}ms gpu_miss={} xfer={}B",
+                    self.name,
+                    self.n,
+                    self.cpu_p50_ns,
+                    self.cpu_p99_ns,
+                    self.cpu_misses,
+                    self.gpu_samples,
+                    self.gpu_p50_ms,
+                    self.gpu_p99_ms,
+                    self.gpu_misses,
+                    self.transfer_bytes
+                )
+            }
+
+            pub(super) fn json(&self) -> String {
+                format!(
+                    "{{\"class\":{},\"n\":{},\"cpu_p50_ns\":{},\"cpu_p99_ns\":{},\"cpu_misses\":{},\"gpu_samples\":{},\"gpu_p50_ms\":{:.6},\"gpu_p99_ms\":{:.6},\"gpu_misses\":{},\"transfer_bytes\":{},\"frame_bytes_max\":{},\"residency_device_memory\":{},\"residency_texture_bytes\":{}}}",
+                    json_str(self.name),
+                    self.n,
+                    self.cpu_p50_ns,
+                    self.cpu_p99_ns,
+                    self.cpu_misses,
+                    self.gpu_samples,
+                    self.gpu_p50_ms,
+                    self.gpu_p99_ms,
+                    self.gpu_misses,
+                    self.transfer_bytes,
+                    self.frame_bytes_max,
+                    self.residency_device_memory,
+                    self.residency_texture_bytes
+                )
+            }
+        }
+
+        pub(super) fn allocations_json(stats: &AllocationStats) -> String {
+            format!(
+                "{{\"device_memory\":{},\"texture_bytes\":{},\"texture_memory\":{},\"descriptor_pools\":{},\"descriptor_sets\":{},\"samplers\":{}}}",
+                stats.device_memory,
+                stats.texture_bytes,
+                stats.texture_memory,
+                stats.descriptor_pools,
+                stats.descriptor_sets,
+                stats.samplers
+            )
+        }
+    }
+
+    /// WARM PASS — the steady-state representative route (house
+    /// warmup per class, then measured frames), four separate axes,
+    /// strict JSON record. Software-ICd-labeled on this pod.
+    #[test]
+    #[ignore = "requires a Vulkan drawable (the representative-use route; pod legs run on the vendored software ICD, labeled)"]
+    fn representative_use_warm_pass() {
+        run_route("warm");
+    }
+
+    /// COLD PASS — fresh process, NO warmup: the first sampled frame
+    /// is the session's first present (the cold boundary in the
+    /// module doc). Same content, same camera, same fixed settings.
+    #[test]
+    #[ignore = "requires a Vulkan drawable (the representative-use cold pass)"]
+    fn representative_use_cold_pass() {
+        run_route("cold");
+    }
+
+    /// THE CORRECTNESS LEG — captures and validation live HERE and
+    /// only here (the hygiene law's other half): validation ON, the
+    /// edit's reopen survival through the store, three PPM captures
+    /// (pre-edit, post-edit, look-away) written through the file's
+    /// PPM writer, digests recorded. It measures NOTHING; its JSON
+    /// is never timing evidence.
+    #[test]
+    #[ignore = "requires a Vulkan drawable and validation layer (the representative-use correctness leg)"]
+    fn representative_use_correctness_leg() {
+        let _guard = sdl_lock();
+        let root = scratch_root("use-correct");
+        let project_dir = root.join("project");
+        let size = view_size();
+        let (project, lots) = author_use_row(&project_dir);
+        let (program, _) = bound_program(&project, &lots, None);
+        project.close().expect("the store-read project closes");
+
+        let mut app = ShellApp::new(ShellConfig {
+            title: "representative use — correctness".into(),
+            width: size.0,
+            height: size.1,
+            target_fps: 60,
+            driver: DriverPreference::Real,
+        })
+        .expect("the correctness shell opens");
+        let mut renderer = fresh_renderer(&mut app);
+        renderer
+            .attach_program_experimental(program, PerMaterialSamplers)
+            .expect("the store-bound row attaches (validation on)");
+
+        let capture =
+            |renderer: &mut Renderer, app: &mut ShellApp, aim: street::Aim| -> CapturedFrame {
+                renderer.request_frame_capture().expect("capture requested");
+                let presented = renderer
+                    .submit_frame(FrameSubmission {
+                        camera: FrameCamera {
+                            view_proj: view_proj(aim, size),
+                            eye: aim.eye,
+                        },
+                        output: OutputTarget { window_size: size },
+                        layers: DynamicLayers::default(),
+                        scene: Some(SceneFrame {
+                            light: street_light(),
+                            shadows: None,
+                            population_snapshot: None,
+                            population: None,
+                            sky: None,
+                            post: false,
+                            wet: None,
+                        }),
+                    })
+                    .expect("the correctness frame submits")
+                    .presented;
+                assert!(presented);
+                let _ = app.frame();
+                renderer
+                    .take_frame_capture()
+                    .expect("the capture is read back")
+                    .expect("one capture per request")
+            };
+
+        let (overview, close) = anchors();
+        let pre = capture(&mut renderer, &mut app, overview);
+        let pre_digest = write_evidence_ppm("use-correct-pre-overview.ppm", &pre)
+            .expect("the pre-edit PPM writes");
+
+        // The edit through the shared command, then the reopen truth.
+        let mut project = ProjectService::open(&project_dir).expect("the edit reopen");
+        project
+            .bind_sign(lots[2].object, lots[3].sign.reference)
+            .expect("the rebind commits through the shared command");
+        project.close().expect("the edited project closes");
+        let project = ProjectService::open(&project_dir).expect("the post-edit reopen");
+        let active = recover_active_sign(&project, lots[2].object).expect("the switch stands");
+        assert_eq!(
+            active.reference, lots[3].sign.reference,
+            "the rebind IS active"
+        );
+        let (program, _) = bound_program(&project, &lots, Some((2, lots[3].sign.reference)));
+        project.close().expect("the post-edit project closes");
+        drop(renderer);
+        let mut renderer = fresh_renderer(&mut app);
+        renderer
+            .attach_program_experimental(program, PerMaterialSamplers)
+            .expect("the edited row attaches (validation on)");
+        let post = capture(&mut renderer, &mut app, close);
+        let post_digest = write_evidence_ppm("use-correct-post-close.ppm", &post)
+            .expect("the post-edit PPM writes");
+        let away = capture(
+            &mut renderer,
+            &mut app,
+            street::aim_at([16.0, 2.0, 30.0], [16.0, 2.0, 40.0]),
+        );
+        let away_digest = write_evidence_ppm("use-correct-look-away.ppm", &away)
+            .expect("the look-away PPM writes");
+
+        let stats = renderer.stats();
+        assert_eq!(
+            stats.validation_errors, 0,
+            "validation clean on the correctness leg"
+        );
+        assert!(
+            stats.validation_active,
+            "the correctness leg runs validation ON"
+        );
+        let (gpu_name, device_type, _) = hardware_of(&renderer);
+        drop(renderer);
+        drop(app);
+
+        let result = json_obj(&[
+            ("workload", json_str("representative-use-correctness")),
+            ("pass", json_str("correctness")),
+            ("adapter", json_str(&format!("{gpu_name} — {device_type}"))),
+            (
+                "device_note",
+                json_str(device_note(&gpu_name, &device_type)),
+            ),
+            ("view", json_str(&format!("{}x{}", size.0, size.1))),
+            (
+                "timing_evidence",
+                json_str("NO — captures and validation live here, out of the timing legs"),
+            ),
+            ("edit_survives_reopen", json_str("true")),
+            ("pre_edit_digest", json_str(&pre_digest)),
+            ("post_edit_digest", json_str(&post_digest)),
+            ("look_away_digest", json_str(&away_digest)),
+            ("validation_errors", "0".into()),
+        ]);
+        let _ = write_evidence("result-use-correctness.json", result.as_bytes());
+        println!("USE-RESULT-correctness: {result}");
         fs::remove_dir_all(&root).expect("the disposable scratch is removed");
     }
 }
