@@ -11453,3 +11453,40 @@ render_street_product **24→27** (+2 pure, +1 `#[ignore]`d device leg;
 the binary's ignored total moves 9→10). Projection for the gate (for
 the orchestrator's measured re-pin, not claimed here): expected
 1 281→1 287, ignored 76→77, results 69 unmoved (no new binaries).
+
+## Desktop market recovery and presentation · 2026-12-21
+
+Will adopted the desktop review at a73027fa. The five D2A items in
+D2R-KIND2-STORAGE-REPAIR section 9.12 stand at their documented scope.
+Headless validation establishes the identity and domain floor. It cannot
+certify decoded pixels. Public import, migration and valuable data remain
+held. The existing cancellation refusal and live reparent law stand.
+
+On codex/market-edit-and-recovery the sign command now publishes one
+successor instead of two journal revisions. New activations recheck held
+identities. Unchanged healthy retries reuse the active definition. Old
+projects remain openable. A switch retains superseded definitions, so
+alternating switches still require a history policy. The asset-only command
+does not add a generic editor undo operation.
+
+The plain benchmark reuses the renderer. The wet Night Market rebuilds it
+because reflection and post resources bind the previous scene. Keep that
+replacement guard. The measured route is a generated fixture and does not
+time the wet market. Setup and edit spans include the first corresponding
+submission and event pump. Process launch is outside both.
+
+Windows evidence in the desktop handoff, each listed run exit 0:
+
+- 06dde279, tree 3d225d8ab18744fc35373322b86ecea186b4c8e6.
+  `cargo test --offline --locked -p engine-slice --lib app::` and
+  its `--no-default-features --features sqlite` counterpart.
+- e96dba61, tree 2cf92f07cf8c2220a9d305c8ff7494da052df6f1.
+  `cargo run --offline --locked --release -p engine-slice --example night_market -- --check-market NEW_DIR`
+  on RTX 5070 Ti and integrated Radeon. KITE to PULSE and back, cold
+  reopen, isolated neighbour, dry paving and wet reflection verified.
+- c03d596c, tree 5e9ebd49f33888b44823824b1de2f635c9742456.
+  `cargo fmt --all -- --check` and
+  `cargo clippy --offline --locked --workspace --all-targets -- -D warnings`.
+  The release measurements preceded removal of one unused test import.
+  The packaged measure-clean.ps1 and verify-evidence.py record all trials.
+  No test pins changed. Hosted and composed gates remain with the pod.
