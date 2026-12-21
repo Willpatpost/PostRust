@@ -3,6 +3,7 @@ mod market;
 mod paint;
 #[cfg(feature = "sqlite")]
 mod project;
+mod rain;
 mod rig;
 
 use engine_renderer::{
@@ -118,8 +119,27 @@ fn walk(
     Ok(renderer)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Original,
+    AfterRain,
+}
+
+impl Look {
+    fn apply(self, scene: engine_renderer::SceneProgram) -> engine_renderer::SceneProgram {
+        match self {
+            Self::Original => scene,
+            Self::AfterRain => rain::dress(scene),
+        }
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    let look = match args.first().map(String::as_str) {
+        Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => Look::AfterRain,
+        _ => Look::Original,
+    };
     #[cfg(feature = "sqlite")]
     let mut capture_output = None;
     #[cfg(feature = "sqlite")]
@@ -127,14 +147,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "sqlite")]
     let project_path = match args.as_slice() {
         [flag, dir] if flag == "--new-market" => return project::create(dir.as_ref()),
-        [flag, dir] if flag == "--project" => Some(std::path::PathBuf::from(dir)),
+        [flag, dir] if flag == "--project" || flag == "--rain" => {
+            Some(std::path::PathBuf::from(dir))
+        }
         [flag, dir] if flag == "--check-market" => {
             std::fs::create_dir(dir)?;
             let root = std::path::Path::new(dir).join("project");
             project::create(&root)?;
             Some(root)
         }
-        [flag, project, output] if flag == "--capture" => {
+        [flag, project, output] if flag == "--capture" || flag == "--capture-rain" => {
             capture_output = Some(std::path::PathBuf::from(output));
             Some(std::path::PathBuf::from(project))
         }
@@ -162,23 +184,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let validation = match args.as_slice() {
         #[cfg(feature = "sqlite")]
-        [flag, _] if flag == "--project" => ValidationPreference::Auto,
+        [flag, _] if flag == "--project" || flag == "--rain" => ValidationPreference::Auto,
         #[cfg(feature = "sqlite")]
         [flag, _] if flag == "--check-market" => ValidationPreference::On,
         #[cfg(feature = "sqlite")]
-        [flag, _, _] if flag == "--capture" => ValidationPreference::On,
+        [flag, _, _] if flag == "--capture" || flag == "--capture-rain" => ValidationPreference::On,
         #[cfg(feature = "sqlite")]
         [flag, _] if flag == "--district" => ValidationPreference::On,
+        [flag] if flag == "--rain" => ValidationPreference::Auto,
+        [flag] if flag == "--bench-rain" => ValidationPreference::Off,
+        [flag, _] if flag == "--check-rain" => ValidationPreference::On,
         [] => ValidationPreference::Auto,
         [b] if b == "--bench" => ValidationPreference::Off,
         [c, _] if c == "--check" => ValidationPreference::On,
         _ => {
             println!(
-                "Night Market  |  WASD move, arrows look, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on"
+                "Night Market  |  WASD move, arrows look, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on\n--rain                  walk the After Rain street study\n--check-rain NEW_DIR    capture the street and verify dry/wet views\n--bench-rain            time the same walk with the street detail"
             );
             #[cfg(feature = "sqlite")]
             println!(
-                "--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
+                "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
             );
             if args != ["--help"] {
                 std::process::exit(2);
@@ -189,7 +214,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let title =
         "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit";
     #[cfg(feature = "sqlite")]
-    let title = if district_request.is_some() {
+    let title = if look == Look::AfterRain && project_path.is_some() {
+        "After Rain    Tab change & save sign    Home arrival    WASD move    Arrows look    Space reflections    Esc exit"
+    } else if district_request.is_some() {
         "Night Market    deterministic district measurement    Esc exit"
     } else if capture_output.is_some() {
         "Night Market    capture current project sign    Esc exit"
@@ -206,6 +233,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         driver: DriverPreference::Real,
     })
     .expect("SDL window");
+
     #[cfg(feature = "sqlite")]
     let scene = match &project_path {
         Some(path) => {
@@ -221,7 +249,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let scene = market::program();
     #[cfg(feature = "sqlite")]
     let district_scene = district_request.as_ref().map(|_| scene.clone());
-    let mut renderer = open_renderer(&app, validation, scene)?;
+    let mut renderer = open_renderer(&app, validation, look.apply(scene))?;
     match args.as_slice() {
         #[cfg(feature = "sqlite")]
         [flag, _] if flag == "--district" => {
@@ -254,10 +282,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?
         }
         #[cfg(feature = "sqlite")]
-        [flag, dir] if flag == "--project" => {
-            renderer = walk(&mut app, renderer, project::STALL, |app, renderer| {
-                project::switch(dir.as_ref(), app, renderer)
+        [flag, dir] if flag == "--project" || flag == "--rain" => {
+            let start = if look == Look::AfterRain {
+                rain::ARRIVAL
+            } else {
+                project::STALL
+            };
+            renderer = walk(&mut app, renderer, start, |app, renderer| {
+                project::switch(dir.as_ref(), app, renderer, look)
             })?
+        }
+        #[cfg(feature = "sqlite")]
+        [flag, _, dir] if flag == "--capture-rain" => {
+            rig::rain_check(&mut app, &mut renderer, dir.as_ref())
+        }
+        [flag, dir] if flag == "--check-rain" => {
+            rig::rain_check(&mut app, &mut renderer, dir.as_ref())
+        }
+        [flag] if flag == "--rain" => {
+            renderer = walk(&mut app, renderer, rain::ARRIVAL, |_, r| Ok(r))?
         }
         [_, dir] => rig::check(&mut app, &mut renderer, dir.as_ref()),
         [_] => rig::bench(&mut app, &mut renderer),

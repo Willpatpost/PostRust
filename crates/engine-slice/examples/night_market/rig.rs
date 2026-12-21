@@ -84,6 +84,7 @@ pub(super) fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &Gl
 /// The independent atlas oracle for a deliberately invalid sign. A blank,
 /// blurred, reversed, or wrong word must not satisfy the expected label's
 /// ink-and-negative-space contract on the final presented pixels.
+#[cfg(feature = "sqlite")]
 pub(super) fn lettering_rejected(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
     let (ink, gap) = contrast(frame, view, name, font);
     println!(
@@ -154,6 +155,49 @@ pub fn check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
     println!("validation complete, wet return identical");
 }
 
+pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
+    use crate::rain::{ARCADE, ARRIVAL, CROSSING};
+    std::fs::create_dir(dir).expect("provide a new capture directory");
+    assert!(renderer.stats().validation_active);
+    let mut capture = |pose, wet| {
+        let _ = app.frame();
+        renderer.request_frame_capture().unwrap();
+        assert!(draw(renderer, SIZE, pose, wet).presented);
+        let pixels = renderer.take_frame_capture().unwrap().unwrap();
+        assert_eq!((pixels.width, pixels.height), SIZE);
+        pixels
+    };
+    let arrival = capture(ARRIVAL, true);
+    save(dir, "arrival", &arrival);
+    let dry = capture(ARRIVAL, false);
+    save(dir, "dry", &dry);
+    let floor = arrival.bytes.len() * 3 / 4;
+    let reflected = arrival.bytes[floor..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dry.bytes[floor..].as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|i| a[i].saturating_sub(b[i]) > 30))
+        .count();
+    assert!(reflected > 8_000, "lost road reflections: {reflected}");
+    println!("reflected pavement pixels={reflected}");
+    let kiosk = View {
+        x: 16.,
+        z: 6.,
+        yaw: 0.,
+        pitch: 0.1,
+    };
+    save(dir, "kiosk", &capture(kiosk, true));
+    for (name, pose) in [("crossing", CROSSING), ("arcade", ARCADE), ("entry", ENTRY)] {
+        save(dir, name, &capture(pose, true));
+    }
+    assert!(
+        capture(ARRIVAL, true).bytes == arrival.bytes,
+        "wet return changed"
+    );
+    println!("RAIN_CHECK wet return identical");
+}
+
 pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
     let mut input = engine_shell::InputSnapshot::default();
     for wet in [false, true] {
@@ -183,6 +227,21 @@ pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
                 cpu.push(submit_ms);
                 gpu.extend(result.gpu_render_ms);
             }
+        }
+        // Queries retire asynchronously. Keep their sequence separate
+        // from CPU submission order, and write only after measurement.
+        if let Some(path) = std::env::var_os("NIGHT_MARKET_SAMPLES") {
+            let name = if wet { "wet.csv" } else { "dry.csv" };
+            let mut file = std::io::BufWriter::new(
+                std::fs::File::create_new(Path::new(&path).join(name)).unwrap(),
+            );
+            writeln!(file, "counter,sample,ms").unwrap();
+            for (label, data) in [("submit", &cpu), ("gpu", &gpu)] {
+                for (index, value) in data.iter().enumerate() {
+                    writeln!(file, "{label},{index},{value}").unwrap();
+                }
+            }
+            file.flush().unwrap();
         }
         for (label, data) in [("submit", &cpu), ("gpu", &gpu)] {
             if data.is_empty() {
@@ -443,12 +502,11 @@ pub fn district(
             "the neighbouring sign must stay isolated"
         );
         let after_allocations = renderer.allocations();
+        let stats = renderer.stats();
+        assert!(stats.validation_active);
+        assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
 
-        let validation = if renderer.stats().validation_active {
-            engine_renderer::ValidationPreference::On
-        } else {
-            engine_renderer::ValidationPreference::Off
-        };
+        let validation = engine_renderer::ValidationPreference::On;
         drop(renderer);
         let program = project::load_district_root(root, rows, objects)?;
         renderer = super::open_renderer(app, validation, program)?;

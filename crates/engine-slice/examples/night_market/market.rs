@@ -194,9 +194,7 @@ pub fn program() -> SceneProgram {
     with_signs(SHOPS.iter().enumerate().map(|(i, _)| paint::sign(&font, i)))
 }
 
-pub fn with_signs(
-    signs: impl ExactSizeIterator<Item = engine_renderer::TextureAsset>,
-) -> SceneProgram {
+pub fn with_signs(signs: impl ExactSizeIterator<Item = TextureAsset>) -> SceneProgram {
     assert_eq!(signs.len(), SHOPS.len());
     let mut vertices = Vec::new();
     quad(
@@ -340,6 +338,7 @@ pub fn with_signs(
 
 /// One deterministic sign for a district row and lot. Every third shop
 /// repeats an original identity; the others receive unique lettering.
+#[cfg(any(feature = "sqlite", test))]
 pub fn district_sign(font: &GlyphAtlas, row: usize, lot: usize) -> TextureAsset {
     if (row + lot).is_multiple_of(3) {
         paint::sign(font, (row + lot) % SHOPS.len())
@@ -352,6 +351,7 @@ pub fn district_sign(font: &GlyphAtlas, row: usize, lot: usize) -> TextureAsset 
 /// The single-row reference is the original program byte-for-byte. Larger
 /// districts use the same procedural shop geometry and palette with rows
 /// translated along Z, leaving the first row as the fixed visible control.
+#[cfg(any(feature = "sqlite", test))]
 pub fn district(rows: usize) -> SceneProgram {
     assert!(rows > 0, "the district needs at least one row");
     if rows == 1 {
@@ -365,6 +365,7 @@ pub fn district(rows: usize) -> SceneProgram {
 
 /// Build a district from already authored sign assets. The caller owns
 /// identity and persistence; this function only composes geometry.
+#[cfg(any(feature = "sqlite", test))]
 pub fn district_with_signs(
     rows: usize,
     signs: impl ExactSizeIterator<Item = TextureAsset>,

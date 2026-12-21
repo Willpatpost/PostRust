@@ -1,6 +1,6 @@
 //! Disposable generated projects for the Night Market example.
 //! Only the five sign faces come from the store. Geometry and paving
-//! remain the same procedural scene as the independent reference.
+//! are procedural in both the reference and After Rain views.
 use super::{SIZE, View, draw, market, paint, rig};
 use engine_renderer::{
     CapturedFrame, Renderer, SceneProgram, TextureAsset, ValidationPreference,
@@ -141,8 +141,8 @@ pub fn load(root: &Path) -> Result<SceneProgram> {
 
 // Reflections and the post chain bind scene resources for their lifetime.
 // Retire the old swapchain before creating another on this native window.
-fn reload(root: &Path, app: &ShellApp, renderer: Renderer) -> Result<Renderer> {
-    let program = load(root)?;
+fn reload(root: &Path, app: &ShellApp, renderer: Renderer, look: super::Look) -> Result<Renderer> {
+    let program = look.apply(load(root)?);
     let stats = renderer.stats();
     assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
     let validation = if stats.validation_active {
@@ -154,7 +154,12 @@ fn reload(root: &Path, app: &ShellApp, renderer: Renderer) -> Result<Renderer> {
     Ok(super::open_renderer(app, validation, program)?)
 }
 
-pub fn switch(root: &Path, app: &ShellApp, renderer: Renderer) -> Result<Renderer> {
+pub fn switch(
+    root: &Path,
+    app: &ShellApp,
+    renderer: Renderer,
+    look: super::Look,
+) -> Result<Renderer> {
     let mut project = ProjectService::open(root)?;
     let row = Row::read(&project)?;
     let next = 1 - row.face(&project)?;
@@ -162,7 +167,8 @@ pub fn switch(root: &Path, app: &ShellApp, renderer: Renderer) -> Result<Rendere
     project.close()?;
     // Only the project path crosses the reopen boundary.
     println!("Saved {}", FACES[next]);
-    reload(root, app, renderer).map_err(|e| format!("Saved. Display refresh failed. {e}").into())
+    reload(root, app, renderer, look)
+        .map_err(|e| format!("Saved. Display refresh failed. {e}").into())
 }
 
 fn capture(
@@ -294,7 +300,7 @@ fn negative_controls(
         let reference = publish(&project, source, &format!("negative control {name}"))?;
         project.bind_sign(row.objects[EDIT], reference)?;
         project.close()?;
-        renderer = reload(root, app, renderer)?;
+        renderer = reload(root, app, renderer, super::Look::Original)?;
         let frame = capture(app, &mut renderer, STALL, false)?;
         rig::lettering_rejected(&frame, STALL, FACES[expected], &font);
         rig::save(dir, name, &frame);
@@ -304,7 +310,7 @@ fn negative_controls(
     let row = Row::read(&project)?;
     project.bind_sign(row.objects[EDIT], original)?;
     project.close()?;
-    renderer = reload(root, app, renderer)?;
+    renderer = reload(root, app, renderer, super::Look::Original)?;
     let restored = capture(app, &mut renderer, STALL, false)?;
     assert_eq!(
         restored.bytes, original_frame.bytes,
@@ -352,7 +358,7 @@ pub fn check(
     let wet = capture(app, &mut renderer, pavement, true)?;
     rig::save(dir, "before-wet", &wet);
 
-    renderer = switch(root, app, renderer)?;
+    renderer = switch(root, app, renderer, super::Look::Original)?;
     let post = capture(app, &mut renderer, STALL, false)?;
     rig::lettering(&post, STALL, FACES[1 - before], &font);
     assert!(pre.bytes != post.bytes, "the sign must change");
@@ -373,7 +379,7 @@ pub fn check(
         capture(app, &mut renderer, neighbour, false)?.bytes == neighbour_pre.bytes,
         "unrelated storefront changed"
     );
-    renderer = reload(root, app, renderer)?;
+    renderer = reload(root, app, renderer, super::Look::Original)?;
     assert!(
         post.bytes == capture(app, &mut renderer, STALL, false)?.bytes,
         "cold project mismatch"
@@ -382,7 +388,7 @@ pub fn check(
         after_wet.bytes == capture(app, &mut renderer, pavement, true)?.bytes,
         "reflection mismatch"
     );
-    renderer = switch(root, app, renderer)?;
+    renderer = switch(root, app, renderer, super::Look::Original)?;
     assert!(
         pre.bytes == capture(app, &mut renderer, STALL, false)?.bytes,
         "original did not return"
