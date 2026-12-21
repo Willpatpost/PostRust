@@ -69,9 +69,9 @@ use engine_renderer::lit_scene::materials;
 use engine_renderer::proc_texture::ProcTextureSet;
 use engine_renderer::residency::{ResidencyPreference, ResidencySnapshot, trace_snapshot};
 use engine_renderer::{
-    AllocationStats, DemoScenePreference, GroundRoles, LifecycleFaultSite,
-    PASS_FAMILY_MATERIAL_COUNT, RenderConfig, Renderer, RendererError, SceneBounds,
-    SceneDescription, SceneMesh, ValidationPreference,
+    AllocationStats, DemoScenePreference, GroundRoles, IndexStream, IndexedGeometry,
+    LifecycleFaultSite, PASS_FAMILY_MATERIAL_COUNT, RenderConfig, Renderer, RendererError,
+    SceneBounds, SceneDescription, SceneMesh, SceneProgram, ValidationPreference,
 };
 
 // ---- the counting allocator (the allocation census of THIS
@@ -220,6 +220,19 @@ fn row_scene(signs: &[Vec<u8>]) -> SceneDescription {
             reflected: [draws[1].clone(), draws[2].clone()],
         },
     }
+}
+
+fn indexed_row_scene(signs: &[Vec<u8>]) -> SceneProgram {
+    let mut program = row_scene(signs).into_program();
+    let indices = (0..program.mesh.vertices.len() as u16).collect();
+    let draws = program.mesh.draws.clone();
+    program.indexed = Some(IndexedGeometry {
+        stream: IndexStream::U16(indices),
+        draws,
+        primitive_bounds: vec![None; program.materials.len()],
+        groups: Vec::new(),
+    });
+    program
 }
 
 /// The residency-mode (or Off-control) renderer with its window —
@@ -1037,4 +1050,92 @@ fn row_exceeding_one_staging_batches_chunks_under_unchanged_caps() {
     assert_eq!(next.live_identities, warm.live_identities);
     assert_eq!(renderer.stats().validation_errors, 0);
     panel.finish("residency-history.multi-batch-row");
+}
+
+#[test]
+#[ignore = "physical or software Vulkan comparison, serial only"]
+fn split_chunk_pending_destinations_preserve_scene_and_ticket() {
+    let sdl = sdl3::init().unwrap();
+    let video = sdl.video().unwrap();
+    let (mut renderer, _window) = renderer_with(&video, ResidencyPreference::ContentAddressed);
+    let existing: Vec<_> = (0..SLOTS).map(|slot| sign(slot, 1)).collect();
+    renderer
+        .attach_program(row_scene(&existing).into_program())
+        .expect("the previous scene attaches");
+    let before = trace_snapshot().unwrap();
+    let before_texture_bytes = renderer.allocations().texture_bytes;
+
+    let signs: Vec<_> = (0..260).map(|slot| sign(slot, 0)).collect();
+    // The first chunk completes; the second carries a real unsignaled
+    // fence. This exercises a later slice sharing the mesh/index and
+    // earlier raw images without deliberately hanging the device.
+    renderer.inject_lifecycle_fault(LifecycleFaultSite::StagingFenceNeverSignals, 2);
+    let failure = renderer
+        .attach_program(indexed_row_scene(&signs))
+        .expect_err("the later pending chunk refuses publication");
+    assert!(matches!(failure, RendererError::Vulkan(_)));
+    let after = trace_snapshot().unwrap();
+    assert_eq!(after.live_identities, before.live_identities);
+    let resident_bytes = |snapshot: &ResidencySnapshot| {
+        snapshot
+            .records
+            .iter()
+            .map(|record| record.resident_bytes)
+            .sum::<u64>()
+    };
+    assert_eq!(resident_bytes(&after), resident_bytes(&before));
+    assert_eq!(renderer.allocations().texture_bytes, before_texture_bytes);
+
+    let retry = renderer
+        .attach_program(indexed_row_scene(&signs))
+        .expect_err("the pending ticket must refuse a new attach");
+    assert!(
+        format!("{retry:?}").contains("in flight"),
+        "the retained ticket drives reconciliation: {retry:?}"
+    );
+    assert_eq!(renderer.stats().validation_errors, 0);
+}
+
+#[test]
+#[ignore = "physical or software Vulkan comparison, serial only"]
+fn late_duplicate_rebind_characterizes_attempt_accounting() {
+    let sdl = sdl3::init().unwrap();
+    let video = sdl.video().unwrap();
+    let (mut renderer, _window) = renderer_with(&video, ResidencyPreference::ContentAddressed);
+    let existing: Vec<_> = (0..SLOTS).map(|slot| sign(slot, 1)).collect();
+    renderer
+        .attach_scene(row_scene(&existing))
+        .expect("the previous scene attaches");
+    let before = trace_snapshot().unwrap();
+    let prior = renderer.allocations();
+
+    let mut signs: Vec<_> = (0..260).map(|slot| sign(slot, 0)).collect();
+    signs[70] = signs[0].clone();
+    signs[140] = signs[0].clone();
+    renderer.inject_lifecycle_fault(LifecycleFaultSite::ResidencyRebind, 1);
+    let error = renderer
+        .attach_scene(row_scene(&signs))
+        .expect_err("the late duplicate adoption refuses");
+    assert!(matches!(error, RendererError::InjectedFault(_)));
+    let after = trace_snapshot().unwrap();
+    let current = renderer.allocations();
+    assert_eq!(before.live_identities, after.live_identities);
+    assert_eq!(prior.texture_bytes, current.texture_bytes);
+    assert_eq!(renderer.stats().validation_errors, 0);
+    // Physical attempts and forensic history are deliberately not
+    // rewritten to mimic a committed-generation rollback. A committed-only
+    // history law would be a new visible contract requiring OWNER-RATIFICATION.
+    eprintln!(
+        "late duplicate characterization: records {} -> {}, uploads {} -> {}, live identities {} -> {}",
+        before.records.len(),
+        after.records.len(),
+        before.total_uploads,
+        after.total_uploads,
+        before.live_identities,
+        after.live_identities
+    );
+    renderer
+        .attach_scene(row_scene(&signs))
+        .expect("the retry reconciles and attaches");
+    assert_eq!(renderer.stats().validation_errors, 0);
 }
