@@ -8,7 +8,7 @@ use engine_shell::ShellApp;
 use engine_slice::math::percentile;
 use std::{io::Write, path::Path, time::Instant};
 
-fn save(dir: &Path, name: &str, pixels: &CapturedFrame) {
+pub(super) fn save(dir: &Path, name: &str, pixels: &CapturedFrame) {
     let mut file = std::io::BufWriter::new(
         std::fs::File::create_new(dir.join(format!("{name}.ppm"))).unwrap(),
     );
@@ -23,7 +23,7 @@ fn save(dir: &Path, name: &str, pixels: &CapturedFrame) {
 
 // Project the centre of each expected font cell independently of the
 // sign painter. Verify ink AND negative space through the final tonemap.
-fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
+fn contrast(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) -> (u8, u8) {
     let m = camera(SIZE, view).view_proj;
     let mut dimmest = 255;
     let mut brightest = 0;
@@ -49,6 +49,11 @@ fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
             }
         }
     }
+    (dimmest, brightest)
+}
+
+pub(super) fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
+    let (dimmest, brightest) = contrast(frame, view, name, font);
     println!(
         "{name} cells={} min_ink={dimmest} max_gap={brightest}",
         name.len() * 64
@@ -56,6 +61,14 @@ fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
     assert!(
         dimmest >= 180 && brightest < 120,
         "lost sign contrast on {name}"
+    );
+    // An alternate word of the same length must fail on these exact pixels.
+    let mut wrong = name.as_bytes().to_vec();
+    wrong.reverse();
+    let (ink, gap) = contrast(frame, view, std::str::from_utf8(&wrong).unwrap(), font);
+    assert!(
+        ink < 180 || gap >= 120,
+        "the mirrored word passed as {name}"
     );
 }
 

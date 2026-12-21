@@ -190,6 +190,14 @@ impl Blocks {
 }
 
 pub fn program() -> SceneProgram {
+    let font = GlyphAtlas::new();
+    with_signs(SHOPS.iter().enumerate().map(|(i, _)| paint::sign(&font, i)))
+}
+
+pub fn with_signs(
+    signs: impl ExactSizeIterator<Item = engine_renderer::TextureAsset>,
+) -> SceneProgram {
+    assert_eq!(signs.len(), SHOPS.len());
     let mut vertices = Vec::new();
     quad(
         &mut vertices,
@@ -205,9 +213,8 @@ pub fn program() -> SceneProgram {
     let mut draws = Vec::new();
     draws.push(0..6);
     let mut textures = vec![paint::paving()];
-    let font = GlyphAtlas::new();
     let mut blocks = Blocks::default();
-    for (lot, &(_, _, accent)) in SHOPS.iter().enumerate() {
+    for (lot, (&(_, _, accent), sign)) in SHOPS.iter().zip(signs).enumerate() {
         let x = lot as f32 * 8.;
         blocks.shop(lot, x, accent);
         let start = vertices.len() as u32;
@@ -223,7 +230,7 @@ pub fn program() -> SceneProgram {
             [[0., 1.], [1., 1.], [1., 0.], [0., 0.]],
         );
         draws.push(start..vertices.len() as u32);
-        textures.push(paint::sign(&font, lot));
+        textures.push(sign);
     }
     // Cool distant towers close both sight lines down the lane.
     for i in 0..25 {

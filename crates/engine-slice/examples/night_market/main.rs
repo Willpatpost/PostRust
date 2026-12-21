@@ -1,6 +1,8 @@
 //! A walkable lighting study. Run with --help for interactive and rig controls.
 mod market;
 mod paint;
+#[cfg(feature = "sqlite")]
+mod project;
 mod rig;
 
 use engine_renderer::{
@@ -58,9 +60,14 @@ fn draw(renderer: &mut Renderer, size: (u32, u32), view: View, wet: bool) -> Fra
         .expect("market frame")
 }
 
-fn walk(app: &mut ShellApp, renderer: &mut Renderer) {
+fn walk(
+    app: &mut ShellApp,
+    mut renderer: Renderer,
+    start: View,
+    mut toggle: impl FnMut(&ShellApp, Renderer) -> Result<Renderer, Box<dyn std::error::Error>>,
+) -> Result<Renderer, Box<dyn std::error::Error>> {
     let mut input = InputSnapshot::default();
-    let mut view = ENTRY;
+    let mut view = start;
     let mut wet = true;
     let mut last = Instant::now();
     loop {
@@ -87,19 +94,39 @@ fn walk(app: &mut ShellApp, renderer: &mut Renderer) {
         view.x = (view.x + (r * c - f * s) * step).clamp(-3.8, 35.8);
         view.z = (view.z - (f * c + r * s) * step).clamp(1.5, 11.5);
         if input.keys_pressed.contains(&Keycode::Home) {
-            view = ENTRY;
+            view = start;
         }
         if input.keys_pressed.contains(&Keycode::Space) {
             wet = !wet;
         }
-        draw(renderer, size, view, wet);
+        if input.keys_pressed.contains(&Keycode::Tab) {
+            renderer = toggle(app, renderer)?;
+        }
+        draw(&mut renderer, size, view, wet);
         engine_shell::app::pace_until(now + Duration::from_secs_f64(1. / 60.));
     }
+    Ok(renderer)
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(feature = "sqlite")]
+    let project_path = match args.as_slice() {
+        [flag, dir] if flag == "--new-market" => return project::create(dir.as_ref()),
+        [flag, dir] if flag == "--project" => Some(std::path::PathBuf::from(dir)),
+        [flag, dir] if flag == "--check-market" => {
+            std::fs::create_dir(dir)?;
+            let root = std::path::Path::new(dir).join("project");
+            project::create(&root)?;
+            Some(root)
+        }
+        _ => None,
+    };
     let validation = match args.as_slice() {
+        #[cfg(feature = "sqlite")]
+        [flag, _] if flag == "--project" => ValidationPreference::Auto,
+        #[cfg(feature = "sqlite")]
+        [flag, _] if flag == "--check-market" => ValidationPreference::On,
         [] => ValidationPreference::Auto,
         [b] if b == "--bench" => ValidationPreference::Off,
         [c, _] if c == "--check" => ValidationPreference::On,
@@ -107,29 +134,77 @@ fn main() {
             println!(
                 "Night Market  |  WASD move, arrows look, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on"
             );
+            #[cfg(feature = "sqlite")]
+            println!(
+                "--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market"
+            );
             if args != ["--help"] {
                 std::process::exit(2);
             }
-            return;
+            return Ok(());
         }
     };
+    let title =
+        "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit";
+    #[cfg(feature = "sqlite")]
+    let title = if project_path.is_some() {
+        "Night Market    Tab change & save sign    Home stall 3    WASD move    Arrows look    Space reflections    Esc exit"
+    } else {
+        title
+    };
     let mut app = ShellApp::new(ShellConfig {
-        title: "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit".into(),
+        title: title.into(),
         width: SIZE.0,
         height: SIZE.1,
         target_fps: 60,
         driver: DriverPreference::Real,
     })
     .expect("SDL window");
+    #[cfg(feature = "sqlite")]
+    let scene = match &project_path {
+        Some(path) => project::load(path)?,
+        None => market::program(),
+    };
+    #[cfg(not(feature = "sqlite"))]
+    let scene = market::program();
+    let mut renderer = open_renderer(&app, validation, scene)?;
+    match args.as_slice() {
+        #[cfg(feature = "sqlite")]
+        [flag, dir] if flag == "--check-market" => {
+            renderer = project::check(
+                project_path.as_deref().unwrap(),
+                &std::path::Path::new(dir).join("captures"),
+                &mut app,
+                renderer,
+            )?
+        }
+        #[cfg(feature = "sqlite")]
+        [flag, dir] if flag == "--project" => {
+            renderer = walk(&mut app, renderer, project::STALL, |app, renderer| {
+                project::switch(dir.as_ref(), app, renderer)
+            })?
+        }
+        [_, dir] => rig::check(&mut app, &mut renderer, dir.as_ref()),
+        [_] => rig::bench(&mut app, &mut renderer),
+        _ => renderer = walk(&mut app, renderer, ENTRY, |_, r| Ok(r))?,
+    }
+    let stats = renderer.stats();
+    assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
+    Ok(())
+}
+
+fn open_renderer(
+    app: &ShellApp,
+    validation: ValidationPreference,
+    scene: engine_renderer::SceneProgram,
+) -> Result<Renderer, engine_renderer::RendererError> {
     let mut renderer = Renderer::new(
         app.window(),
         RenderConfig {
             validation,
             ..Default::default()
         },
-    )
-    .expect("Vulkan renderer");
-    let scene = market::program();
+    )?;
     println!(
         "device={} triangles={} draws={} textures={}",
         renderer.stats().gpu_name,
@@ -137,15 +212,7 @@ fn main() {
         scene.mesh.draws.len(),
         scene.textures.len()
     );
-    renderer
-        .attach_program_experimental(scene, ExperimentalScenePolicy::PerMaterialSamplers)
-        .expect("attach night market");
+    renderer.attach_program_experimental(scene, ExperimentalScenePolicy::PerMaterialSamplers)?;
     println!("texture_bytes={}", renderer.allocations().texture_bytes);
-    match args.as_slice() {
-        [_, dir] => rig::check(&mut app, &mut renderer, dir.as_ref()),
-        [_] => rig::bench(&mut app, &mut renderer),
-        _ => walk(&mut app, &mut renderer),
-    }
-    let stats = renderer.stats();
-    assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
+    Ok(renderer)
 }
