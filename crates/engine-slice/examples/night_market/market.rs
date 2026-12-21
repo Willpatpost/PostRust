@@ -483,4 +483,14 @@ mod tests {
         assert_eq!(actual.bounds.min, expected.bounds.min);
         assert_eq!(actual.bounds.max, expected.bounds.max);
     }
+
+    #[test]
+    fn project_district_one_row_has_its_own_baseline() {
+        let font = GlyphAtlas::new();
+        let signs = (0..SHOPS.len()).map(|lot| district_sign(&font, 0, lot));
+        let actual = district_with_signs(1, signs);
+        assert_eq!(actual.mesh.draws.len(), 11);
+        assert_eq!(actual.mesh.vertices.len() / 3, 10_956);
+        assert_ne!(actual.mesh.draws, program().mesh.draws);
+    }
 }

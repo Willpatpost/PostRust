@@ -40,6 +40,8 @@ pub(super) fn bake(scene: &mut SceneProgram) {
         }
     }
     *atlas = paint::texture(STRIDE as u32, height as u32, pixels);
+    // Baking changes the pixels, not the authored sampling role.
+    atlas.role = TextureRole::PixelArt;
 }
 fn light(c: Rgb, [x, y, z]: P) -> Rgb {
     if !(-4.1..=36.1).contains(&x) || z < -6. || z > 3. {

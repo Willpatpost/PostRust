@@ -207,6 +207,12 @@ mod tests {
         for i in 1..=paint::SHOPS.len() {
             assert_eq!(scene.textures[i].bytes, edited.textures[i].bytes);
         }
+        let block_material = &scene.materials[base - 1];
+        assert_eq!(
+            scene.textures[block_material.texture as usize].role,
+            TextureRole::PixelArt,
+            "the baked block atlas must preserve its authored role"
+        );
         let ground = scene.ground.as_ref().unwrap();
         assert_eq!(ground.reflected.len() + 1, scene.mesh.draws.len());
         for (index, role) in std::iter::once(&ground.receiver)

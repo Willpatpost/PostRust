@@ -350,6 +350,44 @@ fn district_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize
 }
 
 #[cfg(feature = "sqlite")]
+fn district_role_visible(
+    scene: &engine_renderer::SceneProgram,
+    frustum: &FrustumPlanes,
+    role: &engine_renderer::GroundRole,
+) -> bool {
+    if role.range.is_empty() {
+        return false;
+    }
+    let mut bounds = SceneBounds {
+        min: [f32::INFINITY; 3],
+        max: [f32::NEG_INFINITY; 3],
+    };
+    for vertex in &scene.mesh.vertices[role.range.start as usize..role.range.end as usize] {
+        for axis in 0..3 {
+            bounds.min[axis] = bounds.min[axis].min(vertex.pos[axis]);
+            bounds.max[axis] = bounds.max[axis].max(vertex.pos[axis]);
+        }
+    }
+    aabb_intersects_frustum(&bounds, frustum)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_reflected_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize, usize) {
+    let frustum = FrustumPlanes::from_view_proj(&camera(SIZE, view).view_proj);
+    let mut visible_draws = 0;
+    let mut visible_triangles = 0;
+    if let Some(ground) = &scene.ground {
+        for role in &ground.reflected {
+            if district_role_visible(scene, &frustum, role) {
+                visible_draws += 1;
+                visible_triangles += (role.range.end - role.range.start) as usize / 3;
+            }
+        }
+    }
+    (visible_draws, visible_triangles)
+}
+
+#[cfg(feature = "sqlite")]
 fn district_sign_draw(row: usize, lot: usize) -> usize {
     // The ground is draw zero, followed by row-major sign quads.
     1 + row * SHOPS.len() + lot
@@ -402,19 +440,47 @@ pub fn district(
         if rows == 1 {
             let reference = super::market::district(1);
             assert_eq!(reference.mesh.draws.len(), 7);
+            assert_ne!(reference.mesh.draws, scene.mesh.draws);
         }
-        let edit_row = 0;
+        // The project-backed district is a separate fixture from the
+        // original seven-draw program(), including at one row. The far
+        // row is the edit target so the camera really arrives there.
+        let edit_row = rows - 1;
         let edit_lot = 2;
         let edit_index = edit_row * SHOPS.len() + edit_lot;
-        let donor_index = if rows == 1 {
-            3
-        } else {
-            (rows - 1) * SHOPS.len() + edit_lot
-        };
         let target_view = district_view(edit_row, edit_lot);
+        let target_frustum = FrustumPlanes::from_view_proj(&camera(SIZE, target_view).view_proj);
+        assert!(
+            district_range_visible(
+                scene,
+                &target_frustum,
+                district_sign_draw(edit_row, edit_lot)
+            ),
+            "the far-row target sign is not visible from its arrival pose"
+        );
         let neighbour_lot = (edit_lot + 1) % SHOPS.len();
         let neighbour_view =
             district_isolated_neighbour_view(scene, edit_row, edit_lot, neighbour_lot);
+        let mut project = ProjectService::open(root)?;
+        let target = objects[edit_index];
+        let (_, old_sign) = project
+            .active_sign(target)
+            .ok_or("district target has no active sign")?;
+        // Prefer a row-zero donor, but choose from actual reopened
+        // assignments rather than assuming a particular identity.
+        let donor_index = (0..SHOPS.len())
+            .find(|&lot| {
+                let candidate = objects[lot];
+                project
+                    .active_sign(candidate)
+                    .is_some_and(|(_, reference)| reference != old_sign)
+            })
+            .ok_or("no row-zero donor with a distinct sign")?;
+        let donor = objects[donor_index];
+        let (_, new_sign) = project
+            .active_sign(donor)
+            .ok_or("district donor has no active sign")?;
+        assert_ne!(new_sign, old_sign, "the district edit must change identity");
 
         let views = [
             ("stationary", ENTRY),
@@ -437,6 +503,7 @@ pub fn district(
             let geometry = result.geometry;
             let allocations = renderer.allocations();
             let (visible_draws, visible_triangles) = district_visible(scene, view);
+            let (reflected_draws, reflected_triangles) = district_reflected_visible(scene, view);
             let signature = (visible_draws, visible_triangles);
             if previous_signature.is_some_and(|previous| previous != signature) {
                 visibility_transitions += 1;
@@ -446,11 +513,16 @@ pub fn district(
                 view_records.push(',');
             }
             view_records.push_str(&format!(
-                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
+                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_submitted_draw_calls\":{},\"dynamic_submitted_vertices\":{},\"reflected_authored_draws\":{},\"reflected_potentially_visible_draws\":{},\"reflected_potentially_visible_triangles\":{},\"reflected_submitted_draws\":null,\"reflected_submitted_note\":\"renderer does not expose reflection draw counters\",\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
                 scene.mesh.draws.len(),
                 scene.mesh.vertices.len() / 3,
                 visible_draws,
                 visible_triangles,
+                geometry.dynamic_draw_calls,
+                geometry.scene_drawn,
+                scene.ground.as_ref().map_or(0, |ground| ground.reflected.len()),
+                reflected_draws,
+                reflected_triangles,
                 geometry.uploaded_bytes,
                 allocations.texture_bytes,
                 allocations.texture_memory,
@@ -463,16 +535,6 @@ pub fn district(
         let before = capture_district(app, &mut renderer, target_view)?;
         let before_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
         let before_allocations = renderer.allocations();
-        let mut project = ProjectService::open(root)?;
-        let target = objects[edit_index];
-        let donor = objects[donor_index];
-        let (_, new_sign) = project
-            .active_sign(donor)
-            .ok_or("district donor has no active sign")?;
-        let (_, old_sign) = project
-            .active_sign(target)
-            .ok_or("district target has no active sign")?;
-        assert_ne!(new_sign, old_sign, "the district edit must change identity");
         project.bind_sign(target, new_sign)?;
         project.close()?;
         let program = project::load_district_root(root, rows, objects)?;
@@ -515,8 +577,29 @@ pub fn district(
             after.bytes == cold.bytes,
             "fresh renderer must reproduce the edit"
         );
+        assert!(renderer.stats().validation_active);
+        assert_eq!(renderer.stats().validation_errors, 0);
+
+        let mut project = ProjectService::open(root)?;
+        project.bind_sign(target, old_sign)?;
+        project.close()?;
+        let restored_program = project::load_district_root(root, rows, objects)?;
+        renderer.attach_program_experimental(
+            restored_program,
+            engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
+        )?;
+        let restored = capture_district(app, &mut renderer, target_view)?;
+        let restored_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
+        assert_eq!(
+            restored.bytes, before.bytes,
+            "restoration must recover the original pixels"
+        );
+        let restored_neighbour_changed_pixels = changed(&before_neighbour, &restored_neighbour);
+        assert_eq!(restored_neighbour_changed_pixels, 0);
+        assert!(renderer.stats().validation_active);
+        assert_eq!(renderer.stats().validation_errors, 0);
         let edit_record = format!(
-            "{{\"target\":{},\"donor\":{},\"old_sign\":\"{}\",\"new_sign\":\"{}\",\"changed_pixels\":{},\"neighbour_changed_pixels\":{},\"before_texture_bytes\":{},\"after_texture_bytes\":{},\"before_texture_memory\":{},\"after_texture_memory\":{},\"before_upload_submits\":{},\"after_upload_submits\":{},\"cold_match\":true,\"validation_errors\":{}}}",
+            "{{\"target\":{},\"donor\":{},\"old_sign\":\"{}\",\"new_sign\":\"{}\",\"changed_pixels\":{},\"neighbour_changed_pixels\":{},\"before_texture_bytes\":{},\"after_texture_bytes\":{},\"before_texture_memory\":{},\"after_texture_memory\":{},\"before_upload_submits\":{},\"after_upload_submits\":{},\"cold_match\":true,\"restored_match\":true,\"restored_neighbour_changed_pixels\":{},\"validation_errors\":{}}}",
             target,
             donor,
             old_sign.hash.hex(),
@@ -529,10 +612,12 @@ pub fn district(
             after_allocations.texture_memory,
             before_allocations.upload_submits,
             after_allocations.upload_submits,
+            restored_neighbour_changed_pixels,
             renderer.stats().validation_errors
         );
         let result = format!(
-            "{{\"rows\":{rows},\"visibility_transitions\":{visibility_transitions},\"views\":{view_records},\"edit\":{edit_record}}}"
+            "{{\"fixture\":\"project-backed-district\",\"project_draws\":{},\"rows\":{rows},\"visibility_transitions\":{visibility_transitions},\"views\":{view_records},\"edit\":{edit_record}}}",
+            scene.mesh.draws.len()
         );
         if let Some(directory) = std::env::var_os("DISTRICT_EVIDENCE_DIR") {
             let directory = std::path::PathBuf::from(directory);
@@ -542,6 +627,8 @@ pub fn district(
             save(&directory, "before-neighbour", &before_neighbour);
             save(&directory, "after-neighbour", &after_neighbour);
             save(&directory, "cold", &cold);
+            save(&directory, "restored", &restored);
+            save(&directory, "restored-neighbour", &restored_neighbour);
             std::fs::write(directory.join("result.json"), result.clone())?;
         }
         println!("DISTRICT_RESULT {result}");
