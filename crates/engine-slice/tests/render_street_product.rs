@@ -328,6 +328,17 @@ fn json_obj(fields: &[(&str, String)]) -> String {
     format!("{{{}}}", body.join(","))
 }
 
+fn source_identity_fields() -> Vec<(&'static str, String)> {
+    let mut fields = Vec::new();
+    if let Ok(revision) = std::env::var("POSTRUST_SOURCE_REVISION") {
+        fields.push(("source_revision", json_str(&revision)));
+    }
+    if let Ok(tree) = std::env::var("POSTRUST_SOURCE_TREE") {
+        fields.push(("source_tree", json_str(&tree)));
+    }
+    fields
+}
+
 fn hex32(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -7022,7 +7033,7 @@ mod representative_use {
             .join("\n");
         let samples_path = format!("use-samples-{pass}.jsonl");
         let _ = write_evidence(&samples_path, raw.as_bytes());
-        let result = json_obj(&[
+        let mut fields = vec![
             ("workload", json_str("representative-use")),
             ("pass", json_str(pass)),
             (
@@ -7133,7 +7144,9 @@ mod representative_use {
             ),
             ("samples", samples.len().to_string()),
             ("samples_file", json_str(&samples_path)),
-        ]);
+        ];
+        fields.extend(source_identity_fields());
+        let result = json_obj(&fields);
         let _ = write_evidence(&format!("result-use-{pass}.json"), result.as_bytes());
         println!("USE-RESULT-{pass}: {result}");
         println!(
@@ -7400,7 +7413,7 @@ mod representative_use {
         drop(renderer);
         drop(app);
 
-        let result = json_obj(&[
+        let mut fields = vec![
             ("workload", json_str("representative-use-correctness")),
             ("pass", json_str("correctness")),
             ("adapter", json_str(&format!("{gpu_name} — {device_type}"))),
@@ -7418,7 +7431,9 @@ mod representative_use {
             ("post_edit_digest", json_str(&post_digest)),
             ("look_away_digest", json_str(&away_digest)),
             ("validation_errors", "0".into()),
-        ]);
+        ];
+        fields.extend(source_identity_fields());
+        let result = json_obj(&fields);
         let _ = write_evidence("result-use-correctness.json", result.as_bytes());
         println!("USE-RESULT-correctness: {result}");
         fs::remove_dir_all(&root).expect("the disposable scratch is removed");

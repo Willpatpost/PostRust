@@ -546,6 +546,7 @@ def read_manifest(root):
     _require(info["revision"] is not None or info["tree"] is not None, f"{path}: no source tree identity")
     if info["current"]:
         _require(info["revision"] is not None, f"{path}: current manifest lacks its source revision")
+        _require(info["tree"] is not None, f"{path}: current manifest lacks its source tree")
         _require(info["profile"] in ("release", "debug"), f"{path}: current manifest lacks a valid profile")
         _require(set(info["trials"]) == {"warm", "cold"}, f"{path}: current manifest lacks a complete trial plan")
         for key in ("warm", "cold"):
@@ -594,6 +595,43 @@ def _validate_nested_counters(value, label):
             _require(item is None or isinstance(item, str), f"{label}.{key}: malformed counter")
 
 
+def _validate_raw_source_identity(record, manifest, label):
+    revision_keys = ("source_revision", "revision", "commit", "commit_sha")
+    tree_keys = ("source_tree", "tree_sha", "tree")
+    if manifest["current"]:
+        _require(
+            any(key in record for key in revision_keys),
+            f"{label}: raw source revision is missing",
+        )
+        _require(
+            any(key in record for key in tree_keys),
+            f"{label}: raw source tree is missing",
+        )
+    for key in revision_keys:
+        if key in record:
+            _string(record[key], f"{label}/{key}")
+            _require(
+                manifest.get("revision") is not None
+                and record[key].lower() == manifest["revision"],
+                f"{label}/{key}: stale source revision",
+            )
+    for key in tree_keys:
+        if key in record:
+            _string(record[key], f"{label}/{key}")
+            if key == "tree":
+                _require(
+                    record[key].lower()
+                    in {value for value in (manifest.get("revision"), manifest.get("tree")) if value},
+                    f"{label}/{key}: stale source identity",
+                )
+            else:
+                _require(
+                    manifest.get("tree") is not None
+                    and record[key].lower() == manifest["tree"],
+                    f"{label}/{key}: stale source tree",
+                )
+
+
 def _validate_run_record(run_dir, pass_name, record, samples, manifest):
     label = f"{run_dir.name}"
     _require(record.get("workload") == ROUTE_WORKLOAD, f"{label}: wrong workload ID")
@@ -632,28 +670,7 @@ def _validate_run_record(run_dir, pass_name, record, samples, manifest):
             decode_json_field(record["residency_trace"], f"{label}/residency_trace"),
             f"{label}/residency_trace",
         )
-    for key in ("source_revision", "revision", "commit", "commit_sha"):
-        if key in record:
-            _string(record[key], f"{label}/{key}")
-            _require(
-                manifest.get("revision") is not None
-                and record[key].lower() == manifest["revision"],
-                f"{label}/{key}: stale source revision",
-            )
-    for key in ("source_tree", "tree_sha"):
-        if key in record:
-            _string(record[key], f"{label}/{key}")
-            _require(
-                manifest.get("tree") is not None
-                and record[key].lower() == manifest["tree"],
-                f"{label}/{key}: stale source tree",
-            )
-    if "tree" in record:
-        _string(record["tree"], f"{label}/tree")
-        _require(
-            record["tree"].lower() in {value for value in (manifest.get("revision"), manifest.get("tree")) if value},
-            f"{label}/tree: stale source identity",
-        )
+    _validate_raw_source_identity(record, manifest, label)
     for key in ("scene", "scene_id", "quality", "driver", "driver_name", "driver_info", "driverVersion", "driver_version", "driverInfo", "device", "device_name"):
         if key in record:
             _string(record[key], f"{label}/{key}")
@@ -747,26 +764,7 @@ def _validate_correctness(root, manifest):
     _check_command(run_dir)
     record = strict(run_dir / "evidence/result-use-correctness.json")
     _require(isinstance(record, dict), f"{run_dir}: correctness record is not an object")
-    for key in ("source_revision", "revision", "commit", "commit_sha"):
-        if key in record:
-            _string(record[key], f"{run_dir}/{key}")
-            _require(
-                manifest.get("revision") is not None and record[key].lower() == manifest["revision"],
-                f"{run_dir}/{key}: stale source revision",
-            )
-    for key in ("source_tree", "tree_sha"):
-        if key in record:
-            _string(record[key], f"{run_dir}/{key}")
-            _require(
-                manifest.get("tree") is not None and record[key].lower() == manifest["tree"],
-                f"{run_dir}/{key}: stale source tree",
-            )
-    if "tree" in record:
-        _string(record["tree"], f"{run_dir}/tree")
-        _require(
-            record["tree"].lower() in {value for value in (manifest.get("revision"), manifest.get("tree")) if value},
-            f"{run_dir}/tree: stale source identity",
-        )
+    _validate_raw_source_identity(record, manifest, str(run_dir))
     if "quality" in record:
         _string(record["quality"], f"{run_dir}/quality")
     _require(record.get("workload") == CORRECTNESS_WORKLOAD, f"{run_dir}: wrong correctness workload ID")

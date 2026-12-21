@@ -97,8 +97,13 @@ REPO=$PWD
 [ -f scripts/use-route.env ] || die "scripts/use-route.env is the single fixed config and it is missing"
 
 TREE_SHA=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+TREE_OBJECT=$(git rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)
 DIRTY=$(git status --porcelain 2>/dev/null | head -c 200 | tr '\n' '|')
 case "$TREE_SHA" in (*unknown*) note "tree SHA unavailable (not a git checkout — recorded as unknown)";; esac
+case "$TREE_SHA:$TREE_OBJECT" in
+  (*unknown*) unset POSTRUST_SOURCE_REVISION POSTRUST_SOURCE_TREE ;;
+  (*) export POSTRUST_SOURCE_REVISION="$TREE_SHA" POSTRUST_SOURCE_TREE="$TREE_OBJECT" ;;
+esac
 
 mkdir -p "$OUT/build" "$OUT/environment" || die "the out dir creates"
 OUT=$(realpath "$OUT")
@@ -141,6 +146,9 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
   grep -E '^(MemTotal|MemAvailable)' /proc/meminfo
   echo "loadavg: $(cut -d' ' -f1-3 /proc/loadavg)"
   echo "tree: $TREE_SHA dirty='${DIRTY}'"
+  if [ "$TREE_OBJECT" != unknown ]; then
+    echo "source_tree: $TREE_OBJECT"
+  fi
   echo "profile: $PROFILE  trials: warm=$TRIALS cold=$COLD_TRIALS"
   echo "device policy: $DEVICE_LABEL"
   cargo --version; rustc --version

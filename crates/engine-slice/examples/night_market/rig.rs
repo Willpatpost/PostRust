@@ -9,8 +9,13 @@ use engine_renderer::{
 #[cfg(feature = "sqlite")]
 use engine_renderer::{
     SceneBounds,
-    scene_culling::{FrustumPlanes, aabb_intersects_frustum},
+    scene_culling::{FrustumPlanes, PlanBuffers, aabb_intersects_frustum, plan_visible_ranges},
 };
+
+#[cfg(feature = "sqlite")]
+const DISTRICT_WET: bool = true;
+#[cfg(feature = "sqlite")]
+const DISTRICT_POST: bool = false;
 use engine_shell::ShellApp;
 #[cfg(feature = "sqlite")]
 use engine_slice::app::ProjectService;
@@ -276,7 +281,7 @@ fn capture_district(
 ) -> Result<CapturedFrame, Box<dyn std::error::Error>> {
     let _ = app.frame();
     renderer.request_frame_capture()?;
-    if !super::draw_with_post(renderer, SIZE, view, false, false).presented {
+    if !super::draw_with_post(renderer, SIZE, view, DISTRICT_WET, DISTRICT_POST).presented {
         return Err("district frame did not present".into());
     }
     let pixels = renderer
@@ -372,8 +377,23 @@ fn district_role_visible(
 }
 
 #[cfg(feature = "sqlite")]
+fn district_mirror_frustum(
+    scene: &engine_renderer::SceneProgram,
+    view: View,
+) -> Option<FrustumPlanes> {
+    let ground = scene.ground.as_ref()?;
+    let mirrored = engine_renderer::planar::mirrored_view_projection(
+        &camera(SIZE, view).view_proj,
+        ground.receiver_plane_y,
+    );
+    Some(FrustumPlanes::from_view_proj(&mirrored))
+}
+
+#[cfg(feature = "sqlite")]
 fn district_reflected_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize, usize) {
-    let frustum = FrustumPlanes::from_view_proj(&camera(SIZE, view).view_proj);
+    let Some(frustum) = district_mirror_frustum(scene, view) else {
+        return (0, 0);
+    };
     let mut visible_draws = 0;
     let mut visible_triangles = 0;
     if let Some(ground) = &scene.ground {
@@ -385,6 +405,60 @@ fn district_reflected_visible(scene: &engine_renderer::SceneProgram, view: View)
         }
     }
     (visible_draws, visible_triangles)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_submission_counts(
+    scene: &engine_renderer::SceneProgram,
+    view: View,
+    wet: bool,
+) -> (usize, usize, usize, usize) {
+    let camera = camera(SIZE, view);
+    let true_frustum = FrustumPlanes::from_view_proj(&camera.view_proj);
+    let (groups, table) = match &scene.indexed {
+        Some(indexed) => (indexed.groups.as_slice(), indexed.draws.as_slice()),
+        None => (
+            &[] as &[engine_renderer::PrimitiveGroup],
+            scene.mesh.draws.as_slice(),
+        ),
+    };
+    let mut camera_buffers = PlanBuffers::default();
+    let camera_plan = plan_visible_ranges(&mut camera_buffers, groups, table, &true_frustum);
+    let mut submitted_draws = camera_plan.lit.len();
+    let mut submitted_vertices = camera_plan
+        .lit
+        .iter()
+        .map(|(_, range)| (range.end - range.start) as usize)
+        .sum::<usize>();
+    let mut reflected_draws = 0;
+    let mut reflected_vertices = 0;
+    if wet && let Some(ground) = &scene.ground {
+        // The receiver is deliberately never culled; the reflection pass
+        // uses the mirrored camera's independent surviving-span plan.
+        submitted_draws += 1;
+        submitted_vertices += (ground.receiver.range.end - ground.receiver.range.start) as usize;
+        if let Some(mirror_frustum) = district_mirror_frustum(scene, view) {
+            let mut mirror_buffers = PlanBuffers::default();
+            let mirror_plan =
+                plan_visible_ranges(&mut mirror_buffers, groups, table, &mirror_frustum);
+            for role in &ground.reflected {
+                for span in mirror_plan.merged {
+                    let start = role.range.start.max(span.start);
+                    let end = role.range.end.min(span.end);
+                    if end > start {
+                        reflected_draws += 1;
+                        reflected_vertices += (end - start) as usize;
+                    }
+                }
+            }
+        }
+    }
+    (
+        submitted_draws,
+        submitted_vertices,
+        reflected_draws,
+        reflected_vertices,
+    )
 }
 
 #[cfg(feature = "sqlite")]
@@ -498,12 +572,43 @@ pub fn district(
         let mut previous_signature = None;
         let mut visibility_transitions = 0;
         for (index, (name, view)) in views.into_iter().enumerate() {
-            let result = super::draw_with_post(&mut renderer, SIZE, view, false, false);
+            let result =
+                super::draw_with_post(&mut renderer, SIZE, view, DISTRICT_WET, DISTRICT_POST);
             assert!(result.presented, "district view {name} presents");
             let geometry = result.geometry;
             let allocations = renderer.allocations();
             let (visible_draws, visible_triangles) = district_visible(scene, view);
-            let (reflected_draws, reflected_triangles) = district_reflected_visible(scene, view);
+            let (reflected_potential_draws, reflected_potential_triangles) =
+                district_reflected_visible(scene, view);
+            let (
+                submitted_draw_calls,
+                submitted_vertices,
+                reflected_submitted_draws,
+                reflected_submitted_vertices,
+            ) = district_submission_counts(scene, view, DISTRICT_WET);
+            if scene.indexed.is_none() {
+                assert_eq!(
+                    submitted_draw_calls,
+                    scene.mesh.draws.len() + usize::from(DISTRICT_WET && scene.ground.is_some()),
+                    "flat district submission must include every authored range and the wet receiver"
+                );
+                assert_eq!(
+                    submitted_vertices,
+                    scene.mesh.vertices.len()
+                        + scene.ground.as_ref().map_or(0, |ground| {
+                            (ground.receiver.range.end - ground.receiver.range.start) as usize
+                        }),
+                    "flat district submission must include every authored vertex and the wet receiver"
+                );
+                assert_eq!(
+                    reflected_submitted_draws,
+                    scene
+                        .ground
+                        .as_ref()
+                        .map_or(0, |ground| ground.reflected.len()),
+                    "flat mirrored submission must include every reflected role"
+                );
+            }
             let signature = (visible_draws, visible_triangles);
             if previous_signature.is_some_and(|previous| previous != signature) {
                 visibility_transitions += 1;
@@ -513,16 +618,18 @@ pub fn district(
                 view_records.push(',');
             }
             view_records.push_str(&format!(
-                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_submitted_draw_calls\":{},\"dynamic_submitted_vertices\":{},\"reflected_authored_draws\":{},\"reflected_potentially_visible_draws\":{},\"reflected_potentially_visible_triangles\":{},\"reflected_submitted_draws\":null,\"reflected_submitted_note\":\"renderer does not expose reflection draw counters\",\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
+                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_submitted_draw_calls\":{},\"dynamic_submitted_vertices\":{},\"reflected_authored_draws\":{},\"reflected_potentially_visible_draws\":{},\"reflected_potentially_visible_triangles\":{},\"reflected_submitted_draws\":{},\"reflected_submitted_vertices\":{},\"submission_basis\":\"wet post=false; renderer culling plan\",\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
                 scene.mesh.draws.len(),
                 scene.mesh.vertices.len() / 3,
                 visible_draws,
                 visible_triangles,
-                geometry.dynamic_draw_calls,
-                geometry.scene_drawn,
+                submitted_draw_calls,
+                submitted_vertices,
                 scene.ground.as_ref().map_or(0, |ground| ground.reflected.len()),
-                reflected_draws,
-                reflected_triangles,
+                reflected_potential_draws,
+                reflected_potential_triangles,
+                reflected_submitted_draws,
+                reflected_submitted_vertices,
                 geometry.uploaded_bytes,
                 allocations.texture_bytes,
                 allocations.texture_memory,
@@ -538,11 +645,9 @@ pub fn district(
         project.bind_sign(target, new_sign)?;
         project.close()?;
         let program = project::load_district_root(root, rows, objects)?;
-        renderer
-            .attach_program_experimental(
-                program,
-                engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
-            )
+        let validation = engine_renderer::ValidationPreference::On;
+        drop(renderer);
+        renderer = super::open_renderer(app, validation, program)
             .map_err(|error| format!("Saved. Display refresh failed. {error}"))?;
         let after = capture_district(app, &mut renderer, target_view)?;
         let after_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
@@ -584,10 +689,8 @@ pub fn district(
         project.bind_sign(target, old_sign)?;
         project.close()?;
         let restored_program = project::load_district_root(root, rows, objects)?;
-        renderer.attach_program_experimental(
-            restored_program,
-            engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
-        )?;
+        drop(renderer);
+        renderer = super::open_renderer(app, validation, restored_program)?;
         let restored = capture_district(app, &mut renderer, target_view)?;
         let restored_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
         assert_eq!(

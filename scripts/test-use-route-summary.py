@@ -74,7 +74,7 @@ def mutate_summary(root, mutation):
     write_json(path, value)
 
 
-def make_route(root, revision="a" * 40, cpu_offset=0, gpu_offset=0.0):
+def make_route(root, revision="a" * 40, cpu_offset=0, gpu_offset=0.0, tree="d" * 40):
     """Create a complete tiny route; no historical/pod files are consulted."""
     root = Path(root)
     (root / "environment").mkdir(parents=True)
@@ -82,6 +82,7 @@ def make_route(root, revision="a" * 40, cpu_offset=0, gpu_offset=0.0):
     manifest = [
         "fixture environment",
         f"tree: {revision} dirty=''",
+        f"source_tree: {tree}",
         f"profile: release trials: warm={warm_trials} cold={cold_trials}",
         "device policy: self-contained fixture",
         "deviceName: Test GPU",
@@ -157,6 +158,7 @@ def make_route(root, revision="a" * 40, cpu_offset=0, gpu_offset=0.0):
                 "quality": "high",
                 "scene": "night-market",
                 "source_revision": revision,
+                "source_tree": tree,
                 "adapter": "Test GPU — discrete",
                 "device_note": "non-software device",
                 "gpu_timestamps_supported": "true",
@@ -210,6 +212,8 @@ def make_route(root, revision="a" * 40, cpu_offset=0, gpu_offset=0.0):
         "workload": "representative-use-correctness",
         "pass": "correctness",
         "scene": "night-market",
+        "source_revision": revision,
+        "source_tree": tree,
         "quality": "high",
         "adapter": "Test GPU — discrete",
         "device_note": "non-software device",
@@ -293,6 +297,19 @@ class PairIntegrityTests(unittest.TestCase):
             axis = first_report["passes"]["warm"]["stationary"]["cpu_p50_ns"]
             reverse = second_report["passes"]["warm"]["stationary"]["cpu_p50_ns"]
             self.assertEqual(axis["delta"], -reverse["delta"])
+
+    def test_current_raw_source_identity_is_required(self):
+        def missing_revision(root):
+            mutate_records(
+                root,
+                lambda value: [value.pop(key, None) for key in ("source_revision", "revision", "commit", "commit_sha")],
+            )
+
+        def missing_tree(root):
+            mutate_records(root, lambda value: value.pop("source_tree", None))
+
+        self.assert_refusal(missing_revision, "source revision")
+        self.assert_refusal(missing_tree, "source tree")
 
     def test_estimator_witness_is_manual_nearest_rank_not_pooled(self):
         # n=4: p50 index=floor(3*.50+.5)=2 -> 30; p99 index=floor(3*.99+.5)=3 -> 40.
