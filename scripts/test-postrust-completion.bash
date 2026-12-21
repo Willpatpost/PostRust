@@ -38,7 +38,7 @@ expect '--present' no 3 --pr engine-slice --scene garage --pr
 expect '--fps' no 1 --fp engine-slice --fp --render
 expect '' no 3 '' engine-slice --sim --ticks ''
 expect '' no 3 --pr engine-slice --sim --render --pr
-expect 'new open move bind-sign' no 2 '' engine-slice --app ''
+expect 'new open move bind-sign active-sign' no 2 '' engine-slice --app ''
 expect '' no 4 '' engine-slice --app move project ''
 expect '' yes 2 '[pi' engine-slice --demo-persist '[pi'
 expect '' yes 3 '\[pi' engine-slice --app open '\[pi'
