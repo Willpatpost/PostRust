@@ -53,6 +53,7 @@ a gated item.
 
 | Lane | Item | Branch | PR | Status |
 |---|---|---|---|---|
+| Desktop | Sign safety, release tests and [After Rain](DECISIONS.md#after-rain-and-desktop-review-corrections) | `codex/rain-street` | follow-up to #350 | Candidate measured at `eb55377a`, independent integration review pending |
 | Ten-priority review | [Acceptance criteria and measurements](DECISIONS.md#ten-priorities) | — | #250 | Merged at `4d0fd299` |
 | Follow-up audit | [Results, checks and remaining decision](DECISIONS.md#follow-up-on-the-five-partial-assessments) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — four findings closed on the measured paths. Fresh-open integrity still scales with retained history. |
 | Scheduler and audit | [Measured changes and grades](DECISIONS.md#scheduler-results-and-final-audit) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — phases 6–8 complete. Cold validation and mixed-load capacity remain open. |

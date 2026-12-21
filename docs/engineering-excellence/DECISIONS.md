@@ -11490,3 +11490,60 @@ Windows evidence in the desktop handoff, each listed run exit 0:
   The release measurements preceded removal of one unused test import.
   The packaged measure-clean.ps1 and verify-evidence.py record all trials.
   No test pins changed. Hosted and composed gates remain with the pod.
+
+## After Rain and desktop review corrections
+
+Desktop candidate based on #350 at `32c92db2`. A sign operation must
+preserve an unrelated assignment until explicit detach. Editing the
+visible sign draft invalidates a selected preset. Keep strict episode
+bounds covered in both profiles and keep the debug assertion test where
+debug assertions run. For tiny repacks the Windows timer sometimes
+returned zero. Time equal batches on the two legs and retain the
+positive-time check. This changes the census method, not production
+repack behavior. Do not pool tiny-case results with older reports.
+
+At `bbcfdafc` (tree `f5fe12cc3d78230200aa3a35153e76dcc2f81a43`),
+`cargo test --offline --locked -p engine-slice --lib` and the same
+command with `--release` each exited 0 on Windows (814 passed, 3
+ignored). An earlier release run exposed the timer issue. No pin moved.
+
+Keep the original Night Market as a reference and offer the detailed
+street in the example alone. Replacing the baseline would lose the
+comparison. Batching static scenery avoids a new renderer contract at
+the cost of coarse visibility and no independent motion. The five shop
+faces remain project-backed in project mode. Spill lighting is baked.
+Space toggles reflections. No saved scenery schema or default changed.
+
+Windows, `eb55377a` (tree `77e3e62fb981a616864e29e0d069037be330eb55`).
+`cargo test --offline --locked -p engine-slice --example night_market`
+exited 0 (3 passed). Build with `cargo build --offline --locked --release
+-p engine-slice --example night_market --bin engine-slice`. Run
+`target/release/examples/night_market.exe` with `--rain` to explore,
+or `--rain PROJECT` after `--new-market PROJECT` to edit a disposable
+project with Tab. `--check-rain NEW_DIR`, `--check NEW_DIR`,
+`--check-market NEW_DIR` (distinct fresh directories) and `--district 8`
+all exited 0 on both the RTX 5070 Ti and integrated AMD Radeon Graphics.
+`--capture-rain PROJECT NEW_DIR` exited 0 for each of Kite, Pulse and
+restored Kite. All six original Kite views returned byte-for-byte on
+each device after rebinding. The 8 baseline and 7 market controls per
+device matched the previous desktop captures.
+
+At that same tree, `--bench` and `--bench-rain` each exited 0 five
+times per device, alternating which ran first. Set `NIGHT_MARKET_SAMPLES`
+to a new empty directory per run for CSV output. At 1280×720, discard
+48 frames per leg and pool 5 × 480 samples per counter. Select the sorted
+index nearest to q × (n − 1), rounding halves up. Wet walk GPU timestamps
+and time inside the CPU draw call in ms follow. These clocks have separate
+sample sequences. Neither measures end-to-end gameplay latency.
+
+| Device | Example | GPU p50 / p99 | CPU p50 / p99 | Reported texture bytes |
+| --- | --- | --- | --- | --- |
+| RTX 5070 Ti | Original | 0.0582 / 0.0700 | 3.5666 / 3.8846 | 3,917,824 |
+| RTX 5070 Ti | After Rain | 0.0693 / 0.0757 | 3.5683 / 3.9084 | 15,605,760 |
+| AMD integrated | Original | 2.4792 / 2.5746 | 3.5690 / 3.8267 | 3,646,464 |
+| AMD integrated | After Rain | 2.9351 / 3.0894 | 3.5707 / 3.8574 | 15,794,176 |
+
+The authored scene moves from 16,140 triangles in 7 draws to 49,566
+in 9. Texture footprint is the first scaling concern. This is one static
+street and a different picture by design. No speedup, full-city budget,
+cross-device pixel equality or new hardware floor is inferred.
