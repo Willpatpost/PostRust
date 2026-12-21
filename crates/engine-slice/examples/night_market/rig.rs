@@ -72,6 +72,21 @@ pub(super) fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &Gl
     );
 }
 
+/// The independent atlas oracle for a deliberately invalid sign. A blank,
+/// blurred, reversed, or wrong word must not satisfy the expected label's
+/// ink-and-negative-space contract on the final presented pixels.
+pub(super) fn lettering_rejected(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
+    let (ink, gap) = contrast(frame, view, name, font);
+    println!(
+        "rejected {name} cells={} min_ink={ink} max_gap={gap}",
+        name.len() * 64
+    );
+    assert!(
+        ink < 180 || gap >= 120,
+        "invalid sign unexpectedly passed as {name}"
+    );
+}
+
 pub fn check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
     std::fs::create_dir(dir).expect("provide a new capture directory");
     let mut capture = |view, wet| {

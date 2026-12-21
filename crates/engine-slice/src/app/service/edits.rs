@@ -440,23 +440,42 @@ impl ProjectService {
         let held = self.object_with(object).ok_or_else(|| {
             ServiceError::Refusal(format!("the scene has no object with ID {object}"))
         })?;
-        if let Some(definition) = held.definition {
-            let prior = self.document.sign_texture(definition).ok_or_else(|| {
-                ServiceError::Refusal(
-                    "Detach the current non-sign definition before binding a sign.".into(),
-                )
-            })?;
-            if prior == sign && self.active_sign(object).is_some() {
-                self.validate_kind_two_commit(&sign)?;
-                return Ok(definition);
-            }
+        if held
+            .assets
+            .iter()
+            .any(|reference| reference.hash == sign.hash)
+        {
+            return Err(ServiceError::Refusal(format!(
+                "Object {} cannot attach texture {} both directly and as a sign.",
+                held.id, sign.hash
+            )));
         }
+        if let Some(definition) = held.definition
+            && self.document.sign_texture(definition) == Some(sign)
+            && self.active_sign(object).is_some()
+        {
+            self.validate_kind_two_commit(&sign)?;
+            return Ok(definition);
+        }
+
+        let object_id = held.id;
+        let mut object = held.clone();
         let mut successor = self.document.clone();
-        let id = successor.assign_new_sign(object, sign).map_err(|error| {
-            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
-        })?;
+        let definition = if let Some(definition) = successor.definition_for_sign(sign) {
+            object.definition = Some(definition);
+            successor = successor.with_object(object).map_err(|error| {
+                ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+            })?;
+            definition
+        } else {
+            successor
+                .assign_new_sign(object_id, sign)
+                .map_err(|error| {
+                    ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+                })?
+        };
         Self::require_accepted(self.append_structural_document(&successor)?)?;
-        Ok(id)
+        Ok(definition)
     }
 
     /// The schema ladder, step 2: sets one object's rotation — its

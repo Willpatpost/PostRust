@@ -111,6 +111,8 @@ fn walk(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     #[cfg(feature = "sqlite")]
+    let mut capture_output = None;
+    #[cfg(feature = "sqlite")]
     let project_path = match args.as_slice() {
         [flag, dir] if flag == "--new-market" => return project::create(dir.as_ref()),
         [flag, dir] if flag == "--project" => Some(std::path::PathBuf::from(dir)),
@@ -120,6 +122,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             project::create(&root)?;
             Some(root)
         }
+        [flag, project, output] if flag == "--capture" => {
+            capture_output = Some(std::path::PathBuf::from(output));
+            Some(std::path::PathBuf::from(project))
+        }
         _ => None,
     };
     let validation = match args.as_slice() {
@@ -127,6 +133,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [flag, _] if flag == "--project" => ValidationPreference::Auto,
         #[cfg(feature = "sqlite")]
         [flag, _] if flag == "--check-market" => ValidationPreference::On,
+        #[cfg(feature = "sqlite")]
+        [flag, _, _] if flag == "--capture" => ValidationPreference::On,
         [] => ValidationPreference::Auto,
         [b] if b == "--bench" => ValidationPreference::Off,
         [c, _] if c == "--check" => ValidationPreference::On,
@@ -136,7 +144,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             #[cfg(feature = "sqlite")]
             println!(
-                "--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market"
+                "--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs"
             );
             if args != ["--help"] {
                 std::process::exit(2);
@@ -147,7 +155,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let title =
         "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit";
     #[cfg(feature = "sqlite")]
-    let title = if project_path.is_some() {
+    let title = if capture_output.is_some() {
+        "Night Market    capture current project sign    Esc exit"
+    } else if project_path.is_some() {
         "Night Market    Tab change & save sign    Home stall 3    WASD move    Arrows look    Space reflections    Esc exit"
     } else {
         title
@@ -169,6 +179,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let scene = market::program();
     let mut renderer = open_renderer(&app, validation, scene)?;
     match args.as_slice() {
+        #[cfg(feature = "sqlite")]
+        [flag, _, _] if flag == "--capture" => {
+            renderer = project::capture_project(
+                project_path.as_deref().unwrap(),
+                capture_output.as_deref().unwrap(),
+                &mut app,
+                renderer,
+            )?
+        }
         #[cfg(feature = "sqlite")]
         [flag, dir] if flag == "--check-market" => {
             renderer = project::check(

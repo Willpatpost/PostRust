@@ -1519,6 +1519,18 @@ impl SceneDocument {
         (reference.kind == super::AssetKind::CookedTexture).then_some(*reference)
     }
 
+    /// Find the canonical existing single-texture definition for a sign.
+    /// Definitions are id-sorted, so the first match is deterministic even
+    /// when older histories contain duplicates.
+    pub(in crate::app) fn definition_for_sign(&self, sign: AssetRef) -> Option<u64> {
+        self.definitions
+            .iter()
+            .find(|definition| {
+                matches!(definition.assets.as_slice(), [reference] if *reference == sign)
+            })
+            .map(|definition| definition.id)
+    }
+
     /// Build both changes in one unpublished successor. A fresh definition
     /// cannot dangle or introduce a cycle, and its references were admitted
     /// by the ordinary definition writer.

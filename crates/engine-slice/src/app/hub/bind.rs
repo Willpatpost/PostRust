@@ -18,7 +18,7 @@
 //! sign) surface in the error line and the form stays live — the
 //! last working composition and the last active binding are exactly what
 //! they were (the append either commits whole or not at all).
-use super::{Hub, PathField, Screen};
+use super::{BindPresetState, Hub, PathField, ProjectScreen, Screen};
 use crate::app::scene::{AssetKind, AssetRef};
 use engine_persist::hash::Hash;
 
@@ -48,6 +48,7 @@ impl Hub {
         }
         self.error = None;
         state.bind = Some(PathField::default());
+        state.bind_presets = Some(BindPresetState::new(state.service.document()));
     }
 
     /// Cancels the live bind form — the draft discards (never a surprise
@@ -55,6 +56,7 @@ impl Hub {
     pub(super) fn cancel_bind(&mut self) {
         if let Screen::Project(state) = &mut self.screen {
             state.bind = None;
+            state.bind_presets = None;
             self.error = None;
         }
     }
@@ -70,26 +72,35 @@ impl Hub {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
+        let preset = state
+            .bind_presets
+            .as_ref()
+            .and_then(BindPresetState::selected_reference);
         let Some(field) = state.bind.as_ref() else {
             return;
         };
         let draft = field.value.trim().to_owned();
-        if draft.is_empty() {
-            self.error = Some("Enter the sign's 64-hex identity to bind.".to_owned());
-            self.refocus_path_field();
-            return;
-        }
-        let Some(hash) = Hash::from_hex(&draft) else {
-            self.error = Some(format!(
-                "The sign identity must be exactly 64 hex digits (got {} characters).",
-                draft.chars().count()
-            ));
-            self.refocus_path_field();
-            return;
-        };
-        let sign = AssetRef {
-            kind: AssetKind::CookedTexture,
-            hash,
+        let sign = if draft.is_empty() {
+            if let Some(sign) = preset {
+                sign
+            } else {
+                self.error = Some("Enter the sign's 64-hex identity to bind.".to_owned());
+                self.refocus_path_field();
+                return;
+            }
+        } else {
+            let Some(hash) = Hash::from_hex(&draft) else {
+                self.error = Some(format!(
+                    "The sign identity must be exactly 64 hex digits (got {} characters).",
+                    draft.chars().count()
+                ));
+                self.refocus_path_field();
+                return;
+            };
+            AssetRef {
+                kind: AssetKind::CookedTexture,
+                hash,
+            }
         };
         let target = state
             .outliner
@@ -107,12 +118,33 @@ impl Hub {
             Ok(_definition) => {
                 // The placed mesh is unchanged by a sign assignment.
                 state.bind = None;
+                state.bind_presets = None;
                 self.error = None;
             }
             Err(error) => {
                 self.error = Some(format!("Bind the sign. {error}"));
                 self.refocus_path_field();
             }
+        }
+    }
+}
+
+impl ProjectScreen {
+    /// Move the readable preset selection and mirror its stable hash into
+    /// the existing draft. Select-all makes the next typed character replace
+    /// that draft rather than append to it.
+    pub(super) fn navigate_bind_presets(&mut self, forward: bool) {
+        let Some(presets) = self.bind_presets.as_mut() else {
+            return;
+        };
+        presets.move_selection(forward);
+        let Some(reference) = presets.selected_reference() else {
+            return;
+        };
+        if let Some(field) = self.bind.as_mut() {
+            field.value = reference.hash.hex();
+            field.caret = field.value.len();
+            field.select_all = true;
         }
     }
 }

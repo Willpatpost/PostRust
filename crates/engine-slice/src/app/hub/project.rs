@@ -153,6 +153,7 @@ impl Hub {
                     play: None,
                     import: None,
                     bind: None,
+                    bind_presets: None,
                     composition: Composition {
                         placed_vertices: None,
                         placed: Vec::new(),

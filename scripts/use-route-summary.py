@@ -29,6 +29,7 @@ USAGE
 """
 
 import json
+import math
 import pathlib
 import sys
 
@@ -36,10 +37,11 @@ CLASS_ORDER = ["stationary", "walking", "reversal", "teleport", "edit"]
 
 
 def percentile(sorted_values, q):
-    """The house estimator: sort + nearest rank (round((n-1)q))."""
+    """The house estimator: sort + nearest rank, rounded half up like
+    Rust's f64::round and the packaged evidence verifier."""
     if not sorted_values:
         return None
-    index = round((len(sorted_values) - 1) * q)
+    index = math.floor((len(sorted_values) - 1) * q + 0.5)
     return sorted_values[index]
 
 

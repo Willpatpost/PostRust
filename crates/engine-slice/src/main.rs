@@ -384,6 +384,10 @@ enum ProjectAction {
         id: u64,
         sign: engine_slice::app::AssetRef,
     },
+    /// Read the durable active assignment without changing the project.
+    ActiveSign {
+        id: u64,
+    },
 }
 
 /// The one parsed command (E11): typed per-mode options, validated
@@ -1019,9 +1023,14 @@ fn parse_app(args: &[String]) -> Result<Command, String> {
             };
             (root, ProjectAction::BindSign { id, sign })
         }
+        [flag, action, _, id] if flag == "--app" && action == "active-sign" => {
+            let root = engine_slice::soak_scenario::value_after("--app active-sign", args, 1)?;
+            let id = parse_u64("object ID", id)?;
+            (root, ProjectAction::ActiveSign { id })
+        }
         _ => {
             return Err(
-                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z> or --app bind-sign <directory> <id> <sign-hex>"
+                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z> or --app bind-sign <directory> <id> <sign-hex> or --app active-sign <directory> <id>"
                     .to_owned(),
             );
         }
@@ -1823,6 +1832,8 @@ Project commands
   --app bind-sign <directory> <id> <sign-hex>
                                     Bind a registered cooked-texture sign identity to an
                                     object through the assignment door (SQLite)
+  --app active-sign <directory> <id>
+                                    Print the durable active assignment as JSON (SQLite)
 
 Interactive modes
   --stdin                            The interactive workbench prompt (stdin CLI)
@@ -2044,6 +2055,21 @@ fn main() {
                             sign.hash.hex(),
                             definition,
                         );
+                        project.close()?;
+                        line
+                    }
+                    ProjectAction::ActiveSign { id } => {
+                        let project = ProjectService::open(&root)?;
+                        project
+                            .object_with(id)
+                            .ok_or_else(|| format!("the scene has no object with ID {id}"))?;
+                        let line = match project.active_sign(id) {
+                            Some((definition, sign)) => format!(
+                                "{{\"object\":{id},\"active\":true,\"definition\":{definition},\"sign\":\"{}\"}}",
+                                sign.hash.hex()
+                            ),
+                            None => format!("{{\"object\":{id},\"active\":false}}"),
+                        };
                         project.close()?;
                         line
                     }

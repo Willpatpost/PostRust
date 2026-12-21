@@ -7122,6 +7122,62 @@ pub(super) mod tests {
                 .all(|held| held.definition != Some(definition_one)),
             "no object instantiates the superseded definition (history, never active)"
         );
+        // THE PRESET KEYBOARD DOOR: Down/Down/Up selects the first readable
+        // definition, Enter confirms it through the same command, and the
+        // alternating switch reuses rather than minting a definition.
+        hub.apply(Action::BindSign);
+        assert_eq!(
+            hub.key_route(Keycode::Down, false, false),
+            KeyRoute::BindEntry
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Down, false, false),
+            KeyRoute::BindEntry
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Up, false, false),
+            KeyRoute::BindEntry
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!()
+            };
+            let presets = state.bind_presets.as_ref().expect("presets are offered");
+            assert_eq!(presets.selected, Some(0));
+            assert_eq!(
+                state.bind.as_ref().unwrap().value,
+                first.reference.hash.hex()
+            );
+        }
+        assert_eq!(
+            hub.key_route(Keycode::Return, false, false),
+            KeyRoute::Action(Action::ConfirmBind)
+        );
+        hub.apply(Action::ConfirmBind);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!()
+            };
+            assert!(state.bind.is_none());
+            assert!(state.bind_presets.is_none());
+            assert_eq!(
+                state.service.active_sign(crate_id),
+                Some((definition_one, first.reference))
+            );
+            assert_eq!(state.service.document().definitions().len(), 2);
+        }
+        hub.apply(Action::Save);
+        hub.apply(Action::Close);
+        hub.opened_project(ProjectService::open(&dir));
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        assert_eq!(
+            state.service.active_sign(crate_id),
+            Some((definition_one, first.reference)),
+            "the preset selection survives a fresh reopen"
+        );
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

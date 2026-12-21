@@ -78,9 +78,12 @@ impl Row {
         for (lot, object) in objects.iter_mut().enumerate() {
             let name = format!("Night Market stall {lot}");
             let mut matches = project.objects().iter().filter(|o| o.name == name);
-            *object = matches.next().ok_or("missing Night Market stall")?.id;
+            *object = matches
+                .next()
+                .ok_or_else(|| format!("missing or renamed Night Market stall {lot}"))?
+                .id;
             if matches.next().is_some() {
-                return Err("ambiguous Night Market stall".into());
+                return Err(format!("ambiguous Night Market stall {lot}").into());
             }
         }
         let preset = |face: &str| -> Result<AssetRef> {
@@ -92,14 +95,14 @@ impl Row {
                 .filter(|d| d.name == name);
             let [asset] = matches
                 .next()
-                .ok_or("missing market preset")?
+                .ok_or_else(|| format!("missing or renamed market preset {face}"))?
                 .assets
                 .as_slice()
             else {
                 return Err("expected one sign per preset".into());
             };
             if matches.next().is_some() {
-                return Err("ambiguous market preset".into());
+                return Err(format!("ambiguous market preset {face}").into());
             }
             Ok(*asset)
         };
@@ -178,6 +181,138 @@ fn capture(
         .ok_or_else(|| "missing market capture".into())
 }
 
+/// Capture the current project assignment in a fresh process. The output
+/// directory must be new; the two images are independent evidence, not a
+/// timing capture.
+pub fn capture_project(
+    root: &Path,
+    dir: &Path,
+    app: &mut ShellApp,
+    mut renderer: Renderer,
+) -> Result<Renderer> {
+    std::fs::create_dir(dir)?;
+    let project = ProjectService::open(root)?;
+    let row = Row::read(&project)?;
+    let (_, sign) = project
+        .active_sign(row.objects[EDIT])
+        .ok_or("missing active market sign")?;
+    let face = row.presets.iter().position(|reference| *reference == sign);
+    project.close()?;
+    assert!(renderer.stats().validation_active);
+
+    let font = GlyphAtlas::new();
+    let dry = capture(app, &mut renderer, STALL, false)?;
+    if let Some(face) = face {
+        rig::lettering(&dry, STALL, FACES[face], &font);
+    }
+    rig::save(dir, "capture", &dry);
+    let pavement = View {
+        z: 10.8,
+        pitch: -0.10,
+        ..STALL
+    };
+    let wet = capture(app, &mut renderer, pavement, true)?;
+    rig::save(dir, "capture-wet", &wet);
+    match face {
+        Some(face) => println!("CAPTURE {} | dry and wet project frames", FACES[face]),
+        None => println!(
+            "CAPTURE custom sign {} | dry and wet project frames",
+            sign.hash.hex()
+        ),
+    }
+    Ok(renderer)
+}
+
+fn blank_sign() -> TextureAsset {
+    let mut bytes = vec![0_u8; 512 * 96 * 4];
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&[8, 13, 21, 255]);
+    }
+    paint::texture(512, 96, bytes)
+}
+
+fn blurred_sign(source: &TextureAsset) -> TextureAsset {
+    assert_eq!(source.extent.bytes_per_texel, 4);
+    let width = source.extent.width as usize;
+    let height = source.extent.height as usize;
+    const RADIUS: i32 = 12;
+    const SAMPLES: u32 = (RADIUS * 2 + 1) as u32;
+    let mut horizontal = source.bytes.clone();
+    for y in 0..height {
+        for x in 0..width {
+            for channel in 0..3 {
+                let mut sum = 0_u32;
+                for dx in -RADIUS..=RADIUS {
+                    let sx = (x as i32 + dx).clamp(0, width as i32 - 1) as usize;
+                    let index = (y * width + sx) * 4 + channel;
+                    sum += source.bytes[index] as u32;
+                }
+                let index = (y * width + x) * 4 + channel;
+                horizontal[index] = (sum / SAMPLES) as u8;
+            }
+        }
+    }
+    let mut bytes = horizontal.clone();
+    for y in 0..height {
+        for x in 0..width {
+            for channel in 0..3 {
+                let mut sum = 0_u32;
+                for dy in -RADIUS..=RADIUS {
+                    let sy = (y as i32 + dy).clamp(0, height as i32 - 1) as usize;
+                    let index = (sy * width + x) * 4 + channel;
+                    sum += horizontal[index] as u32;
+                }
+                let index = (y * width + x) * 4 + channel;
+                bytes[index] = (sum / SAMPLES) as u8;
+            }
+        }
+    }
+    paint::texture(width as u32, height as u32, bytes)
+}
+
+/// Deliberately invalid labels must fail the independent final-pixel
+/// lettering oracle, and restoring the original assignment must restore
+/// the original presented bytes.
+fn negative_controls(
+    root: &Path,
+    dir: &Path,
+    app: &mut ShellApp,
+    mut renderer: Renderer,
+    expected: usize,
+    original: AssetRef,
+    original_frame: &CapturedFrame,
+) -> Result<Renderer> {
+    let font = GlyphAtlas::new();
+    let controls = [
+        ("wrong", paint::sign(&font, (EDIT + 1) % N)),
+        ("blank", blank_sign()),
+        ("blurred", blurred_sign(&paint::sign(&font, EDIT))),
+    ];
+    for (name, source) in controls {
+        let mut project = ProjectService::open(root)?;
+        let row = Row::read(&project)?;
+        let reference = publish(&project, source, &format!("negative control {name}"))?;
+        project.bind_sign(row.objects[EDIT], reference)?;
+        project.close()?;
+        renderer = reload(root, app, renderer)?;
+        let frame = capture(app, &mut renderer, STALL, false)?;
+        rig::lettering_rejected(&frame, STALL, FACES[expected], &font);
+        rig::save(dir, name, &frame);
+    }
+
+    let mut project = ProjectService::open(root)?;
+    let row = Row::read(&project)?;
+    project.bind_sign(row.objects[EDIT], original)?;
+    project.close()?;
+    renderer = reload(root, app, renderer)?;
+    let restored = capture(app, &mut renderer, STALL, false)?;
+    assert_eq!(
+        restored.bytes, original_frame.bytes,
+        "original sign did not return"
+    );
+    Ok(renderer)
+}
+
 /// Keep the expected word independent of the pixel-producing path.
 pub fn check(
     root: &Path,
@@ -187,9 +322,14 @@ pub fn check(
 ) -> Result<Renderer> {
     std::fs::create_dir(dir)?;
     assert!(renderer.stats().validation_active);
-    let project = ProjectService::open(root)?;
-    let before = Row::read(&project)?.face(&project)?;
-    project.close()?;
+    let (before, original) = {
+        let project = ProjectService::open(root)?;
+        let row = Row::read(&project)?;
+        let before = row.face(&project)?;
+        let original = row.presets[before];
+        project.close()?;
+        (before, original)
+    };
     let font = GlyphAtlas::new();
     // At the six-metre gallery pose the edited sign is visible on
     // the right edge. Move close enough to isolate the entire neighbour.
@@ -251,6 +391,8 @@ pub fn check(
         wet.bytes == capture(app, &mut renderer, pavement, true)?.bytes,
         "original reflection did not return"
     );
+    renderer = negative_controls(root, dir, app, renderer, before, original, &pre)?;
+    println!("NEGATIVE_CONTROLS wrong, blank and blurred signs rejected; original restored");
     println!(
         "MARKET_CHECK {} -> {} -> {} | cold reload, neighbour and reflection matched",
         FACES[before],
@@ -258,4 +400,65 @@ pub fn check(
         FACES[before]
     );
     Ok(renderer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch() -> std::path::PathBuf {
+        let sequence = SEQ.fetch_add(1, Ordering::Relaxed);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "postrust-market-row-{}-{sequence}-{nonce}",
+            std::process::id()
+        ))
+    }
+
+    fn lookup_error(project: &ProjectService) -> String {
+        match Row::read(project) {
+            Ok(_) => panic!("ambiguous or renamed generated row was accepted"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn row_lookup_refuses_duplicate_and_renamed_entries() {
+        let root = scratch();
+        create(&root).unwrap();
+        let mut project = ProjectService::open(&root).unwrap();
+        let objects = Row::read(&project).unwrap().objects;
+        let mut duplicate = project.object_with(objects[1]).unwrap().clone();
+        duplicate.name = project.object_with(objects[0]).unwrap().name.clone();
+        let next = project.document().with_object(duplicate).unwrap();
+        project.save_document(&next).unwrap();
+        project.close().unwrap();
+
+        let project = ProjectService::open(&root).unwrap();
+        assert!(lookup_error(&project).contains("ambiguous Night Market stall 0"));
+        project.close().unwrap();
+
+        let mut project = ProjectService::open(&root).unwrap();
+        let mut restore = project.object_with(objects[1]).unwrap().clone();
+        restore.name = "Night Market stall 1".to_owned();
+        let next = project.document().with_object(restore).unwrap();
+        project.save_document(&next).unwrap();
+        let mut renamed = project.object_with(objects[0]).unwrap().clone();
+        renamed.name = "Renamed stall".to_owned();
+        let next = project.document().with_object(renamed).unwrap();
+        project.save_document(&next).unwrap();
+        project.close().unwrap();
+
+        let project = ProjectService::open(&root).unwrap();
+        assert!(lookup_error(&project).contains("missing or renamed Night Market stall 0"));
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
