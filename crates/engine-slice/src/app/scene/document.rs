@@ -1505,8 +1505,41 @@ impl SceneDocument {
     /// delete, and reopen.
     pub fn definition_with(&self, id: u64) -> Option<&SceneDefinition> {
         self.definitions
-            .iter()
-            .find(|definition| definition.id == id)
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+            .map(|index| &self.definitions[index])
+    }
+
+    /// A sign occupies a single-texture definition. Whether its object
+    /// also claims that same texture directly is checked at activation.
+    pub(in crate::app) fn sign_texture(&self, definition: u64) -> Option<AssetRef> {
+        let [reference] = self.definition_with(definition)?.assets.as_slice() else {
+            return None;
+        };
+        (reference.kind == super::AssetKind::CookedTexture).then_some(*reference)
+    }
+
+    /// Build both changes in one unpublished successor. A fresh definition
+    /// cannot dangle or introduce a cycle, and its references were admitted
+    /// by the ordinary definition writer.
+    pub(in crate::app) fn assign_new_sign(
+        &mut self,
+        object: u64,
+        sign: AssetRef,
+    ) -> Result<u64, SaveError> {
+        let index = self
+            .objects
+            .binary_search_by_key(&object, |row| row.id)
+            .map_err(|_| SaveError::Integrity("editor-scene/unknown-object"))?;
+        let name = &self.objects[index].name;
+        let label = if name.len() + " sign".len() <= MAX_OBJECT_NAME_BYTES as usize {
+            format!("{name} sign")
+        } else {
+            format!("Object {object} sign")
+        };
+        let definition = self.create_definition(label, vec![sign])?;
+        self.objects[index].definition = Some(definition);
+        Ok(definition)
     }
 
     /// Mints one asset definition (the ladder's step 1, §3.1's law

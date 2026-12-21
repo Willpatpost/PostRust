@@ -4475,6 +4475,10 @@ mod active_sign_coldstart {
         {
             return None;
         }
+        assert_eq!(
+            project.active_sign(object),
+            Some((definition.id, *reference))
+        );
         Some(Assignment {
             definition: definition.id,
             reference: *reference,

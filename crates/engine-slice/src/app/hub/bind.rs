@@ -64,11 +64,8 @@ impl Hub {
     /// identity parses FIRST (a malformed hex refuses typed and the form
     /// stays live), the target resolves next (the outliner selection or
     /// the first object — the empty scene refuses by name), then the ONE
-    /// command runs (`bind_sign`: mint the single-reference definition,
-    /// switch the object's instance pointer, both through the
-    /// composition boundary). A refused command leaves the document,
-    /// journal, and store untouched — the error line names the typed
-    /// refusal and the form retakes the keyboard.
+    /// command runs. The binding is one revision. A typed refusal leaves
+    /// the form open with its original draft for correction.
     pub(super) fn confirm_bind(&mut self) {
         let Screen::Project(state) = &mut self.screen else {
             return;
@@ -108,13 +105,7 @@ impl Hub {
         };
         match state.service.bind_sign(target, sign) {
             Ok(_definition) => {
-                // Bound: the form ends on success (the shared command
-                // journaled the assignment through the composition
-                // boundary — an asset-only transition, and the
-                // placed-mesh composition does not move, so no
-                // staleness). The silent success is the flow's own:
-                // the binding's witness is the reopened document,
-                // which the save-and-reopen batteries read directly.
+                // The placed mesh is unchanged by a sign assignment.
                 state.bind = None;
                 self.error = None;
             }
