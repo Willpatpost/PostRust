@@ -267,10 +267,11 @@ impl ProjectService {
     /// D3: selects one object by its stable ID — the outliner's row
     /// identity, stable across reorder, delete, and reopen.
     pub fn object_with(&self, id: u64) -> Option<&SceneObject> {
-        self.document
-            .objects()
-            .iter()
-            .find(|object| object.id == id)
+        let objects = self.document.objects();
+        objects
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+            .map(|i| &objects[i])
     }
 
     /// Phase 1 (a): duplicates one held object — the structural
@@ -418,46 +419,67 @@ impl ProjectService {
         self.save_document(&edited)
     }
 
-    /// Binds one EXISTING sign identity to one object through the
-    /// assignment door — the ONE shared command the scripted client
-    /// (`--app bind-sign`) and the human (the hub's bind form) drive
-    /// identically. The composition is exactly the door the active-
-    /// sign cold-start battery proved: a NEW single-reference
-    /// definition named `"<object name> sign"` commits through the
-    /// composition boundary (the D2A law gates the newly introduced
-    /// reference — stored envelope first, always), then the object's
-    /// instance pointer switches in its own journaled revision. The
-    /// sign reference is never also attached to the object (two
-    /// doors naming one identity is ambiguity, and the recovery law
-    /// refuses it); whatever definition the object instantiated
-    /// before stands in the document, un-instantiated — the prior
-    /// binding is superseded, never rewritten. Durability is carried
-    /// honestly: a refused or uncertain pointer append surfaces as
-    /// the typed [`ServiceError::Durability`], never as a silent
-    /// success. Returns the minted definition's stable ID.
+    /// Resolve a sign from the document alone. Read the referenced
+    /// texture through the typed loader before displaying it.
+    pub fn active_sign(&self, object: u64) -> Option<(u64, AssetRef)> {
+        let held = self.object_with(object)?;
+        let id = held.definition?;
+        let sign = self.document.sign_texture(id)?;
+        (!held.assets.iter().any(|r| r.hash == sign.hash)).then_some((id, sign))
+    }
+
+    /// Publish one sign switch in one revision. Prior definitions remain
+    /// available to other instances and history. A healthy retry is read-only.
     pub fn bind_sign(&mut self, object: u64, sign: AssetRef) -> ServiceResult<u64> {
+        self.ensure_writable()?;
         if sign.kind != AssetKind::CookedTexture {
             return Err(ServiceError::Refusal(format!(
                 "a sign binding references a cooked-texture identity, not {sign:?}"
             )));
         }
-        let Some(held) = self
-            .document
-            .objects()
+        let held = self.object_with(object).ok_or_else(|| {
+            ServiceError::Refusal(format!("the scene has no object with ID {object}"))
+        })?;
+        if held
+            .assets
             .iter()
-            .find(|held| held.id == object)
-        else {
+            .any(|reference| reference.hash == sign.hash)
+        {
             return Err(ServiceError::Refusal(format!(
-                "the scene has no object with ID {object}"
+                "Object {} cannot attach texture {} both directly and as a sign.",
+                held.id, sign.hash
             )));
-        };
-        let name = held.name.clone();
-        let definition = self.create_definition(format!("{name} sign"), vec![sign])?;
-        let outcome = self.set_object_definition(object, Some(definition))?;
-        match outcome.durability {
-            None | Some(AppendOutcome::Accepted { .. }) => Ok(definition),
-            Some(refusal) => Err(ServiceError::Durability(refusal.clone())),
         }
+        if let Some(definition) = held.definition {
+            let current = self.document.sign_texture(definition).ok_or_else(|| {
+                ServiceError::Refusal(
+                    "Detach the current non-sign definition before binding a sign.".into(),
+                )
+            })?;
+            if current == sign {
+                self.validate_kind_two_commit(&sign)?;
+                return Ok(definition);
+            }
+        }
+
+        let object_id = held.id;
+        let mut object = held.clone();
+        let mut successor = self.document.clone();
+        let definition = if let Some(definition) = successor.definition_for_sign(sign) {
+            object.definition = Some(definition);
+            successor = successor.with_object(object).map_err(|error| {
+                ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+            })?;
+            definition
+        } else {
+            successor
+                .assign_new_sign(object_id, sign)
+                .map_err(|error| {
+                    ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+                })?
+        };
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(definition)
     }
 
     /// The schema ladder, step 2: sets one object's rotation — its
@@ -925,11 +947,7 @@ impl ProjectService {
     /// instance-reference door, the two transform doors, and the
     /// parent door address the same object through it).
     fn settable_object(&self, id: u64) -> Option<SceneObject> {
-        self.document
-            .objects()
-            .iter()
-            .find(|object| object.id == id)
-            .cloned()
+        self.object_with(id).cloned()
     }
 
     /// Records a completed working edit in the undo history without

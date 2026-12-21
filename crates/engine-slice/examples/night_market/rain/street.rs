@@ -1,0 +1,178 @@
+//! Layered utility lines, third-floor galleries and ribbed paper lamps.
+//! The wet receiver uses a continuous painted road over the playable bay.
+use super::*;
+
+pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram) {
+    let tile = [
+        [-44., 0., 24.],
+        [76., 0., 24.],
+        [76., 0., 0.],
+        [-44., 0., 0.],
+    ];
+    for (v, i) in scene.mesh.vertices[..6].iter_mut().zip([0, 1, 2, 0, 2, 3]) {
+        v.pos = tile[i];
+        v.uv = [(tile[i][0] + 4.) / 40., tile[i][2] / 12.];
+    }
+    scene.textures[0] = road();
+    for x in [4.35, 19.65, 28.4] {
+        let at = |y, z| [x, y, z];
+        m.tube(at(0., 2.23), at(4.54, 2.23), [0.076, 0.043], GUNMETAL, 10);
+        m.tube(at(0., 2.23), at(0.65, 2.23), [0.133, 0.086], BLACK, 10);
+        m.rod(at(0.46, 2.23), at(0.53, 2.23), 0.108, WARM);
+        m.rod(at(4.53, 2.23), at(4.91, 2.68), 0.054, GUNMETAL);
+        m.rod(at(4.91, 2.68), at(4.91, 4.76), 0.083, GUNMETAL);
+        m.rod(at(4.85, 3.67), at(4.85, 4.70), 0.071, [195, 233, 248]);
+        // Angled service braces and twin bands at eye level.
+        m.rod(at(3.95, 2.23), at(4.91, 3.33), 0.024, STEEL);
+        for y in [1.22, 1.33] {
+            m.rod(at(y, 2.23), at(y + 0.049, 2.23), 0.078, ICE);
+        }
+    }
+    for (lot, (_, _, accent)) in paint::SHOPS.into_iter().enumerate() {
+        let x = lot as f32 * 8.;
+        for y in [4.58, 7.18] {
+            let deck = |d, h| [x + d, y + h, 0.685];
+            for h in [0., 0.154, 0.845] {
+                m.rod(
+                    deck(-3.8, h),
+                    deck(3.8, h),
+                    if h == 0. { 0.069 } else { 0.028 },
+                    GUNMETAL,
+                );
+            }
+            for i in 0..23 {
+                let d = (i as f32 - 11.) * 0.34;
+                m.rod(deck(d, 0.), deck(d, 0.846), 0.021, GUNMETAL);
+                if i % 4 == 0 {
+                    m.rod(deck(d, 0.), [x + d, y - 0.48, 0.01], 0.043, BLACK);
+                }
+            }
+            m.panel(
+                [
+                    deck(-3.8, 0.),
+                    deck(3.8, 0.),
+                    [x + 3.8, y, -0.57],
+                    [x - 3.8, y, -0.57],
+                ],
+                [0., -1., 0.],
+                GUNMETAL,
+            );
+            m.rod(deck(-3.72, -0.05), deck(3.72, -0.05), 0.018, accent);
+        }
+        // Each lantern has a luminous core, hand-painted hoops and dark caps.
+        if lot == 1 || lot == 4 {
+            for i in 0..7 {
+                let cx = x + (i as f32 - 3.) * 0.989;
+                m.rod([cx, 2.72, 1.028], [cx, 2.57, 1.028], 0.013, BLACK);
+                let mut last = 0.104;
+                for j in 0..10 {
+                    let y = 2.564 - j as f32 * 0.052;
+                    let (s, _) = circle(j + 1, 20);
+                    let r = 0.104 + 0.092 * s;
+                    m.tube(
+                        [cx, y, 1.028],
+                        [cx, y - 0.052, 1.028],
+                        [last, r],
+                        if j == 0 || j == 9 {
+                            BLACK
+                        } else if j == 2 || j == 7 {
+                            RED
+                        } else {
+                            [246, 94, 29]
+                        },
+                        12,
+                    );
+                    last = r;
+                }
+            }
+        }
+        // Cantilevered louvres above the glazing.
+        for i in 0..11 {
+            let dz = 0.105 * i as f32;
+            m.rod([x - 3.7, 2.68, dz], [x + 3.7, 2.68, dz], 0.038, GUNMETAL);
+        }
+        for side in [-1., 1.] {
+            let bx = x + 3.52 * side;
+            m.rod([bx, 0.06, 0.36], [bx, 8.6, 0.36], 0.075, GUNMETAL);
+            m.rod([bx, 0.06, 0.443], [bx, 2.5, 0.443], 0.014, accent);
+            m.rod([bx, 0., 2.145], [bx, 0.705, 2.145], 0.061, BLACK);
+            m.rod([bx, 0.52, 2.145], [bx, 0.622, 2.145], 0.064, WARM);
+        }
+        if lot == 4 {
+            continue;
+        }
+        for n in 0..5 {
+            let point = |i: f32| {
+                let t = i / 16.;
+                [
+                    x + 3.5 + t * 8.,
+                    6.7 + n as f32 * 0.115 - (3. + n as f32 * 0.57) * t * (1. - t),
+                    1.04 + 0.11 * n as f32,
+                ]
+            };
+            for i in 0..16 {
+                m.rod(point(i as f32), point((i + 1) as f32), 0.014, BLACK);
+            }
+        }
+    }
+}
+
+fn road() -> engine_renderer::TextureAsset {
+    const WIDTH: u32 = 2048;
+    const HEIGHT: u32 = 640;
+    let mut pixels = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+    for j in 0..HEIGHT {
+        let z = j as f32 * 12. / HEIGHT as f32;
+        for i in 0..WIDTH {
+            let x = i as f32 * 40. / WIDTH as f32 - 4.;
+            let n = paint::noise(i, j);
+            let grit = (n % 16 + paint::noise(i / 5, j / 2) % 8) as u8;
+            let mut base = if j < 120 {
+                if i % 36 < 2 || j % 30 < 2 {
+                    [10, 12, 16]
+                } else {
+                    [32, 35, 43]
+                }
+            } else if j < 129 {
+                if i % 56 < 32 {
+                    [168, 119, 40]
+                } else {
+                    [31, 30, 33]
+                }
+            } else if j < 142 {
+                if i % 4 < 2 || j % 12 == 0 {
+                    [32, 38, 48]
+                } else {
+                    [4, 6, 12]
+                }
+            } else if ((146..150).contains(&j) || (155..157).contains(&j)) && n % 11 > 1 {
+                [164, 91, 24]
+            } else if ((345..353).contains(&j) && i % 256 < 143
+                || (680..802).contains(&i) && (163..533).contains(&j) && j % 33 < 20)
+                && n % 13 > 1
+            {
+                [114, 130, 145]
+            } else {
+                [8, 13, 21]
+            };
+            let pool = |a: f32, b: f32, width: f32, length: f32| {
+                let u = (x - a) / width;
+                let v = (z - b) / length;
+                (1. - u * u - v * v).max(0.)
+            };
+            let ao = 1. - 0.91 * pool(10.5, 4.25, 3.05, 1.48);
+            let tail = pool(7.99, 4.25, 1.73, 1.16);
+            let beams = pool(14.15, 4.25, 2.99, 1.46);
+            let shop = pool(8., 1.3, 4., 2.6);
+            for k in 0..3 {
+                let light = tail * [146., 7., 9.][k]
+                    + beams * [39., 83., 119.][k]
+                    + shop * [61., 21., 7.][k];
+                base[k] = ((f32::from(base[k] + grit) + light) * ao) as u8;
+            }
+            pixels.extend(base);
+            pixels.push(255);
+        }
+    }
+    paint::texture(WIDTH, HEIGHT, pixels)
+}

@@ -4475,6 +4475,10 @@ mod active_sign_coldstart {
         {
             return None;
         }
+        assert_eq!(
+            project.active_sign(object),
+            Some((definition.id, *reference))
+        );
         Some(Assignment {
             definition: definition.id,
             reference: *reference,
@@ -6437,16 +6441,10 @@ mod experience_connect {
 /// — axes (4) and (5) are counters and marks, never averaged into
 /// any timing number.
 ///
-/// THE COLD BOUNDARY (the cold leg's own record repeats it): process
-/// start → ShellApp::new → Renderer::new → store reads + program
-/// bind → attach_program_experimental → FIRST PRESENT. The cold leg
-/// performs NO warmup: its first sampled frame IS the session's
-/// first presented frame, so the startup costs (device work,
-/// pipeline build, first uploads) stand inside the cold samples. The
-/// warm leg runs the house warmup discipline (the corner route's
-/// `WARMUP` shape: discard a fixed prefix, sample the steady state)
-/// per class before sampling. Cold and warm samples are recorded in
-/// SEPARATE files and never mixed.
+/// The cold pass starts sampling at the first submission. Project,
+/// device and pipeline setup are in setup_to_present_ms, never in
+/// per-frame percentiles. Edit latency ends after the first changed
+/// frame (including warmup). Both spans end after the event pump.
 ///
 /// TIMING HYGIENE (the established gate pattern): captures and
 /// validation are OUT of the timing legs entirely — both timing legs
@@ -6464,7 +6462,7 @@ mod experience_connect {
 ///
 /// SAME CONTENT, SAME CAMERA: the pose table below is fixed pure
 /// float math (no RNG, no wall-clock input), the content is the
-/// Night Market row authored through the SHARED bind command (every
+/// generated street fixture authored through the SHARED bind command (every
 /// lot bound at authoring, the EDIT segment rebinds through the same
 /// command — the #135 surface inside representative use), and the
 /// knobs (resolution, sample counts, budget) are pinned once in
@@ -6485,7 +6483,7 @@ mod representative_use {
         store_textures,
     };
 
-    use engine_slice::app::{AssetDurability, AssetRef, ProjectService};
+    use engine_slice::app::{AssetDurability, ProjectService};
     use engine_slice::math::{camera_view, mul, perspective};
 
     /// The documented frame budget: 1/60 s in nanoseconds (the
@@ -6651,7 +6649,7 @@ mod representative_use {
         .expect("the timing renderer constructs")
     }
 
-    /// Author the representative content: the Night Market row — the
+    /// Author the representative content: the generated street fixture — the
     /// seven row-shared identities plus each lot's UNIQUE sign, with
     /// the sign deliberately OUT of the attach set (the #135 flow's
     /// shape: a bound sign rides the definition alone) and EVERY lot
@@ -6725,16 +6723,20 @@ mod representative_use {
         (project, lots)
     }
 
-    /// The store-served, project-named program: the row bound to the
-    /// bytes the REOPENED project names (never the authoring RAM).
-    fn bound_program(
-        project: &ProjectService,
-        lots: &[LotArt],
-        rebind: Option<(usize, AssetRef)>,
-    ) -> (SceneProgram, u64) {
-        let overrides: Vec<(usize, AssetRef)> =
-            rebind.map(|(lot, r)| vec![(lot, r)]).unwrap_or_default();
-        let (signs, shared) = store_textures(project, lots, &overrides);
+    /// The stored assignments, including untouched lots, are authoritative.
+    /// The original ordered lot list supplies stable IDs and shared surfaces.
+    fn bound_program(project: &ProjectService, lots: &[LotArt]) -> (SceneProgram, u64) {
+        let assignments: Vec<_> = lots
+            .iter()
+            .enumerate()
+            .map(|(i, lot)| {
+                let (_, sign) = project
+                    .active_sign(lot.object)
+                    .expect("unambiguous active sign");
+                (i, sign)
+            })
+            .collect();
+        let (signs, shared) = store_textures(project, lots, &assignments);
         let (mut program, source_plan) = product_scene_excluded(&[], false);
         bind_store_textures(&mut program, &source_plan, &signs, &shared);
         let transfer_bytes = program.textures.iter().map(|t| t.bytes.len() as u64).sum();
@@ -6793,6 +6795,7 @@ mod representative_use {
     /// statement) goes to `result-use-<pass>.json` as STRICT JSON.
     fn run_route(pass: &'static str) {
         let _guard = sdl_lock();
+        let setup_start = Instant::now();
         let root = scratch_root(&format!("use-{pass}"));
         let project_dir = root.join("project");
         let budget = budget_ns();
@@ -6805,7 +6808,7 @@ mod representative_use {
         // authoring is setup — the record states its wall cost).
         let author_start = Instant::now();
         let (project, lots) = author_use_row(&project_dir);
-        let (program, scene_attach_bytes) = bound_program(&project, &lots, None);
+        let (program, scene_attach_bytes) = bound_program(&project, &lots);
         project.close().expect("the store-read project closes");
         let author_ms = author_start.elapsed().as_secs_f64() * 1000.0;
 
@@ -6855,6 +6858,8 @@ mod representative_use {
         let mut edit_commit_ms = f64::NAN;
         let mut edit_swap_ms = f64::NAN;
         let mut edit_swap_bytes = 0_u64;
+        let mut setup_to_present_ms = f64::NAN;
+        let mut edit_to_present_ms = f64::NAN;
 
         for (class, class_name) in CLASSES.iter().enumerate() {
             let plan = &plans[class];
@@ -6866,6 +6871,7 @@ mod representative_use {
             .max(1);
             let warmup = if pass == "cold" { 0 } else { plan.warmup };
 
+            let mut edit_start = None;
             if class == 4 {
                 // THE EDIT: the shared bind command switches lot 2
                 // onto another EXISTING identity, then the renderer
@@ -6875,6 +6881,7 @@ mod representative_use {
                 // SEPARATE named samples, never inside the frame
                 // distributions.
                 let commit_start = Instant::now();
+                edit_start = Some(commit_start);
                 let mut project = ProjectService::open(&project_dir).expect("the edit reopen");
                 let target = lots[3].sign.reference;
                 project
@@ -6891,10 +6898,10 @@ mod representative_use {
                     active.reference, lots[3].sign.reference,
                     "the rebind IS active"
                 );
-                let (program, transfer) = bound_program(&project, &lots, Some((edit_lot, target)));
+                let (program, transfer) = bound_program(&project, &lots);
                 project.close().expect("the post-edit project closes");
-                drop(renderer);
-                renderer = timing_renderer(&mut app);
+                // This plain scene has no scene-bound post or reflection
+                // family. The same renderer can replace its program.
                 renderer
                     .attach_program_experimental(program, PerMaterialSamplers)
                     .expect("the edited row replaces the whole program");
@@ -6913,6 +6920,14 @@ mod representative_use {
                 let (cpu_ns, uploaded, presented, gpu_ms) =
                     submit_route_frame(&mut renderer, &mut app, &mut input, pose, size);
                 assert!(presented, "the route frame presents");
+                if k == 0 {
+                    if class == 0 {
+                        setup_to_present_ms = setup_start.elapsed().as_secs_f64() * 1000.;
+                    }
+                    if let Some(start) = edit_start {
+                        edit_to_present_ms = start.elapsed().as_secs_f64() * 1000.;
+                    }
+                }
                 if k >= warmup {
                     let seq = samples.len() - class_start;
                     for word in pose
@@ -7050,7 +7065,7 @@ mod representative_use {
             (
                 "cold_boundary",
                 json_str(if pass == "cold" {
-                    "first sampled frame IS the session's first present: process start, shell open, device init, program bind, attach, first present are all INSIDE the cold samples"
+                    "First frame sampled without warmup. Setup through first present is recorded separately, excluding process launch."
                 } else {
                     "not the cold pass: per-class warmup frames precede every sample"
                 }),
@@ -7084,6 +7099,14 @@ mod representative_use {
             ),
             ("scene_attach_bytes", scene_attach_bytes.to_string()),
             ("edit_swap_bytes", edit_swap_bytes.to_string()),
+            (
+                "setup_to_present_ms",
+                json::finite_or_null(setup_to_present_ms),
+            ),
+            (
+                "edit_to_present_ms",
+                json::finite_or_null(edit_to_present_ms),
+            ),
             ("edit_commit_ms", json::finite_or_null(edit_commit_ms)),
             ("edit_swap_ms", json::finite_or_null(edit_swap_ms)),
             ("author_ms", format!("{author_ms:.3}")),
@@ -7282,7 +7305,7 @@ mod representative_use {
         let project_dir = root.join("project");
         let size = view_size();
         let (project, lots) = author_use_row(&project_dir);
-        let (program, _) = bound_program(&project, &lots, None);
+        let (program, _) = bound_program(&project, &lots);
         project.close().expect("the store-read project closes");
 
         let mut app = ShellApp::new(ShellConfig {
@@ -7346,10 +7369,10 @@ mod representative_use {
             active.reference, lots[3].sign.reference,
             "the rebind IS active"
         );
-        let (program, _) = bound_program(&project, &lots, Some((2, lots[3].sign.reference)));
+        let (program, _) = bound_program(&project, &lots);
         project.close().expect("the post-edit project closes");
-        drop(renderer);
-        let mut renderer = fresh_renderer(&mut app);
+        assert!(renderer.stats().validation_active);
+        assert_eq!(renderer.stats().validation_errors, 0);
         renderer
             .attach_program_experimental(program, PerMaterialSamplers)
             .expect("the edited row attaches (validation on)");

@@ -7,6 +7,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
+| How do I walk or measure the optional After Rain street? | [Example, controls and physical results](DECISIONS.md#after-rain-and-desktop-review-corrections) |
 | What is active and what has landed? | [Live lanes](PROGRAM-REGISTER.md#live-lanes) and [implementation plan](DEVELOPMENT-PLAN.md) |
 | Where should the pod resume after the desktop GPU review? | [December 19 handoff](DESKTOP-HANDOFF.md) and [Night Market device checks](DECISIONS.md#night-market-device-checks) |
 | Where are the findings and workloads? | [Audit inventory](PROGRAM-REGISTER.md#audit-inventory), [December campaign](PROGRAM-REGISTER.md#december-campaign-and-workloads) and [deferred items](PROGRAM-REGISTER.md#deferred-engineering) |

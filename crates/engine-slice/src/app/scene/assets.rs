@@ -1075,12 +1075,8 @@ impl ProjectService {
                 reference.hash
             )));
         }
-        // (D2-R amendment) The kind-2 commit law is NOT run at this
-        // door: the composition boundary (every revision append) runs
-        // it for EVERY newly introduced kind-2 reference — this door's
-        // reference rides the same append the boundary guards, so no
-        // API choice commits an unusable kind-2 reference (the
-        // protection-point law, widened to every revision door).
+        // The common revision check covers both new texture identities
+        // and direct references that would obscure an existing sign.
         let at = object
             .assets
             .partition_point(|recorded| recorded.hash < reference.hash);
@@ -1284,7 +1280,10 @@ impl ProjectService {
     /// evidence stands, the project stays usable, and every existing
     /// reference and the good destination are preserved).
     #[cfg(feature = "presentation")]
-    fn validate_kind_two_commit(&self, reference: &AssetRef) -> Result<(), ServiceError> {
+    pub(in crate::app) fn validate_kind_two_commit(
+        &self,
+        reference: &AssetRef,
+    ) -> Result<(), ServiceError> {
         let refusal = |detail: String| ServiceError::Refusal(detail);
         let envelope = match self.read_asset(reference) {
             Ok(bytes) => bytes,
@@ -1342,7 +1341,10 @@ impl ProjectService {
     /// read gate in every renderer build refuses what the floor did
     /// not law-check; nothing consumes the bytes headlessly).
     #[cfg(not(feature = "presentation"))]
-    fn validate_kind_two_commit(&self, reference: &AssetRef) -> Result<(), ServiceError> {
+    pub(in crate::app) fn validate_kind_two_commit(
+        &self,
+        reference: &AssetRef,
+    ) -> Result<(), ServiceError> {
         let refusal = |detail: String| ServiceError::Refusal(detail);
         let envelope = match self.read_asset(reference) {
             Ok(bytes) => bytes,
@@ -1387,35 +1389,59 @@ impl ProjectService {
         Ok(())
     }
 
-    /// THE COMPOSITION BOUNDARY (the D2-R amendment — the desktop
-    /// review's publication gaps, ONE policy): every revision the
-    /// project publishes passes HERE before any journal work — the
-    /// single door EVERY write path rides (the raw save, the edit
-    /// channel's value seam, the structural seam, the asset attach;
-    /// `append_under_authority` is the one journal path). A NEWLY
-    /// INTRODUCED kind-2 reference — present in the candidate's asset
-    /// union, absent from the held value's — commits only through the
-    /// kind-2 gate of THIS composition (the whole text law where the
-    /// renderer is compiled; the feature-independent floor where it
-    /// is not). Only the CHANGED references are validated: the held
-    /// union re-saved unchanged costs a linear merge walk and no
-    /// store read, and a no-op save never reaches the boundary at
-    /// all. A refusal is typed ahead of any mutation — the held
-    /// document, the journal and every existing reference stand
-    /// untouched (the preservation rule). REOPEN is NEVER gated: an
-    /// old damaged project stays openable and repairable (its held
-    /// references commit nowhere new; re-introducing one — even a
-    /// restored object's — passes the gate again, so the heal path
-    /// runs before the reference re-enters a revision).
+    /// Check new kind-2 identities and newly activated signs before any
+    /// append. Existing damage must not prevent unrelated edits or repair.
+    /// A transform-only revision needs no sorted union or store reads.
     pub(in crate::app) fn validate_revision_references(
         &self,
         candidate: &SceneDocument,
     ) -> ServiceResult<()> {
-        // Both tables are the deduplicated union of the object AND
-        // definition reference sets, sorted by (identity, kind) — the
-        // merge walk is linear in the held union, allocation-free
-        // beyond the two derived tables, and O(unrelated) work is
-        // zero (an unchanged reference costs its one comparison).
+        let current = self.document();
+        let same_definitions = candidate
+            .definitions()
+            .iter()
+            .map(|d| (d.id, &d.assets))
+            .eq(current.definitions().iter().map(|d| (d.id, &d.assets)));
+        if same_definitions
+            && candidate
+                .objects()
+                .iter()
+                .map(|o| (o.id, o.definition, &o.assets))
+                .eq(current
+                    .objects()
+                    .iter()
+                    .map(|o| (o.id, o.definition, &o.assets)))
+        {
+            return Ok(());
+        }
+
+        // An already stored or shared sign can have gone missing since
+        // it was first admitted. Check each new use once per identity,
+        // even for a pointer-only edit or a whole-document replacement.
+        let mut activated = std::collections::BTreeSet::new();
+        for object in candidate.objects() {
+            let Some(id) = object.definition else {
+                continue;
+            };
+            let Some(sign) = candidate.sign_texture(id) else {
+                continue;
+            };
+            let old = self.object_with(object.id);
+            let same_slot = old.is_some_and(|row| row.definition == Some(id))
+                && current.sign_texture(id) == Some(sign);
+            let duplicated =
+                |row: &super::SceneObject| row.assets.iter().any(|r| r.hash == sign.hash);
+            if same_slot && old.is_some_and(duplicated) == duplicated(object) {
+                continue;
+            }
+            if duplicated(object) {
+                return Err(ServiceError::Refusal(format!(
+                    "Object {} cannot attach texture {} both directly and as a sign.",
+                    object.id, sign.hash
+                )));
+            }
+            activated.insert(sign.hash);
+        }
         let held = self.document().asset_table();
         let next = candidate.asset_table();
         let mut cursor = 0;
@@ -1427,7 +1453,9 @@ impl ProjectService {
             }
             let already_held =
                 cursor < held.len() && (held[cursor].hash, held[cursor].kind.discriminant()) == key;
-            if already_held || reference.kind != AssetKind::CookedTexture {
+            if reference.kind != AssetKind::CookedTexture
+                || (already_held && !activated.contains(&reference.hash))
+            {
                 continue;
             }
             self.validate_kind_two_commit(reference)?;
@@ -5098,10 +5126,43 @@ mod tests {
             "the two signs are distinct identities"
         );
 
+        let mut journal = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let before = journal.head().unwrap();
         let undo_before = project.in_session_undo_depth();
         let definition_one = project
             .bind_sign(object, first_ref)
             .expect("the first bind commits through the assignment door");
+        let head = journal.head().unwrap().unwrap();
+        assert_eq!(
+            journal.read_record(&head).unwrap().parent,
+            before,
+            "the definition and its instance pointer must publish in one revision"
+        );
+        for _ in 0..32 {
+            assert_eq!(
+                project.bind_sign(object, first_ref).unwrap(),
+                definition_one
+            );
+        }
+        assert_eq!(project.document().definitions().len(), 1);
+        assert_eq!(
+            journal.head().unwrap(),
+            Some(head),
+            "a retry is a true no-op"
+        );
+        assert!(
+            project.attach_asset(object, first_ref).is_err(),
+            "direct attachment would make the active sign ambiguous"
+        );
+        let mut duplicate = project.object_with(object).unwrap().clone();
+        duplicate.assets.push(first_ref);
+        let bad = project.document().with_object(duplicate).unwrap();
+        assert!(
+            project.save_document(&bad).is_err(),
+            "raw saves check ambiguity too"
+        );
+        assert_eq!(journal.head().unwrap(), Some(head));
+        drop(journal);
         // The command minted NO op-stack entry (the assignment is an
         // asset-only transition, never an undoable move).
         assert_eq!(
@@ -5181,6 +5242,234 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Binding a sign requires explicit detachment of a non-sign role.
+    /// The kit remains reusable, including after a later sign switch.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn the_bind_sign_command_preserves_a_generic_definition_history() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let object = project
+            .create_object("Market Stall".to_owned(), [0.0; 3])
+            .unwrap();
+        let mesh_a = project
+            .register_asset(AssetKind::StaticMesh, admitted_bytes(b"generic-a", 64))
+            .unwrap()
+            .reference;
+        let mesh_b = project
+            .register_asset(AssetKind::StaticMesh, admitted_bytes(b"generic-b", 64))
+            .unwrap()
+            .reference;
+        let mut kit = vec![mesh_a, mesh_b];
+        kit.sort_by_key(|reference| (reference.hash, reference.kind.discriminant()));
+        let generic = project
+            .create_definition("Crate Kit".to_owned(), kit)
+            .unwrap();
+        project
+            .set_object_definition(object, Some(generic))
+            .unwrap();
+        let sign = project
+            .register_cooked_texture(&cooked_swatch(17, 17))
+            .unwrap()
+            .reference;
+
+        let mut journal = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let before = journal.head().unwrap();
+        let len = size(&dir.join("journal.t1"));
+        assert!(project.bind_sign(object, sign).is_err());
+        assert_eq!(
+            project.object_with(object).unwrap().definition,
+            Some(generic)
+        );
+        assert_eq!(project.document().definitions().len(), 1);
+        assert_eq!(journal.head().unwrap(), before);
+        assert_eq!(size(&dir.join("journal.t1")), len);
+        project.close().unwrap();
+        let mut project = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            project.object_with(object).unwrap().definition,
+            Some(generic)
+        );
+
+        project.set_object_definition(object, None).unwrap();
+        let bound = project.bind_sign(object, sign).unwrap();
+        assert_ne!(bound, generic);
+        assert_eq!(project.object_with(object).unwrap().definition, Some(bound));
+        assert!(project.document().definition_with(generic).is_some());
+        project.close().unwrap();
+
+        let mut project = ProjectService::open(&dir).unwrap();
+        assert_eq!(project.active_sign(object), Some((bound, sign)));
+        assert!(project.document().definition_with(generic).is_some());
+        project
+            .set_object_definition(object, Some(generic))
+            .unwrap();
+        let before = journal.head().unwrap();
+        assert!(
+            project.bind_sign(object, sign).is_err(),
+            "even a reusable sign needs explicit detachment"
+        );
+        assert_eq!(journal.head().unwrap(), before);
+        assert_eq!(
+            project.object_with(object).unwrap().definition,
+            Some(generic)
+        );
+        drop(journal);
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Alternating switches reuse the existing matching definition, and a
+    /// second object can share it without minting another definition.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn the_bind_sign_command_reuses_matching_sign_definitions() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let first_object = project.create_object("First".to_owned(), [0.0; 3]).unwrap();
+        let second_object = project
+            .create_object("Second".to_owned(), [1.0; 3])
+            .unwrap();
+        let first = project
+            .register_cooked_texture(&cooked_swatch(11, 11))
+            .unwrap()
+            .reference;
+        let second = project
+            .register_cooked_texture(&cooked_swatch(12, 12))
+            .unwrap()
+            .reference;
+        let first_definition = project.bind_sign(first_object, first).unwrap();
+        let second_definition = project.bind_sign(first_object, second).unwrap();
+        assert_ne!(first_definition, second_definition);
+        assert_eq!(project.document().definitions().len(), 2);
+
+        assert_eq!(
+            project.bind_sign(first_object, first).unwrap(),
+            first_definition
+        );
+        assert_eq!(project.document().definitions().len(), 2);
+        assert_eq!(
+            project.bind_sign(second_object, first).unwrap(),
+            first_definition
+        );
+        assert_eq!(project.document().definitions().len(), 2);
+        assert_eq!(
+            project.active_sign(second_object),
+            Some((first_definition, first))
+        );
+
+        for index in 0..16 {
+            let (sign, definition) = if index % 2 == 0 {
+                (second, second_definition)
+            } else {
+                (first, first_definition)
+            };
+            assert_eq!(project.bind_sign(first_object, sign).unwrap(), definition);
+        }
+        assert_eq!(project.document().definitions().len(), 2);
+        assert_eq!(project.document().next_definition_id(), 3);
+        project.close().unwrap();
+
+        let project = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            project.active_sign(first_object),
+            Some((first_definition, first))
+        );
+        assert_eq!(
+            project.active_sign(second_object),
+            Some((first_definition, first))
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A failed replacement never damages the healthy assignment. An
+    /// unrelated edit does not reread the missing asset; retrying the same
+    /// activation does, and restoring the exact bytes makes it heal.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn activation_preserves_a_healthy_assignment_through_failed_replacement() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let object = project.create_object("Stall".to_owned(), [0.0; 3]).unwrap();
+        let sign = project
+            .register_cooked_texture(&cooked_swatch(19, 19))
+            .unwrap()
+            .reference;
+        let definition = project.bind_sign(object, sign).unwrap();
+        let path = dir.join(ASSET_DIR).join(sign.hash.hex());
+        let bytes = fs::read(&path).unwrap();
+
+        fs::remove_file(&path).unwrap();
+        project.move_object(object, [1.0, 0.0, 0.0]).unwrap();
+        let after_move = scene_content(&dir);
+        assert!(project.bind_sign(object, sign).is_err());
+        assert_eq!(scene_content(&dir), after_move);
+        assert_eq!(project.active_sign(object), Some((definition, sign)));
+
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(project.bind_sign(object, sign).unwrap(), definition);
+        assert_eq!(
+            scene_content(&dir),
+            after_move,
+            "the healthy retry is a no-op"
+        );
+        project.close().unwrap();
+        let project = ProjectService::open(&dir).unwrap();
+        assert_eq!(project.active_sign(object), Some((definition, sign)));
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The headless floor proves reachability and the cook domain only. A
+    /// malformed body is not decoded readiness; presentation refuses it
+    /// before publishing, while headless may retain the explicit floor.
+    #[test]
+    fn activation_distinguishes_the_headless_floor_from_decoded_readiness() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let object = project.create_object("Stall".to_owned(), [0.0; 3]).unwrap();
+        let mut encoder = Encoder::new();
+        encoder.write_str(COOK_TEXTURE_DOMAIN);
+        encoder.write_bytes(b"not a closed manifest/artifact pair");
+        let bytes = encoder.into_bytes();
+        let reference = project
+            .register_asset(AssetKind::CookedTexture, bytes.clone())
+            .unwrap()
+            .reference;
+        #[cfg(feature = "presentation")]
+        let before = scene_content(&dir);
+
+        #[cfg(feature = "presentation")]
+        {
+            let error = project.bind_sign(object, reference).unwrap_err();
+            assert!(error.to_string().contains("cook-texture"), "{error}");
+            assert_eq!(scene_content(&dir), before);
+            assert!(project.document().definitions().is_empty());
+        }
+        #[cfg(not(feature = "presentation"))]
+        {
+            let definition = project
+                .bind_sign(object, reference)
+                .expect("the headless floor checks only reachability and domain");
+            assert_eq!(project.active_sign(object), Some((definition, reference)));
+            assert_eq!(project.read_asset(&reference).unwrap(), bytes);
+        }
+
+        project.close().unwrap();
+        let project = ProjectService::open(&dir).unwrap();
+        #[cfg(not(feature = "presentation"))]
+        assert!(project.active_sign(object).is_some());
+        #[cfg(feature = "presentation")]
+        assert!(project.document().definitions().is_empty());
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// THE TYPED REFUSALS: the shared command refuses a foreign
     /// reference and a missing object TYPED, having committed nothing
     /// (the project stays whole — no definition minted, no pointer
@@ -5208,6 +5497,22 @@ mod tests {
             refusal.to_string().contains("cooked-texture"),
             "the wrong-kind refusal names the required kind (got '{refusal}')"
         );
+
+        // Foreign bytes under a COOKED identity are not reinterpreted as a
+        // texture, even when the reference kind says cooked.
+        let foreign_mesh = project
+            .register_asset(AssetKind::StaticMesh, admitted_bytes(b"foreign-domain", 64))
+            .unwrap()
+            .reference;
+        let foreign = AssetRef {
+            kind: AssetKind::CookedTexture,
+            hash: foreign_mesh.hash,
+        };
+        let refusal = project
+            .bind_sign(object, foreign)
+            .expect_err("foreign domain bytes refuse a cooked activation");
+        assert!(refusal.to_string().contains("domain"), "{refusal}");
+        assert!(project.document().definitions().is_empty());
 
         // An UNKNOWN object refuses by id.
         let cooked = cooked_swatch(9, 9);
@@ -5246,6 +5551,42 @@ mod tests {
             active_assignment(&project, object).is_none(),
             "the reopened project names no active sign — the refusals left nothing"
         );
+        let mut project = project;
+        project.attach_asset(object, sign).unwrap();
+        let attached = scene_content(&dir);
+        assert!(
+            project.bind_sign(object, sign).is_err(),
+            "binding after attachment must also refuse"
+        );
+        assert_eq!(scene_content(&dir), attached);
+        assert!(project.document().definitions().is_empty());
+
+        // The reference remains in the asset union even after its file disappears.
+        let existing = project
+            .create_definition("Stock".into(), vec![sign])
+            .unwrap();
+        let target = project.create_object("灯".repeat(85), [0.0; 3]).unwrap();
+        project.close().unwrap();
+        fs::remove_file(dir.join(ASSET_DIR).join(sign.hash.hex())).unwrap();
+        let mut project = ProjectService::open(&dir).unwrap();
+        let before = scene_content(&dir);
+        assert!(project.bind_sign(target, sign).is_err());
+        assert!(
+            project
+                .set_object_definition(target, Some(existing))
+                .is_err()
+        );
+        assert_eq!(scene_content(&dir), before);
+        project.register_cooked_texture(&cooked).unwrap();
+        let id = project.bind_sign(target, sign).unwrap();
+        assert_eq!(project.active_sign(target), Some((id, sign)));
+        assert_eq!(active_assignment(&project, target), Some((id, sign)));
+        project.close().unwrap();
+        fs::remove_file(dir.join(ASSET_DIR).join(sign.hash.hex())).unwrap();
+        let mut project = ProjectService::open(&dir).unwrap();
+        let before = scene_content(&dir);
+        assert!(project.bind_sign(target, sign).is_err(), "unreadable retry");
+        assert_eq!(scene_content(&dir), before);
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }

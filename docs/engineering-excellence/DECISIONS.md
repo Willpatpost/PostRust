@@ -11453,3 +11453,97 @@ render_street_product **24→27** (+2 pure, +1 `#[ignore]`d device leg;
 the binary's ignored total moves 9→10). Projection for the gate (for
 the orchestrator's measured re-pin, not claimed here): expected
 1 281→1 287, ignored 76→77, results 69 unmoved (no new binaries).
+
+## Desktop market recovery and presentation · 2026-12-21
+
+Will adopted the desktop review at a73027fa. The five D2A items in
+D2R-KIND2-STORAGE-REPAIR section 9.12 stand at their documented scope.
+Headless validation establishes the identity and domain floor. It cannot
+certify decoded pixels. Public import, migration and valuable data remain
+held. The existing cancellation refusal and live reparent law stand.
+
+On codex/market-edit-and-recovery the sign command now publishes one
+successor instead of two journal revisions. New activations recheck held
+identities. Unchanged healthy retries reuse the active definition. Old
+projects remain openable. A switch retains superseded definitions, so
+alternating switches still require a history policy. The asset-only command
+does not add a generic editor undo operation.
+
+The plain benchmark reuses the renderer. The wet Night Market rebuilds it
+because reflection and post resources bind the previous scene. Keep that
+replacement guard. The measured route is a generated fixture and does not
+time the wet market. Setup and edit spans include the first corresponding
+submission and event pump. Process launch is outside both.
+
+Windows evidence in the desktop handoff, each listed run exit 0:
+
+- 06dde279, tree 3d225d8ab18744fc35373322b86ecea186b4c8e6.
+  `cargo test --offline --locked -p engine-slice --lib app::` and
+  its `--no-default-features --features sqlite` counterpart.
+- e96dba61, tree 2cf92f07cf8c2220a9d305c8ff7494da052df6f1.
+  `cargo run --offline --locked --release -p engine-slice --example night_market -- --check-market NEW_DIR`
+  on RTX 5070 Ti and integrated Radeon. KITE to PULSE and back, cold
+  reopen, isolated neighbour, dry paving and wet reflection verified.
+- c03d596c, tree 5e9ebd49f33888b44823824b1de2f635c9742456.
+  `cargo fmt --all -- --check` and
+  `cargo clippy --offline --locked --workspace --all-targets -- -D warnings`.
+  The release measurements preceded removal of one unused test import.
+  The packaged measure-clean.ps1 and verify-evidence.py record all trials.
+  No test pins changed. Hosted and composed gates remain with the pod.
+
+## After Rain and desktop review corrections
+
+Desktop candidate based on #350 at `32c92db2`. A sign operation must
+preserve an unrelated assignment until explicit detach. Editing the
+visible sign draft invalidates a selected preset. Keep strict episode
+bounds covered in both profiles and keep the debug assertion test where
+debug assertions run. For tiny repacks the Windows timer sometimes
+returned zero. Time equal batches on the two legs and retain the
+positive-time check. This changes the census method, not production
+repack behavior. Do not pool tiny-case results with older reports.
+
+At `bbcfdafc` (tree `f5fe12cc3d78230200aa3a35153e76dcc2f81a43`),
+`cargo test --offline --locked -p engine-slice --lib` and the same
+command with `--release` each exited 0 on Windows (814 passed, 3
+ignored). An earlier release run exposed the timer issue. No pin moved.
+
+Keep the original Night Market as a reference and offer the detailed
+street in the example alone. Replacing the baseline would lose the
+comparison. Batching static scenery avoids a new renderer contract at
+the cost of coarse visibility and no independent motion. The five shop
+faces remain project-backed in project mode. Spill lighting is baked.
+Space toggles reflections. No saved scenery schema or default changed.
+
+Windows, `eb55377a` (tree `77e3e62fb981a616864e29e0d069037be330eb55`).
+`cargo test --offline --locked -p engine-slice --example night_market`
+exited 0 (3 passed). Build with `cargo build --offline --locked --release
+-p engine-slice --example night_market --bin engine-slice`. Run
+`target/release/examples/night_market.exe` with `--rain` to explore,
+or `--rain PROJECT` after `--new-market PROJECT` to edit a disposable
+project with Tab. `--check-rain NEW_DIR`, `--check NEW_DIR`,
+`--check-market NEW_DIR` (distinct fresh directories) and `--district 8`
+all exited 0 on both the RTX 5070 Ti and integrated AMD Radeon Graphics.
+`--capture-rain PROJECT NEW_DIR` exited 0 for each of Kite, Pulse and
+restored Kite. All six original Kite views returned byte-for-byte on
+each device after rebinding. The 8 baseline and 7 market controls per
+device matched the previous desktop captures.
+
+At that same tree, `--bench` and `--bench-rain` each exited 0 five
+times per device, alternating which ran first. Set `NIGHT_MARKET_SAMPLES`
+to a new empty directory per run for CSV output. At 1280×720, discard
+48 frames per leg and pool 5 × 480 samples per counter. Select the sorted
+index nearest to q × (n − 1), rounding halves up. Wet walk GPU timestamps
+and time inside the CPU draw call in ms follow. These clocks have separate
+sample sequences. Neither measures end-to-end gameplay latency.
+
+| Device | Example | GPU p50 / p99 | CPU p50 / p99 | Reported texture bytes |
+| --- | --- | --- | --- | --- |
+| RTX 5070 Ti | Original | 0.0582 / 0.0700 | 3.5666 / 3.8846 | 3,917,824 |
+| RTX 5070 Ti | After Rain | 0.0693 / 0.0757 | 3.5683 / 3.9084 | 15,605,760 |
+| AMD integrated | Original | 2.4792 / 2.5746 | 3.5690 / 3.8267 | 3,646,464 |
+| AMD integrated | After Rain | 2.9351 / 3.0894 | 3.5707 / 3.8574 | 15,794,176 |
+
+The authored scene moves from 16,140 triangles in 7 draws to 49,566
+in 9. Texture footprint is the first scaling concern. This is one static
+street and a different picture by design. No speedup, full-city budget,
+cross-device pixel equality or new hardware floor is inferred.
