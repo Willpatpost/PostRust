@@ -358,6 +358,13 @@ impl Layout {
                 ),
             },
             Screen::Project(state) if state.import.is_some() => form_slot(3, form_index(action)),
+            Screen::Project(state) if state.bind.is_some() => form_slot(
+                2,
+                match action {
+                    Action::ConfirmBind => 0,
+                    _ => 1,
+                },
+            ),
             Screen::Project(state) if state.play.is_some() => self.toolbar(
                 4,
                 match action {
@@ -411,7 +418,7 @@ impl Layout {
         position: [f32; 2],
     ) -> bool {
         let visible = matches!(hub.screen, Screen::Path { .. } | Screen::Settings(_))
-            || matches!(&hub.screen, Screen::Project(state) if state.import.is_some());
+            || matches!(&hub.screen, Screen::Project(state) if state.import.is_some() || state.bind.is_some());
         visible
             && self
                 .point(logical, position)
@@ -481,7 +488,11 @@ impl Layout {
             return false;
         };
         match &hub.screen {
-            Screen::Project(state) if state.import.is_some() || state.play.is_some() => true,
+            Screen::Project(state)
+                if state.import.is_some() || state.bind.is_some() || state.play.is_some() =>
+            {
+                true
+            }
             Screen::Project(_) => [
                 self.editor_header(),
                 self.editor_status(),

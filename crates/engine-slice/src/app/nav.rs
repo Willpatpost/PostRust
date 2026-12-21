@@ -276,8 +276,9 @@ pub(in crate::app) struct NavGates {
     /// A play session is live (running OR paused — the play surface
     /// owns input for the session's whole life).
     pub(in crate::app) play_live: bool,
-    /// The import form is live (the modal owns the screen).
-    pub(in crate::app) import_live: bool,
+    /// A modal form is live (import or bind — the modal owns the
+    /// screen).
+    pub(in crate::app) modal_live: bool,
     /// An inspector entry is live (it owns the KEYBOARD channel).
     pub(in crate::app) entry_live: bool,
     /// A crate drag is in flight (it owns the pointer AND the
@@ -370,7 +371,7 @@ impl EditorNav {
     fn pointer_free(gates: &NavGates) -> bool {
         gates.project_screen
             && !gates.play_live
-            && !gates.import_live
+            && !gates.modal_live
             && !gates.drag_in_flight
             && !gates.picker_live
             && !gates.over_chrome
@@ -388,7 +389,7 @@ impl EditorNav {
     fn wheel_free(gates: &NavGates) -> bool {
         gates.project_screen
             && !gates.play_live
-            && !gates.import_live
+            && !gates.modal_live
             && !gates.drag_in_flight
             && !gates.picker_live
             && !gates.over_chrome
@@ -405,7 +406,7 @@ impl EditorNav {
     fn frame_free(gates: &NavGates, keymod: KeyModifiers) -> bool {
         gates.project_screen
             && !gates.play_live
-            && !gates.import_live
+            && !gates.modal_live
             && !gates.entry_live
             && !gates.drag_in_flight
             && !gates.picker_live
@@ -442,7 +443,7 @@ impl EditorNav {
     fn gesture_channels(gates: &NavGates) -> bool {
         gates.project_screen
             && !gates.play_live
-            && !gates.import_live
+            && !gates.modal_live
             && !gates.drag_in_flight
             && !gates.picker_live
     }
@@ -561,7 +562,7 @@ mod tests {
         NavGates {
             project_screen: true,
             play_live: false,
-            import_live: false,
+            modal_live: false,
             entry_live: false,
             drag_in_flight: false,
             picker_live: false,
@@ -929,9 +930,9 @@ mod tests {
                 },
             ),
             (
-                "the import modal owns the screen",
+                "a modal form owns the screen",
                 NavGates {
-                    import_live: true,
+                    modal_live: true,
                     ..free_gates()
                 },
             ),

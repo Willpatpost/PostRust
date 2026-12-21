@@ -111,6 +111,9 @@ fn oversized_region_and_overlay_report_exact_truncation() {
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,
+        // R4: the residency prototype's OFF default, stated for
+        // checkability (the landed whole-program law).
+        residency: Default::default(),
         // P5 R1 (A11): the arena budgets at their DEFAULTS, stated
         // for checkability — the region budget IS this smoke's
         // 36,800-per-slot boundary (the closed form's per-slot

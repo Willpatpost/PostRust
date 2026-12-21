@@ -6110,6 +6110,33 @@ own leg state: Windows RUN and recorded (the owner's rig,
 21,390,950,400 comparisons worst 1 ulp), macOS still open pending
 the mac CI leg the E8 lane specced.]**
 
+**[DEAUTH-DESKTOP truth-up, 2026-12-20 — the EXHAUSTIVE-SWEEP half
+is CLOSED on the retained witnesses:** the macOS leg named above ran
+as the hosted job "macos-15 atan2 exhaustive (the DEAUTH protocol's
+macOS leg)" and PASSED (job `155997143951`, CI run `50556530407`,
+https://github.com/Willpatpost/PostRust/actions/runs/50556530407/job/155997143951
+— the retained `ci-331.json`), joining the Windows owner-rig sweep
+already recorded above; the battery legs RE-RAN green on the owner's
+Windows MSVC host at main `5a89be96` (tree `37bee0b5`) — 15 input
+tests passed, zero failures, six PROTOCOL LEG lines printed (pointer-
+ray residual census 0/64; orbit-sweep ray census 0/4,000 with the
+base libm's 816; the authored-bit triples with reload identity + the
+same-encoding no-op HOLD; the case-33 document 115 B, offset-103
+byte `0x64`, X bits `3f8c4f64`; the navigated constrained document
+216 B with its sha256 + authored bits; the encoded-documents save/
+reopen/undo/redo walk byte-identical) — commands.txt protocol leg
+exit 0; all witnesses retained at
+`~/.local/state/opencode/desktop-evidence-5a89be96/`; the review
+there states the rerun did NOT repeat the exhaustive sweep locally
+and ran no local Mac — the exhaustive claims rest on the owner-rig
+Windows record above and the CI macOS job). The cross-host
+comparison of the protocol legs passed as "input-math cross-host"
+(job `156000502570`, same run). The cross-platform claim is now as
+wide as the three native hosts plus the cross-host diff. THIS TRUTH-
+UP IS THE PASS RECORD ONLY — the ENCOUNTER look-at boundary keeps
+its own entries (the boundary note in this entry + INPUTDET ruling
+5), unmerged and unchanged by any pass record.]**
+
 **Counts (the lease, relayed — never self-pinned):** engine-core
 lib 522/0/1 → **528/0/2** (+6 passed, +1 ignored protocol leg —
 the CORE shard composes 801/2/25 → **807/3/25** Linux, 730/1/18 →
@@ -6920,7 +6947,14 @@ Windows/macOS protocol legs (MARKED OPEN, the commands in the
 banner) **[E8 truth-up, 2026-12-18: the battery legs ran green on
 all three native hosts (CI run `50241799210`); the macOS atan2
 exhaustive sweep remains the one open native leg — the E8
-entry]**.
+entry]** **[DEAUTH-DESKTOP truth-up, 2026-12-20: that last native
+leg CLOSED — the macOS atan2 exhaustive CI job passed in run
+`50556530407` (job `155997143951`), the Windows rerun (15 tests,
+six protocol lines) is the retained `protocol.log` in
+`~/.local/state/opencode/desktop-evidence-5a89be96/`, and the
+cross-host diff job passed; the DEAUTH-ATAN2 ruling-4 truth-up
+carries the witnesses. The encounter benchmark's scripted intent
+(ruling 5b) stays its own separately-recorded boundary.]**.
 
 ## E1-AUTHORED-WORK-REPAIR — the baseline reconciliation + the history durability propagation + the zoom-clamp restoration (2026-12-18, lane-recorded on `ee/authored-repair` off main `21814363`; the owner-adopted handoff-21814363's first lane, brief "First protect authored work")
 
@@ -7331,6 +7365,11 @@ worst 1 ulp vs the narrowed reference, host f32 seam divergent
 467,286, 352.57s release) beside the Linux runs already retained
 (`~/.local/state/opencode/atan2-evidence/`). **The macOS
 exhaustive remains the one open native leg** — see ruling 4.
+**[2026-12-20 CLOSED: the spec'd mac CI leg ran and passed as
+"macos-15 atan2 exhaustive (the DEAUTH protocol's macOS leg)", job
+`155997143951` of CI run `50556530407` (retained `ci-331.json`,
+`~/.local/state/opencode/desktop-evidence-5a89be96/`); the
+DEAUTH-ATAN2 ruling-4 truth-up carries the full witness set.]**
 
 **Ruling 2 — the stale open markers corrected WITH SCOPE (the
 doc-truth defect class: a doc that lies is a defect).** The
@@ -8162,9 +8201,13 @@ valuable-project rollout) is named below, untouched.
    section LAST (bounded by `COOK_ARTIFACT_MAX_BYTES` — the cook's
    own ceilings, the budget law applied to the envelope's members;
    the declared length must consume the remainder EXACTLY). The
-   artifact-last order is load-path economy: the parse extracts the artifact
-   by MOVING the envelope's tail (`split_off`), never copying —
-   only the small manifest is copied out. **The manifest rides IN the envelope** so the
+   artifact-last order is load-path economy: the parse extracts the
+   artifact as a BORROWED slice of the envelope, never copying — only
+   the small manifest is treated as text (doc-truth reconciliation
+   2026-12-20, the D2-R lane: this record described the phase's
+   original `split_off` extraction; the D2-STORAGE-REPAIR A2 repair
+   removed that re-allocation completely and the borrowed parser is
+   the current reader). **The manifest rides IN the envelope** so the
    project's art is self-describing (provenance + the identity row
    travel with the bytes; no neighboring-file trust — the desktop's
    "matched replacement + neighboring manifest" finding is
@@ -8575,7 +8618,20 @@ coverage item, NOT qualified by the rig session (the session's L-C
 legs covered the scene pair and the atlas; the legacy overlay pair
 was never drawn). It rides the register's open-items inventory for
 the owner's normal dispatch; the scene pair and the compiler proof
-stand on their own.
+stand on their own. **[CLOSED 2026-12-20 — the coverage item closed
+on the owner's Windows rerun: the focused `legacy_overlay_draws` leg
+(the test-only selection of the original overlay pair) passed on
+BOTH physical adapters at main `5a89be96` — `rtx/legacy exit=0` and
+`amd/legacy exit=0` (`cargo test --offline --locked -p
+engine-renderer --lib legacy_overlay_draws -- --ignored --nocapture`;
+RTX 5070 Ti + integrated Radeon; the retained `commands.txt` +
+`START-HERE.md` + `REVIEW.md` at
+`~/.local/state/opencode/desktop-evidence-5a89be96/` — the package's
+earlier `*/overlay` exit-101 legs were setup retries excluded from
+the measured set; the rerun review: "the focused legacy test passed
+here on both physical adapters"). Production text stays on the
+atlas; the signed E65 scope unchanged. The register's D7 row carries
+the closure.]**
 
 **The follow-on law (the arc's living-spec clause).** New WGSL syntax
 in future renderer features needs compiler tests first — the corpus
@@ -9292,7 +9348,12 @@ diff surface stays test + records only).
      `u64 tag length ‖ "postrust/cook-texture/1" ‖ u64 manifest length
      (≤ COOK_MANIFEST_MAX_BYTES) ‖ manifest text ‖ u64 artifact length
      (≤ COOK_ARTIFACT_MAX_BYTES, 64 MiB) ‖ PRCOOK02 artifact LAST`
-     (extracted by `split_off` — moved, never copied). Measured envelope
+     (the reader BORROWS: `parse_cook_texture_envelope` returns the
+     manifest and artifact as zero-copy slices into the envelope —
+     doc-truth reconciliation 2026-12-20, the D2-R lane: this text
+     described `split_off`; the D2-STORAGE-REPAIR A2 repair removed
+     that re-allocation completely and the borrowed parser is the
+     current reader, preserved by the D2-R repair). Measured envelope
      sizes in this matrix: 22,990 / 6,325 / 6,945 B (65×65 / 33×33 /
      45×27). The manifest is self-describing (name, license, source-
      sha256, cook-version, role, extent, levels, artifact-bytes,
@@ -10207,3 +10268,1188 @@ bins 22 → **25** (+3 parse/vocabulary tests); the replay trio 5/12/14
 the trio green; headless no-default check clean; the full gate set
 (doc legs, docs gate, dep census, register drift, count selftest, g1
 verbatim) re-run at the final head after the rebase onto `3f6d7ff1`.
+
+## D3REC-SCOPED-RECONSTRUCTION — the isolated saved-form trial + the independent comparator + the false-refusal census (2026-12-20, lane-recorded on `ee/d3-reconstruction` off main `a51a2d8a`; the orchestrator's wave-2 desktop-handoff dispatch — the owner-adopted R3 ruling: the ratio-1,000,000 cutoff REJECTED on the owners' Windows rerun; the authorized work: the SCOPED SAVED-TRANSFORM RECONSTRUCTION implemented IN ISOLATION with an INDEPENDENT COMPARATOR, the TRIAL of the 1e-3 normalized-orientation / relative-scale / normalized-shear bounds, the case list, the false-refusal report — RETURN FOR REVIEW before any live-matrix-semantics change or position relaxation)
+
+**What this is**: the wave-2 D3 lane's deliverable — the #327 measured
+rule's matrix-recompute grammar executed over SCENE COLLECTIONS in
+isolation, with a tri-leg independent comparator, over the owner's
+case list, against the LIVE doors WITHOUT touching them. NO
+enforcement, NO live semantics change, NO production byte: the entire
+crates diff is the battery block inside `scene.rs`'s `cfg(test)`
+module (ONE hunk, pure insertions inside `mod tests` — the production
+reparent in service/edits.rs and every other production surface
+byte-identical, diff-proven at the lane head); the LIVE reparent keeps
+its per-axis translation recompute and every door (the 1e-3 descendant
+world-position tolerance, the sign-winding determinant rule, the
+singular-parent and non-finite refusals, the atomic refusal, the
+history's bit-exact reversal) untouched — their own witnesses green in
+the same runs. The 1e-3 anchor introduces NO new number (#327's
+measured corridor's own continuity — the ratified per-axis class's
+magnitude); no cutoff is proposed (the charter's proposal-first note:
+none taken — the position-bound SHAPE question is measured and
+returned for the owner, never enforced).
+
+**The trial unit** (the isolated reconstruction): for one reparent —
+W = the object's composed old world (the staged matrix seam), the
+candidate L′ = P_q⁻¹·W under the analytic inverse, the ACTUAL
+saved-form decomposition (`trs_decompose_to_stored`), the rebuild
+through `local_transform_matrix`, and the rebuilt chord P_q·rebuilt·D(m)
+against W·D(m) for EVERY member of the affected subtree (the production
+door's own member set; D(m) = the members' original locals below the
+reparented child, fixed-order). Four figures per member: position
+(absolute per-axis + the trial's relative form), orientation
+(normalized-column cell-max), scale (per-axis relative column-norm),
+shear (per-pair normalized column-dot divergence) — the measured
+rule's own legs. The tally instruments every transform composition.
+
+**THE INDEPENDENT COMPARATOR (three legs, none sharing arithmetic
+with the measured path)**:
+- leg one — the SECOND IMPLEMENTATION: orientation by the Frobenius
+  norm (ℓ2 against the primary's ℓ∞), scale by raw-dot column norms
+  (against max-abs-first), shear by the unit-vector distance identity
+  cos = 1 − ‖u−v‖²/2 (against the dot product) — the methodology-fork
+  catcher (the #327 record's own two-shear-forms cautionary tale).
+  Agreement within the stated slacks on every family; the two norms'
+  inequality cellmax ≤ fro ≤ 3·cellmax asserted per normalization
+  route above the cross-route noise floor (the 2⁴⁰ arm MEASURED the
+  fork: at the noise floor the ulp-of-coordinates enters each route's
+  normalization — the study's units finding — and the ℓ2-vs-ℓ∞
+  comparison is noise-vs-noise; below the floor both readings stay
+  clean, which is the property the bounds read).
+- leg two — the CLOSED-FORM WORLD CHAIN: every figure derived from
+  the construction's parameters through the house's bit-portable pair,
+  sharing NO matrix arithmetic: the candidate's columns, the YXZ
+  extraction's OWN roll formula ρ = atan2(sinθ/n0, cosθ/n1) — NOT the
+  local shear (the shear carries the (1 − 1/R²) column-dot factor the
+  Euler roll does not — they differ 1% at ratio 10, measured) — the
+  rebuilt columns, the normalized-column cell-max, the column-norm
+  errors, the swing r·‖Δcol1‖. Every law cell matches to 8-9 digits
+  (see the figures), INCLUDING the study's own grid line "x = 1 →
+  ori 7.07e-1 / scale 4.14e-1" reproduced through an independent
+  parameterization (the law's variable is x_w = R·sin ρ, NOT the local
+  shear — this lane's own first misread measured exactly the fork the
+  comparator exists to catch: three orders off). The local shear's
+  EXACT closed form (with the (1 − 1/R²) factor) matches the measured
+  shear to 7 digits at every grid cell.
+- leg three — the STUDY'S DIGITS through this lane's scene-entry
+  harness: the owner's witness (local shear 0.01, ori 0.99502665,
+  scale 9.048876, position < 1e-5), the uniform corridor's recorded
+  set (pos 9.536743e-7 / ori 1.7881393e-7 / scale 1.7881393e-7 /
+  shear 3.3350048e-8 — ulp-exact), the (2,1,1)×45° boundary
+  (2.5989324e-1 / 2.5000006e-1), the X-descendant (position 0e0,
+  linear verbatim) and the Y-descendant (4.999495e0 — digit-exact),
+  the exactly-zero classes (quarter turn, reflection: 0e0 on every
+  dimensionless leg, re-proven).
+
+**THE CASE LIST** (all in the isolation battery; the verdict matrix
+runs each row through the LIVE op on a real service AND the isolated
+reconstruction on the same read-back scene — the alignment by
+construction: the builder establishes structure through the real
+attaches, then normalizes every LOCAL to the spec triple through the
+value door, so the service scene IS the hand-built scene the study
+pins): scale-1000 (the owner's witness); the offset grandchild at
+0.5-on-Y (the owners' rerun cell) and the X-offset control; clean
+reflections (plain + nested, the winding composing to +1); quarter
+turns (plain + the anisotropic (2,1,1) representability probe);
+gimbal configurations (±π/2, ±(π/2−1e-3), ±(π/2+1e-3), ±(π/2+2e-3) —
+the POLE CROSSINGS are the wave-2 extension: the antipodal Euler
+identity carries the reconstruction through at the same noise floor,
+worst 1.7881393e-7 — the study's own corridor figure); large
+translations (the k = 2⁴⁰ / 2⁻³⁴ unit arms + the author1-d
+cancellation class at 458890.6/−424124.5); near-threshold cells
+straddling x_w = 1e-3 at three ratios (the admitted ceiling at 1e-3
+reads 9.999984e-4 — BELOW the anchor by 1.6e-9; the 1.1e-3 and 2e-3
+cells refuse); deeply nested mixed scales (the four-link forked
+ladder: the X-leaves position-exact through the mixed chain, the
+Y-leaves macroscopic, the damage reaching EVERY member — the member
+set's teeth).
+
+**THE VERDICT MATRIX** (21 rows; classes — CATCH: the reconstruction
+refuses a real damage the translation-only door cannot see, analytic
+confirmation on each; BOTH-ACCEPT; POSITION-ARTIFACT; DOOR-BINDING):
+**CATCH×6** — scale-1000-owner-witness (the door's position leg reads
+0e0; the reconstruction reads ori 9.9502665e-1 / scale-rel 9.048876e0
+/ shear 9.9503565e-1 — the owner's digits through the LIVE-door
+scene); offset-grandchild-Y (the member's pos-abs **4.999495e0** +
+pos-rel 4.4439974e-1 + all three dimensionless legs; the door's own
+translation-side reads 0e0 on BOTH members — the owners' rerun cell,
+circuit-complete); offset-grandchild-X (position 0e0, the linear
+breakage verbatim — the dimensionless legs catch what the position
+leg would miss); near-x-1.1e-3-ratio-1000 and near-x-2e-3-ratio-1000
+(child rolls 1.1e-9 / 2e-9, x_w ≈ 1.1e-3 / 2e-3 — the anchor's own
+teeth, each confirmed by the closed-form chain); deep-nested-mixed-
+scales (the Y-leaves macroscopic, the damage on EVERY member — the
+member set's teeth). **BOTH-ACCEPT×13** — clean-reflection,
+nested-reflection, quarter-turn, quarter-turn-anisotropic,
+gimbal×6 (every pole cell and crossing at ≤ 1.7881393e-7),
+near-x-1e-3×3 (the admitted ceiling — the ratified harm class, the
+study's corridor property re-measured). [Row-count correction,
+post-verdict intake-fold 2026-12-20, D3REV gap-4: the enumerated
+BOTH-ACCEPT members sum to THIRTEEN — the true class split is
+6/13/1/1 = the 21 rows this section claims; the original ×12 header
+contradicted the section's own 21-row claim arithmetically. The
+owner-facing digest correction rides this fold; the D3REV
+interpretive gaps ride separately as named reservations in the
+return digest — they are reading-guides for the bound-shape
+decision, not edits to the trial's reasoning.]
+**POSITION-ARTIFACT×1** —
+large-translations-2p40 (pos-abs 1.048576e6 / pos-rel 1.4637361e-7 /
+dimensionless 1.7881393e-7 — the absolute leg ALONE fires on a
+dimensionless-clean construction: the census's one false-refusal
+class). **DOOR-BINDING×1** — large-translations-cancellation (the
+door refuses the 3.125e-2 cancellation class, installing NOTHING;
+the reconstruction's dimensionless legs read 0e0 and its absolute leg
+fires in the SAME class — the parity of both doors re-proven).
+
+**THE HEADLINE FINDING (the false-refusal census — the charter's item
+4, answered)**: across the whole matrix, the ONLY reconstruction
+refusal the door accepts WITHOUT real damage is the ABSOLUTE POSITION
+class at the k = 2⁴⁰ arm — #327's recorded units finding, re-measured
+digit-exact (pos-abs 1.048576e6 on a dimensionless-clean construction
+at 1.7881395e-7; the RELATIVE form 1.4637361e-7 passes the anchor
+with 4 orders of room). It is f32 rounding of the coordinate
+magnitudes at the matrix path, NOT geometric damage — under an
+absolute position bound a legitimate reparent at huge units IS
+refused. The remedy shape is #327's recorded one (relative or
+coordinate-scoped); the owner gates the shape — this lane MEASURES and
+returns, never proposes for enforcement. Second measured class:
+the DOOR-BINDING rows (the cancellation arm — the door's own f32
+cancellation at the 1e5–1e6 magnitudes crosses the ratified tolerance
+and refuses, installing nothing; the reconstruction's dimensionless
+legs stay clean and its absolute leg fires in the SAME class — the
+recompute and the rebuild carry the same rounding — the parity
+re-proves both doors at this head). Every other refused row carries
+analytic confirmation (the closed-form chain or the macro swing
+geometry): the CATCH class — real damage the translation-only door
+cannot see (the owner's 0.995/9.05 with ZERO position error; the
+Y-descendant's 4.999495 through a member whose own door-side world is
+exact) — is the wave-2 lane's answer to WHY the scoped reconstruction
+earns its place beside the doors: the doors protect the translation
+class; the matrix recompute's damage lives in the linear legs and the
+descendant chords, and only the member-set saved-form comparison sees
+it.
+
+**The amplification law's parameterization note** (a methodology
+correction for the record, measured): the study's grid law "x = shear
+× R" rides the grid's OWN parameterization (its child roll is
+θ = σ/ratio, so x = θR² = σ·ratio); the WORLD variable is
+x_w = R·sin ρ with ρ the extraction's roll (≈ the local shear, not
+equal to it — the (1 − 1/R²) factor). The owner's cell (R 1000, θ
+1e-5) reads local shear 0.01 and x_w ≈ 10 — one world law, two cells;
+the closed-form chain (leg two) reproduces every figure without the
+parameterization ambiguity.
+
+**The work-vs-unrelated-population proof** (the charter's item 4,
+second half): three instruments over the same fixed affected
+configuration at unrelated populations N ∈ {0, 16, 256, 2048} with
+the unrelated transforms POISONED (1e30 translations, wild rotations,
+mirrored scales — sentinels, not NaN: f32's max-family swallows NaN
+silently): (1) the TALLY — exactly the affected set's transforms are
+composed ([old chain ∪ new parent ∪ subtree] = 5 unique ids, 6
+composition calls) at EVERY N; unrelated ids NEVER composed; (2) the
+figure panel is BIT-IDENTICAL across every N (to_bits — the poison
+would surface as a moved bit; it never does); (3) the enumeration
+cost is reported honestly: the member scan passes over parent EDGES
+(the production door's own `subtree_members` shape) — 2 passes, edge
+reads 10 → 4106 linear in N, ZERO transform reads; the timing ladder
+prints medians/p99 (0.034 → 0.380 ms — the slope is the enumeration
+scan, recorded not asserted: environment noise is not the subject).
+The reconstruction's ARITHMETIC is flat in the population; the
+door's enumeration shape is the only O(N) term, inherited unchanged
+from the production door.
+
+**The doors, re-proven at this head** (none relaxed): the singular-
+parent refusal fires UPSTREAM of any recompute (the raw-save zero
+scale chain refuses typed, installing NOTHING both fields bit-exact —
+and the isolated harness SUBSCRIBES to the ordering: it returns None
+on a singular chain, never inventing a winding; the repaired chain
+composes clean); the cancellation-class tolerance refusal re-proven
+on the author1-d coordinates (installing nothing); the atomicity of
+every refusal row asserted (parent + local bit-exact unchanged); the
+sign-winding rule re-proven THROUGH the saved form (the candidate's
+determinant sign preserved bit-for-bit on every member of every row,
+nested reflections composing to +1); the bit-exact history and the
+full door suite green at head (the trs family + the reparent filters +
+the full slice lib, both profiles).
+
+**Gates** (all at the FINAL lane head, jobs=4, CARGO_INCREMENTAL=0,
+target `/tmp/opencode/target-d3-rec`, Linux x86-64 Pod; logs
+`~/.local/state/opencode/d3-rec-evidence/`, per-leg unmasked exit
+codes in `gate-chain-final.log`; the heavy legs staggered on foreign
+cargo per the dispatch — the first chain's clippy findings (7 lints:
+type_complexity ×4, unused binding, needless_range_loop,
+vec_init_then_push — all mechanical) recorded at `gate-clippy.log` and
+closed before the final chain): `cargo fmt --all -- --check` **0**;
+`cargo clippy --locked --workspace --all-targets -- -D warnings` **0**;
+the ADDENDUM doc trio (the #334 hazard class — intra-doc links to
+private items — this lane's deliverable touches NO public surface:
+the whole block is `cfg(test)`, rustdoc never sees it; the trio ran
+anyway, each with its `$?` captured directly):
+`ci-docs-gate.sh` **0**, `cargo doc --locked --workspace --no-deps`
+**0**, `cargo doc --locked -p engine-slice --no-default-features
+--no-deps` **0**; `ci-count-gate-selftest.sh all-cases-green` **0**;
+`register-drift-check.sh` **0**; `dep-census.sh` **0** (4/4/0/12/18 —
+all five green, no dependency movement); the slice lib (default)
+**769/0/3** (the baseline 760/0/3 at a51a2d8a + the 9 platform-
+uniform witnesses), the headless sqlite lib **391/0/2** (the same +9,
+membership grep-verified), the trs family **29/0** (the baseline 20 +
+9 — the structural figures bit-identical across the runs, the
+determinism law), the reparent filter **10/0** unchanged; the isolated
+battery itself **9/0** at the final head (`battery-final.log`, the
+full TRSEXP-D3REC panels; the run history `battery-run-1..5.log`
+records the comparator-fork finds en route — the run-1 compile
+findings, the run-3 law-variable fork the closed-form chain caught,
+the run-4 service-scene local-normalization find — each closed with
+its measurement, none weakened).
+
+**Counts** (the lease law — measured baseline at a51a2d8a in
+`baseline-full-lib.log` / `baseline-filters.log`; the lane moves NO
+pin and touches NO workflow or selftest mirror): slice lib (default)
+760/0/3 baseline → **769/0/3** (the +9 platform-uniform witnesses,
+names `trsexp_d3rec_*`, no cfg gates — verified present and green in
+BOTH profiles); headless sqlite lib 382/0/2 → **391/0/2** (the same
++9 — membership grep-verified; the baseline derived as total − 9,
+the witnesses being ungated and all present); the `trs` filter family
+20 → **29**; the `reparent` filter **10 → unchanged** (the lane's
+names carry no "reparent"). The composed-head measurement is the
+ORCHESTRATOR's from these deltas. No new binary: the count selftest
+green unchanged; no group-listing movement.
+
+**The return** (the charter's item 5): this lane RETURNS for review —
+the deliverable is the isolated trial + the tri-leg comparator + this
+report; the LIVE matrix-recompute stage and any position-bound shape
+are separate owner-gated steps. Nothing here enforces, proposes a new
+cutoff, touches renderer bytes, moves a dependency, or touches the
+package/digest/replay surfaces (the sibling lanes' owns).
+
+## R4-RESIDENCY-PROTOTYPE — the bounded single-scene residency: content-addressed re-bind closes the C2 ladder's re-upload gap (2026-12-20, lane-recorded on `ee/residency-prototype` off main `3bfa8b92`; the owner-adopted WAVE-3/desktop-handoff ruling R4 — "residency OPTION B, approved as a BOUNDED SINGLE-SCENE PROTOTYPE … the retained rows stay RESIDENT across the departure cycle so the next visit re-binds instead of re-uploading"; the C2 §2 measured gap + the desktop review's decision 4 as the target)
+
+**The target (the measured gap, verbatim from C2 §2):** every departure
+released the unique lot's bytes (126,720 B/unique lot on the software
+device) BUT RE-UPLOAD the retained row — the descriptor churn
+32→24→16 with submissions 1/1/1 identical across the two physical
+adapters; the device-specific per-departure releases (RTX 210,944 /
+Radeon 146,432 — the RETAINED desktop witness, `desktop-evidence-
+5a89be96/REVIEW.md` decision 4) prove the software figure is NOT a
+physical budget. "One submit does not identify the retained bytes
+recopied. Add byte counters by texture identity before declaring a
+win." THIS lane builds the mechanism + the counters + the six-case
+battery; no timing budget follows from any run here.
+
+**The mechanism (renderer-side, content-addressed — the two named
+production seams):**
+
+- **The renderer residency surface** — `engine-renderer`'s NEW
+  `residency` module (identity digestion, the per-context state, the
+  per-thread census bookmark) + the four upload funnels in the texture
+  module (`upload`, `upload_in`, `upload_mip_chain`,
+  `upload_mip_chain_in` — the wrappers; the landed bodies ride
+  verbatim as `*_uncached`) + the cache-aware `Texture::destroy` +
+  the `RenderConfig.residency` knob (`Off` = the landed whole-program
+  law, DEFAULT; `ContentAddressed` = the prototype) + the
+  `LifecycleFaultSite::ResidencyRebind` injection knob. A
+  ContentAddressed renderer's funnels digest each texture's CONTENT
+  (SHA-256 over format raw + base extent + per-level extents + the
+  transferred payload — the engine-core hand-rolled core, fixed-order,
+  libm-free); a HIT re-binds the resident device texture (a handle
+  clone, one reference, NOTHING staged), a MISS uploads as before and
+  registers. The destroy releases one reference; the LAST reference
+  evicts (the device destroy runs at the texture module's own release
+  site). The mode-ON census counts each resident image EXACTLY ONCE
+  through the residency table (the re-bind clones carry zero
+  allocation bytes BY DESIGN — they add no device memory); every Off
+  renderer keeps the landed census verbatim. Rationale (one line):
+  the re-upload gap lives at the funnel — the only seam that sees
+  every byte headed for the device, inside the ONE scene per renderer
+  the ruling's bounded scope allows.
+- **The slice-side policy** — `engine-slice`'s NEW
+  `app::street_residency` (presentation-gated, the `gltf`/`street_play`
+  wiring pattern): the departure's retention split — the row stays
+  resident; only the identities EXCLUSIVE to the departed lots leave
+  (a shared identity stays for its remaining users). The renderer
+  knows no project storage anywhere (the identity is a content digest;
+  no digest/path/store concept crosses into it). Rationale: the ruling
+  puts the policy slice-side; the module IS the policy half's named
+  home + the battery's independent oracle.
+
+**The bounded law (no multi-scene, no scaffolding):** one scene per
+renderer unchanged (the replacement transaction untouched); every live
+residency entry is owned by ≥1 live scene-resource table (references
+count live owners), so the cache can never exceed the union of the
+live generations' texture tables — the bound the renderer already
+carries. No cap constant, no eviction timer. The chunked-attach arm
+(the >64 MiB joint demand) stays OUT of the mechanism's scope by
+construction (its image creation bypasses the funnels' staged-copy
+path — a future consumer pays for a keyed identity there, not now;
+the product row rides the monolithic arm, every shipped attach does).
+
+**THE PROOF (the ruling's requirements, all witnessed on the pod's
+lavapipe — llvmpipe LLVM 19.1.7, Vulkan 1.4.305, labelled SOFTWARE;
+every figure below traces to a retained JSON/PPM/log in
+`~/.local/state/opencode/r4-evidence/`):**
+
+1. **BYTE COUNTERS BY TEXTURE IDENTITY before any win claim.** The
+   master cycle (`the_residency_prototype_closes_the_re_upload_gap_
+   with_per_identity_counters`, two full passes, pass A == pass B on
+   every deterministic fact — the panels included): the full attach's
+   40-entry table dedups to the 12 identities — EVERY identity shows
+   `uploads=1` with the 7 shared identities carrying `adoptions=4`
+   (five users: one upload + four re-binds) and the 5 unique signs
+   `adoptions=0`. The departure: the evicted identity (lot 2's sign)
+   reads `uploads=1` UNCHANGED (the recopy is NOT happening — counted
+   at zero growth), `evictions=1`, `evicted_bytes=5632`,
+   `resident=false`; the census release (`phase_b_released_bytes`)
+   equals the eviction ledger's bytes EXACTLY (5,632 — the two
+   independent accountings agree, asserted in the battery). The rapid
+   reverse: EXACTLY ONE identity re-uploads (the returning row —
+   `uploads=2`, `copied_bytes` exactly 2× its own payload) and
+   `phase_c_recopies_of_retained = 0` — the retained rows' re-bind
+   grew their counters by ZERO. The failure cycle's whole history for
+   the returning sign: `u4:c12160:a0:e3:eb16896` — four uploads
+   (baseline + the post-forced-failure retry + the timed-out attempt's
+   staging + the reconciled re-upload), three evictions (two
+   departures + the quarantine's staged release), 16,896 B released —
+   every byte of every copy COUNTED, none silent.
+2. **IDENTICAL VISIBLE PIXELS at matched poses.** The pixel law runs
+   CROSS-MODE: an independent legacy (residency-OFF) renderer's
+   reference captures match the prototype's departure pose, the
+   rapid-reverse overview, AND the lot-2 close pose (the surface the
+   eviction touched) BYTE FOR BYTE — the mechanism moves no pixel.
+   PPM digests (the pure-capture form): post-departure
+   `3d0232f4…`, rapid-reverse overview `ce6c4340…`, close pose
+   `b852bc8a…`; the failure cycle's previous-state captures
+   (`forced-failure-previous`, `late-completion-previous`) match the
+   departed scene byte for byte, and both recoveries match the
+   baseline digest `297ecae9…` — which equals the master cycle's
+   legacy reference overview digest ACROSS tests (the determinism
+   extends past the renderer).
+3. **THE CASE LIST.** Rapid reverse: the full row re-admits, the
+   overview + close captures byte-equal the reference, the counters
+   carry the win (exactly one counted re-upload). Shared textures:
+   the 7 shared identities stay resident across the departure
+   (`uploads` flat, `adoptions` growing, `resident=true`) — a row used
+   by five lots uploads ONCE and re-binds four times. Late completion:
+   the armed `StagingDrainTimeout` refuses the re-admission, the
+   quarantine holds the staged upload (the in-flight destination rule
+   — the census counts its staging, `mid_quarantine_staged_upload_
+   counted`), the retry's reconciliation releases it (the staged
+   entry evicts at its last reference), and the rebuild re-binds the
+   retained row with zero recopies + exactly one counted re-upload —
+   the re-bind arrives AFTER the request, through the transaction's
+   own retry law. Forced failure: the injected `ResidencyRebind`
+   refusal fires BEFORE any reference is taken (the state moves
+   nothing); the previous scene draws BYTE FOR BYTE; the retry (the
+   one-shot consumed) lands. Eviction: the departure's exclusive bytes
+   leave at the fence-waited retirement (census == ledger). Recovery:
+   evict-then-return = the win path above, proven with the counters.
+4. **THE PREVIOUS SCENE REMAINS USABLE UNTIL SUCCESS.** Every failed
+   attempt in both cycles leaves the live scene drawing byte-identically
+   (no torn/missing/blocked state anywhere in the logs); validation
+   0 throughout; the ladder's own failed-replacement law (typed
+   refusal, last-good) rides unchanged underneath.
+
+**The determinism class:** the panels, the digests, the counter
+figures, and the policy oracle's sets are DETERMINISTIC FACTS
+(compared pass-for-pass); the attach wall-clock (31.4 ms), the fence
+deltas, the VmHWM (125,676 KiB pass A), and the quarantine's retry
+attempt count (1 on both passes — printed-never-compared) are the
+E2 law's printed-never-pinned class. The identity digest is
+fixed-order/libm-free (platform-uniform by construction); the
+platform-uniform test contributions carry no cfgs (the Windows leg
+verifies empirically per t01).
+
+**The gates (all measured at this head, stagger-probed,
+CARGO_INCREMENTAL=0 + CARGO_BUILD_JOBS=4):** fmt 0; clippy
+workspace `--all-targets -D warnings` 0; the THREE feature
+compositions verified (the pure battery 12/12 under ALL THREE — E10
+holds; `render_street_product` EMPTY (0/0/0) sqlite-headless +
+0 passed/4 ignored presentation-only — the C3 shape + this lane's
++2); the device legs green on the pod lavapipe: the C2 ladder +
+the C4 checks + the C3 matrix (the street product contract legs —
+UNREGRESSED) + the two R4 legs (5/5, `device-legs-final3.log`);
+the count-gate selftest all-cases-green; the three doc legs
+(`ci-docs-gate.sh` + `cargo doc --locked --workspace --no-deps` +
+`cargo doc --locked -p engine-slice --no-default-features --no-deps`,
+unmasked exits); dep census UNMOVED (no dependency added — the
+engine-core sha256 is a pre-existing edge); register-drift 0.
+
+**The counts (the lease law — measured, relayed):** slice lib
+780→**783 passed / 3 ignored** at this head (+3 platform-uniform —
+the `street_residency` module's three pure tests; the sqlite-headless
+composition carries +0 — the module is presentation-gated). The
+`render_street_product` binary (ALREADY LISTED — no re-hop listing
+owed): **+2 ignored** (the two R4 device legs; the default
+composition reads 5 passed / 5 ignored, the C3-era 3 ignored + 2).
+No new binaries; no yml pins or selftest mirrors touched by this
+lane; the composed-head measurement is the ORCHESTRATOR's from these
+deltas.
+
+**The boundary laws (mechanically verifiable):** ZERO bytes in
+`renderer.rs`, `vulkan/passes/corner.rs` (#332's surface — the wave-3
+first lane's own prohibition, honoured: the mechanism rides the
+texture funnels + the context + the config, per the "prefer the
+existing C2 seam points" direction); the KEEP list untouched
+(PRCOOK02 family, the sampler state — `ExperimentalScenePolicy` and
+the D1 default UNFLIPPED (#332's open surface), the street product
+contract — the ladder/checks/matrix re-verified green at this head);
+the 16-MiB report rule + the streamed digests untouched; no new
+dependencies; nothing persists (every cook write is the run-local
+temp set, removed on drop; no project data touched; the evidence
+JSONs/PPMs are the lane's own run-local outputs); the frozen demo
+batteries byte-unmoved (the two additive `residency:
+Default::default()` lines in `render_orientation.rs` /
+`render_overflow.rs` name the OFF default for checkability — the
+selfsame discipline the P5 R1 budget lines ride).
+
+**The known limits (recorded, not hidden):** (1) the per-thread
+census bookmark holds the LAST-CONSTRUCTED residency-mode context —
+a second concurrent residency renderer on one thread shadows the
+first (the batteries construct sequentially; a future multi-residency
+consumer adds a keyed slot then); (2) a hit still regenerates the mip
+chain CPU-side before the funnel (the corner's own build step — the
+device copy is what the ruling's counters gate; a chain cache is a
+future CPU-side optimization, measured separately); (3) the
+transparency bookmark is a diagnostic handle — the mechanism never
+reads it (the state lives on the context); (4) the pool-unavailable
+fallback arm's staging-tail attribution is outside the mode-ON
+census's entry sum (image-only accounting — the fallback reads zero
+on every conformant device, the P5 R3 record's own census).
+
+**The return:** the prototype + the counters + the six-case battery +
+this record; the owner gates any promotion (the D1/D2 sibling lanes'
+surfaces untouched; the multi-scene generalization stays the flagged
+follow-up the C2 contract always named). The ladder's numbers remain
+the cost model for `Off` renderers; the ContentAddressed mode is
+EXPERIMENTAL, not a public contract — no default moves.
+
+## PRODUCT-INTEGRATION — the wave-3 product integration: the recorded collision route drawn over the real example geometry, the full product cycle exercised through the integration mode, the gallery originals retained (2026-12-20, Lane PI (flash), off main `649eb3f3` = the #338 merge)
+
+**The charter** (POD-BRIEF item "Product integration", verbatim): map
+the real example geometry to the collision route and retain the
+original gallery poses; deliver a distinct runnable integration mode
+or example with the SAME controller available to an agent; generated
+disposable data only; after the storage repair exercise one sign edit,
+undo/redo, departure, re-entry, restart and clean restore; record
+visible neighbors by identity and pixels; return per-pose captures
+(PPM where pure) + structured facts (JSON panels); timing runs
+separate from validation and readback. Every device figure below is
+SOFTWARE-DEVICE (the pod's llvmpipe 19.1.7, Vulkan 1.4.305 — the
+vendored `vulkan-trixie` stack); no physical-GPU claim is made.
+
+**The surface, in three pieces.** (1) `crates/engine-slice/src/app/
+street_integration.rs` (NEW, pure, feature-independent — the E10
+fallback keeps it beside `street_play`): the mapping between the
+RECORDED route and the camera surface. `integration_walk()` runs the
+actual 1082-tick recorded script through `StreetPlaySession` (the same
+controller the agent path uses — the route module's ONE tick door,
+`execute_tick`, widened `pub(crate)`; no re-scripted stand-in) and
+samples ONE named witness pose per route segment (the segment's last
+tick, `POSE_NAMES` zipped with the segment table — a segment-table
+change without the pose-name decision panics at the pin). The camera
+law floats the eye at 4.5 m — strictly above the collision table's
+own ceiling (the 4.2 m lamps; drift-gated against
+`street_static_colliders`) so the witness can never embed in the
+geometry it witnesses — gazing forward along the player's own heading
+through the engine's libm-free `sin_cos`. TWO real consumers (the pure
+battery + the device battery) carry the module; it is a mapping, not a
+framework. (2) The PURE legs join the LISTED `street_product` binary:
+the pose mirror (bit-for-bit sample determinism, the camera law at
+every pose) + the SAME-CONTROLLER PARITY leg: the integration walk's
+trace fingerprint equals BOTH agent-path cadences AND the sampled
+feet/yaw are the very words a fresh per-tick session reaches (the
+mapping witnesses the route, it never moves it). (3) The DEVICE legs
+join the LISTED `render_street_product` binary as
+`mod product_integration` (the C3 matrix's sqlite-inside-presentation
+gate), reusing the matrix's own machinery (widened `pub(super)` —
+ZERO behavior change; the C3 legs re-verified IDENTICAL below): the
+textures are STORE-loaded (`read_cooked_texture` — the pixels prove
+the store, never authoring RAM) and everything is DISPOSABLE (temp
+scratch, removed at the leg's end; no repo state, no persisted user
+data).
+
+**PI-1 — the walk drawn over the real geometry** (device, retained
+`result-pi-walk.json` + ten `pi-route-*.ppm` + eight
+`pi-gallery-*.ppm`): all ten witness poses capture the product row
+WITH the collision table's own prop geometry (the ONE prop table —
+walls/sidewalks/props from the same source of truth) store-bound;
+visible neighbours are RECORDED by IDENTITY (the conservative
+corner-rule verdict per lot — reported as such, its distant-pose
+soundness caveat respected: the pixel level carries the truth) AND BY
+PIXELS (the per-lot sign-band hit counts: door-stop 6144 band pixels
+across the visible lots; the teleport pose honestly records the row
+BEHIND the camera: band 0, all lots out) + the per-prop projected
+bbox by name. The route fingerprint 5f396d7b809316b7 (the recorded
+route's — printed, the parity is ASSERTED in the pure leg). THE
+GALLERY RETENTION: the ORIGINAL gallery poses — definitions byte-
+unmoved (the diff proves it), the frozen batteries re-verified
+IDENTICAL at this head — draw BYTE-IDENTICALLY through the
+integration binding across independent bindings (digests retained);
+the same pose recaptures byte-identically; validation 0.
+
+**PI-2 — THE FULL CYCLE THROUGH THE INTEGRATION MODE** (device,
+retained `result-pi-cycle.json`): author the row (disposable) →
+door-pose baseline store-bound → **ONE sign edit** (the respray
+registers through the A1/D2R kitchen as its OWN identity, the
+journaled append; `edit_appends_one` true; 3901 changed pixels, 3901
+ON the dilated lot-2 band — containment exact at a ROUTE pose) →
+**UNDO/REDO** (the C3 structural truth walked in-mode: the walk steps
+the authored move — the translation values pin — and the durable edit
+SURVIVES) → neighbours stand verified by IDENTITY (five authored
+recorded sets re-read, twelve store loads) AND PIXELS (both visible
+neighbour bands byte-identical across the edit) → **DEPARTURE**
+through the R4 seam: the policy (`street_residency`) releases exactly
+the EDITED sign's identity (evicted == [respray], retained 11, the
+panel's non-resident set agrees), zero retained recopies, 5,632 B
+released, NO visible pixel moved at the exclusion pose; the superseded
+AUTHORED sign's identity retired at the edit re-attach (evictions 1 —
+the retention floor stands: its store file survives, reload-verified)
+→ **RE-ENTRY**: exactly ONE identity re-uploads (u1→u2), the door pose
+draws BYTE-IDENTICALLY → **RESTART**: the fresh process (the C3
+matrix's own child witness) reloads SIX recorded sets and THIRTEEN
+identities from the store alone, and a fresh renderer over a reopened
+project draws the door pose BYTE-IDENTICALLY → **CLEAN RESTORE**: the
+post-edit backup, a later lot-3 edit DISCARDED, the restored project
+draws the door pose BYTE-IDENTICALLY — ONE digest (03db9503…) across
+post-edit/re-entry/restart/restore; validation 0 throughout; the
+panel carries the residency lines verbatim.
+
+**PI-3 — timings SEPARATE** (device, `result-pi-timing.json`): a
+capture-free loop (30 frames over the ten poses), NO validation
+readback — the correctness legs never time, this leg never asserts
+correctness. SOFTWARE-DEVICE, debug build: CPU p50 2.74/p99 12.39 ms
+(run 1) — 3.25/7.76 (head re-run), GPU p50 1.51–1.74/p99 ~11.6
+(llvmpipe; printed, never pinned).
+
+**The boundary laws** (mechanically verifiable): ZERO renderer bytes;
+the D1 sampler files (`renderer.rs`, `corner.rs`, `render_corner.rs`,
+`render_mip_levels.rs`) ZERO bytes by this lane; no CLI change (the
+workflow-strip item stays its own lane); no multi-scene API; the
+renderer gained no project-storage knowledge (the policy stays the
+slice-side `street_residency` half — PI-2 crosses it, not the
+renderer); the KEEP lists untouched; NO new dependencies (census
+4/4/0/12/18 green); no new test binaries (both batteries LISTED — the
+listing/census pins unmoved); the yml pins and selftest mirrors
+UNTOUCHED (the count families crossed, for the orchestrator's composed
+measurement: g1 passed +5 platform-uniform (lib +3 `street_integration`
+module tests, `street_product` +2), g1 ignored +3 (`render_street_product`
+device legs, the same presentation-gated family), result lines +0;
+Win composes +5/+3 — zero platform cfgs, the CI windows leg empirical;
+selftest heavy pass sum +5, heavy ignored sum +3, heavy result sum +
+census 91 UNMOVED).
+
+**The gates** (all measured at this head; stagger-probed,
+`CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4`): fmt 0; clippy ×4 legs 0
+(workspace `--all-targets`, slice sqlite-headless `--all-targets`,
+slice presentation-only `--lib --bins`, all `-D warnings`); the count
+selftest ALL CASES GREEN exit 0; THE DOC-TRIO UNDER CI-EXACT ENV
+(`RUSTDOCFLAGS="-D warnings"`): `cargo doc --workspace --no-deps` 0 +
+`cargo doc -p engine-slice --no-default-features --no-deps` 0 (the
+#338 lesson applied — the amended package rule) + `ci-docs-gate.sh`
+0; register-drift check green; dep census 4/4/0/12/18; the THREE
+feature compositions green (`street_product` 14/0 under all three —
+E10 holds; `render_street_product` 5p/8i default, EMPTY
+sqlite-headless, 0p/4i presentation-only — the module's sqlite gate
+compiles it out); THE WHOLE DEVICE BATTERY re-verified AT THIS HEAD
+IDENTICAL to the records: C3 matrix 425 changed (210/215, 0 outside),
+3 neighbours byte-identical, restored byte-identical; C4 checks 261/7,
+counters by pose/quality unchanged; the C2 ladder pass A == pass B;
+the R4 master + failure cycles pass A == pass B; validation 0
+throughout. Evidence: `~/.local/state/opencode/pi-evidence/` (PVC) —
+the PPMs, the three result JSONs, the head-device full-battery log;
+builds rode `/tmp` (the campaign lesson). **The gap-washer note**: the
+corner-rule verdict is sound for distant poses (the C2 usage) and can
+call a spanning near pose "out" while its pixels fill the frame — the
+panel reports BOTH verdicts per lot (identity verdict + band-pixel
+count) and the byte-level neighbour law carries the containment claim;
+no claim in this record rests on the corner rule alone.
+
+## WS-WORKFLOW-STRIP-PROTOTYPE — the human/agent workflow strip: a VIEW/INPUT layer over the ONE session (focus, proven ranges, visible failure/cancel/late-answer events, fixed-size captures, deterministic key script, JSON panels) (2026-12-20, Lane WS (flash), off main `34284ff5` = the #339 merge; the owner-adopted WAVE-3/desktop-handoff "Human and agent workflow" item — "Keep the CLI … prototype a keyboard-operable, readable strip over the same session … Return fixed-size captures, a deterministic key script and corresponding machine-readable state")
+
+**The shape.** `crates/engine-slice/src/workflow_strip.rs` — `WorkflowStrip`
+WRAPS the `TimelineController` (which owns the shared `ReplaySession`: one
+admission, the ONE verdict path) and adds only VIEW state (focus, a bounded
+event ledger, the ledger selection, the script sequence, the armed-cancel
+target). It never forks the session and writes nothing (the battery pins the
+package's digest invariance through the whole named script). The door
+`--workflow-strip <package-dir>` is a thin print loop over the view's
+`handle_line`; the agent/CLI contract is UNTOUCHED (the timeline door and the
+`--stdin` workbench are byte-unchanged — the `replay_seek` battery stays green
+verbatim and the owners' `replay_probe.py` re-runs PROBE_EXIT=0 at this head:
+stale-240 False, exit-6-at-91, the package-bytes law).
+
+**What is surfaced vs re-implemented.** The controller's laws are observed via
+its public accessors, never duplicated: the WINDOW-is-not-a-PREFIX fact renders
+(`=` verified-prefix / `~` window / `X` painted-LAST proven track, the same
+tick→cell geometry), the first-failure pin/retention becomes the named
+`first-failure`/`failure-retained`/`failure-held` events, the in-flight
+cancellation (the SAME session hook the hub key thread sets — scripted as
+`cancel-run`) becomes the named `cancelled-in-flight` NO-verdict event, and
+coalescing (the synchronous face of the generation-gated late-answer discard,
+which the timeline battery pins) names the dropped request. The generation
+discard branch itself is UNREACHABLE in the single-threaded synchronous door —
+recorded here as the honest boundary of what the prototype can show.
+**Trade (recorded):** a small `Snapshot` diff in the view instead of additive
+observers on `timeline.rs` — zero churn on the landed SB surface, at the cost
+of re-observing six public fields per turn (pure reads, no allocation law
+unbroken off-path).
+
+**Focus is routing, not a label.** Two regions (`timeline`, `events`); `tab`
+moves focus, every capture's first line names it, and a key aimed at the
+unfocused region refuses visibly (`route-refusal`) WITHOUT reaching the
+controller. Fixed-size capture law: 4 lines × 71 chars at every script point
+(truncation marks itself `...`); the JSON panel carries the parsed state in
+fixed key order (the battery pins order, values-as-accessors, quote escaping).
+`KEY_SCRIPT` is the committed, reproducible deliverable (the battery pins the
+live-door double-run byte identity; evidence transcript SHA-256 recorded).
+
+**Peripheral law.** The new keyword rides the ONE shared CLI table
+(`postrust-completion.txt` mode+arg lines, `Test-PostRustCompletion.ps1`
+parser/sample entries — the CI completions battery is the parser-drift gate);
+bash battery green locally, pwsh battery INFERRED (no pwsh on the pod,
+CI-empirical). **Multi-selection audit (the brief's condition):** the scoped
+design EXISTS on main as a recorded scope — DESKTOP-HANDOFF "Editor
+follow-up" (stable IDs, mixed hierarchy transforms, selection order, gizmo
+cancellation, atomic history, equivalent agent commands), RULINGS D9,
+EDITOR-ROADMAP's future-work note, DECISIONS `#review218`'s affected-fields
+witness — so per the brief the lane STOPS at the audit: no strip-side
+multi-selection built (editor territory stays separate). No renderer bytes, no
+device legs (pure-CPU text), no new dependencies, generated disposable data,
+single scene. Gates at this head: fmt/clippy/count-selftest/docs-gate/doc-trio
+(CI-exact env) all exit 0. Evidence: `~/.local/state/opencode/ws-evidence/`.
+
+## DESKTOP-WAVE-2-RECORDS — the 9a36ce5c adoptions (2026-12-20, Lane REC (flash), on ee/replay-control-records off main 9a36ce5c)
+
+**What this record is.** The closeout records the owners' 2026-12-20
+desktop-handoff wave requires: the AliasFlood acceptance (with the
+disclosure the ruling itself demands), the D8 supersession marking, the
+#333 Windows recheck evidence, and the E6-5 keep-closed line. The
+register refresh these words truth to rides
+[PROGRAM-REGISTER.md](PROGRAM-REGISTER.md) (#334 refreshed to its
+actual state, the #335–#341 landing rows added, the #332 row held at
+its exact open state). The test work these records cite — the mixed-
+spelling bound, the reversed-creation ambiguity, the owned/alias flood
+separation, the beyond-report accounting, the tick-91 both-order cap,
+and the record/cleanup/inspection three-way measurement — landed in the
+same branch (`replay_checkpoint.rs` lib battery + `tests/replay_seek.rs`).
+
+### 1 · The AliasFlood rule — ACCEPTED, with the required disclosure
+
+The owners' ruling (desktop package `PostRust-review-9a36ce5c`,
+REVIEW.md "Replay · Accept the precise existing AliasFlood rule",
+adopted 2026-12-20), in substance: **ACCEPT the existing #334 limit —
+no new limit.** The exact rule as adopted:
+
+- the bound is **64 TOTAL loose-parsable names, including the
+  canonical names**;
+- above 64: refuse typed, **report the FULL count**, schema exit 3;
+- the deciding order: **owned flood, then alias flood, then ambiguity**;
+- inspection counts the full directory, retains at most 65 per list;
+- **NO further acceptance limits** are introduced or implied;
+- the read-only refusal (a refused open touches nothing) and the
+  cleanup semantics (reset owns only the exact spellings; aliases and
+  foreign names survive) are PRESERVED law, not new law;
+- proposal-first practice continues going forward.
+
+**THE DISCLOSURE the ruling requires, recorded plainly: the
+implementation PRECEDED the approval.** The bound shipped on main with
+#334 — feature commit `c3092fa9`, merged `175894c5` (2026-12-20,
+06:19Z, landing #122) — several hours BEFORE the owners' 2026-12-20
+desktop decision adopted it (the same day, the review package adopted
+17:39Z). The lane's PROPOSAL-FIRST note above `inspect_checkpoint_dir`
+recorded the lane-side proposal at implementation time; the OWNER-side
+adoption is this section. The dates stand as they happened.
+
+**The owners' verification, and where it is extended.** Desktop: five
+canonical plus 59 distinct zero-padded claims passed; five plus 60
+produced `checkpoint-alias-flood 65 max 64`, exit 3. The same-day
+battery extension (this branch) carries the mixed-grammar cells the
+adoption covers: `the_total_claim_bound_decides_on_mixed_spellings`
+(64 walkable in three canonical/padded/plus distributions; one past
+refuses 65 and five past refuses the FULL 69; the refused open provably
+read-only), `the_owned_overflow_and_the_alias_flood_are_distinct_paths`
+(64/64 walkable; owned AT + one alias past = AliasFlood; one owned past
+= OwnedFlood at the IDENTICAL 65 total; flood typed before the
+ambiguity scan), `beyond_report_names_count_for_inspection_and_never_serve`
+(a name past the report total still counts at the listing layer and
+serves at none), `the_ambiguous_diagnostic_survives_reversed_creation_order`
+(three creation orders, byte-identical refusals), and the ruling's kept
+boundary — "Keep the admission scan distinct from recording and cleanup.
+Audit the recorder and cleanup uses separately" — witnessed by
+`the_retained_set_is_measured_at_record_cleanup_and_inspection_separately`
+(ONE poisoned directory: INSPECTION refuses the whole 71-claim inventory
+typed and READ-ONLY; RECORD rebuilds its five boundaries THROUGH the
+refused directory, clearing its own names and preserving every alias
+and foreign name; CLEANUP clears SEVENTY owned names — past the
+inspection bound — because its walk is total).
+
+**The boundedness line (measured, never inferred):** the 64 bound
+bounds the LISTING SURFACE at the doors, by construction — that is what
+the inspection path proves. The RECORD and CLEANUP paths carry their
+own accounting (full walks; the battery measures a 70-name cleanup and
+a 71-claim record pass), and NOTHING in this record or the batteries
+claims the WHOLE INVENTORY is bounded because the inspection path is.
+The walk's O(entries) time stays the read_dir contract on every path.
+
+### 2 · D8 — the takeover IS recorded; the preparation is marked SUPERSEDED
+
+The owners' 2026-12-20 ruling: "Confirm the reported D8 takeover in the
+pod administrative record before marking the earlier preparation
+superseded. If the migration is recorded, mark the obsolete prep
+superseded."
+
+**Confirmed against the pod administrative record** —
+`~/.local/state/opencode/model-switch-runbook.md`, STATUS banner
+"EXECUTED 2026-12-19T19:55Z, VARIANT 'FULL QWEN' (owner-directed)": the
+GLM 5.3 → odu/qwen4-35b-a3b#high migration executed across the board
+(default model + agents, automations re-armed, five lane runners
+re-dispatched and verified alive 19:53Z); the **Ergo deferral** in the
+same record ("Ergo has been down for days and re-incorporation is a
+LATER owner decision ('we'll see')", the `ergo-hard` slot kept the
+reserved INACTIVE Ergo slot); the **review-lead v3 succession** in the
+same record's item (4) ("Review-lead v2 (GLM) RETIRED → v3 live on
+qwen, registered 19:52Z"), corroborated by
+`~/.local/state/opencode/v3-wake-qwen.log` (the v3 wake, its
+registration at 19:52:04Z) and the earlier standing of the
+administrative plan `~/.local/state/opencode/MORNING-BRIEF-2026-12-19.md`
+(the B8 row: "Dec-21 forced qwen succession / Dec-22 hard", "NO
+takeover without" the owner — the authorization the execution carries).
+
+**The mark:** the D8-era preparation in
+[DESKTOP-HANDOFF.md](DESKTOP-HANDOFF.md) §D (the Dec-21/22 date
+discipline, the rehearsed-qwen-fallback rehearsal, the recovery/
+rollback/single-writer prep, the Ergo health duty) is marked
+**SUPERSEDED** in place, dated 2026-12-20, citing this record. The
+takeover rode Will's explicit authorization — the D8 gate ("Model
+routing and actual succession still require explicit owner approval",
+[RULINGS.md](RULINGS.md) 2026-12-19 entry) was EXERCISED, not bypassed.
+**No routing change rides this marking.**
+
+### 3 · The #333 Windows recheck, exactly (both adapters) + the platform line
+
+The desktop package's facts, retained verbatim-where-quoted in
+`~/.local/state/opencode/desktop-evidence-9a36ce5c/` (SHA-256
+`b722bf2b73f674eeda0f65923db61e848aacff9f85452aaa54d4a1904d83cfcc`):
+
+- Windows devices: NVIDIA GeForce RTX 5070 Ti and integrated AMD Radeon
+  Graphics (REVIEW.md "What the cards showed").
+- **At the exact #333 merge `a51a2d8a` both adapters passed all three
+  physical street tests**; each adapter's ten original captures matched
+  its main run; **at main and at the combined tree each adapter passed
+  all eight physical street tests**; the legacy overlay test passed on
+  each card on main; the local input-math selection passed 15 tests
+  (`rtx/market.log` / `amd/market.log`: "validation complete, wet
+  return identical" on both).
+- Night Market: lettering, reflections and the wet-ENTRY in-memory
+  re-capture passed on both devices at 1280×720 (REVIEW.md "Visual
+  scope"; previews + per-market logs retained in the package).
+- **Platform line (the washer law):** the macOS evidence is HOSTED
+  macOS CI only (`ci.json`: runs 50582659016 and 50611209930, each 28
+  jobs incl. the `macos-15` legs) — **NO new physical Mac session took
+  place**, and this record claims nothing beyond the hosted witness.
+- **E6-5 STAYS CLOSED** (the desktop ruling's own line, "Keep E6-5
+  closed"): the signed E65 PIXEL-IDENTITY VERDICT: PASS
+  (`E65-OWNER-DECISION.md`, #291 `40c77918`, [RULINGS.md](RULINGS.md)
+  2026-12-18 entry) stands un-reopened; nothing in this wave touched
+  the rig or its scope.
+
+### 4 · The #332 state law
+
+The row records NOTHING about a merge until the owners' actual merge
+happens. Current recorded state (gh + local, 2026-12-20): PR #332 OPEN,
+head `c7133f9db79cf9becc087357e94b19f00605aef1`, `mergedAt` null; the
+composed tree `4b49de35685ba75cf7d7214df635ab46baeb2a09`
+(`git merge-tree --write-tree 9a36ce5c c7133f9d`, exit 0 — reproduced
+on the pod); the desktop's composed checks are cited where they live
+(the retained package), not re-claimed here.
+
+### 5 · Evidence chain for THIS record (every check: command + exit + tree)
+
+Tree for all legs: the branch `ee/replay-control-records` at push
+(off main `9a36ce5c`, tree `639ab19df0fbd3fa953e1a0afc7fced9467fd98a`);
+raw logs at `~/.local/state/opencode/rec-evidence/`; builds targeted at
+`/tmp/opencode/target-rec` (CARGO_TARGET_DIR), CARGO_INCREMENTAL=0,
+-j4.
+
+| Leg | Command | Exit |
+|---|---|---|
+| fmt | `cargo fmt --all -- --check` | 0 |
+| clippy | `cargo clippy --locked --workspace --all-targets -j4 -- -D warnings` | 0 |
+| lib replay battery | `cargo test --locked -p engine-slice --lib` | 0 — 800 passed, 3 ignored |
+| replay_seek | `cargo test --locked -p engine-slice --test replay_seek` | 0 — 21 passed |
+| fixture + transfer | `cargo test --locked -p engine-slice --test replay_fixture --test replay_transfer` | 0 — 5 + 14 passed |
+| count-gate | `bash scripts/ci-count-gate-selftest.sh` | 0 — all cases green |
+| docs gate + register drift | `bash scripts/ci-docs-gate.sh` (RUSTDOCFLAGS=-D warnings) | 0 — all cases green, all marked claims green |
+| doc-trio | `cargo doc --locked --workspace --no-deps`; `cargo doc --locked -p engine-slice --no-default-features --no-deps` | 0 + 0 |
+
+**What this wave did NOT touch:** the D2R-KIND2 file (lane A), the
+residency module (lane B), the isolation-research harness (lane C), the
+#332 sampler surface (`renderer.rs`/`corner.rs`/`render_corner.rs`/
+`render_mip_levels.rs` — ZERO bytes), pins and selftest mirrors (no
+pin moved; the new batteries are the count ADDITIONS the composed-head
+hop will measure: +6 lib tests, +1 replay_seek test expected),
+dependencies (none), and live behavior (Part 1 is tests + measurement;
+Part 2 is records).
+## C2-REPARENT-EVIDENCE-GAP — the matched-family table + the three position-rule candidates + the false-accept/false-refusal census (2026-12-20, lane-recorded on `ee/reparent-evidence` off main `9a36ce5c` = the #341 merge; the orchestrator's desktop-handoff wave BATCH C dispatch — the owner D3 ruling: "FUND THE NEXT EXPERIMENT, KEEP THE CURRENT RULE … TEST GENUINE ERRORS AT THE SAME SCALE BEFORE RELAXING ANYTHING", the adopted brief's batch-C task list verbatim)
+
+**What this is**: the C2 lane's deliverable — the REPARENT EVIDENCE GAP
+closed as a MEASUREMENT RETURN: matched PRESERVABLE and GENUINELY-DAMAGING
+family pairs at the origin and at large offsets INCLUDING 2⁴⁰, the
+WHOLE-SCENE translation CONTRASTED with large-LOCAL offsets, THREE
+candidate position rules (the ratified per-axis absolute / the relative /
+the coordinate-aware) scored against the isolated saved-form reconstruction
+with independent comparator legs, FALSE ACCEPT and FALSE REFUSAL counted
+SEPARATELY per rule per family, the undo/redo transitions and the one-ULP
+neighbourhoods probed, and the enumeration scan audited under AGENTS
+priority 3 — parent-edge reads counted ALONGSIDE transform calls as the
+unrelated population grows. DIAGNOSTIC ONLY: the LIVE matrix semantics,
+the absolute 1e-3 position rule and every existing door stay BYTE-IDENTICAL
+at this head (the crates diff is ONE pure-insertion hunk inside
+`scene.rs`'s `cfg(test)` module — the frozen prefix diff-proven; the
+production reparent in `service/edits.rs` and every other production
+surface untouched), NO new cutoff number (the 1e-3 anchor IS the D3REC
+anchor; the coordinate-aware floor `1.0` is the candidate's own scoped
+form, RETURNED for the owner, never proposed for enforcement), no pin
+edits, no renderer bytes, no dependencies, no build edits. The nine
+frozen `trsexp_d3rec_*` witnesses' figures are re-derived through the
+new battery's entries where the study pins them (the corridor set, the
+recorded swing digit, the (2,1,1)×45° boundary, the cancel-parity class) —
+the frozen test bodies themselves UNTOUCHED and green.
+
+**The table's shape** (the evidence battery `trsexp_c2_matched_pairs_score_three_position_rules`):
+46 cells — 23 origin + the same 23 at the whole-scene 2⁴⁰ shift (the
+dyadic frame `2⁴⁰·(1, −½, ¼)` rides EXACTLY through the translation-only
+door's arithmetic, isolating the reconstruction path's own reading) — over
+three ground-truth classes: PRESERVABLE (14+14), ADMITTED-CEILING (2+2,
+the study's x_w = 1e-3 corridor cell at both rolls), GENUINE-DAMAGE (7+7:
+the shear ladder at ±roll, the offset-grandchild swing at ±offset-sign,
+the mirrored attacker at ±roll, the (2,1,1)×45° broken boundary — every
+D cell's reading confirmed by the CLOSED-FORM amplification/swing law or
+the study's pinned figures before its classification is read). The
+five families: the uniform-power corridor (+ the pivot-offset arm), the
+shear ladder, the descendant swing (X/Y/Z corridor + the owner's Y cell),
+the reflection class (clean + the mirror attacker), the established
+seven-cell pole-crossing list, the representability pair (quarter turn +
+the boundary). Signs: roll ±, offset ±, pitch ±, the pivot quadrant, the
+mirror pair. Both transform-call and parent-edge-read instruments ride
+every population cell (the scan battery below).
+
+**THE HEADLINE CENSUS (the two error classes SEPARATE, per the brief)**:
+- **FALSE ACCEPTS: 0 of 42 opportunities** (the 14 GENUINE-DAMAGE cells ×
+  3 rules) — every same-scale genuine error CATCHES on every candidate, at
+  BOTH offsets: the owner-ordered first-class measurement. The 2⁴⁰ damage
+  cells' POSITION legs read 0e0 on TEN of the fourteen cells (all seven
+  shifted D cells included) — the damage there is PURELY dimensionless
+  (the unit-invariance law carries the 9.048876e0 scale / 9.995e-1
+  orientation breakage at every unit) — a POSITION-ONLY future rule would
+  miss every one of them; the four-leg rule (the dimensionless trio + a
+  position leg) catches all 14. The swing cells' position legs carry the
+  macro displacement at both frames (4.999495e0 origin; 5.4970024e12
+  shifted = the swing law × the frame's unit — the coordinate-side of the
+  record's "bit-identical at every unit" finding, measured to 7 digits).
+- **FALSE REFUSALS: 5 of 96 opportunities** (the 32 P/ceiling cells × 3
+  rules): FIVE, ALL on the ABSOLUTE rule, ALL at the whole-scene 2⁴⁰
+  frame, ALL position-ALONE artifacts (the recorded ulp-of-coordinates
+  class — the uniform arms read 131072 = 2¹⁷, the descendant-corridor
+  arms 32768 = 2¹⁵ and 131072; the dimensionless legs stay at the noise
+  floor 1.79e-7 / 1.19e-7 everywhere): the D3REC record's one
+  false-refusal class RE-MEASURED, now with the matched D arms proving
+  the absolute rule's firing was NEVER load-bearing for real damage (its
+  5 refusals are all artifacts; its 0 false accepts sit beside 14 legal
+  catches — the trade is one-sided). The RELATIVE and COORDINATE-AWARE
+  forms: 0 false refusals AND 0 false accepts at EVERY offset — the
+  clean window holds across the whole unit band (worst legitimate reading
+  2.23e-7, three orders under the anchor).
+- The admitted-ceiling arms PASS all three rules at both offsets (the
+  9.999984e-4 admitted band rides unit-invariantly through the 2⁴⁰
+  frame) — the corridor's admitted property re-proven at the owner's
+  unit extreme. The pole-crossing cells hold the frozen noise floor at
+  BOTH frames (the seven established cells at 2⁴⁰: worst 1.79e-7) — the
+  established pole cell's contract now measured at the large offset too.
+
+**The live-door contrast battery** (`trsexp_c2_large_offsets_confront_the_live_door`,
+the real op on the frozen row shape's builder): (a) the whole-scene 2⁴⁰
+PRESERVABLE arm — the door ACCEPTS (its arithmetic rides the dyadic grid
+exactly) while the reconstruction's absolute leg reads 3.2768e4 (2¹⁵
+class, position-only) — the frame-slide separates on the frame: the
+artifact is the reconstruction path's alone; the relative and
+coordinate-aware forms pass (5.96e-8). (b) the whole-scene 2⁴⁰
+GENUINE-DAMAGE arm — the door ACCEPTS (translation-blind, as the record
+establishes) while the reconstruction catches it on the dimensionless
+legs at 9.048876e0 with the POSITION exactly 0e0: the owner-ordered
+genuine error at the same scale, through the LIVE door's own scene — the
+cell the wave-2 record existed for, now at 2⁴⁰. (c)+(d) the author1-d
+cancellation class at the canonical and the 2⁴⁰-scaled magnitudes — the
+door REFUSES both (installing nothing, bit-exact, re-proven); the
+reconstruction's dimensionless legs read EXACTLY 0e0 (the pure-translation
+geometry) and its absolute leg fires in THE SAME class (3.125e-2
+canonical; 3.435974e10 = 3.125e-2 × 2⁴⁰ at the scaled arm — the
+cancellation error scales exactly with the unit) while the relative form
+stays clean (6.81e-8): DOOR-BINDING parity re-proven at both magnitude
+bands — and the honest trade it carries: the absolute position leg is the
+ONLY candidate that tracks the live cancellation refusal; the relative and
+coordinate-aware forms ADMIT that class (6.81e-8). Whether the future
+rule KEEPS the ratified cancellation refusal is the owner's explicit
+decision point (the D3 rec "never relaxed" was about the CURRENT door —
+this lane measures what each candidate shape does with it, never relaxes
+anything itself).
+
+**The one-ULP neighbourhoods** (`trsexp_c2_one_ulp_perturbations_hold_the_rule_set`):
+9 golden cells (one per family/class) × 4 construction targets (the
+parent ratio axis, the child roll — the cell's own pitch for the pole
+cell — and two child-local axes) × both bit directions: 71 probes
+executed, 1 SKIP named (the zero-valued reference's neighbours are
+denormals/NaN — outside the finite-normal contract). EVERY rule-set
+verdict HELD (zero flips on a 1-bit input step — the candidate rules and
+every arm's PASS/CATCH classification are ulp-stable); worst figure
+deviation 1.9073486e-6 (the damage cells' own law-sensitivity at 2⁻²³
+input perturbation), inside the corridor's separation band by four
+orders.
+
+**The undo/redo transitions** (`trsexp_c2_undo_redo_transitions_keep_the_scores_stable`,
+presentation-gated with the history stack): through the frozen pattern
+(door op → close → reopen — the journal's pair walk carries the recorded
+pair → undo → redo) with the new parent OFF the old one's coordinates (a
+real translation fact rides every accepted op): the accepted arms'
+undo/redo restore the parent ref + local triple BIT-EXACTLY and the
+isolated scoring panels (all eight figures per member as bits) return to
+the pre-op and post-op panels BIT-IDENTICALLY — the metric readings do
+not drift across the op cycle. The refusal arm: both fields bit-exact in
+memory AND durable, no history step, panel unchanged.
+
+**The population scan (AGENTS priority 3 — the bounded-composition
+claim's full evidence)** (`trsexp_c2_population_scan_counts_edges_not_transforms`):
+N ∈ {0, 2048, 16384} over the frozen affected configuration with the
+unrelated population POISONED (sentinels — a real read would surface):
+THE OWNER-CITED INSTRUMENTATION REPRODUCED EXACTLY — transform-composition
+calls = 6 at EVERY N, unique composed ids = 5 (the affected set exactly),
+parent-edge reads 10 → 4106 (the record's own pair), EXTENDED one decade:
+32778 at N = 16384 (= 2 passes × (5+N), the production door's own
+subtree-marking shape's census); the figure panel BIT-IDENTICAL across
+every N; every figure finite. The timing ladder prints for the record
+(medians 0.035 → 2.817 ms, p99 0.047 → 2.872 ms, 32 samples — no timing
+assert: environment noise is not the subject). THE AUDIT (priority 3):
+the reconstruction's ARITHMETIC is flat in the population (composer calls
+and the touched set demonstrably constant); the ONLY O(N) term of the
+whole path is the member scan's parent-EDGE reads — inherited UNCHANGED
+from the production door's own marking shape (the same adoption law,
+verified side by side: `subtree_members` in `service/edits.rs`). An
+adjacency index would flatten the scan to O(depth); that is a SEPARATE
+owner-gated design decision (a performance landing with its own
+measurement — not this lane's, not proposed as an enforcement change).
+
+**RECOMMENDATION (returned for the owner; nothing enforced)**: the
+COORDINATE-AWARE position form — `Δ ≤ 1e-3 · max(1, |orig|, |rebuilt|)`
+per axis — beside the ratified dimensionless trio, is the candidate that
+earns the owner's stage: clean window across the whole measured band
+(0 false refuses / 0 false accepts over 46 cells × 3 rules; worst
+clean-window position reading 2.23e-7 against the 9.05-class damage —
+the dimensionless legitimate worst stays the corridor's own 1.79e-7, and
+the admitted-ceiling arm's 9.999984e-4 sits sub-anchor by design),
+unit-safe at the
+owner's 2⁴⁰ extreme, AND identical to the ratified per-axis class below
+|coordinate| = 1 (the floor keeps the live door's own behaviour at unit
+scale — the relative form's denominator degenerates there, the design
+inference this battery's all-|coord|>1 cells bracket but do not probe:
+its floor-side advantage is reasoning, recorded as such). The RELATIVE
+form measures equivalently across this battery (identical verdicts on
+every cell — the forms separate only below unit coordinates) and stays
+cleaner at the cancel-parity class, but carries the degenerate-denominator
+risk at tiny coordinates unmeasured here. The ABSOLUTE form earns no
+stage as the future rule's shape — its 5 false refusals are ALL artifacts
+(the recorded units finding re-measured) while its only discriminating
+behaviour (tracking the live cancellation refusal) is a CURRENT-DOOR fact
+the owner may choose to keep explicitly rather than inherit implicitly.
+And the dimensionless trio's retention is FORCED by this battery
+independent of the position shape's choice: TEN of the fourteen genuine
+damage cells read EXACTLY 0e0 on every position leg — including ALL SEVEN
+at the 2⁴⁰ frame — the same-scale genuine errors live wherever the
+position leg cannot see. No physical-rerun flag on any cell: every leg
+ran on the pod's Linux x86-64 toolchain at 1.99.1 (fixed-order pure f32 +
+the bit-portable house pair — the determinism pillar's cross-platform
+claim applies; the owners' Windows confirmation gate rides any adopted
+shape as standing practice).
+
+**Gates** (all at the FINAL lane head, jobs=4, CARGO_INCREMENTAL=0,
+target `/tmp/opencode/target-c2`, staggered against the sibling lanes per
+the dispatch — logs `~/.local/state/opencode/c2-evidence/`, per-leg
+unmasked exits in `gate-chain.log` + `final-legs-driver.log`; the doc
+legs' first-pass failures were the lane's OWN unquoted `RUSTDOCFLAGS`
+env in the gate script — fixed and re-run clean, recorded not hidden):
+`cargo fmt --all -- --check` **0**; `cargo clippy --locked --workspace
+--all-targets -- -D warnings` **0** (the first chain caught THREE
+mechanical lints in the new battery — `.iter().nth()` → `.get()`, a
+range-loop index, a type alias — closed, the frozen legs untouched);
+`ci-count-gate-selftest.sh all-cases-green` **0**; the doc trio under the
+CI-exact env: `ci-docs-gate.sh` **0**, `cargo doc --locked --workspace
+--no-deps` **0** (RUSTDOCFLAGS=-D warnings), `cargo doc --locked -p
+engine-slice --no-default-features --no-deps` **0**; the trs family
+**34/0** (the baseline 29 + the lane's 5 — `trsexp_c2_*`, the count
+delta the composed-head measurement takes from here); the `reparent`
+filter **10/0** UNCHANGED (the lane's names carry no "reparent" substring
+— membership-grep discipline); the frozen `trsexp_d3rec_*` battery
+**9/0** (UNREGRESSED, the frozen bytes untouched — the prefix diff-proven
+byte-identical at every stage); the full slice lib **800/0/3** (the
+baseline 798 + the lane's 5 — FOUR platform-uniform witnesses + the
+presentation-gated undo/redo witness) and the headless sqlite lib
+**411/0/2** (the same surface minus the gated witness: default +5 /
+headless +4 — the
+composition measurement is the orchestrator's from these deltas; no pin
+moved, no group-listing movement, no new binary).
+
+**The return**: this lane RETURNS the table, the census and this record
+for review — the LIVE matrix-recompute stage, any position-bound shape,
+the cancel-parity keep-or-drop decision, and the scan-flattening
+candidate are SEPARATE owner-gated steps. The deliverable touches no
+live byte, proposes no cutoff for enforcement, and leaves every door,
+threshold, pin and frozen witness exactly as the record found them.
+
+---
+
+# LANE: experience-connect — bind one generated sign through the
+# assignment door; one command, two surfaces, a real fresh reopen,
+# and the pixels that prove it (2026-12-20, branch `ee/experience-connect`)
+
+**The question this lane answers.** The SIG cold-start battery proved
+the recovery law (a reopened project alone names its active sign
+assignment) and D2A proved the storage gate, but NO USER COULD BIND a
+sign through a durable operation, and nothing had witnessed the binding
+at the pod's real viewing resolution. The charter: ONE complete flow —
+bind, save, genuinely reopen, and see it draw identically from a
+scripted client and from the human surface — with honest controls, not
+breadth.
+
+**The bind operation (no new mechanism — the ONE proven door).**
+`ProjectService::bind_sign(object, sign)` (service/edits.rs) composes
+exactly the two journaled doors the active-sign cold-start battery
+proved: a NEW single-reference definition named `"<object name> sign"`
+commits through the composition boundary (the D2A law gates the newly
+introduced reference — stored envelope first, always), then the
+object's instance pointer switches in its own revision. The sign never
+also rides the object's attach set (the two-door ambiguity the recovery
+law refuses). Rebind = the same command with a different existing
+identity; the superseded definition stands in the document as history
+that nothing instantiates. Durability is carried honestly (a
+non-Accepted pointer append surfaces as the typed `ServiceError::
+Durability`). HISTORY-SLOT DISCOVERY and the M5 assignment-op were NOT
+needed and NOT touched — the recovery law names the active assignment;
+the history is never read by the binding path (the owner-held
+conventions stand).
+
+**One command, both surfaces (the identity is the claim).**
+- Scripted: `--app bind-sign <dir> <object-id> <sign-hex>` (main.rs) —
+  fresh process, typed parse pass (the SHELL-01 shared value-take leg
+  extended to the new arm), witness success line.
+- Human: the hub's bind form (hub/bind.rs + hub.rs actions B/Enter/Esc
+  + the BIND_BUTTONS table) — the import form's own modal law (form
+  owns keyboard AND pointer; Enter commits, Esc discards; structural
+  edits refuse while live; `NavGates.import_live` GENERALIZED to
+  `modal_live`, doc updated — the honest name for the shared gate).
+  Target = outliner selection, fallback first object (the import
+  flow's P0-EDITOR-2 law).
+The dual-surface witness (`experience_connect::
+the_scripted_arm_and_the_shared_command_produce_the_same_binding`):
+two identically-authored projects — one bound in-process (the human
+surface's exact call), one bound by the REAL BINARY's arm (a fresh
+process per bind) — produce IDENTICAL binding witnesses from their own
+fresh reopens (minted definition IDs, `"<object> sign"` names,
+single-reference sets, attach sets) and answer typed refusals with the
+same sentence. The BINDING is compared, never the sqlite container
+bytes.
+
+**The device battery at the pod's real viewing resolution (1280×720 —
+Night Market's own extent).** `tests/render_street_product.rs`'s new
+`experience_connect` module: the flow authors five lot objects with the
+seven shared surfaces (attach door) and five EXISTING generated sign
+faces (A1 door), binds every lot's own face through the shared command,
+closes; a fresh reopen names every binding active, binds the scene with
+the STORE as the only texture source, and draws. The laws, MEASURED on
+the vendored lavapipe (SOFTWARE-labeled via `device_note`; the capture
+machinery UNCHANGED, sized to the window extent):
+- ARRIVAL VISIBILITY: the bound band dominates the close pose
+  (>20 000 solved pixels; anti-vacuity for every claim below).
+- CONTAINMENT (the rebind: lot 2 → face 3, the same command): changed
+  pixels 321 146 (arrival) / 1 288 (overview), ZERO outside the bound
+  band's +1 dilation at BOTH poses; 5 712 neighbour-band pixels
+  byte-identical across the swap.
+- UNIFORM CONTROL: at the look-away pose (every lot behind the camera)
+  the rebind changes ZERO pixels — the containment claim is
+  non-vacuous because this holds.
+- LEGACY CONTROL: an independent `ground: None` attach of the same
+  store-bound row (the street's historical dry shape) draws BYTE-
+  IDENTICAL to the wet-capable program's dry frames at both poses —
+  the `GroundPlan` is inert data until a frame asks `wet`.
+- LETTERING: the C4 close oracle (tolerance 2) against the STORE's
+  bytes at the safe pixel, plus the ink/gap contrast law across the
+  texel-centred band — classes FACE-DERIVED (the face's own lit range
+  [41, 144], mid-split; absolute thresholds misread the dark palette —
+  the first measurement run caught that): ink 7 284 px (mean 68,
+  p90 89) vs gap 10 855 px (mean 106, p10 93) — separated
+  distributions.
+- REFLECTION: Night Market's brightened-lower-quarter law at this
+  extent: 50 966 lower-quarter pixels return light (bar 5 000,
+  pod-calibrated — INFERRED from measured runs, not an analytic law);
+  wet frames reproduce byte-identically. Validation errors 0 in every
+  session. The projection mirrors for the wider window live in the
+  module (`common/street.rs` stays byte-frozen — three batteries share
+  its 256 law).
+The wet pair rides the existing public surfaces (`SceneProgram.ground`
+= `GroundPlan`, `SceneFrame.wet` = `WetFrame`, the post-chain carrier —
+Night Market's driving form): ZERO renderer bytes.
+
+**Preservations witnessed, not asserted.** Night Market untouched
+(example battery byte-identical at base and head); its `--check` rig
+re-run green on the same vendored ICD (exit 0: 27 269 brightened
+pixels, ORBIT/MISO/KITE/LUNA/HACHI lettering contrast, "validation
+complete, wet return identical") — log in the lane's evidence
+directory. The workflow strip was not touched; its lib battery (JSON
+double-run determinism + key-script routing) ran green inside the full
+sweep. The SIG/D2A batteries ran green unchanged (the recovery-law
+helpers' visibility was WIDENED `pub(super)` for reuse — bodies
+untouched).
+
+**Decisions taken (recorded per the tie-break law).**
+1. The hub's success line stays SILENT (like import) — the binding's
+   witness is the reopened document, not the widget; the scripted arm
+   prints the witness line (a scripted client needs one).
+2. `KeyRoute::BindEntry` is a NEW variant (not a reuse of
+   `ImportEntry`): the battery can name which modal consumed a key.
+3. The dual-surface comparison is the BINDING WITNESS, not container
+   bytes (the storage encoding is not the contract; the reopened
+   document is).
+4. The lettering classes derive from the face's own lit range —
+   absolute luma thresholds are a palette assumption the measurement
+   refuted (first run: 15 616 ink / 0 gap against a [41, 144] face).
+5. The wet pair poses on the receiver's plate (`wet_pose`, eye z = 14)
+   — a reflection must land ON screen to be counted; the arrival /
+   overview / look-away poses stay the containment law's.
+
+**Gates** (all at the final lane head, `CARGO_TARGET_DIR=/tmp/opencode/
+target-exp`, `CARGO_INCREMENTAL=0`; logs `/tmp/opencode/exp-evidence/
+gate-chain.log` + `~/.local/state/opencode/exp-evidence/`):
+`cargo fmt --all -- --check` **0**; `cargo clippy --locked --workspace
+--all-targets -- -D warnings` first pass **101** (one lint in the
+lane's OWN device leg — a needless index loop; fixed and re-run clean
+**0**, recorded not hidden); headless clippy
+(`-p engine-slice --no-default-features --all-targets`) **0**;
+`bash scripts/ci-count-gate-selftest.sh all-cases-green` **0**;
+doc trio CI-exact (`RUSTDOCFLAGS=-D warnings`): `scripts/
+ci-docs-gate.sh` **0**, `cargo doc --locked --workspace --no-deps`
+**0**, `cargo doc --locked -p engine-slice --no-default-features
+--no-deps` **0**; `engine-slice --lib` full **812 passed / 0 failed /
+3 ignored**; `cli_corpus` full **30/0**; `render_street_product` pure
+**18 passed / 9 ignored**; the full `--ignored` device sweep **9
+passed / 0 failed** (all device legs, this pod's vendored lavapipe);
+`night_market --check` **0**. The post-lint-fix device re-run of the
+new leg reproduced its measurements byte-for-byte (lettering
+7 284/10 855, brightened 50 966).
+
+**Count families crossed** (measured at head vs base, reported per the
+lease — NO pin or selftest-mirror edit): engine-slice LIB **+3** legs
+(scene/assets.rs 42→44 service-command legs, hub/battery.rs 60→61
+human-surface leg); cli_corpus **29→30** (+1 arm leg, 1 existing
+SHELL-01 leg extended — that extension does not move the count);
+render_street_product **24→27** (+2 pure, +1 `#[ignore]`d device leg;
+the binary's ignored total moves 9→10). Projection for the gate (for
+the orchestrator's measured re-pin, not claimed here): expected
+1 281→1 287, ignored 76→77, results 69 unmoved (no new binaries).

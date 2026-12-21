@@ -66,6 +66,7 @@ impl EditorInput {
         if let Screen::Project(state) = &hub.screen
             && state.play.is_none()
             && state.import.is_none()
+            && state.bind.is_none()
         {
             if state.outliner.selected().is_some() {
                 if let Some(group) = layout.inspector_group_at(geometry.logical, point) {

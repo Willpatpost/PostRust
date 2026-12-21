@@ -648,13 +648,20 @@ impl ProjectService {
     /// journal work — a value decoded under larger caller limits
     /// (or forged through any future seam) cannot be appended as a
     /// revision the project could not reopen (the review's
-    /// blocker-2 second half).
+    /// blocker-2 second half). The KIND-2 boundary (D2-R amendment):
+    /// every NEWLY introduced kind-2 reference passes its gate
+    /// BEFORE any journal work — the one policy for every revision
+    /// door (the raw save, the edit channel, the structural seam, the
+    /// attach); a refusal leaves the held document, the journal and
+    /// every existing reference untouched. Reopen is never gated
+    /// (an old damaged project stays openable and repairable).
     fn append_under_authority(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
         document.admit(&DOCUMENT_DECODE_LIMITS).map_err(|error| {
             ServiceError::Refusal(format!(
                 "the save would produce a revision the project cannot reopen: {error}"
             ))
         })?;
+        self.validate_revision_references(document)?;
         self.runtime
             .assert_authoritative()
             .map_err(ServiceError::Refusal)?;

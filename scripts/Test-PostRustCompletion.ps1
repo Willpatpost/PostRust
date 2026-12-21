@@ -50,6 +50,7 @@ $parsers = @{
     '--sim' = 'parse_sim'
     '--soak' = 'parse_soak'
     '--window' = 'parse_window'
+    '--workflow-strip' = 'parse_strip_mode'
 }
 $samples = @{
     '--benchmark-perf-sweep' = 'baseline-1 '
@@ -61,6 +62,7 @@ $samples = @{
     '--replay-verify' = 'pkg '
     '--scene' = 'garage '
     '--soak' = '1 '
+    '--workflow-strip' = 'pkg '
 }
 $dispatch = Read-Function 'parse_command'
 foreach ($mode in $modes) {

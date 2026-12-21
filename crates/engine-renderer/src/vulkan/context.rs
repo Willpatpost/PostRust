@@ -320,6 +320,14 @@ pub(crate) struct VulkanContext {
     /// record surfaces the residual risk through
     /// [`crate::Renderer::last_release_idle_failure`]).
     pub(super) last_release_idle_failure: Option<RendererError>,
+    /// R4 (owner ruling, bounded single-scene prototype): the
+    /// content-addressed residency state — `Some` only on a
+    /// `ContentAddressed` renderer (see [`crate::residency`]); `None`
+    /// on every `Off` renderer, so the landed whole-program law runs
+    /// with zero behavioral bytes. The thread bookmark
+    /// (the census's read door) registers here at construction and
+    /// releases (ptr-equality-guarded) at destruction.
+    residency: Option<std::rc::Rc<std::cell::RefCell<crate::residency::ResidencyState>>>,
 }
 
 /// T03 (strict audit IV, §3.2 of the lifecycle design): one
@@ -1027,6 +1035,16 @@ impl VulkanContext {
             staging: RefCell::new(StagingPool::new()),
             quarantined_scenes: Vec::new(),
             last_release_idle_failure: None,
+            residency: match config.residency {
+                crate::residency::ResidencyPreference::Off => None,
+                crate::residency::ResidencyPreference::ContentAddressed => {
+                    let state = std::rc::Rc::new(std::cell::RefCell::new(
+                        crate::residency::ResidencyState::default(),
+                    ));
+                    crate::residency::register_trace(&state);
+                    Some(state)
+                }
+            },
         };
         if let Err(e) = context.init_atlas(atlas) {
             context.destroy();
@@ -1441,8 +1459,21 @@ impl VulkanContext {
         crate::AllocationStats {
             device_memory: self.memory_allocations.get(),
             texture_memory: self.texture_allocations.get(),
-            texture_bytes: self.texture.allocation_bytes
-                + self.corner.as_ref().map_or(0, |r| r.texture_bytes()),
+            // R4: the ContentAddressed mode counts each resident
+            // device image EXACTLY ONCE — through the residency
+            // table's entries (the scene table holds re-bind clones
+            // whose allocation bytes read zero by design; the entries
+            // carry the unique device-memory truth, quarantined
+            // stagers included). Every Off renderer keeps the landed
+            // census verbatim (the atlas counter + the scene table
+            // sum — no entries exist to count).
+            texture_bytes: match self.residency.as_ref() {
+                Some(state) => state.borrow().live_allocation_bytes(),
+                None => {
+                    self.texture.allocation_bytes
+                        + self.corner.as_ref().map_or(0, |r| r.texture_bytes())
+                }
+            },
             descriptor_pools: self.descriptor_pools.get(),
             descriptor_sets: self.descriptor_sets.get(),
             samplers: self.sampler_creations.get(),
@@ -1583,6 +1614,16 @@ impl VulkanContext {
         // clamp to 1 so an armed plan is always fireable by its
         // first matching check — the target-fault seam's own rule.
         self.lifecycle_fault.set(Some((site, ordinal.max(1))));
+    }
+
+    /// R4: the prototype's state handle (ContentAddressed mode only —
+    /// see [`crate::residency`]): the upload funnels' probes and the
+    /// lifecycle bookkeeping ride it; every `Off` renderer returns
+    /// `None` (the landed law, zero behavioral bytes).
+    pub(crate) fn residency_state(
+        &self,
+    ) -> Option<&std::rc::Rc<std::cell::RefCell<crate::residency::ResidencyState>>> {
+        self.residency.as_ref()
     }
 
     /// Checks a lifecycle fault plan for the named step. Identical
@@ -1914,6 +1955,19 @@ impl VulkanContext {
     /// Full teardown in manifest order (assumes swapchain/pipelines/frames
     /// were already destroyed by the owning Renderer).
     pub(crate) fn destroy(&mut self) {
+        // R4: the residency cache goes ABANDON-FIRST — every cache-aware
+        // destroy below switches to the abandon-release ledger (one
+        // device destroy per shared identity — the re-bind clones and
+        // their originals share handles), and the thread bookmark
+        // releases (ptr-equality — a shadowing context is never
+        // unregistered by this one). The state is BORROWED, never
+        // taken: the corner destroy that follows still consults it
+        // through `residency_state()` (a take would leave every
+        // destroy raw — the clones' shared handles destroyed twice).
+        if let Some(state) = self.residency.as_ref() {
+            state.borrow_mut().abandon();
+            crate::residency::unregister_trace(state);
+        }
         // The retained skinned state FIRST (reverse creation order:
         // the corner exists from construction, the retained state
         // from the first populated frame). Valid because every

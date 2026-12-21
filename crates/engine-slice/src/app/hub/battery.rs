@@ -6885,4 +6885,244 @@ pub(super) mod tests {
         recovered.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+
+    /// EXPERIENCE-CONNECT (the HUMAN half of the shared sign
+    /// command): the hub's bind form drives `ProjectService::bind_sign`
+    /// — the same implementation `--app bind-sign` drives — through
+    /// the assignment door. The leg witnesses the full human flow:
+    /// B opens the form; the form owns the keyboard (every button
+    /// shortcut suspends — an S typed into the field never Saves, a B
+    /// never re-opens) and consumes the pointer; malformed and
+    /// unregistered identities refuse TYPED with the form live and
+    /// nothing committed; a well-formed registered identity binds the
+    /// outliner's selection; SAVE + genuine REOPEN name the binding
+    /// active by the recovery law (object → instantiated definition →
+    /// its single kind-2 reference — read from the reopened project
+    /// alone); a SECOND bind through the same keys switches the active
+    /// assignment and leaves the prior definition standing. The pixel
+    /// twin and the scripted-twin identity ride the street batteries;
+    /// this leg holds the human door.
+    #[test]
+    fn bind_sign_drives_the_shared_command_through_the_human_surface() {
+        use crate::app::scene::{AssetKind, AssetRef};
+
+        /// THE RECOVERY LAW (the active-sign cold-start battery's,
+        /// mirrored): from the GIVEN project alone, object →
+        /// instantiated definition → its single kind-2 reference,
+        /// which the object must NOT also carry on its attach set.
+        fn active_assignment(
+            service: &crate::app::ProjectService,
+            object: u64,
+        ) -> Option<(u64, AssetRef)> {
+            let document = service.document();
+            let held = document.objects().iter().find(|held| held.id == object)?;
+            let definition = document.definition_with(held.definition?)?;
+            let [reference] = definition.assets.as_slice() else {
+                return None;
+            };
+            if reference.kind != AssetKind::CookedTexture {
+                return None;
+            }
+            if held
+                .assets
+                .iter()
+                .any(|recorded| recorded.hash == reference.hash)
+            {
+                return None;
+            }
+            Some((definition.id, *reference))
+        }
+
+        /// One generated cooked sign identity (distinct seed → distinct
+        /// cook → distinct content hash).
+        fn sign_cooked(seed: u8) -> engine_renderer::cook::CookedAsset {
+            let (width, height) = (17_u32, 9_u32);
+            let mut bytes = vec![0_u8; (width * height * 4) as usize];
+            for (i, byte) in bytes.iter_mut().enumerate() {
+                *byte = seed ^ ((i * 7 + 3) % 251) as u8;
+            }
+            for alpha in bytes.iter_mut().skip(3).step_by(4) {
+                *alpha = 255;
+            }
+            let source = TextureAsset {
+                bytes,
+                extent: TextureExtent {
+                    width,
+                    height,
+                    bytes_per_texel: 4,
+                },
+                role: TextureRole::WorldMaterial,
+                cooked: None,
+            };
+            engine_renderer::cook::cook_asset(
+                &source,
+                &engine_renderer::cook::SourceIdentity {
+                    name: format!("the bind-leg sign {seed}"),
+                    license: "generated — no acquired content".to_owned(),
+                    source_sha256: engine_core::sha256::digest(&source.bytes),
+                },
+            )
+            .expect("the sign cooks")
+        }
+
+        let root = scratch_root();
+        let dir = root.join("Bind Market");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(dir.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("the confirm opened the project");
+        };
+        let first = state
+            .service
+            .register_cooked_texture(&sign_cooked(0x11))
+            .expect("the first sign registers");
+        let second = state
+            .service
+            .register_cooked_texture(&sign_cooked(0x77))
+            .expect("the second sign registers");
+        assert_ne!(first.reference, second.reference, "distinct identities");
+        let crate_id = state.service.objects()[0].id;
+
+        // THE KEYBOARD DOOR: B (the button table's key) opens the form.
+        assert_eq!(
+            hub.key_route(Keycode::B, false, false),
+            KeyRoute::Action(Action::BindSign)
+        );
+        hub.apply(Action::BindSign);
+
+        // THE FORM OWNS THE KEYBOARD: the editing routes stay in the
+        // draft — a B is a draft character (never a re-open), an S is
+        // a draft character (never the Save gesture).
+        assert_eq!(hub.key_route(Keycode::B, false, false), KeyRoute::BindEntry);
+        assert_eq!(hub.key_route(Keycode::S, false, false), KeyRoute::BindEntry);
+        // THE FORM OWNS THE POINTER: the press is consumed — no row
+        // selects while the modal is live.
+        assert!(matches!(
+            hub.project_press(None, Some(0), None, false),
+            ProjectPress::Hud
+        ));
+
+        // TYPED REFUSALS, form live throughout. Empty Enter refuses
+        // with the correction named…
+        hub.apply(Action::ConfirmBind);
+        let refusal = hub.error.clone().expect("an empty entry refuses");
+        assert!(refusal.contains("64-hex"), "{refusal}");
+        // …a malformed identity refuses with the shape named…
+        hub.text("deadbeef");
+        hub.apply(Action::ConfirmBind);
+        let refusal = hub.error.clone().expect("a malformed identity refuses");
+        assert!(refusal.contains("64 hex"), "{refusal}");
+        // …and a WELL-FORMED but UNREGISTERED identity refuses with
+        // the store's own recoverable class (the D2A gate at the
+        // journal door — the same refusal `--app bind-sign` prints).
+        // The replacement is the human's own path: Ctrl+A selects the
+        // draft, the next insertion replaces it.
+        assert_eq!(hub.key_route(Keycode::A, true, false), KeyRoute::BindEntry);
+        hub.text(&"ab".repeat(32));
+        hub.apply(Action::ConfirmBind);
+        let refusal = hub.error.clone().expect("an unregistered identity refuses");
+        assert!(refusal.contains("recoverable missing-asset"), "{refusal}");
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the refusals kept the screen");
+            };
+            assert!(state.bind.is_some(), "every refusal keeps the form live");
+            assert!(
+                state.service.document().definitions().is_empty(),
+                "the refused binds minted no definition"
+            );
+            assert_eq!(
+                state.service.objects()[0].definition,
+                None,
+                "the refused binds moved no pointer"
+            );
+        }
+        // Esc cancels — the draft discards (never a surprise bind).
+        assert_eq!(
+            hub.key_route(Keycode::Escape, false, false),
+            KeyRoute::Action(Action::CancelBind)
+        );
+        hub.apply(Action::CancelBind);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!()
+            };
+            assert!(state.bind.is_none(), "the cancel ends the form");
+        }
+
+        // THE BIND, driven by keys: select the crate's row (the
+        // selection IS the target — the import flow's own law), open,
+        // type the registered identity, Enter.
+        assert!(matches!(
+            hub.project_press(None, Some(0), None, false),
+            ProjectPress::Hud
+        ));
+        hub.apply(Action::BindSign);
+        hub.text(&first.reference.hash.hex());
+        assert_eq!(
+            hub.key_route(Keycode::Return, false, false),
+            KeyRoute::Action(Action::ConfirmBind)
+        );
+        hub.apply(Action::ConfirmBind);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!()
+            };
+            assert!(state.bind.is_none(), "the success ends the form");
+        }
+
+        // SAVE + GENUINE REOPEN: the reopened project ALONE names the
+        // binding active (the recovery law, no supplied reference).
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.opened_project(ProjectService::open(&dir));
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        let (definition_one, active) =
+            active_assignment(&state.service, crate_id).expect("the reopen names an active sign");
+        assert_eq!(active, first.reference, "the active sign IS the bind");
+        state
+            .service
+            .read_cooked_texture(&active)
+            .expect("the store serves the active sign");
+
+        // THE SWITCH through the SAME keys: the second identity becomes
+        // the active assignment through the same shared command.
+        hub.apply(Action::BindSign);
+        hub.text(&second.reference.hash.hex());
+        hub.apply(Action::ConfirmBind);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Save);
+        hub.apply(Action::Close);
+        hub.opened_project(ProjectService::open(&dir));
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        let (definition_two, active) =
+            active_assignment(&state.service, crate_id).expect("the reopen names the switch");
+        assert_eq!(active, second.reference, "the active sign IS the switch");
+        assert_ne!(definition_two, definition_one, "the instance pointer moved");
+        let prior = state
+            .service
+            .definition_with(definition_one)
+            .expect("the superseded definition stands in the document");
+        assert_eq!(prior.assets.as_slice(), [first.reference]);
+        assert!(
+            state
+                .service
+                .document()
+                .objects()
+                .iter()
+                .all(|held| held.definition != Some(definition_one)),
+            "no object instantiates the superseded definition (history, never active)"
+        );
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
 }

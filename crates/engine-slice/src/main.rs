@@ -237,6 +237,7 @@ fn mode_keyword(token: &str) -> Option<&str> {
         | "--replay-seek"
         | "--replay-batch"
         | "--replay-timeline"
+        | "--workflow-strip"
         | "--stdin"
         | "--sim"
         | "--demo-persist"
@@ -370,7 +371,19 @@ struct EncounterArgs {
 enum ProjectAction {
     New,
     Open,
-    Move { id: u64, translation: [f32; 3] },
+    Move {
+        id: u64,
+        translation: [f32; 3],
+    },
+    /// THE SCRIPTED BIND SURFACE: bind one EXISTING registered sign
+    /// identity to one object through the shared command
+    /// (`ProjectService::bind_sign` — the same implementation the
+    /// hub's human bind form drives; the assignment door the
+    /// active-sign cold-start battery proved).
+    BindSign {
+        id: u64,
+        sign: engine_slice::app::AssetRef,
+    },
 }
 
 /// The one parsed command (E11): typed per-mode options, validated
@@ -415,6 +428,15 @@ enum Command {
     /// every press answers with the machine-checkable state + the
     /// fixed-width strip (the fixed-size capture form).
     ReplayTimeline {
+        root: PathBuf,
+    },
+    /// WS (the wave-3 workflow strip): the keyboard-operable human
+    /// strip over the SAME session as the timeline door — the view
+    /// layer adds explicit focus, the proven-range rendering, the
+    /// visible first-failure/cancellation/late-answer ledger, the
+    /// fixed-size capture block, and the machine-readable JSON panel.
+    /// Additive: no existing door's behavior changes.
+    WorkflowStrip {
         root: PathBuf,
     },
     Benchmark(Benchmark),
@@ -660,6 +682,7 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--replay-seek" => parse_seek_mode(mode, args),
         "--replay-batch" => parse_batch_mode(mode, args),
         "--replay-timeline" => parse_timeline_mode(mode, args),
+        "--workflow-strip" => parse_strip_mode(mode, args),
         "--benchmark-persistence" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::Persistence))
         }
@@ -892,6 +915,35 @@ fn parse_timeline_mode(mode: &str, args: &[String]) -> Result<Command, String> {
     })
 }
 
+/// `--workflow-strip <package-dir>` — the WS workflow strip door: one
+/// value (the package directory) through the shared value-take, and
+/// NOTHING else (the package modes' discipline, one-value edition — a
+/// typo'd extra option refuses loudly, never a silent ignore). The
+/// door opens the SAME session the timeline door opens and hands the
+/// controller to the view layer; the agent/CLI contract is untouched.
+fn parse_strip_mode(mode: &str, args: &[String]) -> Result<Command, String> {
+    let position = args
+        .iter()
+        .position(|arg| arg == mode)
+        .expect("the strip mode was selected");
+    let dir = engine_slice::soak_scenario::value_after(mode, args, position)?;
+    let leftovers: Vec<&str> = args
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != position && *index != position + 1)
+        .map(|(_, token)| token.as_str())
+        .collect();
+    if !leftovers.is_empty() {
+        return Err(format!(
+            "{mode} takes exactly one package directory (got {})",
+            leftovers.join(" ")
+        ));
+    }
+    Ok(Command::WorkflowStrip {
+        root: PathBuf::from(dir),
+    })
+}
+
 /// The timeline key script's vocabulary (the D5 ruling's B6): each
 /// stdin line is one keypress — `fwd`, `back`, `marker`, `home`,
 /// `end`, `esc`, `goto <tick>`. Unknown lines refuse precisely (the
@@ -956,9 +1008,20 @@ fn parse_app(args: &[String]) -> Result<Command, String> {
             let translation = [coordinate(x)?, coordinate(y)?, coordinate(z)?];
             (root, ProjectAction::Move { id, translation })
         }
+        [flag, action, _, id, hex] if flag == "--app" && action == "bind-sign" => {
+            let root = engine_slice::soak_scenario::value_after("--app bind-sign", args, 1)?;
+            let id = parse_u64("object ID", id)?;
+            let hash = engine_persist::hash::Hash::from_hex(hex)
+                .ok_or_else(|| format!("expected a 64-hex-digit sign identity, got {hex:?}"))?;
+            let sign = engine_slice::app::AssetRef {
+                kind: engine_slice::app::AssetKind::CookedTexture,
+                hash,
+            };
+            (root, ProjectAction::BindSign { id, sign })
+        }
         _ => {
             return Err(
-                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z>"
+                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z> or --app bind-sign <directory> <id> <sign-hex>"
                     .to_owned(),
             );
         }
@@ -1757,6 +1820,9 @@ Project commands
   --app open <directory>             Recover an editor project (SQLite)
   --app move <directory> <id> <x> <y> <z>
                                     Save an authored object translation (SQLite)
+  --app bind-sign <directory> <id> <sign-hex>
+                                    Bind a registered cooked-texture sign identity to an
+                                    object through the assignment door (SQLite)
 
 Interactive modes
   --stdin                            The interactive workbench prompt (stdin CLI)
@@ -1860,6 +1926,15 @@ Headless modes
                                   and answers each press with the machine-checkable state and the
                                   fixed-width strip (the fixed-size capture form; `quit` or EOF
                                   ends the script)
+  --workflow-strip <package-dir>
+                                  The human workflow strip over the SAME session (additive view —
+                                  the CLI contract is untouched): reads a key script from stdin
+                                  (tab / fwd / back / marker / home / end / esc / goto <tick> /
+                                  scrub <tick> / run / cancel-run <tick> / up / down) and answers
+                                  each key with the fixed-size capture block (focus, the
+                                  requested/displayed state, the proven ranges, the visible event
+                                  ledger for first-failure / cancellation / late answers) and the
+                                  machine-readable JSON state panel; `quit` or EOF ends the script
 
 Benchmarks
   --benchmark-render | --benchmark-encounter | --benchmark-persistence
@@ -1942,6 +2017,32 @@ fn main() {
                             object.id,
                             object.name,
                             object.translation,
+                        );
+                        project.close()?;
+                        line
+                    }
+                    ProjectAction::BindSign { id, sign } => {
+                        // The scripted half of the SHARED bind command:
+                        // the same `ProjectService::bind_sign` the hub's
+                        // human form drives. The success line names the
+                        // bound object, the sign identity, and the minted
+                        // definition — the witness a scripted client reads
+                        // back (never a hash-free "ok").
+                        let mut project = ProjectService::open(&root)?;
+                        let definition = project.bind_sign(id, sign)?;
+                        let object = project
+                            .object_with(id)
+                            .cloned()
+                            .ok_or_else(|| format!("the scene has no object with ID {id}"))?;
+                        let line = format!(
+                            "saved project {:?} at {} (tick {})\nobject {} {:?} bound sign {} through definition {}",
+                            project.name(),
+                            project.root().display(),
+                            project.clock_tick(),
+                            object.id,
+                            object.name,
+                            sign.hash.hex(),
+                            definition,
                         );
                         project.close()?;
                         line
@@ -2118,8 +2219,12 @@ fn main() {
                     None => "-".to_owned(),
                 };
                 let refusal_field = controller.refusal().unwrap_or("-").to_owned();
+                let window_field = match controller.window() {
+                    Some((start, end)) => format!("{start}-{end}"),
+                    None => "-".to_owned(),
+                };
                 println!(
-                    "replay-timeline: requested={requested_field} displayed={} verified={} divergence={divergence_field} verdict={verdict_field} refusal={refusal_field}",
+                    "replay-timeline: requested={requested_field} displayed={} verified={} window={window_field} divergence={divergence_field} verdict={verdict_field} refusal={refusal_field}",
                     controller.displayed(),
                     controller.verified()
                 );
@@ -2136,6 +2241,64 @@ fn main() {
                     for line in verdict.output_lines() {
                         println!("replay-verify: {line}");
                     }
+                }
+            }
+        }
+        Command::WorkflowStrip { root } => {
+            // WS (the wave-3 workflow strip): the human strip over
+            // the SAME session the timeline door opens — the strip is
+            // a view/input layer, never a second state-holder. One
+            // admission, the ONE verdict path (the same answers the
+            // agent CLI gets); every key answers with the fixed-size
+            // capture block and the machine-readable JSON panel (the
+            // door itself is a thin print loop — the whole body lives
+            // in the view, witnessed by its battery). `quit` or EOF
+            // ends the script; the exit is 0.
+            let session = match engine_slice::replay_checkpoint::ReplaySession::open(&root) {
+                Ok(Ok(session)) => session,
+                Ok(Err(verdict)) => {
+                    for line in verdict.output_lines() {
+                        println!("replay-verify: {line}");
+                    }
+                    std::process::exit(verdict.exit_code());
+                }
+                Err(error) => {
+                    eprintln!("error: reading the package failed: {error}");
+                    std::process::exit(1);
+                }
+            };
+            let controller = engine_slice::timeline::TimelineController::open(session);
+            let mut strip = engine_slice::workflow_strip::WorkflowStrip::open(controller);
+            println!(
+                "workflow-strip: opened generation {} total {} markers {}",
+                strip.controller().generation_hex(),
+                strip.controller().total(),
+                strip
+                    .controller()
+                    .markers()
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            use std::io::BufRead as _;
+            for line in std::io::stdin().lock().lines() {
+                let line = match line {
+                    Ok(line) => line,
+                    Err(error) => {
+                        eprintln!("error: reading the key script failed: {error}");
+                        std::process::exit(1);
+                    }
+                };
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if trimmed == "quit" {
+                    break;
+                }
+                for out in strip.handle_line(trimmed) {
+                    println!("{out}");
                 }
             }
         }
@@ -3378,6 +3541,63 @@ mod tests {
         assert!(parse_timeline_key("sideways").is_err());
         assert!(parse_timeline_key("goto later").is_err());
         assert!(parse_timeline_key("goto").is_err());
+    }
+
+    /// The workflow-strip door's parse discipline (WS, the wave-3
+    /// strip): the door is its own mode over the same package shape
+    /// — one value, and NOTHING else (the package modes' discipline,
+    /// one-value edition); the timeline door's contract is untouched.
+    #[test]
+    fn workflow_strip_takes_exactly_one_package_directory() {
+        match parse(&["--workflow-strip", "some-package"]) {
+            Ok(Command::WorkflowStrip { root }) => {
+                assert_eq!(root, std::path::PathBuf::from("some-package"));
+            }
+            Ok(_) => panic!("the strip mode must resolve to its command"),
+            Err(message) => panic!("the strip mode must parse: {message}"),
+        }
+        assert!(refusal(&["--workflow-strip"]).contains("--workflow-strip requires a value"));
+        assert!(
+            refusal(&["--workflow-strip", "pkg", "--extra"])
+                .contains("--workflow-strip takes exactly one package directory")
+        );
+        // The ambiguity law holds over the new keyword: two different
+        // modes never share an invocation (the strip does not ride
+        // the timeline door, it stands beside it).
+        assert!(
+            refusal(&["--workflow-strip", "pkg", "--replay-timeline", "other"])
+                .contains("ambiguous mode selection")
+        );
+    }
+
+    /// The strip's key vocabulary (the view's input surface): the
+    /// controller's keys, the strip's own routing (`tab`/`up`/
+    /// `down`), the deferred `scrub`, the `run`, and the scripted
+    /// in-flight `cancel-run`; anything else refuses precisely.
+    #[test]
+    fn the_strip_key_vocabulary_parses_precisely() {
+        use engine_slice::timeline::TimelineKey;
+        use engine_slice::workflow_strip::{StripKey, parse_strip_key};
+        assert_eq!(parse_strip_key("tab").unwrap(), StripKey::Tab);
+        assert_eq!(parse_strip_key("up").unwrap(), StripKey::Up);
+        assert_eq!(parse_strip_key("down").unwrap(), StripKey::Down);
+        assert_eq!(parse_strip_key("run").unwrap(), StripKey::Run);
+        assert_eq!(
+            parse_strip_key("fwd").unwrap(),
+            StripKey::Timeline(TimelineKey::StepForward)
+        );
+        assert_eq!(
+            parse_strip_key("goto 119").unwrap(),
+            StripKey::Timeline(TimelineKey::Goto(119))
+        );
+        assert_eq!(parse_strip_key("scrub 100").unwrap(), StripKey::Defer(100));
+        assert_eq!(
+            parse_strip_key("cancel-run 200").unwrap(),
+            StripKey::CancelRun(200)
+        );
+        assert!(parse_strip_key("shuffle").is_err());
+        assert!(parse_strip_key("scrub soon").is_err());
+        assert!(parse_strip_key("cancel-run").is_err());
     }
 
     /// SHELL-27 (nov29audit): `--window` accepts `--frames <n>` so a

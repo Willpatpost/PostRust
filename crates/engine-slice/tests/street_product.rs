@@ -496,3 +496,137 @@ fn the_documented_snap_rule_pins_a_position_written_outside_a_tick() {
 // The trace type is referenced as the battery's stance: the trace IS
 // the recorded execution (the fingerprint's input).
 const _: Option<&[TraceEntry]> = None;
+
+// ===================================================================
+// PRODUCT INTEGRATION (wave 3) — the pure legs: the integration
+// mapping ([`engine_slice::app::street_integration`]) samples the
+// RECORDED route into named witness poses over the real example
+// geometry's collision table. These legs prove the mapping is a
+// faithful mirror of the route the agent path walks — feature-
+// independent by the same E10 discipline as the rest of this file.
+// ===================================================================
+
+mod product_integration {
+    use super::*;
+    use engine_slice::app::street_integration::{
+        CAMERA_EYE_HEIGHT, collider_ceiling, integration_pose_tails, integration_walk,
+        route_heading,
+    };
+
+    /// THE POSE MIRROR: the integration walk answers one named,
+    /// well-formed witness pose per route segment, in route order, and
+    /// the whole sample set is BIT-identical across runs (every f32
+    /// compared by bit pattern — the house determinism pillar).
+    #[test]
+    fn the_integration_walk_mirrors_the_route_into_bitwise_stable_witness_poses() {
+        let first = integration_walk();
+        let second = integration_walk();
+        let tails = integration_pose_tails();
+        assert_eq!(first.samples.len(), tails.len());
+        for (sample, (name, tick)) in first.samples.iter().zip(&tails) {
+            assert_eq!(sample.name, *name);
+            assert_eq!(sample.tick, *tick);
+            // The camera law holds at every sampled pose: the eye at
+            // the law height, strictly above the collision table's
+            // own ceiling (the drift gate), finite everywhere.
+            assert_eq!(sample.eye[1].to_bits(), CAMERA_EYE_HEIGHT.to_bits());
+            assert!(sample.eye[1] > collider_ceiling());
+            assert!(
+                sample
+                    .feet
+                    .iter()
+                    .chain(sample.eye.iter())
+                    .all(|v| v.is_finite())
+                    && sample.yaw.is_finite()
+            );
+            // The gaze is horizontal-forward in the player's frame.
+            let heading = route_heading(sample.yaw);
+            let dx = sample.target[0] - sample.eye[0];
+            let dz = sample.target[2] - sample.eye[2];
+            let horizontal = (dx * dx + dz * dz).sqrt();
+            assert!(horizontal > 0.0);
+            assert!(
+                (dx * heading[0] + dz * heading[2]) / horizontal > 0.999_99,
+                "pose {} gazes along the route heading",
+                sample.name
+            );
+        }
+        for (a, b) in first.samples.iter().zip(&second.samples) {
+            assert!(a.bitwise_eq(b), "sample {} diverged across runs", a.name);
+        }
+        assert_eq!(first.fingerprint, second.fingerprint);
+    }
+
+    /// THE SAME-CONTROLLER PARITY (the charter's law: no special-
+    /// casing for the mode): the integration walk's trace fingerprint
+    /// is IDENTICAL to the plain agent-path executions at both
+    /// cadences, and every sampled pose's feet/yaw are the very words
+    /// a fresh per-tick session reaches at that tick — the mapping
+    /// witnesses the route, it never moves it.
+    #[test]
+    fn the_integration_walk_shares_the_agent_paths_route_word_for_word() {
+        let walk = integration_walk();
+        let mut per_tick = StreetPlaySession::start();
+        per_tick.run_route();
+        assert_eq!(
+            walk.fingerprint,
+            per_tick.fingerprint_hex(),
+            "the integration mode and the per-tick agent path are the SAME execution"
+        );
+        let mut chunked = StreetPlaySession::start();
+        chunked.run_route_chunked();
+        assert_eq!(
+            walk.fingerprint,
+            chunked.fingerprint_hex(),
+            "and the same as the per-segment cadence (the C1 cadence law)"
+        );
+        // A FRESH per-tick session, stepped tick by tick, reaches the
+        // sampled feet/yaw bit for bit (the poses describe the route,
+        // not a re-derivation of it).
+        let mut live = StreetPlaySession::start();
+        let mut next = 0;
+        for tick in 0..street_route_total_ticks() {
+            step_tick(&mut live, tick);
+            while next < walk.samples.len() && walk.samples[next].tick == tick {
+                let sample = &walk.samples[next];
+                let state = live.state();
+                assert_eq!(
+                    sample.feet.map(f32::to_bits),
+                    state.position.map(f32::to_bits),
+                    "pose {} feet are the route's own words",
+                    sample.name
+                );
+                assert_eq!(sample.yaw.to_bits(), state.yaw.to_bits());
+                next += 1;
+            }
+        }
+        assert_eq!(next, walk.samples.len());
+    }
+
+    /// The battery's per-tick stepper over the PUBLIC driver surface
+    /// (the C1 live-path test's own door): walk ticks push the
+    /// recorded intent, the two snap ticks write the recorded poses
+    /// and snap — the route's execution, never a re-derivation.
+    fn step_tick(session: &mut StreetPlaySession, tick: u64) {
+        let segment = street_route_segments()
+            .iter()
+            .find(|s| s.from <= tick && tick < s.to)
+            .expect("the tick lies in a segment");
+        match segment.phase {
+            StreetPhase::Teleport => {
+                let state = session.driver_mut().state_mut();
+                state.position = STREET_TELEPORT_TARGET;
+                state.velocity = [0.0; 3];
+                session.driver_mut().snap_presentation();
+            }
+            StreetPhase::EntryRestore => {
+                *session.driver_mut().state_mut() = PlayerState::spawn(STREET_SPAWN);
+                session.driver_mut().snap_presentation();
+            }
+            _ => {
+                let intent = street_route_intent(tick);
+                session.driver_mut().run_headless(1, |_| intent);
+            }
+        }
+    }
+}

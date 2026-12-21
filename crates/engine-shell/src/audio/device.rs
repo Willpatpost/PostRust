@@ -2024,9 +2024,10 @@ mod device_tests {
             "our side of the rejected-write path allocates nothing"
         );
         // The measured runs really were the callback body: the
-        // counters moved (contention made some drains defer, so the
-        // trigger may have drained on any invocation — the voice
-        // count proves at least one drain landed).
+        // counters moved (contention made drains defer — the deferral
+        // law is the drain retrying on a LATER invocation, so WHICH
+        // invocation wins the cell is scheduler luck, never the law
+        // under test).
         assert!(
             shared.counters.callbacks.load(Ordering::Relaxed) >= 65,
             "the measured invocations counted themselves"
@@ -2035,12 +2036,31 @@ mod device_tests {
             shared.counters.write_rejections.load(Ordering::Relaxed) >= 1,
             "the rejecting sink's refusal is counted"
         );
-        assert!(
-            mixer
+        // The drain+start event, OBSERVED rather than windowed: a
+        // loaded runner can let the contender win every measured
+        // try_lock race (all drains legitimately defer), so the bed's
+        // residency is captured as an event through the same real
+        // callback body — a bounded catch-up drive right after the
+        // measured phase, once the contender has joined and the
+        // command cell is uncontended so the next invocation drains.
+        // The bed is idempotent, resident, and steal-skipped: a start
+        // that landed inside the measured runs is observed
+        // identically here, so the assertion checks the drain law,
+        // not where the race landed.
+        let mut bed_started = false;
+        for _ in 0..8 {
+            mixer.run_callback(MIX_CHUNK_FRAMES as i32, &mut accepting);
+            bed_started = mixer
                 .voices
                 .iter()
-                .any(|voice| voice.active && voice.looping),
-            "the bed voice drained and started during the measured runs"
+                .any(|voice| voice.active && voice.looping);
+            if bed_started {
+                break;
+            }
+        }
+        assert!(
+            bed_started,
+            "the callback body drains the queued commands and starts the bed voice looping"
         );
     }
 

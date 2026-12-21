@@ -31,7 +31,7 @@ impl Hub {
 
     fn has_path_field(&self) -> bool {
         matches!(self.screen, Screen::Path { .. } | Screen::Settings(_))
-            || matches!(&self.screen, Screen::Project(state) if state.import.is_some())
+            || matches!(&self.screen, Screen::Project(state) if state.import.is_some() || state.bind.is_some())
     }
 
     pub(super) fn inspector_active(&self) -> bool {
@@ -57,6 +57,7 @@ impl Hub {
         targets.extend(actions);
         if let Screen::Project(state) = &self.screen
             && state.import.is_none()
+            && state.bind.is_none()
             && state.play.is_none()
         {
             if layout.has_outliner() {

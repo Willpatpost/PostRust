@@ -35,7 +35,16 @@ pub mod play;
 // compiled, headless-safe, no renderer seam (the lot-residency
 // interface contract is documented before any crossing).
 mod scene;
+pub mod street_integration;
 pub mod street_play;
+// R4 (owner ruling, bounded single-scene prototype): the SLICE-SIDE
+// residency policy — which identities a departure retains versus
+// releases. The mechanism (content-addressed re-bind) lives in
+// engine-renderer's `residency` surface; the renderer stays a
+// mechanism (it knows no project storage — the policy names the
+// identities, the device holds the bytes).
+#[cfg(feature = "presentation")]
+pub mod street_residency;
 pub use scene::assets::AssetDurability;
 pub use scene::assets::{AssetError, RegisteredAsset};
 // (cook-storage B2+B7 phase 2, 2026-12-19) The cook-texture
