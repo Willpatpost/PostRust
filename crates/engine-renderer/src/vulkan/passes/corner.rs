@@ -38,6 +38,21 @@ use engine_animation::pod::{Pod, Zeroable};
 use std::mem::offset_of;
 use std::ops::Range;
 
+/// Release the staged textures after a failed chunked build. A
+/// SubmittedUnwaited chunk still owns its raw destinations through the
+/// ticket quarantine, so identity-less new images stay untouched; adopted
+/// or already-registered images have no pending copy of their own and can
+/// release their residency references. Every other error has no pending
+/// destination, so all staged textures can be destroyed.
+fn cleanup_chunked_textures(ctx: &VulkanContext, staged: &mut [Option<Texture>], pending: bool) {
+    for texture in staged.iter_mut().flatten() {
+        if pending && texture.identity.is_none() {
+            continue;
+        }
+        texture.destroy(ctx);
+    }
+}
+
 /// WGSL FrameParams: mat4 followed by three 16-byte lanes. Their spare W
 /// components carry eye.xyz without changing the scaffold ABI.
 #[repr(C)]
@@ -425,282 +440,376 @@ impl CornerResources {
             // The single-level textures are the plan's items, in
             // texture order.
             let mut staged: Vec<Option<Texture>> = (0..texture_lens.len()).map(|_| None).collect();
-            let mut items: Vec<UploadItem> = Vec::with_capacity(texture_lens.len() + 2);
-            let mut targets: Vec<ChunkTarget> = Vec::with_capacity(texture_lens.len() + 2);
-            // The mesh first (the monolithic path's own order).
-            items.push(UploadItem {
-                bytes: mesh_bytes.len() as u64,
-                grain: 1,
-            });
-            targets.push(ChunkTarget::Mesh);
-            // R11: the index buffer second (an indexed scene's
-            // whole-stream draw fetches through it; a buffer's grain
-            // is 1 — any byte boundary).
-            if !index_bytes.is_empty() {
+            let mut pending = false;
+            let result = (|| -> Result<(), RendererError> {
+                let mut groups: Vec<(crate::residency::TextureIdentity, Vec<usize>)> = Vec::new();
+                let mut group_positions: std::collections::BTreeMap<
+                    crate::residency::TextureIdentity,
+                    usize,
+                > = std::collections::BTreeMap::new();
+                let mut adopted = vec![false; texture_lens.len()];
+                let mut chunk_item = vec![true; texture_lens.len()];
+                if crate::residency::active(ctx) {
+                    for (index, (asset, plan)) in
+                        program.textures.iter().zip(&upload_plans).enumerate()
+                    {
+                        if plan.mip_levels > 1 {
+                            continue;
+                        }
+                        let identity = crate::residency::identity_single_level(
+                            plan.format.as_raw(),
+                            asset.extent.width,
+                            asset.extent.height,
+                            &asset.bytes,
+                        );
+                        if let Some(&position) = group_positions.get(&identity) {
+                            groups[position].1.push(index);
+                            chunk_item[index] = false;
+                        } else {
+                            group_positions.insert(identity, groups.len());
+                            groups.push((identity, vec![index]));
+                        }
+                    }
+                    for (identity, indices) in &groups {
+                        let mut any = false;
+                        for &index in indices {
+                            if let Some(texture) = crate::residency::adopt(ctx, *identity)? {
+                                staged[index] = Some(texture);
+                                adopted[index] = true;
+                                any = true;
+                            }
+                        }
+                        if any && !indices.iter().all(|index| adopted[*index]) {
+                            return Err(RendererError::Vulkan(
+                                "inconsistent residency adoption within one chunked row".into(),
+                            ));
+                        }
+                    }
+                }
+                let mut items: Vec<UploadItem> = Vec::with_capacity(texture_lens.len() + 2);
+                let mut targets: Vec<ChunkTarget> = Vec::with_capacity(texture_lens.len() + 2);
+                // The mesh first (the monolithic path's own order).
                 items.push(UploadItem {
-                    bytes: index_bytes.len() as u64,
+                    bytes: mesh_bytes.len() as u64,
                     grain: 1,
                 });
-                targets.push(ChunkTarget::Indices);
-            }
-            for (index, (asset, plan)) in program.textures.iter().zip(&upload_plans).enumerate() {
-                if plan.mip_levels > 1 {
-                    // §3.2 boundary: the chunked attach's chain-bearing
-                    // textures keep the RETAINED per-object arm — the
-                    // R10 chunk tiler is single-level (a chain's
-                    // per-level copies cannot row-tile), so a
-                    // jointly-oversized attach uploads its chains
-                    // through `upload_mip_chain`'s own submit exactly
-                    // as before (recorded; no consumer composes this
-                    // shape today).
-                    let chain = chain_at(index).expect("a chain-bearing plan holds its chain");
-                    staged[index] = Some(Texture::upload_mip_chain(ctx, plan.format, chain)?);
-                    continue;
+                targets.push(ChunkTarget::Mesh);
+                // R11: the index buffer second (an indexed scene's
+                // whole-stream draw fetches through it; a buffer's grain
+                // is 1 — any byte boundary).
+                if !index_bytes.is_empty() {
+                    items.push(UploadItem {
+                        bytes: index_bytes.len() as u64,
+                        grain: 1,
+                    });
+                    targets.push(ChunkTarget::Indices);
                 }
-                items.push(UploadItem {
-                    bytes: asset.bytes.len() as u64,
-                    grain: (asset.extent.width as u64 * texel_bytes(plan.format)?).max(1),
-                });
-                targets.push(ChunkTarget::Texture(index));
-            }
-            let chunk_plan = plan_upload_chunks(&items, STAGING_CHUNK_BUDGET_BYTES);
-            let mut mesh_created = false;
+                for (index, (asset, plan)) in program.textures.iter().zip(&upload_plans).enumerate()
+                {
+                    if plan.mip_levels > 1 {
+                        // §3.2 boundary: the chunked attach's chain-bearing
+                        // textures keep the RETAINED per-object arm — the
+                        // R10 chunk tiler is single-level (a chain's
+                        // per-level copies cannot row-tile), so a
+                        // jointly-oversized attach uploads its chains
+                        // through `upload_mip_chain`'s own submit exactly
+                        // as before (recorded; no consumer composes this
+                        // shape today).
+                        let chain = chain_at(index).expect("a chain-bearing plan holds its chain");
+                        staged[index] = Some(Texture::upload_mip_chain(ctx, plan.format, chain)?);
+                        continue;
+                    }
+                    if adopted[index] || !chunk_item[index] {
+                        continue;
+                    }
+                    items.push(UploadItem {
+                        bytes: asset.bytes.len() as u64,
+                        grain: (asset.extent.width as u64 * texel_bytes(plan.format)?).max(1),
+                    });
+                    targets.push(ChunkTarget::Texture(index));
+                }
+                let chunk_plan = plan_upload_chunks(&items, STAGING_CHUNK_BUDGET_BYTES);
+                let mut mesh_created = false;
 
-            for chunk in &chunk_plan.chunks {
-                let mut batch = ctx.begin_staging_batch()?.ok_or_else(|| {
-                    RendererError::Vulkan(
-                        "the chunked attach requires the staging pool (a transient \
+                for chunk in &chunk_plan.chunks {
+                    let mut batch = ctx.begin_staging_batch()?.ok_or_else(|| {
+                        RendererError::Vulkan(
+                            "the chunked attach requires the staging pool (a transient \
                          backing failure — retry the attach)"
-                            .into(),
-                    )
-                })?;
-                // The chunk's own quantum, reserved once (the region
-                // recycles between chunks — the backing stays at the
-                // chunk budget's power of two, never the joint demand).
-                batch.reserve(chunk.bytes)?;
-                // The destinations created beside THIS chunk (the
-                // SubmittedUnwaited arm's quarantine-detach list).
-                let mut chunk_mesh = false;
-                let mut chunk_indices = false;
-                let mut chunk_textures: Vec<usize> = Vec::new();
-                for slice in &chunk.slices {
-                    let target = targets[slice.item];
-                    let start = slice.byte_range.start as usize;
-                    let end = slice.byte_range.end as usize;
-                    match target {
-                        ChunkTarget::Mesh => {
-                            if !mesh_created {
-                                // The pair at the mesh's FULL size;
-                                // the slices copy into their own
-                                // destination offsets. resources.rs
-                                // is migrated (L3g) — the usage flag
-                                // and the returned handles are this
-                                // module's currency: the assignments
-                                // below are same-typed handoffs (the
-                                // seam collapsed at resources.rs's
-                                // own landing — the L3b truth-up
-                                // law).
-                                let (vertices, vertex_memory) = create_device_local_buffer_pair(
-                                    batch.ctx(),
-                                    ftypes::BufferUsageFlags::VERTEX_BUFFER,
-                                    mesh_bytes.len() as ftypes::DeviceSize,
-                                )?;
-                                self.vertices = vertices;
-                                self.vertex_memory = vertex_memory;
-                                mesh_created = true;
-                                chunk_mesh = true;
-                                // L3i (the staging migration — the seam
-                                // this site's own comment named as
-                                // collapsing here): staging.rs is this
-                                // module's same currency now — the pair
-                                // is a same-typed handoff (the L3b
-                                // truth-up law).
-                                batch.register_destination(
-                                    super::staging::StagingDestination::Buffer {
-                                        buffer: self.vertices,
-                                        memory: self.vertex_memory,
-                                    },
-                                );
-                            } else {
-                                // A later chunk's mesh slice: the pair
-                                // registers with EVERY chunk that
-                                // copies into it (the stuck-chunk
-                                // quarantine's ownership). The seam
-                                // above is COLLAPSED for this site too
-                                // (the same-typed handoff).
-                                batch.register_destination(
-                                    super::staging::StagingDestination::Buffer {
-                                        buffer: self.vertices,
-                                        memory: self.vertex_memory,
-                                    },
-                                );
-                            }
-                            let region = batch.stage(&mesh_bytes[start..end])?;
-                            batch.record_buffer_copy(
-                                self.vertices,
-                                slice.byte_range.start as ftypes::DeviceSize,
-                                region,
-                            );
-                            // CA-01 fault knob: the vertex pair exists.
-                            ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
-                        }
-                        ChunkTarget::Indices => {
-                            // R11: the index buffer — the mesh pair's
-                            // own shape with INDEX_BUFFER usage (the
-                            // lit/depth/reflection draws fetch through
-                            // it on an indexed scene). The FIRST slice
-                            // creates the pair at the stream's FULL
-                            // size; later chunks only register and copy
-                            // into their own offsets (the stuck-chunk
-                            // quarantine's ownership, the mesh's own
-                            // discipline). resources.rs is migrated
-                            // (L3g) — the helper's handles are this
-                            // module's currency (the seam collapsed at
-                            // its own landing); L3i (the staging
-                            // migration): the staged destination below
-                            // COLLAPSED too — staging.rs is this
-                            // module's same currency now (the same-typed
-                            // handoff, the L3b truth-up law).
-                            let (buffer, memory) = match self.indices {
-                                Some((buffer, memory, _)) => (buffer, memory),
-                                None => {
-                                    let created = create_device_local_buffer_pair(
-                                        batch.ctx(),
-                                        ftypes::BufferUsageFlags::INDEX_BUFFER,
-                                        index_bytes.len() as ftypes::DeviceSize,
-                                    )?;
-                                    let index_type =
-                                        index_type.expect("the staged stream implies the type");
-                                    self.indices = Some((created.0, created.1, index_type));
-
-                                    chunk_indices = true;
-                                    created
+                                .into(),
+                        )
+                    })?;
+                    // The chunk's own quantum, reserved once (the region
+                    // recycles between chunks — the backing stays at the
+                    // chunk budget's power of two, never the joint demand).
+                    batch.reserve(chunk.bytes)?;
+                    // The destinations created beside THIS chunk (the
+                    // SubmittedUnwaited arm's quarantine-detach list).
+                    let mut chunk_mesh = false;
+                    let mut chunk_indices = false;
+                    let mut chunk_textures: Vec<usize> = Vec::new();
+                    for slice in &chunk.slices {
+                        let target = targets[slice.item];
+                        let start = slice.byte_range.start as usize;
+                        let end = slice.byte_range.end as usize;
+                        match target {
+                            ChunkTarget::Mesh => {
+                                if !mesh_created {
+                                    // The pair at the mesh's FULL size;
+                                    // the slices copy into their own
+                                    // destination offsets. resources.rs
+                                    // is migrated (L3g) — the usage flag
+                                    // and the returned handles are this
+                                    // module's currency: the assignments
+                                    // below are same-typed handoffs (the
+                                    // seam collapsed at resources.rs's
+                                    // own landing — the L3b truth-up
+                                    // law).
+                                    let (vertices, vertex_memory) =
+                                        create_device_local_buffer_pair(
+                                            batch.ctx(),
+                                            ftypes::BufferUsageFlags::VERTEX_BUFFER,
+                                            mesh_bytes.len() as ftypes::DeviceSize,
+                                        )?;
+                                    self.vertices = vertices;
+                                    self.vertex_memory = vertex_memory;
+                                    mesh_created = true;
+                                    chunk_mesh = true;
+                                    // L3i (the staging migration — the seam
+                                    // this site's own comment named as
+                                    // collapsing here): staging.rs is this
+                                    // module's same currency now — the pair
+                                    // is a same-typed handoff (the L3b
+                                    // truth-up law).
+                                    batch.register_destination(
+                                        super::staging::StagingDestination::Buffer {
+                                            buffer: self.vertices,
+                                            memory: self.vertex_memory,
+                                        },
+                                    );
+                                } else {
+                                    // A later chunk's mesh slice: the pair
+                                    // registers with EVERY chunk that
+                                    // copies into it (the stuck-chunk
+                                    // quarantine's ownership). The seam
+                                    // above is COLLAPSED for this site too
+                                    // (the same-typed handoff).
+                                    batch.register_destination(
+                                        super::staging::StagingDestination::Buffer {
+                                            buffer: self.vertices,
+                                            memory: self.vertex_memory,
+                                        },
+                                    );
                                 }
-                            };
-                            batch.register_destination(
-                                super::staging::StagingDestination::Buffer { buffer, memory },
-                            );
-                            let region = batch.stage(&index_bytes[start..end])?;
-                            batch.record_buffer_copy(
-                                buffer,
-                                slice.byte_range.start as ftypes::DeviceSize,
-                                region,
-                            );
-                            // CA-01 fault knob: the scene's vertex-data
-                            // site (the index buffer is the mesh's own
-                            // lifecycle class — created beside it,
-                            // released beside it).
-                            ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
-                        }
-                        ChunkTarget::Texture(index) => {
-                            let asset = &program.textures[index];
-                            let plan = &upload_plans[index];
-                            let extent_2d = ftypes::Extent2D {
-                                width: asset.extent.width,
-                                height: asset.extent.height,
-                            };
-                            let row_bytes =
-                                (asset.extent.width as u64 * texel_bytes(plan.format)?).max(1);
-                            if staged[index].is_none() {
-                                // The image WHOLE (the tiles copy into
-                                // their own row offsets); the packing
-                                // check re-runs inside.
-                                staged[index] = Some(Texture::create_pooled_image(
-                                    ctx,
-                                    plan.format,
-                                    extent_2d,
-                                    texture_lens[index],
-                                )?);
-                                chunk_textures.push(index);
-                                // Interior seam: COLLAPSED at L3k —
-                                // textures.rs's faces are the ffi
-                                // transcription now, so the destination
-                                // handles are same-typed handoffs (the
-                                // value-identical raw seams DELETED, not
-                                // accumulated — the L3b truth-up law).
-                                batch.register_destination(
-                                    super::staging::StagingDestination::Image {
-                                        image: staged[index].as_ref().expect("just created").image,
-                                        memory: staged[index]
-                                            .as_ref()
-                                            .expect("just created")
-                                            .memory,
-                                        view: staged[index].as_ref().expect("just created").view,
-                                    },
+                                let region = batch.stage(&mesh_bytes[start..end])?;
+                                batch.record_buffer_copy(
+                                    self.vertices,
+                                    slice.byte_range.start as ftypes::DeviceSize,
+                                    region,
                                 );
-                            } else {
-                                let texture = staged[index].as_ref().expect("created above");
-                                // Interior seam: COLLAPSED at L3k — as
-                                // above (same-typed handoffs; the raw
-                                // seams DELETED, not accumulated).
-                                batch.register_destination(
-                                    super::staging::StagingDestination::Image {
-                                        image: texture.image,
-                                        memory: texture.memory,
-                                        view: texture.view,
-                                    },
-                                );
+                                // CA-01 fault knob: the vertex pair exists.
+                                ctx.check_lifecycle_fault(
+                                    crate::LifecycleFaultSite::SceneVertices,
+                                )?;
                             }
-                            let texture = staged[index].as_ref().expect("created above");
-                            // The tile: a contiguous run of WHOLE rows
-                            // (the slice's grain is the row bytes).
-                            let row_start = (slice.byte_range.start / row_bytes) as u32;
-                            let rows = ((end - start) as u64 / row_bytes) as u32;
-                            let region = batch.stage(&asset.bytes[start..end])?;
-                            let first = slice.byte_range.start == 0;
-                            let last = slice.byte_range.end == texture_lens[index];
-                            batch.record_tiled_texture_copy(super::staging::TiledTextureCopySpec {
-                                // Interior seam: COLLAPSED at L3k —
-                                // the texture's image face is this
-                                // module's ffi currency now (same-typed
-                                // handoff; the raw seam DELETED, not
-                                // accumulated).
-                                image: texture.image,
-                                extent: ftypes::Extent3D {
+                            ChunkTarget::Indices => {
+                                // R11: the index buffer — the mesh pair's
+                                // own shape with INDEX_BUFFER usage (the
+                                // lit/depth/reflection draws fetch through
+                                // it on an indexed scene). The FIRST slice
+                                // creates the pair at the stream's FULL
+                                // size; later chunks only register and copy
+                                // into their own offsets (the stuck-chunk
+                                // quarantine's ownership, the mesh's own
+                                // discipline). resources.rs is migrated
+                                // (L3g) — the helper's handles are this
+                                // module's currency (the seam collapsed at
+                                // its own landing); L3i (the staging
+                                // migration): the staged destination below
+                                // COLLAPSED too — staging.rs is this
+                                // module's same currency now (the same-typed
+                                // handoff, the L3b truth-up law).
+                                let (buffer, memory) = match self.indices {
+                                    Some((buffer, memory, _)) => (buffer, memory),
+                                    None => {
+                                        let created = create_device_local_buffer_pair(
+                                            batch.ctx(),
+                                            ftypes::BufferUsageFlags::INDEX_BUFFER,
+                                            index_bytes.len() as ftypes::DeviceSize,
+                                        )?;
+                                        let index_type =
+                                            index_type.expect("the staged stream implies the type");
+                                        self.indices = Some((created.0, created.1, index_type));
+
+                                        chunk_indices = true;
+                                        created
+                                    }
+                                };
+                                batch.register_destination(
+                                    super::staging::StagingDestination::Buffer { buffer, memory },
+                                );
+                                let region = batch.stage(&index_bytes[start..end])?;
+                                batch.record_buffer_copy(
+                                    buffer,
+                                    slice.byte_range.start as ftypes::DeviceSize,
+                                    region,
+                                );
+                                // CA-01 fault knob: the scene's vertex-data
+                                // site (the index buffer is the mesh's own
+                                // lifecycle class — created beside it,
+                                // released beside it).
+                                ctx.check_lifecycle_fault(
+                                    crate::LifecycleFaultSite::SceneVertices,
+                                )?;
+                            }
+                            ChunkTarget::Texture(index) => {
+                                if adopted[index] {
+                                    continue;
+                                }
+                                let asset = &program.textures[index];
+                                let plan = &upload_plans[index];
+                                let extent_2d = ftypes::Extent2D {
                                     width: asset.extent.width,
                                     height: asset.extent.height,
-                                    depth: 1,
-                                },
-                                row_start,
-                                rows,
-                                region,
-                                pre_barrier: first,
-                                post_barrier: last,
-                            });
-                            // CA-01 fault knob: the just-created
-                            // texture exists (the ordinal selects).
-                            ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneTexture)?;
+                                };
+                                let row_bytes =
+                                    (asset.extent.width as u64 * texel_bytes(plan.format)?).max(1);
+                                if staged[index].is_none() {
+                                    // The image WHOLE (the tiles copy into
+                                    // their own row offsets); the packing
+                                    // check re-runs inside.
+                                    staged[index] = Some(Texture::create_pooled_image(
+                                        ctx,
+                                        plan.format,
+                                        extent_2d,
+                                        texture_lens[index],
+                                    )?);
+                                    chunk_textures.push(index);
+                                    // Interior seam: COLLAPSED at L3k —
+                                    // textures.rs's faces are the ffi
+                                    // transcription now, so the destination
+                                    // handles are same-typed handoffs (the
+                                    // value-identical raw seams DELETED, not
+                                    // accumulated — the L3b truth-up law).
+                                    batch.register_destination(
+                                        super::staging::StagingDestination::Image {
+                                            image: staged[index]
+                                                .as_ref()
+                                                .expect("just created")
+                                                .image,
+                                            memory: staged[index]
+                                                .as_ref()
+                                                .expect("just created")
+                                                .memory,
+                                            view: staged[index]
+                                                .as_ref()
+                                                .expect("just created")
+                                                .view,
+                                        },
+                                    );
+                                } else {
+                                    let texture = staged[index].as_ref().expect("created above");
+                                    // Interior seam: COLLAPSED at L3k — as
+                                    // above (same-typed handoffs; the raw
+                                    // seams DELETED, not accumulated).
+                                    batch.register_destination(
+                                        super::staging::StagingDestination::Image {
+                                            image: texture.image,
+                                            memory: texture.memory,
+                                            view: texture.view,
+                                        },
+                                    );
+                                }
+                                let texture = staged[index].as_ref().expect("created above");
+                                // The tile: a contiguous run of WHOLE rows
+                                // (the slice's grain is the row bytes).
+                                let row_start = (slice.byte_range.start / row_bytes) as u32;
+                                let rows = ((end - start) as u64 / row_bytes) as u32;
+                                let region = batch.stage(&asset.bytes[start..end])?;
+                                let first = slice.byte_range.start == 0;
+                                let last = slice.byte_range.end == texture_lens[index];
+                                batch.record_tiled_texture_copy(
+                                    super::staging::TiledTextureCopySpec {
+                                        // Interior seam: COLLAPSED at L3k —
+                                        // the texture's image face is this
+                                        // module's ffi currency now (same-typed
+                                        // handoff; the raw seam DELETED, not
+                                        // accumulated).
+                                        image: texture.image,
+                                        extent: ftypes::Extent3D {
+                                            width: asset.extent.width,
+                                            height: asset.extent.height,
+                                            depth: 1,
+                                        },
+                                        row_start,
+                                        rows,
+                                        region,
+                                        pre_barrier: first,
+                                        post_barrier: last,
+                                    },
+                                );
+                                // CA-01 fault knob: the just-created
+                                // texture exists (the ordinal selects).
+                                ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneTexture)?;
+                            }
                         }
                     }
-                }
-                // The chunk's ONE submit — INLINE (the region recycles
-                // before the next chunk's staging; the bounded
-                // per-chunk wait is the chunk arm's cost, the joint
-                // cap's price). T03 §3.3 per chunk: a stuck chunk's
-                // destinations move to its ticket's quarantine — the
-                // partial state below DETACHES them so this build's
-                // failure destroy never races the pending copies.
-                match batch.flush(FlushMode::InlineWait) {
-                    FlushDisposition::Completed => {}
-                    FlushDisposition::NotSubmitted(error) => return Err(error),
-                    FlushDisposition::SubmittedUnwaited { error, ticket } => {
-                        aggregate.push(ticket);
-                        if chunk_mesh {
-                            self.vertices = ftypes::Buffer::null();
-                            self.vertex_memory = ftypes::DeviceMemory::null();
+                    // The chunk's ONE submit — INLINE (the region recycles
+                    // before the next chunk's staging; the bounded
+                    // per-chunk wait is the chunk arm's cost, the joint
+                    // cap's price). T03 §3.3 per chunk: a stuck chunk's
+                    // destinations move to its ticket's quarantine — the
+                    // partial state below DETACHES them so this build's
+                    // failure destroy never races the pending copies.
+                    match batch.flush(FlushMode::InlineWait) {
+                        FlushDisposition::Completed => {}
+                        FlushDisposition::NotSubmitted(error) => return Err(error),
+                        FlushDisposition::SubmittedUnwaited { error, ticket } => {
+                            pending = true;
+                            aggregate.push(ticket);
+                            if chunk_mesh {
+                                self.vertices = ftypes::Buffer::null();
+                                self.vertex_memory = ftypes::DeviceMemory::null();
+                            }
+                            if chunk_indices {
+                                self.indices = None;
+                            }
+                            for index in chunk_textures {
+                                staged[index] = None;
+                            }
+                            return Err(error);
                         }
-                        if chunk_indices {
-                            self.indices = None;
-                        }
-                        for index in chunk_textures {
-                            staged[index] = None;
-                        }
-                        return Err(error);
+                        // Structurally impossible in InlineWait mode; the
+                        // defended arm tracks the ticket anyway.
+                        FlushDisposition::Deferred { ticket } => aggregate.push(ticket),
                     }
-                    // Structurally impossible in InlineWait mode; the
-                    // defended arm tracks the ticket anyway.
-                    FlushDisposition::Deferred { ticket } => aggregate.push(ticket),
                 }
+                for (identity, indices) in &groups {
+                    if adopted[indices[0]] {
+                        continue;
+                    }
+                    let original = indices[0];
+                    let texture = staged[original]
+                        .as_mut()
+                        .expect("the first identity index was staged");
+                    crate::residency::record_upload(
+                        ctx,
+                        *identity,
+                        texture,
+                        texture_lens[original],
+                    );
+                    for &duplicate in &indices[1..] {
+                        let texture = crate::residency::adopt(ctx, *identity)?
+                            .expect("the completed upload is resident");
+                        staged[duplicate] = Some(texture);
+                        adopted[duplicate] = true;
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                cleanup_chunked_textures(ctx, &mut staged, pending);
+                return Err(error);
             }
             self.textures = staged
                 .into_iter()
