@@ -7729,6 +7729,8 @@ mod tests {
     enum C2Offset {
         Origin,
         SceneShiftP40,
+        RootShiftP20,
+        RootShiftP40,
     }
 
     impl C2Offset {
@@ -7736,6 +7738,8 @@ mod tests {
             match self {
                 Self::Origin => "origin",
                 Self::SceneShiftP40 => "scene-shift-2p40",
+                Self::RootShiftP20 => "root-shift-2p20",
+                Self::RootShiftP40 => "root-shift-2p40",
             }
         }
     }
@@ -7743,6 +7747,7 @@ mod tests {
     /// The 2⁴⁰ unit and the lane's dyadic shift vector (exact at the
     /// class: every coordinate below lands on an exact grid point).
     const C2_UNIT_K: f32 = 1_099_511_627_776.0f32; // 2^40
+    const C2_ROOT_UNIT_K: f32 = 1_048_576.0f32; // 2^20: large, but not input-rounding-erased
     const C2_SHIFT: [f32; 3] = [1.0, -0.5, 0.25];
 
     /// The confirmation leg one cell carries: the analysis or pinned
@@ -7804,6 +7809,44 @@ mod tests {
                         *rotation,
                         *scale,
                     )
+                })
+                .collect();
+            if let C2Confirm::CorridorEntryPin = self.confirm {
+                self.confirm = C2Confirm::None;
+            }
+            self
+        }
+
+        /// Translate only root rows. Child and grandchild locals stay
+        /// invariant, isolating root-frame motion from whole-scene motion.
+        fn with_root_shift(self) -> Self {
+            self.with_root_shift_unit(C2_ROOT_UNIT_K, C2Offset::RootShiftP20, "root2p20")
+        }
+
+        /// The separate 2⁴⁰ input-rounding diagnostic. It is not a rule
+        /// census cell: large root coordinates can erase the source damage
+        /// before reconstruction, which must be reported as input rounding.
+        fn with_root_shift_p40(self) -> Self {
+            self.with_root_shift_unit(C2_UNIT_K, C2Offset::RootShiftP40, "root2p40")
+        }
+
+        fn with_root_shift_unit(mut self, unit: f32, offset: C2Offset, suffix: &str) -> Self {
+            self.offset = offset;
+            self.name = leaked(&format!("{}-at-{}", self.name, suffix));
+            self.spec = self
+                .spec
+                .iter()
+                .map(|(name, parent, translation, rotation, scale)| {
+                    let translation = if parent.is_none() {
+                        [
+                            translation[0] + unit * C2_SHIFT[0],
+                            translation[1] + unit * C2_SHIFT[1],
+                            translation[2] + unit * C2_SHIFT[2],
+                        ]
+                    } else {
+                        *translation
+                    };
+                    (*name, *parent, translation, *rotation, *scale)
                 })
                 .collect();
             if let C2Confirm::CorridorEntryPin = self.confirm {
@@ -7907,8 +7950,10 @@ mod tests {
                     // finding: the swing scales with the frame's unit —
                     // measured law·2⁴⁰ to 7 digits at the shifted frame).
                     let (target, slack) = match cell.offset {
-                        C2Offset::Origin => (law[2], 2e-3),
-                        C2Offset::SceneShiftP40 => (law[2] * C2_UNIT_K, 1e-5 * law[2] * C2_UNIT_K),
+                        C2Offset::Origin | C2Offset::RootShiftP20 => (law[2], 2e-3),
+                        C2Offset::SceneShiftP40 | C2Offset::RootShiftP40 => {
+                            (law[2] * C2_UNIT_K, 1e-5 * law[2] * C2_UNIT_K)
+                        }
                     };
                     assert!(
                         (member.position_abs - target).abs() < slack,
@@ -7916,7 +7961,7 @@ mod tests {
                          swing-law target {target:e} (the {} frame's own scale)",
                         cell.name,
                         member.position_abs,
-                        if matches!(cell.offset, C2Offset::Origin) {
+                        if matches!(cell.offset, C2Offset::Origin | C2Offset::RootShiftP20) {
                             "recorded"
                         } else {
                             "frame-scaled"
@@ -8027,9 +8072,9 @@ mod tests {
     /// corridor trio, the owner's amplifier, the offset grandchildren,
     /// the reflection and quarter-turn classes, the established
     /// pole-cell list, the (2,1,1)×45° boundary) so every figure stays
-    /// comparable against the frozen record. The origin band carries 21
-    /// cells; the shifted band mirrors every cell at the whole-scene
-    /// 2⁴⁰ frame.
+    /// comparable against the frozen record. The origin band carries the
+    /// 23 base cells; the root-only and whole-scene bands each mirror every
+    /// cell at their respective large-coordinate frame.
     fn c2_case_cells() -> Vec<C2Cell> {
         let mut cells: Vec<C2Cell> = Vec::new();
         // F1 — the uniform-power corridor (P): the study's uniform
@@ -8385,13 +8430,17 @@ mod tests {
             grandchild: None,
             confirm: C2Confirm::BoundaryFigures,
         });
-        // The WHOLE-SCENE 2⁴⁰ shift of every cell (the offset contrast:
-        // the frame slide vs the origin frame).
+        // The ROOT-ONLY and WHOLE-SCENE 2⁴⁰ shifts of every cell. Root-only
+        // moves root rows while child locals stay invariant; the whole-scene
+        // arm moves every local and remains the separate frame-slide control.
+        let root_shifted: Vec<C2Cell> =
+            cells.iter().cloned().map(C2Cell::with_root_shift).collect();
         let shifted: Vec<C2Cell> = cells
             .iter()
             .cloned()
             .map(C2Cell::with_scene_shift)
             .collect();
+        cells.extend(root_shifted);
         cells.extend(shifted);
         cells
     }
@@ -8408,10 +8457,14 @@ mod tests {
         let mut census = C2Census::default();
         let mut origin_cells = 0usize;
         let mut shifted_cells = 0usize;
+        let mut root_shifted_cells = 0usize;
         for cell in &cells {
             match cell.offset {
                 C2Offset::Origin => origin_cells += 1,
                 C2Offset::SceneShiftP40 => shifted_cells += 1,
+                C2Offset::RootShiftP20 => root_shifted_cells += 1,
+                // The 2⁴⁰ root diagnostic is deliberately outside this census.
+                C2Offset::RootShiftP40 => {}
             }
             let readings = c2_score_cell(cell, &mut census);
             println!(
@@ -8468,7 +8521,9 @@ mod tests {
                 census.false_accepts[index],
             );
         }
-        println!("TRSEXP-C2 TABLE cells: origin={origin_cells} scene-shift-2p40={shifted_cells}");
+        println!(
+            "TRSEXP-C2 TABLE cells: origin={origin_cells} scene-shift-2p40={shifted_cells} root-shift-2p20={root_shifted_cells}"
+        );
         // (a) The measurement's headline: NO rule passes genuine damage
         // (the owner-ordered same-scale damage must CATCH on every
         // candidate — a false accept is a stop-and-report finding, and
@@ -8503,7 +8558,10 @@ mod tests {
                 .find(|cell| cell.name == name)
                 .unwrap_or_else(|| panic!("the census names cell {name} — it exists"));
             assert!(
-                cell.offset == C2Offset::SceneShiftP40,
+                matches!(
+                    cell.offset,
+                    C2Offset::SceneShiftP40 | C2Offset::RootShiftP20
+                ),
                 "absolute-rule false refusal {name} sits at {} — the origin band must \
                  hold on every leg",
                 cell.offset.label()
@@ -8515,10 +8573,45 @@ mod tests {
             );
         }
         println!(
-            "TRSEXP-C2 TABLE DONE: {} cells ({origin_cells}+{shifted_cells}); \
+            "TRSEXP-C2 TABLE DONE: {} cells ({origin_cells}+{shifted_cells}+{root_shifted_cells}); \
              false-accepts=0 (contract); absolute false-refusals confined to the \
              large-offset artifact band",
             cells.len()
+        );
+
+        // Separate input-rounding diagnostic, outside the rule census. At
+        // 2⁴⁰ the root translation changes the source chord and can erase
+        // the original damage before reconstruction; that is input rounding,
+        // not a candidate rule falsely accepting a valid geometry.
+        let origin = cells
+            .iter()
+            .find(|cell| cell.name == "descendant-swing-plus-origin")
+            .expect("the genuine-damage origin cell exists")
+            .clone();
+        let rounded = origin.clone().with_root_shift_p40();
+        let reconstruct = |cell: &C2Cell| {
+            let objects = d3rec_scene(&cell.spec);
+            let mut tally = D3RecTally::default();
+            d3rec_reconstruct(
+                &objects,
+                (cell.reparent.0 + 1) as u64,
+                Some((cell.reparent.1 + 1) as u64),
+                &mut tally,
+            )
+            .expect("the diagnostic scene composes")
+        };
+        let before = reconstruct(&origin);
+        let after = reconstruct(&rounded);
+        let before_member = &before.members[1];
+        let after_member = &after.members[1];
+        assert!(before_member.position_abs > D3REC_ANCHOR);
+        assert_eq!(after_member.position_abs, 0.0);
+        assert_ne!(before_member.original_chord, after_member.original_chord);
+        println!(
+            "TRSEXP-C2 INPUT-ROUNDING origin-position={:e} root2p40-position={:e} source-chord-changed={}",
+            before_member.position_abs,
+            after_member.position_abs,
+            before_member.original_chord != after_member.original_chord
         );
     }
 
@@ -9279,6 +9372,117 @@ mod tests {
              the durable store and the panel untouched"
         );
     }
+    /// Test-only indexed forest used to compare affected-subtree traversal
+    /// with the exhaustive reconstruction. It is not a production index or
+    /// a live reparent semantics change.
+    struct IndexedForest {
+        children: std::collections::BTreeMap<u64, Vec<u64>>,
+        parents: std::collections::BTreeMap<u64, Option<u64>>,
+        build_parent_reads: usize,
+        traversal_queue_pops: usize,
+        child_checks: usize,
+        updates: usize,
+    }
+
+    impl IndexedForest {
+        fn new(objects: &[SceneObject]) -> Result<Self, String> {
+            let mut ids = std::collections::BTreeSet::new();
+            for object in objects {
+                if !ids.insert(object.id) {
+                    return Err("duplicate object id".into());
+                }
+            }
+            let mut children: std::collections::BTreeMap<u64, Vec<u64>> =
+                std::collections::BTreeMap::new();
+            let mut parents: std::collections::BTreeMap<u64, Option<u64>> =
+                std::collections::BTreeMap::new();
+            for object in objects {
+                if let Some(parent) = object.parent {
+                    if !ids.contains(&parent) {
+                        return Err("missing parent".into());
+                    }
+                    children.entry(parent).or_default().push(object.id);
+                }
+                parents.insert(object.id, object.parent);
+            }
+            for siblings in children.values_mut() {
+                siblings.sort_unstable();
+            }
+            Ok(Self {
+                children,
+                parents,
+                build_parent_reads: objects.len(),
+                traversal_queue_pops: 0,
+                child_checks: 0,
+                updates: 0,
+            })
+        }
+
+        /// Breadth-first affected set, canonicalized by `(depth, id)` to
+        /// match the exhaustive adoption pass order. A repeated visit is a
+        /// parent cycle; a missing root or parent is a typed test refusal.
+        fn subtree(&mut self, root: u64) -> Result<Vec<u64>, String> {
+            if !self.parents.contains_key(&root) {
+                return Err("unknown root".into());
+            }
+            let mut depths = std::collections::BTreeMap::new();
+            depths.insert(root, 0_u32);
+            let mut queue = std::collections::VecDeque::from([root]);
+            while let Some(parent) = queue.pop_front() {
+                self.traversal_queue_pops += 1;
+                let next_depth = depths[&parent] + 1;
+                if let Some(siblings) = self.children.get(&parent) {
+                    for &child in siblings {
+                        self.child_checks += 1;
+                        if depths.contains_key(&child) {
+                            return Err("parent cycle".into());
+                        }
+                        depths.insert(child, next_depth);
+                        queue.push_back(child);
+                    }
+                }
+            }
+            let mut members: Vec<(u32, u64)> =
+                depths.into_iter().map(|(id, depth)| (depth, id)).collect();
+            members.sort_by_key(|(depth, id)| (*depth, *id));
+            Ok(members.into_iter().map(|(_, id)| id).collect())
+        }
+
+        /// Maintain the index through a real parent mutation, including
+        /// missing-parent and cycle refusal before any edge changes.
+        fn set_parent(&mut self, id: u64, parent: Option<u64>) -> Result<(), String> {
+            if !self.parents.contains_key(&id) {
+                return Err("unknown object".into());
+            }
+            let old = self.parents[&id];
+            if let Some(new_parent) = parent {
+                if !self.parents.contains_key(&new_parent) {
+                    return Err("missing parent".into());
+                }
+                if new_parent == id || self.subtree(id)?.contains(&new_parent) {
+                    return Err("parent cycle".into());
+                }
+            }
+            if old == parent {
+                return Ok(());
+            }
+            if let Some(old) = old
+                && let Some(siblings) = self.children.get_mut(&old)
+            {
+                siblings.retain(|child| *child != id);
+            }
+            if let Some(new_parent) = parent {
+                self.children.entry(new_parent).or_default().push(id);
+                if let Some(siblings) = self.children.get_mut(&new_parent) {
+                    siblings.sort_unstable();
+                }
+            }
+            self.parents.insert(id, parent);
+            self.updates += 1;
+            Ok(())
+        }
+    }
+
     /// MEASUREMENT (LANE-C2 BATCH C — THE POPULATION SCAN, AGENTS
     /// PRIORITY 3): the bounded-composition claim's full evidence —
     /// parent-edge reads counted ALONGSIDE transform calls as the
@@ -9443,7 +9647,9 @@ mod tests {
         use std::time::Instant;
         for unrelated_count in [0usize, 512, 2048, 16384] {
             let objects = d3rec_scene(&affected(unrelated_count));
+            let mut indexed = IndexedForest::new(&objects).unwrap();
             let mut samples = Vec::with_capacity(32);
+            let mut indexed_samples = Vec::with_capacity(32);
             for _ in 0..32 {
                 let mut tally = D3RecTally::default();
                 let started = Instant::now();
@@ -9451,6 +9657,12 @@ mod tests {
                     .expect("the timing cell composes");
                 samples.push(started.elapsed().as_secs_f64() * 1e3);
                 std::hint::black_box(&outcome);
+                let indexed_started = Instant::now();
+                let indexed_members = indexed.subtree(3).unwrap();
+                indexed_samples.push(indexed_started.elapsed().as_secs_f64() * 1e3);
+                let expected_members: Vec<u64> =
+                    outcome.members.iter().map(|member| member.member).collect();
+                assert_eq!(indexed_members, expected_members);
             }
             samples.sort_by(|a, b| a.total_cmp(b));
             let median = samples[16];
@@ -9460,7 +9672,81 @@ mod tests {
                  p99={p99:.6}ms (32 samples; the slope across the ladder is the \
                  record — no assertion: environment noise is not the subject)",
             );
+            indexed_samples.sort_by(|a, b| a.total_cmp(b));
+            let indexed_median = indexed_samples[16];
+            let indexed_p99 = indexed_samples[(indexed_samples.len() - 1) * 99 / 100];
+            println!(
+                "TRSEXP-C2 INDEXED TIMING N={unrelated_count}: median={indexed_median:.6}ms \
+                 p99={indexed_p99:.6}ms; build-parent-reads={} traversal-queue-pops={} \
+                 child-checks={} updates={} (index build is O(N) once; affected traversal is separate)",
+                indexed.build_parent_reads,
+                indexed.traversal_queue_pops,
+                indexed.child_checks,
+                indexed.updates
+            );
         }
+        // Index maintenance through a real mutation, reopen and undo/redo,
+        // plus cycle and missing-parent refusal on disposable objects.
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let second = service
+            .create_object("Second".to_owned(), [0.0; 3])
+            .unwrap();
+        let child = service.create_object("Child".to_owned(), [0.0; 3]).unwrap();
+        let grandchild = service
+            .create_object("Grandchild".to_owned(), [0.0; 3])
+            .unwrap();
+        service.set_object_parent(child, Some(1)).unwrap();
+        service.set_object_parent(grandchild, Some(child)).unwrap();
+        let mut forest = IndexedForest::new(service.objects()).unwrap();
+        assert_eq!(forest.subtree(1).unwrap(), vec![1, child, grandchild]);
+        assert!(forest.set_parent(1, Some(child)).is_err());
+        assert_eq!(forest.subtree(1).unwrap(), vec![1, child, grandchild]);
+        service.set_object_parent(child, Some(second)).unwrap();
+        forest.set_parent(child, Some(second)).unwrap();
+        assert_eq!(
+            forest.subtree(second).unwrap(),
+            vec![second, child, grandchild]
+        );
+        assert_eq!(forest.subtree(1).unwrap(), vec![1]);
+        service.close().unwrap();
+
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        let mut reopened_forest = IndexedForest::new(reopened.objects()).unwrap();
+        assert_eq!(
+            reopened_forest.subtree(second).unwrap(),
+            vec![second, child, grandchild]
+        );
+        let step = reopened.undo().unwrap();
+        assert!(step.applied);
+        reopened_forest.set_parent(child, Some(1)).unwrap();
+        assert_eq!(
+            reopened_forest.subtree(1).unwrap(),
+            vec![1, child, grandchild]
+        );
+        let step = reopened.redo().unwrap();
+        assert!(step.applied);
+        reopened_forest.set_parent(child, Some(second)).unwrap();
+        assert_eq!(
+            reopened_forest.subtree(second).unwrap(),
+            vec![second, child, grandchild]
+        );
+        reopened.close().unwrap();
+
+        let mut cyclic = vec![SceneObject::default(), SceneObject::default()];
+        cyclic[0].id = 1;
+        cyclic[0].parent = Some(2);
+        cyclic[1].id = 2;
+        cyclic[1].parent = Some(1);
+        let mut cyclic_forest = IndexedForest::new(&cyclic).unwrap();
+        assert!(cyclic_forest.subtree(1).is_err());
+        let mut missing = vec![SceneObject::default()];
+        missing[0].id = 1;
+        missing[0].parent = Some(99);
+        assert!(IndexedForest::new(&missing).is_err());
+        fs::remove_dir_all(root).unwrap();
+
         println!(
             "TRSEXP-C2 POPULATION DONE: transform work flat ({expected_transform_calls} \
              calls, 5 unique ids at EVERY N); parent-edge reads 10 → 4106 → 32778 \
