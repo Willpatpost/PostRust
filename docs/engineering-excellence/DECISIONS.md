@@ -11547,3 +11547,23 @@ The authored scene moves from 16,140 triangles in 7 draws to 49,566
 in 9. Texture footprint is the first scaling concern. This is one static
 street and a different picture by design. No speedup, full-city budget,
 cross-device pixel equality or new hardware floor is inferred.
+
+## After Rain control-plane truth-up · 2026-12-21
+
+- #332 is merged at `a0bd3ee2b8c39b5d1cdbbe4e0f08a692a3ac9074` from
+  `e49f8fbea6e8ea4dfa03b84524c94b1064889b18`. Earlier OPEN sampler rows are
+  historical; the merged ordinary attach path selects `PerMaterialSamplers`.
+  This is not a new public compatibility promise.
+- #350 remains OPEN at `32c92db23fc07f8ae90f81972b8b3dd395d823db`, and
+  `codex/rain-street` is `5330a6b3de441abc8782c5ec81861fda55468b81`.
+  The composed `d5851b5e` candidate received independent REQUEST-CHANGES:
+  split pending-buffer ownership and post-submit quarantine, late-duplicate
+  attempt accounting, fail-closed pair validation, district fixture/visibility
+  evidence, stale control-plane records, the release comment, and the baked
+  atlas role. Corrections remain candidate work until reviewed and qualified.
+- The late-duplicate forensic history law is unchanged. A committed-only
+  history law or a new physical-attempt counter requires OWNER-RATIFICATION;
+  no history erasure, default residency flip, public renderer interface change,
+  import rollout, migration, purchase, or valuable-data action is authorized.
+- Pod Vulkan evidence is SOFTWARE lavapipe correctness/census evidence only.
+  Physical performance and visual sign-off remain owner-rig work.
