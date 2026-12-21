@@ -311,6 +311,15 @@ class PairIntegrityTests(unittest.TestCase):
         self.assert_refusal(missing_revision, "source revision")
         self.assert_refusal(missing_tree, "source tree")
 
+    def test_current_tree_alias_must_be_manifest_tree(self):
+        def alias(root):
+            mutate_records(
+                root,
+                lambda value: value.__setitem__("tree", value["source_revision"]),
+            )
+
+        self.assert_refusal(alias, "source tree")
+
     def test_estimator_witness_is_manual_nearest_rank_not_pooled(self):
         # n=4: p50 index=floor(3*.50+.5)=2 -> 30; p99 index=floor(3*.99+.5)=3 -> 40.
         self.assertEqual(SUMMARY.percentile([10, 20, 30, 40], 0.50), 30)

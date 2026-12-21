@@ -618,7 +618,9 @@ def _validate_raw_source_identity(record, manifest, label):
     for key in tree_keys:
         if key in record:
             _string(record[key], f"{label}/{key}")
-            if key == "tree":
+            # Historical raw-v1 records may carry either object ID in the
+            # legacy `tree` field; current raw-v2 must name the manifest tree.
+            if key == "tree" and not manifest["current"]:
                 _require(
                     record[key].lower()
                     in {value for value in (manifest.get("revision"), manifest.get("tree")) if value},
