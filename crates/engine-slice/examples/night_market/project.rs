@@ -402,6 +402,58 @@ pub fn check(
     Ok(renderer)
 }
 
+/// Author a disposable district project and return its stable object IDs.
+/// Every sign goes through the same registration and shared bind command
+/// used by the interactive and scripted sign flows.
+pub fn create_district(root: &Path, rows: usize) -> Result<(ProjectService, Vec<u64>)> {
+    if rows == 0 {
+        return Err("the district needs at least one row".into());
+    }
+    let mut project = ProjectService::create(root)?;
+    let font = GlyphAtlas::new();
+    let mut objects = Vec::with_capacity(rows * paint::SHOPS.len());
+    for row in 0..rows {
+        for lot in 0..paint::SHOPS.len() {
+            let object = project.create_object(
+                format!("District {row} stall {lot}"),
+                [8. * lot as f32, 0., row as f32 * 16.],
+            )?;
+            let source = market::district_sign(&font, row, lot);
+            let reference = publish(&project, source, &format!("District {row} {lot}"))?;
+            project.bind_sign(object, reference)?;
+            objects.push(object);
+        }
+    }
+    Ok((project, objects))
+}
+
+/// Resolve every district sign from the reopened project's active
+/// assignments, never from the authoring RAM or an original lot descriptor.
+pub fn load_district(
+    project: &ProjectService,
+    rows: usize,
+    objects: &[u64],
+) -> Result<SceneProgram> {
+    if objects.len() != rows * paint::SHOPS.len() {
+        return Err("district object count does not match its rows".into());
+    }
+    let mut signs = Vec::with_capacity(objects.len());
+    for &object in objects {
+        let (_, reference) = project
+            .active_sign(object)
+            .ok_or("missing or ambiguous district sign")?;
+        signs.push(project.read_cooked_texture(&reference)?.asset);
+    }
+    Ok(market::district_with_signs(rows, signs.into_iter()))
+}
+
+pub fn load_district_root(root: &Path, rows: usize, objects: &[u64]) -> Result<SceneProgram> {
+    let project = ProjectService::open(root)?;
+    let result = load_district(&project, rows, objects);
+    project.close()?;
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

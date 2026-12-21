@@ -38,6 +38,16 @@ fn camera(size: (u32, u32), view: View) -> FrameCamera {
 }
 
 fn draw(renderer: &mut Renderer, size: (u32, u32), view: View, wet: bool) -> FrameResult {
+    draw_with_post(renderer, size, view, wet, true)
+}
+
+fn draw_with_post(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    view: View,
+    wet: bool,
+    post: bool,
+) -> FrameResult {
     renderer
         .submit_frame(FrameSubmission {
             camera: camera(size, view),
@@ -53,7 +63,7 @@ fn draw(renderer: &mut Renderer, size: (u32, u32), view: View, wet: bool) -> Fra
                 population_snapshot: None,
                 population: None,
                 sky: None,
-                post: true,
+                post,
                 wet: wet.then_some(WetFrame { ripple: None }),
             }),
         })
@@ -113,6 +123,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "sqlite")]
     let mut capture_output = None;
     #[cfg(feature = "sqlite")]
+    let mut district_request = None;
+    #[cfg(feature = "sqlite")]
     let project_path = match args.as_slice() {
         [flag, dir] if flag == "--new-market" => return project::create(dir.as_ref()),
         [flag, dir] if flag == "--project" => Some(std::path::PathBuf::from(dir)),
@@ -126,6 +138,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             capture_output = Some(std::path::PathBuf::from(output));
             Some(std::path::PathBuf::from(project))
         }
+        [flag, rows] if flag == "--district" => {
+            let rows = rows
+                .parse::<usize>()
+                .map_err(|_| "--district requires a positive row count")?;
+            if rows == 0 {
+                return Err("--district requires a positive row count".into());
+            }
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!(
+                "night-market-district-{}-{rows}-{nonce}",
+                std::process::id()
+            ));
+            let (project, objects) = project::create_district(&root, rows)?;
+            project.close()?;
+            district_request = Some((root.clone(), rows, objects));
+            Some(root)
+        }
         _ => None,
     };
     let validation = match args.as_slice() {
@@ -135,6 +167,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [flag, _] if flag == "--check-market" => ValidationPreference::On,
         #[cfg(feature = "sqlite")]
         [flag, _, _] if flag == "--capture" => ValidationPreference::On,
+        #[cfg(feature = "sqlite")]
+        [flag, _] if flag == "--district" => ValidationPreference::On,
         [] => ValidationPreference::Auto,
         [b] if b == "--bench" => ValidationPreference::Off,
         [c, _] if c == "--check" => ValidationPreference::On,
@@ -144,7 +178,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             #[cfg(feature = "sqlite")]
             println!(
-                "--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs"
+                "--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
             );
             if args != ["--help"] {
                 std::process::exit(2);
@@ -155,7 +189,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let title =
         "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit";
     #[cfg(feature = "sqlite")]
-    let title = if capture_output.is_some() {
+    let title = if district_request.is_some() {
+        "Night Market    deterministic district measurement    Esc exit"
+    } else if capture_output.is_some() {
         "Night Market    capture current project sign    Esc exit"
     } else if project_path.is_some() {
         "Night Market    Tab change & save sign    Home stall 3    WASD move    Arrows look    Space reflections    Esc exit"
@@ -172,13 +208,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .expect("SDL window");
     #[cfg(feature = "sqlite")]
     let scene = match &project_path {
-        Some(path) => project::load(path)?,
+        Some(path) => {
+            if let Some((_, rows, objects)) = &district_request {
+                project::load_district_root(path, *rows, objects)?
+            } else {
+                project::load(path)?
+            }
+        }
         None => market::program(),
     };
     #[cfg(not(feature = "sqlite"))]
     let scene = market::program();
+    #[cfg(feature = "sqlite")]
+    let district_scene = district_request.as_ref().map(|_| scene.clone());
     let mut renderer = open_renderer(&app, validation, scene)?;
     match args.as_slice() {
+        #[cfg(feature = "sqlite")]
+        [flag, _] if flag == "--district" => {
+            let (root, rows, objects) = district_request.as_ref().unwrap();
+            renderer = rig::district(
+                &mut app,
+                renderer,
+                root,
+                *rows,
+                objects,
+                district_scene.as_ref().unwrap(),
+            )?
+        }
         #[cfg(feature = "sqlite")]
         [flag, _, _] if flag == "--capture" => {
             renderer = project::capture_project(

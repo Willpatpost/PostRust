@@ -1,10 +1,19 @@
 //! The checking and timing paths are separate to keep readback out of timings.
+#[cfg(feature = "sqlite")]
+use super::project;
 use super::{ENTRY, SIZE, View, camera, draw, paint::SHOPS};
 use engine_renderer::{
     CapturedFrame, Renderer,
     glyph_atlas::{ATLAS_WIDTH, GlyphAtlas},
 };
+#[cfg(feature = "sqlite")]
+use engine_renderer::{
+    SceneBounds,
+    scene_culling::{FrustumPlanes, aabb_intersects_frustum},
+};
 use engine_shell::ShellApp;
+#[cfg(feature = "sqlite")]
+use engine_slice::app::ProjectService;
 use engine_slice::math::percentile;
 use std::{io::Write, path::Path, time::Instant};
 
@@ -188,4 +197,300 @@ pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
             );
         }
     }
+}
+
+#[cfg(feature = "sqlite")]
+fn district_view(row: usize, lot: usize) -> View {
+    View {
+        x: 8. * lot as f32,
+        z: row as f32 * 16. + 6.,
+        yaw: 0.,
+        pitch: 0.1,
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn capture_district(
+    app: &mut ShellApp,
+    renderer: &mut Renderer,
+    view: View,
+) -> Result<CapturedFrame, Box<dyn std::error::Error>> {
+    let _ = app.frame();
+    renderer.request_frame_capture()?;
+    if !super::draw_with_post(renderer, SIZE, view, false, false).presented {
+        return Err("district frame did not present".into());
+    }
+    let pixels = renderer
+        .take_frame_capture()?
+        .ok_or("missing district capture")?;
+    assert_eq!((pixels.width, pixels.height), SIZE);
+    Ok(pixels)
+}
+
+#[cfg(feature = "sqlite")]
+fn peak_rss_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        line.strip_prefix("VmHWM:")?
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .ok()
+    })
+}
+
+#[cfg(feature = "sqlite")]
+fn json_peak(peak: Option<u64>) -> String {
+    peak.map_or_else(|| "null".to_owned(), |value| value.to_string())
+}
+
+/// CPU-side visibility for one attached mesh range. The ground range is
+/// always retained; other ranges use their world-space bounds and the
+/// renderer's conservative AABB/frustum test. In particular, this does not
+/// require an AABB corner to land inside the image: a range that straddles
+/// the frustum remains visible.
+#[cfg(feature = "sqlite")]
+fn district_range_visible(
+    scene: &engine_renderer::SceneProgram,
+    frustum: &FrustumPlanes,
+    index: usize,
+) -> bool {
+    if index == 0 {
+        return true;
+    }
+    let range = &scene.mesh.draws[index];
+    if range.is_empty() {
+        return false;
+    }
+    let mut bounds = SceneBounds {
+        min: [f32::INFINITY; 3],
+        max: [f32::NEG_INFINITY; 3],
+    };
+    for vertex in &scene.mesh.vertices[range.start as usize..range.end as usize] {
+        for axis in 0..3 {
+            bounds.min[axis] = bounds.min[axis].min(vertex.pos[axis]);
+            bounds.max[axis] = bounds.max[axis].max(vertex.pos[axis]);
+        }
+    }
+    aabb_intersects_frustum(&bounds, frustum)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize, usize) {
+    let frustum = FrustumPlanes::from_view_proj(&camera(SIZE, view).view_proj);
+    let mut visible_draws = 0;
+    let mut visible_triangles = 0;
+    for (index, range) in scene.mesh.draws.iter().enumerate() {
+        if district_range_visible(scene, &frustum, index) {
+            visible_draws += 1;
+            visible_triangles += (range.end - range.start) as usize / 3;
+        }
+    }
+    (visible_draws, visible_triangles)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_sign_draw(row: usize, lot: usize) -> usize {
+    // The ground is draw zero, followed by row-major sign quads.
+    1 + row * SHOPS.len() + lot
+}
+
+/// A close frontal pose for the neighbour, with the edited sign outside the
+/// frustum. Check both range conditions here so a future geometry or camera
+/// change cannot silently turn the neighbour capture into a vacuous control.
+#[cfg(feature = "sqlite")]
+fn district_isolated_neighbour_view(
+    scene: &engine_renderer::SceneProgram,
+    edit_row: usize,
+    edit_lot: usize,
+    neighbour_lot: usize,
+) -> View {
+    let view = View {
+        x: 8. * neighbour_lot as f32,
+        z: edit_row as f32 * 16. + 4.,
+        yaw: 0.,
+        pitch: 0.24,
+    };
+    let frustum = FrustumPlanes::from_view_proj(&camera(SIZE, view).view_proj);
+    let target = district_sign_draw(edit_row, edit_lot);
+    let neighbour = district_sign_draw(edit_row, neighbour_lot);
+    assert!(
+        district_range_visible(scene, &frustum, neighbour),
+        "the neighbouring sign is not visible in its isolation pose"
+    );
+    assert!(
+        !district_range_visible(scene, &frustum, target),
+        "the edited target sign remains visible in the neighbour isolation pose"
+    );
+    view
+}
+
+/// Measure a deterministic district through the real project-backed sign
+/// command. Visibility transitions are reported separately from renderer
+/// LOD: this renderer exposes no geometry-LOD transition counter.
+#[cfg(feature = "sqlite")]
+pub fn district(
+    app: &mut ShellApp,
+    mut renderer: Renderer,
+    root: &Path,
+    rows: usize,
+    objects: &[u64],
+    scene: &engine_renderer::SceneProgram,
+) -> Result<Renderer, Box<dyn std::error::Error>> {
+    let outcome = (|| -> Result<Renderer, Box<dyn std::error::Error>> {
+        assert_eq!(objects.len(), rows * SHOPS.len());
+        if rows == 1 {
+            let reference = super::market::district(1);
+            assert_eq!(reference.mesh.draws.len(), 7);
+        }
+        let edit_row = 0;
+        let edit_lot = 2;
+        let edit_index = edit_row * SHOPS.len() + edit_lot;
+        let donor_index = if rows == 1 {
+            3
+        } else {
+            (rows - 1) * SHOPS.len() + edit_lot
+        };
+        let target_view = district_view(edit_row, edit_lot);
+        let neighbour_lot = (edit_lot + 1) % SHOPS.len();
+        let neighbour_view =
+            district_isolated_neighbour_view(scene, edit_row, edit_lot, neighbour_lot);
+
+        let views = [
+            ("stationary", ENTRY),
+            (
+                "travel",
+                View {
+                    x: ENTRY.x + 4.,
+                    ..ENTRY
+                },
+            ),
+            ("backtrack", ENTRY),
+            ("teleport", target_view),
+        ];
+        let mut view_records = String::from("[");
+        let mut previous_signature = None;
+        let mut visibility_transitions = 0;
+        for (index, (name, view)) in views.into_iter().enumerate() {
+            let result = super::draw_with_post(&mut renderer, SIZE, view, false, false);
+            assert!(result.presented, "district view {name} presents");
+            let geometry = result.geometry;
+            let allocations = renderer.allocations();
+            let (visible_draws, visible_triangles) = district_visible(scene, view);
+            let signature = (visible_draws, visible_triangles);
+            if previous_signature.is_some_and(|previous| previous != signature) {
+                visibility_transitions += 1;
+            }
+            previous_signature = Some(signature);
+            if index > 0 {
+                view_records.push(',');
+            }
+            view_records.push_str(&format!(
+                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
+                scene.mesh.draws.len(),
+                scene.mesh.vertices.len() / 3,
+                visible_draws,
+                visible_triangles,
+                geometry.uploaded_bytes,
+                allocations.texture_bytes,
+                allocations.texture_memory,
+                allocations.upload_submits,
+                json_peak(peak_rss_kib())
+            ));
+        }
+        view_records.push(']');
+
+        let before = capture_district(app, &mut renderer, target_view)?;
+        let before_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
+        let before_allocations = renderer.allocations();
+        let mut project = ProjectService::open(root)?;
+        let target = objects[edit_index];
+        let donor = objects[donor_index];
+        let (_, new_sign) = project
+            .active_sign(donor)
+            .ok_or("district donor has no active sign")?;
+        let (_, old_sign) = project
+            .active_sign(target)
+            .ok_or("district target has no active sign")?;
+        assert_ne!(new_sign, old_sign, "the district edit must change identity");
+        project.bind_sign(target, new_sign)?;
+        project.close()?;
+        let program = project::load_district_root(root, rows, objects)?;
+        renderer
+            .attach_program_experimental(
+                program,
+                engine_renderer::ExperimentalScenePolicy::PerMaterialSamplers,
+            )
+            .map_err(|error| format!("Saved. Display refresh failed. {error}"))?;
+        let after = capture_district(app, &mut renderer, target_view)?;
+        let after_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
+        let changed = |before: &CapturedFrame, after: &CapturedFrame| {
+            before
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(after.bytes.as_chunks::<4>().0.iter())
+                .filter(|(before, after)| before != after)
+                .count()
+        };
+        let changed_pixels = changed(&before, &after);
+        let neighbour_changed_pixels = changed(&before_neighbour, &after_neighbour);
+        assert!(changed_pixels > 0, "the edited sign must change pixels");
+        assert_eq!(
+            neighbour_changed_pixels, 0,
+            "the neighbouring sign must stay isolated"
+        );
+        let after_allocations = renderer.allocations();
+
+        let validation = if renderer.stats().validation_active {
+            engine_renderer::ValidationPreference::On
+        } else {
+            engine_renderer::ValidationPreference::Off
+        };
+        drop(renderer);
+        let program = project::load_district_root(root, rows, objects)?;
+        renderer = super::open_renderer(app, validation, program)?;
+        let cold = capture_district(app, &mut renderer, target_view)?;
+        assert!(
+            after.bytes == cold.bytes,
+            "fresh renderer must reproduce the edit"
+        );
+        let edit_record = format!(
+            "{{\"target\":{},\"donor\":{},\"old_sign\":\"{}\",\"new_sign\":\"{}\",\"changed_pixels\":{},\"neighbour_changed_pixels\":{},\"before_texture_bytes\":{},\"after_texture_bytes\":{},\"before_texture_memory\":{},\"after_texture_memory\":{},\"before_upload_submits\":{},\"after_upload_submits\":{},\"cold_match\":true,\"validation_errors\":{}}}",
+            target,
+            donor,
+            old_sign.hash.hex(),
+            new_sign.hash.hex(),
+            changed_pixels,
+            neighbour_changed_pixels,
+            before_allocations.texture_bytes,
+            after_allocations.texture_bytes,
+            before_allocations.texture_memory,
+            after_allocations.texture_memory,
+            before_allocations.upload_submits,
+            after_allocations.upload_submits,
+            renderer.stats().validation_errors
+        );
+        let result = format!(
+            "{{\"rows\":{rows},\"visibility_transitions\":{visibility_transitions},\"views\":{view_records},\"edit\":{edit_record}}}"
+        );
+        if let Some(directory) = std::env::var_os("DISTRICT_EVIDENCE_DIR") {
+            let directory = std::path::PathBuf::from(directory);
+            std::fs::create_dir_all(&directory)?;
+            save(&directory, "before", &before);
+            save(&directory, "after", &after);
+            save(&directory, "before-neighbour", &before_neighbour);
+            save(&directory, "after-neighbour", &after_neighbour);
+            save(&directory, "cold", &cold);
+            std::fs::write(directory.join("result.json"), result.clone())?;
+        }
+        println!("DISTRICT_RESULT {result}");
+        Ok(renderer)
+    })();
+    if outcome.is_ok() {
+        std::fs::remove_dir_all(root)?;
+    }
+    outcome
 }

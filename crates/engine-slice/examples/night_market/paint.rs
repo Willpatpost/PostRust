@@ -58,7 +58,7 @@ pub fn pulse(font: &GlyphAtlas) -> TextureAsset {
     face(font, SHOPS.len(), "PULSE", "SYNTH LAB", [248, 47, 138])
 }
 
-fn face(font: &GlyphAtlas, lot: usize, name: &str, kind: &str, accent: Rgb) -> TextureAsset {
+pub fn face(font: &GlyphAtlas, lot: usize, name: &str, kind: &str, accent: Rgb) -> TextureAsset {
     let mut pixels = Vec::with_capacity(512 * 96 * 4);
     for y in 0_u32..96 {
         for x in 0_u32..512 {

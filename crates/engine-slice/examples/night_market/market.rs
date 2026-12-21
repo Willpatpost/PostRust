@@ -1,7 +1,7 @@
 //! Forty metres of shopfronts. All small props share one palette draw.
 use crate::paint::{self, Rgb, SHOPS, noise};
 use engine_renderer::{
-    GroundPlan, GroundRole, LitVertex, SceneBounds, SceneMesh, SceneProgram,
+    GroundPlan, GroundRole, LitVertex, SceneBounds, SceneMesh, SceneProgram, TextureAsset,
     glyph_atlas::GlyphAtlas, lit_scene::Material, textures::TextureRole,
 };
 
@@ -335,5 +335,151 @@ pub fn with_signs(
             max: [92., 71., 37.],
         },
         ground,
+    }
+}
+
+/// One deterministic sign for a district row and lot. Every third shop
+/// repeats an original identity; the others receive unique lettering.
+pub fn district_sign(font: &GlyphAtlas, row: usize, lot: usize) -> TextureAsset {
+    if (row + lot).is_multiple_of(3) {
+        paint::sign(font, (row + lot) % SHOPS.len())
+    } else {
+        let name = format!("R{row} L{lot}");
+        paint::face(font, lot, &name, "DISTRICT", SHOPS[lot].2)
+    }
+}
+
+/// The single-row reference is the original program byte-for-byte. Larger
+/// districts use the same procedural shop geometry and palette with rows
+/// translated along Z, leaving the first row as the fixed visible control.
+pub fn district(rows: usize) -> SceneProgram {
+    assert!(rows > 0, "the district needs at least one row");
+    if rows == 1 {
+        return program();
+    }
+    let font = GlyphAtlas::new();
+    let signs = (0..rows * SHOPS.len())
+        .map(|index| district_sign(&font, index / SHOPS.len(), index % SHOPS.len()));
+    district_with_signs(rows, signs)
+}
+
+/// Build a district from already authored sign assets. The caller owns
+/// identity and persistence; this function only composes geometry.
+pub fn district_with_signs(
+    rows: usize,
+    signs: impl ExactSizeIterator<Item = TextureAsset>,
+) -> SceneProgram {
+    assert!(rows > 0, "the district needs at least one row");
+    let signs: Vec<TextureAsset> = signs.collect();
+    assert_eq!(signs.len(), rows * SHOPS.len());
+    let far = 24. + rows as f32 * 16.;
+    let mut vertices = Vec::new();
+    quad(
+        &mut vertices,
+        [
+            [-52., 0., far],
+            [84., 0., far],
+            [84., 0., 0.],
+            [-52., 0., 0.],
+        ],
+        [0., 1., 0.],
+        [[0., 2.], [17., 2.], [17., 0.], [0., 0.]],
+    );
+    let mut draws = Vec::with_capacity(1 + rows * SHOPS.len() * 2);
+    draws.push(0..6);
+    let mut textures = vec![paint::paving()];
+    let mut blocks = Blocks::default();
+    let mut block_ranges = Vec::with_capacity(rows * SHOPS.len());
+    for row in 0..rows {
+        let z = row as f32 * 16.;
+        for (lot, &(_, _, accent)) in SHOPS.iter().enumerate() {
+            let x = lot as f32 * 8.;
+            let first = blocks.vertices.len();
+            blocks.shop(lot, x, accent);
+            for vertex in &mut blocks.vertices[first..] {
+                vertex.pos[2] += z;
+            }
+            block_ranges.push((first, blocks.vertices.len()));
+            let start = vertices.len() as u32;
+            quad(
+                &mut vertices,
+                [
+                    [x - 3.55, 3.01, z + 0.28],
+                    [x + 3.55, 3.01, z + 0.28],
+                    [x + 3.55, 4.33, z + 0.28],
+                    [x - 3.55, 4.33, z + 0.28],
+                ],
+                [0., 0., 1.],
+                [[0., 1.], [1., 1.], [1., 0.], [0., 0.]],
+            );
+            draws.push(start..vertices.len() as u32);
+            textures.push(signs[row * SHOPS.len() + lot].clone());
+        }
+    }
+    let start = vertices.len() as u32;
+    vertices.extend(blocks.vertices);
+    assert!(blocks.colors.len() <= 256);
+    blocks.colors.resize(256, IRON);
+    let mut palette = paint::texture(
+        256,
+        1,
+        blocks
+            .colors
+            .into_iter()
+            .flat_map(|[r, g, b]| [r, g, b, 255])
+            .collect(),
+    );
+    palette.role = TextureRole::PixelArt;
+    for (first, last) in block_ranges {
+        draws.push(start + first as u32..start + last as u32);
+        textures.push(palette.clone());
+    }
+    let mut roles = draws.iter().enumerate().map(|(i, range)| GroundRole {
+        primitive: i as u32,
+        range: range.clone(),
+    });
+    let ground = Some(GroundPlan {
+        receiver: roles.next().unwrap(),
+        receiver_plane_y: 0.,
+        reflected: roles.collect(),
+    });
+    SceneProgram {
+        indexed: None,
+        materials: (0..textures.len() as u32)
+            .map(|texture| Material {
+                texture,
+                specular: [0.; 3],
+                shininess: 4,
+            })
+            .collect(),
+        mesh: SceneMesh { vertices, draws },
+        textures,
+        bounds: SceneBounds {
+            min: [-60., -1., -27.],
+            max: [92., 71., far + 13.],
+        },
+        ground,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_row_district_is_the_original_reference() {
+        let expected = program();
+        let actual = district(1);
+        assert_eq!(actual.mesh.vertices, expected.mesh.vertices);
+        assert_eq!(actual.mesh.draws, expected.mesh.draws);
+        assert_eq!(actual.materials.len(), expected.materials.len());
+        assert_eq!(actual.textures.len(), expected.textures.len());
+        for (actual, expected) in actual.textures.iter().zip(&expected.textures) {
+            assert_eq!(actual.bytes, expected.bytes);
+            assert_eq!(actual.extent.width, expected.extent.width);
+            assert_eq!(actual.extent.height, expected.extent.height);
+        }
+        assert_eq!(actual.bounds.min, expected.bounds.min);
+        assert_eq!(actual.bounds.max, expected.bounds.max);
     }
 }
