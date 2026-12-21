@@ -721,10 +721,9 @@ impl Texture {
                 // PENDING.
                 match batch.flush(FlushMode::InlineWait) {
                     FlushDisposition::Completed => Ok(texture),
-                    // Nothing pending references the destination (the
-                    // submit failed, or the wait proved completion
-                    // before a poll surfaced device health): today's
-                    // destroy is correct.
+                    // No submission was successfully made, so no
+                    // pending copy references the destination and the
+                    // partial texture can be destroyed.
                     FlushDisposition::NotSubmitted(error) => {
                         // The partial texture must not survive its
                         // never-submitted upload.
@@ -1053,6 +1052,7 @@ impl Texture {
                 image: texture.image,
                 memory: texture.memory,
                 view: texture.view,
+                identity: texture.identity,
             });
             Ok(())
         })();
@@ -1838,6 +1838,7 @@ impl Texture {
                 image: texture.image,
                 memory: texture.memory,
                 view: texture.view,
+                identity: texture.identity,
             });
             Ok(())
         })();

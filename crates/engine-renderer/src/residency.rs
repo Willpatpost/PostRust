@@ -629,6 +629,18 @@ pub(crate) fn release(ctx: &crate::vulkan::VulkanContext, texture: &Texture) -> 
     let Some(identity) = texture.identity else {
         return Release::Raw;
     };
+    release_identity(ctx, identity)
+}
+
+/// Release one identity's owner reference without choosing a raw
+/// device destroy. The staging quarantine uses this when it owns the
+/// raw handles; the texture module's ordinary destroy path retains the
+/// same decision and performs the raw release when this returns Raw or
+/// Evicted.
+pub(crate) fn release_identity(
+    ctx: &crate::vulkan::VulkanContext,
+    identity: TextureIdentity,
+) -> Release {
     let Some(state) = ctx.residency_state() else {
         return Release::Raw;
     };

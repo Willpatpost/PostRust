@@ -460,15 +460,15 @@ impl UploadTicketAggregate {
 ///   inline wait succeeded): the caller owns its destinations.
 /// - [`Self::Deferred`] — submitted, the wait lands at the caller's
 ///   drain; `ticket` is the batch's identity for readiness tracking.
-/// - [`Self::NotSubmitted`] — nothing PENDING references the batch's
-///   destinations (the begin/end/fence/submit steps failed — a failed
-///   `queue_submit` attaches nothing; or the wait proved completion
-///   and a later poll surfaced device health): the caller's own
-///   partial-failure destroy is legal.
+/// - [`Self::NotSubmitted`] — no submission was successfully made:
+///   the begin/end/fence/submit steps failed before `queue_submit`.
+///   It never means a post-submit wait or poll error; the caller's own
+///   partial-failure destroy is legal only on this pre-submit arm.
 /// - [`Self::SubmittedUnwaited`] — the batch IS in flight under
-///   `ticket`: a timeout is NOT completion; the caller must NOT
-///   destroy destinations created beside the batch (T03's
-///   in-flight-destination rule — the quarantine owns them).
+///   `ticket`: a timeout is NOT completion, and every later wait/poll
+///   error preserves the same rule. The caller must NOT destroy the
+///   exact destinations touched by the batch (T03's in-flight-destination
+///   rule — the quarantine owns them).
 #[derive(Clone, PartialEq)]
 pub(crate) enum FlushDisposition {
     Completed,
@@ -479,6 +479,10 @@ pub(crate) enum FlushDisposition {
     SubmittedUnwaited {
         error: RendererError,
         ticket: UploadTicket,
+        /// The exact destinations moved to this ticket's quarantine.
+        /// Callers detach those handles from their partial state; every
+        /// other staged resource remains theirs to release.
+        destinations: Vec<StagingDestination>,
     },
 }
 
@@ -491,7 +495,7 @@ pub(crate) enum FlushDisposition {
 /// then FORBIDDEN to destroy it — the textures.rs:41–48 hazard's
 /// rule); released when the ticket completes (the drain's sweep) or
 /// at the teardown's classified idle.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) enum StagingDestination {
     Buffer {
         buffer: types::Buffer,
@@ -501,18 +505,89 @@ pub(crate) enum StagingDestination {
         image: types::Image,
         memory: types::DeviceMemory,
         view: types::ImageView,
+        /// Residency identity when the image already has live owners.
+        /// Quarantine releases that owner through the residency ledger;
+        /// raw identity-less images retain the landed raw-release law.
+        identity: Option<crate::residency::TextureIdentity>,
     },
 }
 
 impl StagingDestination {
+    /// Whether two registrations name the same device objects. A tiled
+    /// image can be registered once per slice; quarantine must release
+    /// those handles once, not once per slice.
+    fn same_handles(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Buffer { buffer, memory },
+                Self::Buffer {
+                    buffer: other_buffer,
+                    memory: other_memory,
+                },
+            ) => buffer == other_buffer && memory == other_memory,
+            (
+                Self::Image {
+                    image,
+                    memory,
+                    view,
+                    ..
+                },
+                Self::Image {
+                    image: other_image,
+                    memory: other_memory,
+                    view: other_view,
+                    ..
+                },
+            ) => image == other_image && memory == other_memory && view == other_view,
+            _ => false,
+        }
+    }
+
+    fn identity(&self) -> Option<crate::residency::TextureIdentity> {
+        match self {
+            Self::Buffer { .. } => None,
+            Self::Image { identity, .. } => *identity,
+        }
+    }
+
+    /// Append one owner registration, collapsing repeated slices that
+    /// name the same device objects. The caller retains the first
+    /// registration's identity; conflicting identities are a bug.
+    fn push_unique(destinations: &mut Vec<Self>, destination: Self) {
+        if let Some(existing) = destinations
+            .iter()
+            .find(|existing| existing.same_handles(&destination))
+        {
+            debug_assert_eq!(
+                existing.identity(),
+                destination.identity(),
+                "the same device image cannot carry two residency identities"
+            );
+            return;
+        }
+        destinations.push(destination);
+    }
+
     /// Releases the destination's handles. SAFETY/legality: the
     /// owning ticket's fence signaled (the drain sweep proved it) or
     /// the teardown's classified idle completed (or was
     /// loss-abandoned) — no pending submission reads these handles.
     /// Null handles (a caller's partial state) are no-ops per the
-    /// spec's destroy semantics.
+    /// spec's destroy semantics. An identity-bearing image releases
+    /// its residency reference first; another live owner keeps the
+    /// device objects alive until that owner's own release.
     fn release(self, ctx: &VulkanContext) {
-        // The wrappers carry the unsafe inside; the legality contract
+        let destroy_device_objects = match self.identity() {
+            Some(identity) => matches!(
+                crate::residency::release_identity(ctx, identity),
+                crate::residency::Release::Raw | crate::residency::Release::Evicted
+            ),
+            None => true,
+        };
+        if !destroy_device_objects {
+            return;
+        }
+        // The wrappers carry the unsafe inside: the legality contract
         // above is the caller's: the owning ticket's fence signaled or
         // the teardown's classified idle completed, so no pending
         // submission reads these handles; null entries are no-ops.
@@ -525,6 +600,7 @@ impl StagingDestination {
                 image,
                 memory,
                 view,
+                ..
             } => {
                 ctx.ffi_device().destroy_image_view(view);
                 ctx.ffi_device().destroy_image(image);
@@ -538,10 +614,9 @@ impl StagingDestination {
 /// whose inline wait failed (T03 §3.3) — retained until the ticket
 /// completes, never destroyed by the abandoning caller.
 struct QuarantinedUpload {
-    /// The upload's identity (diagnostic: the landed sweep releases
-    /// at FULL drain/teardown, where every ticket completed — a
-    /// future per-ticket streaming sweep reads this).
-    #[allow(dead_code)]
+    /// The submitted batch's identity, retained even with an empty
+    /// destination list. Full drain checks that this ticket is no
+    /// longer in the in-flight prefix before releasing the destinations.
     ticket: UploadTicket,
     destinations: Vec<StagingDestination>,
 }
@@ -806,6 +881,13 @@ impl StagingPool {
         // now, so their handles release (the abandoning callers
         // never destroyed them; this is their single release).
         for quarantined in self.quarantine.drain(..) {
+            debug_assert!(
+                !self
+                    .in_flight
+                    .iter()
+                    .any(|entry| entry.batch == quarantined.ticket.batch),
+                "a quarantined ticket cannot still be in flight after a full drain"
+            );
             for destination in quarantined.destinations {
                 destination.release(ctx);
             }
@@ -979,9 +1061,9 @@ pub(crate) struct StagingBatch<'a> {
     /// The bump frontier at begin — the abort rollback point.
     start: types::DeviceSize,
     records: Vec<StagingRecord>,
-    /// T03 §3.3: the destinations created beside this batch (the
-    /// pooled helpers register them as they create) — moved to the
-    /// ticket's quarantine by the flush's `SubmittedUnwaited` arm;
+    /// T03 §3.3: the destinations touched by this batch, including
+    /// shared mesh/index/image handles registered by later slices —
+    /// moved to the ticket's quarantine by every post-submit error;
     /// discarded on every other disposition (the caller owns them).
     destinations: Vec<StagingDestination>,
     closed: bool,
@@ -1047,15 +1129,15 @@ impl<'a> StagingBatch<'a> {
         Ok(StagedRegion { offset, len })
     }
 
-    /// T03 §3.3: registers a DESTINATION created beside this batch —
-    /// the raw handles of a resource the batch's copies write. On
-    /// the flush's `SubmittedUnwaited` arm the registration moves to
-    /// the ticket's quarantine (the caller is then forbidden to
-    /// destroy the handles: a submitted copy may still reference
-    /// them); on every other disposition the registration is
-    /// discarded (the caller owns the destination).
+    /// T03 §3.3: registers a DESTINATION touched by this batch — the
+    /// raw handles of a resource the batch's copies write, including a
+    /// handle first created by an earlier chunk. On every post-submit
+    /// error the registration moves to the ticket's quarantine (the
+    /// caller is then forbidden to destroy the handles: a submitted copy
+    /// may still reference them); on every other disposition the
+    /// registration is discarded (the caller owns the destination).
     pub(crate) fn register_destination(&mut self, destination: StagingDestination) {
-        self.destinations.push(destination);
+        StagingDestination::push_unique(&mut self.destinations, destination);
     }
 
     /// Records one whole-region buffer copy (the per-object helper's
@@ -1212,6 +1294,32 @@ impl<'a> StagingBatch<'a> {
         let mut pool = self.ctx.staging.borrow_mut();
         let needed_end = self.start + total_bytes as types::DeviceSize;
         pool.ensure_space(self.ctx, needed_end)
+    }
+
+    /// Preserve a successfully submitted batch and transfer its exact
+    /// destination set to quarantine. Every error after `queue_submit`
+    /// uses this path: `NotSubmitted` is reserved for failures before a
+    /// successful submit. The returned vector lets the caller detach
+    /// precisely the handles whose ownership moved to the pool.
+    fn quarantine_submission(
+        &mut self,
+        pool: &mut StagingPool,
+        ticket: UploadTicket,
+        error: RendererError,
+    ) -> FlushDisposition {
+        let destinations = std::mem::take(&mut self.destinations);
+        // Keep even an empty destination list: the ticket is the
+        // reconciliation marker for a submitted batch, not merely a
+        // container for handles.
+        pool.quarantine.push(QuarantinedUpload {
+            ticket,
+            destinations: destinations.clone(),
+        });
+        FlushDisposition::SubmittedUnwaited {
+            error,
+            ticket,
+            destinations,
+        }
     }
 
     /// Executes the replay log ONCE — one command buffer, ONE queue
@@ -1427,13 +1535,13 @@ impl<'a> StagingBatch<'a> {
                         // fences). T16 §5.2: the retire poll is now
                         // CLASSIFIED — a loss or poll error at an
                         // EARLIER entry's fence surfaces typed (never
-                        // masked); THIS batch's wait already proved
-                        // its own completion, so nothing pending
-                        // references the caller's destinations and
-                        // the error rides the NotSubmitted contract.
+                        // masked). Even though this batch's own wait
+                        // proved completion, an earlier pending batch can
+                        // share its destinations, so the exact set is
+                        // quarantined rather than destroyed.
                         match pool.retire_signaled(self.ctx) {
                             Ok(()) => FlushDisposition::Completed,
-                            Err(error) => FlushDisposition::NotSubmitted(error),
+                            Err(error) => self.quarantine_submission(&mut pool, ticket, error),
                         }
                     }
                     Err(types::Result::TIMEOUT) => {
@@ -1460,59 +1568,42 @@ impl<'a> StagingBatch<'a> {
                                 self.ctx.record_upload_submit(wait_started.elapsed());
                                 match pool.retire_signaled(self.ctx) {
                                     Ok(()) => FlushDisposition::Completed,
-                                    Err(error) => FlushDisposition::NotSubmitted(error),
+                                    Err(error) => {
+                                        self.quarantine_submission(&mut pool, ticket, error)
+                                    }
                                 }
                             }
-                            FenceTimeoutClass::Stuck => {
-                                // T03 §3.3: the destinations created
-                                // beside this batch move to the
-                                // ticket's QUARANTINE — the caller is
-                                // forbidden to destroy them (a
-                                // submitted copy may still reference
-                                // them; a timeout is not completion).
-                                let destinations = std::mem::take(&mut self.destinations);
-                                if !destinations.is_empty() {
-                                    pool.quarantine.push(QuarantinedUpload {
-                                        ticket,
-                                        destinations,
-                                    });
-                                }
-                                FlushDisposition::SubmittedUnwaited {
-                                    error: RendererError::Vulkan(format!(
-                                        "staging upload: fence wait timed out after {} ns \
+                            FenceTimeoutClass::Stuck => self.quarantine_submission(
+                                &mut pool,
+                                ticket,
+                                RendererError::Vulkan(format!(
+                                    "staging upload: fence wait timed out after {} ns \
                                          (a stuck upload submission; constructing a fresh \
                                          renderer is the supported path)",
-                                        super::WAIT_TIMEOUT_NS
-                                    )),
-                                    ticket,
-                                }
-                            }
-                            FenceTimeoutClass::DeviceLost => {
-                                let destinations = std::mem::take(&mut self.destinations);
-                                if !destinations.is_empty() {
-                                    pool.quarantine.push(QuarantinedUpload {
-                                        ticket,
-                                        destinations,
-                                    });
-                                }
-                                FlushDisposition::SubmittedUnwaited {
-                                    error: RendererError::DeviceLost {
-                                        operation:
-                                            "get_fence_status (staging inline wait, after timeout)"
-                                                .into(),
-                                    },
-                                    ticket,
-                                }
-                            }
-                            FenceTimeoutClass::PollError(error) => FlushDisposition::NotSubmitted(
+                                    super::WAIT_TIMEOUT_NS
+                                )),
+                            ),
+                            FenceTimeoutClass::DeviceLost => self.quarantine_submission(
+                                &mut pool,
+                                ticket,
+                                RendererError::DeviceLost {
+                                    operation:
+                                        "get_fence_status (staging inline wait, after timeout)"
+                                            .into(),
+                                },
+                            ),
+                            FenceTimeoutClass::PollError(error) => self.quarantine_submission(
+                                &mut pool,
+                                ticket,
                                 RendererError::vk(error, "get_fence_status (staging inline wait)"),
                             ),
                         }
                     }
-                    Err(error) => FlushDisposition::NotSubmitted(RendererError::vk(
-                        error,
-                        "staging upload wait",
-                    )),
+                    Err(error) => self.quarantine_submission(
+                        &mut pool,
+                        ticket,
+                        RendererError::vk(error, "staging upload wait"),
+                    ),
                 }
             }
             FlushMode::Deferred => {
@@ -1915,6 +2006,17 @@ impl VulkanContext {
             !pool.batch_open,
             "one staging batch at a time (the single-threaded flow's discipline)"
         );
+        // A failed submission's quarantine is a barrier, not a reason
+        // to stage behind it. Reconcile completed tickets before any
+        // new batch; a pending or failed drain refuses the new work.
+        if !pool.quarantine.is_empty()
+            && let Err(error) = pool.drain(self)
+        {
+            if matches!(error, RendererError::DeviceLost { .. }) {
+                pool.availability = StagingAvailability::Terminal(error.clone());
+            }
+            return Err(error);
+        }
         // T16 §5.2: the classified ordered-prefix retirement — a
         // loss or poll error at a signaled-prefix fence propagates
         // typed (the availability latches Terminal on a loss so the
@@ -1962,10 +2064,10 @@ impl VulkanContext {
         // A retired entry completed (its fence signaled before the
         // retire); a ticket beyond the minted range is a caller bug,
         // refused loudly rather than vouched.
-        let Some(entry) = pool
+        let Some(position) = pool
             .in_flight
             .iter()
-            .find(|entry| entry.batch == ticket.batch)
+            .position(|entry| entry.batch == ticket.batch)
         else {
             if ticket.batch == 0 || ticket.batch > pool.batch_ids {
                 return Err(RendererError::Vulkan(format!(
@@ -1975,22 +2077,33 @@ impl VulkanContext {
             }
             return Ok(true);
         };
-        // The poll rides our chain (the wrapper carries the unsafe
-        // inside; the fence is owned by the in-flight entry); the error
-        // rides the types::Result choke at the classifier's edge (the
-        // registry's own codes).
-        let status = self.ffi_device().get_fence_status(entry.fence);
-        match classify_fence_status(status) {
-            FencePoll::Signaled => Ok(true),
-            FencePoll::Pending => Ok(false),
-            FencePoll::DeviceLost => Err(RendererError::DeviceLost {
-                operation: "get_fence_status (upload ticket completion check)".into(),
-            }),
-            FencePoll::Failed(error) => Err(RendererError::vk(
-                error,
-                "get_fence_status (upload ticket completion check)",
-            )),
+        // Destinations can be shared by earlier chunks. A ticket is
+        // complete only when its whole submission prefix has completed;
+        // its own fence alone is insufficient when an earlier fence is
+        // still pending.
+        for entry in pool.in_flight.iter().take(position + 1) {
+            // The poll rides our chain (the wrapper carries the unsafe
+            // inside; the fence is owned by the in-flight entry); the
+            // error rides the types::Result choke at the classifier's
+            // edge (the registry's own codes).
+            let status = self.ffi_device().get_fence_status(entry.fence);
+            match classify_fence_status(status) {
+                FencePoll::Signaled => {}
+                FencePoll::Pending => return Ok(false),
+                FencePoll::DeviceLost => {
+                    return Err(RendererError::DeviceLost {
+                        operation: "get_fence_status (upload ticket completion check)".into(),
+                    });
+                }
+                FencePoll::Failed(error) => {
+                    return Err(RendererError::vk(
+                        error,
+                        "get_fence_status (upload ticket completion check)",
+                    ));
+                }
+            }
         }
+        Ok(true)
     }
 
     /// Waits every in-flight staging batch (the DEFERRED flushes'
@@ -2156,6 +2269,38 @@ mod staging_pool_seam_tests {
             classify_backing_failure(&RendererError::InjectedFault("StagingBacking".into())),
             StagingAvailability::Pressure(_)
         ));
+    }
+    #[test]
+    fn destination_registrations_are_unique_per_batch() {
+        use super::StagingDestination;
+        use crate::vulkan::ffi::types;
+
+        let buffer = StagingDestination::Buffer {
+            buffer: types::Buffer::from_raw(7),
+            memory: types::DeviceMemory::from_raw(8),
+        };
+        let repeated = StagingDestination::Buffer {
+            buffer: types::Buffer::from_raw(7),
+            memory: types::DeviceMemory::from_raw(8),
+        };
+        let other = StagingDestination::Buffer {
+            buffer: types::Buffer::from_raw(9),
+            memory: types::DeviceMemory::from_raw(10),
+        };
+        let identity = crate::residency::identity_single_level(0, 1, 1, &[1, 2, 3, 4]);
+        let image = StagingDestination::Image {
+            image: types::Image::from_raw(11),
+            memory: types::DeviceMemory::from_raw(12),
+            view: types::ImageView::from_raw(13),
+            identity: Some(identity),
+        };
+        let mut destinations = Vec::new();
+        for destination in [buffer, repeated, other, image, image] {
+            StagingDestination::push_unique(&mut destinations, destination);
+        }
+        assert_eq!(destinations.len(), 3, "two buffers and one image");
+        assert!(destinations[0].same_handles(&buffer));
+        assert!(destinations[2].same_handles(&image));
     }
 }
 

@@ -18,7 +18,7 @@ use super::descriptors::create_sets_sized;
 use super::ffi::types as ftypes;
 use super::staging::{
     FlushDisposition, FlushMode, STAGING_CHUNK_BUDGET_BYTES, STAGING_REGION_ALIGN,
-    UploadTicketAggregate,
+    StagingDestination, UploadTicket, UploadTicketAggregate,
 };
 use super::textures::{MipLevel, TextureUploadPlan, plan_texture_upload, texel_bytes};
 use super::{
@@ -38,18 +38,71 @@ use engine_animation::pod::{Pod, Zeroable};
 use std::mem::offset_of;
 use std::ops::Range;
 
-/// Release the staged textures after a failed chunked build. A
-/// SubmittedUnwaited chunk still owns its raw destinations through the
-/// ticket quarantine, so identity-less new images stay untouched; adopted
-/// or already-registered images have no pending copy of their own and can
-/// release their residency references. Every other error has no pending
-/// destination, so all staged textures can be destroyed.
-fn cleanup_chunked_textures(ctx: &VulkanContext, staged: &mut [Option<Texture>], pending: bool) {
+/// Release every staged texture still owned by the failed build. The
+/// pending batch's exact destinations are detached before this runs;
+/// earlier completed raw images therefore cannot be leaked by an
+/// identity-based shortcut.
+fn cleanup_chunked_textures(ctx: &VulkanContext, staged: &mut [Option<Texture>]) {
     for texture in staged.iter_mut().flatten() {
-        if pending && texture.identity.is_none() {
-            continue;
-        }
         texture.destroy(ctx);
+    }
+}
+
+fn buffer_touched(destinations: &[StagingDestination], buffer: ftypes::Buffer) -> bool {
+    destinations.iter().any(|destination| {
+        matches!(
+            destination,
+            StagingDestination::Buffer {
+                buffer: candidate,
+                ..
+            } if *candidate == buffer
+        )
+    })
+}
+
+fn image_touched(destinations: &[StagingDestination], image: ftypes::Image) -> bool {
+    destinations.iter().any(|destination| {
+        matches!(
+            destination,
+            StagingDestination::Image {
+                image: candidate,
+                ..
+            } if *candidate == image
+        )
+    })
+}
+
+/// Transfer exactly the failing batch's destinations to quarantine.
+/// Other mesh, index, and texture owners remain in the partial state
+/// and are released by the normal cleanup/reconciliation path.
+fn detach_chunk_destinations(
+    resources: &mut CornerResources,
+    staged: &mut [Option<Texture>],
+    destinations: &[StagingDestination],
+) {
+    if resources.vertices != ftypes::Buffer::null()
+        && buffer_touched(destinations, resources.vertices)
+    {
+        resources.vertices = ftypes::Buffer::null();
+        resources.vertex_memory = ftypes::DeviceMemory::null();
+    }
+    if resources
+        .indices
+        .as_ref()
+        .is_some_and(|(buffer, _, _)| buffer_touched(destinations, *buffer))
+    {
+        resources.indices = None;
+    }
+    for slot in staged {
+        if slot
+            .as_ref()
+            .is_some_and(|texture| image_touched(destinations, texture.image))
+        {
+            // Texture has no destructor: dropping the local owner
+            // transfers the raw handles and any residency reference to
+            // the quarantine destination returned by the flush.
+            *slot = None;
+        }
     }
 }
 
@@ -186,14 +239,26 @@ pub(crate) struct CornerResources {
     /// One pooled sampler handle per material, shared across passes.
     /// Only the immutable comparison route omits this table.
     per_material_samplers: Option<Vec<ftypes::Sampler>>,
+    /// Unresolved submissions retained if resource construction fails.
+    /// The context moves this partial state to scene quarantine instead
+    /// of losing the tickets with the builder's error return.
+    build_tickets: Option<UploadTicketAggregate>,
 }
 
 impl CornerResources {
+    fn record_build_ticket(&mut self, ticket: UploadTicket) {
+        self.build_tickets
+            .get_or_insert_with(UploadTicketAggregate::default)
+            .push(ticket);
+    }
+
     /// Builds the scene resources from a VALIDATED description
     /// (the caller — the context's attach step — validates whole
     /// first; a refusal here never happens for a validated
-    /// description, and a construction failure releases exactly
-    /// what exists). Partial-failure safe, as ever.
+    /// description). A pre-submit construction failure releases its
+    /// partials; a post-submit failure moves the partial state and its
+    /// unresolved tickets to quarantine instead of destroying live
+    /// destinations.
     ///
     /// T03 (the transaction) + R10 (the aggregation): returns the
     /// build's flushed batches' [`UploadTicketAggregate`] too — the
@@ -204,7 +269,7 @@ impl CornerResources {
     /// path's holds the chunks' unresolved tickets, publication only
     /// after every chunk succeeded).
     pub fn new(
-        ctx: &VulkanContext,
+        ctx: &mut VulkanContext,
         program: &SceneProgram,
         policy: crate::renderer::ExperimentalScenePolicy,
     ) -> Result<(Self, Option<UploadTicketAggregate>), RendererError> {
@@ -212,7 +277,16 @@ impl CornerResources {
         let ticket = match state.build(ctx, program, policy) {
             Ok(ticket) => ticket,
             Err(e) => {
-                state.destroy(ctx);
+                if state
+                    .build_tickets
+                    .as_ref()
+                    .is_some_and(|tickets| !tickets.is_empty())
+                {
+                    let tickets = state.build_tickets.take();
+                    ctx.quarantine_scene_resources(state, tickets);
+                } else {
+                    state.destroy(ctx);
+                }
                 return Err(e);
             }
         };
@@ -221,7 +295,7 @@ impl CornerResources {
 
     fn build(
         &mut self,
-        ctx: &VulkanContext,
+        ctx: &mut VulkanContext,
         program: &SceneProgram,
         policy: crate::renderer::ExperimentalScenePolicy,
     ) -> Result<Option<UploadTicketAggregate>, RendererError> {
@@ -418,7 +492,7 @@ impl CornerResources {
         let pooled_total = attach_staging_total(mesh_bytes.len() as u64, &pooled_texture_lens)
             + (index_bytes.len() as u64).next_multiple_of(STAGING_REGION_ALIGN);
         let chunked = staging_batch.is_some() && attach_needs_chunks(pooled_total);
-        let mut aggregate = UploadTicketAggregate::default();
+        self.build_tickets = Some(UploadTicketAggregate::default());
         if chunked {
             // The pool cannot serve the joint demand in one batch:
             // close the just-opened (empty — nothing staged) batch
@@ -434,7 +508,6 @@ impl CornerResources {
             // The single-level textures are the plan's items, in
             // texture order.
             let mut staged: Vec<Option<Texture>> = (0..texture_lens.len()).map(|_| None).collect();
-            let mut pending = false;
             let result = (|| -> Result<(), RendererError> {
                 let mut groups: Vec<(crate::residency::TextureIdentity, Vec<usize>)> = Vec::new();
                 let mut group_positions: std::collections::BTreeMap<
@@ -537,11 +610,6 @@ impl CornerResources {
                     // recycles between chunks — the backing stays at the
                     // chunk budget's power of two, never the joint demand).
                     batch.reserve(chunk.bytes)?;
-                    // The destinations created beside THIS chunk (the
-                    // SubmittedUnwaited arm's quarantine-detach list).
-                    let mut chunk_mesh = false;
-                    let mut chunk_indices = false;
-                    let mut chunk_textures: Vec<usize> = Vec::new();
                     for slice in &chunk.slices {
                         let target = targets[slice.item];
                         let start = slice.byte_range.start as usize;
@@ -568,7 +636,6 @@ impl CornerResources {
                                     self.vertices = vertices;
                                     self.vertex_memory = vertex_memory;
                                     mesh_created = true;
-                                    chunk_mesh = true;
                                     // L3i (the staging migration — the seam
                                     // this site's own comment named as
                                     // collapsing here): staging.rs is this
@@ -635,7 +702,6 @@ impl CornerResources {
                                             index_type.expect("the staged stream implies the type");
                                         self.indices = Some((created.0, created.1, index_type));
 
-                                        chunk_indices = true;
                                         created
                                     }
                                 };
@@ -678,7 +744,6 @@ impl CornerResources {
                                         extent_2d,
                                         texture_lens[index],
                                     )?);
-                                    chunk_textures.push(index);
                                     // Interior seam: COLLAPSED at L3k —
                                     // textures.rs's faces are the ffi
                                     // transcription now, so the destination
@@ -699,6 +764,10 @@ impl CornerResources {
                                                 .as_ref()
                                                 .expect("just created")
                                                 .view,
+                                            identity: staged[index]
+                                                .as_ref()
+                                                .expect("just created")
+                                                .identity,
                                         },
                                     );
                                 } else {
@@ -711,6 +780,7 @@ impl CornerResources {
                                             image: texture.image,
                                             memory: texture.memory,
                                             view: texture.view,
+                                            identity: texture.identity,
                                         },
                                     );
                                 }
@@ -758,24 +828,18 @@ impl CornerResources {
                     match batch.flush(FlushMode::InlineWait) {
                         FlushDisposition::Completed => {}
                         FlushDisposition::NotSubmitted(error) => return Err(error),
-                        FlushDisposition::SubmittedUnwaited { error, ticket } => {
-                            pending = true;
-                            aggregate.push(ticket);
-                            if chunk_mesh {
-                                self.vertices = ftypes::Buffer::null();
-                                self.vertex_memory = ftypes::DeviceMemory::null();
-                            }
-                            if chunk_indices {
-                                self.indices = None;
-                            }
-                            for index in chunk_textures {
-                                staged[index] = None;
-                            }
+                        FlushDisposition::SubmittedUnwaited {
+                            error,
+                            ticket,
+                            destinations,
+                        } => {
+                            self.record_build_ticket(ticket);
+                            detach_chunk_destinations(self, &mut staged, &destinations);
                             return Err(error);
                         }
                         // Structurally impossible in InlineWait mode; the
                         // defended arm tracks the ticket anyway.
-                        FlushDisposition::Deferred { ticket } => aggregate.push(ticket),
+                        FlushDisposition::Deferred { ticket } => self.record_build_ticket(ticket),
                     }
                 }
                 for (identity, indices) in &groups {
@@ -802,7 +866,7 @@ impl CornerResources {
                 Ok(())
             })();
             if let Err(error) = result {
-                cleanup_chunked_textures(ctx, &mut staged, pending);
+                cleanup_chunked_textures(ctx, &mut staged);
                 return Err(error);
             }
             self.textures = staged
@@ -1126,18 +1190,21 @@ impl CornerResources {
         if let Some(batch) = staging_batch.as_mut() {
             match batch.flush(FlushMode::Deferred) {
                 FlushDisposition::Completed => {}
-                FlushDisposition::Deferred { ticket: flushed } => aggregate.push(flushed),
+                FlushDisposition::Deferred { ticket: flushed } => self.record_build_ticket(flushed),
                 FlushDisposition::NotSubmitted(error) => return Err(error),
                 // Structurally impossible in Deferred mode (no wait
                 // runs); defended anyway — propagate, never swallow.
                 FlushDisposition::SubmittedUnwaited { error, .. } => return Err(error),
             }
         }
-        Ok(if aggregate.is_empty() {
-            None
-        } else {
-            Some(aggregate)
-        })
+        let tickets = self.build_tickets.take();
+        Ok(
+            if tickets.as_ref().is_some_and(|tickets| tickets.is_empty()) {
+                None
+            } else {
+                tickets
+            },
+        )
     }
 
     pub fn texture_bytes(&self) -> u64 {
@@ -1471,5 +1538,64 @@ impl CornerResources {
         for texture in &mut self.textures {
             texture.destroy(ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::{CornerResources, detach_chunk_destinations};
+    use crate::vulkan::ffi::types;
+    use crate::vulkan::textures::Texture;
+
+    #[test]
+    fn split_destinations_detach_without_touching_unrelated_images() {
+        let mut resources = CornerResources {
+            vertices: types::Buffer::from_raw(1),
+            vertex_memory: types::DeviceMemory::from_raw(2),
+            indices: Some((
+                types::Buffer::from_raw(3),
+                types::DeviceMemory::from_raw(4),
+                types::IndexType::UINT16,
+            )),
+            ..Default::default()
+        };
+        let touched = Texture {
+            image: types::Image::from_raw(5),
+            memory: types::DeviceMemory::from_raw(6),
+            view: types::ImageView::from_raw(7),
+            ..Default::default()
+        };
+        let unrelated = Texture {
+            image: types::Image::from_raw(8),
+            memory: types::DeviceMemory::from_raw(9),
+            view: types::ImageView::from_raw(10),
+            ..Default::default()
+        };
+        let mut staged = vec![Some(touched), Some(unrelated)];
+        let destinations = vec![
+            super::StagingDestination::Buffer {
+                buffer: types::Buffer::from_raw(1),
+                memory: types::DeviceMemory::from_raw(2),
+            },
+            super::StagingDestination::Buffer {
+                buffer: types::Buffer::from_raw(3),
+                memory: types::DeviceMemory::from_raw(4),
+            },
+            super::StagingDestination::Image {
+                image: types::Image::from_raw(5),
+                memory: types::DeviceMemory::from_raw(6),
+                view: types::ImageView::from_raw(7),
+                identity: None,
+            },
+        ];
+        detach_chunk_destinations(&mut resources, &mut staged, &destinations);
+        assert!(resources.vertices == types::Buffer::null());
+        assert!(resources.vertex_memory == types::DeviceMemory::null());
+        assert!(resources.indices.is_none());
+        assert!(staged[0].is_none(), "the pending image moved to quarantine");
+        assert!(
+            staged[1].is_some(),
+            "the completed unrelated image stays owned"
+        );
     }
 }
