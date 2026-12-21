@@ -165,6 +165,9 @@ impl DirtyFraction {
 ///   palette; the adapter's admission predicate would refuse them —
 ///   the byte counts are unaffected, 96 B per instance either way).
 ///
+/// The two instance timings for small populations use a per-call
+/// average of 32 identical steady-state calls per sample to resolve
+/// sub-tick intervals. The initial generation is always measured once.
 /// `generation_skips` counts the gated-out operations in the after
 /// leg (repack reuses + write skips) — the protocol's observable
 /// saving, assertable by the tests. `hashed_instance_bytes` is the
@@ -425,10 +428,25 @@ fn run_cell(
     for frame in 0..warmup + samples {
         // ---------------- BEFORE leg (the R0 operations) ----------------
         // Operation 1 — the instance repack (whole-set, always).
+        // A single warm six-NPC gate can complete within a Windows clock tick.
+        // Batch both legs equally, without replaying initial generation or
+        // changing the number of logical frames or generation decisions.
+        let repeats = if frame > 0 && spec.npc.len() + spec.vehicles.len() < 64 {
+            32
+        } else {
+            1
+        };
         let started = Instant::now();
-        repack_populations(&mut instance_bytes, &spec.npc, &spec.vehicles, &[])
+        for _ in 0..repeats {
+            repack_populations(
+                std::hint::black_box(&mut instance_bytes),
+                &spec.npc,
+                &spec.vehicles,
+                &[],
+            )
             .expect("the census populations are valid by construction");
-        instance_times.push(started.elapsed());
+        }
+        instance_times.push(started.elapsed() / repeats);
         // Operation 2 — the pose evaluation (standers read the
         // cached rest block; walkers pay the full sample+compose).
         let started = Instant::now();
@@ -470,20 +488,26 @@ fn run_cell(
         // always; the regeneration gated on the static instance
         // population's never-moving generation).
         let started = Instant::now();
-        let decision = engine_renderer::proxy_instances::repack_populations_generation(
-            &mut instance_bytes,
-            &spec.npc,
-            &spec.vehicles,
-            &[],
-            MAX_INSTANCES,
-            STATIC_INSTANCE_GENERATION,
-            &mut instance_generation_record,
-        )
-        .expect("the census populations are valid by construction");
+        let mut repack = || {
+            engine_renderer::proxy_instances::repack_populations_generation(
+                std::hint::black_box(&mut instance_bytes),
+                &spec.npc,
+                &spec.vehicles,
+                &[],
+                MAX_INSTANCES,
+                STATIC_INSTANCE_GENERATION,
+                &mut instance_generation_record,
+            )
+            .expect("the census populations are valid by construction")
+        };
+        let decision = repack();
+        for _ in 1..repeats {
+            std::hint::black_box(repack());
+        }
+        instance_after_times.push(started.elapsed() / repeats);
         if decision == engine_renderer::proxy_instances::GenerationDecision::Reused {
             generation_skips += 1;
         }
-        instance_after_times.push(started.elapsed());
         // The pose half: the composition re-evaluates exactly when
         // the pose population is dirty (the render-then-step
         // contract — between ticks nothing re-evaluates); the

@@ -2011,8 +2011,19 @@ mod tests {
     /// refusal, and the crossing constructs only domain-bounded
     /// identities (`pack_crossing`'s documented bound).
     #[test]
-    #[should_panic(expected = "episode")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "episode"))]
     fn consequence_key_refuses_episodes_past_the_packable_domain() {
-        consequence_key(0, 1 << 44, 0);
+        use engine_persist::consequence::PackedKeyError;
+        let limit = 1 << 44;
+        assert_eq!(
+            ConsequenceId::new(0, limit - 1, 0).pack_stage4(),
+            Ok(consequence_key(0, limit - 1, 0))
+        );
+        assert_eq!(
+            ConsequenceId::new(0, limit, 0).pack_stage4(),
+            Err(PackedKeyError::EpisodeOverflow)
+        );
+        #[cfg(debug_assertions)]
+        consequence_key(0, limit, 0);
     }
 }
