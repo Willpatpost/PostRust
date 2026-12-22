@@ -545,3 +545,19 @@ on a feature branch before returning the worktree to the pod. The
   succession still require explicit owner approval.
 - D9 retains every fingerprint and workload pin. Finish the scoped multi-selection
   design if still open. Browser hosting and checkpoint v2 remain deferred.
+
+## 2026-12-22 — After Rain #351 merge authorization
+
+The owner chose **"Merge #351, close #350"** after the exact-head package passed fresh
+independent review (NANO-3 APPROVE) and hosted CI (`50912633772`, 28/28 success). #351
+was marked ready and merged with head-match protection; `main` advanced
+`a0bd3ee2b8c39b5d1cdbbe4e0f08a692a3ac9074` ->
+`e1d25f8b9742f0a6eb8b1b5f8a0b0137eacc9b27` from head
+`a4c88b9abe5ea2683eeb4e1945d9f6a36fa76596`.
+
+#350 head `32c92db23fc07f8ae90f81972b8b3dd395d823db` became an ancestor of `main`, so
+GitHub marked #350 MERGED automatically; the requested close was therefore unnecessary
+and was not retried after GitHub reported that the PR was no longer open. No branch was
+deleted. This ruling grants no production rollout, migration, dependency change,
+purchase, public compatibility promise, valuable-data action, or late-duplicate history-law
+ratification; those remain separate owner gates.

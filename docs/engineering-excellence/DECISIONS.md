@@ -11567,3 +11567,11 @@ cross-device pixel equality or new hardware floor is inferred.
   import rollout, migration, purchase, or valuable-data action is authorized.
 - Pod Vulkan evidence is SOFTWARE lavapipe correctness/census evidence only.
   Physical performance and visual sign-off remain owner-rig work.
+
+## After Rain post-merge truth-up · 2026-12-22
+
+- The owner authorized the exact #351 merge and disposition of superseded #350.
+- #351 was marked ready and merged with head-match protection from `a4c88b9abe5ea2683eeb4e1945d9f6a36fa76596` into `main`; merge commit: `e1d25f8b9742f0a6eb8b1b5f8a0b0137eacc9b27` (parents `a0bd3ee2b8c39b5d1cdbbe4e0f08a692a3ac9074` + `a4c88b9abe5ea2683eeb4e1945d9f6a36fa76596`).
+- Fresh independent reviewer NANO-3 returned APPROVE at the exact head, and hosted CI run `50912633772` completed with 28/28 success. The earlier candidate wording in the 2026-12-21 truth-up is historical.
+- #350 head `32c92db23fc07f8ae90f81972b8b3dd395d823db` is an ancestor of the new `main`; GitHub therefore marked #350 MERGED automatically. The requested close action became unnecessary and was not retried after GitHub reported the PR was no longer open.
+- This records the landed implementation and review/qualification state only. The late-duplicate forensic history law remains unchanged: a committed-only history law or a new physical-attempt counter still requires OWNER-RATIFICATION. Physical-rig performance and visual sign-off remain owner-rig work. No rollout, migration, purchase, dependency change, public compatibility promise, or valuable-data action is authorized by this truth-up.
