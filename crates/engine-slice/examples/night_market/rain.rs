@@ -32,6 +32,12 @@ pub const ARCADE: View = View {
     pitch: 0.08,
 };
 
+#[derive(Clone, Copy)]
+pub enum Road {
+    Full,
+    Compact,
+}
+
 type P = [f32; 3];
 const BLACK: Rgb = [9, 11, 19];
 const GUNMETAL: Rgb = [35, 43, 60];
@@ -171,9 +177,9 @@ impl Finish {
 
 /// Apply only to the five-shop layout, after resolving the five active
 /// textures. This preserves the actual store contents on a project reload.
-pub fn dress(mut scene: SceneProgram) -> SceneProgram {
+pub fn dress(mut scene: SceneProgram, road: Road) -> SceneProgram {
     let mut street = Finish::default();
-    street::build(&mut street, &mut scene);
+    street::build(&mut street, &mut scene, road);
     backdrop::bake(&mut scene);
     backdrop::towers(&mut street);
     crowd::build(&mut street);
@@ -194,8 +200,8 @@ mod tests {
         let base = reference.mesh.draws.len();
         let mut edited = reference.clone();
         edited.textures.swap(1, 3);
-        let scene = dress(edited.clone());
-        let repeat = dress(edited.clone());
+        let scene = dress(edited.clone(), Road::Full);
+        let repeat = dress(edited.clone(), Road::Full);
         scene.admit().expect("valid detail mesh");
         assert_eq!(scene.mesh.draws.len(), base + 2);
         assert_eq!(scene.mesh.draws, repeat.mesh.draws);

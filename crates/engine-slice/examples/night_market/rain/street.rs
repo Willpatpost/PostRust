@@ -2,7 +2,7 @@
 //! The wet receiver uses a continuous painted road over the playable bay.
 use super::*;
 
-pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram) {
+pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram, road_size: Road) {
     let tile = [
         [-44., 0., 24.],
         [76., 0., 24.],
@@ -13,7 +13,7 @@ pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram) {
         v.pos = tile[i];
         v.uv = [(tile[i][0] + 4.) / 40., tile[i][2] / 12.];
     }
-    scene.textures[0] = road();
+    scene.textures[0] = road(road_size);
     for x in [4.35, 19.65, 28.4] {
         let at = |y, z| [x, y, z];
         m.tube(at(0., 2.23), at(4.54, 2.23), [0.076, 0.043], GUNMETAL, 10);
@@ -117,62 +117,113 @@ pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram) {
     }
 }
 
-fn road() -> engine_renderer::TextureAsset {
-    const WIDTH: u32 = 2048;
-    const HEIGHT: u32 = 640;
-    let mut pixels = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
-    for j in 0..HEIGHT {
-        let z = j as f32 * 12. / HEIGHT as f32;
-        for i in 0..WIDTH {
-            let x = i as f32 * 40. / WIDTH as f32 - 4.;
-            let n = paint::noise(i, j);
-            let grit = (n % 16 + paint::noise(i / 5, j / 2) % 8) as u8;
-            let mut base = if j < 120 {
-                if i % 36 < 2 || j % 30 < 2 {
-                    [10, 12, 16]
-                } else {
-                    [32, 35, 43]
-                }
-            } else if j < 129 {
-                if i % 56 < 32 {
-                    [168, 119, 40]
-                } else {
-                    [31, 30, 33]
-                }
-            } else if j < 142 {
-                if i % 4 < 2 || j % 12 == 0 {
-                    [32, 38, 48]
-                } else {
-                    [4, 6, 12]
-                }
-            } else if ((146..150).contains(&j) || (155..157).contains(&j)) && n % 11 > 1 {
-                [164, 91, 24]
-            } else if ((345..353).contains(&j) && i % 256 < 143
-                || (680..802).contains(&i) && (163..533).contains(&j) && j % 33 < 20)
-                && n % 13 > 1
-            {
-                [114, 130, 145]
-            } else {
-                [8, 13, 21]
-            };
-            let pool = |a: f32, b: f32, width: f32, length: f32| {
-                let u = (x - a) / width;
-                let v = (z - b) / length;
-                (1. - u * u - v * v).max(0.)
-            };
-            let ao = 1. - 0.91 * pool(10.5, 4.25, 3.05, 1.48);
-            let tail = pool(7.99, 4.25, 1.73, 1.16);
-            let beams = pool(14.15, 4.25, 2.99, 1.46);
-            let shop = pool(8., 1.3, 4., 2.6);
-            for k in 0..3 {
-                let light = tail * [146., 7., 9.][k]
-                    + beams * [39., 83., 119.][k]
-                    + shop * [61., 21., 7.][k];
-                base[k] = ((f32::from(base[k] + grit) + light) * ao) as u8;
-            }
-            pixels.extend(base);
-            pixels.push(255);
+const WIDTH: u32 = 2048;
+const HEIGHT: u32 = 640;
+
+fn road_texel(i: u32, j: u32) -> [u8; 4] {
+    let z = j as f32 * 12. / HEIGHT as f32;
+    let x = i as f32 * 40. / WIDTH as f32 - 4.;
+    let n = paint::noise(i, j);
+    let grit = (n % 16 + paint::noise(i / 5, j / 2) % 8) as u8;
+    let mut base = if j < 120 {
+        if i % 36 < 2 || j % 30 < 2 {
+            [10, 12, 16]
+        } else {
+            [32, 35, 43]
+        }
+    } else if j < 129 {
+        if i % 56 < 32 {
+            [168, 119, 40]
+        } else {
+            [31, 30, 33]
+        }
+    } else if j < 142 {
+        if i % 4 < 2 || j.is_multiple_of(12) {
+            [32, 38, 48]
+        } else {
+            [4, 6, 12]
+        }
+    } else if ((146..150).contains(&j) || (155..157).contains(&j)) && n % 11 > 1 {
+        [164, 91, 24]
+    } else if ((345..353).contains(&j) && i % 256 < 143
+        || (680..802).contains(&i) && (163..533).contains(&j) && j % 33 < 20)
+        && n % 13 > 1
+    {
+        [114, 130, 145]
+    } else {
+        [8, 13, 21]
+    };
+    let pool = |a: f32, b: f32, width: f32, length: f32| {
+        let u = (x - a) / width;
+        let v = (z - b) / length;
+        (1. - u * u - v * v).max(0.)
+    };
+    let ao = 1. - 0.91 * pool(10.5, 4.25, 3.05, 1.48);
+    let tail = pool(7.99, 4.25, 1.73, 1.16);
+    let beams = pool(14.15, 4.25, 2.99, 1.46);
+    let shop = pool(8., 1.3, 4., 2.6);
+    for k in 0..3 {
+        let light =
+            tail * [146., 7., 9.][k] + beams * [39., 83., 119.][k] + shop * [61., 21., 7.][k];
+        base[k] = ((f32::from(base[k] + grit) + light) * ao) as u8;
+    }
+    [base[0], base[1], base[2], 255]
+}
+
+// Sample the same painted coordinates in both modes. Match the renderer's
+// linear-light box filter without materializing the discarded top level.
+fn compact_texel(x: u32, y: u32) -> [u8; 4] {
+    use engine_renderer::textures::ColorSemantics::Srgb;
+    let tap = |dx, dy| Srgb.decode_texel(road_texel(x * 2 + dx, y * 2 + dy));
+    let [a, b, c, d] = [tap(0, 0), tap(1, 0), tap(0, 1), tap(1, 1)];
+    Srgb.encode_texel(std::array::from_fn(|k| {
+        ((a[k] + b[k]) + (c[k] + d[k])) * 0.25
+    }))
+}
+
+fn road(size: Road) -> engine_renderer::TextureAsset {
+    let (width, height) = match size {
+        Road::Full => (WIDTH, HEIGHT),
+        Road::Compact => (WIDTH / 2, HEIGHT / 2),
+    };
+    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            pixels.extend(match size {
+                Road::Full => road_texel(x, y),
+                Road::Compact => compact_texel(x, y),
+            });
         }
     }
-    paint::texture(WIDTH, HEIGHT, pixels)
+    paint::texture(width, height, pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_renderer::textures::{Extent2D, generate_mip_chain, plan_texture_upload};
+
+    #[test]
+    fn compact_pavement_matches_every_retained_full_resolution_mip() {
+        let chain = |road: engine_renderer::TextureAsset| {
+            let extent = Extent2D {
+                width: road.extent.width,
+                height: road.extent.height,
+            };
+            let plan = plan_texture_upload(road.role, (extent.width, extent.height));
+            generate_mip_chain(plan.semantics, extent, &road.bytes).unwrap()
+        };
+        let full = chain(road(Road::Full));
+        let compact = chain(road(Road::Compact));
+        assert_eq!(compact.len() + 1, full.len());
+        for (actual, expected) in compact.iter().zip(&full[1..]) {
+            assert_eq!(actual.extent.width, expected.extent.width);
+            assert_eq!(actual.extent.height, expected.extent.height);
+            assert!(
+                actual.texels == expected.texels,
+                "mismatch at width {}",
+                actual.extent.width
+            );
+        }
+    }
 }
