@@ -760,6 +760,48 @@ fn the_supported_legacy_snapshot_and_unrelated_domains_stay_direct() {
         error,
         ReachError::MalformedObject { identity } if identity == malformed_identity
     ));
+
+    // The slash-delimited family predicate and the recovery recognizer
+    // deliberately differ on near-miss domains. Pin both behaviors so a
+    // consolidation cannot accidentally change recovery selection.
+    for domain in [
+        "engine-slice/session-snapshot",
+        "engine-slice/session-snapshot-evil",
+    ] {
+        let (object_hash, bytes) = domain_object(domain, 11);
+        assert!(engine_persist::session_anchor::is_session_object(&bytes));
+
+        let mut source = MapSource::new();
+        source.insert(object_hash, bytes);
+        let (head, head_bytes) = record(vec![object_hash], None, 0);
+        source.insert(head, head_bytes);
+        let live = dark_reachability::live_set(
+            &mut source,
+            &[head],
+            &ReachabilityLimits::default(),
+            &mut VerificationMemo::new(),
+        )
+        .unwrap();
+        assert!(live.direct_objects.contains(&object_hash));
+    }
+
+    let declared_domain = "engine-slice/session-snapshot/3";
+    let mut truncated = Vec::new();
+    truncated.extend_from_slice(&(declared_domain.len() as u64).to_le_bytes());
+    truncated.extend_from_slice(b"engine-slice/session-snapshot");
+    let identity = engine_persist::hash::hash_object(&truncated);
+    let mut source = MapSource::new();
+    source.insert(identity, truncated);
+    let (head, head_bytes) = record(vec![identity], None, 0);
+    source.insert(head, head_bytes);
+    let error = dark_reachability::live_set(
+        &mut source,
+        &[head],
+        &ReachabilityLimits::default(),
+        &mut VerificationMemo::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, ReachError::MalformedObject { .. }));
 }
 
 #[test]

@@ -285,6 +285,28 @@ fn the_wrong_domain_and_future_version_are_rejected_typed() {
     let error =
         composite_manifest::decode(&versioned).expect_err("the unsupported version is rejected");
     assert!(matches!(error, SaveError::Version { .. }), "{error:?}");
+
+    // Near-miss domains do not join the slash-delimited family. A
+    // truncated domain tag is rejected by the bounded decoder rather
+    // than being interpreted as a supported or unsupported version.
+    let mut near_miss = encoded_valid_full();
+    near_miss[8] = b'x';
+    let error =
+        composite_manifest::decode(&near_miss).expect_err("a foreign near-miss domain is rejected");
+    match error {
+        SaveError::Domain { observed, .. } => {
+            assert!(!observed.contains("recognized family"), "{observed}");
+        }
+        other => panic!("the near-miss domain error class: {other:?}"),
+    }
+
+    let bytes = encoded_valid_full();
+    let error = composite_manifest::decode(&bytes[..8 + 5])
+        .expect_err("a truncated domain tag is rejected");
+    assert!(
+        matches!(error, SaveError::Truncated | SaveError::Limit { .. }),
+        "the truncated domain error class: {error:?}"
+    );
 }
 
 #[test]

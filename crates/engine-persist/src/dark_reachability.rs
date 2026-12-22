@@ -72,26 +72,13 @@ use engine_core::Decoder;
 use engine_core::wire::MAX_TAG_LEN;
 
 use crate::StoredObject;
-use crate::composite_manifest::SESSION_SNAPSHOT_V2_DOMAIN;
+use crate::composite_manifest::{self, SESSION_SNAPSHOT_V1_DOMAIN, SESSION_SNAPSHOT_V2_DOMAIN};
 use crate::composite_reader::{
     CompositeReadError, ObjectSource, ReadLimits, VerificationMemo,
     read_composite_closure_with_memo,
 };
 use crate::hash::{Hash, hash_object};
 use crate::record::RevisionRecord;
-
-/// The session-snapshot family prefix — every versioned composite
-/// snapshot domain begins with it. This mirrors the K2-A schema's
-/// own family-recognition discipline (one prefix, locally defined
-/// so the accepted schema module stays untouched; the test matrix
-/// pins it to the exported `/2` domain so the two can never drift).
-const SNAPSHOT_FAMILY: &str = "engine-slice/session-snapshot/";
-
-/// The supported LEGACY session-snapshot domain (the `/1`
-/// whole-object form) — classified conservatively as a direct
-/// object: its dependencies (none — it IS the whole snapshot) are
-/// carried by the object itself.
-const LEGACY_SNAPSHOT_V1_DOMAIN: &str = "engine-slice/session-snapshot/1";
 
 /// The walk's resource limits — the revision-chain and
 /// composite-root bounds. A walk that exceeds either fails typed;
@@ -377,12 +364,12 @@ pub fn live_set(
                     *chunk_reference_counts.entry(identity).or_insert(0) += 1;
                     chunk_identities.insert(identity);
                 }
-            } else if observed_domain == LEGACY_SNAPSHOT_V1_DOMAIN {
+            } else if observed_domain == SESSION_SNAPSHOT_V1_DOMAIN {
                 // The supported legacy /1 whole-object snapshot —
                 // conservatively a direct object (its content IS
                 // the snapshot; no expansion, no eligibility).
                 direct_objects.insert(*reference);
-            } else if observed_domain.starts_with(SNAPSHOT_FAMILY) {
+            } else if composite_manifest::is_session_snapshot_family(observed_domain) {
                 // A recognized but unsupported family member: a
                 // future composite-root version whose dependency
                 // closure this implementation cannot know. The
