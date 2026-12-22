@@ -409,7 +409,7 @@ pub fn admit_composite(
 pub fn enforce_snapshot_family_gate(objects: &[StoredObject]) -> Result<(), MediumError> {
     for object in objects {
         let domain = object.domain();
-        if domain.starts_with(composite_manifest::SESSION_SNAPSHOT_FAMILY)
+        if composite_manifest::is_session_snapshot_family(domain)
             && domain != composite_manifest::SESSION_SNAPSHOT_V1_DOMAIN
         {
             return Err(MediumError::CompositeDomainGate {

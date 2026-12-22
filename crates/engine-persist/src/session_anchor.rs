@@ -52,7 +52,7 @@ use crate::medium::CanonicalMedium;
 /// The session snapshot's versioned domain (the application's
 /// snapshot format — the wire format this module shares down for the
 /// authenticated anchor).
-pub const SESSION_SNAPSHOT_DOMAIN: &str = "engine-slice/session-snapshot/1";
+pub const SESSION_SNAPSHOT_DOMAIN: &str = crate::composite_manifest::SESSION_SNAPSHOT_V1_DOMAIN;
 
 /// The session-snapshot domain FAMILY (any version — the
 /// recognition prefix; the supported version is

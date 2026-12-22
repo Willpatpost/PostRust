@@ -64,6 +64,34 @@ fn scenario_pair(ticks: u64) -> (Spine<NpcWorld>, RegionDirector) {
     (spine, director)
 }
 
+/// Installs one object, its carrying revision, and the HEAD directly on disk.
+/// This is the fixture path for objects that a publication API would reject.
+fn install_direct_disk_object(dir: &TestDir, head: Hash, epoch: u64, bytes: Vec<u8>) -> Hash {
+    let object_hash = engine_persist::hash::hash_object(&bytes);
+    let objects_dir = dir.store().join("objects");
+    std::fs::create_dir_all(&objects_dir).unwrap();
+    std::fs::write(objects_dir.join(object_hash.hex()), &bytes).unwrap();
+
+    let record = RevisionRecord::regular(head, epoch, 999).with_content_refs(vec![object_hash]);
+    std::fs::write(
+        objects_dir.join(record.id().hex()),
+        record.canonical_bytes(),
+    )
+    .unwrap();
+
+    let head_bytes = {
+        let mut enc = engine_core::Encoder::new();
+        enc.write_str("sektor7/engine-persist/head/1");
+        enc.write_u32(1);
+        enc.write_bytes(record.id().as_bytes());
+        enc.into_bytes()
+    };
+    let tmp_path = dir.store().join("HEAD.tmp");
+    std::fs::write(&tmp_path, head_bytes).unwrap();
+    std::fs::rename(&tmp_path, dir.store().join("HEAD")).unwrap();
+    object_hash
+}
+
 // ---------------------------------------------------- R10: the suffix tests
 
 fn composite_fixture(variant: u8) -> (StoredObject, Vec<StoredObject>) {
@@ -338,30 +366,7 @@ fn the_unsupported_future_version_snapshot_fails_recovery_closed() {
     future_bytes.extend_from_slice(&(future_domain.len() as u64).to_le_bytes());
     future_bytes.extend_from_slice(future_domain.as_bytes());
     future_bytes.extend_from_slice(b"future-version payload");
-    let future_object = StoredObject::new(future_bytes).unwrap();
-    let future_hash = future_object.hash();
-
-    let objects_dir = dir.store().join("objects");
-    std::fs::create_dir_all(&objects_dir).unwrap();
-    std::fs::write(objects_dir.join(future_hash.hex()), future_object.bytes()).unwrap();
-    let future_record =
-        RevisionRecord::regular(head, epoch, 999).with_content_refs(vec![future_hash]);
-    std::fs::write(
-        objects_dir.join(future_record.id().hex()),
-        future_record.canonical_bytes(),
-    )
-    .unwrap();
-    let head_path = dir.store().join("HEAD");
-    let tmp_path = dir.store().join("HEAD.tmp");
-    let head_bytes = {
-        let mut enc = engine_core::Encoder::new();
-        enc.write_str("sektor7/engine-persist/head/1");
-        enc.write_u32(1);
-        enc.write_bytes(future_record.id().as_bytes());
-        enc.into_bytes()
-    };
-    std::fs::write(&tmp_path, head_bytes).unwrap();
-    std::fs::rename(&tmp_path, &head_path).unwrap();
+    install_direct_disk_object(&dir, head, epoch, future_bytes);
 
     // THE PRODUCTION RECOVERY: must FAIL CLOSED on the unsupported
     // newest snapshot — never silently selecting the older /1.
@@ -374,4 +379,46 @@ fn the_unsupported_future_version_snapshot_fails_recovery_closed() {
         "the typed fail-closed class: {error:?}"
     );
     let _ = std::fs::remove_dir_all(&dir.0);
+
+    // A truncated domain with the same family prefix must also fail
+    // closed. The declared length is deliberately longer than the
+    // available bytes: recovery must not skip this object and restore
+    // the older /1 snapshot.
+    let truncated_dir = TestDir::new("recovery-truncated");
+    let (spine, director) = scenario_pair(150);
+    let journal = T1Journal::open(truncated_dir.journal()).unwrap();
+    let mut crossing =
+        SessionCrossing::open(&truncated_dir.store(), journal, "r11-recovery-truncated").unwrap();
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    drop(crossing);
+
+    let mut medium = LocalFileMedium::open(truncated_dir.store()).unwrap();
+    let head = medium.head().unwrap().unwrap();
+    let epoch = medium.read_record(&head).unwrap().epoch;
+    drop(medium);
+
+    let declared_domain = "engine-slice/session-snapshot/3";
+    let mut truncated_bytes = Vec::new();
+    truncated_bytes.extend_from_slice(&(declared_domain.len() as u64).to_le_bytes());
+    truncated_bytes.extend_from_slice(b"engine-slice/session-snapshot");
+    install_direct_disk_object(&truncated_dir, head, epoch, truncated_bytes);
+
+    let error = match SessionCrossing::recover(
+        &truncated_dir.store(),
+        &truncated_dir.journal(),
+        "r11-recovery-truncated",
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("the truncated newest snapshot must fail the recovery closed"),
+    };
+    assert!(
+        matches!(
+            error,
+            TransitionError::JournalFailed(engine_persist::PipelineError::Medium(
+                engine_persist::MediumError::Format(_)
+            ))
+        ),
+        "the truncated snapshot must fail closed without falling back to the older /1: {error:?}"
+    );
+    let _ = std::fs::remove_dir_all(&truncated_dir.0);
 }

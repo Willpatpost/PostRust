@@ -65,6 +65,15 @@ pub const SESSION_SNAPSHOT_V2_DOMAIN: &str = "engine-slice/session-snapshot/2";
 /// dedicated composite admission).
 pub const SESSION_SNAPSHOT_FAMILY: &str = "engine-slice/session-snapshot/";
 
+/// Returns whether a decoded domain belongs to the slash-delimited
+/// session-snapshot family used by the schema and generic-append gate.
+/// Recovery has a separate raw-byte recognizer with different near-miss
+/// and truncation behavior; do not substitute this predicate without a
+/// compatibility review.
+pub(crate) fn is_session_snapshot_family(domain: &str) -> bool {
+    domain.starts_with(SESSION_SNAPSHOT_FAMILY)
+}
+
 /// The supported LEGACY whole-object snapshot domain — the existing
 /// production `/1` publication path (behaviorally unchanged by
 /// K2-C1; the generic append continues to admit it).
@@ -298,7 +307,7 @@ pub fn decode(bytes: &[u8]) -> Result<CompositeManifest, SaveError> {
     if observed != SESSION_SNAPSHOT_V2_DOMAIN {
         return Err(SaveError::Domain {
             expected: SESSION_SNAPSHOT_V2_DOMAIN,
-            observed: if observed.starts_with(SESSION_SNAPSHOT_FAMILY) {
+            observed: if is_session_snapshot_family(observed) {
                 format!("{observed} (recognized family member, unsupported)")
             } else {
                 observed.to_owned()

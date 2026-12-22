@@ -519,7 +519,7 @@ pub fn walk_authenticated_history_bounded(
             // the checkpoint's retiring range refuses — it is a
             // reclaimable publication misclassified as a retained
             // anchor, never silently walked past.
-            if first_domain.starts_with(crate::composite_manifest::SESSION_SNAPSHOT_FAMILY) {
+            if crate::composite_manifest::is_session_snapshot_family(&first_domain) {
                 return Err(MediumError::Chain {
                     rule: "history/unindexed-snapshot",
                 });
