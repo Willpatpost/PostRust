@@ -104,6 +104,15 @@ fn walk(
         let step = 4.5 * dt / (r * r + f * f).max(1.).sqrt();
         view.x = (view.x + (r * c - f * s) * step).clamp(-3.8, 35.8);
         view.z = (view.z - (f * c + r * s) * step).clamp(1.5, 11.5);
+        for (key, pose) in [
+            (Keycode::_1, rain::counter::MISO),
+            (Keycode::_2, rain::counter::HACHI),
+            (Keycode::_3, rain::ARRIVAL),
+        ] {
+            if input.keys_pressed.contains(&key) {
+                view = pose;
+            }
+        }
         if input.keys_pressed.contains(&Keycode::Home) {
             view = start;
         }
@@ -122,31 +131,53 @@ fn walk(
 #[derive(Clone, Copy)]
 enum Look {
     Original,
-    AfterRain(rain::Road),
+    AfterRain { road: rain::Road, shops: bool },
 }
 
 impl Look {
+    fn shops(self) -> bool {
+        matches!(self, Self::AfterRain { shops: true, .. })
+    }
+
     fn apply(self, scene: engine_renderer::SceneProgram) -> engine_renderer::SceneProgram {
         match self {
             Self::Original => scene,
-            Self::AfterRain(road) => rain::dress(scene, road),
+            Self::AfterRain { road, shops } => {
+                let mut scene = rain::dress(scene, road);
+                if shops {
+                    rain::counter::attach(&mut scene);
+                }
+                scene
+            }
         }
     }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = std::env::args().skip(1).peekable();
-    let compact = input.next_if(|a| a == "--compact-road").is_some();
+    let (mut compact, mut shops) = (false, false);
+    while let Some(arg) = input.peek() {
+        match arg.as_str() {
+            "--compact-road" if !compact => compact = true,
+            "--shops" if !shops => shops = true,
+            "--compact-road" | "--shops" => return Err(format!("repeated option {arg}").into()),
+            _ => break,
+        }
+        input.next();
+    }
     let args: Vec<_> = input.collect();
     let look = match args.first().map(String::as_str) {
-        Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => {
-            Look::AfterRain(if compact {
+        Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => Look::AfterRain {
+            shops,
+            road: if compact {
                 rain::Road::Compact
             } else {
                 rain::Road::Full
-            })
+            },
+        },
+        _ if compact || shops => {
+            return Err("--shops and --compact-road require an After Rain mode".into());
         }
-        _ if compact => return Err("--compact-road requires an After Rain mode".into()),
         _ => Look::Original,
     };
     #[cfg(feature = "sqlite")]
@@ -208,7 +239,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [c, _] if c == "--check" => ValidationPreference::On,
         _ => {
             println!(
-                "Night Market  |  WASD move, arrows look, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on\n--compact-road          prefix an After Rain command for 1024x320 pavement\n--rain                  walk the After Rain street study\n--check-rain NEW_DIR    capture the street and verify dry/wet views\n--bench-rain            time the same walk with the street detail"
+                "Night Market  |  WASD move, arrows look, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on\n--shops                 prefix an After Rain command to import the counter kit\n--compact-road          prefix an After Rain command for 1024x320 pavement\n--rain                  walk the After Rain street study\n--check-rain NEW_DIR    capture the street and verify dry/wet views\n--bench-rain            time the same walk with the street detail"
             );
             #[cfg(feature = "sqlite")]
             println!(
@@ -223,7 +254,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let title =
         "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit";
     #[cfg(feature = "sqlite")]
-    let title = if matches!(look, Look::AfterRain(_)) && project_path.is_some() {
+    let title = if matches!(look, Look::AfterRain { .. }) && project_path.is_some() {
         "After Rain    Tab change & save sign    Home arrival    WASD move    Arrows look    Space reflections    Esc exit"
     } else if district_request.is_some() {
         "Night Market    deterministic district measurement    Esc exit"
@@ -238,6 +269,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         format!("Compact road  |  {title}")
     } else {
         title.into()
+    };
+    let title = if shops {
+        format!("Food stalls  |  1 Miso  2 Hachi  3 Street  |  {title}")
+    } else {
+        title
     };
     let mut app = ShellApp::new(ShellConfig {
         title,
@@ -254,13 +290,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some((_, rows, objects)) = &district_request {
                 project::load_district_root(path, *rows, objects)?
             } else {
-                project::load(path)?
+                project::load(path, look.shops())?
             }
         }
-        None => market::program(),
+        None => market::program(look.shops()),
     };
     #[cfg(not(feature = "sqlite"))]
-    let scene = market::program();
+    let scene = market::program(look.shops());
     #[cfg(feature = "sqlite")]
     let district_scene = district_request.as_ref().map(|_| scene.clone());
     let mut renderer = open_renderer(&app, validation, look.apply(scene))?;
@@ -297,7 +333,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(feature = "sqlite")]
         [flag, dir] if flag == "--project" || flag == "--rain" => {
-            let start = if matches!(look, Look::AfterRain(_)) {
+            let start = if matches!(look, Look::AfterRain { .. }) {
                 rain::ARRIVAL
             } else {
                 project::STALL

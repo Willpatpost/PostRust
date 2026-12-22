@@ -1,6 +1,7 @@
 //! After Rain. A static art study over the original five shop reference.
 //! All meshes and swatches are built before attachment. No simulation data.
 mod backdrop;
+pub mod counter;
 mod coupe;
 mod crowd;
 mod street;
@@ -158,21 +159,37 @@ impl Finish {
         }
         let mut paint = paint::texture(128, self.colors.len() as u32, pixels);
         paint.role = TextureRole::PixelArt;
-        let start = scene.mesh.vertices.len() as u32;
-        scene.mesh.vertices.append(&mut self.vertices);
-        let range = start..scene.mesh.vertices.len() as u32;
-        scene.ground.as_mut().unwrap().reflected.push(GroundRole {
-            primitive: scene.mesh.draws.len() as u32,
-            range: range.clone(),
-        });
-        scene.mesh.draws.push(range);
-        scene.materials.push(Material {
-            texture: scene.textures.len() as u32,
-            specular,
-            shininess: 64,
-        });
-        scene.textures.push(paint);
+        append_draw(
+            scene,
+            self.vertices,
+            paint,
+            Material {
+                texture: 0,
+                specular,
+                shininess: 64,
+            },
+        );
     }
+}
+
+// Every added opaque part has the same role in the wet pass.
+fn append_draw(
+    scene: &mut SceneProgram,
+    mut vertices: Vec<LitVertex>,
+    texture: engine_renderer::TextureAsset,
+    mut material: Material,
+) {
+    let start = scene.mesh.vertices.len() as u32;
+    scene.mesh.vertices.append(&mut vertices);
+    let range = start..scene.mesh.vertices.len() as u32;
+    scene.ground.as_mut().unwrap().reflected.push(GroundRole {
+        primitive: scene.mesh.draws.len() as u32,
+        range: range.clone(),
+    });
+    scene.mesh.draws.push(range);
+    material.texture = scene.textures.len() as u32;
+    scene.materials.push(material);
+    scene.textures.push(texture);
 }
 
 /// Apply only to the five-shop layout, after resolving the five active
@@ -196,7 +213,7 @@ mod tests {
 
     #[test]
     fn dressing_keeps_signs_and_attaches_the_same_reflected_geometry() {
-        let reference = crate::market::program();
+        let reference = crate::market::program(false);
         let base = reference.mesh.draws.len();
         let mut edited = reference.clone();
         edited.textures.swap(1, 3);

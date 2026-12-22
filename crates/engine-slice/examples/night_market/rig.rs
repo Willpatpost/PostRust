@@ -193,7 +193,13 @@ pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
         pitch: 0.1,
     };
     save(dir, "kiosk", &capture(kiosk, true));
-    for (name, pose) in [("crossing", CROSSING), ("arcade", ARCADE), ("entry", ENTRY)] {
+    for (name, pose) in [
+        ("crossing", CROSSING),
+        ("arcade", ARCADE),
+        ("entry", ENTRY),
+        ("miso", crate::rain::counter::MISO),
+        ("hachi", crate::rain::counter::HACHI),
+    ] {
         save(dir, name, &capture(pose, true));
     }
     assert!(

@@ -1,6 +1,6 @@
 //! Disposable generated projects for the Night Market example.
-//! Only the five sign faces come from the store. Geometry and paving
-//! are procedural in both the reference and After Rain views.
+//! Only the five sign faces come from the store. The selected look
+//! supplies geometry and paving, including on a fresh reload.
 use super::{SIZE, View, draw, market, paint, rig};
 use engine_renderer::{
     CapturedFrame, Renderer, SceneProgram, TextureAsset, ValidationPreference,
@@ -122,19 +122,19 @@ impl Row {
         })
     }
 
-    fn program(&self, project: &ProjectService) -> Result<SceneProgram> {
+    fn program(&self, project: &ProjectService, shops: bool) -> Result<SceneProgram> {
         let mut signs = Vec::with_capacity(N);
         for &id in &self.objects {
             let (_, reference) = project.active_sign(id).ok_or("missing or ambiguous sign")?;
             signs.push(project.read_cooked_texture(&reference)?.asset);
         }
-        Ok(market::with_signs(signs.into_iter()))
+        Ok(market::with_signs(signs.into_iter(), shops))
     }
 }
 
-pub fn load(root: &Path) -> Result<SceneProgram> {
+pub fn load(root: &Path, shops: bool) -> Result<SceneProgram> {
     let project = ProjectService::open(root)?;
-    let result = Row::read(&project)?.program(&project)?;
+    let result = Row::read(&project)?.program(&project, shops)?;
     project.close()?;
     Ok(result)
 }
@@ -142,7 +142,7 @@ pub fn load(root: &Path) -> Result<SceneProgram> {
 // Reflections and the post chain bind scene resources for their lifetime.
 // Retire the old swapchain before creating another on this native window.
 fn reload(root: &Path, app: &ShellApp, renderer: Renderer, look: super::Look) -> Result<Renderer> {
-    let program = look.apply(load(root)?);
+    let program = look.apply(load(root, look.shops())?);
     let stats = renderer.stats();
     assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
     let validation = if stats.validation_active {
