@@ -11657,3 +11657,80 @@ Reported texture bytes fell by 5 MiB on each adapter. The same
 These are attachment texture bytes for one scene. Neither total process
 memory nor any city-scale savings follow from these numbers. No general
 speed improvement is claimed. Use full detail as the review reference.
+
+## Night counter asset study
+
+At `3a300053`, tree `2acd332e3d1dd1b1f97ffac85fd3623a6fe47b80`,
+the Night Market example accepts `--shops` before an After Rain command.
+[The asset and source](../../examples/night-counter/README.md) use the
+existing GLB subset. The asset is embedded in the example. A single
+import per scene build supplies the positions, split normals, UVs,
+scalar material and index order. The example paints the albedo sheet
+and maps the three lightboxes per shop into it. The translated copies
+are expanded into one flat draw, including its reflected role. The six
+placements share a single texture and material, with six copies of the
+geometry. The simple reference fixtures and persistent project format
+retain their roles. Only signs come from the project.
+
+This option bundles counter replacements, new clothing and a baked
+contact mask for the static poses. The 2048 × 128 one-byte scratch
+mask exists during pavement construction only in shop mode. Compact
+pavement samples the same shaded coordinates before filtering. The
+result is inappropriate for moving characters without changing how
+the contact shade is computed. Retain the ordinary street as the
+default. A dynamic lighting pass, a general material importer and a
+production instancing contract each need separate evaluation.
+
+### Reproduction
+
+The following commands exited 0 on Windows on that tree.
+
+```text
+py -3 examples/night-counter/build.py --check
+cargo fmt --all -- --check
+cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+cargo clippy --offline --locked -p engine-slice --example night_market --no-default-features --features presentation -- -D warnings
+cargo test --locked --offline -p engine-slice --example night_market
+cargo test --locked --offline -p engine-slice --example night_market --no-default-features --features presentation
+cargo test --release --locked --offline -p engine-slice --example night_market
+cargo build --release --locked --offline -p engine-slice --example night_market --bin engine-slice
+```
+
+The asset is 125,932 bytes with 3,588 vertices and 1,710 triangles.
+Its SHA-256 is `3ee73dba15e75803b79d8898eb692eb82fbd025d8505af072e6efeaac08dc3fe`.
+The three example test invocations passed 7, 6 and 7 tests respectively.
+The build includes no new dependency or change to the test count pins.
+
+On each adapter, run `target/release/examples/night_market.exe` with
+`--check-rain NEW_DIR` for each prefix in the table below, using a
+fresh output directory. The two existing settings matched the six prior
+RGB images per setting and device at `42ea0f7a`. Run `--new-market DIR`
+in a fresh location. Take `--shops --capture-rain DIR NEW_DIR` captures
+at creation, after changing Kite to Pulse and after restoration, using
+`target/release/engine-slice.exe --app bind-sign DIR OBJECT HASH` and
+`--app active-sign DIR OBJECT` with the identities from creation.
+The kiosk changed. Both food-shop close-ups stayed identical. All nine
+poses matched on restoration. A final project capture with
+`--shops --compact-road` matched generated `--compact-road --shops`.
+These are separate-process CLI checks. They do not certify manual input.
+
+For timing, use the same executable and each prefix with `--bench-rain`.
+Rotate the starting row of the table by one each trial, using a new
+empty `NIGHT_MARKET_SAMPLES` directory per invocation. Four runs per
+setting and device, 48 warm-up and 480 measured frames per dry and wet
+leg at 1280×720. Pool 1,920 samples separately per counter, device,
+setting and leg. Choose sorted index nearest to q × (n − 1), ties up.
+The table reports wet GPU time in ms. Submission and GPU samples retire
+in separate sequences. The reported byte counter covers all attached
+textures. All 62 measurement and project commands exited 0.
+
+| Prefix | RTX 5070 Ti bytes | GPU p50 / p99 | Integrated AMD bytes | GPU p50 / p99 |
+|---|---:|---:|---:|---:|
+| None | 14,026,752 | 0.1503 / 0.3363 | 13,828,096 | 3.3063 / 3.7866 |
+| `--shops` | 14,853,120 | 0.1591 / 0.4248 | 14,684,160 | 3.4545 / 4.0256 |
+| `--compact-road --shops` | 9,610,240 | 0.1600 / 0.3884 | 9,441,280 | 3.4315 / 4.0250 |
+| `--compact-road` | 8,783,872 | 0.1476 / 0.3748 | 8,585,216 | 3.3150 / 3.8305 |
+
+The detailed street has 66,784 triangles in 10 draws versus 49,566
+in 9. These results cover a single resident street and a fixed walk.
+They do not establish a production hardware floor or a city-scale budget.

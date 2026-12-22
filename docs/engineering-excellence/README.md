@@ -7,6 +7,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
+| Where is the imported counter example? | [Asset source](../../examples/night-counter/README.md) and [desktop comparisons](DECISIONS.md#night-counter-asset-study) |
 | How do I walk or measure the optional After Rain street? | [Example and controls](DECISIONS.md#after-rain-and-desktop-review-corrections) and [compact pavement measurements](DECISIONS.md#compact-after-rain-pavement) |
 | What is active and what has landed? | [Live lanes](PROGRAM-REGISTER.md#live-lanes) and [implementation plan](DEVELOPMENT-PLAN.md) |
 | Where is the historical December 19 handoff? | [December 19 handoff](DESKTOP-HANDOFF.md) and [Night Market device checks](DECISIONS.md#night-market-device-checks) |

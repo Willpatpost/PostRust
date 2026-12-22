@@ -149,12 +149,18 @@ The built `engine-slice` executable has opt-in Tab completion. [Bash setup](docs
 
 Walk the five generated storefronts with WASD, look with the arrow keys,
 toggle wet reflections with Space, reset with Home and exit with Esc.
+Use 1 for the noodle bar, 2 for the café, 3 for the street and 4 for the
+commuter. Add `--shops` before an After Rain command for the
+[imported counter kit](examples/night-counter/README.md) and detailed
+rainwear. Combine with `--compact-road` in either order.
 This standalone Vulkan example uses a bounded camera and keeps all five lots resident.
 
 ```sh
 cargo run --locked --release -p engine-slice --example night_market
 cargo run --locked --release -p engine-slice --example night_market -- --check market-captures
 cargo run --locked --release -p engine-slice --example night_market -- --bench
+cargo run --locked --release -p engine-slice --example night_market -- --shops --rain
+cargo run --locked --release -p engine-slice --example night_market -- --shops --compact-road --check-rain shop-captures
 ```
 
 `--check` needs the Vulkan validation layer and a new output directory.

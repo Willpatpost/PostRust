@@ -53,7 +53,8 @@ a gated item.
 
 | Lane | Item | Branch | PR | Status |
 |---|---|---|---|---|
-| Desktop graphics | [Compact pavement](DECISIONS.md#compact-after-rain-pavement) | `codex/rain-pavement` | Pending review | Optional example measured at `42ea0f7a` |
+| Desktop graphics | [Night counter study](DECISIONS.md#night-counter-asset-study) | `codex/arcade-shopfront` | Stacked on #354 | Optional street visuals measured at `3a300053`, independent review pending |
+| Desktop graphics | [Compact pavement](DECISIONS.md#compact-after-rain-pavement) | `codex/rain-pavement` | #354 | Optional example measured at `42ea0f7a` |
 | Desktop | Sign safety, release tests and [After Rain](DECISIONS.md#after-rain-and-desktop-review-corrections) | `ee/after-rain-candidate` (includes `ee/desktop-followup-20261221` and `codex/rain-street`) | #351 | **MERGED #351 at `e1d25f8b9742f0a6eb8b1b5f8a0b0137eacc9b27` (2026-12-22, 02:16Z)** — exact head `a4c88b9abe5ea2683eeb4e1945d9f6a36fa76596`; fresh independent review (NANO-3) APPROVE; hosted CI run `50912633772` 28/28 success. The earlier `eb55377a` / `d5851b5e` candidate wording is historical. [Retain failed upload history](DECISIONS.md#failed-upload-history). Broader performance and visual qualification remain separate. |
 | Ten-priority review | [Acceptance criteria and measurements](DECISIONS.md#ten-priorities) | — | #250 | Merged at `4d0fd299` |
 | Follow-up audit | [Results, checks and remaining decision](DECISIONS.md#follow-up-on-the-five-partial-assessments) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — four findings closed on the measured paths. Fresh-open integrity still scales with retained history. |
