@@ -649,7 +649,7 @@ impl ProjectService {
     /// (or forged through any future seam) cannot be appended as a
     /// revision the project could not reopen (the review's
     /// blocker-2 second half). The KIND-2 boundary (D2-R amendment):
-    /// every NEWLY introduced kind-2 reference passes its gate
+    /// every new kind-2 identity and newly activated sign passes its gate
     /// BEFORE any journal work — the one policy for every revision
     /// door (the raw save, the edit channel, the structural seam, the
     /// attach); a refusal leaves the held document, the journal and

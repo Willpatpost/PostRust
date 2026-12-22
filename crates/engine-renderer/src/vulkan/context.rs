@@ -1091,10 +1091,11 @@ impl VulkanContext {
     /// retained skinned state, the shadow/reflection per-material
     /// sets) bind these buffers, so a second attachment would
     /// orphan them — refused here, and a fresh renderer is the
-    /// supported path for different content. A failed build
-    /// changes nothing (the builder's partial-failure discipline
-    /// releases its own partials; `corner` stays `None`). Since
-    /// CA-01 the INSTALL is itself a STAGING step: the caller
+    /// supported path for different content. A pre-submit failed build
+    /// releases its own partials and leaves `corner` `None`; a
+    /// post-submit failed build retains the partial resources and
+    /// tickets in `quarantined_scenes` instead of destroying pending
+    /// destinations. Since CA-01 the INSTALL is itself a STAGING step: the caller
     /// (`Renderer::attach_scene`) completes the attach by building
     /// the dependent corner pipeline group, and rolls back through
     /// [`Self::release_staged_scene_resources`] if THAT fails — so
@@ -1154,10 +1155,10 @@ impl VulkanContext {
                 )?;
                 // T16/T03's typed dispositions, the corner chunk arm's
                 // own ownership rules: `Completed` proves the copy
-                // (the inline wait returned); `NotSubmitted` means
-                // nothing pending references the pair — THIS helper
-                // releases it (its caller has no staging cleanup of
-                // its own) and propagates; `SubmittedUnwaited` leaves
+                // (the inline wait returned); `NotSubmitted` means no
+                // submission was successfully made — THIS helper
+                // releases the pair (its caller has no staging cleanup
+                // of its own) and propagates; `SubmittedUnwaited` leaves
                 // the pair in flight under its ticket (the pool's
                 // quarantine owns its release — never destroyed
                 // here); `Deferred` is structurally impossible under
@@ -1258,13 +1259,21 @@ impl VulkanContext {
     /// attach attempt reconciles the ticket
     /// ([`Self::probe_quarantined_scene`]); the teardown's classified
     /// idle releases them if the fence never signals.
+    pub(crate) fn quarantine_scene_resources(
+        &mut self,
+        resources: corner::CornerResources,
+        ticket: Option<super::staging::UploadTicketAggregate>,
+    ) {
+        self.quarantined_scenes
+            .push(QuarantinedScene { resources, ticket });
+    }
+
     pub(crate) fn quarantine_staged_scene(
         &mut self,
         ticket: Option<super::staging::UploadTicketAggregate>,
     ) {
         if let Some(resources) = self.corner.take() {
-            self.quarantined_scenes
-                .push(QuarantinedScene { resources, ticket });
+            self.quarantine_scene_resources(resources, ticket);
         }
     }
 
@@ -1285,7 +1294,15 @@ impl VulkanContext {
         };
         match &quarantined.ticket {
             Some(tickets) => match tickets.completed(self) {
-                Ok(true) => QuarantineReconciliation::Released,
+                Ok(true) => match self.drain_staging() {
+                    Ok(()) => QuarantineReconciliation::Released,
+                    Err(RendererError::DeviceLost { .. }) => {
+                        QuarantineReconciliation::Failed(RendererError::DeviceLost {
+                            operation: "staging drain (quarantine reconciliation)".into(),
+                        })
+                    }
+                    Err(_) => QuarantineReconciliation::StillInFlight,
+                },
                 Ok(false) => QuarantineReconciliation::StillInFlight,
                 Err(error) => QuarantineReconciliation::Failed(error),
             },

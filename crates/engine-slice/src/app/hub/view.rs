@@ -285,6 +285,7 @@ impl HubView {
                         prompt,
                         label: "Project folder",
                         error_title: "Check the project folder",
+                        hint: "Type a path, or browse.",
                         field,
                     },
                     error,
@@ -309,6 +310,7 @@ impl HubView {
                         prompt: "Choose where new projects are created.",
                         label: "New project folder",
                         error_title: "Check the folder setting",
+                        hint: "Type a path, or browse.",
                         field,
                     },
                     error,
@@ -398,6 +400,7 @@ impl HubView {
                             prompt: "Choose a glTF or GLB file containing one static mesh.",
                             label: "Asset file",
                             error_title: "Could not import the mesh",
+                            hint: "Browse, type a path, or paste it here.",
                             field,
                         },
                         error,
@@ -410,13 +413,56 @@ impl HubView {
                         hub,
                         Form {
                             title: "Bind Sign",
-                            prompt: "Enter the 64-hex identity of a registered sign texture.",
-                            label: "Sign identity",
+                            prompt: "Choose a preset with Up/Down, or enter a registered 64-hex sign identity.",
+                            label: "Sign identity / preset hash",
                             error_title: "Could not bind the sign",
+                            hint: "Up/Down selects a preset; type or paste a hash instead.",
                             field,
                         },
                         error,
                     );
+                    if let Some(presets) = state.bind_presets.as_ref() {
+                        let card = layout.hub_card();
+                        if presets.entries.is_empty() {
+                            self.line(
+                                layout,
+                                Rect::new(card.x + 20.0, card.y + 154.0, card.w - 40.0, 13.0),
+                                1.0,
+                                "No single-texture presets; enter a hash.",
+                                MUTED,
+                            );
+                        } else {
+                            let start = presets
+                                .selected
+                                .map(|index| index.saturating_sub(1))
+                                .unwrap_or(0);
+                            for (offset, entry) in
+                                presets.entries.iter().skip(start).take(3).enumerate()
+                            {
+                                let index = start + offset;
+                                let selected = presets.selected == Some(index);
+                                let rect = Rect::new(
+                                    card.x + 16.0,
+                                    card.y + 154.0 + offset as f32 * 14.0,
+                                    card.w - 32.0,
+                                    13.0,
+                                );
+                                self.surface(
+                                    layout,
+                                    rect,
+                                    if selected { ACCENT } else { EDGE },
+                                    if selected { PRESSED } else { FIELD },
+                                );
+                                self.line(
+                                    layout,
+                                    Rect::new(rect.x + 4.0, rect.y, rect.w - 8.0, 1.0),
+                                    1.0,
+                                    &entry.name,
+                                    if selected { PAPER } else { MUTED },
+                                );
+                            }
+                        }
+                    }
                 } else {
                     self.project(layout, hub, state, error);
                 }
@@ -923,7 +969,7 @@ impl HubView {
                 layout,
                 Rect::new(content.x, card.y + 208.0, content.w, 16.0),
                 1.0,
-                "Browse, type a path, or paste it here.",
+                form.hint,
                 MUTED,
             );
         }
@@ -1101,6 +1147,7 @@ struct Form<'a> {
     prompt: &'static str,
     label: &'static str,
     error_title: &'static str,
+    hint: &'static str,
     field: &'a PathField,
 }
 

@@ -706,8 +706,9 @@ pub enum ExperimentalScenePolicy {
 /// ([`Renderer::attach_scene`]): validate the description WHOLE,
 /// device-free (a refusal builds nothing and leaves the context
 /// untouched), then upload through the context's scene-resource
-/// machinery (partial-failure-safe — on error the context is
-/// unchanged), then distill the retained facts. The INSTALL the
+/// machinery. Pre-submit failures leave the context unchanged;
+/// post-submit failures retain the partial resources and tickets in
+/// quarantine, then distill the retained facts. The INSTALL the
 /// machinery performs is STAGING: the caller completes the
 /// transaction by building the corner pipeline group and publishes
 /// the handle only on full success, rolling the install back

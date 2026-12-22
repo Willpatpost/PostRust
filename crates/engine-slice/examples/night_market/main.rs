@@ -1,6 +1,9 @@
 //! A walkable lighting study. Run with --help for interactive and rig controls.
 mod market;
 mod paint;
+#[cfg(feature = "sqlite")]
+mod project;
+mod rain;
 mod rig;
 
 use engine_renderer::{
@@ -36,6 +39,16 @@ fn camera(size: (u32, u32), view: View) -> FrameCamera {
 }
 
 fn draw(renderer: &mut Renderer, size: (u32, u32), view: View, wet: bool) -> FrameResult {
+    draw_with_post(renderer, size, view, wet, true)
+}
+
+fn draw_with_post(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    view: View,
+    wet: bool,
+    post: bool,
+) -> FrameResult {
     renderer
         .submit_frame(FrameSubmission {
             camera: camera(size, view),
@@ -51,16 +64,21 @@ fn draw(renderer: &mut Renderer, size: (u32, u32), view: View, wet: bool) -> Fra
                 population_snapshot: None,
                 population: None,
                 sky: None,
-                post: true,
+                post,
                 wet: wet.then_some(WetFrame { ripple: None }),
             }),
         })
         .expect("market frame")
 }
 
-fn walk(app: &mut ShellApp, renderer: &mut Renderer) {
+fn walk(
+    app: &mut ShellApp,
+    mut renderer: Renderer,
+    start: View,
+    mut toggle: impl FnMut(&ShellApp, Renderer) -> Result<Renderer, Box<dyn std::error::Error>>,
+) -> Result<Renderer, Box<dyn std::error::Error>> {
     let mut input = InputSnapshot::default();
-    let mut view = ENTRY;
+    let mut view = start;
     let mut wet = true;
     let mut last = Instant::now();
     loop {
@@ -87,49 +105,224 @@ fn walk(app: &mut ShellApp, renderer: &mut Renderer) {
         view.x = (view.x + (r * c - f * s) * step).clamp(-3.8, 35.8);
         view.z = (view.z - (f * c + r * s) * step).clamp(1.5, 11.5);
         if input.keys_pressed.contains(&Keycode::Home) {
-            view = ENTRY;
+            view = start;
         }
         if input.keys_pressed.contains(&Keycode::Space) {
             wet = !wet;
         }
-        draw(renderer, size, view, wet);
+        if input.keys_pressed.contains(&Keycode::Tab) {
+            renderer = toggle(app, renderer)?;
+        }
+        draw(&mut renderer, size, view, wet);
         engine_shell::app::pace_until(now + Duration::from_secs_f64(1. / 60.));
+    }
+    Ok(renderer)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Original,
+    AfterRain,
+}
+
+impl Look {
+    fn apply(self, scene: engine_renderer::SceneProgram) -> engine_renderer::SceneProgram {
+        match self {
+            Self::Original => scene,
+            Self::AfterRain => rain::dress(scene),
+        }
     }
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    let look = match args.first().map(String::as_str) {
+        Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => Look::AfterRain,
+        _ => Look::Original,
+    };
+    #[cfg(feature = "sqlite")]
+    let mut capture_output = None;
+    #[cfg(feature = "sqlite")]
+    let mut district_request = None;
+    #[cfg(feature = "sqlite")]
+    let project_path = match args.as_slice() {
+        [flag, dir] if flag == "--new-market" => return project::create(dir.as_ref()),
+        [flag, dir] if flag == "--project" || flag == "--rain" => {
+            Some(std::path::PathBuf::from(dir))
+        }
+        [flag, dir] if flag == "--check-market" => {
+            std::fs::create_dir(dir)?;
+            let root = std::path::Path::new(dir).join("project");
+            project::create(&root)?;
+            Some(root)
+        }
+        [flag, project, output] if flag == "--capture" || flag == "--capture-rain" => {
+            capture_output = Some(std::path::PathBuf::from(output));
+            Some(std::path::PathBuf::from(project))
+        }
+        [flag, rows] if flag == "--district" => {
+            let rows = rows
+                .parse::<usize>()
+                .map_err(|_| "--district requires a positive row count")?;
+            if rows == 0 {
+                return Err("--district requires a positive row count".into());
+            }
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let root = std::env::temp_dir().join(format!(
+                "night-market-district-{}-{rows}-{nonce}",
+                std::process::id()
+            ));
+            let (project, objects) = project::create_district(&root, rows)?;
+            project.close()?;
+            district_request = Some((root.clone(), rows, objects));
+            Some(root)
+        }
+        _ => None,
+    };
     let validation = match args.as_slice() {
+        #[cfg(feature = "sqlite")]
+        [flag, _] if flag == "--project" || flag == "--rain" => ValidationPreference::Auto,
+        #[cfg(feature = "sqlite")]
+        [flag, _] if flag == "--check-market" => ValidationPreference::On,
+        #[cfg(feature = "sqlite")]
+        [flag, _, _] if flag == "--capture" || flag == "--capture-rain" => ValidationPreference::On,
+        #[cfg(feature = "sqlite")]
+        [flag, _] if flag == "--district" => ValidationPreference::On,
+        [flag] if flag == "--rain" => ValidationPreference::Auto,
+        [flag] if flag == "--bench-rain" => ValidationPreference::Off,
+        [flag, _] if flag == "--check-rain" => ValidationPreference::On,
         [] => ValidationPreference::Auto,
         [b] if b == "--bench" => ValidationPreference::Off,
         [c, _] if c == "--check" => ValidationPreference::On,
         _ => {
             println!(
-                "Night Market  |  WASD move, arrows look, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on"
+                "Night Market  |  WASD move, arrows look, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on\n--rain                  walk the After Rain street study\n--check-rain NEW_DIR    capture the street and verify dry/wet views\n--bench-rain            time the same walk with the street detail"
+            );
+            #[cfg(feature = "sqlite")]
+            println!(
+                "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
             );
             if args != ["--help"] {
                 std::process::exit(2);
             }
-            return;
+            return Ok(());
         }
     };
+    let title =
+        "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit";
+    #[cfg(feature = "sqlite")]
+    let title = if look == Look::AfterRain && project_path.is_some() {
+        "After Rain    Tab change & save sign    Home arrival    WASD move    Arrows look    Space reflections    Esc exit"
+    } else if district_request.is_some() {
+        "Night Market    deterministic district measurement    Esc exit"
+    } else if capture_output.is_some() {
+        "Night Market    capture current project sign    Esc exit"
+    } else if project_path.is_some() {
+        "Night Market    Tab change & save sign    Home stall 3    WASD move    Arrows look    Space reflections    Esc exit"
+    } else {
+        title
+    };
     let mut app = ShellApp::new(ShellConfig {
-        title: "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit".into(),
+        title: title.into(),
         width: SIZE.0,
         height: SIZE.1,
         target_fps: 60,
         driver: DriverPreference::Real,
     })
     .expect("SDL window");
+
+    #[cfg(feature = "sqlite")]
+    let scene = match &project_path {
+        Some(path) => {
+            if let Some((_, rows, objects)) = &district_request {
+                project::load_district_root(path, *rows, objects)?
+            } else {
+                project::load(path)?
+            }
+        }
+        None => market::program(),
+    };
+    #[cfg(not(feature = "sqlite"))]
+    let scene = market::program();
+    #[cfg(feature = "sqlite")]
+    let district_scene = district_request.as_ref().map(|_| scene.clone());
+    let mut renderer = open_renderer(&app, validation, look.apply(scene))?;
+    match args.as_slice() {
+        #[cfg(feature = "sqlite")]
+        [flag, _] if flag == "--district" => {
+            let (root, rows, objects) = district_request.as_ref().unwrap();
+            renderer = rig::district(
+                &mut app,
+                renderer,
+                root,
+                *rows,
+                objects,
+                district_scene.as_ref().unwrap(),
+            )?
+        }
+        #[cfg(feature = "sqlite")]
+        [flag, _, _] if flag == "--capture" => {
+            renderer = project::capture_project(
+                project_path.as_deref().unwrap(),
+                capture_output.as_deref().unwrap(),
+                &mut app,
+                renderer,
+            )?
+        }
+        #[cfg(feature = "sqlite")]
+        [flag, dir] if flag == "--check-market" => {
+            renderer = project::check(
+                project_path.as_deref().unwrap(),
+                &std::path::Path::new(dir).join("captures"),
+                &mut app,
+                renderer,
+            )?
+        }
+        #[cfg(feature = "sqlite")]
+        [flag, dir] if flag == "--project" || flag == "--rain" => {
+            let start = if look == Look::AfterRain {
+                rain::ARRIVAL
+            } else {
+                project::STALL
+            };
+            renderer = walk(&mut app, renderer, start, |app, renderer| {
+                project::switch(dir.as_ref(), app, renderer, look)
+            })?
+        }
+        #[cfg(feature = "sqlite")]
+        [flag, _, dir] if flag == "--capture-rain" => {
+            rig::rain_check(&mut app, &mut renderer, dir.as_ref())
+        }
+        [flag, dir] if flag == "--check-rain" => {
+            rig::rain_check(&mut app, &mut renderer, dir.as_ref())
+        }
+        [flag] if flag == "--rain" => {
+            renderer = walk(&mut app, renderer, rain::ARRIVAL, |_, r| Ok(r))?
+        }
+        [_, dir] => rig::check(&mut app, &mut renderer, dir.as_ref()),
+        [_] => rig::bench(&mut app, &mut renderer),
+        _ => renderer = walk(&mut app, renderer, ENTRY, |_, r| Ok(r))?,
+    }
+    let stats = renderer.stats();
+    assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
+    Ok(())
+}
+
+fn open_renderer(
+    app: &ShellApp,
+    validation: ValidationPreference,
+    scene: engine_renderer::SceneProgram,
+) -> Result<Renderer, engine_renderer::RendererError> {
     let mut renderer = Renderer::new(
         app.window(),
         RenderConfig {
             validation,
             ..Default::default()
         },
-    )
-    .expect("Vulkan renderer");
-    let scene = market::program();
+    )?;
     println!(
         "device={} triangles={} draws={} textures={}",
         renderer.stats().gpu_name,
@@ -137,15 +330,7 @@ fn main() {
         scene.mesh.draws.len(),
         scene.textures.len()
     );
-    renderer
-        .attach_program_experimental(scene, ExperimentalScenePolicy::PerMaterialSamplers)
-        .expect("attach night market");
+    renderer.attach_program_experimental(scene, ExperimentalScenePolicy::PerMaterialSamplers)?;
     println!("texture_bytes={}", renderer.allocations().texture_bytes);
-    match args.as_slice() {
-        [_, dir] => rig::check(&mut app, &mut renderer, dir.as_ref()),
-        [_] => rig::bench(&mut app, &mut renderer),
-        _ => walk(&mut app, &mut renderer),
-    }
-    let stats = renderer.stats();
-    assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
+    Ok(renderer)
 }

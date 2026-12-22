@@ -15,7 +15,7 @@ mod run;
 mod view;
 pub use run::run_hub;
 
-use super::scene::triples_bit_identical;
+use super::scene::{AssetKind, AssetRef, SceneDocument, triples_bit_identical};
 use composition::MAX_PREVIEW_VERTICES;
 use engine_shell::{InputState, Keycode};
 use focus::FocusTarget;
@@ -192,6 +192,69 @@ struct Composition {
     stale: bool,
 }
 
+/// One readable sign preset offered by the human bind form. The hash remains
+/// the command's stable identity; the name is presentation only.
+#[derive(Clone)]
+struct BindPreset {
+    name: String,
+    reference: AssetRef,
+}
+
+/// Deterministic preset navigation state for the live bind modal. No
+/// selection is made until Up or Down is pressed, preserving the existing
+/// empty-hash refusal and hash-entry workflow.
+struct BindPresetState {
+    entries: Vec<BindPreset>,
+    selected: Option<usize>,
+}
+
+impl BindPresetState {
+    fn new(document: &SceneDocument) -> Self {
+        let entries = document
+            .definitions()
+            .iter()
+            .filter_map(|definition| {
+                let [reference] = definition.assets.as_slice() else {
+                    return None;
+                };
+                (reference.kind == AssetKind::CookedTexture).then(|| BindPreset {
+                    name: format!("{}  #{}", definition.name, &reference.hash.hex()[..8]),
+                    reference: *reference,
+                })
+            })
+            .collect();
+        Self {
+            entries,
+            selected: None,
+        }
+    }
+
+    fn selected_reference(&self) -> Option<AssetRef> {
+        self.selected
+            .and_then(|index| self.entries.get(index))
+            .map(|entry| entry.reference)
+    }
+
+    fn move_selection(&mut self, forward: bool) {
+        if self.entries.is_empty() {
+            return;
+        }
+        let last = self.entries.len() - 1;
+        self.selected = Some(match (self.selected, forward) {
+            (None, true) => 0,
+            (None, false) => last,
+            (Some(index), true) => (index + 1) % self.entries.len(),
+            (Some(index), false) => {
+                if index == 0 {
+                    last
+                } else {
+                    index - 1
+                }
+            }
+        });
+    }
+}
+
 /// The project screen's whole state: the open campaign beside its
 /// interactive edit machine, the M3 undo op-stack, the M4
 /// journal-as-undo adapter's recovered history tail, the
@@ -245,6 +308,9 @@ struct ProjectScreen {
     /// the form owns the keyboard; Enter binds through the shared
     /// command, Esc discards the draft).
     bind: Option<PathField>,
+    /// Readable presets beside the hash draft. This is presentation state
+    /// only; confirmation still calls ProjectService::bind_sign.
+    bind_presets: Option<BindPresetState>,
     /// M5: the placed-mesh composition (the crate-mesh
     /// replacement) — see [`Composition`].
     composition: Composition,
@@ -1451,6 +1517,11 @@ impl Hub {
             && let Some(field) = state.bind.as_mut()
         {
             self.error = field.insert(text).err().map(str::to_owned);
+            if self.error.is_none()
+                && let Some(presets) = &mut state.bind_presets
+            {
+                presets.selected = None;
+            }
             return;
         }
         if let Some(field) = self.screen.text_field() {
@@ -1532,29 +1603,39 @@ impl Hub {
         // draft character, never a re-open). No Browse: the identity
         // is typed or pasted, never a file.
         if let Screen::Project(state) = &mut self.screen
-            && let Some(field) = state.bind.as_mut()
+            && state.bind.is_some()
         {
-            return match (key, shortcut) {
-                (Keycode::Return | Keycode::KpEnter, _) if !repeat => {
-                    KeyRoute::Action(Action::ConfirmBind)
-                }
-                (Keycode::Escape, _) => KeyRoute::Action(Action::CancelBind),
-                (Keycode::A, true) => {
-                    field.select_all = true;
-                    KeyRoute::BindEntry
-                }
-                (Keycode::V, true) if !repeat => KeyRoute::PastePath,
-                (Keycode::Backspace | Keycode::Delete, _) => {
-                    field.delete(key == Keycode::Backspace);
-                    self.error = None;
-                    KeyRoute::BindEntry
-                }
-                (Keycode::Left | Keycode::Right | Keycode::Home | Keycode::End, _) => {
-                    field.move_caret(key);
-                    KeyRoute::BindEntry
-                }
-                _ => KeyRoute::BindEntry,
-            };
+            if matches!(key, Keycode::Up | Keycode::Down) && !repeat {
+                state.navigate_bind_presets(key == Keycode::Down);
+                self.error = None;
+                return KeyRoute::BindEntry;
+            }
+            if let Some(field) = state.bind.as_mut() {
+                return match (key, shortcut) {
+                    (Keycode::Return | Keycode::KpEnter, _) if !repeat => {
+                        KeyRoute::Action(Action::ConfirmBind)
+                    }
+                    (Keycode::Escape, _) => KeyRoute::Action(Action::CancelBind),
+                    (Keycode::A, true) => {
+                        field.select_all = true;
+                        KeyRoute::BindEntry
+                    }
+                    (Keycode::V, true) if !repeat => KeyRoute::PastePath,
+                    (Keycode::Backspace | Keycode::Delete, _) => {
+                        field.delete(key == Keycode::Backspace);
+                        if let Some(presets) = &mut state.bind_presets {
+                            presets.selected = None;
+                        }
+                        self.error = None;
+                        KeyRoute::BindEntry
+                    }
+                    (Keycode::Left | Keycode::Right | Keycode::Home | Keycode::End, _) => {
+                        field.move_caret(key);
+                        KeyRoute::BindEntry
+                    }
+                    _ => KeyRoute::BindEntry,
+                };
+            }
         }
         let action = if repeat {
             None

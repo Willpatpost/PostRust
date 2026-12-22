@@ -1,14 +1,28 @@
 //! The checking and timing paths are separate to keep readback out of timings.
+#[cfg(feature = "sqlite")]
+use super::project;
 use super::{ENTRY, SIZE, View, camera, draw, paint::SHOPS};
 use engine_renderer::{
     CapturedFrame, Renderer,
     glyph_atlas::{ATLAS_WIDTH, GlyphAtlas},
 };
+#[cfg(feature = "sqlite")]
+use engine_renderer::{
+    SceneBounds,
+    scene_culling::{FrustumPlanes, PlanBuffers, aabb_intersects_frustum, plan_visible_ranges},
+};
+
+#[cfg(feature = "sqlite")]
+const DISTRICT_WET: bool = true;
+#[cfg(feature = "sqlite")]
+const DISTRICT_POST: bool = false;
 use engine_shell::ShellApp;
+#[cfg(feature = "sqlite")]
+use engine_slice::app::ProjectService;
 use engine_slice::math::percentile;
 use std::{io::Write, path::Path, time::Instant};
 
-fn save(dir: &Path, name: &str, pixels: &CapturedFrame) {
+pub(super) fn save(dir: &Path, name: &str, pixels: &CapturedFrame) {
     let mut file = std::io::BufWriter::new(
         std::fs::File::create_new(dir.join(format!("{name}.ppm"))).unwrap(),
     );
@@ -23,7 +37,7 @@ fn save(dir: &Path, name: &str, pixels: &CapturedFrame) {
 
 // Project the centre of each expected font cell independently of the
 // sign painter. Verify ink AND negative space through the final tonemap.
-fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
+fn contrast(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) -> (u8, u8) {
     let m = camera(SIZE, view).view_proj;
     let mut dimmest = 255;
     let mut brightest = 0;
@@ -49,6 +63,11 @@ fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
             }
         }
     }
+    (dimmest, brightest)
+}
+
+pub(super) fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
+    let (dimmest, brightest) = contrast(frame, view, name, font);
     println!(
         "{name} cells={} min_ink={dimmest} max_gap={brightest}",
         name.len() * 64
@@ -56,6 +75,30 @@ fn lettering(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
     assert!(
         dimmest >= 180 && brightest < 120,
         "lost sign contrast on {name}"
+    );
+    // An alternate word of the same length must fail on these exact pixels.
+    let mut wrong = name.as_bytes().to_vec();
+    wrong.reverse();
+    let (ink, gap) = contrast(frame, view, std::str::from_utf8(&wrong).unwrap(), font);
+    assert!(
+        ink < 180 || gap >= 120,
+        "the mirrored word passed as {name}"
+    );
+}
+
+/// The independent atlas oracle for a deliberately invalid sign. A blank,
+/// blurred, reversed, or wrong word must not satisfy the expected label's
+/// ink-and-negative-space contract on the final presented pixels.
+#[cfg(feature = "sqlite")]
+pub(super) fn lettering_rejected(frame: &CapturedFrame, view: View, name: &str, font: &GlyphAtlas) {
+    let (ink, gap) = contrast(frame, view, name, font);
+    println!(
+        "rejected {name} cells={} min_ink={ink} max_gap={gap}",
+        name.len() * 64
+    );
+    assert!(
+        ink < 180 || gap >= 120,
+        "invalid sign unexpectedly passed as {name}"
     );
 }
 
@@ -117,6 +160,49 @@ pub fn check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
     println!("validation complete, wet return identical");
 }
 
+pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
+    use crate::rain::{ARCADE, ARRIVAL, CROSSING};
+    std::fs::create_dir(dir).expect("provide a new capture directory");
+    assert!(renderer.stats().validation_active);
+    let mut capture = |pose, wet| {
+        let _ = app.frame();
+        renderer.request_frame_capture().unwrap();
+        assert!(draw(renderer, SIZE, pose, wet).presented);
+        let pixels = renderer.take_frame_capture().unwrap().unwrap();
+        assert_eq!((pixels.width, pixels.height), SIZE);
+        pixels
+    };
+    let arrival = capture(ARRIVAL, true);
+    save(dir, "arrival", &arrival);
+    let dry = capture(ARRIVAL, false);
+    save(dir, "dry", &dry);
+    let floor = arrival.bytes.len() * 3 / 4;
+    let reflected = arrival.bytes[floor..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dry.bytes[floor..].as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|i| a[i].saturating_sub(b[i]) > 30))
+        .count();
+    assert!(reflected > 8_000, "lost road reflections: {reflected}");
+    println!("reflected pavement pixels={reflected}");
+    let kiosk = View {
+        x: 16.,
+        z: 6.,
+        yaw: 0.,
+        pitch: 0.1,
+    };
+    save(dir, "kiosk", &capture(kiosk, true));
+    for (name, pose) in [("crossing", CROSSING), ("arcade", ARCADE), ("entry", ENTRY)] {
+        save(dir, name, &capture(pose, true));
+    }
+    assert!(
+        capture(ARRIVAL, true).bytes == arrival.bytes,
+        "wet return changed"
+    );
+    println!("RAIN_CHECK wet return identical");
+}
+
 pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
     let mut input = engine_shell::InputSnapshot::default();
     for wet in [false, true] {
@@ -147,6 +233,21 @@ pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
                 gpu.extend(result.gpu_render_ms);
             }
         }
+        // Queries retire asynchronously. Keep their sequence separate
+        // from CPU submission order, and write only after measurement.
+        if let Some(path) = std::env::var_os("NIGHT_MARKET_SAMPLES") {
+            let name = if wet { "wet.csv" } else { "dry.csv" };
+            let mut file = std::io::BufWriter::new(
+                std::fs::File::create_new(Path::new(&path).join(name)).unwrap(),
+            );
+            writeln!(file, "counter,sample,ms").unwrap();
+            for (label, data) in [("submit", &cpu), ("gpu", &gpu)] {
+                for (index, value) in data.iter().enumerate() {
+                    writeln!(file, "{label},{index},{value}").unwrap();
+                }
+            }
+            file.flush().unwrap();
+        }
         for (label, data) in [("submit", &cpu), ("gpu", &gpu)] {
             if data.is_empty() {
                 println!("{label} unsupported");
@@ -160,4 +261,484 @@ pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
             );
         }
     }
+}
+
+#[cfg(feature = "sqlite")]
+fn district_view(row: usize, lot: usize) -> View {
+    View {
+        x: 8. * lot as f32,
+        z: row as f32 * 16. + 6.,
+        yaw: 0.,
+        pitch: 0.1,
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn capture_district(
+    app: &mut ShellApp,
+    renderer: &mut Renderer,
+    view: View,
+) -> Result<CapturedFrame, Box<dyn std::error::Error>> {
+    let _ = app.frame();
+    renderer.request_frame_capture()?;
+    if !super::draw_with_post(renderer, SIZE, view, DISTRICT_WET, DISTRICT_POST).presented {
+        return Err("district frame did not present".into());
+    }
+    let pixels = renderer
+        .take_frame_capture()?
+        .ok_or("missing district capture")?;
+    assert_eq!((pixels.width, pixels.height), SIZE);
+    Ok(pixels)
+}
+
+#[cfg(feature = "sqlite")]
+fn peak_rss_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        line.strip_prefix("VmHWM:")?
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .ok()
+    })
+}
+
+#[cfg(feature = "sqlite")]
+fn json_peak(peak: Option<u64>) -> String {
+    peak.map_or_else(|| "null".to_owned(), |value| value.to_string())
+}
+
+/// CPU-side visibility for one attached mesh range. The ground range is
+/// always retained; other ranges use their world-space bounds and the
+/// renderer's conservative AABB/frustum test. In particular, this does not
+/// require an AABB corner to land inside the image: a range that straddles
+/// the frustum remains visible.
+#[cfg(feature = "sqlite")]
+fn district_range_visible(
+    scene: &engine_renderer::SceneProgram,
+    frustum: &FrustumPlanes,
+    index: usize,
+) -> bool {
+    if index == 0 {
+        return true;
+    }
+    let range = &scene.mesh.draws[index];
+    if range.is_empty() {
+        return false;
+    }
+    let mut bounds = SceneBounds {
+        min: [f32::INFINITY; 3],
+        max: [f32::NEG_INFINITY; 3],
+    };
+    for vertex in &scene.mesh.vertices[range.start as usize..range.end as usize] {
+        for axis in 0..3 {
+            bounds.min[axis] = bounds.min[axis].min(vertex.pos[axis]);
+            bounds.max[axis] = bounds.max[axis].max(vertex.pos[axis]);
+        }
+    }
+    aabb_intersects_frustum(&bounds, frustum)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize, usize) {
+    let frustum = FrustumPlanes::from_view_proj(&camera(SIZE, view).view_proj);
+    let mut visible_draws = 0;
+    let mut visible_triangles = 0;
+    for (index, range) in scene.mesh.draws.iter().enumerate() {
+        if district_range_visible(scene, &frustum, index) {
+            visible_draws += 1;
+            visible_triangles += (range.end - range.start) as usize / 3;
+        }
+    }
+    (visible_draws, visible_triangles)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_role_visible(
+    scene: &engine_renderer::SceneProgram,
+    frustum: &FrustumPlanes,
+    role: &engine_renderer::GroundRole,
+) -> bool {
+    if role.range.is_empty() {
+        return false;
+    }
+    let mut bounds = SceneBounds {
+        min: [f32::INFINITY; 3],
+        max: [f32::NEG_INFINITY; 3],
+    };
+    for vertex in &scene.mesh.vertices[role.range.start as usize..role.range.end as usize] {
+        for axis in 0..3 {
+            bounds.min[axis] = bounds.min[axis].min(vertex.pos[axis]);
+            bounds.max[axis] = bounds.max[axis].max(vertex.pos[axis]);
+        }
+    }
+    aabb_intersects_frustum(&bounds, frustum)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_mirror_frustum(
+    scene: &engine_renderer::SceneProgram,
+    view: View,
+) -> Option<FrustumPlanes> {
+    let ground = scene.ground.as_ref()?;
+    let mirrored = engine_renderer::planar::mirrored_view_projection(
+        &camera(SIZE, view).view_proj,
+        ground.receiver_plane_y,
+    );
+    Some(FrustumPlanes::from_view_proj(&mirrored))
+}
+
+#[cfg(feature = "sqlite")]
+fn district_reflected_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize, usize) {
+    let Some(frustum) = district_mirror_frustum(scene, view) else {
+        return (0, 0);
+    };
+    let mut visible_draws = 0;
+    let mut visible_triangles = 0;
+    if let Some(ground) = &scene.ground {
+        for role in &ground.reflected {
+            if district_role_visible(scene, &frustum, role) {
+                visible_draws += 1;
+                visible_triangles += (role.range.end - role.range.start) as usize / 3;
+            }
+        }
+    }
+    (visible_draws, visible_triangles)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_submission_counts(
+    scene: &engine_renderer::SceneProgram,
+    view: View,
+    wet: bool,
+) -> (usize, usize, usize, usize) {
+    let camera = camera(SIZE, view);
+    let true_frustum = FrustumPlanes::from_view_proj(&camera.view_proj);
+    let (groups, table) = match &scene.indexed {
+        Some(indexed) => (indexed.groups.as_slice(), indexed.draws.as_slice()),
+        None => (
+            &[] as &[engine_renderer::PrimitiveGroup],
+            scene.mesh.draws.as_slice(),
+        ),
+    };
+    let mut camera_buffers = PlanBuffers::default();
+    let camera_plan = plan_visible_ranges(&mut camera_buffers, groups, table, &true_frustum);
+    let mut submitted_draws = camera_plan.lit.len();
+    let mut submitted_vertices = camera_plan
+        .lit
+        .iter()
+        .map(|(_, range)| (range.end - range.start) as usize)
+        .sum::<usize>();
+    let mut reflected_draws = 0;
+    let mut reflected_vertices = 0;
+    if wet && let Some(ground) = &scene.ground {
+        // The receiver is deliberately never culled; the reflection pass
+        // uses the mirrored camera's independent surviving-span plan.
+        submitted_draws += 1;
+        submitted_vertices += (ground.receiver.range.end - ground.receiver.range.start) as usize;
+        if let Some(mirror_frustum) = district_mirror_frustum(scene, view) {
+            let mut mirror_buffers = PlanBuffers::default();
+            let mirror_plan =
+                plan_visible_ranges(&mut mirror_buffers, groups, table, &mirror_frustum);
+            for role in &ground.reflected {
+                for span in mirror_plan.merged {
+                    let start = role.range.start.max(span.start);
+                    let end = role.range.end.min(span.end);
+                    if end > start {
+                        reflected_draws += 1;
+                        reflected_vertices += (end - start) as usize;
+                    }
+                }
+            }
+        }
+    }
+    (
+        submitted_draws,
+        submitted_vertices,
+        reflected_draws,
+        reflected_vertices,
+    )
+}
+
+#[cfg(feature = "sqlite")]
+fn district_sign_draw(row: usize, lot: usize) -> usize {
+    // The ground is draw zero, followed by row-major sign quads.
+    1 + row * SHOPS.len() + lot
+}
+
+/// A close frontal pose for the neighbour, with the edited sign outside the
+/// frustum. Check both range conditions here so a future geometry or camera
+/// change cannot silently turn the neighbour capture into a vacuous control.
+#[cfg(feature = "sqlite")]
+fn district_isolated_neighbour_view(
+    scene: &engine_renderer::SceneProgram,
+    edit_row: usize,
+    edit_lot: usize,
+    neighbour_lot: usize,
+) -> View {
+    let view = View {
+        x: 8. * neighbour_lot as f32,
+        z: edit_row as f32 * 16. + 4.,
+        yaw: 0.,
+        pitch: 0.24,
+    };
+    let frustum = FrustumPlanes::from_view_proj(&camera(SIZE, view).view_proj);
+    let target = district_sign_draw(edit_row, edit_lot);
+    let neighbour = district_sign_draw(edit_row, neighbour_lot);
+    assert!(
+        district_range_visible(scene, &frustum, neighbour),
+        "the neighbouring sign is not visible in its isolation pose"
+    );
+    assert!(
+        !district_range_visible(scene, &frustum, target),
+        "the edited target sign remains visible in the neighbour isolation pose"
+    );
+    view
+}
+
+/// Measure a deterministic district through the real project-backed sign
+/// command. Visibility transitions are reported separately from renderer
+/// LOD: this renderer exposes no geometry-LOD transition counter.
+#[cfg(feature = "sqlite")]
+pub fn district(
+    app: &mut ShellApp,
+    mut renderer: Renderer,
+    root: &Path,
+    rows: usize,
+    objects: &[u64],
+    scene: &engine_renderer::SceneProgram,
+) -> Result<Renderer, Box<dyn std::error::Error>> {
+    let outcome = (|| -> Result<Renderer, Box<dyn std::error::Error>> {
+        assert_eq!(objects.len(), rows * SHOPS.len());
+        if rows == 1 {
+            let reference = super::market::district(1);
+            assert_eq!(reference.mesh.draws.len(), 7);
+            assert_ne!(reference.mesh.draws, scene.mesh.draws);
+        }
+        // The project-backed district is a separate fixture from the
+        // original seven-draw program(), including at one row. The far
+        // row is the edit target so the camera really arrives there.
+        let edit_row = rows - 1;
+        let edit_lot = 2;
+        let edit_index = edit_row * SHOPS.len() + edit_lot;
+        let target_view = district_view(edit_row, edit_lot);
+        let target_frustum = FrustumPlanes::from_view_proj(&camera(SIZE, target_view).view_proj);
+        assert!(
+            district_range_visible(
+                scene,
+                &target_frustum,
+                district_sign_draw(edit_row, edit_lot)
+            ),
+            "the far-row target sign is not visible from its arrival pose"
+        );
+        let neighbour_lot = (edit_lot + 1) % SHOPS.len();
+        let neighbour_view =
+            district_isolated_neighbour_view(scene, edit_row, edit_lot, neighbour_lot);
+        let mut project = ProjectService::open(root)?;
+        let target = objects[edit_index];
+        let (_, old_sign) = project
+            .active_sign(target)
+            .ok_or("district target has no active sign")?;
+        // Prefer a row-zero donor, but choose from actual reopened
+        // assignments rather than assuming a particular identity.
+        let donor_index = (0..SHOPS.len())
+            .find(|&lot| {
+                let candidate = objects[lot];
+                project
+                    .active_sign(candidate)
+                    .is_some_and(|(_, reference)| reference != old_sign)
+            })
+            .ok_or("no row-zero donor with a distinct sign")?;
+        let donor = objects[donor_index];
+        let (_, new_sign) = project
+            .active_sign(donor)
+            .ok_or("district donor has no active sign")?;
+        assert_ne!(new_sign, old_sign, "the district edit must change identity");
+
+        let views = [
+            ("stationary", ENTRY),
+            (
+                "travel",
+                View {
+                    x: ENTRY.x + 4.,
+                    ..ENTRY
+                },
+            ),
+            ("backtrack", ENTRY),
+            ("teleport", target_view),
+        ];
+        let mut view_records = String::from("[");
+        let mut previous_signature = None;
+        let mut visibility_transitions = 0;
+        for (index, (name, view)) in views.into_iter().enumerate() {
+            let result =
+                super::draw_with_post(&mut renderer, SIZE, view, DISTRICT_WET, DISTRICT_POST);
+            assert!(result.presented, "district view {name} presents");
+            let geometry = result.geometry;
+            let allocations = renderer.allocations();
+            let (visible_draws, visible_triangles) = district_visible(scene, view);
+            let (reflected_potential_draws, reflected_potential_triangles) =
+                district_reflected_visible(scene, view);
+            let (
+                submitted_draw_calls,
+                submitted_vertices,
+                reflected_submitted_draws,
+                reflected_submitted_vertices,
+            ) = district_submission_counts(scene, view, DISTRICT_WET);
+            if scene.indexed.is_none() {
+                assert_eq!(
+                    submitted_draw_calls,
+                    scene.mesh.draws.len() + usize::from(DISTRICT_WET && scene.ground.is_some()),
+                    "flat district submission must include every authored range and the wet receiver"
+                );
+                assert_eq!(
+                    submitted_vertices,
+                    scene.mesh.vertices.len()
+                        + scene.ground.as_ref().map_or(0, |ground| {
+                            (ground.receiver.range.end - ground.receiver.range.start) as usize
+                        }),
+                    "flat district submission must include every authored vertex and the wet receiver"
+                );
+                assert_eq!(
+                    reflected_submitted_draws,
+                    scene
+                        .ground
+                        .as_ref()
+                        .map_or(0, |ground| ground.reflected.len()),
+                    "flat mirrored submission must include every reflected role"
+                );
+            }
+            let signature = (visible_draws, visible_triangles);
+            if previous_signature.is_some_and(|previous| previous != signature) {
+                visibility_transitions += 1;
+            }
+            previous_signature = Some(signature);
+            if index > 0 {
+                view_records.push(',');
+            }
+            view_records.push_str(&format!(
+                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_submitted_draw_calls\":{},\"dynamic_submitted_vertices\":{},\"reflected_authored_draws\":{},\"reflected_potentially_visible_draws\":{},\"reflected_potentially_visible_triangles\":{},\"reflected_submitted_draws\":{},\"reflected_submitted_vertices\":{},\"submission_basis\":\"wet post=false; renderer culling plan\",\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
+                scene.mesh.draws.len(),
+                scene.mesh.vertices.len() / 3,
+                visible_draws,
+                visible_triangles,
+                submitted_draw_calls,
+                submitted_vertices,
+                scene.ground.as_ref().map_or(0, |ground| ground.reflected.len()),
+                reflected_potential_draws,
+                reflected_potential_triangles,
+                reflected_submitted_draws,
+                reflected_submitted_vertices,
+                geometry.uploaded_bytes,
+                allocations.texture_bytes,
+                allocations.texture_memory,
+                allocations.upload_submits,
+                json_peak(peak_rss_kib())
+            ));
+        }
+        view_records.push(']');
+
+        let before = capture_district(app, &mut renderer, target_view)?;
+        let before_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
+        let before_allocations = renderer.allocations();
+        project.bind_sign(target, new_sign)?;
+        project.close()?;
+        let program = project::load_district_root(root, rows, objects)?;
+        let validation = engine_renderer::ValidationPreference::On;
+        drop(renderer);
+        renderer = super::open_renderer(app, validation, program)
+            .map_err(|error| format!("Saved. Display refresh failed. {error}"))?;
+        let after = capture_district(app, &mut renderer, target_view)?;
+        let after_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
+        let changed = |before: &CapturedFrame, after: &CapturedFrame| {
+            before
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(after.bytes.as_chunks::<4>().0.iter())
+                .filter(|(before, after)| before != after)
+                .count()
+        };
+        let changed_pixels = changed(&before, &after);
+        let neighbour_changed_pixels = changed(&before_neighbour, &after_neighbour);
+        assert!(changed_pixels > 0, "the edited sign must change pixels");
+        assert_eq!(
+            neighbour_changed_pixels, 0,
+            "the neighbouring sign must stay isolated"
+        );
+        let after_allocations = renderer.allocations();
+        let stats = renderer.stats();
+        assert!(stats.validation_active);
+        assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
+
+        let validation = engine_renderer::ValidationPreference::On;
+        drop(renderer);
+        let program = project::load_district_root(root, rows, objects)?;
+        renderer = super::open_renderer(app, validation, program)?;
+        let cold = capture_district(app, &mut renderer, target_view)?;
+        assert!(
+            after.bytes == cold.bytes,
+            "fresh renderer must reproduce the edit"
+        );
+        assert!(renderer.stats().validation_active);
+        assert_eq!(renderer.stats().validation_errors, 0);
+
+        let mut project = ProjectService::open(root)?;
+        project.bind_sign(target, old_sign)?;
+        project.close()?;
+        let restored_program = project::load_district_root(root, rows, objects)?;
+        drop(renderer);
+        renderer = super::open_renderer(app, validation, restored_program)?;
+        let restored = capture_district(app, &mut renderer, target_view)?;
+        let restored_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
+        assert_eq!(
+            restored.bytes, before.bytes,
+            "restoration must recover the original pixels"
+        );
+        let restored_neighbour_changed_pixels = changed(&before_neighbour, &restored_neighbour);
+        assert_eq!(restored_neighbour_changed_pixels, 0);
+        assert!(renderer.stats().validation_active);
+        assert_eq!(renderer.stats().validation_errors, 0);
+        let edit_record = format!(
+            "{{\"target\":{},\"donor\":{},\"old_sign\":\"{}\",\"new_sign\":\"{}\",\"changed_pixels\":{},\"neighbour_changed_pixels\":{},\"before_texture_bytes\":{},\"after_texture_bytes\":{},\"before_texture_memory\":{},\"after_texture_memory\":{},\"before_upload_submits\":{},\"after_upload_submits\":{},\"cold_match\":true,\"restored_match\":true,\"restored_neighbour_changed_pixels\":{},\"validation_errors\":{}}}",
+            target,
+            donor,
+            old_sign.hash.hex(),
+            new_sign.hash.hex(),
+            changed_pixels,
+            neighbour_changed_pixels,
+            before_allocations.texture_bytes,
+            after_allocations.texture_bytes,
+            before_allocations.texture_memory,
+            after_allocations.texture_memory,
+            before_allocations.upload_submits,
+            after_allocations.upload_submits,
+            restored_neighbour_changed_pixels,
+            renderer.stats().validation_errors
+        );
+        let result = format!(
+            "{{\"fixture\":\"project-backed-district\",\"project_draws\":{},\"rows\":{rows},\"visibility_transitions\":{visibility_transitions},\"views\":{view_records},\"edit\":{edit_record}}}",
+            scene.mesh.draws.len()
+        );
+        if let Some(directory) = std::env::var_os("DISTRICT_EVIDENCE_DIR") {
+            let directory = std::path::PathBuf::from(directory);
+            std::fs::create_dir_all(&directory)?;
+            save(&directory, "before", &before);
+            save(&directory, "after", &after);
+            save(&directory, "before-neighbour", &before_neighbour);
+            save(&directory, "after-neighbour", &after_neighbour);
+            save(&directory, "cold", &cold);
+            save(&directory, "restored", &restored);
+            save(&directory, "restored-neighbour", &restored_neighbour);
+            std::fs::write(directory.join("result.json"), result.clone())?;
+        }
+        println!("DISTRICT_RESULT {result}");
+        Ok(renderer)
+    })();
+    if outcome.is_ok() {
+        std::fs::remove_dir_all(root)?;
+    }
+    outcome
 }

@@ -77,8 +77,8 @@
 //! INDEPENDENT of the history length — the per-identity-detail
 //! separation; the snapshot's `total_*` fields stay history-derived
 //! and the witnesses pin the two equal) and the [`LookupWork`]
-//! (scans and examined rows of the two linear searches: the
-//! identity-table walk over `history` and the live-table walk). The
+//! (the exhaustive-linear-equivalent identity/live census) beside
+//! [`HistoryIndexWork`] (the actual sorted-index probes and comparisons). The
 //! `history` vector itself is retained per the R4 forensic law
 //! unchanged — the census MEASURES its growth; no retention policy
 //! moves without its trade being returned and ratified.
@@ -266,25 +266,34 @@ pub struct LifetimeTotals {
     pub evicted_bytes: u64,
 }
 
-/// The lookup-work census of the state's two LINEAR searches: the
-/// identity-table walk (every counters charge scans `history` by
-/// first-touch position — a hit stops at the row, a create-miss
-/// charges the rows examined) and the live-table walk (the adopt
-/// probe, the adopt reference, the release position, the abandon
-/// arms). Exact counts, not timings: the slopes are the deterministic
-/// currency, read at growing history lengths against FIXED live
-/// content. Charged only on the residency path (mode `Off` holds no
-/// state and runs no scans).
+/// The exhaustive-linear-equivalent lookup-work census. The identity
+/// fields retain the old first-touch walk's charges (a hit examines
+/// `position + 1` rows; a create-miss examines all prior rows), while
+/// the live fields count the adopt/release/abandon walks. The sorted
+/// index's actual probes and comparisons are reported separately in
+/// [`HistoryIndexWork`], so the two scalability shapes remain comparable.
+/// Charged only on the residency path (mode `Off` holds no state).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LookupWork {
-    /// Identity-table scans performed (every `counters` charge).
+    /// Exhaustive-equivalent identity-table charges (one per `counters` charge).
     pub identity_scans: u64,
-    /// Rows examined across those identity scans.
+    /// Rows that the former linear walk would have examined.
     pub identity_steps: u64,
     /// Live-table scans performed (adopt probe/hit, release, abandon).
     pub live_scans: u64,
     /// Entries examined across those live scans.
     pub live_steps: u64,
+}
+
+/// The deterministic sorted-history index's actual work. `probes` counts
+/// one lookup per history charge; `comparisons` counts the binary-search
+/// iterations. The older [`LookupWork`] identity fields remain the
+/// exhaustive-linear-equivalent census so the two shapes can be compared
+/// without rewriting their established meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HistoryIndexWork {
+    pub probes: u64,
+    pub comparisons: u64,
 }
 
 /// The prototype's device-side state (one per residency-mode
@@ -296,6 +305,10 @@ pub struct LookupWork {
 pub(crate) struct ResidencyState {
     live: Vec<LiveEntry>,
     history: Vec<(TextureIdentity, IdentityCounters)>,
+    /// Sorted identity → first-touch position index. History only grows,
+    /// so positions remain stable; the vector preserves forensic order.
+    history_index: Vec<(TextureIdentity, usize)>,
+    index_work: HistoryIndexWork,
     totals: LifetimeTotals,
     lookup: LookupWork,
     abandoned: bool,
@@ -360,29 +373,54 @@ pub struct ResidencySnapshot {
     /// of the history length — the per-identity-detail separation;
     /// equals the sums above by construction, witnessed).
     pub lifetime_totals: LifetimeTotals,
-    /// The lookup-work census of the state's two linear searches
-    /// (the history walk and the live walk — exact counts).
+    /// The exhaustive-linear-equivalent identity/live census, retained
+    /// beside the actual sorted-index work for comparison.
     pub lookup_work: LookupWork,
+    /// Actual work of the sorted history index, separate from the
+    /// exhaustive-linear-equivalent [`LookupWork`] identity fields.
+    pub index_work: HistoryIndexWork,
 }
 
 impl ResidencyState {
+    /// Find an identity in the sorted index, returning its first-touch
+    /// position or the sorted insertion point. One probe is charged per
+    /// lookup and one comparison per binary-search iteration.
+    fn history_position(&mut self, identity: TextureIdentity) -> Result<usize, usize> {
+        self.index_work.probes += 1;
+        let mut low = 0;
+        let mut high = self.history_index.len();
+        while low < high {
+            self.index_work.comparisons += 1;
+            let middle = low + (high - low) / 2;
+            match self.history_index[middle].0.cmp(&identity) {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Equal => {
+                    return Ok(self.history_index[middle].1);
+                }
+                std::cmp::Ordering::Greater => high = middle,
+            }
+        }
+        Err(low)
+    }
+
     /// The history row for an identity (created on first touch —
-    /// first-touch order makes the snapshot deterministic). Every
-    /// call charges the identity-scan census: a hit examines
-    /// `position + 1` rows, a create-miss examined all rows before
-    /// the push.
+    /// first-touch order makes the snapshot deterministic). The legacy
+    /// identity-scan fields retain their exhaustive-linear-equivalent
+    /// charges; `index_work` separately records the actual sorted search.
     fn counters_mut(&mut self, identity: TextureIdentity) -> &mut IdentityCounters {
-        let position = match self.history.iter().position(|(id, _)| *id == identity) {
-            Some(position) => {
+        let position = match self.history_position(identity) {
+            Ok(position) => {
                 self.lookup.identity_scans += 1;
                 self.lookup.identity_steps += (position + 1) as u64;
                 position
             }
-            None => {
+            Err(at) => {
                 self.lookup.identity_scans += 1;
                 self.lookup.identity_steps += self.history.len() as u64;
                 self.history.push((identity, IdentityCounters::default()));
-                self.history.len() - 1
+                let position = self.history.len() - 1;
+                self.history_index.insert(at, (identity, position));
+                position
             }
         };
         &mut self.history[position].1
@@ -455,6 +493,7 @@ impl ResidencyState {
             total_evicted_bytes: 0,
             lifetime_totals: self.totals,
             lookup_work: self.lookup,
+            index_work: self.index_work,
         };
         for (identity, counters) in &self.history {
             snapshot.records.push(ResidencyRecord {
@@ -590,6 +629,18 @@ pub(crate) fn release(ctx: &crate::vulkan::VulkanContext, texture: &Texture) -> 
     let Some(identity) = texture.identity else {
         return Release::Raw;
     };
+    release_identity(ctx, identity)
+}
+
+/// Release one identity's owner reference without choosing a raw
+/// device destroy. The staging quarantine uses this when it owns the
+/// raw handles; the texture module's ordinary destroy path retains the
+/// same decision and performs the raw release when this returns Raw or
+/// Evicted.
+pub(crate) fn release_identity(
+    ctx: &crate::vulkan::VulkanContext,
+    identity: TextureIdentity,
+) -> Release {
     let Some(state) = ctx.residency_state() else {
         return Release::Raw;
     };
@@ -779,6 +830,19 @@ mod tests {
             FIXED + 64,
             "history grows one row per novel"
         );
+        assert_eq!(state.index_work.probes, state.lookup.identity_scans);
+        assert!(
+            state.index_work.comparisons < state.lookup.identity_steps,
+            "the sorted index does less work than the exhaustive-linear-equivalent walk"
+        );
+        assert_eq!(state.history_index.len(), state.history.len());
+        assert!(
+            state
+                .history_index
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        );
+        assert_eq!(state.snapshot().index_work, state.index_work);
     }
 
     /// The contrast cell (the bounded shape): a SWAP between two

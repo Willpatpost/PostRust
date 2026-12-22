@@ -2001,18 +2001,27 @@ mod tests {
     /// strictly). The legacy expression must fail visibly at the
     /// development boundary instead of silently wrapping.
     ///
-    /// DEBUG-ONLY BY DESIGN (the 2026-12-02 audit note, recorded
-    /// here per the riding-minors brief): the guard is the
-    /// `debug_assert!`, so this `should_panic` witness fires in
-    /// debug builds only — in release the assert compiles out and
-    /// the oracle expression runs untouched (kept byte-exact so the
-    /// `pack_stage4` equality proof stays valid). Intended, zero
-    /// product impact: the production path is `pack_stage4`'s strict
-    /// refusal, and the crossing constructs only domain-bounded
-    /// identities (`pack_crossing`'s documented bound).
+    /// BOTH PROFILES: `pack_stage4` accepts the valid upper boundary
+    /// and refuses the first out-of-domain identity with
+    /// `EpisodeOverflow`. Debug builds additionally exercise the
+    /// legacy `debug_assert!` panic; release builds do not call that
+    /// legacy expression. The production path remains `pack_stage4`'s
+    /// strict refusal, and `pack_crossing` constructs only
+    /// domain-bounded identities.
     #[test]
-    #[should_panic(expected = "episode")]
+    #[cfg_attr(debug_assertions, should_panic(expected = "episode"))]
     fn consequence_key_refuses_episodes_past_the_packable_domain() {
-        consequence_key(0, 1 << 44, 0);
+        use engine_persist::consequence::PackedKeyError;
+        let limit = 1 << 44;
+        assert_eq!(
+            ConsequenceId::new(0, limit - 1, 0).pack_stage4(),
+            Ok(consequence_key(0, limit - 1, 0))
+        );
+        assert_eq!(
+            ConsequenceId::new(0, limit, 0).pack_stage4(),
+            Err(PackedKeyError::EpisodeOverflow)
+        );
+        #[cfg(debug_assertions)]
+        consequence_key(0, limit, 0);
     }
 }

@@ -50,6 +50,15 @@ fn ink(font: &GlyphAtlas, text: &str, x: u32, y: u32, scale: u32) -> bool {
 
 pub fn sign(font: &GlyphAtlas, lot: usize) -> TextureAsset {
     let (name, kind, accent) = SHOPS[lot];
+    face(font, lot, name, kind, accent)
+}
+
+#[cfg(feature = "sqlite")]
+pub fn pulse(font: &GlyphAtlas) -> TextureAsset {
+    face(font, SHOPS.len(), "PULSE", "SYNTH LAB", [248, 47, 138])
+}
+
+pub fn face(font: &GlyphAtlas, lot: usize, name: &str, kind: &str, accent: Rgb) -> TextureAsset {
     let mut pixels = Vec::with_capacity(512 * 96 * 4);
     for y in 0_u32..96 {
         for x in 0_u32..512 {
@@ -62,6 +71,14 @@ pub fn sign(font: &GlyphAtlas, lot: usize) -> TextureAsset {
                 }
                 2 => x.abs_diff(51) + y.abs_diff(48) < 30 && x.abs_diff(51) > 3,
                 3 => radius < 870 && x.abs_diff(64).pow(2) + y.abs_diff(39).pow(2) > 595,
+                // A mirrored bank of equalizer bars.
+                #[cfg(feature = "sqlite")]
+                5 => {
+                    let column = x.abs_diff(51);
+                    column <= 29
+                        && (column + 2) % 8 < 5
+                        && y.abs_diff(48) <= [27, 15, 21, 9][((column + 2) / 8) as usize]
+                }
                 _ => radius < 840 && (y < 49 || y % 8 < 4),
             };
             let color = if ink(font, name, x.wrapping_sub(88), y.wrapping_sub(27), 6) {

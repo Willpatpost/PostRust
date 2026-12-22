@@ -97,8 +97,13 @@ REPO=$PWD
 [ -f scripts/use-route.env ] || die "scripts/use-route.env is the single fixed config and it is missing"
 
 TREE_SHA=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+TREE_OBJECT=$(git rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)
 DIRTY=$(git status --porcelain 2>/dev/null | head -c 200 | tr '\n' '|')
 case "$TREE_SHA" in (*unknown*) note "tree SHA unavailable (not a git checkout — recorded as unknown)";; esac
+case "$TREE_SHA:$TREE_OBJECT" in
+  (*unknown*) unset POSTRUST_SOURCE_REVISION POSTRUST_SOURCE_TREE ;;
+  (*) export POSTRUST_SOURCE_REVISION="$TREE_SHA" POSTRUST_SOURCE_TREE="$TREE_OBJECT" ;;
+esac
 
 mkdir -p "$OUT/build" "$OUT/environment" || die "the out dir creates"
 OUT=$(realpath "$OUT")
@@ -124,7 +129,10 @@ elif [ -d /tmp/opencode/vulkan-trixie ]; then
 else
   DEVICE_LABEL="ambient environment, no ICD override — the system loader resolves the device"
 fi
-export SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-offscreen}
+# Preserve the native window driver on the desktop.
+if [ -d /tmp/opencode/vulkan-trixie ] && [ -z "${SDL_VIDEODRIVER:-}" ]; then
+  export SDL_VIDEODRIVER=offscreen
+fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/opencode/target-use}
 export CARGO_INCREMENTAL=0
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
@@ -138,6 +146,9 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
   grep -E '^(MemTotal|MemAvailable)' /proc/meminfo
   echo "loadavg: $(cut -d' ' -f1-3 /proc/loadavg)"
   echo "tree: $TREE_SHA dirty='${DIRTY}'"
+  if [ "$TREE_OBJECT" != unknown ]; then
+    echo "source_tree: $TREE_OBJECT"
+  fi
   echo "profile: $PROFILE  trials: warm=$TRIALS cold=$COLD_TRIALS"
   echo "device policy: $DEVICE_LABEL"
   cargo --version; rustc --version
@@ -254,7 +265,7 @@ python3 scripts/use-route-summary.py "$OUT" > "$OUT/summary.log" 2>&1 \
   echo "warm trials: $TRIALS; cold trials: $COLD_TRIALS; serial; profile $PROFILE"
   echo "axes: cpu_p50_p99 | gpu_p50_p99 | deadline_misses(cpu|gpu separate) | transfer_bytes | residency — never merged"
   echo "hygiene: validation+captures live in the correctness leg only"
-  echo "cold boundary: process start -> shell open -> device init -> program bind -> attach -> FIRST PRESENT; the first cold sample is the first presented frame"
+  echo "cold boundary: first frame sampled without warmup. Setup through first present tracked separately, excluding process launch"
   echo "failures: $failures"
 } > "$OUT/README.txt"
 

@@ -38,14 +38,12 @@
 //! - `row_exceeding_one_staging_batches_chunks_under_unchanged_caps`:
 //!   a row whose JOINT texture demand exceeds the staging pool's
 //!   64 MiB backpressure boundary uploads through BOUNDED 16 MiB
-//!   chunks — more than one batch, NO cap constant moved. The cell
-//!   MEASURES the chunk arm's residency behavior: the single-level
-//!   chunk path creates its images through the RAW pooled arm (the
-//!   identity funnels belong to the monolithic pooled path), so the
-//!   identity table never sees those textures and every chunked
-//!   replacement re-creates the WHOLE row (measured exactly by the
-//!   allocation census) — the returned finding, not a silently
-//!   widened claim.
+//!   chunks — more than one batch, NO cap constant moved. New images
+//!   register only after every chunk succeeds; duplicate identities
+//!   adopt after completion, and a failed middle chunk leaves the prior
+//!   live table and lifetime totals intact. The cell measures exact
+//!   uploads, duplicate adoptions, freed bytes, allocations, submissions,
+//!   and the sorted-index versus exhaustive-linear-equivalent work.
 //!
 //! DEVICE DISCIPLINE (the washer law): these legs need a Vulkan
 //! device, so they are `#[ignore]`d — on the pod they run under the
@@ -71,9 +69,9 @@ use engine_renderer::lit_scene::materials;
 use engine_renderer::proc_texture::ProcTextureSet;
 use engine_renderer::residency::{ResidencyPreference, ResidencySnapshot, trace_snapshot};
 use engine_renderer::{
-    AllocationStats, DemoScenePreference, GroundRoles, LifecycleFaultSite,
-    PASS_FAMILY_MATERIAL_COUNT, RenderConfig, Renderer, RendererError, SceneBounds,
-    SceneDescription, SceneMesh, ValidationPreference,
+    AllocationStats, DemoScenePreference, GroundRoles, IndexStream, IndexedGeometry,
+    LifecycleFaultSite, PASS_FAMILY_MATERIAL_COUNT, RenderConfig, Renderer, RendererError,
+    SceneBounds, SceneDescription, SceneMesh, SceneProgram, ValidationPreference,
 };
 
 // ---- the counting allocator (the allocation census of THIS
@@ -224,6 +222,19 @@ fn row_scene(signs: &[Vec<u8>]) -> SceneDescription {
     }
 }
 
+fn indexed_row_scene(signs: &[Vec<u8>]) -> SceneProgram {
+    let mut program = row_scene(signs).into_program();
+    let indices = (0..program.mesh.vertices.len() as u16).collect();
+    let draws = program.mesh.draws.clone();
+    program.indexed = Some(IndexedGeometry {
+        stream: IndexStream::U16(indices),
+        draws,
+        primitive_bounds: vec![None; program.materials.len()],
+        groups: Vec::new(),
+    });
+    program
+}
+
 /// The residency-mode (or Off-control) renderer with its window —
 /// the window is RETURNED and held by the caller for the
 /// renderer's whole life (the renderer only borrows it at
@@ -341,6 +352,10 @@ fn snapshot_lines(panel: &mut Panel, rung: &str, snapshot: &ResidencySnapshot) {
     panel.row(
         &format!("{rung}.lookup_work"),
         format!("{:?}", snapshot.lookup_work),
+    );
+    panel.row(
+        &format!("{rung}.index_work"),
+        format!("{:?}", snapshot.index_work),
     );
     let resident_bytes: u64 = snapshot
         .records
@@ -896,10 +911,48 @@ fn row_exceeding_one_staging_batches_chunks_under_unchanged_caps() {
 
     let constructed = trace_snapshot().expect("the census is live");
     let mut signs: Vec<Vec<u8>> = (0..CHUNKED_SLOTS).map(|slot| sign(slot, 0)).collect();
+    // The same new identity crosses three chunk boundaries. Only its first
+    // index enters the chunk plan; the other two adopt after completion.
+    signs[70] = signs[0].clone();
+    signs[140] = signs[0].clone();
+    let unique_count = signs
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    assert_eq!(unique_count, CHUNKED_SLOTS - 2);
     let census_before = renderer.allocations();
+
+    // Fail in the middle of the first row's chunk sequence. No new identity
+    // may be registered before every chunk succeeds, and the previous live
+    // bytes and lifetime totals must stand.
+    renderer.inject_lifecycle_fault(LifecycleFaultSite::SceneTexture, 100);
+    let failure = renderer
+        .attach_scene(row_scene(&signs))
+        .expect_err("the middle-chunk fault aborts the first attach");
+    assert!(matches!(failure, RendererError::InjectedFault(_)));
+    let failed = trace_snapshot().expect("the census survives the failed attach");
+    assert_eq!(failed.records.len(), constructed.records.len());
+    assert_eq!(failed.lifetime_totals, constructed.lifetime_totals);
+    assert_eq!(failed.live_identities, constructed.live_identities);
+    assert_eq!(
+        renderer.allocations().texture_bytes,
+        census_before.texture_bytes
+    );
+    let census_failed = renderer.allocations();
+    assert_eq!(
+        census_failed.texture_memory - census_before.texture_memory,
+        100,
+        "the injected middle-chunk fault stops after exactly 100 raw allocations"
+    );
+    panel.row("failed.lookup_work", format!("{:?}", failed.lookup_work));
+    panel.row(
+        "failed.texture_memory_delta",
+        census_failed.texture_memory - census_before.texture_memory,
+    );
+
     renderer
         .attach_scene(row_scene(&signs))
-        .expect("the chunked row attaches");
+        .expect("the retry attaches after the one-shot fault is consumed");
     let census = renderer.allocations();
     panel.row(
         "attach.upload_submit_delta",
@@ -921,24 +974,42 @@ fn row_exceeding_one_staging_batches_chunks_under_unchanged_caps() {
     );
     let warm = trace_snapshot().expect("the census is live");
     snapshot_lines(&mut panel, "warm", &warm);
-    // THE CHUNKED-ARM MEASUREMENT (the finding this cell names):
-    // the R10 chunk arm's single-level textures are created through
-    // the RAW pooled image (corner.rs's `create_pooled_image`) —
-    // the identity funnels are the MONOLITHIC pooled path's, so on
-    // this jointly-oversized shape the residency table holds ONLY
-    // the baseline (the landed R10 comment's "no consumer composes
-    // this shape today", now MEASURED: the mechanism never sees a
-    // chunked single-level texture, so nothing misregisters — the
-    // textures release through the identity-less raw arm verbatim).
+    // The completed chunk arm registers every unique identity once and
+    // adopts only the duplicate owners. The failed attempt above added
+    // no record or lifetime charge.
+    let unique_bytes = unique_count as u64 * TEX_BYTES as u64;
     assert_eq!(
         warm.records.len(),
-        constructed.records.len(),
-        "the chunked single-level arm never enters the identity table"
+        constructed.records.len() + unique_count,
+        "every unique chunked identity enters the table once"
     );
-    assert_eq!(warm.total_uploads, constructed.total_uploads);
+    assert_eq!(
+        warm.live_identities,
+        constructed.live_identities + unique_count
+    );
+    assert_eq!(
+        warm.total_uploads,
+        constructed.total_uploads + unique_count as u64
+    );
+    assert_eq!(
+        warm.total_copied_bytes - constructed.total_copied_bytes,
+        unique_bytes,
+        "duplicates do not stage their bytes again"
+    );
+    assert_eq!(
+        warm.total_adoptions - constructed.total_adoptions,
+        (CHUNKED_SLOTS - unique_count) as u64,
+        "only the two duplicate owners adopt"
+    );
+    assert_eq!(warm.total_evictions, constructed.total_evictions);
+    assert_eq!(
+        census.texture_memory - census_failed.texture_memory,
+        unique_count as u64,
+        "one allocation per unique identity, not per slot"
+    );
 
-    // The replacement re-uploads the WHOLE row (no adoption — the
-    // bypass measured from the other side) while the caps stay put.
+    // One changed identity uploads; every other slot adopts, including
+    // all three owners of the cross-chunk duplicate identity.
     signs[13] = sign(13, 7);
     let census_mid = renderer.allocations();
     renderer
@@ -952,31 +1023,119 @@ fn row_exceeding_one_staging_batches_chunks_under_unchanged_caps() {
     panel.row("replacement.texture_bytes", census_next.texture_bytes);
     panel.row("replacement.texture_memory", census_next.texture_memory);
     panel.row("replacement.device_memory", census_next.device_memory);
-    assert!(
-        census_next.upload_submits - census_mid.upload_submits >= 5,
-        "the replacement re-stages the whole row through chunks (raw path, no adoption): {}",
-        census_next.upload_submits - census_mid.upload_submits
-    );
-    // The bypass, quantified: `texture_memory` is the monotonic
-    // count of texture ALLOCATIONS (frees are not decremented), so
-    // the chunked replacement reads EXACTLY the whole row re-created
-    // — 260 allocations, zero re-binds. (The monolithic ON ladder
-    // beside it charges one allocation per replacement — the
-    // measured value of the funnel arm, and the measured cost of
-    // the raw chunk arm's bypass.)
+    assert!(census_next.upload_submits > census_mid.upload_submits);
     assert_eq!(
         census_next.texture_memory - census_mid.texture_memory,
-        CHUNKED_SLOTS as u64,
-        "the chunked replacement re-creates every raw texture"
+        1,
+        "only the changed identity allocates a new image"
     );
     let next = trace_snapshot().expect("the census is live");
     snapshot_lines(&mut panel, "replacement", &next);
     census_lines(&mut panel, "replacement", &renderer);
+    assert_eq!(next.records.len(), warm.records.len() + 1);
+    assert_eq!(next.total_uploads, warm.total_uploads + 1);
     assert_eq!(
-        next.total_uploads, warm.total_uploads,
-        "no identity charge ran"
+        next.total_copied_bytes,
+        warm.total_copied_bytes + TEX_BYTES as u64
+    );
+    assert_eq!(
+        next.total_adoptions,
+        warm.total_adoptions + (CHUNKED_SLOTS - 1) as u64
+    );
+    assert_eq!(next.total_evictions, warm.total_evictions + 1);
+    assert_eq!(
+        next.total_evicted_bytes,
+        warm.total_evicted_bytes + TEX_BYTES as u64
     );
     assert_eq!(next.live_identities, warm.live_identities);
     assert_eq!(renderer.stats().validation_errors, 0);
     panel.finish("residency-history.multi-batch-row");
+}
+
+#[test]
+#[ignore = "physical or software Vulkan comparison, serial only"]
+fn split_chunk_pending_destinations_preserve_scene_and_ticket() {
+    let sdl = sdl3::init().unwrap();
+    let video = sdl.video().unwrap();
+    let (mut renderer, _window) = renderer_with(&video, ResidencyPreference::ContentAddressed);
+    let existing: Vec<_> = (0..SLOTS).map(|slot| sign(slot, 1)).collect();
+    renderer
+        .attach_program(row_scene(&existing).into_program())
+        .expect("the previous scene attaches");
+    let before = trace_snapshot().unwrap();
+    let before_texture_bytes = renderer.allocations().texture_bytes;
+
+    let signs: Vec<_> = (0..260).map(|slot| sign(slot, 0)).collect();
+    // The first chunk completes; the second carries a real unsignaled
+    // fence. This exercises a later slice sharing the mesh/index and
+    // earlier raw images without deliberately hanging the device.
+    renderer.inject_lifecycle_fault(LifecycleFaultSite::StagingFenceNeverSignals, 2);
+    let failure = renderer
+        .attach_program(indexed_row_scene(&signs))
+        .expect_err("the later pending chunk refuses publication");
+    assert!(matches!(failure, RendererError::Vulkan(_)));
+    let after = trace_snapshot().unwrap();
+    assert_eq!(after.live_identities, before.live_identities);
+    let resident_bytes = |snapshot: &ResidencySnapshot| {
+        snapshot
+            .records
+            .iter()
+            .map(|record| record.resident_bytes)
+            .sum::<u64>()
+    };
+    assert_eq!(resident_bytes(&after), resident_bytes(&before));
+    assert_eq!(renderer.allocations().texture_bytes, before_texture_bytes);
+
+    let retry = renderer
+        .attach_program(indexed_row_scene(&signs))
+        .expect_err("the pending ticket must refuse a new attach");
+    assert!(
+        format!("{retry:?}").contains("in flight"),
+        "the retained ticket drives reconciliation: {retry:?}"
+    );
+    assert_eq!(renderer.stats().validation_errors, 0);
+}
+
+#[test]
+#[ignore = "physical or software Vulkan comparison, serial only"]
+fn late_duplicate_rebind_characterizes_attempt_accounting() {
+    let sdl = sdl3::init().unwrap();
+    let video = sdl.video().unwrap();
+    let (mut renderer, _window) = renderer_with(&video, ResidencyPreference::ContentAddressed);
+    let existing: Vec<_> = (0..SLOTS).map(|slot| sign(slot, 1)).collect();
+    renderer
+        .attach_scene(row_scene(&existing))
+        .expect("the previous scene attaches");
+    let before = trace_snapshot().unwrap();
+    let prior = renderer.allocations();
+
+    let mut signs: Vec<_> = (0..260).map(|slot| sign(slot, 0)).collect();
+    signs[70] = signs[0].clone();
+    signs[140] = signs[0].clone();
+    renderer.inject_lifecycle_fault(LifecycleFaultSite::ResidencyRebind, 1);
+    let error = renderer
+        .attach_scene(row_scene(&signs))
+        .expect_err("the late duplicate adoption refuses");
+    assert!(matches!(error, RendererError::InjectedFault(_)));
+    let after = trace_snapshot().unwrap();
+    let current = renderer.allocations();
+    assert_eq!(before.live_identities, after.live_identities);
+    assert_eq!(prior.texture_bytes, current.texture_bytes);
+    assert_eq!(renderer.stats().validation_errors, 0);
+    // Physical attempts and forensic history are deliberately not
+    // rewritten to mimic a committed-generation rollback. A committed-only
+    // history law would be a new visible contract requiring OWNER-RATIFICATION.
+    eprintln!(
+        "late duplicate characterization: records {} -> {}, uploads {} -> {}, live identities {} -> {}",
+        before.records.len(),
+        after.records.len(),
+        before.total_uploads,
+        after.total_uploads,
+        before.live_identities,
+        after.live_identities
+    );
+    renderer
+        .attach_scene(row_scene(&signs))
+        .expect("the retry reconciles and attaches");
+    assert_eq!(renderer.stats().validation_errors, 0);
 }

@@ -510,7 +510,11 @@ n=$(grep -c 'expected_results=' "$wf")
 # 437, MEASURED on this tree); the shard sum control 2180 -> 2161.
 # (rb residency hop, 2026-12-20) the renderer shard pin 468->472 composed at 22ec8a8d (the orchestrator-measured 472/6/10 BOTH gates, exit 0; the lane enumeration +4 passed/+5 ignored/+1 result-line digit-exact) moves the aggregate 2219->2223 in the SAME commit (the lease law; core 816 + persist 935 + renderer 472 = 2223; the ignored + result sums and the census UNMOVED — g1/g2/g3 no-delta measured).
 # (d2a kind-2-gaps hop, 2026-12-20) composed at deda50e1: renderer 472->474 BOTH gates (+2 lib, ignored/results unmoved) — the aggregate 2223->2225 and the heavy-pass 1624->1628 move in the SAME commit (every follower enumerated — lease-COMPLETENESS; the ignored 9 + results 49 + heavy-i 97 + heavy-r 103 + census 91 UNMOVED). Orchestrator-measured (d2a-evidence/orch-measure.log); THE RUN IS THE PIN SOURCE.
-aggregate_passed=2225
+# (after-rain candidate b7f986a0, 2026-12-21) renderer debug/release measured
+# 476/8/10; core 816/3/25, persist 935/0/14, g1 1290/80/69, g2 104/14/14,
+# g3 260/7/20 unchanged. Aggregate passed 2225 -> 2227 and ignored 9 -> 11;
+# result, heavy-sum, and census families unchanged.
+aggregate_passed=2227
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -536,7 +540,8 @@ aggregate_passed=2225
 # renderer 455 -> 456; the shard sum control 2172 -> 2173 on this
 # branch (MEASURED at 7accdd5e).
 # (rb hop completion, 2026-12-20) the shard ignored aggregate follows the renderer pin 1->6: core 3 + persist 0 + renderer 6 = 9 — caught at THIS gate on the first hop attempt (the family-completeness lesson applied to the orchestrator hop itself: the passed aggregate moved, the ignored and result aggregates must move WITH it — the selftest is the proof the gate works).
-aggregate_ignored=9
+# Renderer ignored 6 -> 8; aggregate ignored 9 -> 11 (core 3 + persist 0 + renderer 8).
+aggregate_ignored=11
 # (lane-0 fixup, 2026-12-20, the pr325 review's HIGH-1) The working branch's
 # renderer expected_ignored 0->1 (the ignored device test; measured three
 # ways — the desktop 465/1/9, the reviewer's pod lavapipe 465/0/1/9, the CI
@@ -977,7 +982,10 @@ done
 # (d2a re-hop-2, 2026-12-20) the UNION composed at 7a43f63d (main c4fe3c5e = landing #131 + the D2A lane + the 8f85f9b5 fold): g1 1266->1270 (Win 1260->1264) — the heavy pass sum 1629->1633 (+4) in the SAME commit; the renderer family MEASURES 474/6/10 UNMOVED BOTH GATES (the branch value carries the+2 — the orchestrator union projection double-counted; the run corrected it); aggregate 2225 stands (816+935+474); ignored 9 + results 49 + heavy-i 97 + heavy-r 103 + census 91 UNMOVED (measured). Orchestrator triple chain (d2a-evidence/orch-measure-rehop.log). THE RUN IS THE PIN SOURCE.
 # (sig active-sign-coldstart hop, 2026-12-20) composed at da157be0 (main a587031d = landing #132 + the 1-test-file lane — production byte-zero): g1 1270->1281 / Win 1264->1275 (+11 passed on the LISTED render_street_product binary; ignored 76 + results 69 UNMOVED); the heavy pass sum 1633->1644 in the SAME commit (ignored 97 + results 103 + aggregate 2225 + renderer 474/6/10 + census 91 ALL UNMOVED — measured). Orchestrator tee-guarded chain (sig-evidence/orch-g1-raw.log). THE RUN IS THE PIN SOURCE.
 # (exp experience-connect hop, 2026-12-20) composed at 2af0e8c1 (main 4d12dcce = landing #134 + the EXP lane c3369cee + the clean merge): g1 1281->1286 / Win 1275->1280 / ignored 76->77 (+1 the rsp device-leg ignore); heavy pass 1644->1650 (first-pass 1649 OMITTED the g3 +1 — the cli_corpus sixth leg rides the G3 list, invisible to the g1-only measurement; the completeness follower corrects with g3 259->260 in the same commit — LEASE-COMPLETENESS #2) + heavy ignored 97->98 (=77+14+7) IN THIS MIRROR-PAIR; heavy results 103 UNMOVED (=69+14+20 — g1's 69 measured a constant; existing-binary legs only); aggregate 2225 (shards 816+935+474) + ignore-9 + result-49 + census 91 UNMOVED (zero shard bytes). THE LANE'S +6 PROJECTION CORRECTED TO +5 BY THE RUN (one leg outside the measured composition — disclosed). Orchestrator tee-guarded chain (exp-evidence/orch-measure-compose.log). THE RUN IS THE PIN SOURCE.
-[ "$heavy_sum_p" -eq 1650 ] && note "the three heavy-group passed pins sum to the current aggregate (1650)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1650"
+# (desktop follow-up composed hop, 2026-12-21) g1 1286->1290 / Win 1280->1284;
+# heavy pass sum 1650->1654 in the SAME commit. Measured 1290/80/69 at 390fa3c3;
+# renderer shard/release 474/6/10 and all other families UNMOVED.
+[ "$heavy_sum_p" -eq 1654 ] && note "the three heavy-group passed pins sum to the current aggregate (1654)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1654"
 # (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
