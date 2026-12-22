@@ -92,16 +92,21 @@ mod tests {
 
     #[test]
     fn shared_counter_draw_preserves_the_doors_signs_and_wet_pass() {
-        let mut scene = dress(crate::market::program(true), Road::Full);
-        let mut edited = scene.clone();
-        edited.textures.swap(1, 3);
-        let base = scene.mesh.draws.len();
-        attach(&mut scene);
-        attach(&mut edited);
+        let scene = dress(crate::market::program(true), Road::Full, true);
+        let mut changed = crate::market::program(true);
+        changed.textures.swap(1, 3);
+        let edited = dress(changed, Road::Full, true);
+        let base = scene.mesh.draws.len() - 1;
         scene.admit().unwrap();
         edited.admit().unwrap();
         assert_eq!(scene.mesh.vertices, edited.mesh.vertices);
-        assert_eq!(scene.mesh.draws.len(), base + 1);
+        assert_eq!(scene.mesh.draws.len(), 10);
+        for tri in scene.mesh.vertices.chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]];
+            let n = cross(diff(b.pos, a.pos), diff(c.pos, a.pos));
+            let dot = n[0] * a.normal[0] + n[1] * a.normal[1] + n[2] * a.normal[2];
+            assert!(dot > 0., "invalid triangle at {:?}", a.pos);
+        }
         assert_eq!(scene.textures.len(), base + 1);
         assert_eq!(scene.textures[1].bytes, edited.textures[3].bytes);
         assert_eq!(scene.textures[base].bytes, edited.textures[base].bytes);

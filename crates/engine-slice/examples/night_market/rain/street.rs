@@ -2,7 +2,7 @@
 //! The wet receiver uses a continuous painted road over the playable bay.
 use super::*;
 
-pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram, road_size: Road) {
+pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram, road_size: Road, shops: bool) {
     let tile = [
         [-44., 0., 24.],
         [76., 0., 24.],
@@ -13,7 +13,7 @@ pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram, road_size: Road) {
         v.pos = tile[i];
         v.uv = [(tile[i][0] + 4.) / 40., tile[i][2] / 12.];
     }
-    scene.textures[0] = road(road_size);
+    scene.textures[0] = road(road_size, shops);
     for x in [4.35, 19.65, 28.4] {
         let at = |y, z| [x, y, z];
         m.tube(at(0., 2.23), at(4.54, 2.23), [0.076, 0.043], GUNMETAL, 10);
@@ -120,7 +120,50 @@ pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram, road_size: Road) {
 const WIDTH: u32 = 2048;
 const HEIGHT: u32 = 640;
 
-fn road_texel(i: u32, j: u32) -> [u8; 4] {
+// Only the first 2.4 metres of this street contain the seated and walking
+// positions. Stamp small occlusion ellipses there at construction, so no
+// texel has to scan the population and no contact work reaches the frame.
+fn sidewalk_contacts() -> Vec<u8> {
+    const ROWS: u32 = HEIGHT / 5;
+    let mut mask = vec![0; (WIDTH * ROWS) as usize];
+    let mut stamp = |cx: f32, cz: f32, rx: f32, rz: f32, strength: f32| {
+        let px = |x: f32| ((x + 4.) * WIDTH as f32 / 40.) as u32;
+        let pz = |z: f32| (z * HEIGHT as f32 / 12.) as u32;
+        for j in pz(cz - rz)..=pz(cz + rz).min(ROWS - 1) {
+            let v = (j as f32 * 12. / HEIGHT as f32 - cz) / rz;
+            for i in px(cx - rx)..=px(cx + rx).min(WIDTH - 1) {
+                let u = (i as f32 * 40. / WIDTH as f32 - 4. - cx) / rx;
+                let fade = (1. - u * u - v * v).max(0.);
+                let a = &mut mask[(j * WIDTH + i) as usize];
+                *a = (*a).max((strength * fade * fade) as u8);
+            }
+        }
+    };
+    for lot in crate::market::FOOD_LOTS {
+        for (x, door) in crate::market::bays(lot) {
+            if !door {
+                stamp(x, 1.03, 0.43, 0.34, 198.);
+                stamp(x, 0.16, 1.4, 0.62, 211.);
+            }
+        }
+    }
+    for ([x, _, z], direction, size, _, _) in crowd::WALKERS {
+        stamp(x, z, 0.72, 0.32, 96.);
+        for s in [-1., 1.] {
+            let shift = direction * size;
+            stamp(
+                x + (0.035 + 0.226 * s) * shift,
+                z + 0.099 * s * shift,
+                0.26,
+                0.126,
+                211.,
+            );
+        }
+    }
+    mask
+}
+
+fn road_texel(i: u32, j: u32, contacts: &[u8]) -> [u8; 4] {
     let z = j as f32 * 12. / HEIGHT as f32;
     let x = i as f32 * 40. / WIDTH as f32 - 4.;
     let n = paint::noise(i, j);
@@ -159,6 +202,10 @@ fn road_texel(i: u32, j: u32) -> [u8; 4] {
         (1. - u * u - v * v).max(0.)
     };
     let ao = 1. - 0.91 * pool(10.5, 4.25, 3.05, 1.48);
+    let ao = match contacts.get((j * WIDTH + i) as usize) {
+        Some(&shade) => ao * (1. - f32::from(shade) / 255.),
+        None => ao,
+    };
     let tail = pool(7.99, 4.25, 1.73, 1.16);
     let beams = pool(14.15, 4.25, 2.99, 1.46);
     let shop = pool(8., 1.3, 4., 2.6);
@@ -172,16 +219,21 @@ fn road_texel(i: u32, j: u32) -> [u8; 4] {
 
 // Sample the same painted coordinates in both modes. Match the renderer's
 // linear-light box filter without materializing the discarded top level.
-fn compact_texel(x: u32, y: u32) -> [u8; 4] {
+fn compact_texel(x: u32, y: u32, contacts: &[u8]) -> [u8; 4] {
     use engine_renderer::textures::ColorSemantics::Srgb;
-    let tap = |dx, dy| Srgb.decode_texel(road_texel(x * 2 + dx, y * 2 + dy));
+    let tap = |dx, dy| Srgb.decode_texel(road_texel(x * 2 + dx, y * 2 + dy, contacts));
     let [a, b, c, d] = [tap(0, 0), tap(1, 0), tap(0, 1), tap(1, 1)];
     Srgb.encode_texel(std::array::from_fn(|k| {
         ((a[k] + b[k]) + (c[k] + d[k])) * 0.25
     }))
 }
 
-fn road(size: Road) -> engine_renderer::TextureAsset {
+fn road(size: Road, shops: bool) -> engine_renderer::TextureAsset {
+    let contacts = if shops {
+        sidewalk_contacts()
+    } else {
+        Vec::new()
+    };
     let (width, height) = match size {
         Road::Full => (WIDTH, HEIGHT),
         Road::Compact => (WIDTH / 2, HEIGHT / 2),
@@ -190,8 +242,8 @@ fn road(size: Road) -> engine_renderer::TextureAsset {
     for y in 0..height {
         for x in 0..width {
             pixels.extend(match size {
-                Road::Full => road_texel(x, y),
-                Road::Compact => compact_texel(x, y),
+                Road::Full => road_texel(x, y, &contacts),
+                Road::Compact => compact_texel(x, y, &contacts),
             });
         }
     }
@@ -213,17 +265,19 @@ mod tests {
             let plan = plan_texture_upload(road.role, (extent.width, extent.height));
             generate_mip_chain(plan.semantics, extent, &road.bytes).unwrap()
         };
-        let full = chain(road(Road::Full));
-        let compact = chain(road(Road::Compact));
-        assert_eq!(compact.len() + 1, full.len());
-        for (actual, expected) in compact.iter().zip(&full[1..]) {
-            assert_eq!(actual.extent.width, expected.extent.width);
-            assert_eq!(actual.extent.height, expected.extent.height);
-            assert!(
-                actual.texels == expected.texels,
-                "mismatch at width {}",
-                actual.extent.width
-            );
+        for shops in [false, true] {
+            let full = chain(road(Road::Full, shops));
+            let compact = chain(road(Road::Compact, shops));
+            assert_eq!(compact.len() + 1, full.len());
+            for (actual, expected) in compact.iter().zip(&full[1..]) {
+                assert_eq!(actual.extent.width, expected.extent.width);
+                assert_eq!(actual.extent.height, expected.extent.height);
+                assert!(
+                    actual.texels == expected.texels,
+                    "mismatch at width {}",
+                    actual.extent.width
+                );
+            }
         }
     }
 }

@@ -108,6 +108,7 @@ fn walk(
             (Keycode::_1, rain::counter::MISO),
             (Keycode::_2, rain::counter::HACHI),
             (Keycode::_3, rain::ARRIVAL),
+            (Keycode::_4, rain::COMMUTE),
         ] {
             if input.keys_pressed.contains(&key) {
                 view = pose;
@@ -142,13 +143,7 @@ impl Look {
     fn apply(self, scene: engine_renderer::SceneProgram) -> engine_renderer::SceneProgram {
         match self {
             Self::Original => scene,
-            Self::AfterRain { road, shops } => {
-                let mut scene = rain::dress(scene, road);
-                if shops {
-                    rain::counter::attach(&mut scene);
-                }
-                scene
-            }
+            Self::AfterRain { road, shops } => rain::dress(scene, road, shops),
         }
     }
 }
@@ -271,7 +266,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         title.into()
     };
     let title = if shops {
-        format!("Food stalls  |  1 Miso  2 Hachi  3 Street  |  {title}")
+        format!("Food stalls  |  1 Miso  2 Hachi  3 Street  4 Commute  |  {title}")
     } else {
         title
     };

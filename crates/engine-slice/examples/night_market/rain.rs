@@ -4,6 +4,7 @@ mod backdrop;
 pub mod counter;
 mod coupe;
 mod crowd;
+mod rainwear;
 mod street;
 
 use crate::{
@@ -25,6 +26,12 @@ pub const CROSSING: View = View {
     z: 8.25,
     yaw: 0.69,
     pitch: -0.06,
+};
+pub const COMMUTE: View = View {
+    x: 15.1,
+    z: 2.93,
+    yaw: 0.87,
+    pitch: -0.23,
 };
 pub const ARCADE: View = View {
     x: 11.5,
@@ -194,16 +201,19 @@ fn append_draw(
 
 /// Apply only to the five-shop layout, after resolving the five active
 /// textures. This preserves the actual store contents on a project reload.
-pub fn dress(mut scene: SceneProgram, road: Road) -> SceneProgram {
+pub fn dress(mut scene: SceneProgram, road: Road, shops: bool) -> SceneProgram {
     let mut street = Finish::default();
-    street::build(&mut street, &mut scene, road);
+    street::build(&mut street, &mut scene, road, shops);
     backdrop::bake(&mut scene);
     backdrop::towers(&mut street);
-    crowd::build(&mut street);
+    crowd::build(&mut street, shops);
     street.attach(&mut scene, [0.; 3]);
     let mut metal = Finish::default();
     coupe::build(&mut metal);
     metal.attach(&mut scene, [0.16, 0.23, 0.35]);
+    if shops {
+        counter::attach(&mut scene);
+    }
     scene
 }
 
@@ -217,8 +227,8 @@ mod tests {
         let base = reference.mesh.draws.len();
         let mut edited = reference.clone();
         edited.textures.swap(1, 3);
-        let scene = dress(edited.clone(), Road::Full);
-        let repeat = dress(edited.clone(), Road::Full);
+        let scene = dress(edited.clone(), Road::Full, false);
+        let repeat = dress(edited.clone(), Road::Full, false);
         scene.admit().expect("valid detail mesh");
         assert_eq!(scene.mesh.draws.len(), base + 2);
         assert_eq!(scene.mesh.draws, repeat.mesh.draws);

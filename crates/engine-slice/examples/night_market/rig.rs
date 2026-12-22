@@ -199,6 +199,7 @@ pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
         ("entry", ENTRY),
         ("miso", crate::rain::counter::MISO),
         ("hachi", crate::rain::counter::HACHI),
+        ("commute", crate::rain::COMMUTE),
     ] {
         save(dir, name, &capture(pose, true));
     }

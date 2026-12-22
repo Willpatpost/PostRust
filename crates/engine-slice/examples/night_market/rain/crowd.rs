@@ -2,25 +2,28 @@
 //! a hand grip, so the silhouette reads even in reflection.
 use super::*;
 
-pub(super) fn build(mesh: &mut Finish) {
-    for (pos, direction, size, shell, canopy) in [
-        ([4.4, 0., 1.83], 1., 1., STEEL, Some(RED)),
-        ([7.23, 0., 1.85], -1., 0.98, GUNMETAL, Some([248, 88, 38])),
-        ([13.55, 0., 1.58], 1., 1.05, [137, 64, 53], None),
-        (
-            [15.7, 0., 2.03],
-            -1.,
-            0.97,
-            [201, 126, 41],
-            Some([26, 132, 160]),
-        ),
-        ([18.8, 0., 1.45], 1., 1., GUNMETAL, None),
-        ([22.5, 0., 1.96], -1., 0.93, STEEL, Some([201, 60, 91])),
-        ([23.5, 0., 1.42], -1., 1.04, [68, 64, 101], None),
-        ([28.6, 0., 1.76], 1., 1., GUNMETAL, Some(WARM)),
-    ] {
+type Pose = (P, f32, f32, Rgb, Option<Rgb>);
+pub(super) const WALKERS: [Pose; 8] = [
+    ([4.4, 0., 1.83], 1., 1., STEEL, Some(RED)),
+    ([7.23, 0., 1.85], -1., 0.98, GUNMETAL, Some([248, 88, 38])),
+    ([13.55, 0., 1.58], 1., 1.05, [137, 64, 53], None),
+    (
+        [15.7, 0., 2.03],
+        -1.,
+        0.97,
+        [201, 126, 41],
+        Some([26, 132, 160]),
+    ),
+    ([18.8, 0., 1.45], 1., 1., GUNMETAL, None),
+    ([22.5, 0., 1.96], -1., 0.93, STEEL, Some([201, 60, 91])),
+    ([23.5, 0., 1.42], -1., 1.04, [68, 64, 101], None),
+    ([28.6, 0., 1.76], 1., 1., GUNMETAL, Some(WARM)),
+];
+
+pub(super) fn build(mesh: &mut Finish, shops: bool) {
+    for (id, (pos, direction, size, shell, canopy)) in WALKERS.into_iter().enumerate() {
         let start = mesh.vertices.len();
-        pedestrian(mesh, shell, canopy);
+        pedestrian(mesh, shell, canopy, shops.then_some(id));
         for v in &mut mesh.vertices[start..] {
             for axis in [0, 2] {
                 v.pos[axis] *= direction;
@@ -30,7 +33,7 @@ pub(super) fn build(mesh: &mut Finish) {
         }
     }
 }
-fn pedestrian(m: &mut Finish, coat: Rgb, canopy: Option<Rgb>) {
+fn pedestrian(m: &mut Finish, coat: Rgb, canopy: Option<Rgb>, shopper: Option<usize>) {
     let skin = [144, 86, 66];
     for s in [-1., 1.] {
         let z = 0.099 * s;
@@ -68,7 +71,11 @@ fn pedestrian(m: &mut Finish, coat: Rgb, canopy: Option<Rgb>) {
             coat,
         );
         m.tube(elbow, hand, [0.079, 0.051], coat, 10);
-        m.rod(hand, plus(hand, [0.024, -0.055, 0.]), 0.044, skin);
+        if shopper.is_some() {
+            rainwear::glove(m, elbow, hand, s, canopy.is_some() && s == 1.);
+        } else {
+            m.rod(hand, plus(hand, [0.024, -0.055, 0.]), 0.044, skin);
+        }
         m.tube(
             toe,
             plus(toe, [0.044, -0.011, 0.]),
@@ -78,6 +85,58 @@ fn pedestrian(m: &mut Finish, coat: Rgb, canopy: Option<Rgb>) {
         );
         m.rod(heel, ankle, 0.057, BLACK);
     }
+    if let Some(id) = shopper {
+        rainwear::outfit(m, id, coat);
+    } else {
+        coat_and_pack(m, coat, skin);
+    }
+    let Some(color) = canopy else { return };
+    let pole = [0.204, 1.14, 0.166];
+    let hub = [0.045, 2.081, 0.];
+    if shopper.is_some() {
+        m.rod(
+            plus(pole, [0., -0.11, 0.]),
+            plus(pole, [0., 0.053, 0.]),
+            0.021,
+            BLACK,
+        );
+    }
+    m.rod(pole, hub, 0.011, STEEL);
+    m.rod(hub, plus(hub, [0., 0.067, 0.]), 0.016, BLACK);
+    for i in 0..24 {
+        let point = |j, r: f32| {
+            let (s, c) = circle(j, 24);
+            plus(
+                hub,
+                [
+                    c * r * 0.679,
+                    -0.305 * r * r - 0.074 * r * c - if j % 3 == 0 { 0.045 * r * r } else { 0. },
+                    s * r * 0.679,
+                ],
+            )
+        };
+        for band in 0..4 {
+            let r = (band as f32 * 0.25).max(0.006);
+            let q = (band + 1) as f32 * 0.25;
+            let rim = point(i, q);
+            let other = point(i + 1, q);
+            m.face(
+                [point(i, r), rim, other, point(i + 1, r)],
+                [0., 1., 0.],
+                color,
+                [1. - r * 0.45, 1. - q * 0.45, 1. - q * 0.45, 1. - r * 0.45],
+            );
+            if i % 3 == 0 {
+                m.rod(point(i, r), rim, 0.006, GUNMETAL);
+            }
+            if band == 3 {
+                m.rod(rim, other, 0.009, color);
+            }
+        }
+    }
+}
+
+fn coat_and_pack(m: &mut Finish, coat: Rgb, skin: Rgb) {
     // Hip hem, waist, shoulder yoke, high collar, chin and hood.
     for (y, x, rx, rz, h, dx, wx, wz, tint) in [
         (0.695, -0.043, 0.213, 0.24, 1.057, 0.015, 0.141, 0.159, coat),
@@ -141,40 +200,4 @@ fn pedestrian(m: &mut Finish, coat: Rgb, canopy: Option<Rgb>) {
         10,
     );
     m.rod([-0.292, 1.15, -0.064], [-0.292, 1.15, 0.064], 0.012, WARM);
-    let Some(color) = canopy else { return };
-    let pole = [0.204, 1.14, 0.166];
-    let hub = [0.045, 2.081, 0.];
-    m.rod(pole, hub, 0.011, STEEL);
-    m.rod(hub, plus(hub, [0., 0.067, 0.]), 0.016, BLACK);
-    for i in 0..24 {
-        let point = |j, r: f32| {
-            let (s, c) = circle(j, 24);
-            plus(
-                hub,
-                [
-                    c * r * 0.679,
-                    -0.305 * r * r - 0.074 * r * c - if j % 3 == 0 { 0.045 * r * r } else { 0. },
-                    s * r * 0.679,
-                ],
-            )
-        };
-        for band in 0..4 {
-            let r = (band as f32 * 0.25).max(0.006);
-            let q = (band + 1) as f32 * 0.25;
-            let rim = point(i, q);
-            let other = point(i + 1, q);
-            m.face(
-                [point(i, r), rim, other, point(i + 1, r)],
-                [0., 1., 0.],
-                color,
-                [1. - r * 0.45, 1. - q * 0.45, 1. - q * 0.45, 1. - r * 0.45],
-            );
-            if i % 3 == 0 {
-                m.rod(point(i, r), rim, 0.006, GUNMETAL);
-            }
-            if band == 3 {
-                m.rod(rim, other, 0.009, color);
-            }
-        }
-    }
 }
