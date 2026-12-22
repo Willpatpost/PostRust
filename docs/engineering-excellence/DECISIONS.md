@@ -11575,3 +11575,85 @@ cross-device pixel equality or new hardware floor is inferred.
 - Fresh independent reviewer NANO-3 returned APPROVE at the exact head, and hosted CI run `50912633772` completed with 28/28 success. The earlier candidate wording in the 2026-12-21 truth-up is historical.
 - #350 head `32c92db23fc07f8ae90f81972b8b3dd395d823db` is an ancestor of the new `main`; GitHub therefore marked #350 MERGED automatically. The requested close action became unnecessary and was not retried after GitHub reported the PR was no longer open.
 - This records the landed implementation and review/qualification state only. The late-duplicate forensic history law remains unchanged: a committed-only history law or a new physical-attempt counter still requires OWNER-RATIFICATION. Physical-rig performance and visual sign-off remain owner-rig work. No rollout, migration, purchase, dependency change, public compatibility promise, or valuable-data action is authorized by this truth-up.
+
+## Desktop decisions after PR 353
+
+### Session snapshot classification
+
+D2-F-32 landed in #353 at `7e1a35cb`. Its tree
+`a5a24b69f369338065033a7abd64125a9c824b84` equals the reviewed
+`43d747c7` tree. Decoded domains share the slash-delimited predicate.
+The raw recovery recognizer intentionally retains its broader prefix
+and separate length checks. Combining them would change how recovery
+handles near misses. The supported legacy domain is unchanged.
+
+Windows results on that tree, all exit 0, with
+`cargo test --locked --offline` and these arguments:
+
+- `-p engine-persist` (834 passed including integration and documentation)
+- `-p engine-persist --features composite-test-fixture --test composite_append` (6)
+- `-p engine-slice --test composite_safety` (4)
+- `-p engine-slice --test session --test composite_corrective --test composite_default_off --test composite_fence --test composite_final --test trace_session_policy` (39)
+- `--release -p engine-persist --test composite_manifest --test dark_reachability -p engine-slice --test composite_safety` (32)
+
+### Failed upload history
+
+Retain the existing forensic record of real attempts. The alternative
+of counting only published resources would lose evidence of work already
+performed. Do not add a second counter without a concrete consumer.
+At `6a963da2`, tree `d87c45cdbacd7aded5d30832dd0db2102bb9afdb`,
+`cargo test --offline --release --locked -p engine-renderer --test residency_history -- --ignored --nocapture --test-threads=1`
+exited 0 (7 passed per adapter on RTX 5070 Ti and integrated AMD Radeon
+Graphics). The late duplicate fixture moved recorded identities and
+uploads from 13 to 14 with 13 live identities on both. Keep default
+residency and all existing limits. No history cap or data migration.
+
+### Compact After Rain pavement
+
+At `42ea0f7a` (tree `7bf1d59d50ab66e63fd8a3bf4afe8ba9689586c5`),
+prefix an After Rain command with `--compact-road` for a 1024×320
+pavement. The default remains 2048×640. A direct linear-light box filter
+samples the original procedural coordinates without allocating the full
+base. Generating the full chain and discarding its first level would
+create an unnecessary temporary copy. Changing the default would
+sacrifice near-camera texture detail. The new test compares every
+retained level against the renderer's full chain, byte for byte.
+The final rendered images intentionally differ between quality settings.
+
+Windows commands below exited 0 on this tree. Build once, then run
+the executable on each selected adapter. Use fresh directories per
+capture and a separate empty `NIGHT_MARKET_SAMPLES` directory for
+every benchmark invocation.
+
+```text
+cargo test --locked --offline -p engine-slice --example night_market
+cargo build --release --locked --offline -p engine-slice --example night_market
+target/release/examples/night_market.exe --check-rain FULL
+target/release/examples/night_market.exe --compact-road --check-rain COMPACT
+target/release/examples/night_market.exe --new-market PROJECT
+target/release/examples/night_market.exe --compact-road --capture-rain PROJECT RELOAD
+target/release/examples/night_market.exe --bench-rain
+target/release/examples/night_market.exe --compact-road --bench-rain
+```
+
+Five example tests passed. Six full views per adapter matched the same
+adapter's `6a963da2` reference captures. All six compact project reloads
+per adapter matched their generated counterparts. At 1280×720, compare
+four alternating pairs per device, 48 warm-up frames and 480 observations
+per wet or dry leg. Pool each counter separately and use the nearest
+sorted index to q × (n − 1), rounding halves up. Values below use
+the wet leg, 1,920 samples per counter per row. GPU timestamps retire
+asynchronously. CPU draw times can include pacing.
+
+| Device | Road | Texture bytes | GPU p50 / p99 ms | CPU p50 / p99 ms |
+| --- | --- | ---: | --- | --- |
+| RTX 5070 Ti | Full | 14,026,752 | 0.1474 / 0.3352 | 5.5595 / 11.5639 |
+| RTX 5070 Ti | Compact | 8,783,872 | 0.0894 / 0.3195 | 5.5633 / 11.3514 |
+| AMD integrated | Full | 13,828,096 | 3.3587 / 3.8544 | 5.5624 / 11.2494 |
+| AMD integrated | Compact | 8,585,216 | 3.3575 / 3.8240 | 5.5601 / 11.2565 |
+
+Reported texture bytes fell by 5 MiB on each adapter. The same
+49,566 triangles and nine draws remain. Near-camera markings soften.
+These are attachment texture bytes for one scene. Neither total process
+memory nor any city-scale savings follow from these numbers. No general
+speed improvement is claimed. Use full detail as the review reference.
