@@ -7,6 +7,9 @@ mod paint;
 mod project;
 mod rain;
 mod rig;
+#[cfg(test)]
+#[path = "../../src/test_allocations.rs"]
+mod test_allocations;
 
 use engine_renderer::{
     DynamicLayers, ExperimentalScenePolicy, FrameCamera, FrameResult, FrameSubmission,

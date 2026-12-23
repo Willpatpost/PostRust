@@ -370,7 +370,7 @@ impl std::error::Error for ImportRefusal {}
 pub fn import(bytes: &[u8]) -> Result<SceneProgram, ImportRefusal> {
     let program = build_program(bytes)?;
     program
-        .admit()
+        .validate()
         .map_err(|error| ImportRefusal::Admission(error.to_string()))?;
     Ok(program)
 }

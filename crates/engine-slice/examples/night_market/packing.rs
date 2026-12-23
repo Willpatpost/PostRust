@@ -88,6 +88,70 @@ fn skip_split_pairs_and_empty_draws_preserve_seams_and_refuse_bad_ranges() {
     assert_eq!(single.mesh.vertices.len(), 6);
 }
 
+#[test]
+fn validation_scratch_depends_on_draws_and_rejects_the_same_bad_input() {
+    use crate::test_allocations::{measure, measure_peak};
+    let mut scenes = [row(1), row(16384), row(16385)];
+    let mut baseline = None;
+    for scene in &mut scenes {
+        assert!(scene.pack_quad_runs().unwrap());
+        let (_, peak) = measure_peak(|| scene.validate().unwrap());
+        let (events, bytes, _) = measure(1, || scene.validate().unwrap());
+        println!(
+            "vertices={} events={events} allocated={bytes} peak={peak}",
+            scene.mesh.vertices.len()
+        );
+        let cost = (events, bytes, peak);
+        assert_eq!(
+            *baseline.get_or_insert(cost),
+            cost,
+            "no index payload copies"
+        );
+        let original = scene.admit().unwrap();
+        let indices = &mut scene.indexed.as_mut().unwrap().stream;
+        match indices {
+            IndexStream::U16(v) => v.pop().map(u32::from),
+            IndexStream::U32(v) => v.pop(),
+        }
+        .unwrap();
+        let error = scene.validate().unwrap_err().to_string();
+        assert_eq!(error, scene.admit().unwrap_err().to_string());
+        assert_eq!(
+            original.draw_stream_len(),
+            scene.indexed.as_ref().unwrap().stream.len() + 1
+        );
+    }
+    let mut scene = rain::dress(market::program(true), rain::Road::Compact, true);
+    assert!(scene.pack_quad_runs().unwrap());
+    let (_, peak) = measure_peak(|| scene.validate().unwrap());
+    let (events, _, _) = measure(1, || scene.validate().unwrap());
+    assert_eq!(
+        events,
+        baseline.unwrap().0,
+        "no per-reflection diagnostic allocations"
+    );
+    let (snapshot, owned) = measure_peak(|| scene.admit().unwrap());
+    println!("shops validation_peak={peak} owned_peak={owned}");
+    assert!(peak < scene.indexed.as_ref().unwrap().stream.byte_len() as i64);
+    assert!(
+        owned
+            >= scene
+                .textures
+                .iter()
+                .map(|t| t.bytes.len() as i64)
+                .sum::<i64>()
+    );
+    scene.textures[0].bytes.pop();
+    assert_eq!(
+        scene.validate().unwrap_err().to_string(),
+        scene.admit().unwrap_err().to_string()
+    );
+    assert_eq!(
+        snapshot.textures[0].bytes.len(),
+        scene.textures[0].bytes.len() + 1
+    );
+}
+
 /// Excludes source construction and cloning from both timers. The general
 /// indexer only builds buffers, the pair path also updates the draw tables.
 #[test]
@@ -141,5 +205,30 @@ fn measure_geometry_build() {
                 samples[49], samples[98]
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "release measurement, run alone with --nocapture"]
+fn measure_scene_validation() {
+    use crate::test_allocations::measure_peak;
+    for shops in [false, true] {
+        let mut scene = rain::dress(market::program(shops), rain::Road::Compact, shops);
+        assert!(scene.pack_quad_runs().unwrap());
+        let validate = || std::hint::black_box(&scene).validate().unwrap();
+        let (_, peak) = measure_peak(validate);
+        let mut samples = Vec::with_capacity(100);
+        for i in 0..105 {
+            let start = std::time::Instant::now();
+            validate();
+            if i >= 5 {
+                samples.push(start.elapsed().as_micros());
+            }
+        }
+        samples.sort_unstable();
+        println!(
+            "shops={shops} validation peak={peak} p50_us={} p99_us={}",
+            samples[49], samples[98]
+        );
     }
 }

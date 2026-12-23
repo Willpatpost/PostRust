@@ -1106,7 +1106,7 @@ impl VulkanContext {
     /// attach.
     pub(crate) fn attach_scene_resources(
         &mut self,
-        program: &crate::scene_description::SceneProgram,
+        program: crate::scene_description::CheckedProgram<'_>,
         policy: crate::renderer::ExperimentalScenePolicy,
     ) -> Result<Option<super::staging::UploadTicketAggregate>, RendererError> {
         if self.corner.is_some() {

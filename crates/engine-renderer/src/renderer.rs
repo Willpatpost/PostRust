@@ -734,11 +734,9 @@ fn attach_description(
     // R11: the generalized admission — the whole program contract
     // (the legacy checks the description path ran, PLUS the
     // indexed-extension contracts when the program carries them).
-    // The distilled form is re-derived idempotently inside the
-    // resource build (the landed double-validation precedent).
-    program.admit()?;
+    let checked = program.checked()?;
     let material_count = program.materials.len() as u32;
-    let ticket = ctx.attach_scene_resources(&program, policy)?;
+    let ticket = ctx.attach_scene_resources(checked, policy)?;
     Ok((
         AttachedScene {
             handle: SceneHandle { material_count },
