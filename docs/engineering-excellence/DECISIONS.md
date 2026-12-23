@@ -7132,6 +7132,8 @@ through the hub's own undo gesture (the new test-only
 `arm_writer_commit_fault_for_test` seam, the
 `enter_uncertain_commit_for_test` precedent's own shape).
 
+**Erratum / current status (2026-12-23):** the affected-field witness does **not** exercise simultaneous multi-selection or batch undo. `crates/engine-slice/src/app/outliner.rs:141-175` stores one `selected: Option<u64>`; `crates/engine-slice/src/app/hub/battery.rs:6625-6719` moves that slot sequentially from object 2 to object 1, stashes object 2's rotation draft, performs one object-1 translation undo, and later saves both surviving drafts. The original “multi-selection” label above is therefore historical wording, not a current capability claim. Source base/head `5b3bdc9891aca0fc48b9470e9934944bce99ed73`, tree `e4df3e19115985ee6ba968927ed1c892c8d1c856`; source inspection command exited 0; evidence `/home/coder/orchestration/campaign/evidence/docs-truth/editor-source-initial.log` and `CLAIMS.md`.
+
 **The gates + the count lease (all MEASURED at the fix head, the
 logs at `~/.local/state/opencode/e1-evidence/`).** fmt 0; clippy ×3
 0 (workspace all-targets / slice no-default+sqlite all-targets /
