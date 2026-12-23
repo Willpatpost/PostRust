@@ -68,7 +68,9 @@ impl crate::SceneProgram {
     ///
     /// This is an authoring step. Smaller groups can reject more geometry
     /// but cost more CPU plane tests and can split draws. Refusal leaves
-    /// the previous partition intact.
+    /// the previous partition intact. Hand-authored or edited groups can be
+    /// checked against the referenced vertices with
+    /// [`Self::validate_group_containment`].
     pub fn partition_indexed_draws(
         &mut self,
         max_triangles: std::num::NonZeroU32,
@@ -109,6 +111,44 @@ impl crate::SceneProgram {
         }
         Ok(())
     }
+
+    /// Strictly checks that every spatial group's AABB contains every
+    /// position referenced by its live stream range.
+    ///
+    /// This is an OPT-IN, slow authoring oracle. Default [`Self::validate`]
+    /// and [`Self::admit`] intentionally retain their existing acceptance
+    /// domain: finite, ordered bounds are checked there, but containment is
+    /// not. Consequently a finite hand-authored AABB can still cull visible
+    /// geometry unless the caller requests this check. Changing that default
+    /// is a compatibility decision, not a side effect of this method.
+    ///
+    /// The walk is independent of [`Self::partition_indexed_draws`] and costs
+    /// one vertex fetch per grouped stream position. Non-indexed scenes and
+    /// indexed scenes without groups pass after ordinary validation.
+    pub fn validate_group_containment(&self) -> Result<(), crate::RendererError> {
+        self.validate()?;
+        let Some(geometry) = &self.indexed else {
+            return Ok(());
+        };
+        for (group_index, group) in geometry.groups.iter().enumerate() {
+            for position in group.range.clone() {
+                let vertex_index = geometry.stream.index(position);
+                let vertex = &self.mesh.vertices[vertex_index as usize];
+                for axis in 0..3 {
+                    let coordinate = vertex.pos[axis];
+                    if coordinate < group.bounds.min[axis] || coordinate > group.bounds.max[axis] {
+                        return Err(crate::RendererError::Vulkan(format!(
+                            "the scene's spatial group {group_index} bounds do not contain \
+                             stream position {position} (vertex {vertex_index}) on axis {axis}: \
+                             coordinate {coordinate} is outside [{}, {}]",
+                            group.bounds.min[axis], group.bounds.max[axis]
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 // ═══════════════ the frustum and the conservative AABB test ═══════════════
@@ -137,6 +177,11 @@ impl crate::SceneProgram {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrustumPlanes {
     planes: [[f32; 4]; 6],
+    /// `|row3| + |rowN|` for each extracted plane. These original-row
+    /// magnitudes scale the conservative floating-point allowance at the
+    /// support point; the rounded plane coefficients alone cannot bound the
+    /// extraction error after cancellation.
+    magnitudes: [[f32; 4]; 6],
 }
 
 impl FrustumPlanes {
@@ -144,9 +189,9 @@ impl FrustumPlanes {
     /// the repo's column-major `[[f32; 4]; 4]` storage
     /// (`matrix[column][row]`): plane `r3 ± rc` for the four
     /// side planes and the far, the conservative `r3 + r2` near
-    /// (see the type's doc). The planes are NOT normalized — the
-    /// AABB test compares against zero, which normalization does
-    /// not move.
+    /// (see the type's doc). The planes are NOT normalized. The AABB
+    /// test uses a scale-aware conservative roundoff allowance, which
+    /// normalization would also leave scale-equivalent.
     pub fn from_view_proj(view_proj: &[[f32; 4]; 4]) -> Self {
         // Row `r` of the clip result, in column-major storage: the
         // row's four factors, one per matrix column.
@@ -160,15 +205,31 @@ impl FrustumPlanes {
         };
         let sum = |a: [f32; 4], b: [f32; 4]| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
         let diff = |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
-        let w = row(3);
+        let magnitude = |a: [f32; 4], b: [f32; 4]| {
+            [
+                a[0].abs() + b[0].abs(),
+                a[1].abs() + b[1].abs(),
+                a[2].abs() + b[2].abs(),
+                a[3].abs() + b[3].abs(),
+            ]
+        };
+        let (right, up, depth, w) = (row(0), row(1), row(2), row(3));
         Self {
             planes: [
-                sum(w, row(0)),  // left:  x_ndc ≥ −1
-                diff(w, row(0)), // right: x_ndc ≤ 1
-                sum(w, row(1)),  // bottom: y_ndc ≥ −1
-                diff(w, row(1)), // top:    y_ndc ≤ 1
-                sum(w, row(2)),  // near:  the CONSERVATIVE GL bound
-                diff(w, row(2)), // far:   z_ndc ≤ 1
+                sum(w, right),  // left:  x_ndc ≥ −1
+                diff(w, right), // right: x_ndc ≤ 1
+                sum(w, up),     // bottom: y_ndc ≥ −1
+                diff(w, up),    // top:    y_ndc ≤ 1
+                sum(w, depth),  // near:  the CONSERVATIVE GL bound
+                diff(w, depth), // far:   z_ndc ≤ 1
+            ],
+            magnitudes: [
+                magnitude(w, right),
+                magnitude(w, right),
+                magnitude(w, up),
+                magnitude(w, up),
+                magnitude(w, depth),
+                magnitude(w, depth),
             ],
         }
     }
@@ -190,11 +251,16 @@ impl FrustumPlanes {
 /// granularity, never the triangle); a box fully behind any single
 /// plane is outside. This is the conservative direction: the test
 /// keeps everything the rasterizer would draw plus some it would
-/// clip, NEVER drops something visible (a hole), and an off-camera
-/// shadow caster inside the LIGHT's frustum still contributes
-/// through the depth pass's own independent plan. Pure.
+/// clip. Visible geometry is retained when the bounds contain it and
+/// roundoff is within the documented allowance. An off-camera shadow
+/// caster inside the LIGHT's frustum still contributes through the depth
+/// pass's own independent plan. Hand-authored bounds can violate that containment precondition;
+/// use [`crate::SceneProgram::validate_group_containment`] as the strict
+/// opt-in oracle. A scale-aware eight-ulp allowance keeps extraction and
+/// evaluation roundoff on the conservative (extra-draw) side at tangencies.
+/// Pure.
 pub fn aabb_intersects_frustum(bounds: &SceneBounds, frustum: &FrustumPlanes) -> bool {
-    for plane in frustum.planes() {
+    for (index, plane) in frustum.planes().iter().enumerate() {
         // The box's support point along the plane's normal: the
         // corner maximizing `n · p` (componentwise max/min picks).
         let support = [
@@ -214,11 +280,28 @@ pub fn aabb_intersects_frustum(bounds: &SceneBounds, frustum: &FrustumPlanes) ->
                 bounds.min[2]
             },
         ];
-        let distance =
-            plane[0] * support[0] + plane[1] * support[1] + plane[2] * support[2] + plane[3];
-        if distance < 0.0 {
-            // The box's nearest corner to this plane is fully
-            // outside it: no corner can be inside the frustum.
+        let products = [
+            plane[0] * support[0],
+            plane[1] * support[1],
+            plane[2] * support[2],
+            plane[3],
+        ];
+        let distance = products[0] + products[1] + products[2] + products[3];
+        // Extraction and evaluation both round. Bound their scale with the
+        // original row magnitudes as well as the rounded products, then keep
+        // an eight-ulp near-zero region INSIDE. This can retain a few extra
+        // draws at a tangent instead of treating near-zero cancellation as
+        // proof of separation. The operation order is fixed and uses no libm
+        // calls.
+        let mut scale = 0.0f32;
+        for axis in 0..4 {
+            let coordinate = if axis < 3 { support[axis] } else { 1.0 };
+            scale += products[axis].abs() + frustum.magnitudes[index][axis] * coordinate.abs();
+        }
+        let allowance = 8.0 * f32::EPSILON * scale;
+        if distance < -allowance {
+            // The support point is outside by more than the conservative
+            // extraction/evaluation allowance: no corner can be inside.
             return false;
         }
     }
