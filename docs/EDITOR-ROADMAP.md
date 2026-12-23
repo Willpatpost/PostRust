@@ -13,6 +13,8 @@ see [layout and keyboard operation](#layout-and-keyboard-operation),
 
 The desktop hub offers New, Open, Recent Projects, Settings, Guides and Quit. Close Project returns to the hub. Preferences live outside the campaign. A project binds to its location and allows one active writer. The service reads the versioned authored scene separately from runtime state. The v2 document orders objects by stable ID and stores the next ID and asset references. The reference editor still presents the starter crate. Structural editing of multiple objects is the next document milestone. [Hub](../crates/engine-slice/src/app/hub.rs) · [Project service](../crates/engine-slice/src/app/service.rs) · [Document contract](engineering-excellence/DECISIONS.md#r2-scene-document)
 
+**Current status (2026-12-23; the explicit 2026-12-07 baseline above is unchanged):** shared definitions/instances landed in #221 at `b2bbca8000bb47117e51820dbbef200e57f7d38e`, parent/hierarchy in #248 at `9a2e820d3180a5f4d105e9a6efffe23ade006867`, and create/duplicate/delete in #283 at `c72b1fd18d8ee5a9de8c4687da85eaea70c2e267`. The general shared-art inspector and simultaneous multi-selection remain **absent**; sequential draft stashing is not multi-selection. Source base/head `5b3bdc9891aca0fc48b9470e9934944bce99ed73`, tree `e4df3e19115985ee6ba968927ed1c892c8d1c856`; evidence `/home/coder/orchestration/campaign/evidence/docs-truth/CLAIMS.md` and `editor-source-initial.log` (exit 0).
+
 Run `cargo run -p engine-slice -- --app` for the graphical hub. For a disposable project, these separate processes exercise the same project boundary.
 
 ```sh
@@ -36,6 +38,8 @@ M4 extended undo across restart by recovering bounded history from committed sce
 ## M4 — Play, pause, step and stop
 
 Play derives a player instance from the authored reference room. The editor can pause, advance one fixed tick, display tick and player state, and stop with the authored room intact. Presentation interpolates the camera and body independently of authoritative stepping. The replay fixture checks identical supported inputs through restart and detects changed inputs or state. Capturing an arbitrary user's project revision and inputs for another developer, timeline scrubbing, and the turned-movement portability work remain open. [Play session](../crates/engine-slice/src/app/play.rs) · [Hub acceptance test](../crates/engine-slice/src/app/hub/battery.rs#L941) · [Replay fixture](../crates/engine-slice/tests/replay_fixture.rs)
+
+**Current status (2026-12-23; the explicit 2026-12-07 baseline above is unchanged):** the canonical replay-record/verify CLI landed in #274 at `dbcca4dec1b9c6dc313685d97a1e703c52662a2e`; the terminal timeline/workflow strip landed in #330 at `46aa22e7e56f9ff56bbc773882c113ce3192e470` and #341 at `9a36ce5c22b8cabf7fd8300de197a7e33a2e19dd`. Arbitrary-user-project capture remains a distinct open gap; live editor-hub scrub UI remains absent and owner-gated. Do not rebuild the terminal strip or mark the whole deterministic-debugging concern complete. Source base/head `5b3bdc9891aca0fc48b9470e9934944bce99ed73`, tree `e4df3e19115985ee6ba968927ed1c892c8d1c856`; evidence `/home/coder/orchestration/campaign/evidence/docs-truth/CLAIMS.md`, `replay-source-initial.log` (exit 0), and `app-live-replay-search-initial.log` (expected no-match exit 1).
 
 ## M5 — Static mesh import and portable alpha
 
