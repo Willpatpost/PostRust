@@ -35,7 +35,7 @@ pub fn noise(x: u32, y: u32) -> u32 {
 }
 
 // Reference the actual atlas ink, with top-left texel coordinates.
-fn ink(font: &GlyphAtlas, text: &str, x: u32, y: u32, scale: u32) -> bool {
+pub fn ink(font: &GlyphAtlas, text: &str, x: u32, y: u32, scale: u32) -> bool {
     let (x, y) = (x / scale, y / scale);
     if y >= 8 {
         return false;

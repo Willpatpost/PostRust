@@ -53,7 +53,8 @@ a gated item.
 
 | Lane | Item | Branch | PR | Status |
 |---|---|---|---|---|
-| Desktop | Sign safety, release tests and [After Rain](DECISIONS.md#after-rain-and-desktop-review-corrections) | `ee/after-rain-candidate` (includes `ee/desktop-followup-20261221` and `codex/rain-street`) | #351 | **MERGED #351 at `e1d25f8b9742f0a6eb8b1b5f8a0b0137eacc9b27` (2026-12-22, 02:16Z)** — exact head `a4c88b9abe5ea2683eeb4e1945d9f6a36fa76596`; fresh independent review (NANO-3) APPROVE; hosted CI run `50912633772` 28/28 success. The earlier `eb55377a` / `d5851b5e` candidate wording is historical. Physical-rig performance and visual sign-off, and the late-duplicate history-law decision, remain separate owner gates. |
+| Desktop graphics | [Marquee](DECISIONS.md#marquee), [Night counter](DECISIONS.md#night-counter-asset-study) and [compact pavement](DECISIONS.md#compact-after-rain-pavement) | `codex/marquee` | Combined successor to #354 and #355 | Physical checks at `106dceb6`. Owner controls merge. |
+| Desktop | Sign safety, release tests and [After Rain](DECISIONS.md#after-rain-and-desktop-review-corrections) | `ee/after-rain-candidate` (includes `ee/desktop-followup-20261221` and `codex/rain-street`) | #351 | **MERGED #351 at `e1d25f8b9742f0a6eb8b1b5f8a0b0137eacc9b27` (2026-12-22, 02:16Z)** — exact head `a4c88b9abe5ea2683eeb4e1945d9f6a36fa76596`; fresh independent review (NANO-3) APPROVE; hosted CI run `50912633772` 28/28 success. The earlier `eb55377a` / `d5851b5e` candidate wording is historical. [Retain failed upload history](DECISIONS.md#failed-upload-history). Broader performance and visual qualification remain separate. |
 | Ten-priority review | [Acceptance criteria and measurements](DECISIONS.md#ten-priorities) | — | #250 | Merged at `4d0fd299` |
 | Follow-up audit | [Results, checks and remaining decision](DECISIONS.md#follow-up-on-the-five-partial-assessments) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — four findings closed on the measured paths. Fresh-open integrity still scales with retained history. |
 | Scheduler and audit | [Measured changes and grades](DECISIONS.md#scheduler-results-and-final-audit) | `codex/docs-and-scalability` (merged) | #252 | **MERGED at `64766cfb`** — phases 6–8 complete. Cold validation and mixed-load capacity remain open. |
@@ -253,7 +254,7 @@ Grouped by the audit's own readiness table ("when this must be fixed").
 | ID | One-line | Status |
 |---|---|---|
 | D2-F-26 | Panic surfaces on public paths: four pipeline `expect`s (`pipeline.rs:2311/2377/2517/2863`), the spine's deliberate loud panics (with `try_*` mirrors), animation pub-path asserts (by design) | Open, unassigned (GLM §13.5 standing risk) |
-| D2-F-32 | Family-prefix triplication in persist (`composite_manifest.rs:66`, `session_anchor.rs:60`, `dark_reachability.rs:88`) — pinned, fail-closed, drift test-caught only | Open, unassigned |
+| D2-F-32 | [Snapshot classification](DECISIONS.md#session-snapshot-classification) shares the decoded predicate and preserves the raw recovery recognizer | Merged #353 at `7e1a35cb` |
 | D2-R4-debug | The deterministic-debugging fixtures line (capture project revision, scripted input, tick fingerprints, repro metadata) — named in the roadmap, never assigned a lane | Open, unassigned |
 | D2-CD-08 | Goal posture: confirm "most optimized" stays within the tie-break law (determinism/correctness outrank speed) — executed as recommended, never formally ruled | Unruled confirmation |
 | D2-CD-16 | Phase ordering (cleanup → data model → triad → breadth → differentiators → platforms) — executed as recommended, never formally ruled | Unruled confirmation |

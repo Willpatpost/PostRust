@@ -11575,3 +11575,302 @@ cross-device pixel equality or new hardware floor is inferred.
 - Fresh independent reviewer NANO-3 returned APPROVE at the exact head, and hosted CI run `50912633772` completed with 28/28 success. The earlier candidate wording in the 2026-12-21 truth-up is historical.
 - #350 head `32c92db23fc07f8ae90f81972b8b3dd395d823db` is an ancestor of the new `main`; GitHub therefore marked #350 MERGED automatically. The requested close action became unnecessary and was not retried after GitHub reported the PR was no longer open.
 - This records the landed implementation and review/qualification state only. The late-duplicate forensic history law remains unchanged: a committed-only history law or a new physical-attempt counter still requires OWNER-RATIFICATION. Physical-rig performance and visual sign-off remain owner-rig work. No rollout, migration, purchase, dependency change, public compatibility promise, or valuable-data action is authorized by this truth-up.
+
+## Desktop decisions after PR 353
+
+### Session snapshot classification
+
+D2-F-32 landed in #353 at `7e1a35cb`. Its tree
+`a5a24b69f369338065033a7abd64125a9c824b84` equals the reviewed
+`43d747c7` tree. Decoded domains share the slash-delimited predicate.
+The raw recovery recognizer intentionally retains its broader prefix
+and separate length checks. Combining them would change how recovery
+handles near misses. The supported legacy domain is unchanged.
+
+Windows results on that tree, all exit 0, with
+`cargo test --locked --offline` and these arguments:
+
+- `-p engine-persist` (834 passed including integration and documentation)
+- `-p engine-persist --features composite-test-fixture --test composite_append` (6)
+- `-p engine-slice --test composite_safety` (4)
+- `-p engine-slice --test session --test composite_corrective --test composite_default_off --test composite_fence --test composite_final --test trace_session_policy` (39)
+- `--release -p engine-persist --test composite_manifest --test dark_reachability -p engine-slice --test composite_safety` (32)
+
+### Failed upload history
+
+Retain the existing forensic record of real attempts. The alternative
+of counting only published resources would lose evidence of work already
+performed. Do not add a second counter without a concrete consumer.
+At `6a963da2`, tree `d87c45cdbacd7aded5d30832dd0db2102bb9afdb`,
+`cargo test --offline --release --locked -p engine-renderer --test residency_history -- --ignored --nocapture --test-threads=1`
+exited 0 (7 passed per adapter on RTX 5070 Ti and integrated AMD Radeon
+Graphics). The late duplicate fixture moved recorded identities and
+uploads from 13 to 14 with 13 live identities on both. Keep default
+residency and all existing limits. No history cap or data migration.
+
+### Compact After Rain pavement
+
+At `42ea0f7a` (tree `7bf1d59d50ab66e63fd8a3bf4afe8ba9689586c5`),
+prefix an After Rain command with `--compact-road` for a 1024×320
+pavement. The default remains 2048×640. A direct linear-light box filter
+samples the original procedural coordinates without allocating the full
+base. Generating the full chain and discarding its first level would
+create an unnecessary temporary copy. Changing the default would
+sacrifice near-camera texture detail. The new test compares every
+retained level against the renderer's full chain, byte for byte.
+The final rendered images intentionally differ between quality settings.
+
+Windows commands below exited 0 on this tree. Build once, then run
+the executable on each selected adapter. Use fresh directories per
+capture and a separate empty `NIGHT_MARKET_SAMPLES` directory for
+every benchmark invocation.
+
+```text
+cargo test --locked --offline -p engine-slice --example night_market
+cargo build --release --locked --offline -p engine-slice --example night_market
+target/release/examples/night_market.exe --check-rain FULL
+target/release/examples/night_market.exe --compact-road --check-rain COMPACT
+target/release/examples/night_market.exe --new-market PROJECT
+target/release/examples/night_market.exe --compact-road --capture-rain PROJECT RELOAD
+target/release/examples/night_market.exe --bench-rain
+target/release/examples/night_market.exe --compact-road --bench-rain
+```
+
+Five example tests passed. Six full views per adapter matched the same
+adapter's `6a963da2` reference captures. All six compact project reloads
+per adapter matched their generated counterparts. At 1280×720, compare
+four alternating pairs per device, 48 warm-up frames and 480 observations
+per wet or dry leg. Pool each counter separately and use the nearest
+sorted index to q × (n − 1), rounding halves up. Values below use
+the wet leg, 1,920 samples per counter per row. GPU timestamps retire
+asynchronously. CPU draw times can include pacing.
+
+| Device | Road | Texture bytes | GPU p50 / p99 ms | CPU p50 / p99 ms |
+| --- | --- | ---: | --- | --- |
+| RTX 5070 Ti | Full | 14,026,752 | 0.1474 / 0.3352 | 5.5595 / 11.5639 |
+| RTX 5070 Ti | Compact | 8,783,872 | 0.0894 / 0.3195 | 5.5633 / 11.3514 |
+| AMD integrated | Full | 13,828,096 | 3.3587 / 3.8544 | 5.5624 / 11.2494 |
+| AMD integrated | Compact | 8,585,216 | 3.3575 / 3.8240 | 5.5601 / 11.2565 |
+
+Reported texture bytes fell by 5 MiB on each adapter. The same
+49,566 triangles and nine draws remain. Near-camera markings soften.
+These are attachment texture bytes for one scene. Neither total process
+memory nor any city-scale savings follow from these numbers. No general
+speed improvement is claimed. Use full detail as the review reference.
+
+## Night counter asset study
+
+At `3a300053`, tree `2acd332e3d1dd1b1f97ffac85fd3623a6fe47b80`,
+the Night Market example accepts `--shops` before an After Rain command.
+[The asset and source](../../examples/night-counter/README.md) use the
+existing GLB subset. The asset is embedded in the example. A single
+import per scene build supplies the positions, split normals, UVs,
+scalar material and index order. The example paints the albedo sheet
+and maps the three lightboxes per shop into it. The translated copies
+are expanded into one flat draw, including its reflected role. The six
+placements share a single texture and material, with six copies of the
+geometry. The simple reference fixtures and persistent project format
+retain their roles. Only signs come from the project.
+
+This option bundles counter replacements, new clothing and a baked
+contact mask for the static poses. The 2048 × 128 one-byte scratch
+mask exists during pavement construction only in shop mode. Compact
+pavement samples the same shaded coordinates before filtering. The
+result is inappropriate for moving characters without changing how
+the contact shade is computed. Retain the ordinary street as the
+default. A dynamic lighting pass, a general material importer and a
+production instancing contract each need separate evaluation.
+
+### Reproduction
+
+The following commands exited 0 on Windows on that tree.
+
+```text
+py -3 examples/night-counter/build.py --check
+cargo fmt --all -- --check
+cargo clippy --offline --locked --workspace --all-targets -- -D warnings
+cargo clippy --offline --locked -p engine-slice --example night_market --no-default-features --features presentation -- -D warnings
+cargo test --locked --offline -p engine-slice --example night_market
+cargo test --locked --offline -p engine-slice --example night_market --no-default-features --features presentation
+cargo test --release --locked --offline -p engine-slice --example night_market
+cargo build --release --locked --offline -p engine-slice --example night_market --bin engine-slice
+```
+
+The asset is 125,932 bytes with 3,588 vertices and 1,710 triangles.
+Its SHA-256 is `3ee73dba15e75803b79d8898eb692eb82fbd025d8505af072e6efeaac08dc3fe`.
+The three example test invocations passed 7, 6 and 7 tests respectively.
+The build includes no new dependency or change to the test count pins.
+
+On each adapter, run `target/release/examples/night_market.exe` with
+`--check-rain NEW_DIR` for each prefix in the table below, using a
+fresh output directory. The two existing settings matched the six prior
+RGB images per setting and device at `42ea0f7a`. Run `--new-market DIR`
+in a fresh location. Take `--shops --capture-rain DIR NEW_DIR` captures
+at creation, after changing Kite to Pulse and after restoration, using
+`target/release/engine-slice.exe --app bind-sign DIR OBJECT HASH` and
+`--app active-sign DIR OBJECT` with the identities from creation.
+The kiosk changed. Both food-shop close-ups stayed identical. All nine
+poses matched on restoration. A final project capture with
+`--shops --compact-road` matched generated `--compact-road --shops`.
+These are separate-process CLI checks. They do not certify manual input.
+
+For timing, use the same executable and each prefix with `--bench-rain`.
+Rotate the starting row of the table by one each trial, using a new
+empty `NIGHT_MARKET_SAMPLES` directory per invocation. Four runs per
+setting and device, 48 warm-up and 480 measured frames per dry and wet
+leg at 1280×720. Pool 1,920 samples separately per counter, device,
+setting and leg. Choose sorted index nearest to q × (n − 1), ties up.
+The table reports wet GPU time in ms. Submission and GPU samples retire
+in separate sequences. The reported byte counter covers all attached
+textures. All 62 measurement and project commands exited 0.
+
+| Prefix | RTX 5070 Ti bytes | GPU p50 / p99 | Integrated AMD bytes | GPU p50 / p99 |
+|---|---:|---:|---:|---:|
+| None | 14,026,752 | 0.1503 / 0.3363 | 13,828,096 | 3.3063 / 3.7866 |
+| `--shops` | 14,853,120 | 0.1591 / 0.4248 | 14,684,160 | 3.4545 / 4.0256 |
+| `--compact-road --shops` | 9,610,240 | 0.1600 / 0.3884 | 9,441,280 | 3.4315 / 4.0250 |
+| `--compact-road` | 8,783,872 | 0.1476 / 0.3748 | 8,585,216 | 3.3150 / 3.8305 |
+
+The detailed street has 66,784 triangles in 10 draws versus 49,566
+in 9. These results cover a single resident street and a fixed walk.
+They do not establish a production hardware floor or a city-scale budget.
+
+## Marquee
+
+Measured implementation `106dceb60e3f1781db7c73966301d6cb414dc759`,
+tree `83bce02a3967c0494cc9c3d4343a954cf84d76a3`, Windows x64. Commands
+in this section exited 0 except the named negative controls. The earlier
+pavement and Night Counter entries describe their original snapshots.
+
+### Admission and authoring
+
+One checked immutable borrow now covers the Vulkan resource build.
+The public owned snapshot remains available. The old path built and
+discarded a snapshot twice. A borrow retains the checked primitive table
+and prevents mutations until upload. This avoids copying texture planes,
+cooked mips and the index stream for validation. The existing refusal
+order and the post-submit quarantine remain in place.
+
+`cargo test --release --locked -p engine-slice --example night_market -- --include-ignored --test-threads=1 --nocapture`
+passed 17 tests. Five warmups and 100 timed calls per case, nearest ranks
+50 and 99. The validation comparison measures one call on a prebuilt
+compact indexed scene, excluding project load, source construction and
+device work. Baseline uses the same measurement function with
+`admit().map(drop)` on renderer `efcd1b34` (tree
+`975b7226bb2811335e3450119dd083b406baccdf` plus the example measurement
+harness, filter `measure_scene_validation -- --ignored --nocapture`).
+Allocation peaks are thread-local requested bytes during that call.
+
+| Street | Previous peak B | Borrowed peak B | Prior p50 / p99 µs | Borrowed p50 / p99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| After Rain | 8,149,892 | 540 | 1051 / 1197 | 114 / 167 |
+| Shops | 8,953,972 | 600 | 1230 / 1310 | 155 / 179 |
+
+The one-draw control with 4, 65,536 and 65,540 packed vertices used two
+allocations totalling 60 B each run. Scanning the vertices and indices
+still takes work proportional to their count. Requesting an owned
+snapshot on Shops still peaked at 8,152,124 B.
+
+The editor and generator now share `gltf::import_for_store` and
+`admitted_mesh_source`. Raw GLB registration was refused by the store
+during development. Keep the existing tagged source identity and run the
+real importer before registration. `--new-marquee DIR` writes six object
+placements sharing one static mesh and one cooked finish, plus a cooked
+cinema sheet through the sign service. The layout and trim interpretation
+belong to the example. No schema, fingerprint, sampler default, dependency
+or retention policy change. The test covers reopen, undo, redo, moved
+contact shading and corrupted source refusal. Use a fresh directory.
+Creation consists of multiple writes and an interrupted run may leave a
+partial project.
+
+### Geometry and filter choices
+
+`--indexed` combines only adjacent ABC, ACD triangles inside a draw
+when both repeated corners match in all 32 bytes. The uploaded buffers
+must shrink. Host vector capacity is retained. The table below compares
+in-place packing with the existing exact global indexer. The global
+timer builds only the vertex and index buffers. Pair timing includes
+draw metadata. Source cloning is outside both. The general method saves
+a few more bytes, at higher construction cost here.
+
+| Scene | Flat B | Pairs B | General B | Pairs p50 / p99 µs | General p50 / p99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| After Rain | 4,758,336 | 3,767,016 | 3,759,400 | 235 / 276 | 8670 / 9521 |
+| Shops | 6,411,264 | 5,107,840 | 5,070,656 | 290 / 400 | 10403 / 12331 |
+
+`--cull` includes packing. Static groups use the actual referenced
+positions. Rebuild after geometry changes. The existing planner scans
+groups per view. For eight Marquee cameras the CPU plans covered
+1,602,960 possible index positions per camera set. The two entries in each
+cell are camera and mirror. Material ranges are planner output before
+pass-specific role clipping. Four repeated sweeps allocated zero bytes
+after warmup.
+
+| Maximum triangles | Groups | Positions kept | Material ranges |
+| ---: | ---: | ---: | ---: |
+| 64 | 1053 | 558444 / 472974 | 231 / 252 |
+| 256 | 271 | 660594 / 582222 | 143 / 145 |
+| 1024 | 75 | 857202 / 789582 | 86 / 78 |
+
+Use 1024 for this example to keep range counts near the 88 whole ranges
+while skipping off-camera geometry. This is a fixed block, with six
+copies of the placed vertices. It does not establish world streaming,
+hardware instancing or population-independent culling.
+
+`Renderer::new_with_post_filter` selects an optional five-fetch diagonal
+edge blend at pipeline construction. `Renderer::new` keeps the native
+path. Fine detail may soften. No history buffer or new render pass.
+The two additional display-transfer variants bring the measured corpus
+to 22 modules, 42 entry points and 49 authored shader files. The original
+20 SPIR-V pins held. The two new digests came from the in-tree compiler
+after `spirv-val --target-env vulkan1.0` on each new module, with no
+naga qualification claimed. `cargo test --locked -p engine-wgslc` and
+`cargo test --locked -p engine-renderer` cover the manifests, transfer
+wiring, deterministic emission and pins. The latter also passed on
+`cfc73933` (tree `89242268ec0620e6192eab26dd3a8baefb2372d4`).
+On both desktop adapters the 121×75 CPU oracle had a worst error of
+1/255, with 14 native pixels outside the filtered tolerance
+(`cargo test --locked -p engine-slice --test render_post post_discriminator_asymmetric -- --ignored --nocapture`).
+Only the negotiated surface was physically exercised.
+
+### Desktop comparisons
+
+Build with `cargo build --release --locked -p engine-slice --bin engine-slice --example night_market`.
+Select one ICD per process with `VK_DRIVER_FILES`, an empty
+`VK_IMPLICIT_LAYER_PATH` directory and the Windows SDL driver. Run
+`night_market [options] --check-rain NEW_DIR` with validation, then
+`--new-marquee PROJECT` and `[options] --capture-rain PROJECT NEW_DIR`.
+Switch the printed object to PULSE and back to KITE through
+`engine-slice --app bind-sign PROJECT OBJECT HASH`. Timings use
+`[options] --bench-rain` without validation or capture. Set
+`NIGHT_MARKET_SAMPLES` to a separate empty directory for each run.
+
+Same-driver PPM equality passed 62/62 pairs per adapter. Nine views
+each compare flat vs indexed After Rain and compact Shops. Eleven each
+compare flat vs indexed Marquee, indexed vs culled, culled vs reopened
+and reopened vs restored. Switching the sign changed six views including
+the kiosk. All nine compact Shops views changed with the filter.
+Every capture checked the wet return. No manual keyboard session or
+cross-driver pixel identity is implied.
+
+Five rotating trials per mode, 1280×720, 48 warmup and 480 recorded
+frames per dry and wet leg, 48,000 recorded frames total. Each cell is
+wet GPU milliseconds at nearest-rank median / p99 over 2,400 samples.
+All rows use compact pavement. Desktop activity was not isolated and
+a local build could overlap the last RTX trial. Small differences should
+be rechecked before tuning defaults.
+
+| Options | Integrated Radeon 2.0.353 | RTX 5070 Ti 621.47 |
+| --- | ---: | ---: |
+| Shops | 3.00628 / 3.28504 | 0.06458 / 0.07805 |
+| Shops indexed | 2.97704 / 3.24664 | 0.06448 / 0.07818 |
+| Shops indexed smooth | 3.06160 / 3.35456 | 0.06749 / 0.08093 |
+| Marquee indexed smooth | 3.08260 / 3.36076 | 0.06778 / 0.08010 |
+| Marquee culled smooth | 3.05252 / 3.35928 | 0.07085 / 0.08166 |
+
+Culling moved the two medians in opposite directions. Leave these
+switches opt-in. Marquee drew from 66,790 authored triangles, 11
+materials and 5,108,296 packed buffer bytes. The measured texture
+allocation was 11,276,288 B on Radeon and 11,316,224 B on RTX.
+These results cover this scene and walk only. They exclude game
+simulation, large-city streaming and a general hardware tier verdict.

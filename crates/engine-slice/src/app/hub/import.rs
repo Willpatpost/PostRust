@@ -1,63 +1,9 @@
 //! Import dialog, bounded source admission and durable mesh envelopes.
 use super::{Hub, PathField, Screen, composition::expanded_vertices};
 use crate::app::{gltf, scene::AssetKind};
-use engine_core::{Decoder, Encoder};
+#[cfg(test)]
+pub(super) use gltf::{MAX_SOURCE_BYTES as MAX_MESH_BYTES, admitted_mesh_envelope};
 use std::path::PathBuf;
-/// The admitted-mesh envelope's domain tag (M5 §1c + §1d): the
-/// byte form the import flow registers for an imported static
-/// mesh — the length-prefixed domain tag, then the glTF SOURCE
-/// bytes verbatim under their own length prefix. RECORDED DESIGN
-/// DECISION (the m5b report's flag 5 named this lane as the
-/// owner of the real form its test-only tag stood in for): the
-/// store is DOMAIN-AGNOSTIC (its admission is the well-formed
-/// leading domain tag `StoredObject::new` enforces — integrity,
-/// not interpretation), so the INTERPRETER
-/// of the admitted-mesh domain is the import flow, here in the
-/// hub. The identity the store mints therefore names the SOURCE
-/// FILE — the envelope is a fixed tag over the source, so dedup
-/// and reimport detection ARE source-file hash comparison, §1d's
-/// ruling verbatim. Alternatives considered and rejected: storing
-/// the RAW glTF bytes (refused at the store's own admission — a
-/// glTF file carries no domain tag); storing the importer's
-/// DECODED program (the identity would name a derived form — a
-/// reimport of the same file through a newer importer could mint
-/// a new identity, breaking §1d's source-hash reimport
-/// detection, and the journal's flatness bar wants the asset
-/// bytes to be the source, not a decomposition of it).
-const ADMITTED_MESH_DOMAIN: &str = "postrust/admitted-mesh/1";
-
-/// The admitted-mesh envelope's source-byte ceiling (the wire
-/// discipline's checked maxima — every length a decoder trusts is
-/// bounded and documented). Far above the M5 subset's honest
-/// single-mesh art scale; the import action refuses a larger file
-/// BEFORE any write (fail-early), so the strip below never meets
-/// an oversized payload through the flow.
-pub(super) const MAX_MESH_BYTES: u64 = gltf::MAX_SOURCE_BYTES;
-
-/// Mints the admitted-mesh envelope: the domain tag + the glTF
-/// source bytes. Deterministic — the fixed tag over the same
-/// source yields the same envelope on every platform, so the
-/// store's content hash (the asset's identity) is stable across
-/// projects and runs.
-pub(super) fn admitted_mesh_envelope(source: &[u8]) -> Vec<u8> {
-    let mut encoder = Encoder::new();
-    encoder.write_str(ADMITTED_MESH_DOMAIN);
-    encoder.write_bytes(source);
-    encoder.into_bytes()
-}
-
-/// Strips the admitted-mesh envelope back to the glTF source
-/// bytes. Typed refusals, never repaired: a foreign domain tag
-/// (the scene's reference names a static mesh but the stored bytes
-/// are not the admitted-mesh form), a truncated or trailing form,
-/// or an oversized payload.
-pub(super) fn admitted_mesh_source(envelope: &[u8]) -> Result<&[u8], engine_core::SaveError> {
-    let mut decoder = Decoder::new(envelope);
-    decoder.read_domain(ADMITTED_MESH_DOMAIN)?;
-    let source = decoder.read_bytes(MAX_MESH_BYTES, ADMITTED_MESH_DOMAIN)?;
-    decoder.finish()?;
-    Ok(source)
-}
 
 impl Hub {
     /// M5: opens the import form — the modal path entry for the
@@ -150,15 +96,14 @@ impl Hub {
                 return;
             }
         };
-        let candidate = match gltf::import(&source) {
-            Ok(program) => expanded_vertices(&program),
+        let (candidate, envelope) = match gltf::import_for_store(&source) {
+            Ok((program, envelope)) => (expanded_vertices(&program), envelope),
             Err(refusal) => {
                 self.error = Some(format!("Import the mesh. {refusal}"));
                 self.refocus_path_field();
                 return;
             }
         };
-        let envelope = admitted_mesh_envelope(&source);
         if let Err(refusal) = state.check_import_preview(&envelope, candidate, limit) {
             self.error = Some(format!("Import the mesh. {refusal}"));
             self.refocus_path_field();

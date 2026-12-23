@@ -149,12 +149,36 @@ The built `engine-slice` executable has opt-in Tab completion. [Bash setup](docs
 
 Walk the five generated storefronts with WASD, look with the arrow keys,
 toggle wet reflections with Space, reset with Home and exit with Esc.
+Use 1 for the noodle bar, 2 for the café, 3 for the street and 4 for the
+commuter. Add `--shops` before an After Rain command for the
+[imported counter kit](examples/night-counter/README.md) and detailed
+rainwear. Combine with `--compact-road` in either order.
 This standalone Vulkan example uses a bounded camera and keeps all five lots resident.
+
+Try **Marquee** for a furnished block with three original Luna Cinema prints.
+Press **5** for the double bill and **6** for the mountain poster. The first
+command below needs no project. The next two create and reopen one with
+six shared counters, a mesh, cooked finishes and the poster sheet. Use
+an unused directory. Tab switches and saves the KITE / PULSE sign.
+
+```sh
+cargo run --locked --release -p engine-slice --example night_market -- --marquee --compact-road --cull --smooth --rain
+cargo run --locked --release -p engine-slice --example night_market -- --new-marquee luna
+cargo run --locked --release -p engine-slice --example night_market -- --marquee --compact-road --cull --smooth --rain luna
+```
+
+All switches precede the After Rain command. `--marquee` includes `--shops`.
+`--indexed` packs exact triangle pairs. `--cull` includes indexing and
+plans the camera and mirror separately. `--smooth` filters diagonal steps
+before HDR composition and can soften small features. Leave it off for
+native pixels. See [measurements and limits](docs/engineering-excellence/DECISIONS.md#marquee).
 
 ```sh
 cargo run --locked --release -p engine-slice --example night_market
 cargo run --locked --release -p engine-slice --example night_market -- --check market-captures
 cargo run --locked --release -p engine-slice --example night_market -- --bench
+cargo run --locked --release -p engine-slice --example night_market -- --shops --rain
+cargo run --locked --release -p engine-slice --example night_market -- --shops --compact-road --check-rain shop-captures
 ```
 
 `--check` needs the Vulkan validation layer and a new output directory.

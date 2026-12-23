@@ -21,20 +21,17 @@ pub(super) fn program(
     // whole buffer (the vertex shadow) and the whole stream (the
     // live draws) — one entry per material, the M5 count.
     let vertex_spans: Vec<Range<u32>> = std::iter::once(0..vertex_count).collect();
-    let (draws, indexed) = match &stream {
-        None => (vertex_spans, None),
-        Some(stream) => (
-            vertex_spans,
-            Some(IndexedGeometry {
-                stream: stream.clone(),
-                draws: std::iter::once(0..stream.len()).collect(),
-                primitive_bounds: vec![Some(bounds)],
-                groups: Vec::new(),
-            }),
-        ),
-    };
+    let indexed = stream.map(|stream| IndexedGeometry {
+        draws: std::iter::once(0..stream.len()).collect(),
+        stream,
+        primitive_bounds: vec![Some(bounds)],
+        groups: Vec::new(),
+    });
     Ok(SceneProgram {
-        mesh: SceneMesh { vertices, draws },
+        mesh: SceneMesh {
+            vertices,
+            draws: vertex_spans,
+        },
         indexed,
         materials: vec![material],
         textures: vec![albedo],

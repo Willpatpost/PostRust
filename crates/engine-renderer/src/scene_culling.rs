@@ -59,6 +59,58 @@ use std::ops::Range;
 use crate::scene_description::PrimitiveGroup;
 use crate::submission::SceneBounds;
 
+impl crate::SceneProgram {
+    /// Replace the spatial partition of a valid, indexed static scene.
+    /// Each group stays inside one material and contains at most the
+    /// requested number of triangles, in original order. Bounds come
+    /// from the fetched positions, including vertices shared across groups.
+    /// Rebuild after changing positions, draws or indices.
+    ///
+    /// This is an authoring step. Smaller groups can reject more geometry
+    /// but cost more CPU plane tests and can split draws. Refusal leaves
+    /// the previous partition intact.
+    pub fn partition_indexed_draws(
+        &mut self,
+        max_triangles: std::num::NonZeroU32,
+    ) -> Result<(), crate::RendererError> {
+        self.validate()?;
+        let geometry = self.indexed.as_mut().ok_or_else(|| {
+            crate::RendererError::Vulkan("spatial groups require an indexed scene".into())
+        })?;
+        // u32::MAX is itself a whole number of triangles.
+        let step = max_triangles.get().saturating_mul(3);
+        let count = geometry
+            .draws
+            .iter()
+            .map(|r| (r.end - r.start).div_ceil(step) as usize)
+            .sum();
+        geometry.groups.clear();
+        geometry.groups.reserve(count);
+        let position = |i| self.mesh.vertices[geometry.stream.index(i) as usize].pos;
+        for draw in &geometry.draws {
+            let mut start = draw.start;
+            while start < draw.end {
+                let end = start.saturating_add(step).min(draw.end);
+                let mut min = position(start);
+                let mut max = min;
+                for i in start + 1..end {
+                    let p = position(i);
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(p[axis]);
+                        max[axis] = max[axis].max(p[axis]);
+                    }
+                }
+                geometry.groups.push(PrimitiveGroup {
+                    range: start..end,
+                    bounds: SceneBounds { min, max },
+                });
+                start = end;
+            }
+        }
+        Ok(())
+    }
+}
+
 // ═══════════════ the frustum and the conservative AABB test ═══════════════
 
 /// Six clip planes extracted from a view-projection — the culling

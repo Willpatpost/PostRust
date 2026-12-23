@@ -1513,7 +1513,32 @@ fn planned_chain_storage_bytes(extent: TextureExtent, mip_levels: u32) -> u64 {
     bytes
 }
 
+/// A successful validation tied to the exact program checked. Only the
+/// validator can construct it. The immutable borrow covers the resource
+/// build so no index or texture can change between validation and upload.
+pub(crate) struct CheckedProgram<'a> {
+    program: &'a SceneProgram,
+    primitives: Vec<AdmittedPrimitive>,
+    vertex_count: u32,
+}
+
+impl CheckedProgram<'_> {
+    pub(crate) fn program(&self) -> &SceneProgram {
+        self.program
+    }
+
+    pub(crate) fn primitives(&self) -> &[AdmittedPrimitive] {
+        &self.primitives
+    }
+}
+
 impl SceneProgram {
+    /// Run the complete admission checks without retaining a snapshot
+    /// or copying index, texture or mip data.
+    pub fn validate(&self) -> Result<(), RendererError> {
+        self.checked().map(drop)
+    }
+
     /// R4: admits the program WHOLE, device-free — the generalized
     /// admission ([`SceneDescription::validate`]'s contracts minus
     /// the compiled-family boundary, plus the per-asset and
@@ -1545,6 +1570,23 @@ impl SceneProgram {
     /// draw range: the material-swap refusal's generalized form, by
     /// construction rather than by position).
     pub fn admit(&self) -> Result<AdmittedScene, RendererError> {
+        let checked = self.checked()?;
+        Ok(AdmittedScene {
+            primitives: checked.primitives,
+            vertex_count: checked.vertex_count,
+            indices: self.indexed.as_ref().map(|i| i.stream.clone()),
+            groups: self
+                .indexed
+                .as_ref()
+                .map_or_else(Vec::new, |i| i.groups.clone()),
+            materials: self.materials.clone(),
+            textures: self.textures.clone(),
+            bounds: self.bounds,
+            ground: self.ground.clone(),
+        })
+    }
+
+    pub(crate) fn checked(&self) -> Result<CheckedProgram<'_>, RendererError> {
         let SceneProgram {
             mesh,
             indexed,
@@ -1771,10 +1813,9 @@ impl SceneProgram {
         // contract over the stream, the local bounds finite, and
         // the spatial groups a partition of the LIVE draw stream).
         // `None` skips everything — the landed nonindexed shape. --
-        let extension = admit_indexed_geometry(indexed, &draws, vertex_count)?;
-        let stream_len = extension
-            .as_ref()
-            .map_or(vertex_count, |admitted| admitted.stream.len());
+        admit_indexed_geometry(indexed, &draws, vertex_count)?;
+        let extension = indexed.as_ref();
+        let stream_len = extension.map_or(vertex_count, |admitted| admitted.stream.len());
         // ---- the primitives: the admitted draw table with the
         // material named once per range, the R11 index ranges and
         // local bounds attached ----
@@ -1782,14 +1823,11 @@ impl SceneProgram {
             .ranges()
             .iter()
             .enumerate()
-            .map(|(material, range)| {
-                let extension = extension.as_ref();
-                AdmittedPrimitive {
-                    range: range.clone(),
-                    material: material as u32,
-                    indices: extension.map(|admitted| admitted.draws[material].clone()),
-                    bounds: extension.and_then(|admitted| admitted.primitive_bounds[material]),
-                }
+            .map(|(material, range)| AdmittedPrimitive {
+                range: range.clone(),
+                material: material as u32,
+                indices: extension.map(|admitted| admitted.draws[material].clone()),
+                bounds: extension.and_then(|admitted| admitted.primitive_bounds[material]),
             })
             .collect();
         // ---- the ground plan: OPTIONAL. `None` is the DRY scene —
@@ -1799,40 +1837,29 @@ impl SceneProgram {
         // coordinates (the vertex stream on the flat default —
         // VERBATIM the landed checks — the index stream on an
         // indexed scene). ----
-        let ground = match ground {
-            None => None,
-            Some(plan) => {
-                if !plan.receiver_plane_y.is_finite() {
-                    return Err(RendererError::Vulkan(format!(
-                        "the wet ground's mirror-plane height {} is not finite \
+        if let Some(plan) = ground {
+            if !plan.receiver_plane_y.is_finite() {
+                return Err(RendererError::Vulkan(format!(
+                    "the wet ground's mirror-plane height {} is not finite \
                          (the reflection camera mirrors across it)",
-                        plan.receiver_plane_y
-                    )));
-                }
-                admit_ground_role(&plan.receiver, &primitives, stream_len, "receiver", true)?;
-                for (index, role) in plan.reflected.iter().enumerate() {
-                    admit_ground_role(
-                        role,
-                        &primitives,
-                        stream_len,
-                        &format!("reflected role {index}"),
-                        false,
-                    )?;
-                }
-                Some(plan.clone())
+                    plan.receiver_plane_y
+                )));
             }
-        };
-        Ok(AdmittedScene {
+            admit_ground_role(&plan.receiver, &primitives, stream_len, "receiver", true)?;
+            for (index, role) in plan.reflected.iter().enumerate() {
+                admit_ground_role(
+                    role,
+                    &primitives,
+                    stream_len,
+                    format_args!("reflected role {index}"),
+                    false,
+                )?;
+            }
+        }
+        Ok(CheckedProgram {
+            program: self,
             primitives,
             vertex_count,
-            indices: extension.as_ref().map(|admitted| admitted.stream.clone()),
-            groups: extension
-                .as_ref()
-                .map_or_else(Vec::new, |admitted| admitted.groups.clone()),
-            materials: materials.clone(),
-            textures: textures.clone(),
-            bounds: *bounds,
-            ground,
         })
     }
 }
@@ -1888,18 +1915,6 @@ fn admit_vertex_spans(mesh: &SceneMesh, material_count: usize) -> Result<DrawTab
     })
 }
 
-/// R11: the validated indexed extension — the retained stream, the
-/// per-material index draw table, the primitives' local bounds and
-/// the spatial groups [`SceneProgram::admit`] attaches to its
-/// primitives and [`AdmittedScene`]. Built ONLY by
-/// [`admit_indexed_geometry`].
-struct AdmittedIndexed {
-    stream: IndexStream,
-    draws: Vec<Range<u32>>,
-    primitive_bounds: Vec<Option<SceneBounds>>,
-    groups: Vec<PrimitiveGroup>,
-}
-
 /// R11: admits the OPTIONAL indexed extension WHOLE, device-free —
 /// a refusal builds nothing. The contracts, in order:
 ///
@@ -1940,7 +1955,7 @@ fn admit_indexed_geometry(
     indexed: &Option<IndexedGeometry>,
     vertex_table: &DrawTable,
     vertex_count: u32,
-) -> Result<Option<AdmittedIndexed>, RendererError> {
+) -> Result<(), RendererError> {
     let Some(IndexedGeometry {
         stream,
         draws,
@@ -1948,7 +1963,7 @@ fn admit_indexed_geometry(
         groups,
     }) = indexed
     else {
-        return Ok(None);
+        return Ok(());
     };
     // 1. The stream is non-empty.
     let stream_len = stream.len();
@@ -2084,13 +2099,7 @@ fn admit_indexed_geometry(
         }
     }
     // 6. The spatial groups — the partition of the live draw stream.
-    admit_group_partition(groups, stream_len)?;
-    Ok(Some(AdmittedIndexed {
-        stream: stream.clone(),
-        draws: draws.clone(),
-        primitive_bounds: primitive_bounds.clone(),
-        groups: groups.clone(),
-    }))
+    admit_group_partition(groups, stream_len)
 }
 
 /// R11: admits the spatial-GROUP table as a PARTITION of the live
@@ -2203,7 +2212,7 @@ fn admit_ground_role(
     role: &GroundRole,
     primitives: &[AdmittedPrimitive],
     stream_len: u32,
-    what: &str,
+    what: impl std::fmt::Display,
     require_non_empty: bool,
 ) -> Result<(), RendererError> {
     let Some(primitive) = primitives.get(role.primitive as usize) else {

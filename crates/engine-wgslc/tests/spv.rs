@@ -25,6 +25,8 @@ const VARIANTS: &[&str] = &[
     "lit_scene_shadowed.wgsl",
     "post.wgsl",
     "post_srgb.wgsl",
+    "post_smooth.wgsl",
+    "post_smooth_srgb.wgsl",
     "instanced_proxy_skinned.wgsl",
     "instanced_proxy_skinned_shadowed.wgsl",
     "instanced_proxy_shadowed.wgsl",
@@ -197,7 +199,7 @@ fn corpus_emission_is_byte_identical_across_two_runs() {
         );
         count += 1;
     }
-    assert_eq!(count, 20, "the corpus is 20 modules");
+    assert_eq!(count, 22, "the corpus is 22 modules");
 }
 
 #[test]

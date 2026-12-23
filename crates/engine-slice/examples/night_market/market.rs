@@ -26,6 +26,17 @@ struct Blocks {
     colors: Vec<Rgb>,
 }
 
+// A door occupies one bay in each shop. The imported counters and the
+// reference furnishings must agree on the other three placements.
+pub const FOOD_LOTS: [usize; 2] = [1, 4];
+
+pub fn bays(lot: usize) -> impl Iterator<Item = (f32, bool)> {
+    (0..4).map(move |bay| {
+        let x = lot as f32 * 8. + (bay as f32 - 1.5) * 1.82;
+        (x, bay == [1, 3, 0, 2, 1][lot])
+    })
+}
+
 impl Blocks {
     // Centre in X and Z, base in Y. Winding follows cyclic axis order.
     fn block(&mut self, [x, y, z]: Point, [w, h, d]: Point, color: Rgb) {
@@ -66,7 +77,7 @@ impl Blocks {
         }
     }
 
-    fn shop(&mut self, lot: usize, x: f32, accent: Rgb) {
+    fn shop(&mut self, lot: usize, x: f32, accent: Rgb, shops: bool) {
         let wall = [
             [35, 50, 63],
             [57, 29, 31],
@@ -108,9 +119,11 @@ impl Blocks {
         // The shelves, menu boards, rails, and door sit at distinct depths.
         self.block([x, 0., -0.2], [7.65, 0.09, 0.96], TRIM);
         self.block([x, 0., -0.53], [7.8, 3., 0.16], IRON);
-        for bay in 0..4 {
-            let bx = x + (bay as f32 - 1.5) * 1.82;
-            let door = bay == [1, 3, 0, 2, 1][lot];
+        for (bay, (bx, door)) in bays(lot).enumerate() {
+            if shops && !door && FOOD_LOTS.contains(&lot) {
+                self.block([bx - 0.91, 0., 0.], [0.095, 2.88, 0.28], IRON);
+                continue;
+            }
             self.block(
                 [bx, 0.08, -0.39],
                 [1.71, 2.52, 0.08],
@@ -130,11 +143,11 @@ impl Blocks {
                 self.block(
                     [bx, 0.42, 0.],
                     [1.35, 1.56, 0.12],
-                    [[100, 23, 53], [15, 65, 92], IRON, [87, 51, 26]][bay as usize],
+                    [[100, 23, 53], [15, 65, 92], IRON, [87, 51, 26]][bay],
                 );
                 self.block([bx, 1.15, 0.09], [0.69, 0.69, 0.06], LAMP);
                 for j in 0..8 {
-                    let height = 0.2 + (noise(bay, j) % 11) as f32 * 0.07;
+                    let height = 0.2 + (noise(bay as u32, j) % 11) as f32 * 0.07;
                     self.block(
                         [bx - 0.56 + j as f32 * 0.16, 0.42, 0.15],
                         [0.16, height, 0.04],
@@ -147,7 +160,7 @@ impl Blocks {
                     let y = 0.76 + shelf as f32 * 0.49;
                     self.block([bx, y, -0.19], [1.7, 0.055, 0.29], TRIM);
                     for item in 0..7 {
-                        let n = noise(item + lot as u32 * 12, bay * 7 + shelf);
+                        let n = noise(item + lot as u32 * 12, bay as u32 * 7 + shelf);
                         let c = [IRON, TRIM, accent, [93, 69, 40], [40, 60, 62]][(n % 5) as usize];
                         self.block(
                             [bx + 0.212 * (item as f32 - 3.), y + 0.055, -0.21],
@@ -158,7 +171,7 @@ impl Blocks {
                 }
                 self.block([bx, 0., 0.], [1.84, 0.7, 0.36], wall);
                 self.block([bx, 0.62, 0.2], [1.82, 0.04, 0.06], accent);
-                if lot == 1 || lot == 4 {
+                if FOOD_LOTS.contains(&lot) {
                     self.block([bx, 0.86, 0.32], [1.82, 0.095, 0.74], [84, 44, 25]);
                     self.block([bx, 0., 1.02], [0.12, 0.58, 0.12], TRIM);
                     self.block([bx, 0.54, 1.02], [0.43, 0.095, 0.43], accent);
@@ -189,12 +202,15 @@ impl Blocks {
     }
 }
 
-pub fn program() -> SceneProgram {
+pub fn program(shops: bool) -> SceneProgram {
     let font = GlyphAtlas::new();
-    with_signs(SHOPS.iter().enumerate().map(|(i, _)| paint::sign(&font, i)))
+    with_signs(
+        SHOPS.iter().enumerate().map(|(i, _)| paint::sign(&font, i)),
+        shops,
+    )
 }
 
-pub fn with_signs(signs: impl ExactSizeIterator<Item = TextureAsset>) -> SceneProgram {
+pub fn with_signs(signs: impl ExactSizeIterator<Item = TextureAsset>, shops: bool) -> SceneProgram {
     assert_eq!(signs.len(), SHOPS.len());
     let mut vertices = Vec::new();
     quad(
@@ -214,7 +230,7 @@ pub fn with_signs(signs: impl ExactSizeIterator<Item = TextureAsset>) -> ScenePr
     let mut blocks = Blocks::default();
     for (lot, (&(_, _, accent), sign)) in SHOPS.iter().zip(signs).enumerate() {
         let x = lot as f32 * 8.;
-        blocks.shop(lot, x, accent);
+        blocks.shop(lot, x, accent, shops);
         let start = vertices.len() as u32;
         quad(
             &mut vertices,
@@ -355,7 +371,7 @@ pub fn district_sign(font: &GlyphAtlas, row: usize, lot: usize) -> TextureAsset 
 pub fn district(rows: usize) -> SceneProgram {
     assert!(rows > 0, "the district needs at least one row");
     if rows == 1 {
-        return program();
+        return program(false);
     }
     let font = GlyphAtlas::new();
     let signs = (0..rows * SHOPS.len())
@@ -396,7 +412,7 @@ pub fn district_with_signs(
         for (lot, &(_, _, accent)) in SHOPS.iter().enumerate() {
             let x = lot as f32 * 8.;
             let first = blocks.vertices.len();
-            blocks.shop(lot, x, accent);
+            blocks.shop(lot, x, accent, false);
             for vertex in &mut blocks.vertices[first..] {
                 vertex.pos[2] += z;
             }
@@ -469,7 +485,7 @@ mod tests {
 
     #[test]
     fn single_row_district_is_the_original_reference() {
-        let expected = program();
+        let expected = program(false);
         let actual = district(1);
         assert_eq!(actual.mesh.vertices, expected.mesh.vertices);
         assert_eq!(actual.mesh.draws, expected.mesh.draws);
@@ -491,6 +507,6 @@ mod tests {
         let actual = district_with_signs(1, signs);
         assert_eq!(actual.mesh.draws.len(), 11);
         assert_eq!(actual.mesh.vertices.len() / 3, 10_956);
-        assert_ne!(actual.mesh.draws, program().mesh.draws);
+        assert_ne!(actual.mesh.draws, program(false).mesh.draws);
     }
 }

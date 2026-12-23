@@ -94,7 +94,7 @@ use super::scene::assets::AssetError;
 use super::scene::{AssetKind, AssetRef, SCENE_FAMILY};
 
 /// The admitted-mesh envelope's domain tag — the m5c import flow's
-/// recorded wire contract (`hub.rs`'s private `ADMITTED_MESH_DOMAIN`;
+/// recorded wire contract (`gltf/envelope.rs`'s `ADMITTED_MESH_DOMAIN`;
 /// the m5d battery pins the same literal through its own oracle).
 const ADMITTED_MESH_DOMAIN: &str = "postrust/admitted-mesh/1";
 
@@ -136,7 +136,7 @@ fn sample_mesh() -> PathBuf {
 
 /// Mints the admitted-mesh envelope: the length-prefixed domain
 /// tag, then the glTF source bytes under their own length prefix —
-/// the documented wire form the hub's private minter produces (its
+/// the documented wire form the glTF storage helper produces (its
 /// doc is the contract; this re-derivation through the public
 /// `Encoder` is the m5d battery's oracle precedent).
 fn admitted_mesh_envelope(source: &[u8]) -> Vec<u8> {

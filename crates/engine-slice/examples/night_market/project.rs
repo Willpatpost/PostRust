@@ -1,6 +1,7 @@
 //! Disposable generated projects for the Night Market example.
-//! Only the five sign faces come from the store. Geometry and paving
-//! are procedural in both the reference and After Rain views.
+//! Standard projects supply signs. Marquee adds six shared counter instances,
+//! a stored mesh, cooked finishes and the Luna cinema artwork.
+mod marquee;
 use super::{SIZE, View, draw, market, paint, rig};
 use engine_renderer::{
     CapturedFrame, Renderer, SceneProgram, TextureAsset, ValidationPreference,
@@ -34,7 +35,7 @@ fn publish(project: &ProjectService, source: TextureAsset, name: &str) -> Result
     Ok(project.register_cooked_texture(&cooked)?.reference)
 }
 
-pub fn create(root: &Path) -> Result<()> {
+pub fn create(root: &Path, furnished: bool) -> Result<()> {
     if root.try_exists()? {
         return Err("Choose a new directory for the generated market.".into());
     }
@@ -56,10 +57,16 @@ pub fn create(root: &Path) -> Result<()> {
             }
         }
     }
+    let extra = if furnished {
+        let (ids, cinema) = marquee::install(&mut project)?;
+        format!(",\"counters\":{ids:?},\"cinema\":{cinema}")
+    } else {
+        String::new()
+    };
     let row = Row::read(&project)?;
     project.close()?;
     println!(
-        "{{\"object\":{},\"kite\":\"{}\",\"pulse\":\"{}\"}}",
+        "{{\"object\":{},\"kite\":\"{}\",\"pulse\":\"{}\"{extra}}}",
         row.objects[EDIT],
         row.presets[0].hash.hex(),
         row.presets[1].hash.hex()
@@ -122,27 +129,32 @@ impl Row {
         })
     }
 
-    fn program(&self, project: &ProjectService) -> Result<SceneProgram> {
+    fn program(&self, project: &ProjectService, shops: bool) -> Result<SceneProgram> {
         let mut signs = Vec::with_capacity(N);
         for &id in &self.objects {
             let (_, reference) = project.active_sign(id).ok_or("missing or ambiguous sign")?;
             signs.push(project.read_cooked_texture(&reference)?.asset);
         }
-        Ok(market::with_signs(signs.into_iter()))
+        Ok(market::with_signs(signs.into_iter(), shops))
     }
 }
 
-pub fn load(root: &Path) -> Result<SceneProgram> {
+pub fn load(root: &Path, look: super::Look) -> Result<SceneProgram> {
     let project = ProjectService::open(root)?;
-    let result = Row::read(&project)?.program(&project)?;
+    let result = Row::read(&project)?.program(&project, look.shops())?;
+    let kit = if look.marquee() {
+        Some(marquee::read(&project)?)
+    } else {
+        look.shops().then(crate::rain::counter::Kit::embedded)
+    };
     project.close()?;
-    Ok(result)
+    Ok(look.apply(result, kit))
 }
 
 // Reflections and the post chain bind scene resources for their lifetime.
 // Retire the old swapchain before creating another on this native window.
 fn reload(root: &Path, app: &ShellApp, renderer: Renderer, look: super::Look) -> Result<Renderer> {
-    let program = look.apply(load(root)?);
+    let program = load(root, look)?;
     let stats = renderer.stats();
     assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
     let validation = if stats.validation_active {
@@ -151,7 +163,12 @@ fn reload(root: &Path, app: &ShellApp, renderer: Renderer, look: super::Look) ->
         ValidationPreference::Off
     };
     drop(renderer);
-    Ok(super::open_renderer(app, validation, program)?)
+    Ok(super::open_renderer(
+        app,
+        validation,
+        program,
+        look.filter(),
+    )?)
 }
 
 pub fn switch(
@@ -488,9 +505,108 @@ mod tests {
     }
 
     #[test]
+    fn marquee_reopens_shared_art_and_moves_only_the_selected_counter_and_its_shade() {
+        use engine_slice::app::{AssetKind, gltf};
+        let root = scratch();
+        create(&root, true).unwrap();
+        assert!(create(&root, true).is_err());
+        let look =
+            crate::Look::parse(&["--marquee".into(), "--compact-road".into(), "--rain".into()])
+                .unwrap()
+                .0;
+        let initial = load(&root, look).unwrap();
+        initial.validate().unwrap();
+        let fixture = look.fixture();
+        assert_eq!(initial.mesh.vertices, fixture.mesh.vertices);
+        assert_eq!(initial.mesh.draws, fixture.mesh.draws);
+        assert_eq!(initial.ground, fixture.ground);
+        assert_eq!(initial.textures.len(), 11);
+        for (i, (stored, authored)) in initial.textures.iter().zip(&fixture.textures).enumerate() {
+            assert!(stored.bytes == authored.bytes, "texture {i}");
+            assert_eq!(stored.role, authored.role);
+        }
+        for i in [9, 10] {
+            assert!(initial.textures[i].cooked.is_some());
+            assert!(fixture.textures[i].cooked.is_none());
+        }
+        let mut project = ProjectService::open(&root).unwrap();
+        let counters: Vec<_> = project
+            .objects()
+            .iter()
+            .filter(|o| o.name.starts_with("Market counter "))
+            .cloned()
+            .collect();
+        assert_eq!(counters.len(), 6);
+        let seat = &counters[0];
+        assert!(counters.iter().all(|o| o.definition == seat.definition));
+        let kit = project.definition_with(seat.definition.unwrap()).unwrap();
+        assert_eq!(kit.assets.len(), 2);
+        let model = *kit
+            .assets
+            .iter()
+            .find(|a| a.kind == AssetKind::StaticMesh)
+            .unwrap();
+        let bytes = project.read_asset(&model).unwrap();
+        assert_eq!(
+            gltf::admitted_mesh_source(&bytes).unwrap(),
+            crate::rain::counter::MODEL
+        );
+        let mut moved = seat.translation;
+        moved[2] = 0.17;
+        project.move_object(seat.id, moved).unwrap();
+        project.undo().unwrap();
+        assert_eq!(
+            marquee::read(&project).unwrap().locations[0],
+            seat.translation
+        );
+        project.redo().unwrap();
+        assert_eq!(marquee::read(&project).unwrap().locations[0], moved);
+        project.close().unwrap();
+        let after = load(&root, look).unwrap();
+        let span = initial.mesh.draws[9].clone();
+        for (i, (a, b)) in initial
+            .mesh
+            .vertices
+            .iter()
+            .zip(&after.mesh.vertices)
+            .enumerate()
+        {
+            let mut expected = *a;
+            if (span.start..span.start + 5130).contains(&(i as u32)) {
+                expected.pos[2] += moved[2];
+            }
+            assert_eq!(expected, *b, "vertex {i}");
+        }
+        assert!(initial.textures[0].bytes != after.textures[0].bytes);
+        for i in 1..initial.textures.len() {
+            assert!(
+                initial.textures[i].bytes == after.textures[i].bytes,
+                "unrelated texture {i}"
+            );
+        }
+        let mut project = ProjectService::open(&root).unwrap();
+        project.move_object(seat.id, [0.; 3]).unwrap();
+        assert!(marquee::read(&project).is_err());
+        project.undo().unwrap();
+        project.close().unwrap();
+        let path = root.join("assets").join(model.hash.hex());
+        std::fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+        assert!(
+            load(&root, look).is_err(),
+            "never fall back to embedded art"
+        );
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            load(&root, look).unwrap().mesh.vertices,
+            after.mesh.vertices
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn row_lookup_refuses_duplicate_and_renamed_entries() {
         let root = scratch();
-        create(&root).unwrap();
+        create(&root, false).unwrap();
         let mut project = ProjectService::open(&root).unwrap();
         let objects = Row::read(&project).unwrap().objects;
         let mut duplicate = project.object_with(objects[1]).unwrap().clone();

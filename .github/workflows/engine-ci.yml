@@ -16,6 +16,8 @@ on:
       - "scripts/**"
       # The sample and heavy editor batteries read this mesh fixture.
       - "sample/crate-mesh.glb"
+      - "examples/night-counter/build.py"
+      - "examples/night-counter/counter.glb"
   pull_request:
     paths:
       - "crates/**"
@@ -28,6 +30,8 @@ on:
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
       - "sample/crate-mesh.glb"
+      - "examples/night-counter/build.py"
+      - "examples/night-counter/counter.glb"
       # Docs-only PRs on the live entry documents need the required
       # checks too. This exact set mirrors ci-docs-gate.sh's ENTRY_DOCS;
       # the docs gate enforces set equality (the #230/#264 no-checks
@@ -135,6 +139,11 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rebuild the counter and verify the market example
+        if: runner.os == 'Linux'
+        run: |
+          python3 examples/night-counter/build.py --check
+          cargo test --locked -p engine-slice --example night_market
       # T01 (2026-11-28): the count-gate control-plane regression
       # fixture — deterministic, cargo-free (bash/awk/grep only), runs
       # in seconds. Guards the exact defect class repaired at the
@@ -891,6 +900,13 @@ jobs:
                   assert row["sign_oracles"] == row["far_envelopes"] == row["lots"] == 5, row
           PY
           SDL_VIDEODRIVER=offscreen cargo run --locked -p engine-slice --example night_market -- --check "$STREET_EVIDENCE_DIR/night"
+          # Compare the same driver and camera set. The second leg resolves
+          # project art and uses both camera and mirror culling plans.
+          market=(cargo run --locked -p engine-slice --example night_market --)
+          SDL_VIDEODRIVER=offscreen "${market[@]}" --new-marquee "$RUNNER_TEMP/marquee-project"
+          SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --check-rain "$RUNNER_TEMP/marquee-flat"
+          SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --cull --capture-rain "$RUNNER_TEMP/marquee-project" "$RUNNER_TEMP/marquee-culled"
+          diff -qr "$RUNNER_TEMP/marquee-flat" "$RUNNER_TEMP/marquee-culled"
           SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test cook_storage -- --ignored --nocapture --test-threads=1
           # (street-windows fix, 2026-12-20) The PRODUCT reports ride the
           # same evidence dir: the residency ladder (two passes), the

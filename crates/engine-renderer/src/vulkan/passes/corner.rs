@@ -31,7 +31,7 @@ use crate::lit_scene::{LightParams, Material};
 use crate::resource_growth::{
     UploadItem, attach_needs_chunks, attach_staging_total, plan_upload_chunks,
 };
-use crate::scene_description::{GroundPlan, GroundRole, PrimitiveGroup, SceneProgram};
+use crate::scene_description::{CheckedProgram, GroundPlan, GroundRole, PrimitiveGroup};
 // The context's physical_device field is the ffi transcription (the
 // residue sweep's same-typed handoff); no ash handle trait remains.
 use engine_animation::pod::{Pod, Zeroable};
@@ -270,11 +270,11 @@ impl CornerResources {
     /// after every chunk succeeded).
     pub fn new(
         ctx: &mut VulkanContext,
-        program: &SceneProgram,
+        checked: CheckedProgram<'_>,
         policy: crate::renderer::ExperimentalScenePolicy,
     ) -> Result<(Self, Option<UploadTicketAggregate>), RendererError> {
         let mut state = Self::default();
-        let ticket = match state.build(ctx, program, policy) {
+        let ticket = match state.build(ctx, checked, policy) {
             Ok(ticket) => ticket,
             Err(e) => {
                 if state
@@ -296,32 +296,21 @@ impl CornerResources {
     fn build(
         &mut self,
         ctx: &mut VulkanContext,
-        program: &SceneProgram,
+        checked: CheckedProgram<'_>,
         policy: crate::renderer::ExperimentalScenePolicy,
     ) -> Result<Option<UploadTicketAggregate>, RendererError> {
+        let program = checked.program();
         let materials = &program.materials;
         self.materials = materials.clone();
-        // CA-14/CA-15: the TYPED admission — the same whole
-        // validation `SceneProgram::admit` performed at attach
-        // (idempotent, pure, attach-time-cheap), producing the
-        // retained DrawTable. The program is pre-admitted by the
-        // attach path, so this cannot refuse; running it here keeps
-        // the RETAINED table typed by construction. R11: the whole
-        // ADMITTED form is re-derived the same way — the vertex
-        // table, the OPTIONAL index stream and its table, the
-        // primitives' local bounds, the spatial groups, and the
-        // generalized ground plan (the double-validation the landed
-        // build already practiced, extended to the program's whole
-        // contract).
-        let admitted = program.admit()?;
+        let indices = program.indexed.as_ref().map(|i| &i.stream);
         // R11: the stream's Vulkan index type (None on the flat
         // default — no buffer, no type).
-        let index_type = admitted.indices.as_ref().map(|stream| match stream {
+        let index_type = indices.map(|stream| match stream {
             crate::scene_description::IndexStream::U16(_) => ftypes::IndexType::UINT16,
             crate::scene_description::IndexStream::U32(_) => ftypes::IndexType::UINT32,
         });
-        self.stream_table = admitted
-            .primitives
+        self.stream_table = checked
+            .primitives()
             .iter()
             .map(|primitive| primitive.draw_range().clone())
             .collect();
@@ -331,8 +320,11 @@ impl CornerResources {
             .enumerate()
             .map(|(material, range)| (material as u32, range.clone()))
             .collect();
-        self.groups = admitted.groups.clone();
-        self.ground = admitted.ground.clone();
+        self.groups = program
+            .indexed
+            .as_ref()
+            .map_or_else(Vec::new, |i| i.groups.clone());
+        self.ground = program.ground.clone();
         // P5 R3 (A20, design §4.3): the attach's whole staging phase —
         // the mesh VBO and EVERY albedo texture — rides ONE pool
         // batch (one submit, one fence). The flush is DEFERRED and
@@ -397,10 +389,7 @@ impl CornerResources {
         let mesh_bytes = engine_animation::pod::cast_slice(&program.mesh.vertices);
         // R11: the index stream's bytes (None on the flat default —
         // zero demand, the additive byte-identity).
-        let index_bytes: &[u8] = admitted
-            .indices
-            .as_ref()
-            .map_or(&[][..], |stream| stream.bytes());
+        let index_bytes: &[u8] = indices.map_or(&[][..], |stream| stream.bytes());
         let texture_lens: Vec<u64> = program
             .textures
             .iter()

@@ -3,10 +3,11 @@
 //!
 //! For every module build.rs emits, engine-wgslc emits it TWICE — the
 //! bytes must be identical (the determinism proof) — and the SHA-256
-//! digest must equal the RECORDED PIN captured from the naga-emitted
+//! digest must equal the recorded pin. The original twenty use naga-emitted
 //! build outputs at main `f16d55d3` (the E6-4 qualification proved the
 //! emitter byte-identical to the pinned naga 29.0.4's spv-out for the
-//! whole corpus; these pins hold that identity at every head).
+//! original corpus). The two smooth variants use engine-wgslc pins,
+//! measured separately with spirv-val and physical presentation checks.
 //!
 //! (depelim E-6, phase E6-5) naga is REMOVED from the dependency
 //! graph: the oracle's former naga-consuming arms — the live
@@ -47,6 +48,8 @@ const VARIANTS: &[&str] = &[
     "lit_scene_shadowed.wgsl",
     "post.wgsl",
     "post_srgb.wgsl",
+    "post_smooth.wgsl",
+    "post_smooth_srgb.wgsl",
     "instanced_proxy_skinned.wgsl",
     "instanced_proxy_skinned_shadowed.wgsl",
     "instanced_proxy_shadowed.wgsl",
@@ -91,7 +94,7 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-/// The E6-4 digest pins: the SHA-256 of every corpus module's
+/// The original E6-4 digest pins: the SHA-256 of each original module's
 /// `.spv`, captured from the naga-emitted build outputs at main
 /// `f16d55d3` (the last naga-path build before the E6-4 switch; the
 /// four ported shaders' digests cross-check the E6-0 ledger). The
@@ -160,6 +163,14 @@ const PIN_DIGESTS: &[(&str, &str)] = &[
     (
         "variants/post_srgb.wgsl",
         "b4cc991cd91d6a66b117ab1638832548846f00ce3486010306f22a11538f2ff0",
+    ),
+    (
+        "variants/post_smooth.wgsl",
+        "8bbebd9c530eec8668b0691bbfcf7e51041d9e4538bd2c0f490f16787e6b7319",
+    ),
+    (
+        "variants/post_smooth_srgb.wgsl",
+        "00af9d066e0dc4b65357aa0c9b5299b4c7e340a612532d82fb47773e6b5c19dd",
     ),
     (
         "variants/instanced_proxy_skinned.wgsl",

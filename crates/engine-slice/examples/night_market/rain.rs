@@ -1,8 +1,11 @@
 //! After Rain. A static art study over the original five shop reference.
 //! All meshes and swatches are built before attachment. No simulation data.
 mod backdrop;
+pub mod cinema;
+pub mod counter;
 mod coupe;
 mod crowd;
+mod rainwear;
 mod street;
 
 use crate::{
@@ -25,12 +28,24 @@ pub const CROSSING: View = View {
     yaw: 0.69,
     pitch: -0.06,
 };
+pub const COMMUTE: View = View {
+    x: 15.1,
+    z: 2.93,
+    yaw: 0.87,
+    pitch: -0.23,
+};
 pub const ARCADE: View = View {
     x: 11.5,
     z: 3.35,
     yaw: -1.12,
     pitch: 0.08,
 };
+
+#[derive(Clone, Copy)]
+pub enum Road {
+    Full,
+    Compact,
+}
 
 type P = [f32; 3];
 const BLACK: Rgb = [9, 11, 19];
@@ -152,35 +167,59 @@ impl Finish {
         }
         let mut paint = paint::texture(128, self.colors.len() as u32, pixels);
         paint.role = TextureRole::PixelArt;
-        let start = scene.mesh.vertices.len() as u32;
-        scene.mesh.vertices.append(&mut self.vertices);
-        let range = start..scene.mesh.vertices.len() as u32;
-        scene.ground.as_mut().unwrap().reflected.push(GroundRole {
-            primitive: scene.mesh.draws.len() as u32,
-            range: range.clone(),
-        });
-        scene.mesh.draws.push(range);
-        scene.materials.push(Material {
-            texture: scene.textures.len() as u32,
-            specular,
-            shininess: 64,
-        });
-        scene.textures.push(paint);
+        append_draw(
+            scene,
+            self.vertices,
+            paint,
+            Material {
+                texture: 0,
+                specular,
+                shininess: 64,
+            },
+        );
     }
+}
+
+// Every added opaque part has the same role in the wet pass.
+fn append_draw(
+    scene: &mut SceneProgram,
+    mut vertices: Vec<LitVertex>,
+    texture: engine_renderer::TextureAsset,
+    mut material: Material,
+) {
+    let start = scene.mesh.vertices.len() as u32;
+    scene.mesh.vertices.append(&mut vertices);
+    let range = start..scene.mesh.vertices.len() as u32;
+    scene.ground.as_mut().unwrap().reflected.push(GroundRole {
+        primitive: scene.mesh.draws.len() as u32,
+        range: range.clone(),
+    });
+    scene.mesh.draws.push(range);
+    material.texture = scene.textures.len() as u32;
+    scene.materials.push(material);
+    scene.textures.push(texture);
 }
 
 /// Apply only to the five-shop layout, after resolving the five active
 /// textures. This preserves the actual store contents on a project reload.
-pub fn dress(mut scene: SceneProgram) -> SceneProgram {
+pub fn dress(mut scene: SceneProgram, road: Road, kit: Option<counter::Kit>) -> SceneProgram {
     let mut street = Finish::default();
-    street::build(&mut street, &mut scene);
+    street::build(
+        &mut street,
+        &mut scene,
+        road,
+        kit.as_ref().map(|k| &k.locations),
+    );
     backdrop::bake(&mut scene);
     backdrop::towers(&mut street);
-    crowd::build(&mut street);
+    crowd::build(&mut street, kit.is_some());
     street.attach(&mut scene, [0.; 3]);
     let mut metal = Finish::default();
     coupe::build(&mut metal);
     metal.attach(&mut scene, [0.16, 0.23, 0.35]);
+    if let Some(kit) = kit {
+        kit.attach(&mut scene);
+    }
     scene
 }
 
@@ -190,12 +229,12 @@ mod tests {
 
     #[test]
     fn dressing_keeps_signs_and_attaches_the_same_reflected_geometry() {
-        let reference = crate::market::program();
+        let reference = crate::market::program(false);
         let base = reference.mesh.draws.len();
         let mut edited = reference.clone();
         edited.textures.swap(1, 3);
-        let scene = dress(edited.clone());
-        let repeat = dress(edited.clone());
+        let scene = dress(edited.clone(), Road::Full, None);
+        let repeat = dress(edited.clone(), Road::Full, None);
         scene.admit().expect("valid detail mesh");
         assert_eq!(scene.mesh.draws.len(), base + 2);
         assert_eq!(scene.mesh.draws, repeat.mesh.draws);
