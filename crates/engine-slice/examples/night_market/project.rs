@@ -991,15 +991,17 @@ mod tests {
         assert_eq!(census.hash_inserts, 1);
         assert_eq!(census.kind_inserts, 2);
         assert_eq!(census.kind_comparisons, 1);
-        assert_eq!(census.set_inserts, 2);
-        assert_eq!(census.name_comparisons, 0);
+        assert_eq!(census.name_lookups, 2);
+        assert_eq!(census.name_inserts, 2);
         assert_eq!(tree_snapshot(&root), before);
         println!(
-            "STORE_ART_DIAGNOSIS_KIND hash_lookups={} hash_inserts={} kind_inserts={} kind_comparisons={} asset_reads={}",
+            "STORE_ART_DIAGNOSIS_KIND hash_lookups={} hash_inserts={} kind_inserts={} kind_comparisons={} name_lookups={} name_inserts={} asset_reads={}",
             census.hash_lookups,
             census.hash_inserts,
             census.kind_inserts,
             census.kind_comparisons,
+            census.name_lookups,
+            census.name_inserts,
             diagnosis.asset_reads
         );
         project.close().unwrap();
@@ -1026,15 +1028,13 @@ mod tests {
             // New outer buckets compare no inner kinds; each repeated object
             // reference compares once against the single admitted kind here.
             assert_eq!(census.kind_comparisons, (N * kits) as u64);
-            assert_eq!(census.set_inserts, expected_calls);
+            assert_eq!(census.name_lookups, expected_calls);
+            assert_eq!(census.name_inserts, expected_calls);
             assert_eq!(diagnosis.asset_reads, 2 * kits);
             assert_eq!(diagnosis.issues.len(), 2 * kits);
-            if kits > 1 {
-                assert!(census.name_comparisons > 0);
-            }
             assert_eq!(tree_snapshot(&root), before);
             println!(
-                "STORE_ART_DIAGNOSIS kits={kits} objects={} definitions={} add_use_calls={} hash_lookups={} hash_inserts={} kind_inserts={} kind_comparisons={} set_inserts={} name_comparisons={} asset_reads={} setup_ms={setup_ms:.3} diagnosis_us={diagnosis_us}",
+                "STORE_ART_DIAGNOSIS kits={kits} objects={} definitions={} add_use_calls={} hash_lookups={} hash_inserts={} kind_inserts={} kind_comparisons={} name_lookups={} name_inserts={} asset_reads={} setup_ms={setup_ms:.3} diagnosis_us={diagnosis_us}",
                 N * kits,
                 2 * kits,
                 census.add_use_calls,
@@ -1042,8 +1042,8 @@ mod tests {
                 census.hash_inserts,
                 census.kind_inserts,
                 census.kind_comparisons,
-                census.set_inserts,
-                census.name_comparisons,
+                census.name_lookups,
+                census.name_inserts,
                 diagnosis.asset_reads
             );
             project.close().unwrap();

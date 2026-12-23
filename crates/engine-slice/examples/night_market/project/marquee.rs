@@ -7,8 +7,7 @@ use crate::rain::{
 };
 use engine_persist::hash::Hash;
 use engine_slice::app::{AssetError, AssetKind, CookTextureError, gltf};
-use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
 
 const CINEMA: &str = "Luna poster sheet";
 fn label(slot: usize) -> String {
@@ -93,9 +92,9 @@ pub(super) struct ArtCensus {
     pub hash_lookups: u64,
     pub hash_inserts: u64,
     pub kind_inserts: u64,
-    pub set_inserts: u64,
     pub kind_comparisons: u64,
-    pub name_comparisons: u64,
+    pub name_lookups: u64,
+    pub name_inserts: u64,
 }
 
 #[cfg(test)]
@@ -106,9 +105,9 @@ thread_local! {
             hash_lookups: 0,
             hash_inserts: 0,
             kind_inserts: 0,
-            set_inserts: 0,
             kind_comparisons: 0,
-            name_comparisons: 0,
+            name_lookups: 0,
+            name_inserts: 0,
         })
     };
 }
@@ -152,10 +151,10 @@ fn note_kind_insert() {
 }
 
 #[cfg(test)]
-fn note_set_insert() {
+fn note_name_lookup() {
     ART_CENSUS.with(|census| {
         let mut current = census.get();
-        current.set_inserts += 1;
+        current.name_lookups += 1;
         census.set(current);
     });
 }
@@ -170,42 +169,27 @@ fn note_kind_comparison() {
 }
 
 #[cfg(test)]
-fn note_name_comparison() {
+fn note_name_insert() {
     ART_CENSUS.with(|census| {
         let mut current = census.get();
-        current.name_comparisons += 1;
+        current.name_inserts += 1;
         census.set(current);
     });
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ArtName(String);
-
-impl Ord for ArtName {
-    fn cmp(&self, other: &Self) -> Ordering {
-        #[cfg(test)]
-        note_name_comparison();
-        self.0.cmp(&other.0)
-    }
-}
-
-impl PartialOrd for ArtName {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
 }
 
 #[derive(Default)]
 struct OrderedNames {
     order: Vec<String>,
-    membership: BTreeSet<ArtName>,
+    membership: HashSet<String>,
 }
 
 impl OrderedNames {
     fn insert(&mut self, value: String) {
         #[cfg(test)]
-        note_set_insert();
-        if self.membership.insert(ArtName(value.clone())) {
+        note_name_lookup();
+        if self.membership.insert(value.clone()) {
+            #[cfg(test)]
+            note_name_insert();
             self.order.push(value);
         }
     }
