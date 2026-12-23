@@ -5,7 +5,10 @@ use crate::rain::{
     cinema,
     counter::{self, Kit},
 };
+use engine_persist::hash::Hash;
 use engine_slice::app::{AssetError, AssetKind, CookTextureError, gltf};
+use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashMap};
 
 const CINEMA: &str = "Luna poster sheet";
 fn label(slot: usize) -> String {
@@ -83,39 +86,185 @@ pub(super) struct ArtDiagnosis {
     pub issues: Vec<ArtIssue>,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ArtCensus {
+    pub add_use_calls: u64,
+    pub hash_lookups: u64,
+    pub hash_inserts: u64,
+    pub kind_inserts: u64,
+    pub set_inserts: u64,
+    pub kind_comparisons: u64,
+    pub name_comparisons: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    static ART_CENSUS: std::cell::Cell<ArtCensus> = const {
+        std::cell::Cell::new(ArtCensus {
+            add_use_calls: 0,
+            hash_lookups: 0,
+            hash_inserts: 0,
+            kind_inserts: 0,
+            set_inserts: 0,
+            kind_comparisons: 0,
+            name_comparisons: 0,
+        })
+    };
+}
+
+#[cfg(test)]
+pub(super) fn reset_art_census() {
+    ART_CENSUS.with(|census| census.set(ArtCensus::default()));
+}
+
+#[cfg(test)]
+pub(super) fn art_census() -> ArtCensus {
+    ART_CENSUS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+fn note_add_use() {
+    ART_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.add_use_calls += 1;
+        current.hash_lookups += 1;
+        census.set(current);
+    });
+}
+
+#[cfg(test)]
+fn note_hash_insert() {
+    ART_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.hash_inserts += 1;
+        census.set(current);
+    });
+}
+
+#[cfg(test)]
+fn note_kind_insert() {
+    ART_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.kind_inserts += 1;
+        census.set(current);
+    });
+}
+
+#[cfg(test)]
+fn note_set_insert() {
+    ART_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.set_inserts += 1;
+        census.set(current);
+    });
+}
+
+#[cfg(test)]
+fn note_kind_comparison() {
+    ART_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.kind_comparisons += 1;
+        census.set(current);
+    });
+}
+
+#[cfg(test)]
+fn note_name_comparison() {
+    ART_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.name_comparisons += 1;
+        census.set(current);
+    });
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ArtName(String);
+
+impl Ord for ArtName {
+    fn cmp(&self, other: &Self) -> Ordering {
+        #[cfg(test)]
+        note_name_comparison();
+        self.0.cmp(&other.0)
+    }
+}
+
+impl PartialOrd for ArtName {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Default)]
+struct OrderedNames {
+    order: Vec<String>,
+    membership: BTreeSet<ArtName>,
+}
+
+impl OrderedNames {
+    fn insert(&mut self, value: String) {
+        #[cfg(test)]
+        note_set_insert();
+        if self.membership.insert(ArtName(value.clone())) {
+            self.order.push(value);
+        }
+    }
+}
+
 struct ArtUse {
     reference: AssetRef,
-    definitions: Vec<String>,
-    objects: Vec<String>,
+    definitions: OrderedNames,
+    objects: OrderedNames,
+}
+
+// Content-hash buckets give expected constant-time outer lookup. Each inner
+// vector is bounded by the admitted kinds and uses PartialEq only; the ordered
+// vector preserves first-insertion output independently of HashMap iteration.
+#[derive(Default)]
+struct ArtUses {
+    by_hash: HashMap<Hash, Vec<(AssetKind, usize)>>,
+    ordered: Vec<ArtUse>,
 }
 
 fn add_use(
-    uses: &mut Vec<ArtUse>,
+    uses: &mut ArtUses,
     reference: AssetRef,
     definition: Option<String>,
     object: Option<String>,
 ) {
-    let index = uses
-        .iter()
-        .position(|held| held.reference == reference)
-        .unwrap_or_else(|| {
-            uses.push(ArtUse {
+    #[cfg(test)]
+    note_add_use();
+    let entries = uses.by_hash.entry(reference.hash).or_insert_with(|| {
+        #[cfg(test)]
+        note_hash_insert();
+        Vec::new()
+    });
+    let existing = entries.iter().find(|(kind, _)| {
+        #[cfg(test)]
+        note_kind_comparison();
+        *kind == reference.kind
+    });
+    let index = match existing {
+        Some(&(_, index)) => index,
+        None => {
+            #[cfg(test)]
+            note_kind_insert();
+            let index = uses.ordered.len();
+            entries.push((reference.kind, index));
+            uses.ordered.push(ArtUse {
                 reference,
-                definitions: Vec::new(),
-                objects: Vec::new(),
+                definitions: OrderedNames::default(),
+                objects: OrderedNames::default(),
             });
-            uses.len() - 1
-        });
-    let held = &mut uses[index];
-    if let Some(definition) = definition
-        && !held.definitions.contains(&definition)
-    {
-        held.definitions.push(definition);
+            index
+        }
+    };
+    let held = &mut uses.ordered[index];
+    if let Some(definition) = definition {
+        held.definitions.insert(definition);
     }
-    if let Some(object) = object
-        && !held.objects.contains(&object)
-    {
-        held.objects.push(object);
+    if let Some(object) = object {
+        held.objects.insert(object);
     }
 }
 
@@ -148,10 +297,17 @@ fn inspect_art(project: &ProjectService, reference: AssetRef) -> Option<(ArtIssu
             )),
             Err(error) => Some((ArtIssueKind::Corrupt, error.to_string())),
         },
-        AssetKind::SkinnedMesh => Some((
-            ArtIssueKind::Unsupported,
-            "this example has no skinned-art structural reader".to_owned(),
-        )),
+        AssetKind::SkinnedMesh => match project.verify_asset(&reference) {
+            Err(AssetError::Missing { hash }) => Some((
+                ArtIssueKind::Missing,
+                format!("the skinned-mesh file {hash} is missing"),
+            )),
+            Err(error) => Some((ArtIssueKind::Corrupt, error.to_string())),
+            Ok(()) => Some((
+                ArtIssueKind::Unsupported,
+                "identity verified; this example has no skinned-art structural reader".to_owned(),
+            )),
+        },
     }
 }
 
@@ -159,7 +315,7 @@ fn inspect_art(project: &ProjectService, reference: AssetRef) -> Option<(ArtIssu
 /// checkpointing, repairing, or writing anything. Shared references are read
 /// once, while every affected definition and object is named in the report.
 pub(super) fn diagnose_art(project: &ProjectService) -> ArtDiagnosis {
-    let mut uses = Vec::new();
+    let mut uses = ArtUses::default();
     for definition in project.document().definitions() {
         for &reference in &definition.assets {
             add_use(
@@ -186,15 +342,15 @@ pub(super) fn diagnose_art(project: &ProjectService) -> ArtDiagnosis {
         asset_reads: 0,
         issues: Vec::new(),
     };
-    for held in uses {
+    for held in uses.ordered {
         diagnosis.asset_reads += 1;
         if let Some((kind, detail)) = inspect_art(project, held.reference) {
             diagnosis.issues.push(ArtIssue {
                 reference: held.reference,
                 kind,
                 detail,
-                definitions: held.definitions,
-                objects: held.objects,
+                definitions: held.definitions.order,
+                objects: held.objects.order,
             });
         }
     }

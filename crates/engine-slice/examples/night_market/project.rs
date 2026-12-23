@@ -678,6 +678,18 @@ mod tests {
         (root, project)
     }
 
+    fn shared_diagnosis_project(kits: usize) -> (std::path::PathBuf, ProjectService) {
+        let (root, mut project) = repeated_project(kits);
+        let definition = project.document().definitions()[0].id;
+        let objects: Vec<u64> = project.objects().iter().map(|object| object.id).collect();
+        for object in objects {
+            project
+                .set_object_definition(object, Some(definition))
+                .unwrap();
+        }
+        (root, project)
+    }
+
     #[test]
     fn marquee_reopens_shared_art_and_moves_only_the_selected_counter_and_its_shade() {
         use engine_slice::app::{AssetKind, gltf};
@@ -930,6 +942,116 @@ mod tests {
     }
 
     #[test]
+    fn diagnosis_buckets_content_hash_then_compares_kind() {
+        let root = scratch();
+        std::fs::create_dir(&root).unwrap();
+        let mut project = ProjectService::create(&root.join("project")).unwrap();
+        let born = project.object().id;
+        project.remove_object(born).unwrap();
+        let mut encoder = engine_core::Encoder::new();
+        encoder.write_str("postrust/diagnosis-fixture/1");
+        encoder.write_bytes(b"not an admitted mesh");
+        let reference = project
+            .register_asset(AssetKind::StaticMesh, encoder.into_bytes())
+            .unwrap()
+            .reference;
+        let skinned = AssetRef {
+            kind: AssetKind::SkinnedMesh,
+            hash: reference.hash,
+        };
+        project
+            .create_definition("Static fixture".to_owned(), vec![reference])
+            .unwrap();
+        project
+            .create_definition("Skinned fixture".to_owned(), vec![skinned])
+            .unwrap();
+
+        let before = tree_snapshot(&root);
+        marquee::reset_art_census();
+        let diagnosis = marquee::diagnose_art(&project);
+        let census = marquee::art_census();
+        assert_eq!(diagnosis.asset_reads, 2);
+        assert_eq!(diagnosis.issues.len(), 2);
+        assert_eq!(diagnosis.issues[0].reference, reference);
+        assert_eq!(diagnosis.issues[0].kind, marquee::ArtIssueKind::Corrupt);
+        assert_eq!(diagnosis.issues[1].reference, skinned);
+        assert_eq!(diagnosis.issues[1].kind, marquee::ArtIssueKind::Unsupported);
+        assert_eq!(
+            diagnosis.issues[0].definitions,
+            vec!["Static fixture (id 1)".to_owned()]
+        );
+        assert_eq!(
+            diagnosis.issues[1].definitions,
+            vec!["Skinned fixture (id 2)".to_owned()]
+        );
+        assert!(diagnosis.issues[0].objects.is_empty());
+        assert!(diagnosis.issues[1].objects.is_empty());
+        assert_eq!(census.add_use_calls, 2);
+        assert_eq!(census.hash_lookups, 2);
+        assert_eq!(census.hash_inserts, 1);
+        assert_eq!(census.kind_inserts, 2);
+        assert_eq!(census.kind_comparisons, 1);
+        assert_eq!(census.set_inserts, 2);
+        assert_eq!(census.name_comparisons, 0);
+        assert_eq!(tree_snapshot(&root), before);
+        println!(
+            "STORE_ART_DIAGNOSIS_KIND hash_lookups={} hash_inserts={} kind_inserts={} kind_comparisons={} asset_reads={}",
+            census.hash_lookups,
+            census.hash_inserts,
+            census.kind_inserts,
+            census.kind_comparisons,
+            diagnosis.asset_reads
+        );
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn diagnosis_accumulation_scales_with_content_hash_buckets() {
+        for kits in [1_usize, 4, 16, 64, 256] {
+            let setup_started = std::time::Instant::now();
+            let (root, project) = shared_diagnosis_project(kits);
+            let setup_ms = setup_started.elapsed().as_secs_f64() * 1000.0;
+            let before = tree_snapshot(&root);
+            marquee::reset_art_census();
+            let diagnosis_started = std::time::Instant::now();
+            let diagnosis = marquee::diagnose_art(&project);
+            let diagnosis_us = diagnosis_started.elapsed().as_micros();
+            let census = marquee::art_census();
+            let expected_calls = ((N + 2) * kits) as u64;
+            assert_eq!(census.add_use_calls, expected_calls);
+            assert_eq!(census.hash_lookups, expected_calls);
+            assert_eq!(census.hash_inserts, (2 * kits) as u64);
+            assert_eq!(census.kind_inserts, (2 * kits) as u64);
+            // New outer buckets compare no inner kinds; each repeated object
+            // reference compares once against the single admitted kind here.
+            assert_eq!(census.kind_comparisons, (N * kits) as u64);
+            assert_eq!(census.set_inserts, expected_calls);
+            assert_eq!(diagnosis.asset_reads, 2 * kits);
+            assert_eq!(diagnosis.issues.len(), 2 * kits);
+            if kits > 1 {
+                assert!(census.name_comparisons > 0);
+            }
+            assert_eq!(tree_snapshot(&root), before);
+            println!(
+                "STORE_ART_DIAGNOSIS kits={kits} objects={} definitions={} add_use_calls={} hash_lookups={} hash_inserts={} kind_inserts={} kind_comparisons={} set_inserts={} name_comparisons={} asset_reads={} setup_ms={setup_ms:.3} diagnosis_us={diagnosis_us}",
+                N * kits,
+                2 * kits,
+                census.add_use_calls,
+                census.hash_lookups,
+                census.hash_inserts,
+                census.kind_inserts,
+                census.kind_comparisons,
+                census.set_inserts,
+                census.name_comparisons,
+                diagnosis.asset_reads
+            );
+            project.close().unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
     fn missing_and_corrupt_shared_art_diagnosis_names_users_without_mutating() {
         let root = scratch();
         create(&root, true).unwrap();
@@ -953,6 +1075,12 @@ mod tests {
             .copied()
             .unwrap();
         let definition_label = format!("{} (id {})", definition.name, definition.id);
+        let expected_issue_order: Vec<AssetRef> = definition
+            .assets
+            .iter()
+            .copied()
+            .filter(|reference| *reference == mesh || *reference == finish)
+            .collect();
         let object_labels: Vec<String> = project
             .objects()
             .iter()
@@ -971,6 +1099,12 @@ mod tests {
             project.document().asset_table().len()
         );
         assert_eq!(diagnosis.issues.len(), 2);
+        let actual_issue_order: Vec<AssetRef> = diagnosis
+            .issues
+            .iter()
+            .map(|issue| issue.reference)
+            .collect();
+        assert_eq!(actual_issue_order, expected_issue_order);
         for (reference, expected_kind) in [
             (mesh, marquee::ArtIssueKind::Missing),
             (finish, marquee::ArtIssueKind::Corrupt),
