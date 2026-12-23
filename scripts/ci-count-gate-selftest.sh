@@ -985,7 +985,20 @@ done
 # (desktop follow-up composed hop, 2026-12-21) g1 1286->1290 / Win 1280->1284;
 # heavy pass sum 1650->1654 in the SAME commit. Measured 1290/80/69 at 390fa3c3;
 # renderer shard/release 474/6/10 and all other families UNMOVED.
-[ "$heavy_sum_p" -eq 1654 ] && note "the three heavy-group passed pins sum to the current aggregate (1654)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1654"
+# (hub-kind-fix candidate, 2026-12-23) Candidate HEAD/tree:
+# 2d4c4efa97f46ffa36e8ea138b8bd4c99de73d2e /
+# a88212cb567f6c4fae8ed7c680013514a1a0afb6; formatted witness SHA-256
+# 144c8cb16b3d472a29221dd2b0075b39388cc0318f6cbee8a16e66c628d09da2.
+# Independent evidence:
+# campaign/evidence/integration-review/123-hub-counts-independent.log
+# and .exit = 0 (g1 1294/0/80/69, heavy 1658/0/101/103), plus
+# campaign/evidence/integration-review/127-hub-renderer-independent.log
+# and .exit = 0 (renderer debug/release 476/0/8/10, shard 2227/0/11/49).
+# Heavy-pass check and both message literals move 1654 -> 1658 (original kind
+# integrity +3 and HUB-M1 +1). Heavy ignored 101, results 103, shard
+# 2227/11/49, and target census 91 are unchanged. Windows g1 expected=1284
+# remains UNMEASURED pending owner-desktop actuals; no value is inferred.
+[ "$heavy_sum_p" -eq 1658 ] && note "the three heavy-group passed pins sum to the current aggregate (1658)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1658"
 # (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.

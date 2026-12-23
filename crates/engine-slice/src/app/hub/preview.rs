@@ -3,10 +3,14 @@ use super::{
     ProjectScreen,
     composition::{
         MAX_PREVIEW_VERTICES, Placement, checked_preview_vertices, composed_scene,
-        expanded_vertices, object_references, read_placed_mesh,
+        expanded_vertices, object_references, read_placed_mesh, static_mesh_references,
     },
 };
-use crate::app::{play::PlaySession, scene::triples_bit_identical, viewport};
+use crate::app::{
+    play::PlaySession,
+    scene::{AssetKind, triples_bit_identical},
+    viewport,
+};
 use engine_persist::hash::hash_object;
 use engine_renderer::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, SceneFrame, SceneProgram,
@@ -49,7 +53,10 @@ impl ProjectScreen {
         // mesh still places exactly as the M5 single-mesh form did.
         let mut placements = Vec::new();
         for object in self.service.objects() {
-            let references = object_references(&self.service, object);
+            let references: Vec<_> =
+                static_mesh_references(&object_references(&self.service, object))
+                    .copied()
+                    .collect();
             if references.is_empty() {
                 continue;
             }
@@ -144,16 +151,25 @@ impl ProjectScreen {
         candidate_vertices: usize,
         limit: usize,
     ) -> Result<(), String> {
-        let references = self.service.asset_references();
-        if references.is_empty() {
+        // The budget covers the whole document, not the first-object
+        // compatibility view. The table is ordered by the full `(hash, kind)`
+        // identity, including equal hashes admitted to different pipelines.
+        let references = self.service.document().asset_table();
+        if static_mesh_references(&references).next().is_none() {
             checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
             return Ok(());
         }
         let candidate = hash_object(envelope);
+        let candidate_kind = AssetKind::StaticMesh.discriminant();
         // Restoring existing content changes no scene references. Validate
         // the individual mesh here and the complete preview at composition.
         if references
-            .binary_search_by_key(&candidate, |r| r.hash)
+            .binary_search_by(|reference| {
+                reference
+                    .hash
+                    .cmp(&candidate)
+                    .then_with(|| reference.kind.discriminant().cmp(&candidate_kind))
+            })
             .is_ok()
         {
             checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
@@ -167,7 +183,7 @@ impl ProjectScreen {
         }
         let mut total =
             checked_preview_vertices(viewport::ROOM_VERTICES, candidate_vertices, limit)?;
-        for reference in references {
+        for reference in static_mesh_references(&references) {
             let mesh = read_placed_mesh(&self.service, reference)?;
             total = checked_preview_vertices(total, expanded_vertices(&mesh), limit)?;
         }
@@ -281,5 +297,112 @@ pub(super) fn play_submission<'a>(
             post: false,
             wet: None,
         }),
+    }
+}
+
+#[cfg(test)]
+mod hub_m1_tests {
+    use super::super::{Composition, ProjectScreen};
+    use crate::app::hub::battery::tests::scratch_root;
+    use crate::app::hub::composition::{expanded_vertices, read_placed_mesh};
+    use crate::app::{
+        AssetKind, ProjectService, edit::EditMachine, gltf, inspector::Inspector,
+        outliner::Outliner, viewport,
+    };
+    use std::path::Path;
+
+    const COUNTER_SOURCE: &[u8] =
+        include_bytes!("../../../../../examples/night-counter/counter.glb");
+    const RAMP_SOURCE: &[u8] =
+        include_bytes!("../../../../../examples/blender-loading-ramp/loading-ramp.glb");
+
+    fn static_envelope(source: &[u8]) -> Vec<u8> {
+        gltf::import_for_store(source).unwrap().1
+    }
+
+    fn preview_screen(project: ProjectService) -> ProjectScreen {
+        let born = project.object().clone();
+        ProjectScreen {
+            service: project,
+            edit: EditMachine::new(born.id, born.translation, born.rotation, born.scale),
+            refusal: None,
+            outliner: Outliner::new(),
+            inspector: Inspector::new(),
+            play: None,
+            import: None,
+            bind: None,
+            bind_presets: None,
+            composition: Composition {
+                placed_vertices: None,
+                placed: Vec::new(),
+                stale: false,
+            },
+        }
+    }
+
+    fn close_and_remove(project: ProjectService, root: &Path) {
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn import_preview_counts_later_static_meshes_and_visible_control() {
+        let root = scratch_root();
+        let candidate_envelope = static_envelope(RAMP_SOURCE);
+        let candidate_count = expanded_vertices(&gltf::import(RAMP_SOURCE).unwrap());
+
+        let mut hidden_project = ProjectService::create(&root.join("hidden")).unwrap();
+        let existing = hidden_project
+            .register_asset(AssetKind::StaticMesh, static_envelope(COUNTER_SOURCE))
+            .unwrap()
+            .reference;
+        let existing_count =
+            expanded_vertices(&read_placed_mesh(&hidden_project, &existing).unwrap());
+        let later = hidden_project
+            .create_object("Later static mesh".to_owned(), [0.0; 3])
+            .unwrap();
+        hidden_project.attach_asset(later, existing).unwrap();
+        let limit = viewport::ROOM_VERTICES + existing_count + candidate_count - 1;
+        assert_eq!(limit, 5309);
+        assert_eq!(limit + 1, 5310);
+        let hidden_screen = preview_screen(hidden_project);
+        let hidden =
+            hidden_screen.check_import_preview(&candidate_envelope, candidate_count, limit);
+
+        let mut visible_project = ProjectService::create(&root.join("visible")).unwrap();
+        let existing = visible_project
+            .register_asset(AssetKind::StaticMesh, static_envelope(COUNTER_SOURCE))
+            .unwrap()
+            .reference;
+        let first = visible_project.object().id;
+        visible_project.attach_asset(first, existing).unwrap();
+        let visible_screen = preview_screen(visible_project);
+        let visible =
+            visible_screen.check_import_preview(&candidate_envelope, candidate_count, limit);
+
+        println!(
+            "hidden later static: result={hidden:?}; limit={limit}; required total={}",
+            limit + 1
+        );
+        println!("visible first-object static control: result={visible:?}");
+        assert!(
+            visible.is_err(),
+            "the visible-static control must enforce the limit: {visible:?}"
+        );
+        assert_eq!(
+            visible.unwrap_err(),
+            "The scene exceeds the editor preview geometry limit."
+        );
+        assert!(
+            hidden.is_err(),
+            "a later object's static mesh must count toward the whole-scene limit: {hidden:?}"
+        );
+        assert_eq!(
+            hidden.unwrap_err(),
+            "The scene exceeds the editor preview geometry limit."
+        );
+
+        visible_screen.service.close().unwrap();
+        close_and_remove(hidden_screen.service, &root);
     }
 }

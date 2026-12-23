@@ -18,7 +18,7 @@ use engine_shell::{
 use crate::app::edit;
 use crate::app::nav::{EditorNav, NavCamera, NavGates};
 
-use super::composition::{object_references, read_placed_mesh};
+use super::composition::{object_references, read_placed_mesh, static_mesh_references};
 use super::gizmo;
 use super::view::{HubView, Layout, MENU_SIZE};
 use super::viewport;
@@ -262,7 +262,8 @@ fn selected_world_bounds(state: &ProjectScreen) -> Option<([f32; 3], [f32; 3])> 
     }
     let object = objects.iter().find(|object| object.id == id)?;
     let mut bounds: Option<([f32; 3], [f32; 3])> = None;
-    for reference in &object_references(&state.service, object) {
+    let references = object_references(&state.service, object);
+    for reference in static_mesh_references(&references) {
         let Ok(mesh) = read_placed_mesh(&state.service, reference) else {
             continue;
         };
