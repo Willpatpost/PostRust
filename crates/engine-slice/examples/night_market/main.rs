@@ -10,6 +10,8 @@ mod rig;
 #[cfg(test)]
 #[path = "../../src/test_allocations.rs"]
 mod test_allocations;
+#[cfg(test)]
+mod visibility;
 
 use engine_renderer::{
     DynamicLayers, ExperimentalScenePolicy, FrameCamera, FrameResult, FrameSubmission,
@@ -137,13 +139,20 @@ fn walk(
 }
 
 #[derive(Clone, Copy)]
+enum Geometry {
+    Flat,
+    Indexed,
+    Culled,
+}
+
+#[derive(Clone, Copy)]
 enum Look {
     Original,
     AfterRain {
         road: rain::Road,
         shops: bool,
         marquee: bool,
-        indexed: bool,
+        geometry: Geometry,
         filter: engine_renderer::post::PostFilter,
     },
 }
@@ -175,10 +184,19 @@ impl Look {
     ) -> engine_renderer::SceneProgram {
         match self {
             Self::Original => scene,
-            Self::AfterRain { road, indexed, .. } => {
+            Self::AfterRain { road, geometry, .. } => {
                 let mut scene = rain::dress(scene, road, kit);
-                if indexed {
-                    scene.pack_quad_runs().expect("valid market draws");
+                if !matches!(geometry, Geometry::Flat) {
+                    assert!(
+                        scene.pack_quad_runs().expect("valid market draws"),
+                        "the street must benefit from indexing"
+                    );
+                }
+                if matches!(geometry, Geometry::Culled) {
+                    // Measured on both camera and mirror plans in visibility.rs.
+                    scene
+                        .partition_indexed_draws(std::num::NonZeroU32::new(1024).unwrap())
+                        .expect("valid market groups");
                 }
                 scene
             }
@@ -195,12 +213,14 @@ impl Look {
     fn parse(args: &[String]) -> Result<(Self, &[String]), String> {
         let (mut compact, mut shops, mut indexed, mut smooth) = (false, false, false, false);
         let mut marquee = false;
+        let mut cull = false;
         let mut input = args;
         while let Some((arg, rest)) = input.split_first() {
             let selected = match arg.as_str() {
                 "--compact-road" => &mut compact,
                 "--shops" => &mut shops,
                 "--indexed" => &mut indexed,
+                "--cull" => &mut cull,
                 "--smooth" => &mut smooth,
                 "--marquee" => &mut marquee,
                 _ => break,
@@ -214,7 +234,7 @@ impl Look {
         if input.iter().skip(1).any(|arg| {
             matches!(
                 arg.as_str(),
-                "--compact-road" | "--shops" | "--indexed" | "--smooth" | "--marquee"
+                "--compact-road" | "--shops" | "--indexed" | "--smooth" | "--marquee" | "--cull"
             )
         }) {
             return Err("After Rain options must precede the command".into());
@@ -222,7 +242,13 @@ impl Look {
         let look = match input.first().map(String::as_str) {
             Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => {
                 Self::AfterRain {
-                    indexed,
+                    geometry: if cull {
+                        Geometry::Culled
+                    } else if indexed {
+                        Geometry::Indexed
+                    } else {
+                        Geometry::Flat
+                    },
                     shops: shops || marquee,
                     marquee,
                     filter: if smooth {
@@ -325,6 +351,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-marquee NEW_DIR   save signs, counter kit, placements and cinema prints\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
             );
             println!("--indexed               pack repeated quad corners in After Rain");
+            println!(
+                "--cull                  include indexing and cull off-camera groups in After Rain"
+            );
             println!(
                 "--marquee               include counters and cinema prints (keys 5/6), use --new-marquee for projects"
             );
@@ -474,8 +503,9 @@ fn open_renderer(
         scene.textures.len()
     );
     println!(
-        "vertices={vertices} vertex_bytes={} index_bytes={index_bytes}",
-        size_of_val(scene.mesh.vertices.as_slice())
+        "vertices={vertices} vertex_bytes={} index_bytes={index_bytes} groups={}",
+        size_of_val(scene.mesh.vertices.as_slice()),
+        scene.indexed.as_ref().map_or(0, |i| i.groups.len())
     );
     renderer.attach_program_experimental(scene, ExperimentalScenePolicy::PerMaterialSamplers)?;
     println!("texture_bytes={}", renderer.allocations().texture_bytes);
@@ -492,6 +522,7 @@ mod options {
         let mut flags = [
             "--smooth",
             "--indexed",
+            "--cull",
             "--compact-road",
             "--shops",
             "--marquee",
@@ -506,7 +537,7 @@ mod options {
                 Look::AfterRain {
                     shops: true,
                     marquee: true,
-                    indexed: true,
+                    geometry: Geometry::Culled,
                     road: rain::Road::Compact,
                     filter: PostFilter::SmoothEdges
                 }
