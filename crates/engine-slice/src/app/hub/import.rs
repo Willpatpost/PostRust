@@ -159,7 +159,6 @@ mod tests {
     use super::super::battery::tests::{scratch_root, test_hub};
     use super::super::{Action, ProjectChoice, Screen};
     use crate::app::inspector::TransformGroup;
-    use crate::app::sample::scene_revision;
     use crate::app::{AssetKind, AssetRef, ProjectService, gltf};
     use engine_persist::hash::hash_object;
     use engine_renderer::textures::TextureRole;
@@ -382,29 +381,35 @@ mod tests {
         }
         hub.apply(Action::Save);
         assert!(hub.error.is_none(), "{:?}", hub.error);
-        {
+        let tick = {
             let Screen::Project(state) = &hub.screen else {
                 panic!("Save left the project screen");
             };
             assert_unaffected(&state.service, &fixture, MOVED);
-        }
+            state.service.clock_tick()
+        };
         hub.apply(Action::Close);
         assert!(hub.error.is_none(), "{:?}", hub.error);
 
-        let (identity, bytes, tick) = scene_revision(&directory);
-        assert_eq!(identity.hex(), EXPECTED_SCENE);
-        assert_eq!(hash_object(&bytes), identity);
         let mut reopened = ProjectService::open(&directory).unwrap();
+        assert_eq!(
+            reopened.clock_tick(),
+            tick,
+            "clock tick changed across reopen"
+        );
+        let bytes = reopened.load_document().unwrap().encode();
+        let identity = hash_object(&bytes);
+        assert_eq!(identity.hex(), EXPECTED_SCENE);
         assert_eq!(reopened.document().encode(), bytes);
         assert_unaffected(&reopened, &fixture, MOVED);
         reopened.undo().unwrap();
         assert_unaffected(&reopened, &fixture, ORIGINAL);
         reopened.redo().unwrap();
         assert_unaffected(&reopened, &fixture, MOVED);
-        reopened.close().unwrap();
-        let (reopened_identity, reopened_bytes, _) = scene_revision(&directory);
-        assert_eq!(reopened_identity, identity);
+        let reopened_bytes = reopened.load_document().unwrap().encode();
         assert_eq!(reopened_bytes, bytes);
+        assert_eq!(hash_object(&reopened_bytes), identity);
+        reopened.close().unwrap();
         println!(
             "STORE_ART_REDUCER scene_sha256={} bytes={} tick={tick}",
             identity.hex(),
