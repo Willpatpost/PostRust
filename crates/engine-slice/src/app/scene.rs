@@ -601,7 +601,7 @@ pub enum AssetKind {
 impl AssetKind {
     /// The wire discriminant (`StaticMesh` is 0, `SkinnedMesh` is
     /// 1, `CookedTexture` is 2).
-    const fn discriminant(self) -> u64 {
+    pub(crate) const fn discriminant(self) -> u64 {
         match self {
             AssetKind::StaticMesh => 0,
             AssetKind::SkinnedMesh => 1,
