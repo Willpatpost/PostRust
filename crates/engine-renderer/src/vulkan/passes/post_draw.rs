@@ -76,6 +76,7 @@
 //! and the hardware bilinear's accumulation order folded into the
 //! documented tolerance).
 
+use super::context::RecordedDrawFamily;
 use super::corner::FrameParams;
 use super::ffi::types as ftypes;
 use super::proxy_draw::ProxyFrameUpload;
@@ -1929,6 +1930,7 @@ impl PostResources {
                 &[],
             );
             ctx.ffi_device().cmd_draw(cmd, 3, 1, 0, 0);
+            ctx.note_recorded_draw(RecordedDrawFamily::PostFullscreen);
             ctx.ffi_device().cmd_end_render_pass(cmd);
         }
 
@@ -1966,6 +1968,7 @@ impl PostResources {
             &[],
         );
         ctx.ffi_device().cmd_draw(cmd, 3, 1, 0, 0);
+        ctx.note_recorded_draw(RecordedDrawFamily::PostFullscreen);
         ctx.ffi_device().cmd_end_render_pass(cmd);
         proxy_calls
     }

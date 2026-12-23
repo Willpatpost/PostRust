@@ -14,6 +14,7 @@
 //! retained spatial groups the frame flow's conservative CPU
 //! culling consumes — every one of them EMPTY/`None` on the landed
 //! nonindexed shape, so every existing attach is byte-identical.
+use super::context::RecordedDrawFamily;
 use super::descriptors::create_sets_sized;
 use super::ffi::types as ftypes;
 use super::staging::{
@@ -1297,9 +1298,11 @@ impl CornerResources {
                     0,
                     0,
                 );
+                ctx.note_recorded_draw(RecordedDrawFamily::CameraStatic);
             } else {
                 ctx.ffi_device()
                     .cmd_draw(cmd, range.end - range.start, 1, range.start, 0);
+                ctx.note_recorded_draw(RecordedDrawFamily::CameraStatic);
             }
         }
     }
