@@ -191,6 +191,10 @@ use engine_renderer::SceneProgram;
 use json::{Json, parse_json};
 
 mod buffer;
+mod envelope;
+#[cfg(test)]
+pub(crate) use envelope::admitted_mesh_envelope;
+pub use envelope::{admitted_mesh_source, import_for_store};
 mod container;
 mod json;
 mod mapping;

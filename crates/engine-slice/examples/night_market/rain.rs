@@ -1,6 +1,7 @@
 //! After Rain. A static art study over the original five shop reference.
 //! All meshes and swatches are built before attachment. No simulation data.
 mod backdrop;
+pub mod cinema;
 pub mod counter;
 mod coupe;
 mod crowd;
@@ -201,18 +202,23 @@ fn append_draw(
 
 /// Apply only to the five-shop layout, after resolving the five active
 /// textures. This preserves the actual store contents on a project reload.
-pub fn dress(mut scene: SceneProgram, road: Road, shops: bool) -> SceneProgram {
+pub fn dress(mut scene: SceneProgram, road: Road, kit: Option<counter::Kit>) -> SceneProgram {
     let mut street = Finish::default();
-    street::build(&mut street, &mut scene, road, shops);
+    street::build(
+        &mut street,
+        &mut scene,
+        road,
+        kit.as_ref().map(|k| &k.locations),
+    );
     backdrop::bake(&mut scene);
     backdrop::towers(&mut street);
-    crowd::build(&mut street, shops);
+    crowd::build(&mut street, kit.is_some());
     street.attach(&mut scene, [0.; 3]);
     let mut metal = Finish::default();
     coupe::build(&mut metal);
     metal.attach(&mut scene, [0.16, 0.23, 0.35]);
-    if shops {
-        counter::attach(&mut scene);
+    if let Some(kit) = kit {
+        kit.attach(&mut scene);
     }
     scene
 }
@@ -227,8 +233,8 @@ mod tests {
         let base = reference.mesh.draws.len();
         let mut edited = reference.clone();
         edited.textures.swap(1, 3);
-        let scene = dress(edited.clone(), Road::Full, false);
-        let repeat = dress(edited.clone(), Road::Full, false);
+        let scene = dress(edited.clone(), Road::Full, None);
+        let repeat = dress(edited.clone(), Road::Full, None);
         scene.admit().expect("valid detail mesh");
         assert_eq!(scene.mesh.draws.len(), base + 2);
         assert_eq!(scene.mesh.draws, repeat.mesh.draws);

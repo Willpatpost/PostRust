@@ -38,7 +38,11 @@ fn prove(mut scene: SceneProgram) -> SceneProgram {
 fn both_streets_expand_exactly_including_reflection_and_receiver_ranges() {
     prove(market::program(false));
     for shops in [false, true] {
-        let scene = rain::dress(market::program(shops), rain::Road::Compact, shops);
+        let scene = rain::dress(
+            market::program(shops),
+            rain::Road::Compact,
+            shops.then(rain::counter::Kit::embedded),
+        );
         let plan = scene.ground.clone().unwrap();
         let packed = prove(scene);
         assert_eq!(packed.ground.as_ref().unwrap(), &plan);
@@ -121,7 +125,11 @@ fn validation_scratch_depends_on_draws_and_rejects_the_same_bad_input() {
             scene.indexed.as_ref().unwrap().stream.len() + 1
         );
     }
-    let mut scene = rain::dress(market::program(true), rain::Road::Compact, true);
+    let mut scene = rain::dress(
+        market::program(true),
+        rain::Road::Compact,
+        Some(rain::counter::Kit::embedded()),
+    );
     assert!(scene.pack_quad_runs().unwrap());
     let (_, peak) = measure_peak(|| scene.validate().unwrap());
     let (events, _, _) = measure(1, || scene.validate().unwrap());
@@ -159,7 +167,11 @@ fn validation_scratch_depends_on_draws_and_rejects_the_same_bad_input() {
 fn measure_geometry_build() {
     use std::{hint::black_box, time::Instant};
     for shops in [false, true] {
-        let scene = rain::dress(market::program(shops), rain::Road::Compact, shops);
+        let scene = rain::dress(
+            market::program(shops),
+            rain::Road::Compact,
+            shops.then(rain::counter::Kit::embedded),
+        );
         let mut pair = Vec::new();
         let mut general = Vec::new();
         for trial in 0..105 {
@@ -213,7 +225,11 @@ fn measure_geometry_build() {
 fn measure_scene_validation() {
     use crate::test_allocations::measure_peak;
     for shops in [false, true] {
-        let mut scene = rain::dress(market::program(shops), rain::Road::Compact, shops);
+        let mut scene = rain::dress(
+            market::program(shops),
+            rain::Road::Compact,
+            shops.then(rain::counter::Kit::embedded),
+        );
         assert!(scene.pack_quad_runs().unwrap());
         let validate = || std::hint::black_box(&scene).validate().unwrap();
         let (_, peak) = measure_peak(validate);

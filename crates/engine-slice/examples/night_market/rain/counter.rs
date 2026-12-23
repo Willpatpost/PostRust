@@ -1,13 +1,14 @@
 //! One imported stall shell, placed on both sides of the street's two food-shop doors.
 //! The glTF subset supplies positions, normals, UVs, indices and scalar material.
-//! The example paints the two finishes into a shared texture at attachment.
+//! Both finishes share one sheet, generated or resolved from project storage.
 use super::*;
 use crate::market::{FOOD_LOTS, bays};
+use engine_renderer::TextureAsset;
 use engine_slice::app::gltf;
 
 mod sheet;
 
-const MODEL: &[u8] = include_bytes!(concat!(
+pub(crate) const MODEL: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../examples/night-counter/counter.glb"
 ));
@@ -25,14 +26,80 @@ pub const HACHI: View = View {
     pitch: -0.065,
 };
 
-pub fn attach(scene: &mut SceneProgram) {
-    // This is a fixed, tested asset shipped with the example. Import it once per
-    // scene and expand in index order into the market's existing flat draw table.
-    let mut asset = gltf::import(MODEL).expect("admitted counter GLB");
-    let indices = asset.indexed.expect("indexed counter").stream;
-    let mut vertices = Vec::with_capacity(6 * indices.len() as usize);
-    for (variant, lot) in FOOD_LOTS.into_iter().enumerate() {
-        for (station, (x, _)) in bays(lot).filter(|(_, door)| !*door).enumerate() {
+pub struct Kit {
+    model: SceneProgram,
+    finish: TextureAsset,
+    pub(crate) locations: [[f32; 3]; 6],
+    pub posters: Option<TextureAsset>,
+}
+
+pub fn locations() -> [[f32; 3]; 6] {
+    let mut seats = FOOD_LOTS
+        .into_iter()
+        .flat_map(bays)
+        .filter(|(_, door)| !*door);
+    std::array::from_fn(|_| [seats.next().unwrap().0, 0., 0.])
+}
+
+pub fn finish() -> TextureAsset {
+    sheet::paint_sheet()
+}
+
+impl Kit {
+    pub fn embedded() -> Self {
+        Self {
+            model: gltf::import(MODEL).expect("admitted counter GLB"),
+            finish: finish(),
+            locations: locations(),
+            posters: None,
+        }
+    }
+
+    #[cfg(feature = "sqlite")]
+    pub fn from_store(
+        bytes: &[u8],
+        finish: TextureAsset,
+        locations: [[f32; 3]; 6],
+        posters: TextureAsset,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let model = gltf::import(bytes)?;
+        // This layout expects the indexed counter topology and trim islands.
+        // Never expand an arbitrary project mesh six times without a bound.
+        if model
+            .indexed
+            .as_ref()
+            .is_none_or(|i| i.stream.len() != 5130)
+            || model.bounds.min != [-0.873, 0.004, -0.394]
+            || model.bounds.max != [0.873, 2.632, 1.236]
+            || model
+                .mesh
+                .vertices
+                .iter()
+                .any(|v| v.uv.iter().any(|c| !(0.0..1.0).contains(c)))
+        {
+            return Err("incompatible Night Market counter geometry".into());
+        }
+        for (texture, extent) in [(&finish, (512, 512)), (&posters, super::cinema::SIZE)] {
+            if texture.role != TextureRole::WorldMaterial
+                || (texture.extent.width, texture.extent.height) != extent
+            {
+                return Err("incompatible Night Market texture role or dimensions".into());
+            }
+        }
+        Ok(Self {
+            model,
+            finish,
+            locations,
+            posters: Some(posters),
+        })
+    }
+
+    pub(super) fn attach(self, scene: &mut SceneProgram) {
+        let mut asset = self.model;
+        let indices = asset.indexed.expect("indexed counter").stream;
+        let mut vertices = Vec::with_capacity(6 * indices.len() as usize);
+        for (seat, [x, _, z]) in self.locations.into_iter().enumerate() {
+            let (variant, station) = (seat / 3, seat % 3);
             for i in 0..indices.len() {
                 let mut v = asset.mesh.vertices[indices.index(i) as usize];
                 // Route the little lightbox (tiles 20–21) to the emblem,
@@ -43,17 +110,16 @@ pub fn attach(scene: &mut SceneProgram) {
                     v.uv = [v.uv[0] + du, v.uv[1] + dv];
                 }
                 v.pos[0] += x;
+                v.pos[2] += z;
                 v.uv[1] = (variant as f32 + v.uv[1]) * 0.5;
                 vertices.push(v);
             }
         }
+        append_draw(scene, vertices, self.finish, asset.materials.remove(0));
+        if let Some(posters) = self.posters {
+            super::cinema::attach(scene, posters);
+        }
     }
-    append_draw(
-        scene,
-        vertices,
-        sheet::paint_sheet(),
-        asset.materials.remove(0),
-    );
 }
 
 #[cfg(test)]
@@ -62,6 +128,13 @@ mod tests {
 
     #[test]
     fn imported_stall_is_bounded_and_preserves_uv_seams_and_winding() {
+        let (_, mut stored) = gltf::import_for_store(MODEL).unwrap();
+        assert_eq!(gltf::admitted_mesh_source(&stored).unwrap(), MODEL);
+        assert!(gltf::admitted_mesh_source(MODEL).is_err());
+        assert!(gltf::admitted_mesh_source(&stored[..stored.len() - 1]).is_err());
+        stored.push(0);
+        assert!(gltf::admitted_mesh_source(&stored).is_err());
+        assert!(gltf::import_for_store(&MODEL[..MODEL.len() - 1]).is_err());
         let asset = gltf::import(MODEL).unwrap();
         asset.admit().unwrap();
         assert_eq!(asset.bounds.min, [-0.873, 0.004, -0.394]);
@@ -92,10 +165,14 @@ mod tests {
 
     #[test]
     fn shared_counter_draw_preserves_the_doors_signs_and_wet_pass() {
-        let scene = dress(crate::market::program(true), Road::Full, true);
+        let scene = dress(
+            crate::market::program(true),
+            Road::Full,
+            Some(Kit::embedded()),
+        );
         let mut changed = crate::market::program(true);
         changed.textures.swap(1, 3);
-        let edited = dress(changed, Road::Full, true);
+        let edited = dress(changed, Road::Full, Some(Kit::embedded()));
         let base = scene.mesh.draws.len() - 1;
         scene.admit().unwrap();
         edited.admit().unwrap();

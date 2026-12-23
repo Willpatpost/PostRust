@@ -2,7 +2,12 @@
 //! The wet receiver uses a continuous painted road over the playable bay.
 use super::*;
 
-pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram, road_size: Road, shops: bool) {
+pub(super) fn build(
+    m: &mut Finish,
+    scene: &mut SceneProgram,
+    road_size: Road,
+    seats: Option<&[P; 6]>,
+) {
     let tile = [
         [-44., 0., 24.],
         [76., 0., 24.],
@@ -13,7 +18,7 @@ pub(super) fn build(m: &mut Finish, scene: &mut SceneProgram, road_size: Road, s
         v.pos = tile[i];
         v.uv = [(tile[i][0] + 4.) / 40., tile[i][2] / 12.];
     }
-    scene.textures[0] = road(road_size, shops);
+    scene.textures[0] = road(road_size, seats);
     for x in [4.35, 19.65, 28.4] {
         let at = |y, z| [x, y, z];
         m.tube(at(0., 2.23), at(4.54, 2.23), [0.076, 0.043], GUNMETAL, 10);
@@ -123,7 +128,7 @@ const HEIGHT: u32 = 640;
 // Only the first 2.4 metres of this street contain the seated and walking
 // positions. Stamp small occlusion ellipses there at construction, so no
 // texel has to scan the population and no contact work reaches the frame.
-fn sidewalk_contacts() -> Vec<u8> {
+fn sidewalk_contacts(seats: &[P; 6]) -> Vec<u8> {
     const ROWS: u32 = HEIGHT / 5;
     let mut mask = vec![0; (WIDTH * ROWS) as usize];
     let mut stamp = |cx: f32, cz: f32, rx: f32, rz: f32, strength: f32| {
@@ -139,13 +144,9 @@ fn sidewalk_contacts() -> Vec<u8> {
             }
         }
     };
-    for lot in crate::market::FOOD_LOTS {
-        for (x, door) in crate::market::bays(lot) {
-            if !door {
-                stamp(x, 1.03, 0.43, 0.34, 198.);
-                stamp(x, 0.16, 1.4, 0.62, 211.);
-            }
-        }
+    for &[x, _, z] in seats {
+        stamp(x, z + 1.03, 0.43, 0.34, 198.);
+        stamp(x, z + 0.16, 1.4, 0.62, 211.);
     }
     for ([x, _, z], direction, size, _, _) in crowd::WALKERS {
         stamp(x, z, 0.72, 0.32, 96.);
@@ -228,12 +229,8 @@ fn compact_texel(x: u32, y: u32, contacts: &[u8]) -> [u8; 4] {
     }))
 }
 
-fn road(size: Road, shops: bool) -> engine_renderer::TextureAsset {
-    let contacts = if shops {
-        sidewalk_contacts()
-    } else {
-        Vec::new()
-    };
+fn road(size: Road, seats: Option<&[P; 6]>) -> engine_renderer::TextureAsset {
+    let contacts = seats.map(sidewalk_contacts).unwrap_or_default();
     let (width, height) = match size {
         Road::Full => (WIDTH, HEIGHT),
         Road::Compact => (WIDTH / 2, HEIGHT / 2),
@@ -265,7 +262,7 @@ mod tests {
             let plan = plan_texture_upload(road.role, (extent.width, extent.height));
             generate_mip_chain(plan.semantics, extent, &road.bytes).unwrap()
         };
-        for shops in [false, true] {
+        for shops in [None, Some(&counter::locations())] {
             let full = chain(road(Road::Full, shops));
             let compact = chain(road(Road::Compact, shops));
             assert_eq!(compact.len() + 1, full.len());

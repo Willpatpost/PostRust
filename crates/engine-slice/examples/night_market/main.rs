@@ -114,6 +114,8 @@ fn walk(
             (Keycode::_2, rain::counter::HACHI),
             (Keycode::_3, rain::ARRIVAL),
             (Keycode::_4, rain::COMMUTE),
+            (Keycode::_5, rain::cinema::PREMIERE),
+            (Keycode::_6, rain::cinema::MATINEE),
         ] {
             if input.keys_pressed.contains(&key) {
                 view = pose;
@@ -140,6 +142,7 @@ enum Look {
     AfterRain {
         road: rain::Road,
         shops: bool,
+        marquee: bool,
         indexed: bool,
         filter: engine_renderer::post::PostFilter,
     },
@@ -150,16 +153,30 @@ impl Look {
         matches!(self, Self::AfterRain { shops: true, .. })
     }
 
-    fn apply(self, scene: engine_renderer::SceneProgram) -> engine_renderer::SceneProgram {
+    fn marquee(self) -> bool {
+        matches!(self, Self::AfterRain { marquee: true, .. })
+    }
+
+    fn fixture(self) -> engine_renderer::SceneProgram {
+        let kit = self.shops().then(|| {
+            let mut kit = rain::counter::Kit::embedded();
+            if self.marquee() {
+                kit.posters = Some(rain::cinema::sheet());
+            }
+            kit
+        });
+        self.apply(market::program(self.shops()), kit)
+    }
+
+    fn apply(
+        self,
+        scene: engine_renderer::SceneProgram,
+        kit: Option<rain::counter::Kit>,
+    ) -> engine_renderer::SceneProgram {
         match self {
             Self::Original => scene,
-            Self::AfterRain {
-                road,
-                shops,
-                indexed,
-                ..
-            } => {
-                let mut scene = rain::dress(scene, road, shops);
+            Self::AfterRain { road, indexed, .. } => {
+                let mut scene = rain::dress(scene, road, kit);
                 if indexed {
                     scene.pack_quad_runs().expect("valid market draws");
                 }
@@ -177,6 +194,7 @@ impl Look {
 
     fn parse(args: &[String]) -> Result<(Self, &[String]), String> {
         let (mut compact, mut shops, mut indexed, mut smooth) = (false, false, false, false);
+        let mut marquee = false;
         let mut input = args;
         while let Some((arg, rest)) = input.split_first() {
             let selected = match arg.as_str() {
@@ -184,6 +202,7 @@ impl Look {
                 "--shops" => &mut shops,
                 "--indexed" => &mut indexed,
                 "--smooth" => &mut smooth,
+                "--marquee" => &mut marquee,
                 _ => break,
             };
             if *selected {
@@ -195,7 +214,7 @@ impl Look {
         if input.iter().skip(1).any(|arg| {
             matches!(
                 arg.as_str(),
-                "--compact-road" | "--shops" | "--indexed" | "--smooth"
+                "--compact-road" | "--shops" | "--indexed" | "--smooth" | "--marquee"
             )
         }) {
             return Err("After Rain options must precede the command".into());
@@ -204,7 +223,8 @@ impl Look {
             Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => {
                 Self::AfterRain {
                     indexed,
-                    shops,
+                    shops: shops || marquee,
+                    marquee,
                     filter: if smooth {
                         engine_renderer::post::PostFilter::SmoothEdges
                     } else {
@@ -243,14 +263,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut district_request = None;
     #[cfg(feature = "sqlite")]
     let project_path = match args {
-        [flag, dir] if flag == "--new-market" => return project::create(dir.as_ref()),
+        [flag, dir] if flag == "--new-market" || flag == "--new-marquee" => {
+            return project::create(dir.as_ref(), flag == "--new-marquee");
+        }
         [flag, dir] if flag == "--project" || flag == "--rain" => {
             Some(std::path::PathBuf::from(dir))
         }
         [flag, dir] if flag == "--check-market" => {
             std::fs::create_dir(dir)?;
             let root = std::path::Path::new(dir).join("project");
-            project::create(&root)?;
+            project::create(&root, false)?;
             Some(root)
         }
         [flag, project, output] if flag == "--capture" || flag == "--capture-rain" => {
@@ -300,9 +322,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             #[cfg(feature = "sqlite")]
             println!(
-                "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
+                "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-marquee NEW_DIR   save signs, counter kit, placements and cinema prints\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
             );
             println!("--indexed               pack repeated quad corners in After Rain");
+            println!(
+                "--marquee               include counters and cinema prints (keys 5/6), use --new-marquee for projects"
+            );
             println!("--smooth                soften diagonal steps in the HDR image");
             if args != ["--help"] {
                 std::process::exit(2);
@@ -329,7 +354,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         title.into()
     };
-    let title = if shops {
+    let title = if look.marquee() {
+        format!("Luna Cinema   5 Premiere   6 Matinee   3 Street  |  {title}")
+    } else if shops {
         format!("Food stalls  |  1 Miso  2 Hachi  3 Street  4 Commute  |  {title}")
     } else {
         title
@@ -349,16 +376,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some((_, rows, objects)) = &district_request {
                 project::load_district_root(path, *rows, objects)?
             } else {
-                project::load(path, look.shops())?
+                project::load(path, look)?
             }
         }
-        None => market::program(look.shops()),
+        None => look.fixture(),
     };
     #[cfg(not(feature = "sqlite"))]
-    let scene = market::program(look.shops());
+    let scene = look.fixture();
     #[cfg(feature = "sqlite")]
     let district_scene = district_request.as_ref().map(|_| scene.clone());
-    let mut renderer = open_renderer(&app, validation, look.apply(scene), look.filter())?;
+    let mut renderer = open_renderer(&app, validation, scene, look.filter())?;
     match args {
         #[cfg(feature = "sqlite")]
         [flag, _] if flag == "--district" => {
@@ -403,10 +430,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(feature = "sqlite")]
         [flag, _, dir] if flag == "--capture-rain" => {
-            rig::rain_check(&mut app, &mut renderer, dir.as_ref())
+            rig::rain_check(&mut app, &mut renderer, dir.as_ref(), look.marquee())
         }
         [flag, dir] if flag == "--check-rain" => {
-            rig::rain_check(&mut app, &mut renderer, dir.as_ref())
+            rig::rain_check(&mut app, &mut renderer, dir.as_ref(), look.marquee())
         }
         [flag] if flag == "--rain" => {
             renderer = walk(&mut app, renderer, rain::ARRIVAL, |_, r| Ok(r))?
@@ -462,7 +489,13 @@ mod options {
 
     #[test]
     fn street_options_compose_and_never_become_project_paths() {
-        let mut flags = ["--smooth", "--indexed", "--compact-road", "--shops"];
+        let mut flags = [
+            "--smooth",
+            "--indexed",
+            "--compact-road",
+            "--shops",
+            "--marquee",
+        ];
         for _ in 0..flags.len() {
             let mut args = flags.map(String::from).to_vec();
             args.extend(["--capture-rain", "project", "output"].map(String::from));
@@ -472,6 +505,7 @@ mod options {
                 look,
                 Look::AfterRain {
                     shops: true,
+                    marquee: true,
                     indexed: true,
                     road: rain::Road::Compact,
                     filter: PostFilter::SmoothEdges

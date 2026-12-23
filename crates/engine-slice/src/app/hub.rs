@@ -15,11 +15,11 @@ mod run;
 mod view;
 pub use run::run_hub;
 
+use super::gltf::admitted_mesh_source;
 use super::scene::{AssetKind, AssetRef, SceneDocument, triples_bit_identical};
 use composition::MAX_PREVIEW_VERTICES;
 use engine_shell::{InputState, Keycode};
 use focus::FocusTarget;
-use import::admitted_mesh_source;
 use path_field::{PathField, clipboard_path};
 use preview::{play_submission, push_play_crate};
 use std::io;
