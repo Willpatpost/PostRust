@@ -23,6 +23,79 @@ const EDIT: usize = 2;
 const N: usize = paint::SHOPS.len();
 const FACES: [&str; 2] = ["KITE", "PULSE"];
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LookupCensus {
+    lookups: u64,
+    comparisons: u64,
+    body_copies: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    static LOOKUP_CENSUS: std::cell::Cell<LookupCensus> =
+        const { std::cell::Cell::new(LookupCensus { lookups: 0, comparisons: 0, body_copies: 0 }) };
+}
+
+#[cfg(test)]
+fn reset_lookup_census() {
+    LOOKUP_CENSUS.with(|census| census.set(LookupCensus::default()));
+}
+
+#[cfg(test)]
+fn lookup_census() -> LookupCensus {
+    LOOKUP_CENSUS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+fn note_lookup() {
+    LOOKUP_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.lookups += 1;
+        census.set(current);
+    });
+}
+
+fn names_equal(left: &str, right: &str) -> bool {
+    #[cfg(test)]
+    LOOKUP_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.comparisons += 1;
+        census.set(current);
+    });
+    left == right
+}
+
+#[cfg(test)]
+fn clone_body_for_census<T: Clone>(value: &T) -> T {
+    LOOKUP_CENSUS.with(|census| {
+        let mut current = census.get();
+        current.body_copies += 1;
+        census.set(current);
+    });
+    value.clone()
+}
+
+#[derive(Default)]
+struct CreationFault {
+    step: usize,
+    fail_after: Option<usize>,
+}
+
+impl CreationFault {
+    fn after(&mut self, operation: &str) -> Result<()> {
+        self.step += 1;
+        if self.fail_after == Some(self.step) {
+            return Err(format!(
+                "injected creation failure after step {} ({operation})",
+                self.step
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
 fn publish(project: &ProjectService, source: TextureAsset, name: &str) -> Result<AssetRef> {
     let cooked = cook_asset(
         &source,
@@ -36,35 +109,52 @@ fn publish(project: &ProjectService, source: TextureAsset, name: &str) -> Result
 }
 
 pub fn create(root: &Path, furnished: bool) -> Result<()> {
+    create_with_fault(root, furnished, None)
+}
+
+fn create_with_fault(root: &Path, furnished: bool, fail_after: Option<usize>) -> Result<()> {
     if root.try_exists()? {
         return Err("Choose a new directory for the generated market.".into());
     }
+    let mut fault = CreationFault {
+        fail_after,
+        ..CreationFault::default()
+    };
     let mut project = ProjectService::create(root)?;
+    // Service-internal bootstrap writes retain STAR-ART-CREATE-001's explicit
+    // partial-project limitation; this seam marks the example-level call.
+    fault.after("ProjectService::create")?;
     let font = GlyphAtlas::new();
     for (lot, &(name, _, _)) in paint::SHOPS.iter().enumerate() {
         let id = project.create_object(
             format!("Night Market stall {lot}"),
             [8. * lot as f32, 0., 0.],
         )?;
+        fault.after("create_object")?;
         let sign = publish(&project, paint::sign(&font, lot), name)?;
+        fault.after("publish_sign")?;
         project.bind_sign(id, sign)?;
+        fault.after("bind_sign")?;
         if lot == EDIT {
             // Both choices remain available after restart, even when neither
             // is active. No external catalog, source image or generated fallback.
             let pulse = publish(&project, paint::pulse(&font), FACES[1])?;
+            fault.after("publish_alternate_sign")?;
             for (face, reference) in FACES.into_iter().zip([sign, pulse]) {
                 project.create_definition(format!("Market preset {face}"), vec![reference])?;
+                fault.after("create_preset_definition")?;
             }
         }
     }
     let extra = if furnished {
-        let (ids, cinema) = marquee::install(&mut project)?;
+        let (ids, cinema) = marquee::install(&mut project, &mut fault)?;
         format!(",\"counters\":{ids:?},\"cinema\":{cinema}")
     } else {
         String::new()
     };
     let row = Row::read(&project)?;
     project.close()?;
+    fault.after("close")?;
     println!(
         "{{\"object\":{},\"kite\":\"{}\",\"pulse\":\"{}\"{extra}}}",
         row.objects[EDIT],
@@ -83,8 +173,13 @@ impl Row {
     fn read(project: &ProjectService) -> Result<Self> {
         let mut objects = [0; N];
         for (lot, object) in objects.iter_mut().enumerate() {
+            #[cfg(test)]
+            note_lookup();
             let name = format!("Night Market stall {lot}");
-            let mut matches = project.objects().iter().filter(|o| o.name == name);
+            let mut matches = project
+                .objects()
+                .iter()
+                .filter(|o| names_equal(&o.name, &name));
             *object = matches
                 .next()
                 .ok_or_else(|| format!("missing or renamed Night Market stall {lot}"))?
@@ -94,12 +189,14 @@ impl Row {
             }
         }
         let preset = |face: &str| -> Result<AssetRef> {
+            #[cfg(test)]
+            note_lookup();
             let name = format!("Market preset {face}");
             let mut matches = project
                 .document()
                 .definitions()
                 .iter()
-                .filter(|d| d.name == name);
+                .filter(|d| names_equal(&d.name, &name));
             let [asset] = matches
                 .next()
                 .ok_or_else(|| format!("missing or renamed market preset {face}"))?
@@ -143,7 +240,7 @@ pub fn load(root: &Path, look: super::Look) -> Result<SceneProgram> {
     let project = ProjectService::open(root)?;
     let result = Row::read(&project)?.program(&project, look.shops())?;
     let kit = if look.marquee() {
-        Some(marquee::read(&project)?)
+        Some(marquee::read_with_diagnosis(&project)?)
     } else {
         look.shops().then(crate::rain::counter::Kit::embedded)
     };
@@ -480,6 +577,7 @@ pub fn load_district_root(root: &Path, rows: usize, objects: &[u64]) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine_slice::app::{AssetKind, SceneDefinition};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -502,6 +600,48 @@ mod tests {
             Ok(_) => panic!("ambiguous or renamed generated row was accepted"),
             Err(error) => error.to_string(),
         }
+    }
+
+    fn repeated_project(kits: usize) -> (std::path::PathBuf, ProjectService) {
+        assert!(kits > 0);
+        let root = scratch();
+        std::fs::create_dir(&root).unwrap();
+        let mut project = ProjectService::create(&root.join("project")).unwrap();
+        let born = project.object().id;
+        project.remove_object(born).unwrap();
+        for kit in 0..kits {
+            let target = kit + 1 == kits;
+            for lot in 0..N {
+                let name = if target {
+                    format!("Night Market stall {lot}")
+                } else {
+                    format!("Kit {kit} stall {lot}")
+                };
+                project
+                    .create_object(name, [8.0 * lot as f32, 0.0, kit as f32])
+                    .unwrap();
+            }
+            for face in FACES {
+                let name = if target {
+                    format!("Market preset {face}")
+                } else {
+                    format!("Kit {kit} preset {face}")
+                };
+                let hash = engine_persist::hash::hash_object(
+                    format!("kit {kit} preset {face}").as_bytes(),
+                );
+                project
+                    .create_definition(
+                        name,
+                        vec![AssetRef {
+                            kind: AssetKind::StaticMesh,
+                            hash,
+                        }],
+                    )
+                    .unwrap();
+            }
+        }
+        (root, project)
     }
 
     #[test]
@@ -616,7 +756,7 @@ mod tests {
         project.close().unwrap();
 
         let project = ProjectService::open(&root).unwrap();
-        assert!(lookup_error(&project).contains("ambiguous Night Market stall 0"));
+        assert_eq!(lookup_error(&project), "ambiguous Night Market stall 0");
         project.close().unwrap();
 
         let mut project = ProjectService::open(&root).unwrap();
@@ -631,8 +771,287 @@ mod tests {
         project.close().unwrap();
 
         let project = ProjectService::open(&root).unwrap();
-        assert!(lookup_error(&project).contains("missing or renamed Night Market stall 0"));
+        assert_eq!(
+            lookup_error(&project),
+            "missing or renamed Night Market stall 0"
+        );
         project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn definition_lookup_preserves_exact_duplicate_and_missing_name_errors() {
+        let (root, mut project) = repeated_project(1);
+        let preset = project
+            .document()
+            .definitions()
+            .iter()
+            .find(|definition| definition.name == "Market preset KITE")
+            .unwrap()
+            .clone();
+        project
+            .create_definition(preset.name.clone(), preset.assets.clone())
+            .unwrap();
+        assert_eq!(lookup_error(&project), "ambiguous market preset KITE");
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+
+        let (root, mut project) = repeated_project(1);
+        let preset = project
+            .document()
+            .definitions()
+            .iter()
+            .find(|definition| definition.name == "Market preset KITE")
+            .unwrap()
+            .clone();
+        let removed = project.remove_definition(preset.id).unwrap();
+        project
+            .restore_definition(SceneDefinition {
+                name: "Renamed preset".to_owned(),
+                ..removed
+            })
+            .unwrap();
+        assert_eq!(
+            lookup_error(&project),
+            "missing or renamed market preset KITE"
+        );
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn lookup_census_has_a_clone_positive_control() {
+        let (root, project) = repeated_project(1);
+        reset_lookup_census();
+        let _ = clone_body_for_census(project.objects().first().unwrap());
+        assert_eq!(lookup_census().body_copies, 1);
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn repeated_kit_lookup_census_preserves_the_simple_path_contract() {
+        const REPS: u32 = 64;
+        for kits in [1_usize, 4, 16, 64, 256] {
+            let (root, project) = repeated_project(kits);
+            let selected = Row::read(&project).unwrap().objects[EDIT];
+            reset_lookup_census();
+            let mut times = Vec::with_capacity(REPS as usize);
+            let (events, bytes, _) = crate::test_allocations::measure(REPS, || {
+                let started = std::time::Instant::now();
+                let row = Row::read(&project).unwrap();
+                times.push(started.elapsed().as_nanos());
+                assert_eq!(row.objects[EDIT], selected);
+                assert_ne!(row.presets[0], row.presets[1]);
+            });
+            let census = lookup_census();
+            assert_eq!(census.lookups, u64::from(REPS * (N as u32 + 2)));
+            assert_eq!(
+                census.comparisons,
+                (kits * (N * N + 4)) as u64 * u64::from(REPS)
+            );
+            assert_eq!(census.body_copies, 0);
+            times.sort_unstable();
+            let median = times[(REPS as usize * 50).div_ceil(100) - 1];
+            let p99 = times[(REPS as usize * 99).div_ceil(100) - 1];
+            println!(
+                "STORE_ART_LOOKUP kits={kits} selected={selected} reps={REPS} lookups={} comparisons={} body_copies={} alloc_events={events} alloc_bytes={bytes} median_ns={median} p99_ns={p99}",
+                census.lookups, census.comparisons, census.body_copies
+            );
+            project.close().unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn missing_and_corrupt_shared_art_diagnosis_names_users_without_mutating() {
+        let root = scratch();
+        create(&root, true).unwrap();
+        let project = ProjectService::open(&root).unwrap();
+        let definition = project
+            .document()
+            .definitions()
+            .iter()
+            .find(|definition| definition.name == "Market counter kit")
+            .unwrap();
+        let mesh = definition
+            .assets
+            .iter()
+            .find(|reference| reference.kind == AssetKind::StaticMesh)
+            .copied()
+            .unwrap();
+        let finish = definition
+            .assets
+            .iter()
+            .find(|reference| reference.kind == AssetKind::CookedTexture)
+            .copied()
+            .unwrap();
+        let definition_label = format!("{} (id {})", definition.name, definition.id);
+        let object_labels: Vec<String> = project
+            .objects()
+            .iter()
+            .filter(|object| object.name.starts_with("Market counter "))
+            .map(|object| format!("{} (id {})", object.name, object.id))
+            .collect();
+        project.close().unwrap();
+
+        std::fs::remove_file(root.join("assets").join(mesh.hash.hex())).unwrap();
+        std::fs::write(root.join("assets").join(finish.hash.hex()), b"tampered").unwrap();
+        let project = ProjectService::open(&root).unwrap();
+        let before = tree_snapshot(&root);
+        let diagnosis = marquee::diagnose_art(&project);
+        assert_eq!(
+            diagnosis.asset_reads,
+            project.document().asset_table().len()
+        );
+        assert_eq!(diagnosis.issues.len(), 2);
+        for (reference, expected_kind) in [
+            (mesh, marquee::ArtIssueKind::Missing),
+            (finish, marquee::ArtIssueKind::Corrupt),
+        ] {
+            let issue = diagnosis
+                .issues
+                .iter()
+                .find(|issue| issue.reference == reference)
+                .unwrap();
+            assert_eq!(issue.kind, expected_kind);
+            assert_eq!(issue.definitions, vec![definition_label.clone()]);
+            assert_eq!(issue.objects, object_labels);
+        }
+        let error = match marquee::read_with_diagnosis(&project) {
+            Ok(_) => panic!("damaged shared art was accepted"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("art diagnosis"), "{error}");
+        assert!(error.contains("Missing"), "{error}");
+        assert!(error.contains("Corrupt"), "{error}");
+        assert!(error.contains("Market counter kit"), "{error}");
+        assert!(error.contains("Market counter 0"), "{error}");
+        assert!(error.contains("Market counter 5"), "{error}");
+        assert_eq!(tree_snapshot(&root), before);
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn tree_snapshot(root: &std::path::Path) -> Vec<(String, String)> {
+        fn walk(
+            root: &std::path::Path,
+            directory: &std::path::Path,
+            rows: &mut Vec<(String, String)>,
+        ) {
+            let mut entries: Vec<_> = std::fs::read_dir(directory)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            for entry in entries {
+                let path = entry.path();
+                let relative = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                let file_type = entry.file_type().unwrap();
+                if file_type.is_symlink() {
+                    rows.push((
+                        relative,
+                        format!("symlink:{}", std::fs::read_link(path).unwrap().display()),
+                    ));
+                } else if file_type.is_dir() {
+                    rows.push((format!("{relative}/"), "directory".to_owned()));
+                    walk(root, &path, rows);
+                } else {
+                    rows.push((
+                        relative,
+                        engine_persist::hash::hash_object(&std::fs::read(path).unwrap()).hex(),
+                    ));
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        walk(root, root, &mut rows);
+        rows
+    }
+
+    #[test]
+    fn creation_faults_preserve_partial_evidence_and_refuse_retry() {
+        for furnished in [false, true] {
+            let mut witnessed = 0;
+            let mut completed = false;
+            for step in 1..=64 {
+                let root = scratch();
+                std::fs::create_dir(&root).unwrap();
+                let project = root.join("project");
+                match create_with_fault(&project, furnished, Some(step)) {
+                    Err(error) => {
+                        let message = error.to_string();
+                        assert!(
+                            message.starts_with("injected creation failure after step "),
+                            "step {step} failed before the injected boundary: {message}"
+                        );
+                        witnessed += 1;
+                        assert!(project.exists(), "step {step} left no partial evidence");
+                        std::fs::write(root.join("user-sentinel"), b"preserve me").unwrap();
+                        let before_retry = tree_snapshot(&root);
+                        assert!(create(&project, furnished).is_err());
+                        assert_eq!(
+                            tree_snapshot(&root),
+                            before_retry,
+                            "retry changed the partial project or user sentinel at step {step}"
+                        );
+                        std::fs::remove_dir_all(root).unwrap();
+                    }
+                    Ok(()) => {
+                        assert_eq!(step, witnessed + 1);
+                        let expected = 3 * N + 5 + if furnished { 18 } else { 0 };
+                        assert_eq!(witnessed, expected);
+                        std::fs::remove_dir_all(root).unwrap();
+                        completed = true;
+                        break;
+                    }
+                }
+            }
+            assert!(completed, "the fault matrix did not reach a clean control");
+        }
+    }
+
+    #[test]
+    fn creation_collisions_and_symlinks_are_never_overwritten() {
+        let root = scratch();
+        std::fs::create_dir(&root).unwrap();
+        let empty = root.join("empty-directory");
+        std::fs::create_dir(&empty).unwrap();
+        let nonempty = root.join("nonempty-directory");
+        std::fs::create_dir(&nonempty).unwrap();
+        std::fs::write(nonempty.join("user-work"), b"keep").unwrap();
+        let file = root.join("ordinary-file");
+        std::fs::write(&file, b"keep").unwrap();
+        for project in [&empty, &nonempty, &file] {
+            let before = tree_snapshot(&root);
+            assert!(create(project, true).is_err());
+            assert_eq!(tree_snapshot(&root), before);
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let target = root.join("symlink-target");
+            std::fs::create_dir(&target).unwrap();
+            std::fs::write(target.join("user-work"), b"keep").unwrap();
+            let link = root.join("project-symlink");
+            symlink(&target, &link).unwrap();
+            let before = tree_snapshot(&root);
+            assert!(create(&link, true).is_err());
+            assert_eq!(tree_snapshot(&root), before);
+
+            let dangling = root.join("dangling-symlink");
+            let missing = root.join("missing-target");
+            symlink(&missing, &dangling).unwrap();
+            let before = tree_snapshot(&root);
+            assert!(create(&dangling, true).is_err());
+            assert_eq!(tree_snapshot(&root), before);
+            assert!(!missing.exists());
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }
