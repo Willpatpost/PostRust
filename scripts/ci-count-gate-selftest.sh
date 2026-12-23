@@ -985,15 +985,15 @@ done
 # (desktop follow-up composed hop, 2026-12-21) g1 1286->1290 / Win 1280->1284;
 # heavy pass sum 1650->1654 in the SAME commit. Measured 1290/80/69 at 390fa3c3;
 # renderer shard/release 474/6/10 and all other families UNMOVED.
-# (hub-kind-fix candidate, 2026-12-23) Candidate HEAD/tree:
+# (hub-kind-fix, 2026-12-23) Historical topic identity (parent/pre-commit only):
 # 2d4c4efa97f46ffa36e8ea138b8bd4c99de73d2e /
 # a88212cb567f6c4fae8ed7c680013514a1a0afb6; formatted witness SHA-256
 # 144c8cb16b3d472a29221dd2b0075b39388cc0318f6cbee8a16e66c628d09da2.
-# Independent evidence:
-# campaign/evidence/integration-review/123-hub-counts-independent.log
-# and .exit = 0 (g1 1294/0/80/69, heavy 1658/0/101/103), plus
-# campaign/evidence/integration-review/127-hub-renderer-independent.log
-# and .exit = 0 (renderer debug/release 476/0/8/10, shard 2227/0/11/49).
+# Measured evidence is indexed in the EXTERNAL integration handoff supplied with
+# HUB-METADATA-PREP-001; no clean-clone evidence path is claimed.
+# Actuals: g1 1294/0/80/69, heavy 1658/0/101/103, plus
+# renderer debug/release 476/0/8/10 and shard 2227/0/11/49;
+# scope/fmt/Clippy/docs/dependency/count/diff gates exit 0.
 # Heavy-pass check and both message literals move 1654 -> 1658 (original kind
 # integrity +3 and HUB-M1 +1). Heavy ignored 101, results 103, shard
 # 2227/11/49, and target census 91 are unchanged. Windows g1 expected=1284
