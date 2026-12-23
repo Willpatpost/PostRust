@@ -1,10 +1,15 @@
 //! CPU geometry for the editor's reference room and placed meshes.
 
+#[cfg(test)]
+#[path = "asset_kind_integrity_tests.rs"]
+mod asset_kind_integrity_tests;
+
 use engine_renderer::SceneProgram;
 use engine_renderer::lit_mesh::LitVertex;
 
 use super::{ProjectService, admitted_mesh_source, gltf, viewport};
-use crate::app::scene::{AssetRef, SceneObject};
+use crate::app::scene::{AssetKind, AssetRef, SceneObject};
+use std::cmp::Ordering;
 
 /// The room and expanded imported triangles share a 64 MiB vertex budget.
 pub(super) const MAX_PREVIEW_VERTICES: usize = 64 * 1024 * 1024 / size_of::<LitVertex>();
@@ -14,17 +19,35 @@ pub(super) const MAX_PREVIEW_VERTICES: usize = 64 * 1024 * 1024 / size_of::<LitV
 /// of the M5 single-mesh placement (which addressed the first
 /// object alone). The references resolve from the object's own
 /// asset section UNION its instantiated definition's set (the
-/// shared-art shape), deduplicated by identity (an object naming
-/// the same asset both ways draws it once).
+/// shared-art shape), deduplicated by `(hash, kind)` (an object naming
+/// the same reference both ways draws it once).
 pub(super) struct Placement {
     pub(super) id: u64,
     pub(super) translation: [f32; 3],
     pub(super) references: Vec<AssetRef>,
 }
 
+/// The static-mesh pipeline's references in their existing canonical order.
+/// Other kinds remain in [`object_references`] for their typed consumers.
+pub(super) fn static_mesh_references(
+    references: &[AssetRef],
+) -> impl Iterator<Item = &AssetRef> + '_ {
+    references
+        .iter()
+        .filter(|reference| reference.kind == AssetKind::StaticMesh)
+}
+
+/// The asset table's `(hash, kind)` total order, single-sourced through
+/// the same wire discriminant as `SceneDocument::asset_table`.
+fn compare_asset_references(left: &AssetRef, right: &AssetRef) -> Ordering {
+    left.hash
+        .cmp(&right.hash)
+        .then_with(|| left.kind.discriminant().cmp(&right.kind.discriminant()))
+}
+
 /// Resolves one object's reference set — its own asset section plus
-/// its instantiated definition's, deduplicated by identity and kept
-/// in the canonical hash-ascending order (the union the placement
+/// its instantiated definition's, deduplicated by `(hash, kind)` and kept
+/// in the document asset table's canonical order (the union the placement
 /// draws; both sets are canonical, the merge is the decoder's own
 /// two-pointer shape, bounded by the per-object reference ceiling).
 pub(super) fn object_references(project: &ProjectService, object: &SceneObject) -> Vec<AssetRef> {
@@ -38,17 +61,17 @@ pub(super) fn object_references(project: &ProjectService, object: &SceneObject) 
     while left < own.len() || right < shared.len() {
         match (own.get(left), shared.get(right)) {
             (Some(own_ref), Some(shared_ref)) => {
-                match own_ref.hash.as_bytes().cmp(shared_ref.hash.as_bytes()) {
-                    std::cmp::Ordering::Less => {
+                match compare_asset_references(own_ref, shared_ref) {
+                    Ordering::Less => {
                         merged.push(*own_ref);
                         left += 1;
                     }
-                    std::cmp::Ordering::Greater => {
+                    Ordering::Greater => {
                         merged.push(*shared_ref);
                         right += 1;
                     }
-                    // The equal-hash pair: one identity draws once.
-                    std::cmp::Ordering::Equal => {
+                    // The equal `(hash, kind)` pair: one reference draws once.
+                    Ordering::Equal => {
                         merged.push(*own_ref);
                         left += 1;
                         right += 1;
@@ -91,6 +114,12 @@ pub(super) fn read_placed_mesh(
     project: &ProjectService,
     reference: &AssetRef,
 ) -> Result<SceneProgram, String> {
+    if reference.kind != AssetKind::StaticMesh {
+        return Err(format!(
+            "The placed mesh {} has observed kind {:?}; expected StaticMesh.",
+            reference.hash, reference.kind
+        ));
+    }
     let envelope = project
         .read_asset(reference)
         .map_err(|error| format!("The placed mesh is unusable. {error}"))?;
@@ -117,7 +146,7 @@ pub(super) fn composed_scene(
     let mut composed = viewport::room_description().into_program();
     checked_preview_vertices(0, composed.mesh.vertices.len(), limit)?;
     for placement in placements {
-        for reference in &placement.references {
+        for reference in static_mesh_references(&placement.references) {
             let mesh = read_placed_mesh(project, reference)?;
             merge_program(&mut composed, &mesh, placement.translation, limit)?;
         }
