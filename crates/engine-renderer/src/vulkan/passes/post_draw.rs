@@ -128,6 +128,28 @@ const _: () = assert!(
         == shader_layout_pins::POST_PARAMS_BLOOM_STRENGTH_OFFSET
 );
 
+/// Select the exact compiled post generation for a display transfer and filter.
+fn post_module_bytes(
+    transfer: crate::textures::DisplayTransfer,
+    filter: crate::post::PostFilter,
+) -> &'static [u8] {
+    use crate::{post::PostFilter, textures::DisplayTransfer};
+    match (transfer, filter) {
+        (DisplayTransfer::HardwareSrgbWrite, PostFilter::Native) => {
+            include_bytes!(concat!(env!("OUT_DIR"), "/post_srgb.spv"))
+        }
+        (DisplayTransfer::ShaderSrgbEncode, PostFilter::Native) => {
+            include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"))
+        }
+        (DisplayTransfer::HardwareSrgbWrite, PostFilter::SmoothEdges) => {
+            include_bytes!(concat!(env!("OUT_DIR"), "/post_smooth_srgb.spv"))
+        }
+        (DisplayTransfer::ShaderSrgbEncode, PostFilter::SmoothEdges) => {
+            include_bytes!(concat!(env!("OUT_DIR"), "/post_smooth.spv"))
+        }
+    }
+}
+
 /// One post frame's recording inputs — the same values the
 /// main-pass branch of `vulkan::render_frame` holds (the flat
 /// render_frame precedent: the frame flow owns them, the chain
@@ -1013,21 +1035,7 @@ impl PostResources {
                  outside it"
             ))
         })?;
-        use crate::{post::PostFilter, textures::DisplayTransfer};
-        let post_spv: &[u8] = match (transfer, ctx.post_filter) {
-            (DisplayTransfer::HardwareSrgbWrite, PostFilter::Native) => {
-                include_bytes!(concat!(env!("OUT_DIR"), "/post_srgb.spv"))
-            }
-            (DisplayTransfer::ShaderSrgbEncode, PostFilter::Native) => {
-                include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"))
-            }
-            (DisplayTransfer::HardwareSrgbWrite, PostFilter::SmoothEdges) => {
-                include_bytes!(concat!(env!("OUT_DIR"), "/post_smooth_srgb.spv"))
-            }
-            (DisplayTransfer::ShaderSrgbEncode, PostFilter::SmoothEdges) => {
-                include_bytes!(concat!(env!("OUT_DIR"), "/post_smooth.spv"))
-            }
-        };
+        let post_spv = post_module_bytes(transfer, ctx.post_filter);
         // L3g seam: as above.
         let post_module = super::create_shader_module(ctx, post_spv)?;
         let post_result = Self::fullscreen_pipeline(
@@ -2629,7 +2637,42 @@ impl PostTargets {
 
 #[cfg(test)]
 mod tests {
+    use super::post_module_bytes;
     use crate::config::FRAMES_IN_FLIGHT;
+    use crate::{post::PostFilter, textures::DisplayTransfer};
+
+    #[test]
+    fn post_module_selection_covers_every_transfer_and_filter() {
+        let cases = [
+            (
+                DisplayTransfer::HardwareSrgbWrite,
+                PostFilter::Native,
+                &include_bytes!(concat!(env!("OUT_DIR"), "/post_srgb.spv"))[..],
+            ),
+            (
+                DisplayTransfer::ShaderSrgbEncode,
+                PostFilter::Native,
+                &include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"))[..],
+            ),
+            (
+                DisplayTransfer::HardwareSrgbWrite,
+                PostFilter::SmoothEdges,
+                &include_bytes!(concat!(env!("OUT_DIR"), "/post_smooth_srgb.spv"))[..],
+            ),
+            (
+                DisplayTransfer::ShaderSrgbEncode,
+                PostFilter::SmoothEdges,
+                &include_bytes!(concat!(env!("OUT_DIR"), "/post_smooth.spv"))[..],
+            ),
+        ];
+        for (transfer, filter, expected) in cases {
+            assert_eq!(
+                post_module_bytes(transfer, filter),
+                expected,
+                "{transfer:?} / {filter:?}"
+            );
+        }
+    }
 
     /// THE B14/R5 ALIASING DECISION TABLE (device-free — the
     /// ownership rule the rig census verifies with live counters):
