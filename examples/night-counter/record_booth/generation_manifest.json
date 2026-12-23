@@ -1,9 +1,9 @@
 {
   "assets": {
     "orbit_booth.glb": {
-      "bytes": 79672,
-      "content_id": "sha256:7d0669a438c6ca2e484e78dc537a165c51664d9ef1ca5cc4ee8d5cb43c257671",
-      "sha256": "7d0669a438c6ca2e484e78dc537a165c51664d9ef1ca5cc4ee8d5cb43c257671"
+      "bytes": 81616,
+      "content_id": "sha256:bb91747a1d43b3b652e1e608e1969183b12147f70dbbce4655488e06402a2b15",
+      "sha256": "bb91747a1d43b3b652e1e608e1969183b12147f70dbbce4655488e06402a2b15"
     },
     "orbit_booth_mid.glb": {
       "bytes": 45992,
@@ -71,13 +71,13 @@
         ]
       },
       "covered_faces_omitted_at_emission": {},
-      "flat_vertex_bytes_per_placement": 101952,
-      "glb_bytes": 79672,
+      "flat_vertex_bytes_per_placement": 108480,
+      "glb_bytes": 81616,
       "group_triangles": {
         "cables": 96,
         "controls": 72,
         "display": 76,
-        "headphones": 276,
+        "headphones": 316,
         "record": 108,
         "shelf-backs": 144,
         "shell": 92,
@@ -88,13 +88,13 @@
         "sleeve-4": 2,
         "sleeve-5": 2,
         "sleeve-bin": 14,
-        "tonearm": 44,
+        "tonearm": 52,
         "turntable": 148
       },
-      "index_bytes": 6372,
-      "indexed_vertex_bytes": 72448,
-      "triangles": 1062,
-      "vertices": 2264
+      "index_bytes": 6780,
+      "indexed_vertex_bytes": 73984,
+      "triangles": 1130,
+      "vertices": 2312
     },
     "mid_distance": {
       "bounds": {
@@ -190,7 +190,7 @@
     "selection": "existing ProjectService active sign reference; no material schema",
     "trim_bytes_identical": true
   },
-  "source_sha256": "5a4d89e536274cabe025d461055f47f5a2bc6eff260a5e9c6a796ea704d069a1",
+  "source_sha256": "75d270009ce13e7e0964e42b88a08464abb181a6747d8bb8b2bc01c5472ff8a9",
   "uv": {
     "album_island_px": [
       128,

@@ -102,6 +102,34 @@ def integer_unit(v):
     return tuple(round(c * 1000 / length) for c in v)
 
 
+def polygon_uv(points, normal, left, right, top, bottom):
+    """Project a convex cap into its padded rect without dropping vertices.
+
+    Cyclic projected axes preserve the fan's orientation, with top-left UV area
+    opposing the geometric normal. The dominant normal axis is dropped. All
+    arithmetic uses fixed integer bounds followed by one deterministic division
+    per coordinate.
+    """
+    drop = max(range(3), key=lambda axis: abs(normal[axis]))
+    axes = ((drop + 1) % 3, (drop + 2) % 3)
+    ranges = []
+    for axis in axes:
+        low = min(point[axis] for point in points)
+        high = max(point[axis] for point in points)
+        assert high > low, f"degenerate cap projection on axis {axis}"
+        ranges.append((low, high))
+    uv = []
+    for point in points:
+        fractions = [
+            (point[axis] - low) / (high - low)
+            for axis, (low, high) in zip(axes, ranges)
+        ]
+        s = left + (right - left) * fractions[0]
+        t = bottom + (top - bottom) * fractions[1]
+        uv.append((s, t))
+    return uv
+
+
 class Mesh:
     def __init__(self, mid=False):
         self.mid = mid
@@ -114,29 +142,43 @@ class Mesh:
         if self.mid and cover is not None:
             self.omitted[f"{group}:{cover}"] += 1
             return
+        assert len(points) >= 3, f"face needs at least three points: {group}"
         u = sub(points[1], points[0])
         v = sub(points[-1], points[0])
-        normal = fixed_unit(cross(u, v))
+        normal_vector = cross(u, v)
+        normal = fixed_unit(normal_vector)
         x, y, w, h = rect
         left, right = x + padding, x + w - padding
         top, bottom = y + padding, y + h - padding
-        uv = [(left, bottom), (right, bottom), (right, top), (left, top)]
-        first = len(self.vertices)
+        if len(points) <= 4:
+            # Preserve the established triangle/quad bytes exactly.
+            uv = [(left, bottom), (right, bottom), (right, top), (left, top)][:len(points)]
+        else:
+            uv = polygon_uv(points, normal_vector, left, right, top, bottom)
+        assert len(uv) == len(points)
+        vertex_start = len(self.vertices)
+        index_start = len(self.indices)
         for point, (s, t) in zip(points, uv):
             self.vertices.append((
                 tuple(c / 1000 for c in point),
                 normal,
                 (s / SHEET_SIZE, t / SHEET_SIZE),
             ))
-        self.indices.extend((first, first + 1, first + 2))
-        if len(points) == 4:
-            self.indices.extend((first, first + 2, first + 3))
+        for i in range(1, len(points) - 1):
+            self.indices.extend((vertex_start, vertex_start + i, vertex_start + i + 1))
         self.records.append({
             "group": group,
             "cover": cover,
             "points": points,
-            "uv": uv[:len(points)],
+            "uv": uv,
             "normal": normal,
+            "rect": rect,
+            "padding": padding,
+            "vertex_start": vertex_start,
+            "vertex_end": len(self.vertices),
+            "index_start": index_start,
+            "index_end": len(self.indices),
+            "emitted_triangles": (len(self.indices) - index_start) // 3,
         })
 
     def front(self, x, y, z, w, h, rect, group, padding=TRIM_PADDING, cover=None):
@@ -568,7 +610,84 @@ def bounds(mesh):
     }
 
 
+def emission_report(mesh):
+    """Independently compare intended fans, actual indices and recorded counts."""
+    intended_groups = Counter()
+    actual_groups = Counter()
+    manifest_groups = Counter()
+    vertex_cursor = 0
+    index_cursor = 0
+    complete = True
+    for record in mesh.records:
+        group = record["group"]
+        count = len(record["points"])
+        intended = count - 2
+        actual = (record["index_end"] - record["index_start"]) // 3
+        recorded = record["emitted_triangles"]
+        intended_groups[group] += intended
+        actual_groups[group] += actual
+        manifest_groups[group] += recorded
+        complete &= record["vertex_start"] == vertex_cursor
+        complete &= record["index_start"] == index_cursor
+        complete &= record["vertex_end"] - record["vertex_start"] == count
+        complete &= len(record["uv"]) == count
+        x, y, w, h = record["rect"]
+        padding = record["padding"]
+        complete &= all(
+            x + padding <= s <= x + w - padding
+            and y + padding <= t <= y + h - padding
+            for s, t in record["uv"]
+        )
+        if count > 4:
+            area = 0
+            for i in range(1, count - 1):
+                a, b, c = record["uv"][0], record["uv"][i], record["uv"][i + 1]
+                area += ((b[0] - a[0]) * (c[1] - a[1])
+                         - (b[1] - a[1]) * (c[0] - a[0]))
+            drop = max(range(3), key=lambda axis: abs(record["normal"][axis]))
+            complete &= area * record["normal"][drop] < 0
+        complete &= actual == intended == recorded
+        expected = []
+        for i in range(1, count - 1):
+            expected.extend((
+                record["vertex_start"],
+                record["vertex_start"] + i,
+                record["vertex_start"] + i + 1,
+            ))
+        complete &= mesh.indices[record["index_start"]:record["index_end"]] == expected
+        vertex_cursor = record["vertex_end"]
+        index_cursor = record["index_end"]
+    intended = sum(intended_groups.values())
+    actual = len(mesh.indices) // 3
+    manifest = sum(manifest_groups.values())
+    actual_group_sum = sum(actual_groups.values())
+    complete &= vertex_cursor == len(mesh.vertices)
+    complete &= index_cursor == len(mesh.indices)
+    complete &= actual == actual_group_sum
+    complete &= intended == actual == manifest == actual_group_sum
+    return {
+        "intended_fan": intended,
+        "actual_emitted": actual,
+        "manifest_group_sum": manifest,
+        "actual_group_sum": actual_group_sum,
+        "missing_vs_intended": intended - actual,
+        "manifest_minus_actual": manifest - actual,
+        "polygonal_caps": sum(len(record["points"]) > 4 for record in mesh.records),
+        "intended_groups": dict(sorted(intended_groups.items())),
+        "actual_groups": dict(sorted(actual_groups.items())),
+        "manifest_groups": dict(sorted(manifest_groups.items())),
+        "complete": bool(complete),
+    }
+
+
+def validate_emission(mesh):
+    report = emission_report(mesh)
+    assert report["complete"], f"emission/manifest incompleteness: {report}"
+    return report
+
+
 def validate(mesh):
+    emission = validate_emission(mesh)
     assert len(mesh.vertices) < 65536, "the established importer's u16 index domain"
     assert len(mesh.indices) % 3 == 0
     for record in mesh.records:
@@ -593,12 +712,12 @@ def validate(mesh):
         for x, y, z in record["points"]:
             if 420 < z <= 1120 and 80 < y < 2280:
                 assert abs(x) >= 350, f"entrance obstruction {record['group']} at {(x, y, z)}"
+    return emission
 
 
-def geometry_summary(mesh, payload):
-    groups = Counter()
-    for record in mesh.records:
-        groups[record["group"]] += 1 if len(record["points"]) == 3 else 2
+def geometry_summary(mesh, payload, emission):
+    groups = emission["actual_groups"]
+    assert sum(groups.values()) == len(mesh.indices) // 3
     return {
         "vertices": len(mesh.vertices),
         "triangles": len(mesh.indices) // 3,
@@ -617,16 +736,22 @@ def generate():
     mid = Mesh(mid=True)
     full.build()
     mid.build()
-    validate(full)
-    validate(mid)
+    full_emission = validate(full)
+    mid_emission = validate(mid)
 
     def shell(mesh):
+        records = [record for record in mesh.records if record["group"] == "shell"]
+        assert sum(record["emitted_triangles"] for record in records) == 92
         return [
-            (record["points"], record["uv"])
-            for record in mesh.records if record["group"] == "shell"
+            (
+                record["points"], record["uv"],
+                mesh.vertices[record["vertex_start"]:record["vertex_end"]],
+                mesh.indices[record["index_start"]:record["index_end"]],
+            )
+            for record in records
         ]
 
-    assert shell(full) == shell(mid), "the explicit mid option changed the outer shell"
+    assert shell(full) == shell(mid), "the explicit mid option changed the emitted outer shell"
     full_glb, mid_glb = glb(full), glb(mid)
     sheet_a, sheet_b = sheet("A"), sheet("B")
     assert sheet_a[256 * SHEET_SIZE * 4:] == sheet_b[256 * SHEET_SIZE * 4:]
@@ -674,8 +799,8 @@ def generate():
             "selection": "existing ProjectService active sign reference; no material schema",
         },
         "geometry": {
-            "full": geometry_summary(full, full_glb),
-            "mid_distance": geometry_summary(mid, mid_glb),
+            "full": geometry_summary(full, full_glb, full_emission),
+            "mid_distance": geometry_summary(mid, mid_glb, mid_emission),
         },
         "assets": {
             name: {

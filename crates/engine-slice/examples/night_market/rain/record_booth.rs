@@ -55,7 +55,7 @@ impl Quality {
 
     pub fn triangles(self) -> u32 {
         match self {
-            Self::Full => 1062,
+            Self::Full => 1130,
             Self::MidDistance => 622,
         }
     }
