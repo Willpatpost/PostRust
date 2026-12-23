@@ -37,4 +37,14 @@ The importer runs once per scene load. The example expands the index
 stream into the street's flat draw list in placement order. Six placements
 share a single material and texture. Their translated vertices still take
 space six times. This is a fixed five-shop composition, with no claim of
-GPU instancing, live asset editing or production streaming.
+GPU instancing or production streaming. `--indexed` packs repeated panel
+corners after placement. `--cull` includes that step.
+
+With `--new-marquee DIR` the example writes one shared kit definition
+and six objects. Their translations drive the counters and baked stool
+shading. Preserve object names and the shared definition. Keep each
+upright and unparented with unit scale, within 3 cm of its original X,
+at Y = 0 and Z between 0 and 20 cm. Use `--marquee --rain DIR` to
+read these objects and the cinema art from storage. The example maps
+the two finishes by food lot. The general editor imports neutral mesh
+geometry and does not interpret the example's trim mapping.

@@ -11734,3 +11734,143 @@ textures. All 62 measurement and project commands exited 0.
 The detailed street has 66,784 triangles in 10 draws versus 49,566
 in 9. These results cover a single resident street and a fixed walk.
 They do not establish a production hardware floor or a city-scale budget.
+
+## Marquee
+
+Measured implementation `106dceb60e3f1781db7c73966301d6cb414dc759`,
+tree `83bce02a3967c0494cc9c3d4343a954cf84d76a3`, Windows x64. Commands
+in this section exited 0 except the named negative controls. The earlier
+pavement and Night Counter entries describe their original snapshots.
+
+### Admission and authoring
+
+One checked immutable borrow now covers the Vulkan resource build.
+The public owned snapshot remains available. The old path built and
+discarded a snapshot twice. A borrow retains the checked primitive table
+and prevents mutations until upload. This avoids copying texture planes,
+cooked mips and the index stream for validation. The existing refusal
+order and the post-submit quarantine remain in place.
+
+`cargo test --release --locked -p engine-slice --example night_market -- --include-ignored --test-threads=1 --nocapture`
+passed 17 tests. Five warmups and 100 timed calls per case, nearest ranks
+50 and 99. The validation comparison measures one call on a prebuilt
+compact indexed scene, excluding project load, source construction and
+device work. Baseline uses the same measurement function with
+`admit().map(drop)` on renderer `efcd1b34` (tree
+`975b7226bb2811335e3450119dd083b406baccdf` plus the example measurement
+harness, filter `measure_scene_validation -- --ignored --nocapture`).
+Allocation peaks are thread-local requested bytes during that call.
+
+| Street | Previous peak B | Borrowed peak B | Prior p50 / p99 µs | Borrowed p50 / p99 µs |
+| --- | ---: | ---: | ---: | ---: |
+| After Rain | 8,149,892 | 540 | 1051 / 1197 | 114 / 167 |
+| Shops | 8,953,972 | 600 | 1230 / 1310 | 155 / 179 |
+
+The one-draw control with 4, 65,536 and 65,540 packed vertices used two
+allocations totalling 60 B each run. Scanning the vertices and indices
+still takes work proportional to their count. Requesting an owned
+snapshot on Shops still peaked at 8,152,124 B.
+
+The editor and generator now share `gltf::import_for_store` and
+`admitted_mesh_source`. Raw GLB registration was refused by the store
+during development. Keep the existing tagged source identity and run the
+real importer before registration. `--new-marquee DIR` writes six object
+placements sharing one static mesh and one cooked finish, plus a cooked
+cinema sheet through the sign service. The layout and trim interpretation
+belong to the example. No schema, fingerprint, sampler default, dependency
+or retention policy change. The test covers reopen, undo, redo, moved
+contact shading and corrupted source refusal. Use a fresh directory.
+Creation consists of multiple writes and an interrupted run may leave a
+partial project.
+
+### Geometry and filter choices
+
+`--indexed` combines only adjacent ABC, ACD triangles inside a draw
+when both repeated corners match in all 32 bytes. The uploaded buffers
+must shrink. Host vector capacity is retained. The table below compares
+in-place packing with the existing exact global indexer. The global
+timer builds only the vertex and index buffers. Pair timing includes
+draw metadata. Source cloning is outside both. The general method saves
+a few more bytes, at higher construction cost here.
+
+| Scene | Flat B | Pairs B | General B | Pairs p50 / p99 µs | General p50 / p99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| After Rain | 4,758,336 | 3,767,016 | 3,759,400 | 235 / 276 | 8670 / 9521 |
+| Shops | 6,411,264 | 5,107,840 | 5,070,656 | 290 / 400 | 10403 / 12331 |
+
+`--cull` includes packing. Static groups use the actual referenced
+positions. Rebuild after geometry changes. The existing planner scans
+groups per view. For eight Marquee cameras the CPU plans covered
+1,602,960 possible index positions per camera set. The two entries in each
+cell are camera and mirror. Material ranges are planner output before
+pass-specific role clipping. Four repeated sweeps allocated zero bytes
+after warmup.
+
+| Maximum triangles | Groups | Positions kept | Material ranges |
+| ---: | ---: | ---: | ---: |
+| 64 | 1053 | 558444 / 472974 | 231 / 252 |
+| 256 | 271 | 660594 / 582222 | 143 / 145 |
+| 1024 | 75 | 857202 / 789582 | 86 / 78 |
+
+Use 1024 for this example to keep range counts near the 88 whole ranges
+while skipping off-camera geometry. This is a fixed block, with six
+copies of the placed vertices. It does not establish world streaming,
+hardware instancing or population-independent culling.
+
+`Renderer::new_with_post_filter` selects an optional five-fetch diagonal
+edge blend at pipeline construction. `Renderer::new` keeps the native
+path. Fine detail may soften. No history buffer or new render pass.
+The two additional display-transfer variants bring the measured corpus
+to 22 modules, 42 entry points and 49 authored shader files. The original
+20 SPIR-V pins held. The two new digests came from the in-tree compiler
+after `spirv-val --target-env vulkan1.0` on each new module, with no
+naga qualification claimed. `cargo test --locked -p engine-wgslc` and
+`cargo test --locked -p engine-renderer` cover the manifests, transfer
+wiring, deterministic emission and pins. The latter also passed on
+`cfc73933` (tree `89242268ec0620e6192eab26dd3a8baefb2372d4`).
+On both desktop adapters the 121×75 CPU oracle had a worst error of
+1/255, with 14 native pixels outside the filtered tolerance
+(`cargo test --locked -p engine-slice --test render_post post_discriminator_asymmetric -- --ignored --nocapture`).
+Only the negotiated surface was physically exercised.
+
+### Desktop comparisons
+
+Build with `cargo build --release --locked -p engine-slice --bin engine-slice --example night_market`.
+Select one ICD per process with `VK_DRIVER_FILES`, an empty
+`VK_IMPLICIT_LAYER_PATH` directory and the Windows SDL driver. Run
+`night_market [options] --check-rain NEW_DIR` with validation, then
+`--new-marquee PROJECT` and `[options] --capture-rain PROJECT NEW_DIR`.
+Switch the printed object to PULSE and back to KITE through
+`engine-slice --app bind-sign PROJECT OBJECT HASH`. Timings use
+`[options] --bench-rain` without validation or capture. Set
+`NIGHT_MARKET_SAMPLES` to a separate empty directory for each run.
+
+Same-driver PPM equality passed 62/62 pairs per adapter. Nine views
+each compare flat vs indexed After Rain and compact Shops. Eleven each
+compare flat vs indexed Marquee, indexed vs culled, culled vs reopened
+and reopened vs restored. Switching the sign changed six views including
+the kiosk. All nine compact Shops views changed with the filter.
+Every capture checked the wet return. No manual keyboard session or
+cross-driver pixel identity is implied.
+
+Five rotating trials per mode, 1280×720, 48 warmup and 480 recorded
+frames per dry and wet leg, 48,000 recorded frames total. Each cell is
+wet GPU milliseconds at nearest-rank median / p99 over 2,400 samples.
+All rows use compact pavement. Desktop activity was not isolated and
+a local build could overlap the last RTX trial. Small differences should
+be rechecked before tuning defaults.
+
+| Options | Integrated Radeon 2.0.353 | RTX 5070 Ti 621.47 |
+| --- | ---: | ---: |
+| Shops | 3.00628 / 3.28504 | 0.06458 / 0.07805 |
+| Shops indexed | 2.97704 / 3.24664 | 0.06448 / 0.07818 |
+| Shops indexed smooth | 3.06160 / 3.35456 | 0.06749 / 0.08093 |
+| Marquee indexed smooth | 3.08260 / 3.36076 | 0.06778 / 0.08010 |
+| Marquee culled smooth | 3.05252 / 3.35928 | 0.07085 / 0.08166 |
+
+Culling moved the two medians in opposite directions. Leave these
+switches opt-in. Marquee drew from 66,790 authored triangles, 11
+materials and 5,108,296 packed buffer bytes. The measured texture
+allocation was 11,276,288 B on Radeon and 11,316,224 B on RTX.
+These results cover this scene and walk only. They exclude game
+simulation, large-city streaming and a general hardware tier verdict.

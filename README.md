@@ -155,6 +155,24 @@ commuter. Add `--shops` before an After Rain command for the
 rainwear. Combine with `--compact-road` in either order.
 This standalone Vulkan example uses a bounded camera and keeps all five lots resident.
 
+Try **Marquee** for a furnished block with three original Luna Cinema prints.
+Press **5** for the double bill and **6** for the mountain poster. The first
+command below needs no project. The next two create and reopen one with
+six shared counters, a mesh, cooked finishes and the poster sheet. Use
+an unused directory. Tab switches and saves the KITE / PULSE sign.
+
+```sh
+cargo run --locked --release -p engine-slice --example night_market -- --marquee --compact-road --cull --smooth --rain
+cargo run --locked --release -p engine-slice --example night_market -- --new-marquee luna
+cargo run --locked --release -p engine-slice --example night_market -- --marquee --compact-road --cull --smooth --rain luna
+```
+
+All switches precede the After Rain command. `--marquee` includes `--shops`.
+`--indexed` packs exact triangle pairs. `--cull` includes indexing and
+plans the camera and mirror separately. `--smooth` filters diagonal steps
+before HDR composition and can soften small features. Leave it off for
+native pixels. See [measurements and limits](docs/engineering-excellence/DECISIONS.md#marquee).
+
 ```sh
 cargo run --locked --release -p engine-slice --example night_market
 cargo run --locked --release -p engine-slice --example night_market -- --check market-captures
