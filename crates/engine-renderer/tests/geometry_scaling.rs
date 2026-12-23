@@ -1096,6 +1096,133 @@ fn tangent_bounds_survive_and_warm_plan_scratch_is_allocation_free() {
     assert_eq!(measured.live_end, 0);
 }
 
+/// Direct transcription of the archived base comparison at `5b3bdc9891`,
+/// before the scale-aware allowance existed. This is the policy oracle for
+/// indeterminate inputs; it is not a new cull-on-NaN rule.
+fn archived_base_aabb_intersects(bounds: &SceneBounds, frustum: &FrustumPlanes) -> bool {
+    for plane in frustum.planes() {
+        let support = [
+            if plane[0] >= 0.0 {
+                bounds.max[0]
+            } else {
+                bounds.min[0]
+            },
+            if plane[1] >= 0.0 {
+                bounds.max[1]
+            } else {
+                bounds.min[1]
+            },
+            if plane[2] >= 0.0 {
+                bounds.max[2]
+            } else {
+                bounds.min[2]
+            },
+        ];
+        let distance =
+            plane[0] * support[0] + plane[1] * support[1] + plane[2] * support[2] + plane[3];
+        if distance < 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn finite_overflow_fallback_matches_documented_base_policy() {
+    let mut matrix = [[0.0_f32; 4]; 4];
+    // Exact reviewer values: -9.999998666165212e37 and 9.999999680285692e37.
+    matrix[0][0] = f32::from_bits(0xfe96_7698);
+    matrix[0][3] = f32::from_bits(0x7e96_7699);
+    matrix[3][3] = 1.0;
+    let bounds = SceneBounds {
+        min: [-2.0e6, -1.0, -1.0],
+        max: [-1.0e6, 1.0, 1.0],
+    };
+    assert!(matrix.iter().flatten().all(|value| value.is_finite()));
+    assert!(
+        bounds
+            .min
+            .iter()
+            .chain(bounds.max.iter())
+            .all(|value| value.is_finite())
+    );
+    let frustum = FrustumPlanes::from_view_proj(&matrix);
+    println!("GEOMETRY_FINITE_CANCELLATION planes={:?}", frustum.planes());
+    let base = archived_base_aabb_intersects(&bounds, &frustum);
+    let candidate = aabb_intersects_frustum(&bounds, &frustum);
+    println!("GEOMETRY_FINITE_CANCELLATION base={base} candidate={candidate}");
+    assert!(
+        !base,
+        "the archived base culls the finite negative distance"
+    );
+    assert_eq!(
+        candidate, base,
+        "the fallback must restore the archived base-cull result"
+    );
+
+    // A second finite input overflows the rounded products themselves. The
+    // last-resort decision must remain the archived sign test, not retain-all.
+    let mut product_overflow = [[0.0_f32; 4]; 4];
+    product_overflow[0][0] = 1.0e38;
+    product_overflow[3][3] = 1.0;
+    let product_bounds = SceneBounds {
+        min: [1.0e38, -1.0, -1.0],
+        max: [2.0e38, 1.0, 1.0],
+    };
+    assert!(
+        product_overflow
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+    );
+    assert!(
+        product_bounds
+            .min
+            .iter()
+            .chain(product_bounds.max.iter())
+            .all(|value| value.is_finite())
+    );
+    let frustum = FrustumPlanes::from_view_proj(&product_overflow);
+    println!("GEOMETRY_PRODUCT_OVERFLOW planes={:?}", frustum.planes());
+    let base = archived_base_aabb_intersects(&product_bounds, &frustum);
+    let candidate = aabb_intersects_frustum(&product_bounds, &frustum);
+    println!("GEOMETRY_PRODUCT_OVERFLOW base={base} candidate={candidate}");
+    assert!(!base, "the archived base culls the product-overflow case");
+    assert_eq!(
+        candidate, base,
+        "product overflow must preserve the archived culling decision"
+    );
+
+    // Finite matrix entries can also produce an indeterminate NaN distance.
+    // The archived base retains it; the candidate must preserve that policy
+    // explicitly rather than introducing a silent cull-on-NaN change.
+    let mut indeterminate = [[0.0_f32; 4]; 4];
+    indeterminate[0][0] = f32::MAX;
+    indeterminate[0][3] = f32::MAX;
+    indeterminate[3][0] = f32::MAX;
+    indeterminate[3][3] = f32::MAX;
+    let indeterminate_bounds = SceneBounds {
+        min: [-1.0, -1.0, -1.0],
+        max: [-1.0, 1.0, 1.0],
+    };
+    assert!(
+        indeterminate
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+    );
+    let frustum = FrustumPlanes::from_view_proj(&indeterminate);
+    println!("GEOMETRY_INDETERMINATE planes={:?}", frustum.planes());
+    let base = archived_base_aabb_intersects(&indeterminate_bounds, &frustum);
+    let candidate = aabb_intersects_frustum(&indeterminate_bounds, &frustum);
+    println!("GEOMETRY_INDETERMINATE base={base} candidate={candidate}");
+    assert!(base, "the archived base retains the indeterminate input");
+    assert_eq!(
+        candidate, base,
+        "NaN must preserve the archived retain policy, not silently cull"
+    );
+}
+
 #[test]
 #[ignore = "release timing; decoded-input creation is outside every sample"]
 fn measure_conversion_representations() {
