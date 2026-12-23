@@ -76,6 +76,34 @@ fn clone_body_for_census<T: Clone>(value: &T) -> T {
     value.clone()
 }
 
+#[cfg(test)]
+thread_local! {
+    static LOOKUP_CLONE_MUTATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn lookup_clone_mutation() -> bool {
+    LOOKUP_CLONE_MUTATION.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+struct LookupCloneMutationGuard;
+
+#[cfg(test)]
+impl LookupCloneMutationGuard {
+    fn arm() -> Self {
+        LOOKUP_CLONE_MUTATION.with(|armed| armed.set(true));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for LookupCloneMutationGuard {
+    fn drop(&mut self) {
+        LOOKUP_CLONE_MUTATION.with(|armed| armed.set(false));
+    }
+}
+
 #[derive(Default)]
 struct CreationFault {
     step: usize,
@@ -180,10 +208,14 @@ impl Row {
                 .objects()
                 .iter()
                 .filter(|o| names_equal(&o.name, &name));
-            *object = matches
+            let matched = matches
                 .next()
-                .ok_or_else(|| format!("missing or renamed Night Market stall {lot}"))?
-                .id;
+                .ok_or_else(|| format!("missing or renamed Night Market stall {lot}"))?;
+            #[cfg(test)]
+            if lookup_clone_mutation() {
+                let _ = clone_body_for_census(matched);
+            }
+            *object = matched.id;
             if matches.next().is_some() {
                 return Err(format!("ambiguous Night Market stall {lot}").into());
             }
@@ -197,12 +229,14 @@ impl Row {
                 .definitions()
                 .iter()
                 .filter(|d| names_equal(&d.name, &name));
-            let [asset] = matches
+            let matched = matches
                 .next()
-                .ok_or_else(|| format!("missing or renamed market preset {face}"))?
-                .assets
-                .as_slice()
-            else {
+                .ok_or_else(|| format!("missing or renamed market preset {face}"))?;
+            #[cfg(test)]
+            if lookup_clone_mutation() {
+                let _ = clone_body_for_census(matched);
+            }
+            let [asset] = matched.assets.as_slice() else {
                 return Err("expected one sign per preset".into());
             };
             if matches.next().is_some() {
@@ -825,6 +859,38 @@ mod tests {
         reset_lookup_census();
         let _ = clone_body_for_census(project.objects().first().unwrap());
         assert_eq!(lookup_census().body_copies, 1);
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn row_read_clone_mutation_is_counted_and_restored() {
+        let (root, project) = repeated_project(1);
+        let selected = project
+            .objects()
+            .iter()
+            .find(|object| object.name == "Night Market stall 2")
+            .unwrap()
+            .id;
+        reset_lookup_census();
+        let mutated = {
+            let _guard = LookupCloneMutationGuard::arm();
+            let row = Row::read(&project).unwrap();
+            assert_eq!(row.objects[EDIT], selected);
+            lookup_census()
+        };
+        assert_eq!(mutated.lookups, (N + 2) as u64);
+        assert_eq!(mutated.comparisons, (N * N + 4) as u64);
+        assert_eq!(mutated.body_copies, (N + 2) as u64);
+
+        reset_lookup_census();
+        let restored = {
+            let _ = Row::read(&project).unwrap();
+            lookup_census()
+        };
+        assert_eq!(restored.lookups, mutated.lookups);
+        assert_eq!(restored.comparisons, mutated.comparisons);
+        assert_eq!(restored.body_copies, 0);
         project.close().unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
