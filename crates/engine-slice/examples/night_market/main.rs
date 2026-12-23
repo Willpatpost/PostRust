@@ -138,6 +138,7 @@ enum Look {
         road: rain::Road,
         shops: bool,
         indexed: bool,
+        filter: engine_renderer::post::PostFilter,
     },
 }
 
@@ -153,6 +154,7 @@ impl Look {
                 road,
                 shops,
                 indexed,
+                ..
             } => {
                 let mut scene = rain::dress(scene, road, shops);
                 if indexed {
@@ -162,46 +164,82 @@ impl Look {
             }
         }
     }
+
+    fn filter(self) -> engine_renderer::post::PostFilter {
+        match self {
+            Self::Original => engine_renderer::post::PostFilter::Native,
+            Self::AfterRain { filter, .. } => filter,
+        }
+    }
+
+    fn parse(args: &[String]) -> Result<(Self, &[String]), String> {
+        let (mut compact, mut shops, mut indexed, mut smooth) = (false, false, false, false);
+        let mut input = args;
+        while let Some((arg, rest)) = input.split_first() {
+            let selected = match arg.as_str() {
+                "--compact-road" => &mut compact,
+                "--shops" => &mut shops,
+                "--indexed" => &mut indexed,
+                "--smooth" => &mut smooth,
+                _ => break,
+            };
+            if *selected {
+                return Err(format!("repeated option {arg}"));
+            }
+            *selected = true;
+            input = rest;
+        }
+        if input.iter().skip(1).any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--compact-road" | "--shops" | "--indexed" | "--smooth"
+            )
+        }) {
+            return Err("After Rain options must precede the command".into());
+        }
+        let look = match input.first().map(String::as_str) {
+            Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => {
+                Self::AfterRain {
+                    indexed,
+                    shops,
+                    filter: if smooth {
+                        engine_renderer::post::PostFilter::SmoothEdges
+                    } else {
+                        engine_renderer::post::PostFilter::Native
+                    },
+                    road: if compact {
+                        rain::Road::Compact
+                    } else {
+                        rain::Road::Full
+                    },
+                }
+            }
+            _ if input.len() != args.len() => {
+                return Err("Street options require an After Rain mode".into());
+            }
+            _ => Self::Original,
+        };
+        Ok((look, input))
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut input = std::env::args().skip(1).peekable();
-    let (mut compact, mut shops) = (false, false);
-    let mut indexed = false;
-    while let Some(arg) = input.peek() {
-        match arg.as_str() {
-            "--compact-road" if !compact => compact = true,
-            "--shops" if !shops => shops = true,
-            "--indexed" if !indexed => indexed = true,
-            "--compact-road" | "--shops" | "--indexed" => {
-                return Err(format!("repeated option {arg}").into());
-            }
-            _ => break,
+    let input: Vec<_> = std::env::args().skip(1).collect();
+    let (look, args) = Look::parse(&input)?;
+    let shops = look.shops();
+    let compact = matches!(
+        look,
+        Look::AfterRain {
+            road: rain::Road::Compact,
+            ..
         }
-        input.next();
-    }
-    let args: Vec<_> = input.collect();
-    let look = match args.first().map(String::as_str) {
-        Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => Look::AfterRain {
-            indexed,
-            shops,
-            road: if compact {
-                rain::Road::Compact
-            } else {
-                rain::Road::Full
-            },
-        },
-        _ if compact || shops || indexed => {
-            return Err("--shops, --indexed and --compact-road require an After Rain mode".into());
-        }
-        _ => Look::Original,
-    };
+    );
     #[cfg(feature = "sqlite")]
     let mut capture_output = None;
     #[cfg(feature = "sqlite")]
     let mut district_request = None;
     #[cfg(feature = "sqlite")]
-    let project_path = match args.as_slice() {
+    let project_path = match args {
         [flag, dir] if flag == "--new-market" => return project::create(dir.as_ref()),
         [flag, dir] if flag == "--project" || flag == "--rain" => {
             Some(std::path::PathBuf::from(dir))
@@ -238,7 +276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => None,
     };
-    let validation = match args.as_slice() {
+    let validation = match args {
         #[cfg(feature = "sqlite")]
         [flag, _] if flag == "--project" || flag == "--rain" => ValidationPreference::Auto,
         #[cfg(feature = "sqlite")]
@@ -262,6 +300,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
             );
             println!("--indexed               pack repeated quad corners in After Rain");
+            println!("--smooth                soften diagonal steps in the HDR image");
             if args != ["--help"] {
                 std::process::exit(2);
             }
@@ -316,8 +355,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let scene = market::program(look.shops());
     #[cfg(feature = "sqlite")]
     let district_scene = district_request.as_ref().map(|_| scene.clone());
-    let mut renderer = open_renderer(&app, validation, look.apply(scene))?;
-    match args.as_slice() {
+    let mut renderer = open_renderer(&app, validation, look.apply(scene), look.filter())?;
+    match args {
         #[cfg(feature = "sqlite")]
         [flag, _] if flag == "--district" => {
             let (root, rows, objects) = district_request.as_ref().unwrap();
@@ -382,14 +421,17 @@ fn open_renderer(
     app: &ShellApp,
     validation: ValidationPreference,
     scene: engine_renderer::SceneProgram,
+    filter: engine_renderer::post::PostFilter,
 ) -> Result<Renderer, engine_renderer::RendererError> {
-    let mut renderer = Renderer::new(
+    let mut renderer = Renderer::new_with_post_filter(
         app.window(),
         RenderConfig {
             validation,
             ..Default::default()
         },
+        filter,
     )?;
+    println!("post_filter={filter:?}");
     let vertices = scene.mesh.vertices.len();
     let (elements, index_bytes) = scene.indexed.as_ref().map_or((vertices, 0), |i| {
         (i.stream.len() as usize, i.stream.byte_len())
@@ -408,4 +450,47 @@ fn open_renderer(
     renderer.attach_program_experimental(scene, ExperimentalScenePolicy::PerMaterialSamplers)?;
     println!("texture_bytes={}", renderer.allocations().texture_bytes);
     Ok(renderer)
+}
+
+#[cfg(test)]
+mod options {
+    use super::*;
+    use engine_renderer::post::PostFilter;
+
+    #[test]
+    fn street_options_compose_and_never_become_project_paths() {
+        let mut flags = ["--smooth", "--indexed", "--compact-road", "--shops"];
+        for _ in 0..flags.len() {
+            let mut args = flags.map(String::from).to_vec();
+            args.extend(["--capture-rain", "project", "output"].map(String::from));
+            let (look, command) = Look::parse(&args).unwrap();
+            assert_eq!(command, ["--capture-rain", "project", "output"]);
+            assert!(matches!(
+                look,
+                Look::AfterRain {
+                    shops: true,
+                    indexed: true,
+                    road: rain::Road::Compact,
+                    filter: PostFilter::SmoothEdges
+                }
+            ));
+            let flag = flags[0];
+            for invalid in [
+                vec![flag, flag, "--rain"],
+                vec!["--new-market", flag],
+                vec![flag, "--check", "out"],
+                vec!["--rain", flag],
+            ] {
+                assert!(
+                    Look::parse(&invalid.into_iter().map(String::from).collect::<Vec<_>>())
+                        .is_err()
+                );
+            }
+            flags.rotate_left(1);
+        }
+        assert_eq!(
+            Look::parse(&["--rain".into()]).unwrap().0.filter(),
+            PostFilter::Native
+        );
+    }
 }

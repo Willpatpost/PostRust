@@ -1,5 +1,5 @@
-//! The corpus acceptance test: every file in the renderer's 43-file
-//! WGSL corpus is exercised through the 20 modules build.rs emits.
+//! The corpus acceptance test: every file in the renderer's 49-file
+//! WGSL corpus is exercised through the 22 modules build.rs emits.
 //! The `// @core:` composition is reproduced byte-for-byte from
 //! build.rs's splice; the frontend sees only composed text.
 
@@ -25,6 +25,8 @@ const VARIANTS: &[&str] = &[
     "lit_scene_shadowed.wgsl",
     "post.wgsl",
     "post_srgb.wgsl",
+    "post_smooth.wgsl",
+    "post_smooth_srgb.wgsl",
     "instanced_proxy_skinned.wgsl",
     "instanced_proxy_skinned_shadowed.wgsl",
     "instanced_proxy_shadowed.wgsl",
@@ -112,17 +114,16 @@ fn every_corpus_module_parses_and_typechecks() {
             failures.join("\n")
         );
     }
-    assert_eq!(modules, 20, "build.rs emits 20 modules");
-    assert_eq!(entry_points, 38, "the composed corpus has 38 entry points");
+    assert_eq!(modules, 22, "build.rs emits 22 modules");
+    assert_eq!(entry_points, 42, "the composed corpus has 42 entry points");
 
-    // Every one of the 43 authored files was consumed: 9 direct, 11
-    // variant shells, and the 23 core fragments through the splice.
+    // Nine direct shaders, thirteen variant shells and 27 shared fragments.
     let mut all = Vec::new();
     all_wgsl_files(&dir, &mut all);
     all.sort();
     exercised.sort();
     exercised.dedup();
-    assert_eq!(all.len(), 43, "the corpus is frozen at 43 files");
+    assert_eq!(all.len(), 49, "the corpus is frozen at 49 files");
     assert_eq!(exercised, all, "every corpus file must be exercised");
 }
 

@@ -35,9 +35,8 @@
 //! exact stream the pre-S5 monolithic sources held (the migration
 //! verified every variant round-trips byte-identically), so the
 //! emitted SPIR-V is byte-identical through the same emitter.
-//! Static specialization is untouched: the emitted module set and
-//! every `out_name` are unchanged (pipeline assembly never knows), one
-//! specialized .spv per variant, zero runtime branching. Every
+//! Each variant has its own SPIR-V output. The post pipeline picks
+//! its display transfer and optional edge filter once at creation. Every
 //! composed source is dumped to `OUT_DIR/composed/<variant>.wgsl` —
 //! always inspectable, greppable, diffable (the design's debug-dump
 //! requirement, always on rather than behind an env var).
@@ -136,6 +135,8 @@ fn main() {
     // cross-variant `agreed` discipline).
     compile_wgsl_composed("post.wgsl", "post.spv", &mut pins);
     compile_wgsl_composed("post_srgb.wgsl", "post_srgb.spv", &mut pins);
+    compile_wgsl_composed("post_smooth.wgsl", "post_smooth.spv", &mut pins);
+    compile_wgsl_composed("post_smooth_srgb.wgsl", "post_smooth_srgb.spv", &mut pins);
     // The Era-1 package 6 bloom chain (see docs/CYCLE6-ERA1-BRIEF.md,
     // swept 2026-11-28, recoverable at `ba46501`):
     // the bright-passed 1/4 downsample + the separable blur feeding
@@ -320,10 +321,7 @@ struct LayoutPins {
     frame_params_shadowed: Vec<(&'static str, StructPin)>,
     material_params: Vec<(&'static str, StructPin)>,
     light_matrix: Vec<(&'static str, StructPin)>,
-    /// §3.3 (the sRGB post generation): the post pair's PostParams —
-    /// the uniform block BOTH generations bind (the shared body), so
-    /// the two shells' pins must agree exactly (the cross-generation
-    /// form of the cross-variant `agreed` check).
+    /// Both display transfers share one uniform layout across filters.
     post_params: Vec<(&'static str, StructPin)>,
 }
 
@@ -363,11 +361,8 @@ impl LayoutPins {
         );
         let material = agreed(&self.material_params, "MaterialParams", 6);
         let light = agreed(&self.light_matrix, "LightMatrix", 3);
-        // §3.3: the post pair's PostParams — exactly the two post
-        // generations, and their layouts identical (the shared
-        // uniform contract; the host mirror in post_draw.rs asserts
-        // against the emitted constants).
-        let post = agreed(&self.post_params, "PostParams", 2);
+        // Both filters on each of the two presentation targets.
+        let post = agreed(&self.post_params, "PostParams", 4);
         // The prefix invariant (the design's "the unshadowed shader
         // reads only the block's 112-byte prefix"): the shadowed
         // block's base members must pin-identically to the plain
@@ -460,8 +455,8 @@ impl LayoutPins {
             ));
         }
         file.push_str(&format!(
-            "// PostParams (the post pair's binding 3 — the shared uniform contract,\n\
-             // §3.3: both generations pin-identically) — agreed across: {}.\n",
+            "// PostParams (the post variants' binding 3 — the shared uniform contract,\n\
+             // §3.3: all four variants pin identically) — agreed across: {}.\n",
             variants(&self.post_params)
         ));
         file.push_str(&format!(

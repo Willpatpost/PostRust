@@ -473,6 +473,24 @@ fn the_no_encode_post_generation_exists_and_differs() {
         encode_spv, no_encode_spv,
         "the two post generations are distinct compiles"
     );
+    for (native, smooth) in [
+        (&encode, composed("post_smooth.wgsl")),
+        (&no_encode, composed("post_smooth_srgb.wgsl")),
+    ] {
+        // The native shells carry historical comments above the first binding.
+        let (before, after) = native[native.find("@group(0)").unwrap()..]
+            .split_once("    let hdr = textureSample(scene_color, scene_sampler, uv).rgb;")
+            .unwrap();
+        assert!(
+            smooth.starts_with(before),
+            "the display transfer must match its native variant"
+        );
+        assert!(
+            smooth.ends_with(after.trim_start_matches(['\r', '\n'])),
+            "bloom and tonemap must match their native variant"
+        );
+        assert_eq!(smooth.matches("textureSample(scene_color,").count(), 5);
+    }
     // The wiring: the pipeline build selects the generation through
     // the display-transfer accounting, and the build composes the
     // second generation under its own out_name.

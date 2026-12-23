@@ -12,6 +12,18 @@
 //! bloom kernel is a fixed separable 5-tap Gaussian written as
 //! literal constants (never a runtime `exp`).
 
+/// Spatial filter for the HDR scene before bloom composition and display
+/// transfer. Selected once at construction. Postless frames bypass it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PostFilter {
+    /// Read the scene at the pixel centre.
+    #[default]
+    Native,
+    /// Blend a cross of five samples at high-contrast diagonal steps.
+    /// Can soften fine details. Uses no previous frames or motion vectors.
+    SmoothEdges,
+}
+
 /// The ACES approximation (Narkowicz 2015): a rational curve
 /// mapping HDR [0, ∞) to display [0, 1]. Fixed operation order:
 ///   f(x) = clamp((x(2.51x + 0.03)) / (x(2.43x + 0.59) + 0.14), 0, 1)

@@ -1079,6 +1079,82 @@ fn post_discriminator_asymmetric_disc_and_bloom_lift() {
         "Era-1 post asymmetric discriminator: {checked} pixels vs the chain oracle within {TOLERANCE}/255 (max {max_error}), \
          the disc center off-center ({cx_pct:.2}, {cy_pct:.2}), bloom ring lifted ≥2/255"
     );
+
+    // Reuse the exact odd-sized reference. Only the HDR input to
+    // composition changes. Bloom is still computed from the native scene.
+    drop(renderer);
+    let mut smooth = Renderer::new_with_post_filter(
+        app.window(),
+        RenderConfig {
+            validation: ValidationPreference::On,
+            ..Default::default()
+        },
+        engine_renderer::post::PostFilter::SmoothEdges,
+    )
+    .unwrap();
+    engine_slice::corner_scene::attach_corner_scene(&mut smooth).unwrap();
+    smooth.request_frame_capture().unwrap();
+    assert!(
+        smooth
+            .submit_frame(corner_submission(
+                &matrix,
+                high_eye,
+                day_preset(),
+                None,
+                corner_bounds(),
+                None,
+                sky_frame,
+                true,
+                None,
+                size
+            ))
+            .unwrap()
+            .presented
+    );
+    let filtered = smooth.take_frame_capture().unwrap().unwrap();
+    let mut discriminators = 0;
+    let mut worst = 0;
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            let at = |u: u32, v: u32| hdr[(v * size.0 + u) as usize];
+            let center = at(x, y);
+            let west = at(x.saturating_sub(1), y);
+            let east = at((x + 1).min(size.0 - 1), y);
+            let north = at(x, y.saturating_sub(1));
+            let south = at(x, (y + 1).min(size.1 - 1));
+            let luma = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let dx = (luma(west) - luma(east)).abs();
+            let dy = (luma(north) - luma(south)).abs();
+            let t = ((dx.min(dy) - 0.035) / 0.145).clamp(0., 1.);
+            let weight = 0.49 * t * t * (3. - 2. * t) * dx.min(dy) / dx.max(dy).max(0.001);
+            let input = std::array::from_fn(|i| {
+                let mean = (north[i] + south[i] + east[i] + west[i]) * 0.25;
+                center[i] * (1. - weight) + mean * weight
+            });
+            let bloom = bloom_at_pixel(&mip, size, (x, y));
+            let expected = quantized(presentation_encoded(post_pixel(input, bloom)));
+            let pixel = filtered.pixel_rgba(x, y);
+            let original = posted.pixel_rgba(x, y);
+            let error = |actual: [u8; 4]| {
+                (0..3)
+                    .map(|i| expected[i].abs_diff(actual[i]))
+                    .max()
+                    .unwrap()
+            };
+            worst = worst.max(error(pixel));
+            assert!(
+                error(pixel) <= TOLERANCE,
+                "smooth ({x},{y}) expected {expected:?}, got {pixel:?}"
+            );
+            discriminators += usize::from(error(original) > TOLERANCE);
+        }
+    }
+    assert!(
+        discriminators > 0,
+        "the native path must fail the filtered oracle"
+    );
+    assert_eq!(smooth.stats().validation_errors, 0);
+    println!("smooth sky discriminators={discriminators} worst={worst}/255");
 }
 
 /// Item 2 — Finding 17's GPU-side edge feed (the review's check:

@@ -68,7 +68,7 @@
 //!
 //! THE KNOWN-ANSWER PATH: the chain is textureLoad-exact (no
 //! filtered fetches anywhere in the bloom passes; the post pass's
-//! scene fetch is a 1:1 bilinear at pixel centers — a pure texel
+//! default scene fetch is a 1:1 bilinear at pixel centers — a pure texel
 //! read — and its bloom fetch is the bilinear upsample post.rs ::
 //! bloom_at_pixel mirrors), so `tests/render_post.rs` compares
 //! presented pixels against post.rs's chain over the same rays
@@ -1013,12 +1013,19 @@ impl PostResources {
                  outside it"
             ))
         })?;
-        let post_spv: &[u8] = match transfer {
-            crate::textures::DisplayTransfer::HardwareSrgbWrite => {
+        use crate::{post::PostFilter, textures::DisplayTransfer};
+        let post_spv: &[u8] = match (transfer, ctx.post_filter) {
+            (DisplayTransfer::HardwareSrgbWrite, PostFilter::Native) => {
                 include_bytes!(concat!(env!("OUT_DIR"), "/post_srgb.spv"))
             }
-            crate::textures::DisplayTransfer::ShaderSrgbEncode => {
+            (DisplayTransfer::ShaderSrgbEncode, PostFilter::Native) => {
                 include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"))
+            }
+            (DisplayTransfer::HardwareSrgbWrite, PostFilter::SmoothEdges) => {
+                include_bytes!(concat!(env!("OUT_DIR"), "/post_smooth_srgb.spv"))
+            }
+            (DisplayTransfer::ShaderSrgbEncode, PostFilter::SmoothEdges) => {
+                include_bytes!(concat!(env!("OUT_DIR"), "/post_smooth.spv"))
             }
         };
         // L3g seam: as above.

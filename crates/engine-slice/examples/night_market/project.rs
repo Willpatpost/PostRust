@@ -151,7 +151,12 @@ fn reload(root: &Path, app: &ShellApp, renderer: Renderer, look: super::Look) ->
         ValidationPreference::Off
     };
     drop(renderer);
-    Ok(super::open_renderer(app, validation, program)?)
+    Ok(super::open_renderer(
+        app,
+        validation,
+        program,
+        look.filter(),
+    )?)
 }
 
 pub fn switch(

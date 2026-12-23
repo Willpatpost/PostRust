@@ -654,8 +654,13 @@ pub fn district(
         let program = project::load_district_root(root, rows, objects)?;
         let validation = engine_renderer::ValidationPreference::On;
         drop(renderer);
-        renderer = super::open_renderer(app, validation, program)
-            .map_err(|error| format!("Saved. Display refresh failed. {error}"))?;
+        renderer = super::open_renderer(
+            app,
+            validation,
+            program,
+            engine_renderer::post::PostFilter::Native,
+        )
+        .map_err(|error| format!("Saved. Display refresh failed. {error}"))?;
         let after = capture_district(app, &mut renderer, target_view)?;
         let after_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
         let changed = |before: &CapturedFrame, after: &CapturedFrame| {
@@ -683,7 +688,12 @@ pub fn district(
         let validation = engine_renderer::ValidationPreference::On;
         drop(renderer);
         let program = project::load_district_root(root, rows, objects)?;
-        renderer = super::open_renderer(app, validation, program)?;
+        renderer = super::open_renderer(
+            app,
+            validation,
+            program,
+            engine_renderer::post::PostFilter::Native,
+        )?;
         let cold = capture_district(app, &mut renderer, target_view)?;
         assert!(
             after.bytes == cold.bytes,
@@ -697,7 +707,12 @@ pub fn district(
         project.close()?;
         let restored_program = project::load_district_root(root, rows, objects)?;
         drop(renderer);
-        renderer = super::open_renderer(app, validation, restored_program)?;
+        renderer = super::open_renderer(
+            app,
+            validation,
+            restored_program,
+            engine_renderer::post::PostFilter::Native,
+        )?;
         let restored = capture_district(app, &mut renderer, target_view)?;
         let restored_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
         assert_eq!(

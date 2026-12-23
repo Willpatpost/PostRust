@@ -781,9 +781,19 @@ enum AttachDrainOutcome {
 
 impl Renderer {
     pub fn new(window: &SdlWindow, config: RenderConfig) -> Result<Renderer, RendererError> {
+        Self::new_with_post_filter(window, config, crate::post::PostFilter::Native)
+    }
+
+    /// Select a presentation filter without changing the scene, simulation
+    /// or the layout of existing render configurations.
+    pub fn new_with_post_filter(
+        window: &SdlWindow,
+        config: RenderConfig,
+        filter: crate::post::PostFilter,
+    ) -> Result<Renderer, RendererError> {
         let atlas_text = AtlasText::default();
         let (mut ctx, validation_active, sync_validation) =
-            VulkanContext::new(window, atlas_text.atlas(), &config)?;
+            VulkanContext::new(window, atlas_text.atlas(), &config, filter)?;
         // CA-12 (F12): the shared representable-capacity validation,
         // at construction, against the LIVE device — the audit's
         // "validate a shared representable capacity at construction;
