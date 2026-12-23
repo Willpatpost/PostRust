@@ -72,7 +72,9 @@ docs/depelim-e6-brief.md"
 # trigger check fails closed.
 NON_ENTRY_TRIGGER_PATHS="crates/** build/** vendored/sqlite/** .cargo/** Cargo.toml
 Cargo.lock rust-toolchain.toml .github/workflows/engine-ci.yml scripts/**
-sample/crate-mesh.glb"
+sample/crate-mesh.glb
+examples/night-counter/build.py
+examples/night-counter/counter.glb"
 
 echo "entry-document link check:"
 for doc in $ENTRY_DOCS; do

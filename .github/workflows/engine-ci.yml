@@ -16,6 +16,8 @@ on:
       - "scripts/**"
       # The sample and heavy editor batteries read this mesh fixture.
       - "sample/crate-mesh.glb"
+      - "examples/night-counter/build.py"
+      - "examples/night-counter/counter.glb"
   pull_request:
     paths:
       - "crates/**"
@@ -28,6 +30,8 @@ on:
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
       - "sample/crate-mesh.glb"
+      - "examples/night-counter/build.py"
+      - "examples/night-counter/counter.glb"
       # Docs-only PRs on the live entry documents need the required
       # checks too. This exact set mirrors ci-docs-gate.sh's ENTRY_DOCS;
       # the docs gate enforces set equality (the #230/#264 no-checks
@@ -135,6 +139,11 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rebuild the counter and verify the market example
+        if: runner.os == 'Linux'
+        run: |
+          python3 examples/night-counter/build.py --check
+          cargo test --locked -p engine-slice --example night_market
       # T01 (2026-11-28): the count-gate control-plane regression
       # fixture — deterministic, cargo-free (bash/awk/grep only), runs
       # in seconds. Guards the exact defect class repaired at the

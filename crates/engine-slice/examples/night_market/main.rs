@@ -1,5 +1,7 @@
 //! A walkable lighting study. Run with --help for interactive and rig controls.
 mod market;
+#[cfg(test)]
+mod packing;
 mod paint;
 #[cfg(feature = "sqlite")]
 mod project;
@@ -132,7 +134,11 @@ fn walk(
 #[derive(Clone, Copy)]
 enum Look {
     Original,
-    AfterRain { road: rain::Road, shops: bool },
+    AfterRain {
+        road: rain::Road,
+        shops: bool,
+        indexed: bool,
+    },
 }
 
 impl Look {
@@ -143,7 +149,17 @@ impl Look {
     fn apply(self, scene: engine_renderer::SceneProgram) -> engine_renderer::SceneProgram {
         match self {
             Self::Original => scene,
-            Self::AfterRain { road, shops } => rain::dress(scene, road, shops),
+            Self::AfterRain {
+                road,
+                shops,
+                indexed,
+            } => {
+                let mut scene = rain::dress(scene, road, shops);
+                if indexed {
+                    scene.pack_quad_runs().expect("valid market draws");
+                }
+                scene
+            }
         }
     }
 }
@@ -151,11 +167,15 @@ impl Look {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = std::env::args().skip(1).peekable();
     let (mut compact, mut shops) = (false, false);
+    let mut indexed = false;
     while let Some(arg) = input.peek() {
         match arg.as_str() {
             "--compact-road" if !compact => compact = true,
             "--shops" if !shops => shops = true,
-            "--compact-road" | "--shops" => return Err(format!("repeated option {arg}").into()),
+            "--indexed" if !indexed => indexed = true,
+            "--compact-road" | "--shops" | "--indexed" => {
+                return Err(format!("repeated option {arg}").into());
+            }
             _ => break,
         }
         input.next();
@@ -163,6 +183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = input.collect();
     let look = match args.first().map(String::as_str) {
         Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => Look::AfterRain {
+            indexed,
             shops,
             road: if compact {
                 rain::Road::Compact
@@ -170,8 +191,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 rain::Road::Full
             },
         },
-        _ if compact || shops => {
-            return Err("--shops and --compact-road require an After Rain mode".into());
+        _ if compact || shops || indexed => {
+            return Err("--shops, --indexed and --compact-road require an After Rain mode".into());
         }
         _ => Look::Original,
     };
@@ -240,6 +261,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!(
                 "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
             );
+            println!("--indexed               pack repeated quad corners in After Rain");
             if args != ["--help"] {
                 std::process::exit(2);
             }
@@ -368,12 +390,20 @@ fn open_renderer(
             ..Default::default()
         },
     )?;
+    let vertices = scene.mesh.vertices.len();
+    let (elements, index_bytes) = scene.indexed.as_ref().map_or((vertices, 0), |i| {
+        (i.stream.len() as usize, i.stream.byte_len())
+    });
     println!(
         "device={} triangles={} draws={} textures={}",
         renderer.stats().gpu_name,
-        scene.mesh.vertices.len() / 3,
+        elements / 3,
         scene.mesh.draws.len(),
         scene.textures.len()
+    );
+    println!(
+        "vertices={vertices} vertex_bytes={} index_bytes={index_bytes}",
+        size_of_val(scene.mesh.vertices.as_slice())
     );
     renderer.attach_program_experimental(scene, ExperimentalScenePolicy::PerMaterialSamplers)?;
     println!("texture_bytes={}", renderer.allocations().texture_bytes);

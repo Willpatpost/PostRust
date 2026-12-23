@@ -78,6 +78,7 @@ pub mod proc_texture;
 pub mod proxy_indirect;
 pub mod proxy_instances;
 pub mod proxy_mesh;
+mod quad_packing;
 pub mod resource_growth;
 // R4 (owner ruling, bounded single-scene prototype): the content-addressed
 // texture-residency MECHANISM core — identity digestion, the per-context
