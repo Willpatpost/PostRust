@@ -335,7 +335,7 @@ fn scratch_root() -> PathBuf {
 /// `store.db`/`journal.t1` comparison is unmeetable by any edit
 /// path — the content object is what identical flows must reproduce
 /// identically.
-fn scene_revision(dir: &Path) -> (Hash, Vec<u8>, u64) {
+pub(in crate::app) fn scene_revision(dir: &Path) -> (Hash, Vec<u8>, u64) {
     let mut medium = SqliteMedium::open_read_only(dir.join("store.db"))
         .map_err(|error| error.to_string())
         .unwrap();
