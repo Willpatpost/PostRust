@@ -1166,7 +1166,11 @@ impl Hub {
         let pose = state
             .current_translation(state.edit.held())
             .unwrap_or_else(|| state.edit.translation());
-        state.play = Some(state.service.derive_play_instance(pose));
+        state.play = Some(
+            state
+                .service
+                .derive_scene_play(state.edit.held(), pose, |id| state.current_translation(id)),
+        );
     }
 
     /// M4: toggles the play pause (the movement clock's freeze —

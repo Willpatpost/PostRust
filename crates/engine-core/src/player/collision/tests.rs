@@ -119,7 +119,7 @@ fn fixture_world(seed: u64, aabb_count: usize, rotated_count: usize) -> Collisio
 /// after the call (a poisoned world cannot be forced on).
 fn force_broad_phase(world: &mut CollisionWorld, on: bool) -> bool {
     if on {
-        match build_static_grid(&world.colliders, &world.rotated) {
+        match build_static_grid(&world.colliders, &world.rotated, world.moving) {
             Some(grid) => {
                 world.grid = BroadPhase::Grid(grid);
                 true
@@ -404,6 +404,33 @@ fn broad_phase_mathematical_ties_resolve_identically() {
 /// in both directions.
 #[test]
 fn broad_phase_gate_boundary() {
+    // Install before, at and after activation, then move through
+    // disjoint cells. A stale grid entry can neither hide a new hit
+    // nor leave a ghost in the previous cell.
+    for n in [0, GRID_COLLIDER_GATE - 1, GRID_COLLIDER_GATE + 1] {
+        let mut world = CollisionWorld::new(0.0);
+        for i in 0..=GRID_COLLIDER_GATE + 1 {
+            if i == n {
+                world.set_moving_box(StaticCollider::from_base([0.0; 3], 1.0, 2.0));
+            }
+            world = world.with_box([i as f32, 0.0, 50.0], 1.0, 2.0);
+        }
+        for x in [-20.0, 20.0, -60.0] {
+            let old = world.colliders()[n];
+            let new = StaticCollider::from_base([x, 0.0, 0.0], 1.0, 2.0);
+            world.set_moving_box(new);
+            assert!(!world.box_overlaps(old.min, old.max));
+            assert!(world.box_overlaps(new.min, new.max));
+            assert_eq!(
+                world.segment_hit([x, 1.0, 1.0], [x, 1.0, -1.0], 0.0),
+                Some(0.25)
+            );
+            assert_eq!(
+                world.grid_candidates(new.min, new.max).unwrap().as_slice(),
+                &[(false, n as u32)]
+            );
+        }
+    }
     let config = PlayerConfig::default();
     let mut below = CollisionWorld::new(0.0);
     for i in 0..64 {

@@ -37,7 +37,8 @@
 //! contract is STRUCTURAL here: [`PlaySession::start`] takes the
 //! authored crate's translation BY VALUE and derives its own
 //! [`CollisionWorld`] and [`DynamicsWorld`] from the reference
-//! room's layout tables — the session holds no reference to the
+//! room's layout tables. Project play also freezes non-mesh sibling
+//! boxes at their composed positions. The session holds no reference to the
 //! project, the edit machine, or any authored state, so no runtime
 //! change can reach the authored data (the hub battery proves it:
 //! the store's authored-scene revision bytes and the edit machine's
@@ -524,10 +525,24 @@ impl PlaySession {
     /// session starts RUNNING — the live clock begins at the first
     /// frame.
     pub fn start(crate_translation: [f32; 3]) -> PlaySession {
+        Self::with_boxes(crate_translation, std::iter::empty())
+    }
+
+    /// Freeze the authored boxes once, in document order. The dynamic
+    /// crate is visible to the player only, never to its own solver.
+    pub(super) fn with_boxes(
+        crate_translation: [f32; 3],
+        boxes: impl Iterator<Item = [f32; 3]>,
+    ) -> Self {
+        let static_room = boxes.fold(room_static_world(), |room, pose| {
+            room.with_collider(authored_box(pose))
+        });
+        let mut world = static_room.clone();
+        world.set_moving_box(authored_box(crate_translation));
         let driver = PlayerDriver::new(
             PlayerState::spawn(PLAYER_SPAWN_FEET),
             demo_player_config(),
-            room_collision_world(crate_translation),
+            world,
             DEMO_TICK_HZ,
         );
         let mut dynamics = DynamicsWorld::new(room_dynamics_config());
@@ -538,24 +553,15 @@ impl PlaySession {
         );
         PlaySession {
             driver,
-            static_room: room_static_world(),
+            static_room,
             dynamics,
             phase: PlayPhase::Running,
             step_requested: false,
         }
     }
 
-    /// The R4-1c per-tick composition: after ONE player tick, the
-    /// player becomes the kinematic pusher for one dynamics step at
-    /// the same fixed dt, and the player's world re-derives its crate
-    /// mirror from the body's CURRENT box — the returned world
-    /// governs the NEXT player tick (the C3-R1 geometry-change law:
-    /// a frame hitch that grants several ticks must not run them all
-    /// against a stale crate). The live frame path installs the
-    /// returned world through the observer seam; the scripted paths
-    /// call this directly and set the world themselves — one shared
-    /// composition, identical on every path (the cross-cadence
-    /// equality the replay batteries pin).
+    /// Live catch-up, pause-step and scripted play all refresh the
+    /// same mirror before the next tick, without rebuilding the room.
     ///
     /// THE PUSHER'S VELOCITY IS THE LOCOMOTION INTENT, not the
     /// post-step state's velocity: the character controller zeroes
@@ -572,21 +578,39 @@ impl PlaySession {
     /// the post-step state's (the physical fall/rise — zeroed at
     /// rest by the controller's own landing rule).
     fn compose_after_player_tick(
-        &mut self,
+        dynamics: &mut DynamicsWorld,
+        static_room: &CollisionWorld,
+        config: &engine_core::PlayerConfig,
         state: &PlayerState,
         intent: &MoveIntent,
-    ) -> CollisionWorld {
-        let config = *self.driver.config();
-        let (min, max) = player_box(state.position, &config);
-        let walking = walking_velocity(intent, state.yaw, &config);
+    ) -> StaticCollider {
+        let (min, max) = player_box(state.position, config);
+        let walking = walking_velocity(intent, state.yaw, config);
         let pusher = KinematicPusher {
             min,
             max,
             velocity: [walking[0], state.velocity[1], walking[2]],
         };
-        let dt = 1.0 / (DEMO_TICK_HZ as f32);
-        self.dynamics.step(&self.static_room, &[pusher], dt);
-        player_world_with_crate(&self.static_room, session_crate(&self.dynamics))
+        dynamics.step(static_room, &[pusher], 1.0 / (DEMO_TICK_HZ as f32));
+        let (min, max) = session_crate(dynamics).bounds();
+        StaticCollider { min, max }
+    }
+
+    fn scripted_tick(&mut self, intent: MoveIntent) {
+        self.driver.run_headless(1, |_| intent);
+        let mirror = Self::compose_after_player_tick(
+            &mut self.dynamics,
+            &self.static_room,
+            self.driver.config(),
+            self.driver.state(),
+            &intent,
+        );
+        self.driver.set_moving_box(mirror);
+    }
+
+    /// The collision world used by movement, camera and gameplay rays.
+    pub fn collision_world(&self) -> &CollisionWorld {
+        self.driver.world()
     }
 
     /// One live frame: RUNNING advances the driver on the full raw
@@ -640,26 +664,15 @@ impl PlaySession {
             dynamics,
             ..
         } = self;
-        let step = driver.advance_observed_with_world_within(
-            elapsed,
-            intent,
-            budget,
-            |state, _world, _index| {
-                let (min, max) = player_box(state.position, &config);
-                let walking = walking_velocity(&intent, state.yaw, &config);
-                let pusher = KinematicPusher {
-                    min,
-                    max,
-                    velocity: [walking[0], state.velocity[1], walking[2]],
-                };
-                let dt = 1.0 / (DEMO_TICK_HZ as f32);
-                dynamics.step(static_room, &[pusher], dt);
-                Some(player_world_with_crate(
-                    static_room,
-                    session_crate(dynamics),
-                ))
-            },
-        );
+        let step = driver.advance_updating_world(elapsed, intent, budget, |state, world, _| {
+            world.set_moving_box(Self::compose_after_player_tick(
+                dynamics,
+                static_room,
+                &config,
+                state,
+                &intent,
+            ));
+        });
         self.outcome_at_horizon(u64::from(step.executed_ticks))
     }
 
@@ -712,10 +725,7 @@ impl PlaySession {
         if self.dynamics.tick() == u64::MAX {
             return StepGesture::Exhausted;
         }
-        self.driver.run_headless(1, |_| intent);
-        let state = *self.driver.state();
-        let world = self.compose_after_player_tick(&state, &intent);
-        self.driver.set_world(world);
+        self.scripted_tick(intent);
         StepGesture::Advanced
     }
 
@@ -800,10 +810,7 @@ impl PlaySession {
                 break;
             }
             let intent = intent_at(self.driver.executed_ticks_total());
-            self.driver.run_headless(1, |_| intent);
-            let state = *self.driver.state();
-            let world = self.compose_after_player_tick(&state, &intent);
-            self.driver.set_world(world);
+            self.scripted_tick(intent);
             executed += 1;
         }
         executed
@@ -1028,24 +1035,11 @@ pub(crate) fn expected_scripted_continuation(
     })
 }
 
-/// The play world derived from the authored scene: the ground plane
-/// at the floor's walking surface, the three walls, the authored
-/// crate at its translation, and the room's interior as the movement
-/// bounds. A fresh value every call — the session's own copy, never
-/// shared with the editor (the isolation contract's construction).
-/// The INITIAL form (the crate at its authored spawn box — the body
-/// spawns at the same box, bit for bit, so the first mirrored world
-/// IS this one).
-fn room_collision_world(crate_translation: [f32; 3]) -> CollisionWorld {
-    let mut world = CollisionWorld::new(0.0);
-    for wall in WALL_COLLIDERS {
-        world = world.with_collider(wall);
+fn authored_box(translation: [f32; 3]) -> StaticCollider {
+    StaticCollider {
+        min: std::array::from_fn(|axis| CRATE_LOCAL_MIN[axis] + translation[axis]),
+        max: std::array::from_fn(|axis| CRATE_LOCAL_MAX[axis] + translation[axis]),
     }
-    world = world.with_collider(StaticCollider {
-        min: std::array::from_fn(|axis| CRATE_LOCAL_MIN[axis] + crate_translation[axis]),
-        max: std::array::from_fn(|axis| CRATE_LOCAL_MAX[axis] + crate_translation[axis]),
-    });
-    world.with_bounds(ROOM_BOUNDS_MIN, ROOM_BOUNDS_MAX)
 }
 
 /// The locomotion intent's velocity — `step_player`'s own
@@ -1089,32 +1083,11 @@ fn room_static_world() -> CollisionWorld {
     world.with_bounds(ROOM_BOUNDS_MIN, ROOM_BOUNDS_MAX)
 }
 
-/// The player's world re-derived per tick: the static room plus the
-/// crate's CURRENT box as the mirror collider (the C3-R1
-/// geometry-change law — the mirror governs the player tick that
-/// follows the crate's move). The construction sequence is the
-/// initial form's own (walls in layout order, then the crate, then
-/// the bounds), so at the spawn box the rebuilt world is the initial
-/// world value-for-value. The room's four colliders sit far below
-/// the broad-phase gate, so this is one Vec allocation's worth of
-/// work per tick — the documented v0 cost (the in-place collider
-/// update is the recorded rung for the first real scene whose
-/// static population makes the rebuild measurable).
+/// Cold reconstruction only, after admitting a snapshot.
 fn player_world_with_crate(static_room: &CollisionWorld, body: &DynamicBody) -> CollisionWorld {
-    let mut world = CollisionWorld::new(static_room.ground_y());
-    for collider in static_room.colliders() {
-        world = world.with_collider(*collider);
-    }
+    let mut world = static_room.clone();
     let (min, max) = body.bounds();
-    world = world.with_collider(StaticCollider { min, max });
-    if let Some(bounds) = static_room.bounds() {
-        world = world.with_bounds(bounds.min, bounds.max);
-    } else {
-        // The static room always carries the movement bounds (the
-        // layout's own interior); a bounds-less room is not this
-        // seam's form.
-        unreachable!("the session's static room always carries the movement bounds")
-    }
+    world.set_moving_box(StaticCollider { min, max });
     world
 }
 
@@ -1218,6 +1191,40 @@ mod tests {
         );
     }
 
+    fn measure_warm_paired_ticks() {
+        // Trace storage is a separate, explicitly enabled history cost.
+        // Warm the paired solver and measure both advancement paths.
+        for live in [false, true] {
+            let mut play = PlaySession::start([1.25, 0.0, -1.5]);
+            play.driver.set_trace_recording(false);
+            let mut tick = || {
+                if live {
+                    play.frame(Duration::from_nanos(16_666_667), MoveIntent::default());
+                } else {
+                    play.run_scripted(1, |_| MoveIntent::default());
+                }
+            };
+            for _ in 0..64 {
+                tick();
+            }
+            let (events, bytes, _) = crate::test_allocations::measure(512, &mut tick);
+            let mut samples = [0u128; 101];
+            for sample in &mut samples {
+                let start = std::time::Instant::now();
+                for _ in 0..128 {
+                    tick();
+                }
+                *sample = start.elapsed().as_nanos();
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "paired live={live} alloc={events}/{bytes} batch128_ns median={} p99={}",
+                samples[50], samples[99]
+            );
+            assert_eq!((events, bytes), (0, 0));
+        }
+    }
+
     /// The runtime instance derives from the authored scene: the
     /// player spawns at the reference room's player spawn (§1a —
     /// the layout's feet and orientation), the session starts
@@ -1228,6 +1235,7 @@ mod tests {
     /// frame budget.
     #[test]
     fn the_session_derives_the_room_from_the_authored_scene() {
+        measure_warm_paired_ticks();
         let translation = [1.25, 0.0, -1.5];
         let mut session = PlaySession::start(translation);
         assert_eq!(session.phase(), PlayPhase::Running);
@@ -1609,6 +1617,23 @@ mod tests {
     /// steady push is a state fixed point.
     #[test]
     fn pushing_the_crate_into_the_wall_pins_both() {
+        // An authored obstacle between the dynamic box and the wall
+        // must stop the body. It also blocks the player directly.
+        let obstacle = [0.0, 0.0, -2.0];
+        let mut pushed = PlaySession::with_boxes([0.0; 3], [obstacle].into_iter());
+        let mut walking = PlaySession::with_boxes([2.0, 0.0, 0.0], [obstacle].into_iter());
+        for run in [&mut pushed, &mut walking] {
+            run.run_scripted(180, |_| forward());
+            let bytes = run.dynamics_state();
+            run.restore_dynamics_state(&bytes).unwrap();
+            assert_eq!(run.collision_world().colliders()[3], authored_box(obstacle));
+        }
+        assert!((pushed.crate_bounds().0[2] + 1.5).abs() < 0.01);
+        assert!(
+            (player_box(walking.driver.state().position, walking.driver.config()).0[2] + 1.5).abs()
+                < 0.01
+        );
+
         // The crate near the back wall, on the player's walking line.
         let mut session = PlaySession::start([0.0, 0.0, -3.2]);
         for _ in 0..40 {

@@ -906,23 +906,29 @@ impl DynamicsWorld {
             }
 
             // The static axis-aligned colliders, in list order.
-            for (index, collider) in statics.colliders().iter().enumerate() {
-                if let Some((axis, sign, separation)) =
-                    prism_contact(min, max, collider.min, collider.max)
-                {
-                    let v_n = contact_vn(&self.bodies[owner].velocity(), &[0.0; 3], axis, sign);
-                    self.contacts.push(Contact {
-                        owner: owner as u32,
-                        other: ContactOther::Static(index as u32),
-                        axis,
-                        sign,
-                        separation,
-                        target_vn: restitution_target(restitution, v_n),
-                        j_n: 0.0,
-                        j_t: [0.0; 2],
-                    });
-                }
-            }
+            // Two bands round outwards past the subtraction used by
+            // prism_contact. Keep the exact narrow phase and stable IDs.
+            statics.visit_static_boxes(
+                min.map(|v| v - 2.0 * CONTACT_BAND),
+                max.map(|v| v + 2.0 * CONTACT_BAND),
+                |index, collider| {
+                    if let Some((axis, sign, separation)) =
+                        prism_contact(min, max, collider.min, collider.max)
+                    {
+                        let v_n = contact_vn(&self.bodies[owner].velocity(), &[0.0; 3], axis, sign);
+                        self.contacts.push(Contact {
+                            owner: owner as u32,
+                            other: ContactOther::Static(index as u32),
+                            axis,
+                            sign,
+                            separation,
+                            target_vn: restitution_target(restitution, v_n),
+                            j_n: 0.0,
+                            j_t: [0.0; 2],
+                        });
+                    }
+                },
+            );
 
             // The movement bounds' faces: the interior box's six
             // faces as containment contacts (the authored room's
@@ -2880,6 +2886,33 @@ mod tests {
     /// order.
     #[test]
     fn contact_ids_are_stable_integer_tuples_in_sorted_order() {
+        // Exact static contacts across the grid gate. The local box
+        // straddles a cell boundary. Unrelated boxes cannot alter IDs,
+        // impulses or serialized state, even during impact and sleep.
+        let local = room().with_box([0.0, 0.0, -0.5], 1.0, 1.0);
+        for n in [126, 127, 4096] {
+            let mut large = local.clone();
+            for i in 0..n {
+                large = large.with_box([20.0 + i as f32 * 2.0, 0.0, 0.0], 1.0, 1.0);
+            }
+            let mut reference = DynamicsWorld::new(config());
+            let mut actual = DynamicsWorld::new(config());
+            let spec = crate_spec([0.0, 0.5, 1.25], [0.0, 0.0, -4.0]);
+            reference.add_body(&spec).unwrap();
+            actual.add_body(&spec).unwrap();
+            let mut hit = false;
+            for _ in 0..90 {
+                reference.step(&local, &[], DT);
+                actual.step(&large, &[], DT);
+                hit |= actual
+                    .contacts()
+                    .iter()
+                    .any(|c| c.other == ContactOther::Static(1));
+                assert_eq!(actual.contacts(), reference.contacts());
+                assert_eq!(fingerprint_of(&actual), fingerprint_of(&reference));
+            }
+            assert!(hit);
+        }
         let mut world = DynamicsWorld::new(config());
         world
             .add_body(&crate_spec([0.0, 0.5, 0.0], [0.0; 3]))

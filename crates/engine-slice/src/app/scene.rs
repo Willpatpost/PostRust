@@ -244,16 +244,7 @@ pub(in crate::app) fn triples_bit_identical(before: &[f32; 3], after: &[f32; 3])
 /// forest law bounds the chain at the object count). `None` for an
 /// id the collection does not hold.
 ///
-/// This durable-only form is the tests' and the single-substitution
-/// callers' convenience; production composes through
-/// [`composed_world_translation_over`]'s local-lookup closure.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the durable-only convenience form; every production caller composes through the closure form"
-    )
-)]
+/// Saved play uses this form for every durable box.
 pub(in crate::app) fn composed_world_translation(
     objects: &[SceneObject],
     id: u64,
@@ -522,9 +513,9 @@ pub(in crate::app) fn composed_world_pose(
             .map(|entry| entry.1)
             .or_else(|| {
                 objects
-                    .iter()
-                    .find(|object| object.id == queried)
-                    .map(|object| object.translation)
+                    .binary_search_by_key(&queried, |object| object.id)
+                    .ok()
+                    .map(|index| objects[index].translation)
             })
     })
 }
@@ -533,8 +524,7 @@ pub(in crate::app) fn composed_world_pose(
 /// object's WORKING local replaces its durable one in the SAME
 /// child-first accumulation. P0-EDITOR-2 stage 2: the production
 /// render/pick paths now address [`composed_world_pose`] (the
-/// pending stash included — the one-pose-source law); this form's
-/// sole caller is the test-only durable convenience
+/// pending stash included — the one-pose-source law). Saved play uses
 /// [`composed_world_translation`]. The substitution applies only
 /// where the walk passes through the held id (a stale machine
 /// target substitutes nothing); the ancestors compose from their
@@ -547,9 +537,9 @@ pub(in crate::app) fn composed_world_translation_with(
     composed_world_translation_over(objects, id, &|queried| match working {
         Some((held, pose)) if held == queried => Some(pose),
         _ => objects
-            .iter()
-            .find(|object| object.id == queried)
-            .map(|object| object.translation),
+            .binary_search_by_key(&queried, |object| object.id)
+            .ok()
+            .map(|index| objects[index].translation),
     })
 }
 
