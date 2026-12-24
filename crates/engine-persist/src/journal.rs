@@ -4384,6 +4384,9 @@ pub(crate) fn sync_parent_dir(_path: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) use tests::hash_stream_alloc_seam::PeakAllocScope;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::consequence::{AwardCheckpoint, Coverage, OccurrenceSpan};
@@ -5875,7 +5878,7 @@ mod tests {
     /// test-support module needs the one `unsafe impl GlobalAlloc` a
     /// counting allocator IS — the scoped allow keeps the deny
     /// everywhere else (the shipped library code carries none).
-    mod hash_stream_alloc_seam {
+    pub(super) mod hash_stream_alloc_seam {
         #![allow(unsafe_code)]
 
         use std::alloc::{GlobalAlloc, Layout, System};

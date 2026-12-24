@@ -408,17 +408,17 @@ pub const CONFIRMED_LEDGER_BLOOM_BITS: u64 = 1 << 23;
 /// **[ASSUMPTION: pod-measured, rig calibration pending]** the
 /// sketch's hash-function count (k=6 at m/n≈8.4 is near-optimal).
 pub const CONFIRMED_LEDGER_BLOOM_HASHES: u32 = 6;
-/// **[ASSUMPTION: pod-measured, rig calibration pending]** one
-/// ledger segment's byte budget — the restage's bounded scratch
-/// unit (one segment held at a time; every byte read, never the
-/// table held).
+/// Historical v1 payload budget. The wire also carries three u64
+/// length prefixes per row and the segment header. Changing the cut
+/// would change the segment hashes and every downstream record.
 pub const CONFIRMED_LEDGER_SEGMENT_BYTES: usize = 1 << 16;
 /// Documented maximum for one generation's segment count (bounded
 /// decode).
 pub const MAX_CONFIRMED_LEDGER_SEGMENTS: u64 = 1 << 16;
-/// One ledger entry's exact wire size (identity 16 + transaction 32
+/// One ledger entry's payload size (identity 16 + transaction 32
 /// + effect 32 + revision 32 + epoch 8).
 const CONFIRMED_LEDGER_ENTRY_BYTES: usize = 16 + 32 + 32 + 32 + 8;
+const LEDGER_WIRE_ROW: usize = CONFIRMED_LEDGER_ENTRY_BYTES + 3 * 8;
 /// The directory-chain walk's bound (the generations a cold lookup
 /// descends — the established bounded-walk discipline).
 const MAX_LEDGER_DIRECTORY_HOPS: u64 = 1 << 20;
@@ -506,13 +506,20 @@ pub struct ConfirmedLedgerSegment {
 }
 
 impl ConfirmedLedgerSegment {
-    /// Canonical bytes (strict: ordered, unique, bounded).
+    fn start(count: usize) -> Encoder {
+        // Domain length, discriminator, row count, then fixed-size rows.
+        let header = 8 + CONFIRMED_LEDGER_DOMAIN.len() + 1 + 8;
+        let mut enc = Encoder::with_capacity(header + count * LEDGER_WIRE_ROW);
+        enc.write_str(CONFIRMED_LEDGER_DOMAIN);
+        enc.write_u8(2);
+        enc.write_count(count);
+        enc
+    }
+
+    /// Canonical bytes (strictly ordered and unique).
     pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
         const SECTION: &str = "confirmed-ledger-segment";
-        let mut enc = Encoder::new();
-        enc.write_str(CONFIRMED_LEDGER_DOMAIN);
-        enc.write_u8(2); // the segment discriminator (directory=1)
-        enc.write_count(self.entries.len());
+        let mut enc = Self::start(self.entries.len());
         let mut prev: Option<&ConsequenceId> = None;
         for entry in &self.entries {
             if let Some(prior) = prev
@@ -542,12 +549,12 @@ impl ConfirmedLedgerSegment {
         }
         let count = dec.read_count(MAX_BATCH_ENTRIES, SECTION, "entry-count")?;
         let remaining = dec.remaining() as u64;
-        if count > remaining / CONFIRMED_LEDGER_ENTRY_BYTES as u64 {
+        if count > remaining / LEDGER_WIRE_ROW as u64 {
             return Err(SaveError::Limit {
                 section: SECTION,
                 kind: "entry-count",
                 value: count,
-                max: remaining / CONFIRMED_LEDGER_ENTRY_BYTES as u64,
+                max: remaining / LEDGER_WIRE_ROW as u64,
             });
         }
         let mut entries = Vec::with_capacity(count as usize);
@@ -993,55 +1000,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
         .ok_or(PipelineError::Medium(MediumError::Chain {
             rule: "confirmed-ledger/cumulative-overflow",
         }))?;
-    // The segments: sorted rows (the BTreeMap's own order), split at
-    // the byte budget (at least one row per segment — an oversized
-    // single row is impossible: every row is exactly
-    // CONFIRMED_LEDGER_ENTRY_BYTES).
-    let mut segments: Vec<Vec<ConfirmedLedgerEntry>> = Vec::new();
-    let mut current: Vec<ConfirmedLedgerEntry> = Vec::new();
-    let mut current_bytes = 0usize;
-    for (id, entry) in delta {
-        bloom.insert(id);
-        let row = ConfirmedLedgerEntry {
-            id: *id,
-            transaction: entry.transaction,
-            effect: entry.effect,
-            revision: entry.revision,
-            epoch: entry.epoch,
-        };
-        if current_bytes > 0
-            && current_bytes + CONFIRMED_LEDGER_ENTRY_BYTES > CONFIRMED_LEDGER_SEGMENT_BYTES
-        {
-            segments.push(std::mem::take(&mut current));
-            current_bytes = 0;
-        }
-        current_bytes += CONFIRMED_LEDGER_ENTRY_BYTES;
-        current.push(row);
-    }
-    if !current.is_empty() {
-        segments.push(current);
-    }
-    if segments.len() as u64 > MAX_CONFIRMED_LEDGER_SEGMENTS {
-        return Err(PipelineError::Medium(MediumError::Chain {
-            rule: "confirmed-ledger/segment-budget",
-        }));
-    }
-    // The objects: the directory first, then the segments.
-    let mut segment_refs: Vec<ConfirmedLedgerSegmentRef> = Vec::with_capacity(segments.len());
-    let mut segment_objects: Vec<StoredObject> = Vec::with_capacity(segments.len());
-    for rows in &segments {
-        let segment = ConfirmedLedgerSegment {
-            entries: rows.clone(),
-        };
-        let object = StoredObject::new(segment.canonical_bytes().map_err(PipelineError::Format)?)?;
-        segment_refs.push(ConfirmedLedgerSegmentRef {
-            hash: object.hash(),
-            entries: rows.len() as u64,
-            first: rows[0].id,
-            last: rows[rows.len() - 1].id,
-        });
-        segment_objects.push(object);
-    }
+    let (segment_refs, segment_objects) = confirmed_segments(delta, &mut bloom)?;
     let directory = ConfirmedLedgerDirectory {
         founding: founding.0,
         authority: founding.1,
@@ -1053,6 +1012,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
     };
     let directory_bytes = directory.canonical_bytes().map_err(PipelineError::Format)?;
     let directory_object = StoredObject::new(directory_bytes)?;
+    let directory_hash = directory_object.hash();
     // (P5, the shadow review's Phase B.2 pre-landing finding) THE
     // HEAD-ADJACENCY REUSE — the IN-PROCESS retry after a
     // post-append failure: a rotation that failed AFTER the ledger
@@ -1074,8 +1034,8 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
     // or a superset chaining the stale previous — an in-process
     // rotation after new confirms), so the hash equality below is
     // reachable only by the same-cut retry.
-    if head_record.content_refs.contains(&directory_object.hash()) {
-        let installed_bytes = medium.read_object_unlocked(&directory_object.hash())?;
+    if head_record.content_refs.contains(&directory_hash) {
+        let installed_bytes = medium.read_object_unlocked(&directory_hash)?;
         if installed_bytes != directory_object.bytes() {
             return Err(PipelineError::Medium(MediumError::Chain {
                 rule: "confirmed-ledger/head-adjacency-mismatch",
@@ -1083,7 +1043,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
         }
         return Ok(Some(AuthoredConfirmedLedger {
             revision: head,
-            directory_hash: directory_object.hash(),
+            directory_hash,
             directory,
         }));
     }
@@ -1113,7 +1073,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
     // recognize ledger objects by content for exactly this
     // reason). If a multi-writer discipline ever makes this arm
     // live, adopt the by-content find first.
-    let key = confirmed_ledger_idempotency_key(&directory_object.hash(), &head);
+    let key = confirmed_ledger_idempotency_key(&directory_hash, &head);
     if let Some((revision, record)) = find_record_by_key(medium, &key)? {
         let installed =
             record
@@ -1135,10 +1095,10 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
         }));
     }
     let mut content_refs = Vec::with_capacity(1 + segment_objects.len());
-    content_refs.push(directory_object.hash());
-    content_refs.extend(segment_objects.iter().map(StoredObject::hash));
+    content_refs.push(directory_hash);
+    content_refs.extend(directory.segments.iter().map(|segment| segment.hash));
     let mut objects = Vec::with_capacity(1 + segment_objects.len());
-    objects.push(directory_object.clone());
+    objects.push(directory_object);
     objects.extend(segment_objects);
     let record = RevisionRecord::regular(head, head_epoch, tick)
         .with_idempotency_key(key)
@@ -1147,7 +1107,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
     match medium.append_admitted(admitted, Some(head))? {
         AppendOutcome::Accepted { id, .. } => Ok(Some(AuthoredConfirmedLedger {
             revision: id,
-            directory_hash: directory_object.hash(),
+            directory_hash,
             directory,
         })),
         // Another writer advanced the chain between the head read
@@ -1168,6 +1128,50 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
             rule: "confirmed-ledger/append-unknown",
         })),
     }
+}
+
+fn confirmed_segments(
+    delta: &std::collections::BTreeMap<ConsequenceId, ConfirmedEntry>,
+    bloom: &mut ConfirmedBloom,
+) -> Result<(Vec<ConfirmedLedgerSegmentRef>, Vec<StoredObject>), PipelineError> {
+    const ROWS: usize = CONFIRMED_LEDGER_SEGMENT_BYTES / CONFIRMED_LEDGER_ENTRY_BYTES;
+    let count = delta.len().div_ceil(ROWS);
+    if count as u64 > MAX_CONFIRMED_LEDGER_SEGMENTS {
+        return Err(PipelineError::Medium(MediumError::Chain {
+            rule: "confirmed-ledger/segment-budget",
+        }));
+    }
+    let mut refs = Vec::with_capacity(count);
+    let mut objects = Vec::with_capacity(count);
+    // The BTreeMap establishes strict ordering and uniqueness. Stream
+    // directly into each final object. Preserve v1's 546-row split.
+    let mut rows = delta.iter().peekable();
+    while let Some(&(&first, _)) = rows.peek() {
+        let entries = rows.len().min(ROWS);
+        let mut encoder = ConfirmedLedgerSegment::start(entries);
+        let mut last = first;
+        for (&id, entry) in rows.by_ref().take(entries) {
+            bloom.insert(&id);
+            last = id;
+            ConfirmedLedgerEntry {
+                id,
+                transaction: entry.transaction,
+                effect: entry.effect,
+                revision: entry.revision,
+                epoch: entry.epoch,
+            }
+            .write(&mut encoder);
+        }
+        let object = StoredObject::new(encoder.into_bytes())?;
+        refs.push(ConfirmedLedgerSegmentRef {
+            hash: object.hash(),
+            entries: entries as u64,
+            first,
+            last,
+        });
+        objects.push(object);
+    }
+    Ok((refs, objects))
 }
 
 /// The previous directory's OBJECT identity — the canonical
@@ -1979,12 +1983,113 @@ mod tests {
         assert_cold_equals_hot(&mut pipeline, ConsequenceId::new(1, 99, 1));
     }
 
+    /// Differential against the materialized v1 layout at both cut
+    /// edges. Pin the actual wire width including each byte prefix.
+    fn check_ledger_segments() {
+        use crate::hash::hash_object;
+        use crate::journal::PeakAllocScope;
+
+        let make = |n: u32| {
+            (0..n)
+                .rev()
+                .map(|i| {
+                    let hash = hash_object(&i.to_le_bytes());
+                    (
+                        ConsequenceId::new(1, 2, i),
+                        ConfirmedEntry {
+                            coverage: Vec::new(),
+                            transaction: TransactionId(hash),
+                            effect: hash_object(&[3]),
+                            revision: hash_object(&[4]),
+                            epoch: u64::from(i),
+                        },
+                    )
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+
+        for count in [0, 1, 545, 546, 547, 1092, 1093] {
+            let delta = make(count);
+            let mut bloom = ConfirmedBloom::empty();
+            let (refs, objects) = confirmed_segments(&delta, &mut bloom).unwrap();
+            let rows: Vec<_> = delta
+                .iter()
+                .map(|(&id, entry)| ConfirmedLedgerEntry {
+                    id,
+                    transaction: entry.transaction,
+                    effect: entry.effect,
+                    revision: entry.revision,
+                    epoch: entry.epoch,
+                })
+                .collect();
+            let mut oracle = ConfirmedBloom::empty();
+            for row in &rows {
+                oracle.insert(&row.id);
+            }
+            assert_eq!(bloom, oracle);
+            assert_eq!(refs.len(), rows.len().div_ceil(546));
+            assert_eq!(objects.len(), refs.len());
+            for ((reference, object), slice) in refs.iter().zip(&objects).zip(rows.chunks(546)) {
+                let original = ConfirmedLedgerSegment {
+                    entries: slice.to_vec(),
+                };
+                let bytes = original.canonical_bytes().unwrap();
+                assert_eq!(object.bytes(), bytes);
+                assert_eq!(
+                    bytes.len(),
+                    17 + CONFIRMED_LEDGER_DOMAIN.len() + 144 * slice.len()
+                );
+                assert_eq!(reference.hash, hash_object(&bytes));
+                assert_eq!(reference.first, slice[0].id);
+                assert_eq!(reference.last, slice.last().unwrap().id);
+                assert_eq!(reference.entries, slice.len() as u64);
+                assert_eq!(ConfirmedLedgerSegment::decode(&bytes).unwrap(), original);
+                assert!(
+                    matches!(
+                        ConfirmedLedgerSegment::decode(&bytes[..bytes.len() - 1]),
+                        Err(SaveError::Limit {
+                            kind: "entry-count",
+                            ..
+                        })
+                    ),
+                    "reject short rows before reserving the table"
+                );
+            }
+        }
+
+        if std::env::var_os("POSTRUST_LEDGER_MEASURE").is_some() {
+            let delta = make(100_000);
+            let mut bloom = ConfirmedBloom::empty();
+            let scope = PeakAllocScope::new();
+            let (_, objects) = confirmed_segments(&delta, &mut bloom).unwrap();
+            let peak = scope.peak();
+            drop(scope);
+            let bytes: usize = objects.iter().map(|object| object.bytes().len()).sum();
+            let mut samples = [0u128; 101];
+            for ns in &mut samples {
+                let mut fresh = ConfirmedBloom::empty();
+                let start = std::time::Instant::now();
+                let (_, actual) = confirmed_segments(&delta, &mut fresh).unwrap();
+                *ns = start.elapsed().as_nanos();
+                assert!(actual == objects && fresh == bloom);
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "ledger rows=100000 segments={} bytes={bytes} peak={peak} median_ns={} p99_ns={}",
+                objects.len(),
+                samples[50],
+                samples[99]
+            );
+        }
+    }
+
     /// (CA-17, test 2) PARTIAL SETTLEMENT: a history with confirmed
     /// transactions AND a live unsettled one — the probe answers the
     /// confirmed identities and refuses the journaled-only identity
     /// (None, matching the hot map: the journal is not the chain).
     #[test]
     fn cold_probe_over_partial_settlement() {
+        check_ledger_segments();
         let dir = TestDir::new("partial-settlement");
         let mut pipeline = local_pipeline(&dir);
         commit_batch(&mut pipeline, 1, 30);
