@@ -1,0 +1,220 @@
+{
+  "assets": {
+    "orbit_booth.glb": {
+      "bytes": 81616,
+      "content_id": "sha256:bb91747a1d43b3b652e1e608e1969183b12147f70dbbce4655488e06402a2b15",
+      "sha256": "bb91747a1d43b3b652e1e608e1969183b12147f70dbbce4655488e06402a2b15"
+    },
+    "orbit_booth_mid.glb": {
+      "bytes": 45992,
+      "content_id": "sha256:cc57cc74ef4d224c8aa119210dd7473c02781b62834ae91a4234241388253b1d",
+      "sha256": "cc57cc74ef4d224c8aa119210dd7473c02781b62834ae91a4234241388253b1d"
+    },
+    "orbit_sheet_a.rgba": {
+      "bytes": 1048576,
+      "content_id": "sha256:0103ec587b19068ff4e0808dbb77ede0cccf739b24135de527b0e33cc5e94f40",
+      "sha256": "0103ec587b19068ff4e0808dbb77ede0cccf739b24135de527b0e33cc5e94f40"
+    },
+    "orbit_sheet_b.rgba": {
+      "bytes": 1048576,
+      "content_id": "sha256:d14f5f487d9404abeba3bebefb868ea9f0c6b9cfab4ff52e0564e410b09e51b0",
+      "sha256": "d14f5f487d9404abeba3bebefb868ea9f0c6b9cfab4ff52e0564e410b09e51b0"
+    }
+  },
+  "attribution": "Original procedural ORBIT booth and album art authored for PostRust by the record-booth lane, 2026-12-23; no acquired or third-party source art.",
+  "contact_shadows_relative_to_pivot": [
+    [
+      0.0,
+      0.36,
+      0.88,
+      0.8,
+      211
+    ],
+    [
+      -0.56,
+      0.7,
+      0.24,
+      0.28,
+      198
+    ],
+    [
+      0.6,
+      0.72,
+      0.22,
+      0.24,
+      198
+    ]
+  ],
+  "coordinates": {
+    "pivot": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "street": "+Z",
+    "units": "metres in GLB; integer millimetres in source",
+    "up": "+Y",
+    "uv_origin": "top-left"
+  },
+  "geometry": {
+    "full": {
+      "bounds": {
+        "max": [
+          0.85,
+          2.62,
+          1.121
+        ],
+        "min": [
+          -0.85,
+          0.004,
+          -0.38
+        ]
+      },
+      "covered_faces_omitted_at_emission": {},
+      "flat_vertex_bytes_per_placement": 108480,
+      "glb_bytes": 81616,
+      "group_triangles": {
+        "cables": 96,
+        "controls": 72,
+        "display": 76,
+        "headphones": 316,
+        "record": 108,
+        "shelf-backs": 144,
+        "shell": 92,
+        "sleeve-0": 2,
+        "sleeve-1": 2,
+        "sleeve-2": 2,
+        "sleeve-3": 2,
+        "sleeve-4": 2,
+        "sleeve-5": 2,
+        "sleeve-bin": 14,
+        "tonearm": 52,
+        "turntable": 148
+      },
+      "index_bytes": 6780,
+      "indexed_vertex_bytes": 73984,
+      "triangles": 1130,
+      "vertices": 2312
+    },
+    "mid_distance": {
+      "bounds": {
+        "max": [
+          0.85,
+          2.62,
+          1.121
+        ],
+        "min": [
+          -0.85,
+          0.004,
+          -0.38
+        ]
+      },
+      "covered_faces_omitted_at_emission": {
+        "cables:end": 2,
+        "cables:start": 2,
+        "controls:bottom": 2,
+        "display:back": 2,
+        "display:bottom": 6,
+        "headphones:back": 2,
+        "headphones:bottom": 5,
+        "record:bottom": 2,
+        "shelf-backs:back": 12,
+        "shelf-backs:bottom": 12,
+        "sleeve-bin:back": 1,
+        "sleeve-bin:bottom": 1,
+        "tonearm:bottom": 2,
+        "turntable:bottom": 3
+      },
+      "flat_vertex_bytes_per_placement": 59712,
+      "glb_bytes": 45992,
+      "group_triangles": {
+        "cables": 16,
+        "controls": 36,
+        "display": 60,
+        "headphones": 136,
+        "record": 54,
+        "shelf-backs": 96,
+        "shell": 92,
+        "sleeve-0": 2,
+        "sleeve-1": 2,
+        "sleeve-2": 2,
+        "sleeve-bin": 10,
+        "tonearm": 32,
+        "turntable": 84
+      },
+      "index_bytes": 3732,
+      "indexed_vertex_bytes": 41408,
+      "triangles": 622,
+      "vertices": 1294
+    }
+  },
+  "layout": {
+    "authored_walk_min_z_m": 1.5,
+    "bay_pitch_m": 1.82,
+    "booth_max_y_m": 2.62,
+    "booth_max_z_m": 1.121,
+    "canopy_clearance_m": 0.09,
+    "canopy_underside_m": 2.71,
+    "door_bay": 1,
+    "entrance_clear_x_m": [
+      -0.35,
+      0.35
+    ],
+    "entrance_clear_y_m": [
+      0.08,
+      2.28
+    ],
+    "entrance_clear_z_m": [
+      0.42,
+      1.12
+    ],
+    "lot": 0,
+    "maximum_width_m": 1.7,
+    "non_door_bay_centres_x": [
+      -2.73,
+      0.91,
+      2.73
+    ],
+    "placement_album_island_rotation": [
+      0,
+      3,
+      6
+    ],
+    "shop": "ORBIT",
+    "walk_lane_buffer_m": 0.379
+  },
+  "print_runs": {
+    "A": "orbit_sheet_a.rgba",
+    "B": "orbit_sheet_b.rgba",
+    "album_bytes_differ": true,
+    "selection": "existing ProjectService active sign reference; no material schema",
+    "trim_bytes_identical": true
+  },
+  "source_sha256": "75d270009ce13e7e0964e42b88a08464abb181a6747d8bb8b2bc01c5472ff8a9",
+  "uv": {
+    "album_island_px": [
+      128,
+      128
+    ],
+    "album_islands": 8,
+    "album_padding_px": 8,
+    "album_region_px": [
+      0,
+      0,
+      512,
+      256
+    ],
+    "extent": [
+      512,
+      512
+    ],
+    "orientation": "geometry bottom maps to higher V; geometry top maps to lower V",
+    "trim_padding_px": 5,
+    "trim_region_px": [
+      0,
+      256,
+      512,
+      256
+    ]
+  }
+}
