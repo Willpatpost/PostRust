@@ -653,10 +653,12 @@ for lit in 'INPUT-MATH LEG COUNT MISMATCH: $legs != 6' 'INPUT-MATH PROTOCOL LEGS
   else failed "the E8 CI-leg literal ABSENT from the workflow: $lit"; fi
 done
 # (inputdet, 2026-12-18) The editor input-determinism witnesses +9: Darwin 736 -> 745 (MEASURED at 9ee202ef).
-for lit in 'expected=745' 'expected_ignored=2' 'expected_results=18'; do
+# Hosted run 51599633823 job 159484936250 measured Darwin core 746/2/19 at
+# 4ae1ddd2; the log is preserved and no value is inferred from Linux.
+for lit in 'expected=746' 'expected_ignored=2' 'expected_results=19'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 745/2/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 746/2/19 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 # COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /

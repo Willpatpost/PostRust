@@ -1910,19 +1910,22 @@ jobs:
           # Foundations final-clamp increment de5b51ec: composed Linux core actual
           # 817/3/26 from `cargo test --locked -p engine-core -p engine-animation
           # -p engine-shell` (exit 0); +1 passed/+1 result line, ignored unchanged.
-          # Darwin and Windows values are not inferred from this Linux measurement.
+          # Windows values are not inferred from this Linux measurement.
           expected=817
           expected_ignored=3
           expected_results=26
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=745
+            # Hosted run 51599633823 job 159484936250 measured Darwin core
+            # 746/2/19 at 4ae1ddd2 (log preserved); +1 passed/+1 result line,
+            # ignored unchanged. This is a platform measurement, not an inference.
+            expected=746
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
           # the true compose = 782 + FA-08's 7 = 789; core 789 + persist
           # 935 + renderer 455 = shard sum 2179.
             expected_ignored=2
-            expected_results=18
+            expected_results=19
           fi
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-core.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-core.log)
