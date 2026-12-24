@@ -117,7 +117,8 @@ pub struct OutputTarget {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DynamicLayers<'a> {
     /// The world batch (the `render_layers` path's region geometry;
-    /// an empty slice draws nothing).
+    /// an empty slice draws nothing). On shadowed main-pass frames
+    /// this opaque prefix also casts into the directional map.
     pub world: &'a [SceneVertex],
     /// The optional foreground batch with its own projection (kept:
     /// the independent-depth second camera).

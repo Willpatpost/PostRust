@@ -275,6 +275,8 @@ impl BindPresetState {
 /// while live, and the placed-mesh composition (see
 /// [`Composition`]).
 struct ProjectScreen {
+    /// Presentation-only, reset on project open. No document bytes.
+    preview_shadows: bool,
     /// The one project/application boundary (R2-D2): the runtime,
     /// authored document, and undo history are the service's — the
     /// screen no longer composes journal/campaign details.
@@ -1641,6 +1643,9 @@ impl Hub {
                 };
             }
         }
+        if !shortcut && !repeat && key == Keycode::F8 && matches!(self.screen, Screen::Project(_)) {
+            return KeyRoute::ToggleShadows;
+        }
         let action = if repeat {
             None
         } else {
@@ -1728,6 +1733,11 @@ impl Hub {
     ) {
         match route {
             KeyRoute::Action(action) => self.apply(action),
+            KeyRoute::ToggleShadows => {
+                if let Screen::Project(state) = &mut self.screen {
+                    state.preview_shadows = !state.preview_shadows;
+                }
+            }
             KeyRoute::ActivateOutliner(index) => {
                 self.drive_project_press(None, Some(index), None, false, input);
             }
@@ -2131,6 +2141,7 @@ enum ProjectPress {
 /// assert directly; the shell drives live only in the wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyRoute {
+    ToggleShadows,
     /// Apply a button action (the button lookup's result).
     Action(Action),
     ActivateOutliner(usize),

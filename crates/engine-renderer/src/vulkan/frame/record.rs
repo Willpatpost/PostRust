@@ -363,6 +363,14 @@ pub(super) fn record_command_buffer(
                 pipes.proxy.as_ref(),
                 ctx.skinned_retained.as_ref(),
                 proxy,
+                // The main-pass world layer is opaque. Use the exact
+                // uploaded prefix, never foreground/HUD or a requested
+                // count beyond the slot. HDR does not draw that layer.
+                (world_drawn > 0 && !plan.uses.post).then_some((
+                    pipes.region_vbo,
+                    slot as u64 * pipes.region_slot_bytes,
+                    world_drawn,
+                )),
                 // R11: the LIGHT frustum's plan (None on the flat
                 // default — the landed whole-mesh draw).
                 light_visibility.as_ref(),

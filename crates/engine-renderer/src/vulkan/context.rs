@@ -67,6 +67,7 @@ pub(crate) struct RecordedDrawCounts {
     pub camera_static: u64,
     pub mirror_static: u64,
     pub shadow_static: u64,
+    pub shadow_world: u64,
     pub post_fullscreen: u64,
     pub overlay: u64,
 }
@@ -76,6 +77,7 @@ pub(crate) enum RecordedDrawFamily {
     CameraStatic,
     MirrorStatic,
     ShadowStatic,
+    ShadowWorld,
     PostFullscreen,
     Overlay,
 }
@@ -1092,6 +1094,7 @@ impl VulkanContext {
             RecordedDrawFamily::CameraStatic => counts.camera_static += 1,
             RecordedDrawFamily::MirrorStatic => counts.mirror_static += 1,
             RecordedDrawFamily::ShadowStatic => counts.shadow_static += 1,
+            RecordedDrawFamily::ShadowWorld => counts.shadow_world += 1,
             RecordedDrawFamily::PostFullscreen => counts.post_fullscreen += 1,
             RecordedDrawFamily::Overlay => counts.overlay += 1,
         }

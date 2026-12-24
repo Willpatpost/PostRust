@@ -322,6 +322,17 @@ pub(super) fn update_scene(
     Ok(())
 }
 
+/// Both edit and play use the attached program's bounds. The default
+/// dry frame stays identical until the author requests a preview.
+fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneProgram) {
+    if let Some(scene) = frame.scene.as_mut() {
+        scene.shadows = Some(engine_renderer::ShadowFrame {
+            bias: crate::corner_demo::demo_bias(),
+            bounds: program.bounds,
+        });
+    }
+}
+
 fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Result<(), String> {
     let mut snapshot = InputSnapshot::default();
     let mut view = HubView::default();
@@ -498,6 +509,9 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         if let Screen::Project(state) = &mut hub.screen {
             update_scene(state, &mut attached, |program| {
                 renderer
+                    .release_preview_shadows()
+                    .map_err(|error| format!("Release the previous preview. {error}"))?;
+                renderer
                     .attach_program(program)
                     .map_err(|error| format!("Attach the editor scene. {error}"))?;
                 Ok(())
@@ -585,7 +599,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 crate_vertices.clear();
             }
         }
-        let submission = if playing {
+        let mut submission = if playing {
             // M4/R4-1c — one playing frame's submission: the world
             // layer composes the DYNAMIC crate box — the session
             // body's CURRENT translation (the fallback box reads
@@ -610,11 +624,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 let config = play.config();
                 engine_renderer::scene::push_box(
                     &mut play_world,
-                    [
-                        presented.position[0] - config.radius,
-                        presented.position[1],
-                        presented.position[2] - config.radius,
-                    ],
+                    presented.position,
                     config.radius * 2.0,
                     config.height,
                     PLAYER_PROXY_COLOR,
@@ -652,6 +662,12 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 scene: None,
             }
         };
+        if let Screen::Project(state) = &hub.screen
+            && state.preview_shadows
+            && let Some(program) = attached.as_ref()
+        {
+            preview_lighting(&mut submission, program);
+        }
         let frame = renderer
             .submit_frame(submission)
             .map_err(|error| format!("Render project hub. {error}"))?;
@@ -1178,6 +1194,22 @@ mod tests {
     #[test]
     fn the_authoring_state_survives_play_pause_step_and_stop() {
         let (root, mut hub, mut router, mut input, mut geometry) = editor();
+        let mut toggle = key_f();
+        if let Event::KeyDown { keycode, .. } = &mut toggle {
+            *keycode = Some(Keycode::F8);
+        }
+        pump(
+            &mut router,
+            &mut input,
+            &mut geometry,
+            &mut hub,
+            toggle.clone(),
+        );
+        assert!(matches!(&hub.screen, Screen::Project(state) if state.preview_shadows));
+        assert_ne!(
+            hub.key_route(Keycode::F8, false, true),
+            super::super::KeyRoute::ToggleShadows
+        );
         // Select the crate and orbit past the layout pose.
         let crate_point = pointer_pixel([0.0, 0.5, 0.0]);
         for event in [left(true, crate_point), left(false, crate_point)] {
@@ -1202,6 +1234,17 @@ mod tests {
         // the play surface owns input while it lives.
         hub.apply(Action::Play);
         assert!(hub.playing());
+        let Screen::Project(state) = &hub.screen else {
+            panic!()
+        };
+        assert!(state.preview_shadows);
+        let mut frame = play_submission(1.0, (512, 512), &[], &[], state.play.as_ref().unwrap());
+        let program = viewport::room_description().into_program();
+        preview_lighting(&mut frame, &program);
+        let bounds = frame.scene.unwrap().shadows.unwrap().bounds;
+        assert_eq!(bounds, program.bounds);
+        pump(&mut router, &mut input, &mut geometry, &mut hub, toggle);
+        assert!(matches!(&hub.screen, Screen::Project(state) if !state.preview_shadows));
         for event in [
             middle(true),
             motion(200.0, 0.0),

@@ -623,6 +623,8 @@ pub(crate) struct FrameOutcome {
     /// Actual attached static-mesh depth commands recorded this frame,
     /// excluding proxy casts.
     pub recorded_shadow_static_draws: u64,
+    /// Depth draws from the opaque world layer, excluding foreground.
+    pub recorded_shadow_world_draws: u64,
     /// Actual post-fullscreen commands recorded this frame; four when the
     /// post recorder runs and zero when it does not.
     pub recorded_post_draws: u64,
@@ -1034,6 +1036,7 @@ fn assign_recorded_draw_deltas(
     outcome.recorded_camera_static_draws = after.camera_static - before.camera_static;
     outcome.recorded_mirror_static_draws = after.mirror_static - before.mirror_static;
     outcome.recorded_shadow_static_draws = after.shadow_static - before.shadow_static;
+    outcome.recorded_shadow_world_draws = after.shadow_world - before.shadow_world;
     outcome.recorded_post_draws = after.post_fullscreen - before.post_fullscreen;
     outcome.recorded_overlay_draws = after.overlay - before.overlay;
 }
@@ -2097,6 +2100,7 @@ mod geometry_recorder_tests {
             camera_static: 11,
             mirror_static: 7,
             shadow_static: 5,
+            shadow_world: 4,
             post_fullscreen: 3,
             overlay: 2,
         };
@@ -2104,6 +2108,7 @@ mod geometry_recorder_tests {
             camera_static: 15,
             mirror_static: 10,
             shadow_static: 5,
+            shadow_world: 5,
             post_fullscreen: 7,
             overlay: 2,
         };
@@ -2112,6 +2117,7 @@ mod geometry_recorder_tests {
         assert_eq!(outcome.recorded_camera_static_draws, 4);
         assert_eq!(outcome.recorded_mirror_static_draws, 3);
         assert_eq!(outcome.recorded_shadow_static_draws, 0);
+        assert_eq!(outcome.recorded_shadow_world_draws, 1);
         assert_eq!(outcome.recorded_post_draws, 4);
         assert_eq!(outcome.recorded_overlay_draws, 0);
     }

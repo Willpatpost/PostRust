@@ -151,6 +151,7 @@ impl Hub {
                     outliner: Outliner::new(),
                     inspector: Inspector::new(),
                     play: None,
+                    preview_shadows: false,
                     import: None,
                     bind: None,
                     bind_presets: None,

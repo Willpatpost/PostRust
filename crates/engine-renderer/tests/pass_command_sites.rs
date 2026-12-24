@@ -91,6 +91,7 @@ fn recorded_draw_context_is_a_copyable_single_family_counter() {
         "camera_static",
         "mirror_static",
         "shadow_static",
+        "shadow_world",
         "post_fullscreen",
         "overlay",
     ] {
@@ -100,6 +101,7 @@ fn recorded_draw_context_is_a_copyable_single_family_counter() {
         "CameraStatic",
         "MirrorStatic",
         "ShadowStatic",
+        "ShadowWorld",
         "PostFullscreen",
         "Overlay",
     ] {
@@ -122,6 +124,7 @@ fn recorded_draw_context_is_a_copyable_single_family_counter() {
         ("CameraStatic", "camera_static"),
         ("MirrorStatic", "mirror_static"),
         ("ShadowStatic", "shadow_static"),
+        ("ShadowWorld", "shadow_world"),
         ("PostFullscreen", "post_fullscreen"),
         ("Overlay", "overlay"),
     ] {
@@ -130,7 +133,7 @@ fn recorded_draw_context_is_a_copyable_single_family_counter() {
             "{family} must increment only {field}"
         );
     }
-    assert_eq!(note.matches("+=1").count(), 5);
+    assert_eq!(note.matches("+=1").count(), 6);
 
     let reader = region(
         &context,
@@ -179,8 +182,15 @@ fn shadow_flat_and_merged_span_branches_count_only_static_draws() {
     let depth = region(
         &shadow,
         "    pub(super) unsafe fn record_depth_pass(",
-        "    /// The shadowed lit pipeline",
+        "    fn record_world_depth(",
     );
+    let world = region(
+        &shadow,
+        "    fn record_world_depth(",
+        "    /// The shadowed-proxy state",
+    );
+    assert_draws_noted(world, "ShadowWorld", 1);
+    assert!(depth.contains("self.record_world_depth("));
     assert_draws_noted(depth, "ShadowStatic", 4);
     let code = compact(depth);
     let match_visible = code.find("matchvisible{").expect("visibility match");

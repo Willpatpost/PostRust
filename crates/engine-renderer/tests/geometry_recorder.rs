@@ -1224,6 +1224,119 @@ fn region_statics() -> RegionStatics {
     RegionStatics { vertices }
 }
 
+// Follow a moving world box through the actual depth image. A separate
+// foreground box shares the VBO but must never occlude the world.
+fn world_shadow_probe(video: &sdl3::VideoSubsystem, view: &View) {
+    use engine_renderer::shadows::{map_texel_depth, try_cascade_for};
+    let program = flat_program();
+    let bounds = program.bounds;
+    let light = day_preset().dir_toward_light;
+    let cascade = try_cascade_for(light, bounds.min, bounds.max).unwrap();
+    let frame = scene_submission(&program, view, false, true, false, false, SIZE);
+    let (mut renderer, _window) = new_renderer(video, Some(program), DemoScenePreference::Omitted);
+    let mut foreground = Vec::new();
+    engine_renderer::scene::push_box(&mut foreground, [0.0; 3], 8.0, 9.0, [1.0; 3]);
+    let mut capture = |vertices: &[_], near: bool| {
+        let mut submitted = frame;
+        submitted.layers.world = vertices;
+        submitted.layers.foreground = near.then_some(engine_renderer::SceneLayer {
+            vertices: &foreground,
+            view_proj: &view.view_proj,
+        });
+        renderer.request_shadow_map_capture().unwrap();
+        let result = renderer.submit_frame(submitted).unwrap();
+        assert_eq!(
+            result.geometry.recorded_shadow_world_draws,
+            u64::from(!vertices.is_empty())
+        );
+        assert_eq!(result.geometry.recorded_shadow_static_draws, 1);
+        assert!(result.presented);
+        renderer.take_shadow_map_capture().unwrap().unwrap()
+    };
+    let base = capture(&[], false);
+    assert_eq!(capture(&[], true).depths, base.depths);
+    for center in [-3.0, 3.0] {
+        let mut vertices = Vec::new();
+        engine_renderer::scene::push_box(&mut vertices, [center, 0.0, 0.0], 4.0, 5.0, [0.5; 3]);
+        let map = capture(&vertices, true);
+        let [a, b] = boxes();
+        let expected = [
+            a,
+            b,
+            SceneBox {
+                min: [center - 2.0, 0.0, -2.0],
+                max: [center + 2.0, 5.0, 2.0],
+                material: 0,
+            },
+        ];
+        let mut checked = 0;
+        for y in (0..map.extent).step_by(4) {
+            for x in (0..map.extent).step_by(4) {
+                let texel = map_texel_depth(&cascade, &expected, x, y, map.extent);
+                if let Some([hx, hy, hz]) = texel.hit
+                    && texel.box_index == Some(2)
+                    && (hy - 5.0).abs() < 0.0001
+                    && (hx - center).abs() < 1.9
+                    && hz.abs() < 1.9
+                {
+                    let index = (y * map.extent + x) as usize;
+                    assert!(
+                        (map.depths[index] - texel.depth).abs() < 0.0001,
+                        "moving box depth at {x},{y}"
+                    );
+                    assert!(map.depths[index] < base.depths[index]);
+                    checked += 1;
+                }
+            }
+        }
+        eprintln!("world caster x={center} known top texels={checked}");
+        assert!(checked > 50);
+        assert_eq!(capture(&vertices, false).depths, map.depths);
+        assert_eq!(capture(&[], false).depths, base.depths);
+    }
+    // Pending and completed-but-unread captures keep the pass alive.
+    renderer.request_shadow_map_capture().unwrap();
+    assert!(renderer.release_preview_shadows().is_err());
+    renderer.submit_frame(frame).unwrap();
+    assert!(renderer.release_preview_shadows().is_err());
+    assert_eq!(
+        renderer.take_shadow_map_capture().unwrap().unwrap().depths,
+        base.depths
+    );
+    let original = timed_submit(&mut renderer, &frame, true, "caster-three")
+        .capture
+        .unwrap();
+    for count in [4, 9, 3] {
+        renderer.release_preview_shadows().unwrap();
+        renderer.release_preview_shadows().unwrap();
+        // Split real triangles between identical materials. Every slot
+        // must select the matching texture and shadow map after reattach.
+        let mut changed = flat_program();
+        changed.ground = None;
+        while changed.materials.len() < count {
+            let last = &mut changed.mesh.draws[2];
+            let end = last.end;
+            last.end -= 3;
+            changed.mesh.draws.insert(3, end - 3..end);
+            changed.materials.push(changed.materials[2]);
+        }
+        renderer.attach_program(changed).unwrap();
+        for slot in 0..3 {
+            let name = format!("caster-{count}-{slot}");
+            let result = timed_submit(&mut renderer, &frame, true, &name);
+            assert_eq!(
+                result.result.geometry.recorded_camera_static_draws,
+                count as u64
+            );
+            assert!(
+                result.capture.unwrap().bytes == original.bytes,
+                "material table changed pixels at {name}"
+            );
+        }
+    }
+    assert_eq!(renderer.stats().validation_errors, 0);
+}
+
 #[test]
 #[ignore = "requires an SDL Vulkan drawable and validation layers"]
 fn direct_resident_demo_and_overlay_sites_are_counted_once() {
@@ -1231,6 +1344,7 @@ fn direct_resident_demo_and_overlay_sites_are_counted_once() {
     let sdl = sdl3::init().expect("SDL initializes");
     let video = sdl.video().expect("SDL video initializes");
     let view = view(0.0, 0.05);
+    world_shadow_probe(&video, &view);
     let submission = layers_submission(&view, SIZE, false);
 
     let (mut resident, _resident_window) = new_renderer(&video, None, DemoScenePreference::Omitted);

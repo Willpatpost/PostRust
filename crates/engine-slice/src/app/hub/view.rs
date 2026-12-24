@@ -388,7 +388,7 @@ impl HubView {
             }
             Screen::Project(state) => {
                 if let Some(play) = state.play.as_ref() {
-                    self.play(layout, play, error);
+                    self.play(layout, play, state.preview_shadows, error);
                 } else if let Some(field) = state.import.as_ref() {
                     self.rect(layout, layout.canvas(), DIM);
                     self.surface(layout, card, EDGE, PANEL);
@@ -850,12 +850,17 @@ impl HubView {
                 )
                 .unwrap();
             }
+            scratch.push_str(if state.preview_shadows {
+                "  |  F8 Shadows on"
+            } else {
+                "  |  F8 Shadows off"
+            });
             self.line(layout, content, 1.0, &scratch, MUTED);
         }
         self.readout = scratch;
     }
 
-    fn play(&mut self, layout: Layout, play: &PlaySession, error: Option<&str>) {
+    fn play(&mut self, layout: Layout, play: &PlaySession, shadows: bool, error: Option<&str>) {
         let status = layout.play_status();
         self.surface(layout, status, EDGE, PANEL);
         let content = status.inset(12.0);
@@ -909,10 +914,11 @@ impl HubView {
             "WASD move | Space jump | Shift sprint",
             MUTED,
         );
-        let hint = if paused {
-            "T advances one tick"
-        } else {
-            "Right-click pauses"
+        let hint = match (paused, shadows) {
+            (true, true) => "T steps | F8 Shadows on",
+            (true, false) => "T steps | F8 Shadows off",
+            (false, true) => "Right-click pauses | F8 Shadows on",
+            (false, false) => "Right-click pauses | F8 Shadows off",
         };
         self.line(layout, row(4.0), 1.0, hint, ACCENT);
         if error.is_some() {

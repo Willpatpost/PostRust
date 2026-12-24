@@ -456,7 +456,7 @@ pub(crate) unsafe fn record_corner_scene(
             // DELETED, not accumulated).
             cmd,
             layout,
-            &sets,
+            sets,
             frame_offset,
             visible,
         );
