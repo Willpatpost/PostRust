@@ -985,29 +985,29 @@ done
 # (desktop follow-up composed hop, 2026-12-21) g1 1286->1290 / Win 1280->1284;
 # heavy pass sum 1650->1654 in the SAME commit. Measured 1290/80/69 at 390fa3c3;
 # renderer shard/release 474/6/10 and all other families UNMOVED.
-# (hub-kind-fix, 2026-12-23) Historical topic identity (parent/pre-commit only):
-# 2d4c4efa97f46ffa36e8ea138b8bd4c99de73d2e /
-# a88212cb567f6c4fae8ed7c680013514a1a0afb6; formatted witness SHA-256
-# 144c8cb16b3d472a29221dd2b0075b39388cc0318f6cbee8a16e66c628d09da2.
+# (store-composed-stage-b, 2026-12-23) Historical identities (parent/pre-commit only):
+# HUB base 1c69cbb20f914ca5d796c45780a2fffa8d8234a9 /
+# 439dc2693375fb79c701740ddd0e4598a12bb177;
+# store topic ec4aa6670e375fdd9987ceefd5b2bb4d42094cb7 /
+# 7840e615d43693dc2d59ac855e85a330bdf1f367.
 # Measured evidence is indexed in the EXTERNAL integration handoff supplied with
-# HUB-METADATA-PREP-001; no clean-clone evidence path is claimed.
-# Actuals: g1 1294/0/80/69, heavy 1658/0/101/103, plus
-# renderer debug/release 476/0/8/10 and shard 2227/0/11/49;
-# scope/fmt/Clippy/docs/dependency/count/diff gates exit 0.
-# Heavy-pass check and both message literals move 1654 -> 1658 (original kind
-# integrity +3 and HUB-M1 +1). Heavy ignored 101, results 103, shard
-# 2227/11/49, and target census 91 are unchanged. Windows g1 expected=1284
-# remains UNMEASURED pending owner-desktop actuals; no value is inferred.
-[ "$heavy_sum_p" -eq 1658 ] && note "the three heavy-group passed pins sum to the current aggregate (1658)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1658"
+# STORE-ART-COMPOSED-PREPARATION-RELEASE-001; no clean-clone evidence path is claimed.
+# Stage-B measured Linux actuals:
+# g1 1300/0/80/69, g2 105/0/14/15, g3 260/0/7/20,
+# heavy 1665/0/101/104, target census 92;
+# core 816/0/3/25, persist 935/0/0/14, renderer debug/release 476/0/8/10,
+# shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
+# shared g2 candidate pins are not Windows actuals.
+[ "$heavy_sum_p" -eq 1665 ] && note "the three heavy-group passed pins sum to the current aggregate (1665)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1665"
 # (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
 # (exp experience-connect hop, 2026-12-20) composed at 2af0e8c1 (main 4d12dcce = landing #134 + the EXP lane c3369cee + the clean merge): g1 1281->1286 / Win 1275->1280 / ignored 76->77 (+1 the rsp device-leg ignore); heavy pass 1644->1650 (first-pass 1649 OMITTED the g3 +1 — the cli_corpus sixth leg rides the G3 list, invisible to the g1-only measurement; the completeness follower corrects with g3 259->260 in the same commit — LEASE-COMPLETENESS #2) + heavy ignored 97->98 (=77+14+7) IN THIS MIRROR-PAIR; heavy results 103 UNMOVED (=69+14+20 — g1's 69 measured a constant; existing-binary legs only); aggregate 2225 (shards 816+935+474) + ignore-9 + result-49 + census 91 UNMOVED (zero shard bytes). THE LANE'S +6 PROJECTION CORRECTED TO +5 BY THE RUN (one leg outside the measured composition — disclosed). Orchestrator tee-guarded chain (exp-evidence/orch-measure-compose.log). THE RUN IS THE PIN SOURCE.
 # (use measure hop, 2026-12-21) composed at e374b2f28a (single lane commit off #135): the IGNORED axis only — g1 expected_ignored 77->80 (+3 the harness legs) -> heavy ignored-sum 98->101 (=80+14+7) in the SAME commit; heavy pass-sum 1650 + heavy result-sum 103 + everything else UNMOVED (MEASURED 1286/80/69 FAILED 0 exit 0 — use-evidence/orch-g1-raw.log; THE RUN IS THE PIN SOURCE).
-[ "$heavy_sum_i" -eq 101 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (101)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 101"
+[ "$heavy_sum_i" -eq 101 ] && note "the three heavy-group ignored pins sum to the current aggregate (101)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the current aggregate pin is 101"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
-[ "$heavy_sum_r" -eq 103 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (103)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 103"
+[ "$heavy_sum_r" -eq 104 ] && note "the three heavy-group result-line pins sum to the current aggregate (104)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the current aggregate pin is 104"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -1039,7 +1039,9 @@ done
 
 # (street-product hop, 2026-12-19) street_product + render_street_product join g1 NAME-SORTED: the groups list 89 -> 91 = the tree enumeration (the E5 listing — the orchestrator's re-hop commit; the lane-head selftest's unlisted-binary class CLEARS with it; the note text's historic '88'-vs-check-89 drift corrected to match the check — cosmetic, the check value is the functional literal; the pins + the heavy mirrors move separately from the composed MEASUREMENT per the lease law).
 
-[ "$n" -eq 91 ] && note "the three groups list 91 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 91)"
+# (store-composed-stage-b) store_backed_art joins g2 name-sorted: the groups
+# list 91 -> 92 = the tree enumeration; the target is the only added binary.
+[ "$n" -eq 92 ] && note "the three groups list 92 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 92)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
