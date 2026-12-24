@@ -515,7 +515,9 @@ n=$(grep -c 'expected_results=' "$wf")
 # g3 260/7/20 unchanged. Aggregate passed 2225 -> 2227 and ignored 9 -> 11;
 # result, heavy-sum, and census families unchanged.
 # ORBIT: 816 + 935 + 498, with 14 renderer ignores and 13 summaries.
-aggregate_passed=2249
+# Foundations final-clamp increment de5b51ec: composed Linux core actual 817/3/26
+# (exit 0), so the Linux shard sums are 2250/17/53. Other platforms are not inferred.
+aggregate_passed=2250
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -550,7 +552,7 @@ aggregate_ignored=17
 # + renderer 1); the companion literal advanced in step — the lease law.
 # (deauth combined repair, 2026-12-19) The core shard's ignored +1: 2 -> 3.
 # (rb hop completion) the result-line aggregate follows the renderer pin 9->10 (the new residency_history binary adds one result line): 25 + 14 + 10 = 49.
-aggregate_results=52
+aggregate_results=53
 shard_sum_p=0
 shard_sum_i=0
 shard_sum_r=0

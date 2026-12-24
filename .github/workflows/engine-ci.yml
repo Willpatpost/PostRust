@@ -1907,9 +1907,13 @@ jobs:
           # +6 passed / +1 ignored platform-uniform (the exhaustive
           # protocol leg #[ignore]d): MEASURED 807/3/25 Linux,
           # 736/2/18 Darwin at 0e4dbb08.
-          expected=816
+          # Foundations final-clamp increment de5b51ec: composed Linux core actual
+          # 817/3/26 from `cargo test --locked -p engine-core -p engine-animation
+          # -p engine-shell` (exit 0); +1 passed/+1 result line, ignored unchanged.
+          # Darwin and Windows values are not inferred from this Linux measurement.
+          expected=817
           expected_ignored=3
-          expected_results=25
+          expected_results=26
           if [ "$(uname -s)" = "Darwin" ]; then
             expected=745
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
