@@ -4,7 +4,9 @@ use super::{
     VulkanContext,
 };
 use crate::renderer::SceneLayer;
-use crate::vulkan::{corner, ffi::types as ftypes, post_draw, scene_record};
+use crate::vulkan::{
+    context::RecordedDrawFamily, corner, ffi::types as ftypes, post_draw, scene_record,
+};
 // The error surface's normalization and the swapchain-format read are
 // same-typed ffi handoffs now (the residue sweep's collapse).
 /// R1 (review-audit, lane `ee/review-g1`): the copy intents command
@@ -728,6 +730,7 @@ pub(super) fn record_command_buffer(
                         .cmd_bind_vertex_buffers(command, 0, &[statics.buffer], &[0]);
                     ctx.ffi_device()
                         .cmd_draw(command, statics.vertex_count, 1, 0, 0);
+                    ctx.note_recorded_draw(RecordedDrawFamily::CameraStatic);
                 }
                 // The static demonstration scene draws only when the explicit
                 // opt-in uploaded it (`scene_index_count > 0`, P3) — an
@@ -745,6 +748,7 @@ pub(super) fn record_command_buffer(
                     );
                     ctx.ffi_device()
                         .cmd_draw_indexed(command, pipes.scene_index_count, 1, 0, 0, 0);
+                    ctx.note_recorded_draw(RecordedDrawFamily::CameraStatic);
                 }
 
                 // The dynamic region layers — the shared draw
@@ -833,6 +837,7 @@ pub(super) fn record_command_buffer(
             );
             ctx.ffi_device()
                 .cmd_draw(command, outcome.overlay.drawn, 1, 0, 0);
+            ctx.note_recorded_draw(RecordedDrawFamily::Overlay);
         }
 
         // The Era-1 wet reflection's ground re-draw inside the
