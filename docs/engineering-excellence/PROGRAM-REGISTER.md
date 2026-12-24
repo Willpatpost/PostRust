@@ -51,6 +51,11 @@ a gated item.
 
 ## Live lanes
 
+**Engine foundations, PR #357 candidate.** [Evidence and remaining work](ENGINE-READINESS.md).
+Play collision snapshots, shadow casters, room routes, P5 segment construction
+and public-command parity are implemented. Mesh shapes, multi-body Play,
+project replay and live streaming remain open. No release sign-off.
+
 | Lane | Item | Branch | PR | Status |
 |---|---|---|---|---|
 | ORBIT and districts | [Desktop evidence and limits](DECISIONS.md#orbit-and-districts) | `ee/marquee-neighbourhood` | [#357](https://github.com/Willpatpost/PostRust/pull/357) | Owner merge after CI. Look up the current review with `gh pr view 357`. |
@@ -318,7 +323,7 @@ C build toolchain).
 - **P5's five** (DECISION-P5 §4): the generic-append family gate; ledger tiering past segment/sketch budgets; **the literal chain-reads streaming restage (≡ NOV29-PERSIST-02 — one item)**; the bloom/segment/cadence calibration (≡ rig row 13); the journal decoded-history generational bound.
 - **G8's two revisitable parameters**: D-G8-1 (the 16 MiB growth budget), D-G8-4 (the scene-swap family boundary).
 
-**Deferred engine ideas** (IDEA-BOARD §3): §3.2–3.9, §3.11, §3.12 open as future work (§3.1 lit-material and §3.10 landed).
+**Deferred engine ideas** (IDEA-BOARD §3): §3.2–3.9, §3.12 open as future work (§3.1 lit-material and §3.10 landed).
 
 **The lane-t19-animation question**: the stale pre-handover RUNNING row — integrate the lane's preserved work or retire it under the clean-slate plan; no action without owner direction.
 
@@ -566,15 +571,9 @@ bars = owner rig, §1). Each entry names its natural landing surface as the reco
   skips — the semantics X3 itself keeps edge-based, pinned by counted tests).
   POINTERS: register E2/E6 + BONUS-WAVE; `reports/review-x3-3223121.md`;
   `reports/bc2-b2f8661.md`.
-- **3.11 P5 publication per-segment `rows.clone()` before `canonical_bytes`.** WHAT:
-  bc5's F-3 (IMPROVABLE-PRICED, analysis-only): `author_confirmed_ledger` clones the
-  per-segment rows before canonical serialization — ~11.5 MB avoidable copy at the
-  100k-identity row (≈5-10% of the publication path at that scale). WHY: the copy is
-  pure serialization staging; the canonical stream could be emitted by walk. THE BAR:
-  the canonical byte stream byte-identical (the record identity is SHA-256 over it —
-  any divergence changes every downstream fingerprint); the idempotency twins + the
-  both-provider convergence witness green. POINTERS: `reports/bc5-optimality-review.md`
-  §3.2; register PERSIST-05.
+- **3.11 P5 confirmation segments** completed on the candidate at `83ad782f`.
+  See [the measured construction boundary](ENGINE-READINESS.md#persistence).
+  History retention and recovery pricing remain independent.
 - **3.12 The F-1 combat twin (the alloc-pin discriminator).** WHAT: bc6 landed F-1's
   static half (the movement tick's entire priced win — merged `8c19f01`); the combat
   twin (`CombatantGrid::candidates`) is blocked BY DESIGN: engine-slice

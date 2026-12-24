@@ -1,5 +1,7 @@
 # PostRust
 
+[Engine readiness and measured limits](docs/engineering-excellence/ENGINE-READINESS.md) covers project physics, F8 shadows and the headless route query.
+
 A deterministic game engine in Rust, built around one idea:
 **RollerCoaster-Tycoon-class CPU efficiency as a first-class
 architectural property** — a fixed-tick simulation core whose per-tick

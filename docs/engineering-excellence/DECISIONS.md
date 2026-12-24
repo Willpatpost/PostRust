@@ -12010,3 +12010,33 @@ and `bash scripts/ci-docs-gate.sh` passed on the district code tree.
 Hosted job 159173502486 at 62e11e53 exited 101 on geometry_recorder FrameRecord, WRITE_AFTER_READ between acquire and present. A direct acquire wait on reused images passed desktop validation but failed this software stack. Use the same barrier submission and per-image present semaphore on both error paths, preserving PRESENT_SRC on reuse and transitioning UNDEFINED on first use. This costs a submit on the reused failure path only. Rejected presentation can leave the present signal outstanding, so replace that semaphore after drain. Preserve the separate fence heal and every zero-error assertion.
 
 Code tree ff24497a7e26c52f01b9569204557ac399cc4605, Windows, cargo fmt --check and cargo clippy --locked --workspace --all-targets -- -D warnings exited 0. Before comment cleanup, cargo test --locked -p engine-renderer --lib exited 0 (397 passed, one ignored), cargo test --locked -p engine-renderer --test geometry_recorder -- --ignored --test-threads=1 --nocapture exited 0 on both isolated drivers (5 each). Require fresh Linux validation before merging.
+
+## Engine foundations after ORBIT (PR #357 candidate)
+
+[Measurements, commands, tree identities and coverage limits](ENGINE-READINESS.md).
+These decisions leave project, replay and save encodings intact.
+
+* **Play.** Freeze authored box siblings at their composed poses on entry.
+  Movement and dynamics consult the same obstacles. Insert the single moving
+  mirror in candidate order outside the static grid. Rebuilding the entire
+  grid per tick discarded reusable storage. Synthesizing mesh collision from
+  a unit cube would make arbitrary art obstruct space the author never chose.
+  The existing held-body proxy remains a limitation. Disable tracing only in
+  the private interactive preview, which has no trace consumer.
+* **Navigation.** Uniform cardinal costs allow a bounded breadth-first queue
+  with fixed tie order and no heuristic or heap. Check swept edges as well
+  as occupancy. Keep the input an explicit snapshot so queries cannot edit
+  simulation state or claim a route survives world changes.
+* **Shadows.** Choose opt-in per-session F8 and a separate depth pipeline
+  for the existing clockwise world vertices. Reuse their upload. Exclude
+  first-person overlays. Release preview resources at cold reattachment
+  after GPU idle with capture and graph guards intact. A global default
+  needs measured frame and memory budgets on target hardware.
+* **Publication.** Serialize the ordered delta directly to v1 segments.
+  Retain the historical payload partition even though the actual wire
+  includes three additional length words per row. Repartitioning to a
+  nominal 64 KiB would change directory identities. Check actual width
+  before decode allocation. Keep the allocating reference under tests.
+* **Integration.** Compare two real builds via observable command outcomes,
+  including a deliberately damaged replay input, in the existing headless
+  job. This complements the established byte and count pins.

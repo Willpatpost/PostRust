@@ -1,5 +1,7 @@
 # Desktop editor development roadmap
 
+[Engine readiness](engineering-excellence/ENGINE-READINESS.md) tracks what reaches Edit and Play. Next, align mesh placement, collision authoring, movement and replay before expanding the showcase.
+
 PostRust opens to a desktop project hub. The reference workflow is implemented through importing a static mesh, editing its translation, playing the room, saving, and reopening the project. The first distribution decision still depends on a clean Windows walkthrough and physical GPU recovery evidence. Using the editor for valuable projects has a separate data-safety gate. This assessment covers commit `2732a70`, source tree `cff7385`, on 2026-12-07. [Release checklist](engineering-excellence/ALPHA-PORTABLE.md#windows-and-gpu-checklist) · [Remaining audit items](engineering-excellence/PROGRAM-REGISTER.md#audit-inventory)
 
 Use the [development plan](engineering-excellence/DEVELOPMENT-PLAN.md) for implementation order, tests and handoffs. The [program register](engineering-excellence/PROGRAM-REGISTER.md) owns assignments and the [rulings log](engineering-excellence/RULINGS.md) owns decisions. The original November 29 proposal is preserved at [the preceding revision](https://github.com/Willpatpost/PostRust/blob/2732a70/docs/EDITOR-ROADMAP.md).

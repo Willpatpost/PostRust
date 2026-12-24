@@ -1,5 +1,7 @@
 # Engineering index
 
+[Engine readiness](ENGINE-READINESS.md) maps the workspace to product entry points, verification and gaps. Start there for cross-system work.
+
 Read [AGENTS.md](../../AGENTS.md) before changing the engine. Consult the
 [engineering charter](DECISIONS.md#engineering-charter) for the original
 mandate, standards and acceptance criteria. The [original directive](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
