@@ -1,6 +1,6 @@
 # Engine readiness across the workspace
 
-Candidate for PR #357. This is a source and test audit of the eight workspace
+PR #357 merged at `d586dc7c4b542cb24aa002d30074633c5217de64` on 2026-12-24T05:47:41Z; this record describes candidate tree `12901ba2f2decc6875d8bee124080971d11d0f0a`, which the merge preserved, and the continuing Foundations baseline. This is a source and test audit of the eight workspace
 crates, plus focused runs below. A subsystem can have good unit coverage
 and still be missing from an authored game. No claim of release readiness,
 open-world scale, frame rate on a hardware tier, or complete human QA.
