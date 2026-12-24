@@ -1505,35 +1505,14 @@ fn commit_slot_fence(
 /// acquire (signaling an already-signaled binary semaphore). This
 /// release defines the disposition for each piece:
 ///
-/// **The acquired image + the acquire semaphore** — RETURNED
-/// together through the T06 §4.4 first-use disposition: a
-/// PREVIOUSLY-PRESENTED image (the presentation engine hands it
-/// back effectively in `PRESENT_SRC`) takes the WSI-canonical
-/// release — presenting it WAITING `image_available[slot]` (the
-/// sync-validation WRITE_AFTER_READ the rig caught when an earlier
-/// draft presented with no waits, the wait consuming the signal at
-/// the presentation — one operation returning the image to the pool
-/// and retiring the semaphore's signal; the content is whatever the
-/// image last held, a visible one-frame staleness on an
-/// already-reported error path). A NEVER-presented image (the first
-/// acquisition on a fresh swapchain, the frame failing before
-/// recording) is in its initial `UNDEFINED` layout, and presenting
-/// it in that state is the WSI premise the audit refuses to trust —
-/// that arm submits the MINIMAL `UNDEFINED → PRESENT_SRC_KHR`
-/// transition first (one barrier, no accesses, `TOP_OF_PIPE →
-/// BOTTOM_OF_PIPE`), the submit waiting `image_available[slot]` at
-/// the barrier's source stage and signaling the image's present
-/// semaphore, then presents waiting THAT semaphore: the release is
-/// layout-legal BY CONSTRUCTION, premise-independent (the rig's
-/// core validation remains the arbiter of the premise itself). An
-/// out-of-date refusal is the normal path's own deferred-recreation
-/// arm (latch the intent, probe next frame); because a REJECTED
-/// present may not have consumed its wait, the direct arm REPLACES
-/// the acquire semaphore (below) and the transition arm REPLACES
-/// the present semaphore (the transition submit already consumed
-/// the acquire wait). A HARD present failure holds the image (the
-/// pool shrinks by one, fail-visible as the typed acquire timeout
-/// once failures exhaust it) and replaces the same semaphore.
+/// **The acquired image** returns through a release submission even
+/// when recording failed before any draws. Wait on the slot acquire
+/// semaphore at TOP_OF_PIPE, barrier the image, signal the per-image
+/// semaphore, then present waiting on that signal. On reuse this
+/// preserves the previous contents. First use needs a layout change
+/// from UNDEFINED and has no defined contents to preserve. A rejected
+/// present can leave only the per-image signal unconsumed. Replace it
+/// after the drain and request surface recovery.
 ///
 /// **The slot fence** — healed when the fence-state discriminator
 /// (`get_fence_status`) finds it unsignaled: the fence is SIGNALED
@@ -1615,114 +1594,16 @@ fn dispose_failed_acquisition(
             *image_fence = ftypes::Fence::null();
         }
     }
-    // The image return + the acquire semaphore's consume. T06 §4.4 —
-    // THE FIRST-USE DISPOSITION: a previously-presented (or
-    // render-submitted) image is effectively in `PRESENT_SRC` when
-    // the presentation engine hands it back, and the WSI-canonical
-    // release presents it WAITING `image_available[slot]` (today's
-    // behavior, unchanged — the sync-validation WRITE_AFTER_READ the
-    // rig caught when an earlier draft presented with no waits, the
-    // wait consuming the signal at the presentation). A
-    // NEVER-presented image (the first acquisition on a fresh
-    // swapchain, the frame failing before recording) is in its
-    // initial `UNDEFINED` layout — presenting it in that state is
-    // the WSI premise the audit refuses to trust, so that arm
-    // submits the MINIMAL transition instead: one-barrier command
-    // buffer (`UNDEFINED → PRESENT_SRC_KHR`, `srcAccessMask = 0`,
-    // `dstAccessMask = 0` — the WSI-acquire idiom; general queue
-    // families in scope since the barrier's stages are
-    // `TOP_OF_PIPE → BOTTOM_OF_PIPE`), submitted waiting
-    // `image_available[slot]` at the barrier's source stage and
-    // signaling the image's present semaphore, then the present
-    // waits THAT semaphore. The transition submit carries no fence
-    // (the slot fence's heal is the separate empty-submit idiom
-    // below, and signaling an already-signaled fence is invalid) —
-    // the DRAIN PROOF below completes it before this function
-    // returns, so nothing pending survives the disposition.
+    // A direct acquire-to-present wait triggered a WRITE_AFTER_READ
+    // diagnostic on lavapipe. Use the render path's semaphore chain.
+    // The release submit has no fence. The separate heal below owns
+    // the slot fence, which may still be signaled.
     let ever_presented = frames
         .image_ever_presented
         .get(image_index as usize)
         .copied()
         .unwrap_or(false);
-    // Which semaphore may hold an unconsumed signal when the
-    // release present was rejected or failed (the replacement arm
-    // below): the direct arm's acquire semaphore, the transition
-    // arm's present semaphore (the transition submit consumed the
-    // acquire wait itself).
-    let mut replace_present_semaphore = false;
-    let semaphore_trusted = if !first_use_release_needs_transition(ever_presented) {
-        // THE PREVIOUSLY-PRESENTED ARM — today's direct release.
-        // L3l (the L3f-3 quintet's COLLAPSE — frame.rs's own
-        // migration): the present rides OUR SwapchainLoader (the ash
-        // `swapchain_ext` seam field DIED); the info's waits/
-        // swapchains/indices construct MANUALLY with each count stated
-        // from the SAME slice its pointer rides (the L2b
-        // count/pointer-pair law — the state's handles are the ffi
-        // transcription's now, the former vk→ffi round-trips DELETED,
-        // not accumulated); the result rides the types::Result choke
-        // (the error surface's residue-sweep flip). Vulkan contract
-        // (the replaced call's safety,
-        // unchanged): the WSI-canonical release present — the swapchain
-        // and image index are the acquired live ones, and the wait
-        // consumes the acquire semaphore's signal at the presentation
-        // (the sync-validation-proven idiom); a rejected or failed
-        // present leaves the semaphore untrusted and the replacement
-        // arm below handles it.
-        let present_wait_semaphores = [frames.image_available[slot]];
-        let present_swapchains = [swapchain.swapchain];
-        let present_image_indices = [image_index];
-        let present_info = ftypes::PresentInfoKHR {
-            wait_semaphore_count: present_wait_semaphores.len() as u32,
-            p_wait_semaphores: present_wait_semaphores.as_ptr(),
-            swapchain_count: present_swapchains.len() as u32,
-            p_swapchains: present_swapchains.as_ptr(),
-            p_image_indices: present_image_indices.as_ptr(),
-            ..Default::default()
-        };
-        match ctx
-            .swapchain_loader
-            .queue_present(ctx.graphics_queue, &present_info)
-        {
-            Ok(suboptimal) => {
-                if suboptimal {
-                    mark_suboptimal(&mut frames.needs_recreate);
-                }
-                // A processed present consumed the wait: the
-                // semaphore is trusted idle once the drain below
-                // completes. The image is now in the presentation
-                // engine's hands in PRESENT_SRC — the first-use
-                // tracking marks it.
-                if let Some(ever) = frames.image_ever_presented.get_mut(image_index as usize) {
-                    *ever = true;
-                }
-                true
-            }
-            Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR) => {
-                // The normal present path's own deferred arm: the
-                // presentation is gone, the recreation intent and the
-                // deferral hint latch. A rejected present may not have
-                // consumed the wait — the semaphore is replaced below.
-                mark_suboptimal(&mut frames.needs_recreate);
-                frames.surface_probe_pending = true;
-                false
-            }
-            Err(_present_error) => {
-                // RENDER-13: the hard-failure arm latches the same
-                // recovery hints as the out-of-date arm above — the
-                // presentation is gone (SURFACE_LOST and family), so
-                // the next frame probes and recreates instead of
-                // presenting into a dead surface. The image stays
-                // held (pool shrinkage, fail-visible as the typed
-                // acquire timeout once failures exhaust it); the
-                // semaphore may hold its signal — replaced below.
-                mark_suboptimal(&mut frames.needs_recreate);
-                frames.surface_probe_pending = true;
-                false
-            }
-        }
-    } else {
-        // THE FIRST-USE ARM — the minimal transition submit, then
-        // the present waiting the PRESENT semaphore.
+    let replace_present_semaphore = {
         let present_semaphore = match frames.present_semaphore_for(ctx, image_index) {
             Ok(semaphore) => semaphore,
             Err(release_error) => {
@@ -1737,21 +1618,8 @@ fn dispose_failed_acquisition(
         // Wait at the barrier's source stage so the layout transition
         // executes after the presentation engine has released the image.
         let acquire_stage = ftypes::PipelineStageFlags::TOP_OF_PIPE;
-        // The first-use release-transition sequence on this slot's own
-        // command buffer — the begin is legal because the disposal's
-        // reset above discarded any partial recording and Phase 3's
-        // fence wait proved the buffer's previous submission complete
-        // (the pool's RESET_COMMAND_BUFFER flag); the barrier and
-        // submit inside carry their own notes. L3l: every command rides
-        // our chain (the wrappers carry the unsafe inside); the barrier
-        // and submit info are MANUAL transcriptions (the L2b
-        // count/pointer-pair law — each count IS the same slice's len()
-        // its pointer rides; the create-infos carry NO builder-derived
-        // count — the §4b law's audit at this construction). The
-        // command buffer was just recorded and ended: the dispose's
-        // reset above discarded any partial recording (its begin is the
-        // one CA-10 boundary whose failure leaves the fence state
-        // indeterminate — the doc's discriminator).
+        // Reset discarded the partial recording and the slot fence
+        // proved completion of this buffer's previous submission.
         let transition = (|| {
             ctx.ffi_device()
                 .begin_command_buffer(
@@ -1762,12 +1630,7 @@ fn dispose_failed_acquisition(
                     },
                 )
                 .map_err(|error| RendererError::vk(error, "release transition begin"))?;
-            // The command buffer is recording; the image is the acquired
-            // swapchain image (the reset at the top of this disposal
-            // discarded any partial recording — the frame's commands
-            // never executed, so the image's layout is its initial
-            // UNDEFINED); the barrier is the WSI first-use idiom (no
-            // accesses, top-of-pipe to bottom-of-pipe).
+            // No accesses. Reuse needs execution ordering only.
             ctx.ffi_device().cmd_pipeline_barrier(
                 command,
                 acquire_stage,
@@ -1778,7 +1641,11 @@ fn dispose_failed_acquisition(
                 &[ftypes::ImageMemoryBarrier {
                     src_access_mask: ftypes::AccessFlags::empty(),
                     dst_access_mask: ftypes::AccessFlags::empty(),
-                    old_layout: ftypes::ImageLayout::UNDEFINED,
+                    old_layout: if first_use_release_needs_transition(ever_presented) {
+                        ftypes::ImageLayout::UNDEFINED
+                    } else {
+                        ftypes::ImageLayout::PRESENT_SRC_KHR
+                    },
                     new_layout: ftypes::ImageLayout::PRESENT_SRC_KHR,
                     src_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
                     dst_queue_family_index: ftypes::QUEUE_FAMILY_IGNORED,
@@ -1828,20 +1695,7 @@ fn dispose_failed_acquisition(
                 release: Box::new(release_error),
             };
         }
-        // The transition submit consumed the acquire wait: the
-        // ACQUIRE semaphore is trusted (the drain below completes
-        // the submission). The present now waits the PRESENT
-        // semaphore the transition signaled. L3l (the L3f-3 quintet's
-        // COLLAPSE, as the direct-release arm above): the present rides
-        // OUR SwapchainLoader; the info counts state each slice's own
-        // length (the L2b count/pointer-pair law — the handles are the
-        // ffi transcription's now, the former round-trips DELETED).
-        // Vulkan contract (the replaced call's safety, unchanged): the
-        // first-use arm's release present — it waits the PRESENT
-        // semaphore the transition submit just signaled (the acquire
-        // wait was consumed inside that submit), on the acquired live
-        // swapchain and index; the rejection arms below never leave a
-        // semaphore silently trusted (the replacement flags).
+        // The submission consumes the acquire signal even if present fails.
         let present_wait_semaphores = [present_semaphore];
         let present_swapchains = [swapchain.swapchain];
         let present_image_indices = [image_index];
@@ -1864,30 +1718,12 @@ fn dispose_failed_acquisition(
                 if let Some(ever) = frames.image_ever_presented.get_mut(image_index as usize) {
                     *ever = true;
                 }
-                true
+                false
             }
-            Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR) => {
+            Err(_) => {
+                // Both OUT_OF_DATE and hard failures require a new probe.
                 mark_suboptimal(&mut frames.needs_recreate);
                 frames.surface_probe_pending = true;
-                // The acquire semaphore was consumed by the
-                // transition submit; the PRESENT semaphore may hold
-                // its signal (a rejected present may not have
-                // consumed the wait) — the replacement arm below
-                // replaces it.
-                replace_present_semaphore = true;
-                true
-            }
-            Err(_present_error) => {
-                // RENDER-13: the hard-failure arm latches the recovery
-                // hints exactly like the out-of-date arm above (the
-                // presentation is gone — the next frame probes and
-                // recreates). The acquire semaphore was consumed by
-                // the transition submit; the PRESENT semaphore may
-                // hold its signal — the replacement arm below
-                // replaces it.
-                mark_suboptimal(&mut frames.needs_recreate);
-                frames.surface_probe_pending = true;
-                replace_present_semaphore = true;
                 true
             }
         }
@@ -1919,23 +1755,9 @@ fn dispose_failed_acquisition(
             release: Box::new(release_error),
         };
     }
-    let replacement = if !semaphore_trusted {
-        // A failed direct release may leave an unconsumed acquire signal.
-        Some((
-            &mut frames.image_available[slot],
-            "release (acquire semaphore replacement)",
-        ))
-    } else if replace_present_semaphore {
-        // The first-use transition consumed the acquire signal. A failed
-        // presentation can leave its separate present signal unconsumed.
-        Some((
-            &mut frames.present_semaphores[image_index as usize],
-            "release (present semaphore replacement)",
-        ))
-    } else {
-        None
-    };
-    if let Some((owned, operation)) = replacement {
+    if replace_present_semaphore {
+        let owned = &mut frames.present_semaphores[image_index as usize];
+        let operation = "release (present semaphore replacement)";
         // A fresh device object replacing the stale semaphore; the
         // drain proof above (the queue idle) completed before this arm
         // runs, so nothing references the stale handle when the closure
@@ -2088,9 +1910,7 @@ fn submit_command_buffer(
         .map_err(|error| RendererError::vk(error, "queue_submit"))?;
     // T06 §4.4: a COMPLETED render submission leaves the acquired
     // image in `PRESENT_SRC` (the render pass's final layout) — the
-    // first-use tracking marks it, so a later failed frame's
-    // release-present takes the previously-presented arm (the
-    // direct release idiom) rather than the transition submit.
+    // release barrier on reacquisition must preserve that layout.
     if let Some(ever) = frames
         .image_ever_presented
         .get_mut(frames.image_index as usize)
@@ -2252,15 +2072,7 @@ pub(crate) fn timestamp_sample_ready(supported: bool, written: bool) -> bool {
     supported && written
 }
 
-/// T06 (strict audit IV, §4.4): the release-present's ARM SELECTION —
-/// the previously-presented arm keeps the direct release (the
-/// WSI-canonical idiom); a NEVER-presented image (never presented and
-/// never render-submitted — initial layout `UNDEFINED`) takes the
-/// minimal transition submit, making the release layout-legal BY
-/// CONSTRUCTION. Pure — the arm-selection half only; the WSI premise
-/// itself (whether a direct present of an UNDEFINED image would be
-/// accepted) is the rig's core-validation question, deliberately NOT
-/// relied upon.
+/// Only a fresh image needs a layout change in the release barrier.
 pub(crate) fn first_use_release_needs_transition(ever_presented: bool) -> bool {
     !ever_presented
 }

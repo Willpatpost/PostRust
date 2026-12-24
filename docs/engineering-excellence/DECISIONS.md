@@ -12004,3 +12004,9 @@ junction, the store_backed_art test executable failed before this fix
 The desktop `cargo fmt --check`, `cargo clippy --locked --workspace
 --all-targets -- -D warnings`, `bash scripts/ci-count-gate-selftest.sh`
 and `bash scripts/ci-docs-gate.sh` passed on the district code tree.
+
+### ORBIT failed acquisition follow-up
+
+Hosted job 159173502486 at 62e11e53 exited 101 on geometry_recorder FrameRecord, WRITE_AFTER_READ between acquire and present. A direct acquire wait on reused images passed desktop validation but failed this software stack. Use the same barrier submission and per-image present semaphore on both error paths, preserving PRESENT_SRC on reuse and transitioning UNDEFINED on first use. This costs a submit on the reused failure path only. Rejected presentation can leave the present signal outstanding, so replace that semaphore after drain. Preserve the separate fence heal and every zero-error assertion.
+
+Code tree ff24497a7e26c52f01b9569204557ac399cc4605, Windows, cargo fmt --check and cargo clippy --locked --workspace --all-targets -- -D warnings exited 0. Before comment cleanup, cargo test --locked -p engine-renderer --lib exited 0 (397 passed, one ignored), cargo test --locked -p engine-renderer --test geometry_recorder -- --ignored --test-threads=1 --nocapture exited 0 on both isolated drivers (5 each). Require fresh Linux validation before merging.

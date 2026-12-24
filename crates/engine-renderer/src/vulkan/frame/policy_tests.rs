@@ -118,7 +118,7 @@ fn the_first_use_release_selects_the_transition_only_for_never_presented_images(
     );
     assert!(
         !first_use_release_needs_transition(true),
-        "a presented or render-submitted image (PRESENT_SRC) keeps the direct release"
+        "a presented or render-submitted image (PRESENT_SRC) keeps its layout in the release barrier"
     );
 }
 
