@@ -1230,7 +1230,9 @@ pub struct PrimitiveGroup {
     /// FINITE and ordered per axis (validated, the R02 domain): the
     /// conservative frustum test does support-point arithmetic over
     /// these six floats, and nonfinite endpoints degenerate it
-    /// silently.
+    /// silently. Default admission does NOT check that the box contains
+    /// the referenced vertices; authors of hand-edited groups can request
+    /// [`crate::SceneProgram::validate_group_containment`].
     pub bounds: SceneBounds,
 }
 
