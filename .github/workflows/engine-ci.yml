@@ -1568,7 +1568,11 @@ jobs:
           cargo test -p engine-slice --no-default-features --features sqlite \
             --lib --bins --test presentation_feature --test headless_surface
           a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
+          exe="${CARGO_TARGET_DIR:-target}/debug/engine-slice"
+          headless=$(python3 -X utf8 scripts/verify-foundations.py "$exe")
           b=$(cargo run -q -p engine-slice -- --fingerprint-selftest)
+          desktop=$(python3 -X utf8 scripts/verify-foundations.py "$exe")
+          diff -u <(printf '%s\n' "$headless") <(printf '%s\n' "$desktop")
           if [ "$a" != "$b" ]; then
             echo "the headless build's fingerprint selftest diverged from the default build"
             exit 1
