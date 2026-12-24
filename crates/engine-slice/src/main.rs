@@ -2179,9 +2179,9 @@ fn main() {
                     println!("replay-batch: targets {}", ticks.len());
                     let mut exit = 0i32;
                     for target in &ticks {
+                        println!("replay-batch: target {target}");
                         match session.seek(*target) {
                             Ok(verdict) => {
-                                println!("replay-batch: target {target}");
                                 for line in verdict.output_lines() {
                                     println!("replay-verify: {line}");
                                 }
@@ -2191,8 +2191,12 @@ fn main() {
                                 }
                             }
                             Err(error) => {
-                                eprintln!("error: reading the package failed: {error}");
-                                std::process::exit(1);
+                                eprintln!(
+                                    "error: reading the package failed for target {target}: {error}"
+                                );
+                                if exit == 0 {
+                                    exit = 1;
+                                }
                             }
                         }
                     }

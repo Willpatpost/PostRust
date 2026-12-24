@@ -1161,19 +1161,26 @@ impl Hub {
                 Some("the empty scene holds no object to play — create an object first".to_owned());
             return;
         }
-        self.error = None;
         // The runtime derives from the HELD object's COMPOSED world
         // pose (Phase 1, slice f — the room the author sees is the
-        // room that plays, hierarchy included).
+        // room that plays, hierarchy included). A checked refusal names
+        // the correction and leaves the authoring state and any prior
+        // session untouched.
         let pose = state
             .current_translation(state.edit.held())
             .unwrap_or_else(|| state.edit.translation());
-        state.play = Some(
-            state
-                .service
-                .derive_scene_play(state.edit.held(), pose, |id| state.current_translation(id))
-                .into_live_preview(),
-        );
+        match state.service.derive_scene_play_checked(
+            state.edit.held(),
+            pose,
+            |id| state.current_translation(id),
+            |id| state.current_transform(id),
+        ) {
+            Ok(play) => {
+                state.play = Some(play.into_live_preview());
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
     }
 
     /// M4: toggles the play pause (the movement clock's freeze —

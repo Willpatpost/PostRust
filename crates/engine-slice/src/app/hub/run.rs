@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, RenderConfig,
-    Renderer, SceneProgram,
+    Renderer, SceneBounds, SceneProgram,
 };
 use engine_shell::{
     DriverPreference, Event, InputSnapshot, InputState, KeyModifiers, Keycode, MouseButton,
@@ -322,13 +322,33 @@ pub(super) fn update_scene(
     Ok(())
 }
 
-/// Both edit and play use the attached program's bounds. The default
-/// dry frame stays identical until the author requests a preview.
+/// The attached bounds expanded only by this frame's dynamic-world casters.
+/// Strict comparisons keep empty and contained worlds bit-identical,
+/// including signed-zero endpoints; foreground and HUD never participate.
+fn preview_bounds(program: &SceneProgram, world: &[SceneVertex]) -> SceneBounds {
+    let mut bounds = program.bounds;
+    for vertex in world {
+        for axis in 0..3 {
+            if vertex.pos[axis] < bounds.min[axis] {
+                bounds.min[axis] = vertex.pos[axis];
+            }
+            if vertex.pos[axis] > bounds.max[axis] {
+                bounds.max[axis] = vertex.pos[axis];
+            }
+        }
+    }
+    bounds
+}
+
+/// Both edit and play use the attached bounds expanded by the current
+/// dynamic world. The default dry frame stays identical until the author
+/// requests a preview.
 fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneProgram) {
+    let bounds = preview_bounds(program, frame.layers.world);
     if let Some(scene) = frame.scene.as_mut() {
         scene.shadows = Some(engine_renderer::ShadowFrame {
             bias: crate::corner_demo::demo_bias(),
-            bounds: program.bounds,
+            bounds,
         });
     }
 }
@@ -1183,6 +1203,84 @@ mod tests {
         assert!(hub.error.is_none(), "the framed press cleared nothing");
         hub.close_project().unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn la01_outside_world_expands_only_world_bounds() {
+        let program = viewport::room_description().into_program();
+        let mut world = Vec::new();
+        engine_renderer::scene::push_box(&mut world, [100.0, 0.0, 0.0], 2.0, 3.0, [0.5; 3]);
+        let mut foreground = Vec::new();
+        engine_renderer::scene::push_box(&mut foreground, [10_000.0, 0.0, 0.0], 2.0, 3.0, [1.0; 3]);
+        let hud = [engine_renderer::overlay::OverlayVertex {
+            pos: [10_000.0, 10_000.0],
+            col: [1.0; 4],
+            uv: [0.0; 2],
+        }];
+        let mut frame =
+            viewport::project_submission(NavCamera::default(), 1.0, (512, 512), &world, &hud);
+        let view_proj = frame.camera.view_proj;
+        frame.layers.foreground = Some(engine_renderer::SceneLayer {
+            vertices: &foreground,
+            view_proj: &view_proj,
+        });
+
+        preview_lighting(&mut frame, &program);
+
+        let bounds = frame.scene.unwrap().shadows.unwrap().bounds;
+        assert_eq!(bounds.min, program.bounds.min);
+        assert_eq!(
+            bounds.max,
+            [101.0, 3.0, 4.0],
+            "only the dynamic world may expand the F8 cascade; foreground/HUD stay excluded"
+        );
+    }
+
+    #[test]
+    fn la01_empty_contained_and_signed_zero_bounds_are_bit_identical() {
+        let program = viewport::room_description().into_program();
+        let mut empty =
+            viewport::project_submission(NavCamera::default(), 1.0, (512, 512), &[], &[]);
+        preview_lighting(&mut empty, &program);
+        assert_eq!(
+            empty.scene.unwrap().shadows.unwrap().bounds,
+            program.bounds,
+            "the existing empty-world contract is unchanged"
+        );
+
+        let mut contained_world = Vec::new();
+        engine_renderer::scene::push_box(&mut contained_world, [0.0; 3], 1.0, 1.0, [0.5; 3]);
+        let mut contained = viewport::project_submission(
+            NavCamera::default(),
+            1.0,
+            (512, 512),
+            &contained_world,
+            &[],
+        );
+        preview_lighting(&mut contained, &program);
+        let contained_bounds = contained.scene.unwrap().shadows.unwrap().bounds;
+        assert_eq!(bits(contained_bounds.min), bits(program.bounds.min));
+        assert_eq!(bits(contained_bounds.max), bits(program.bounds.max));
+
+        let mut signed = program.clone();
+        signed.bounds.min = [-0.0, -0.0, -0.0];
+        signed.bounds.max = [0.0, 0.0, 0.0];
+        let zero_world = [
+            SceneVertex {
+                pos: [-0.0, 0.0, -0.0],
+                col: [0.0; 3],
+            },
+            SceneVertex {
+                pos: [0.0, -0.0, 0.0],
+                col: [0.0; 3],
+            },
+        ];
+        let mut zero =
+            viewport::project_submission(NavCamera::default(), 1.0, (512, 512), &zero_world, &[]);
+        preview_lighting(&mut zero, &signed);
+        let zero_bounds = zero.scene.unwrap().shadows.unwrap().bounds;
+        assert_eq!(bits(zero_bounds.min), bits(signed.bounds.min));
+        assert_eq!(bits(zero_bounds.max), bits(signed.bounds.max));
     }
 
     /// THE AUTHORING-STATE PRESERVATION WITNESS (the charter's

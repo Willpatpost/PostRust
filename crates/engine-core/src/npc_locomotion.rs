@@ -81,8 +81,9 @@
 //! destinations must name a waypoint < leg_count because waypoint
 //! leg_count IS waypoint 0 — the closure).
 
+use crate::navigation::step_is_clear;
 use crate::npc_behavior::{NpcId, NpcRng};
-use crate::player::CollisionWorld;
+use crate::player::{CollisionWorld, PlayerConfig};
 
 /// The no-destination sentinel: walk the route forever (the sidewalk
 /// stroll). Any other value is a waypoint index to stop at. Refused
@@ -860,6 +861,296 @@ pub fn advance_batch(
     }
 
     summary
+}
+
+/// The observable state of one transient ground-route execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteExecutionOutcome {
+    /// The last fixed step advanced without arrival or obstruction.
+    Progress,
+    /// The destination was reached. This is terminal and idempotent.
+    Arrival,
+    /// The current or next leg is no longer clear, or locomotion blocked.
+    Obstruction,
+    /// The caller's fixed tick budget was exhausted before arrival.
+    Exhaustion,
+    /// Execution is paused; no locomotion state or tick count changes.
+    Paused,
+}
+
+/// Why a [`RouteExecution`] could not be constructed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteExecutionError {
+    InvalidPath,
+    InvalidAgent,
+    InvalidPolicy,
+    InvalidTick,
+}
+
+/// One actor following a cardinal path through the current collision world.
+///
+/// The path is a snapshot, not a durable save value. Each step rechecks the
+/// current leg and, when a crossing is possible, the next leg before calling
+/// [`advance_batch`]. An obstruction is terminal: callers must explicitly run
+/// a fresh ground query and construct a new execution to re-plan. There is no
+/// automatic re-plan, world-history scan, or hidden position reset.
+#[derive(Debug)]
+pub struct RouteExecution {
+    route: Option<Route>,
+    state: NpcLocomotion,
+    agent: PlayerConfig,
+    dt: f32,
+    ticks: u64,
+    outcome: RouteExecutionOutcome,
+}
+
+impl RouteExecution {
+    /// Converts a cardinal world-XZ path into an open, zero-spread route and
+    /// starts at its first point with the final point as destination.
+    ///
+    /// Headings use the existing turn-unit convention: +X 0, +Z 16384,
+    /// -X 32768, -Z 49152. A one-point path is an immediate arrival. The
+    /// actual seeded speed scale is retained, and `dt` is refused unless one
+    /// tick's travel is finite, positive, and no greater than the shortest
+    /// leg; one tick therefore cannot cross multiple cell centres.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        path: &[[f32; 2]],
+        agent: PlayerConfig,
+        appearance_seed: u32,
+        speed: f32,
+        stride_length: f32,
+        turn_rate: u16,
+        policy_tag: u32,
+        dt: f32,
+    ) -> Result<Self, RouteExecutionError> {
+        if !agent.radius.is_finite()
+            || !agent.height.is_finite()
+            || agent.radius <= 0.0
+            || agent.height <= 0.0
+        {
+            return Err(RouteExecutionError::InvalidAgent);
+        }
+        if !speed.is_finite() || speed <= 0.0 || !stride_length.is_finite() || stride_length <= 0.0
+        {
+            return Err(RouteExecutionError::InvalidPolicy);
+        }
+        if !dt.is_finite() || dt <= 0.0 {
+            return Err(RouteExecutionError::InvalidTick);
+        }
+        if path.is_empty()
+            || !path
+                .iter()
+                .flatten()
+                .all(|coordinate| coordinate.is_finite())
+        {
+            return Err(RouteExecutionError::InvalidPath);
+        }
+
+        if path.len() == 1 {
+            return Ok(Self {
+                route: None,
+                state: NpcLocomotion {
+                    position: path[0],
+                    facing: 0,
+                    route: 0,
+                    leg: 0,
+                    leg_distance: 0.0,
+                    destination: 0,
+                    speed: 0.0,
+                    speed_scale: 1.0,
+                    lateral: 0.0,
+                    stride_phase: 0.0,
+                },
+                agent,
+                dt,
+                ticks: 0,
+                outcome: RouteExecutionOutcome::Arrival,
+            });
+        }
+
+        let mut legs = Vec::with_capacity(path.len() - 1);
+        for pair in path.windows(2) {
+            let from = pair[0];
+            let to = pair[1];
+            let dx = to[0] - from[0];
+            let dz = to[1] - from[1];
+            if !dx.is_finite()
+                || !dz.is_finite()
+                || (dx == 0.0 && dz == 0.0)
+                || (dx != 0.0 && dz != 0.0)
+            {
+                return Err(RouteExecutionError::InvalidPath);
+            }
+            let turn = if dx > 0.0 {
+                0
+            } else if dx < 0.0 {
+                32768
+            } else if dz > 0.0 {
+                16384
+            } else {
+                49152
+            };
+            legs.push(RouteLeg { to, turn });
+        }
+
+        let route = Route::new(
+            path[0],
+            legs,
+            speed,
+            0.0,
+            stride_length,
+            turn_rate,
+            false,
+            policy_tag,
+        )
+        .ok_or(RouteExecutionError::InvalidPath)?;
+        let destination =
+            u32::try_from(route.leg_count()).map_err(|_| RouteExecutionError::InvalidPath)?;
+        let state = start_route(0, &route, appearance_seed, 0, destination)
+            .ok_or(RouteExecutionError::InvalidPath)?;
+        let shortest_leg = (0..route.leg_count())
+            .map(|leg| route.leg_length(leg))
+            .fold(f32::INFINITY, f32::min);
+        let distance = state.speed * state.speed_scale * dt;
+        if !distance.is_finite() || distance <= 0.0 || distance > shortest_leg {
+            return Err(RouteExecutionError::InvalidTick);
+        }
+
+        Ok(Self {
+            route: Some(route),
+            state,
+            agent,
+            dt,
+            ticks: 0,
+            outcome: RouteExecutionOutcome::Progress,
+        })
+    }
+
+    /// The actor's continuous world-XZ position.
+    pub fn position(&self) -> [f32; 2] {
+        self.state.position
+    }
+
+    /// The current leg, or the open route's end waypoint after arrival.
+    pub fn leg(&self) -> u32 {
+        self.state.leg
+    }
+
+    /// The number of real [`advance_batch`] calls executed so far.
+    pub fn ticks(&self) -> u64 {
+        self.ticks
+    }
+
+    /// The complete reconstructible locomotion state, for deterministic
+    /// pause/resume and replay comparisons. It is not a save format.
+    pub fn state(&self) -> &NpcLocomotion {
+        &self.state
+    }
+
+    /// The current outcome.
+    pub fn outcome(&self) -> RouteExecutionOutcome {
+        self.outcome
+    }
+
+    /// Pauses a live execution without changing its locomotion state or tick
+    /// count. Terminal outcomes are unchanged.
+    pub fn pause(&mut self) {
+        if self.outcome == RouteExecutionOutcome::Progress {
+            self.outcome = RouteExecutionOutcome::Paused;
+        }
+    }
+
+    /// Resumes a paused execution from identical locomotion bits.
+    pub fn resume(&mut self) {
+        if self.outcome == RouteExecutionOutcome::Paused {
+            self.outcome = RouteExecutionOutcome::Progress;
+        }
+    }
+
+    /// Advances one fixed step through the supplied current collision world.
+    /// Paused and terminal calls are idempotent. A preflight refusal does not
+    /// increment `ticks`; a real [`advance_batch`] call always does.
+    pub fn step(&mut self, world: &CollisionWorld) -> RouteExecutionOutcome {
+        if self.outcome != RouteExecutionOutcome::Progress {
+            return self.outcome;
+        }
+        if self.ticks == u64::MAX {
+            self.outcome = RouteExecutionOutcome::Exhaustion;
+            return self.outcome;
+        }
+        let Some(route) = self.route.as_ref() else {
+            self.outcome = RouteExecutionOutcome::Arrival;
+            return self.outcome;
+        };
+        let leg = self.state.leg as usize;
+        if leg >= route.leg_count() {
+            self.outcome = RouteExecutionOutcome::Obstruction;
+            return self.outcome;
+        }
+
+        let distance = self.state.speed * self.state.speed_scale * self.dt;
+        let remaining = route.leg_length(leg) - self.state.leg_distance;
+        if !distance.is_finite()
+            || distance <= 0.0
+            || !remaining.is_finite()
+            || remaining <= 0.0
+            || !step_is_clear(world, &self.agent, self.state.position, route.leg_to(leg))
+        {
+            self.outcome = RouteExecutionOutcome::Obstruction;
+            return self.outcome;
+        }
+        if distance >= remaining
+            && leg + 1 < route.leg_count()
+            && !step_is_clear(
+                world,
+                &self.agent,
+                route.leg_from(leg + 1),
+                route.leg_to(leg + 1),
+            )
+        {
+            self.outcome = RouteExecutionOutcome::Obstruction;
+            return self.outcome;
+        }
+
+        let summary = advance_batch(
+            std::slice::from_ref(route),
+            std::slice::from_mut(&mut self.state),
+            &[true],
+            self.dt,
+            Some(world),
+            self.agent.radius,
+            self.agent.height,
+        );
+        self.ticks += 1;
+        if summary.stepped != 1
+            || summary.blocked != 0
+            || summary.guard_settles != 0
+            || summary.phase_clamps != 0
+            || summary.arrivals > 1
+        {
+            self.outcome = RouteExecutionOutcome::Obstruction;
+        } else if summary.arrivals == 1 {
+            self.outcome = RouteExecutionOutcome::Arrival;
+        }
+        self.outcome
+    }
+
+    /// Runs until arrival, obstruction, pause, or `max_ticks`. Budget zero
+    /// immediately exhausts a route that has not already arrived.
+    pub fn run(&mut self, world: &CollisionWorld, max_ticks: u64) -> RouteExecutionOutcome {
+        if self.outcome != RouteExecutionOutcome::Progress {
+            return self.outcome;
+        }
+        while self.ticks < max_ticks {
+            let outcome = self.step(world);
+            if outcome != RouteExecutionOutcome::Progress {
+                return outcome;
+            }
+        }
+        self.outcome = RouteExecutionOutcome::Exhaustion;
+        self.outcome
+    }
 }
 
 /// One recorded sample in the locomotion stream (the digest's unit —
@@ -2755,5 +3046,416 @@ mod tests {
         assert_eq!(free.leg_distance, 0.0);
         assert_eq!(free.position, [8.0, 0.0], "the corner waypoint, on-route");
         assert_eq!(free.stride_phase, 0.75, "0.5 + 0.25 — the stride advanced");
+    }
+
+    #[test]
+    fn ground_route_execution_walks_the_returned_path() {
+        let world = CollisionWorld::new(0.0);
+        let path = [[0.0, 0.0], [1.0, 0.0]];
+        let mut execution = RouteExecution::new(
+            &path,
+            crate::PlayerConfig::default(),
+            0,
+            1.0,
+            1.0,
+            0,
+            0,
+            0.125,
+        )
+        .expect("the ground-route execution adapter exists");
+
+        let outcome = execution.run(&world, 16);
+
+        assert_eq!(outcome, RouteExecutionOutcome::Arrival);
+        assert_eq!(execution.position(), [1.0, 0.0]);
+        assert!(execution.ticks() > 0, "the actor moved continuously");
+    }
+
+    fn make_execution(path: &[[f32; 2]], seed: u32) -> RouteExecution {
+        RouteExecution::new(path, PlayerConfig::default(), seed, 1.0, 1.0, 0, 0, 0.125)
+            .expect("the cardinal execution fixture is valid")
+    }
+
+    fn center_blocker() -> crate::StaticCollider {
+        crate::StaticCollider {
+            min: [0.75, 0.0, 0.75],
+            max: [1.25, 2.0, 1.25],
+        }
+    }
+
+    #[test]
+    fn ground_route_execution_moves_around_blockers_without_teleporting() {
+        let agent = PlayerConfig::default();
+        let world = CollisionWorld::new(0.0).with_collider(center_blocker());
+        let mut routes = crate::navigation::GroundRoutes::new([0.0; 2], 1.0, [3, 3]).unwrap();
+        let path = routes
+            .find(&world, &agent, [0, 1], [2, 1])
+            .unwrap()
+            .to_vec();
+        assert_eq!(
+            path,
+            vec![[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 1.0]]
+        );
+
+        let mut execution = make_execution(&path, 7);
+        let mut positions = Vec::new();
+        let mut outcome = RouteExecutionOutcome::Progress;
+        for _ in 0..64 {
+            let before = execution.position();
+            let before_leg = execution.leg();
+            outcome = execution.step(&world);
+            let after = execution.position();
+            let distance = (after[0] - before[0]).abs() + (after[1] - before[1]).abs();
+            let allowed = execution.state().speed_scale * 0.125 + 1e-6;
+            assert!(
+                distance <= allowed,
+                "tick displacement {distance} exceeded one tick's travel {allowed}"
+            );
+            assert!(
+                execution.leg() <= before_leg + 1,
+                "one tick crossed multiple cell centres"
+            );
+            positions.push(after);
+            if outcome != RouteExecutionOutcome::Progress {
+                break;
+            }
+        }
+
+        assert_eq!(outcome, RouteExecutionOutcome::Arrival);
+        assert_eq!(execution.position(), [2.0, 1.0]);
+        assert!(
+            positions
+                .iter()
+                .any(|point| point[0] <= 0.25 && point[1] <= 0.25),
+            "the actor physically entered the west/north detour"
+        );
+        assert!(
+            positions
+                .iter()
+                .any(|point| point[0] >= 1.75 && point[1] <= 0.25),
+            "the actor physically crossed the north side of the blocker"
+        );
+
+        let expected = *execution.state();
+        let ticks = execution.ticks();
+        let mut second = make_execution(&path, 7);
+        assert_eq!(second.run(&world, 64), RouteExecutionOutcome::Arrival);
+        assert_eq!(
+            second.state(),
+            &expected,
+            "identical inputs are bit-identical"
+        );
+        assert_eq!(second.ticks(), ticks);
+    }
+
+    #[test]
+    fn ground_route_execution_invalidates_stale_plans_only_explicitly() {
+        let agent = PlayerConfig::default();
+        let mut world = CollisionWorld::new(0.0);
+        let mut routes = crate::navigation::GroundRoutes::new([0.0; 2], 1.0, [3, 3]).unwrap();
+        let straight = routes
+            .find(&world, &agent, [0, 1], [2, 1])
+            .unwrap()
+            .to_vec();
+        assert_eq!(straight.len(), 3);
+
+        let mut stale = make_execution(&straight, 3);
+        assert_eq!(stale.step(&world), RouteExecutionOutcome::Progress);
+        let before = *stale.state();
+        let ticks = stale.ticks();
+        world.set_moving_box(center_blocker());
+        assert_eq!(stale.step(&world), RouteExecutionOutcome::Obstruction);
+        assert_eq!(
+            stale.state(),
+            &before,
+            "preflight refusal does not move the actor"
+        );
+        assert_eq!(
+            stale.ticks(),
+            ticks,
+            "preflight refusal is not an executed tick"
+        );
+
+        world.set_moving_box(crate::StaticCollider {
+            min: [10.0, 0.0, 10.0],
+            max: [11.0, 1.0, 11.0],
+        });
+        let terminal = *stale.state();
+        assert_eq!(stale.step(&world), RouteExecutionOutcome::Obstruction);
+        assert_eq!(
+            stale.state(),
+            &terminal,
+            "terminal obstruction never auto-resumes"
+        );
+        assert_eq!(stale.ticks(), ticks);
+
+        world.set_moving_box(center_blocker());
+        let mut blocked = make_execution(&straight, 3);
+        assert_eq!(blocked.run(&world, 64), RouteExecutionOutcome::Obstruction);
+
+        let detour = routes
+            .find(&world, &agent, [0, 1], [2, 1])
+            .unwrap()
+            .to_vec();
+        assert!(detour.len() > straight.len());
+        let mut repaired = make_execution(&detour, 3);
+        assert_eq!(repaired.run(&world, 64), RouteExecutionOutcome::Arrival);
+        assert_eq!(repaired.position(), [2.0, 1.0]);
+
+        // Negative control: the same straight locomotion route without a
+        // collision world crosses the blocker, proving the world has teeth.
+        let route = Route::new(
+            [0.0, 1.0],
+            vec![RouteLeg {
+                to: [2.0, 1.0],
+                turn: 0,
+            }],
+            1.0,
+            0.0,
+            1.0,
+            0,
+            false,
+            0,
+        )
+        .unwrap();
+        let mut free = start_route(0, &route, 3, 0, 1).unwrap();
+        for _ in 0..32 {
+            advance_batch(
+                std::slice::from_ref(&route),
+                std::slice::from_mut(&mut free),
+                &[true],
+                0.125,
+                None,
+                agent.radius,
+                agent.height,
+            );
+        }
+        assert_eq!(free.position, [2.0, 1.0]);
+    }
+
+    #[test]
+    fn ground_route_execution_checks_overhead_clearance() {
+        let path = [[0.0, 0.0], [1.0, 0.0]];
+        let high = crate::StaticCollider {
+            min: [0.4, 1.8, -0.5],
+            max: [0.6, 2.0, 0.5],
+        };
+        let low = crate::StaticCollider {
+            min: [0.4, 1.5, -0.5],
+            max: [0.6, 1.6, 0.5],
+        };
+
+        let high_world = CollisionWorld::new(0.0).with_collider(high);
+        let mut clears = make_execution(&path, 5);
+        assert_eq!(clears.run(&high_world, 16), RouteExecutionOutcome::Arrival);
+
+        let low_world = CollisionWorld::new(0.0).with_collider(low);
+        let mut blocked = make_execution(&path, 5);
+        assert_eq!(
+            blocked.run(&low_world, 16),
+            RouteExecutionOutcome::Obstruction
+        );
+        assert_eq!(blocked.ticks(), 0);
+
+        let mut moving_world = CollisionWorld::new(0.0);
+        moving_world.set_moving_box(high);
+        let mut stale = make_execution(&path, 5);
+        assert_eq!(stale.step(&moving_world), RouteExecutionOutcome::Progress);
+        moving_world.set_moving_box(low);
+        assert_eq!(
+            stale.step(&moving_world),
+            RouteExecutionOutcome::Obstruction
+        );
+    }
+
+    #[test]
+    fn ground_route_execution_pause_resume_and_exhaustion() {
+        let world = CollisionWorld::new(0.0);
+        let path = [[0.0, 0.0], [1.0, 0.0]];
+        let mut paused = make_execution(&path, 11);
+        assert_eq!(paused.step(&world), RouteExecutionOutcome::Progress);
+        let before = *paused.state();
+        let ticks = paused.ticks();
+        paused.pause();
+        assert_eq!(paused.outcome(), RouteExecutionOutcome::Paused);
+        assert_eq!(paused.step(&world), RouteExecutionOutcome::Paused);
+        assert_eq!(paused.state(), &before);
+        assert_eq!(paused.ticks(), ticks);
+        paused.resume();
+        assert_eq!(paused.run(&world, 64), RouteExecutionOutcome::Arrival);
+
+        let mut control = make_execution(&path, 11);
+        assert_eq!(control.run(&world, 64), RouteExecutionOutcome::Arrival);
+        assert_eq!(paused.state(), control.state());
+        assert_eq!(paused.ticks(), control.ticks());
+
+        let mut zero = make_execution(&path, 11);
+        assert_eq!(zero.run(&world, 0), RouteExecutionOutcome::Exhaustion);
+        assert_eq!(zero.ticks(), 0);
+        assert_eq!(zero.position(), [0.0, 0.0]);
+        let terminal = *zero.state();
+        assert_eq!(zero.step(&world), RouteExecutionOutcome::Exhaustion);
+        assert_eq!(zero.state(), &terminal);
+
+        let mut one = make_execution(&path, 11);
+        assert_eq!(one.run(&world, 1), RouteExecutionOutcome::Exhaustion);
+        assert_eq!(one.ticks(), 1);
+        assert!(
+            one.position()[0] > 0.0,
+            "the single tick made real progress"
+        );
+    }
+
+    #[test]
+    fn ground_route_execution_handles_single_point_and_invalid_inputs() {
+        let world = CollisionWorld::new(0.0);
+        let agent = PlayerConfig::default();
+        let mut single =
+            RouteExecution::new(&[[2.0, 3.0]], agent, 0, 1.0, 1.0, 0, 0, 0.125).unwrap();
+        assert_eq!(single.outcome(), RouteExecutionOutcome::Arrival);
+        assert_eq!(single.run(&world, 0), RouteExecutionOutcome::Arrival);
+        assert_eq!(single.position(), [2.0, 3.0]);
+        assert_eq!(single.leg(), 0);
+        assert_eq!(single.ticks(), 0);
+
+        let invalid_path =
+            |path: &[[f32; 2]]| RouteExecution::new(path, agent, 0, 1.0, 1.0, 0, 0, 0.125);
+        assert!(matches!(
+            invalid_path(&[]),
+            Err(RouteExecutionError::InvalidPath)
+        ));
+        assert!(matches!(
+            invalid_path(&[[0.0, 0.0], [1.0, 1.0]]),
+            Err(RouteExecutionError::InvalidPath)
+        ));
+        assert!(matches!(
+            invalid_path(&[[0.0, 0.0], [0.0, 0.0]]),
+            Err(RouteExecutionError::InvalidPath)
+        ));
+        assert!(matches!(
+            invalid_path(&[[0.0, 0.0], [f32::NAN, 0.0]]),
+            Err(RouteExecutionError::InvalidPath)
+        ));
+
+        let path = [[0.0, 0.0], [1.0, 0.0]];
+        let mut invalid_agent = agent;
+        invalid_agent.radius = 0.0;
+        assert!(matches!(
+            RouteExecution::new(&path, invalid_agent, 0, 1.0, 1.0, 0, 0, 0.125),
+            Err(RouteExecutionError::InvalidAgent)
+        ));
+        assert!(matches!(
+            RouteExecution::new(&path, agent, 0, 0.0, 1.0, 0, 0, 0.125),
+            Err(RouteExecutionError::InvalidPolicy)
+        ));
+        assert!(matches!(
+            RouteExecution::new(&path, agent, 0, 1.0, 0.0, 0, 0, 0.125),
+            Err(RouteExecutionError::InvalidPolicy)
+        ));
+        assert!(matches!(
+            RouteExecution::new(&path, agent, 0, 1.0, 1.0, 0, 0, 0.0),
+            Err(RouteExecutionError::InvalidTick)
+        ));
+        assert!(matches!(
+            RouteExecution::new(&path, agent, 0, 1.0, 1.0, 0, 0, 8.0),
+            Err(RouteExecutionError::InvalidTick)
+        ));
+    }
+
+    #[test]
+    fn ground_route_execution_prices_visited_cells_and_actor_steps() {
+        let agent = PlayerConfig::default();
+        let world = CollisionWorld::new(0.0);
+        let mut routes = crate::navigation::GroundRoutes::new([0.0; 2], 1.0, [65, 1]).unwrap();
+        let path = routes
+            .find(&world, &agent, [0, 0], [64, 0])
+            .unwrap()
+            .to_vec();
+        let visited = routes.visited();
+        assert_eq!(visited, 65);
+
+        for count in [1, 4, 16] {
+            let make_actors = || {
+                (0..count)
+                    .map(|seed| make_execution(&path, seed as u32))
+                    .collect::<Vec<_>>()
+            };
+            let mut actors = make_actors();
+            let mut control = make_actors();
+            for actor in &mut actors {
+                for _ in 0..8 {
+                    assert_eq!(actor.step(&world), RouteExecutionOutcome::Progress);
+                }
+            }
+            let capacities = actors
+                .iter()
+                .map(|actor| {
+                    let route = actor.route.as_ref().unwrap();
+                    (route.legs.capacity(), route.per_leg.capacity())
+                })
+                .collect::<Vec<_>>();
+
+            let mut samples = Vec::with_capacity(101);
+            for _ in 0..101 {
+                let started = std::time::Instant::now();
+                for actor in &mut actors {
+                    assert_eq!(actor.step(&world), RouteExecutionOutcome::Progress);
+                }
+                samples.push(started.elapsed().as_nanos());
+            }
+            for actor in &mut control {
+                for _ in 0..109 {
+                    assert_eq!(actor.step(&world), RouteExecutionOutcome::Progress);
+                }
+            }
+            for (actor, expected) in actors.iter().zip(control.iter()) {
+                assert_eq!(actor.state(), expected.state());
+            }
+            for (actor, expected) in actors.iter().zip(capacities.iter()) {
+                let route = actor.route.as_ref().unwrap();
+                assert_eq!(
+                    (route.legs.capacity(), route.per_leg.capacity()),
+                    *expected,
+                    "route storage is reused rather than regrown"
+                );
+            }
+
+            samples.sort_unstable();
+            eprintln!(
+                "NAV_EXEC_PRICE actors={count} visited={visited} median_ns={} p99_ns={} capacities={capacities:?}",
+                samples[50], samples[99]
+            );
+        }
+    }
+
+    #[test]
+    fn ground_route_execution_sweeps_thin_moving_walls() {
+        let agent = PlayerConfig {
+            radius: 0.05,
+            ..Default::default()
+        };
+        let mut world = CollisionWorld::new(0.0);
+        let mut routes = crate::navigation::GroundRoutes::new([0.0; 2], 1.0, [3, 1]).unwrap();
+        let path = routes
+            .find(&world, &agent, [0, 0], [2, 0])
+            .unwrap()
+            .to_vec();
+        let mut execution = RouteExecution::new(&path, agent, 19, 1.0, 1.0, 0, 0, 0.9)
+            .expect("one tick remains within the shortest leg");
+        assert_eq!(execution.step(&world), RouteExecutionOutcome::Progress);
+        let before = *execution.state();
+        assert_eq!(execution.ticks(), 1);
+
+        world.set_moving_box(crate::StaticCollider {
+            min: [1.2, 0.0, -0.5],
+            max: [1.22, 2.0, 0.5],
+        });
+        assert_eq!(execution.step(&world), RouteExecutionOutcome::Obstruction);
+        assert_eq!(execution.state(), &before);
+        assert_eq!(execution.ticks(), 1);
+        assert!(
+            execution.position()[0] < 1.2,
+            "the swept preflight stops before the thin wall"
+        );
     }
 }

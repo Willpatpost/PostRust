@@ -8,7 +8,7 @@ use super::{
 };
 use crate::app::{
     play::PlaySession,
-    scene::{AssetKind, triples_bit_identical},
+    scene::{AssetKind, PlayCollisionRole, play_collision_role, triples_bit_identical},
     viewport,
 };
 use engine_persist::hash::hash_object;
@@ -145,6 +145,25 @@ impl ProjectScreen {
         )
     }
 
+    /// An object's effective LOCAL transform for checked Play validation:
+    /// held working triple, stashed pending triple, or durable triple. Every
+    /// ancestor is visited independently by checked derivation, so no matrix
+    /// composition or full-TRS claim is implied.
+    pub(super) fn current_transform(&self, id: u64) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
+        let object = self.service.object_with(id)?;
+        if id == self.edit.held() {
+            return Some((
+                self.edit.translation(),
+                self.edit.rotation(),
+                self.edit.scale(),
+            ));
+        }
+        if let Some((translation, rotation, scale)) = self.edit.pending_entry(id) {
+            return Some((translation, rotation, scale));
+        }
+        Some((object.translation, object.rotation, object.scale))
+    }
+
     pub(super) fn check_import_preview(
         &self,
         envelope: &[u8],
@@ -220,21 +239,37 @@ pub(super) fn push_play_crate(
     // reads the same seam the player's mirror does, so the rendered
     // crate is exactly the crate the solver and the player collide.
     let body = state.edit.held();
-    if !state.placement_holds(body, play.crate_translation()) {
+    let body_role = state
+        .service
+        .object_with(body)
+        .and_then(|object| play_collision_role(state.service.document(), object, body).ok());
+    // CA-003: classification errors take the legacy fallback rather than
+    // suppressing it. Checked start_play refuses those roles before a session
+    // exists; legacy direct sessions retain their original emission.
+    let render_body = !matches!(
+        body_role,
+        Some(PlayCollisionRole::StaticBox | PlayCollisionRole::VisualOnly)
+    );
+    if render_body && !state.placement_holds(body, play.crate_translation()) {
         viewport::rebuild_crate_world_vertices(world, play.crate_translation());
     }
-    // Phase 1 (f): every OTHER authored object renders as a static
-    // box at its composed world pose — the authored data the play
-    // session derived from, frozen for the session's life (the
-    // editor surfaces hold their whole state verbatim while a
-    // session is live, so these poses cannot move under the
-    // runtime). An object whose placed mesh holds renders that mesh
-    // from the attached scene instead (the same per-object
-    // suppression law the editing frame rides).
+    // Phase 1 (f): every OTHER authored object renders according to
+    // the same derived role the checked session uses. Static boxes
+    // render at their composed world pose; visual-only artwork never
+    // gains a fallback blocker when its placement is absent or stale.
+    // Role errors take the legacy fallback (CA-003); checked start_play
+    // refuses those roles before a checked session exists.
     let held = state.edit.held();
     let objects = state.service.objects();
     for object in objects {
         if object.id == held {
+            continue;
+        }
+        let role = play_collision_role(state.service.document(), object, held).ok();
+        if matches!(
+            role,
+            Some(PlayCollisionRole::DynamicBox | PlayCollisionRole::VisualOnly)
+        ) {
             continue;
         }
         let Some(pose) = state.current_translation(object.id) else {
@@ -303,11 +338,12 @@ pub(super) fn play_submission<'a>(
 #[cfg(test)]
 mod hub_m1_tests {
     use super::super::{Composition, ProjectScreen};
+    use crate::admitted_skin::pusher_skin_source_bytes;
     use crate::app::hub::battery::tests::scratch_root;
     use crate::app::hub::composition::{expanded_vertices, read_placed_mesh};
     use crate::app::{
         AssetKind, ProjectService, edit::EditMachine, gltf, inspector::Inspector,
-        outliner::Outliner, viewport,
+        outliner::Outliner, play::PlaySession, viewport,
     };
     use std::path::Path;
 
@@ -405,5 +441,88 @@ mod hub_m1_tests {
 
         visible_screen.service.close().unwrap();
         close_and_remove(hidden_screen.service, &root);
+    }
+
+    #[test]
+    fn collision_authoring_visual_mesh_has_no_fallback_blocker() {
+        let root = scratch_root();
+        let mut project = ProjectService::create(&root.join("visual-only")).unwrap();
+        let mesh = project
+            .create_object("Visual only".to_owned(), [0.0, 0.0, -2.0])
+            .unwrap();
+        let reference = project
+            .register_asset(AssetKind::StaticMesh, static_envelope(COUNTER_SOURCE))
+            .unwrap()
+            .reference;
+        project.attach_asset(mesh, reference).unwrap();
+        let screen = preview_screen(project);
+        let play = screen
+            .service
+            .derive_play_instance_checked([0.0; 3])
+            .unwrap();
+        assert_eq!(
+            play.collision_world().colliders().len(),
+            4,
+            "three walls and the held mirror; the visual mesh adds no static"
+        );
+
+        // No placement holds: a stale or missing mesh must not manufacture a
+        // second, non-colliding fallback box beside the held body's own box.
+        let mut world = Vec::new();
+        super::push_play_crate(&mut world, &screen, &play);
+        assert_eq!(world.len(), 36, "only the held dynamic body's box renders");
+
+        drop(play);
+        close_and_remove(screen.service, &root);
+    }
+
+    fn legacy_screen_with_skin(on_held: bool) -> (std::path::PathBuf, ProjectScreen) {
+        let root = scratch_root();
+        let mut project = ProjectService::create(&root.join("legacy-session")).unwrap();
+        let target = if on_held {
+            project.object().id
+        } else {
+            project
+                .create_object("Skinned sibling".to_owned(), [0.0, 0.0, -2.0])
+                .unwrap()
+        };
+        let skin = project
+            .register_asset(AssetKind::SkinnedMesh, pusher_skin_source_bytes())
+            .unwrap()
+            .reference;
+        project.attach_asset(target, skin).unwrap();
+        let mut screen = preview_screen(project);
+        screen.play = Some(PlaySession::start([0.0; 3]));
+        (root, screen)
+    }
+
+    #[test]
+    fn collision_authoring_ca003_legacy_held_role_error_keeps_fallback() {
+        let (root, mut screen) = legacy_screen_with_skin(true);
+        let play = screen.play.take().unwrap();
+        let mut world = Vec::new();
+        super::push_play_crate(&mut world, &screen, &play);
+        assert_eq!(
+            world.len(),
+            36,
+            "a legacy held-body role error must retain the original fallback box"
+        );
+        drop(play);
+        close_and_remove(screen.service, &root);
+    }
+
+    #[test]
+    fn collision_authoring_ca003_legacy_sibling_role_error_keeps_fallback() {
+        let (root, mut screen) = legacy_screen_with_skin(false);
+        let play = screen.play.take().unwrap();
+        let mut world = Vec::new();
+        super::push_play_crate(&mut world, &screen, &play);
+        assert_eq!(
+            world.len(),
+            72,
+            "legacy held and sibling role errors must retain both original fallback boxes"
+        );
+        drop(play);
+        close_and_remove(screen.service, &root);
     }
 }
