@@ -58,7 +58,7 @@ use super::capture::{
     CaptureFrameEvent, CaptureHandshake, CaptureState, ShadowReadbackState, capture_publication,
     queue_environment_message,
 };
-use super::context::VulkanContext;
+use super::context::{RecordedDrawCounts, VulkanContext};
 use super::ffi::types as ftypes;
 use super::frame_plan::FramePlan;
 use super::frame_prepare::{FramePreparationResult, prepare_after_recreation, prepare_frame};
@@ -614,6 +614,20 @@ pub(crate) struct FrameOutcome {
     /// through cmd_draw — this field is what observes the
     /// difference).
     pub indirect_draws_issued: u32,
+    /// Actual static camera-pass commands recorded this frame. These are
+    /// per-frame deltas of the context's command-site counters, not planner
+    /// totals, queue submissions, or presented work. Zero on deferred frames.
+    pub recorded_camera_static_draws: u64,
+    /// Actual nonempty reflected-role/merged-span commands recorded this frame.
+    pub recorded_mirror_static_draws: u64,
+    /// Actual attached static-mesh depth commands recorded this frame,
+    /// excluding proxy casts.
+    pub recorded_shadow_static_draws: u64,
+    /// Actual post-fullscreen commands recorded this frame; four when the
+    /// post recorder runs and zero when it does not.
+    pub recorded_post_draws: u64,
+    /// Actual overlay commands recorded this frame.
+    pub recorded_overlay_draws: u64,
     /// P5 §1.3 (A11/R1): the frame's instance-arena facts — the
     /// population supplied (npc + vehicle + rain) and the carve's
     /// per-slot capacity AFTER this frame's ensure (0 on unpopulated
@@ -835,6 +849,10 @@ pub(crate) fn render_frame(
     // delta lands on the outcome after the submission. Deferred and
     // refused frames record nothing, so their delta is zero.
     let indirect_issued_before = ctx.indirect_draws_issued.get();
+    // Command-site draw counters use the same fresh-baseline discipline.
+    // Every error return abandons this outcome; the next call takes a new
+    // baseline, so partial recording cannot leak into a later frame's delta.
+    let recorded_draws_before = ctx.recorded_draw_counts();
     // P5 §1.6's arena-growth baseline, the same discipline: the
     // lazy-ensure ladder (prepare, below) may re-create a carve at a
     // larger size under `device_wait_idle`; the monotonic counter's
@@ -1001,9 +1019,23 @@ pub(crate) fn render_frame(
     outcome.gpu_render_ms = gpu_render_ms;
     outcome.indirect_draws_issued =
         (ctx.indirect_draws_issued.get() - indirect_issued_before) as u32;
+    let recorded_draws_after = ctx.recorded_draw_counts();
+    assign_recorded_draw_deltas(&mut outcome, recorded_draws_before, recorded_draws_after);
     outcome.arena_growth_events = (ctx.arena_growth_events.get() - arena_growth_before) as u32;
     frames.frame_slot = (slot + 1) % FRAMES_IN_FLIGHT as usize;
     Ok(outcome)
+}
+
+fn assign_recorded_draw_deltas(
+    outcome: &mut FrameOutcome,
+    before: RecordedDrawCounts,
+    after: RecordedDrawCounts,
+) {
+    outcome.recorded_camera_static_draws = after.camera_static - before.camera_static;
+    outcome.recorded_mirror_static_draws = after.mirror_static - before.mirror_static;
+    outcome.recorded_shadow_static_draws = after.shadow_static - before.shadow_static;
+    outcome.recorded_post_draws = after.post_fullscreen - before.post_fullscreen;
+    outcome.recorded_overlay_draws = after.overlay - before.overlay;
 }
 
 /// Phases 5-8 (§5.4, CA-10's restructure): the per-image guard wait
@@ -2242,3 +2274,61 @@ pub(crate) fn present_semaphore_len_for(current_len: usize, required: usize) -> 
 
 #[cfg(test)]
 mod policy_tests;
+
+#[cfg(test)]
+mod geometry_recorder_tests {
+    use super::*;
+
+    #[test]
+    fn recorded_draw_deltas_are_per_family_after_minus_before() {
+        let before = RecordedDrawCounts {
+            camera_static: 11,
+            mirror_static: 7,
+            shadow_static: 5,
+            post_fullscreen: 3,
+            overlay: 2,
+        };
+        let after = RecordedDrawCounts {
+            camera_static: 15,
+            mirror_static: 10,
+            shadow_static: 5,
+            post_fullscreen: 7,
+            overlay: 2,
+        };
+        let mut outcome = FrameOutcome::default();
+        assign_recorded_draw_deltas(&mut outcome, before, after);
+        assert_eq!(outcome.recorded_camera_static_draws, 4);
+        assert_eq!(outcome.recorded_mirror_static_draws, 3);
+        assert_eq!(outcome.recorded_shadow_static_draws, 0);
+        assert_eq!(outcome.recorded_post_draws, 4);
+        assert_eq!(outcome.recorded_overlay_draws, 0);
+    }
+
+    #[test]
+    fn recorded_draw_deltas_survive_an_out_of_date_present() {
+        let mut outcome = FrameOutcome {
+            recorded_camera_static_draws: 4,
+            recorded_mirror_static_draws: 3,
+            recorded_shadow_static_draws: 2,
+            recorded_post_draws: 4,
+            recorded_overlay_draws: 1,
+            ..Default::default()
+        };
+        let mut needs_recreate = false;
+        let mut surface_probe_pending = false;
+        record_present_result(
+            Err(ftypes::Result::ERROR_OUT_OF_DATE_KHR),
+            &mut outcome,
+            &mut needs_recreate,
+            &mut surface_probe_pending,
+        )
+        .unwrap();
+        assert!(!outcome.presented && outcome.present_out_of_date);
+        assert!(needs_recreate && surface_probe_pending);
+        assert_eq!(outcome.recorded_camera_static_draws, 4);
+        assert_eq!(outcome.recorded_mirror_static_draws, 3);
+        assert_eq!(outcome.recorded_shadow_static_draws, 2);
+        assert_eq!(outcome.recorded_post_draws, 4);
+        assert_eq!(outcome.recorded_overlay_draws, 1);
+    }
+}

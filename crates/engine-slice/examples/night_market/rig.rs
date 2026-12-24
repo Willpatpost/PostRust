@@ -422,8 +422,9 @@ fn district_reflected_visible(scene: &engine_renderer::SceneProgram, view: View)
     (visible_draws, visible_triangles)
 }
 
+/// CPU visibility-planner totals, not command-recording or queue-submission counts.
 #[cfg(feature = "sqlite")]
-fn district_submission_counts(
+fn district_planned_counts(
     scene: &engine_renderer::SceneProgram,
     view: View,
     wet: bool,
@@ -439,19 +440,20 @@ fn district_submission_counts(
     };
     let mut camera_buffers = PlanBuffers::default();
     let camera_plan = plan_visible_ranges(&mut camera_buffers, groups, table, &true_frustum);
-    let mut submitted_draws = camera_plan.lit.len();
-    let mut submitted_vertices = camera_plan
+    let mut planned_camera_draws = camera_plan.lit.len();
+    let mut planned_camera_vertices = camera_plan
         .lit
         .iter()
         .map(|(_, range)| (range.end - range.start) as usize)
         .sum::<usize>();
-    let mut reflected_draws = 0;
-    let mut reflected_vertices = 0;
+    let mut planned_mirror_draws = 0;
+    let mut planned_mirror_vertices = 0;
     if wet && let Some(ground) = &scene.ground {
         // The receiver is deliberately never culled; the reflection pass
         // uses the mirrored camera's independent surviving-span plan.
-        submitted_draws += 1;
-        submitted_vertices += (ground.receiver.range.end - ground.receiver.range.start) as usize;
+        planned_camera_draws += 1;
+        planned_camera_vertices +=
+            (ground.receiver.range.end - ground.receiver.range.start) as usize;
         if let Some(mirror_frustum) = district_mirror_frustum(scene, view) {
             let mut mirror_buffers = PlanBuffers::default();
             let mirror_plan =
@@ -461,18 +463,18 @@ fn district_submission_counts(
                     let start = role.range.start.max(span.start);
                     let end = role.range.end.min(span.end);
                     if end > start {
-                        reflected_draws += 1;
-                        reflected_vertices += (end - start) as usize;
+                        planned_mirror_draws += 1;
+                        planned_mirror_vertices += (end - start) as usize;
                     }
                 }
             }
         }
     }
     (
-        submitted_draws,
-        submitted_vertices,
-        reflected_draws,
-        reflected_vertices,
+        planned_camera_draws,
+        planned_camera_vertices,
+        planned_mirror_draws,
+        planned_mirror_vertices,
     )
 }
 
@@ -596,32 +598,32 @@ pub fn district(
             let (reflected_potential_draws, reflected_potential_triangles) =
                 district_reflected_visible(scene, view);
             let (
-                submitted_draw_calls,
-                submitted_vertices,
-                reflected_submitted_draws,
-                reflected_submitted_vertices,
-            ) = district_submission_counts(scene, view, DISTRICT_WET);
+                planned_camera_draws,
+                planned_camera_vertices,
+                planned_mirror_draws,
+                planned_mirror_vertices,
+            ) = district_planned_counts(scene, view, DISTRICT_WET);
             if scene.indexed.is_none() {
                 assert_eq!(
-                    submitted_draw_calls,
+                    planned_camera_draws,
                     scene.mesh.draws.len() + usize::from(DISTRICT_WET && scene.ground.is_some()),
-                    "flat district submission must include every authored range and the wet receiver"
+                    "flat district plan must include every authored range and the wet receiver"
                 );
                 assert_eq!(
-                    submitted_vertices,
+                    planned_camera_vertices,
                     scene.mesh.vertices.len()
                         + scene.ground.as_ref().map_or(0, |ground| {
                             (ground.receiver.range.end - ground.receiver.range.start) as usize
                         }),
-                    "flat district submission must include every authored vertex and the wet receiver"
+                    "flat district plan must include every authored vertex and the wet receiver"
                 );
                 assert_eq!(
-                    reflected_submitted_draws,
+                    planned_mirror_draws,
                     scene
                         .ground
                         .as_ref()
                         .map_or(0, |ground| ground.reflected.len()),
-                    "flat mirrored submission must include every reflected role"
+                    "flat mirrored plan must include every reflected role"
                 );
             }
             let signature = (visible_draws, visible_triangles);
@@ -632,25 +634,47 @@ pub fn district(
             if index > 0 {
                 view_records.push(',');
             }
+            // Keep the established JSON keys for evidence consumers. Their
+            // planner values are not actual recorder or queue-submission counts.
             view_records.push_str(&format!(
-                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_submitted_draw_calls\":{},\"dynamic_submitted_vertices\":{},\"reflected_authored_draws\":{},\"reflected_potentially_visible_draws\":{},\"reflected_potentially_visible_triangles\":{},\"reflected_submitted_draws\":{},\"reflected_submitted_vertices\":{},\"submission_basis\":\"wet post=false; renderer culling plan\",\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
+                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_submitted_draw_calls\":{},\"dynamic_submitted_vertices\":{},\"reflected_authored_draws\":{},\"reflected_potentially_visible_draws\":{},\"reflected_potentially_visible_triangles\":{},\"reflected_submitted_draws\":{},\"reflected_submitted_vertices\":{},\"submission_basis\":\"CPU visibility planner only; not command recording, queue submission, or presentation\",\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
                 scene.mesh.draws.len(),
                 scene.mesh.vertices.len() / 3,
                 visible_draws,
                 visible_triangles,
-                submitted_draw_calls,
-                submitted_vertices,
+                planned_camera_draws,
+                planned_camera_vertices,
                 scene.ground.as_ref().map_or(0, |ground| ground.reflected.len()),
                 reflected_potential_draws,
                 reflected_potential_triangles,
-                reflected_submitted_draws,
-                reflected_submitted_vertices,
+                planned_mirror_draws,
+                planned_mirror_vertices,
                 geometry.uploaded_bytes,
                 allocations.texture_bytes,
                 allocations.texture_memory,
                 allocations.upload_submits,
                 json_peak(peak_rss_kib())
             ));
+            println!(
+                "GEOMETRY_RECORDER_DISTRICT {{\"name\":\"{name}\",\"potential\":{{\"authored_camera_draws\":{},\"authored_reflected_roles\":{}}},\"planned\":{{\"camera_draws\":{},\"camera_vertices\":{},\"mirror_draws\":{},\"mirror_vertices\":{}}},\"recorded\":{{\"camera_static\":{},\"mirror_static\":{},\"shadow_static\":{},\"post_fullscreen\":{},\"overlay\":{}}},\"presented\":{},\"deferred\":{},\"present_out_of_date\":{},\"basis\":\"command-site recording; queue submission and presentation are separate\"}}",
+                scene.mesh.draws.len(),
+                scene
+                    .ground
+                    .as_ref()
+                    .map_or(0, |ground| ground.reflected.len()),
+                planned_camera_draws,
+                planned_camera_vertices,
+                planned_mirror_draws,
+                planned_mirror_vertices,
+                geometry.recorded_camera_static_draws,
+                geometry.recorded_mirror_static_draws,
+                geometry.recorded_shadow_static_draws,
+                geometry.recorded_post_draws,
+                geometry.recorded_overlay_draws,
+                result.presented,
+                result.deferred,
+                result.present_out_of_date
+            );
         }
         view_records.push(']');
 
