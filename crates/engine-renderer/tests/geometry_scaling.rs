@@ -1096,6 +1096,24 @@ fn tangent_bounds_survive_and_warm_plan_scratch_is_allocation_free() {
     assert_eq!(measured.live_end, 0);
 }
 
+fn matrix_row(matrix: &[[f32; 4]; 4], row: usize) -> [f32; 4] {
+    [
+        matrix[0][row],
+        matrix[1][row],
+        matrix[2][row],
+        matrix[3][row],
+    ]
+}
+
+fn row_magnitude(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].abs() + b[0].abs(),
+        a[1].abs() + b[1].abs(),
+        a[2].abs() + b[2].abs(),
+        a[3].abs() + b[3].abs(),
+    ]
+}
+
 /// Direct transcription of the archived base comparison at `5b3bdc9891`,
 /// before the scale-aware allowance existed. This is the policy oracle for
 /// indeterminate inputs; it is not a new cull-on-NaN rule.
@@ -1220,6 +1238,109 @@ fn finite_overflow_fallback_matches_documented_base_policy() {
     assert_eq!(
         candidate, base,
         "NaN must preserve the archived retain policy, not silently cull"
+    );
+}
+
+#[test]
+fn finite_allowance_stays_within_evaluation_ulps() {
+    let matrix = [
+        [0.0_f32, 1.0, -1.401298464324817e-45, -1.0],
+        [7.174648137343064e-43, 0.0, 3.4028235e38, -1e-38],
+        [0.0, 0.0, -3.4028235e38, 0.0],
+        [1e-38, 1e30, 0.0, 1e30],
+    ];
+    let bounds = SceneBounds {
+        min: [2000000.0, -1e38, -1000000.0],
+        max: [3.4028235e38, 0.0, -1.0],
+    };
+    assert!(matrix.iter().flatten().all(|value| value.is_finite()));
+    assert!(bounds
+        .min
+        .iter()
+        .chain(bounds.max.iter())
+        .all(|value| value.is_finite()));
+    let frustum = FrustumPlanes::from_view_proj(&matrix);
+    let plane = &frustum.planes()[3];
+    let support = [
+        if plane[0] >= 0.0 {
+            bounds.max[0]
+        } else {
+            bounds.min[0]
+        },
+        if plane[1] >= 0.0 {
+            bounds.max[1]
+        } else {
+            bounds.min[1]
+        },
+        if plane[2] >= 0.0 {
+            bounds.max[2]
+        } else {
+            bounds.min[2]
+        },
+    ];
+    let products = [
+        plane[0] * support[0],
+        plane[1] * support[1],
+        plane[2] * support[2],
+        plane[3],
+    ];
+    let distance = products[0] + products[1] + products[2] + products[3];
+    let (right, up, depth, w) = (
+        matrix_row(&matrix, 0),
+        matrix_row(&matrix, 1),
+        matrix_row(&matrix, 2),
+        matrix_row(&matrix, 3),
+    );
+    let magnitudes = [
+        row_magnitude(w, right),
+        row_magnitude(w, right),
+        row_magnitude(w, up),
+        row_magnitude(w, up),
+        row_magnitude(w, depth),
+        row_magnitude(w, depth),
+    ];
+    let mut scale = 0.0f32;
+    for axis in 0..4 {
+        let coordinate = if axis < 3 { support[axis] } else { 1.0 };
+        scale += products[axis].abs() + magnitudes[3][axis] * coordinate.abs();
+    }
+    let uncapped_allowance = 8.0 * f32::EPSILON * scale;
+    let evaluation_magnitude = products
+        .iter()
+        .fold(distance.abs(), |magnitude, product| {
+            magnitude.max(product.abs())
+        })
+        .max(1.0);
+    let capped_allowance = uncapped_allowance.min(8.0 * f32::EPSILON * evaluation_magnitude);
+    let base = archived_base_aabb_intersects(&bounds, &frustum);
+    let candidate = aabb_intersects_frustum(&bounds, &frustum);
+    println!(
+        "GEOMETRY_TOP_PLANE index=3 coefficients={plane:?} support={support:?} products={products:?} distance={distance:?} distance_bits={:x} scale={scale:?} uncapped_allowance={uncapped_allowance:?} evaluation_magnitude={evaluation_magnitude:?} capped_allowance={capped_allowance:?} base={base} candidate={candidate} base_cull={} candidate_cull={}",
+        distance.to_bits(),
+        distance < 0.0,
+        distance < -capped_allowance,
+    );
+    assert_eq!(plane, &[-2.0, -1e-38, 0.0, 0.0]);
+    assert_eq!(support, [2000000.0, -1e38, -1.0]);
+    assert_eq!(products[0], -4000000.0);
+    assert_eq!(products[1], 0.9999999);
+    assert_eq!(products[2].to_bits(), (-0.0f32).to_bits());
+    assert_eq!(products[3], 0.0);
+    assert_eq!(distance.to_bits(), 0xca74_23fc);
+    assert_eq!(scale, 2e30);
+    assert_eq!(uncapped_allowance, 1.9073487e24);
+    assert_eq!(evaluation_magnitude, 4000000.0);
+    assert!(uncapped_allowance > capped_allowance);
+    assert!(capped_allowance > 0.0 && capped_allowance <= 4.0);
+    assert!(distance < 0.0, "the archived base culls the top plane");
+    assert!(
+        distance < -capped_allowance,
+        "the finite allowance must remain within a few evaluation ulps"
+    );
+    assert!(!base, "the archived base culls the whole frustum");
+    assert_eq!(
+        candidate, base,
+        "the corrected candidate must match archived base outside tangency"
     );
 }
 
