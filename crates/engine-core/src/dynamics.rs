@@ -1537,7 +1537,7 @@ fn integrate_body(
             continue;
         }
         let (min, max) = bodies[index].bounds();
-        let (mut allowed, hit_static) = statics.sweep_axis(min, max, axis, delta);
+        let (mut allowed, mut static_owns_clamp) = statics.sweep_axis(min, max, axis, delta);
         for (other, body) in bodies.iter().enumerate() {
             if other == index {
                 continue;
@@ -1547,6 +1547,7 @@ fn integrate_body(
                 && clamps(face, allowed, delta)
             {
                 allowed = face;
+                static_owns_clamp = false;
             }
         }
         for pusher in pushers {
@@ -1554,10 +1555,13 @@ fn integrate_body(
                 && clamps(face, allowed, delta)
             {
                 allowed = face;
+                static_owns_clamp = false;
             }
         }
+        // Only a strict later replacement transfers ownership; an equal face
+        // leaves the static owner in place.
         bodies[index].center[axis] += allowed;
-        // THE VELOCITY RULE AT STATIC CLAMPS. The clamp applies the
+        // THE VELOCITY RULE AT STATIC-OWNED CLAMPS. The clamp applies the
         // thresholded restitution outcome ITSELF: zero at or below
         // [`RESTITUTION_SPEED`] (and always for the dead material,
         // restitution 0), else −e·v. This is exactly what the
@@ -1577,7 +1581,7 @@ fn integrate_body(
         // and die under the threshold. Mover clamps NEVER touch
         // velocity — momentum exchange between movers is the
         // solver's, one contact-tick later.
-        if hit_static {
+        if static_owns_clamp {
             let v = bodies[index].velocity[axis];
             bodies[index].velocity[axis] = if v.abs() <= RESTITUTION_SPEED {
                 0.0
