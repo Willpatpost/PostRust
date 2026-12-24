@@ -1,15 +1,16 @@
 // ═══════════════════ the battery ═══════════════════
-// (hermetic: every input is hand-constructed from literal parts —
-// the quad/triangle payloads from exact f32 bit patterns, the JSON
-// documents as committed text, the refusal variants as one targeted
-// edit over the committed text; no files, no network, no paths, no
-// randomness. The expected values are hand-computed — the mapping
-// literals pinned from the documented operation order, so a flipped
-// mapping goes RED)
+// Fixture geometry and refusal variants are hand-constructed from literal
+// parts: exact f32 bit patterns, committed JSON text, and targeted edits.
+// The committed sample/counter files supply independent identity oracles;
+// FA-14 alone uses disposable scratch files. No network or randomness is
+// used. Expected values are hand-computed from the documented operation
+// order, so a flipped mapping goes RED.
 
 use super::container::{GLB_BIN_TYPE, GLB_JSON_TYPE};
 use super::json::{membership_work, reset_membership_work};
 use super::*;
+use engine_core::{Encoder, SaveError};
+use engine_persist::hash::hash_object;
 use engine_renderer::{IndexStream, textures::TextureRole};
 
 /// The quad fixture — the primary subset document: 4 unique
@@ -1770,4 +1771,230 @@ fn fa23_membership_work_grows_linearly_and_keeps_the_budgets() {
         "JSON nesting deeper than 64 levels — outside the M5 subset's \
              exact-parse domain"
     );
+}
+
+// ═══════════════ store-backed admitted-mesh envelopes ═══════════════
+
+const TEST_ADMITTED_MESH_DOMAIN: &str = "postrust/admitted-mesh/1";
+
+/// Independent wire oracle: this uses only the public Encoder and the
+/// documented tag/length form, not the production envelope helper.
+fn independent_envelope(domain: &str, source: &[u8]) -> Vec<u8> {
+    let mut encoder = Encoder::new();
+    encoder.write_str(domain);
+    encoder.write_bytes(source);
+    encoder.into_bytes()
+}
+
+#[test]
+fn store_admission_refuses_a_view_shorter_than_its_accessor() {
+    let valid = glb(QUAD_GLB_JSON, &quad_payload());
+    assert!(
+        import_for_store(&valid).is_ok(),
+        "the unmodified extent is the positive control"
+    );
+    let short_view = edited(
+        QUAD_GLB_JSON,
+        "{ \"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 48, \"target\": 34962 }",
+        "{ \"buffer\": 0, \"byteOffset\": 0, \"byteLength\": 44, \"target\": 34962 }",
+    );
+    match import_for_store(&glb(&short_view, &quad_payload())) {
+        Err(ImportRefusal::Subset(message)) => assert_eq!(
+            message,
+            "accessor 0 reads 48 bytes past its byteOffset 0 but bufferView 0 \
+             carries only 44"
+        ),
+        Err(other) => panic!("wrong extent refusal class: {other:?}"),
+        Ok(_) => panic!("a short bufferView produced store output"),
+    }
+}
+
+#[test]
+fn admitted_mesh_identities_match_independent_sample_and_counter_oracles() {
+    let cases: [(&str, &[u8], &str); 2] = [
+        (
+            "sample",
+            include_bytes!("../../../../../sample/crate-mesh.glb"),
+            "0f1fdfa6a73cd7cc073b8c9acc9b4e343a39166cb5e7155a684faba6bd5d8051",
+        ),
+        (
+            "counter",
+            include_bytes!("../../../../../examples/night-counter/counter.glb"),
+            "fc736445ac5ec9cba8a7317419f8cc098f3f83c96524e212ad5dc5439a7f4f9a",
+        ),
+    ];
+    for (name, source, expected_identity) in cases {
+        let independent = independent_envelope(TEST_ADMITTED_MESH_DOMAIN, source);
+        let (program, produced) =
+            import_for_store(source).expect("the real admitted mesh imports for store");
+        assert_eq!(produced, independent, "{name} independent wire bytes");
+        assert_eq!(
+            produced,
+            admitted_mesh_envelope(source),
+            "{name} production helper agrees with the independent oracle"
+        );
+        assert_eq!(
+            admitted_mesh_source(&produced).expect("the canonical envelope decodes"),
+            source,
+            "{name} source round trip"
+        );
+        assert_eq!(
+            program,
+            import(source).expect("the direct public import remains unchanged"),
+            "{name} store and direct imports emit the same program"
+        );
+        assert_eq!(
+            hash_object(&produced).hex(),
+            expected_identity,
+            "{name} identity pin"
+        );
+        println!(
+            "STORE_ART_IDENTITY {name} source_bytes={} envelope_bytes={} sha256={}",
+            source.len(),
+            produced.len(),
+            hash_object(&produced).hex()
+        );
+    }
+}
+
+#[test]
+fn admitted_mesh_source_refuses_trailing_foreign_truncated_and_oversized_forms() {
+    let valid = independent_envelope(TEST_ADMITTED_MESH_DOMAIN, b"abc");
+    // Positive control: the canonical input round-trips. A partial u64 is
+    // Truncated; a complete length with insufficient payload is Limit.
+    assert_eq!(
+        admitted_mesh_source(&valid).expect("the canonical positive control decodes"),
+        b"abc"
+    );
+    let mut trailing = valid.clone();
+    trailing.extend_from_slice(&[7, 8, 9]);
+    assert!(matches!(
+        admitted_mesh_source(&trailing),
+        Err(SaveError::Trailing { leftover: 3 })
+    ));
+
+    let foreign = independent_envelope("postrust/foreign/1", b"abc");
+    assert!(matches!(
+        admitted_mesh_source(&foreign),
+        Err(SaveError::Domain {
+            expected: TEST_ADMITTED_MESH_DOMAIN,
+            observed
+        }) if observed == "postrust/foreign/1"
+    ));
+
+    assert!(matches!(
+        admitted_mesh_source(&[]),
+        Err(SaveError::Truncated)
+    ));
+    for end in 0..8 {
+        assert!(
+            matches!(
+                admitted_mesh_source(&valid[..end]),
+                Err(SaveError::Truncated)
+            ),
+            "truncated domain-length prefix of {end} bytes must refuse"
+        );
+    }
+    for end in 8..32 {
+        assert!(
+            matches!(
+                admitted_mesh_source(&valid[..end]),
+                Err(SaveError::Limit {
+                    section: "domain-tag",
+                    kind: "byte-length",
+                    value: 24,
+                    max
+                }) if max == (end - 8) as u64
+            ),
+            "a complete domain length with only {} payload bytes must refuse typed",
+            end - 8
+        );
+    }
+    assert!(matches!(
+        admitted_mesh_source(&valid[..32]),
+        Err(SaveError::Truncated)
+    ));
+    let domain_only = independent_envelope(TEST_ADMITTED_MESH_DOMAIN, b"");
+    let domain_bytes = domain_only.len() - 8;
+    for end in 0..8 {
+        let mut truncated = domain_only[..domain_bytes].to_vec();
+        truncated.extend_from_slice(&24u64.to_le_bytes()[..end]);
+        assert!(
+            matches!(admitted_mesh_source(&truncated), Err(SaveError::Truncated)),
+            "truncated source-length prefix of {end} bytes must refuse"
+        );
+    }
+
+    let mut short = Encoder::new();
+    short.write_str(TEST_ADMITTED_MESH_DOMAIN);
+    short.write_u64(4);
+    let mut short = short.into_bytes();
+    short.extend_from_slice(b"ab");
+    assert!(matches!(
+        admitted_mesh_source(&short),
+        Err(SaveError::Limit {
+            section: TEST_ADMITTED_MESH_DOMAIN,
+            kind: "byte-length",
+            value: 4,
+            max: 2
+        })
+    ));
+
+    let mut oversized = Encoder::new();
+    oversized.write_str(TEST_ADMITTED_MESH_DOMAIN);
+    oversized.write_u64(MAX_SOURCE_BYTES + 1);
+    assert!(matches!(
+        admitted_mesh_source(&oversized.into_bytes()),
+        Err(SaveError::Limit {
+            section: TEST_ADMITTED_MESH_DOMAIN,
+            kind: "byte-length",
+            value,
+            max: MAX_SOURCE_BYTES
+        }) if value == MAX_SOURCE_BYTES + 1
+    ));
+
+    let empty = independent_envelope(TEST_ADMITTED_MESH_DOMAIN, b"");
+    assert!(
+        admitted_mesh_source(&empty)
+            .expect("the wire decoder strips a zero-length section")
+            .is_empty()
+    );
+    assert!(
+        import_for_store(b"").is_err(),
+        "an empty source still refuses admission before store output"
+    );
+}
+
+#[test]
+fn store_admission_refuses_invalid_indices_normals_and_oversized_sources() {
+    let mut invalid_index = quad_payload();
+    invalid_index[138..140].copy_from_slice(&9u16.to_le_bytes());
+    match import_for_store(&glb(QUAD_GLB_JSON, &invalid_index)) {
+        Err(ImportRefusal::Subset(message)) => {
+            assert!(message.contains("references vertex 9"), "{message}");
+        }
+        Err(other) => panic!("wrong index refusal class: {other:?}"),
+        Ok(_) => panic!("an out-of-bounds index produced store output"),
+    }
+
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut invalid_normal = quad_payload();
+        invalid_normal[48..52].copy_from_slice(&invalid.to_le_bytes());
+        match import_for_store(&glb(QUAD_GLB_JSON, &invalid_normal)) {
+            Err(ImportRefusal::Admission(message)) => {
+                assert!(message.contains("normal"), "{message}");
+            }
+            Err(other) => panic!("wrong normal refusal class: {other:?}"),
+            Ok(_) => panic!("a nonfinite normal produced store output"),
+        }
+    }
+
+    let oversized = vec![0_u8; MAX_SOURCE_BYTES as usize + 1];
+    match import_for_store(&oversized) {
+        Err(ImportRefusal::Subset(message)) => {
+            assert_eq!(message, "mesh exceeds the M5 source ceiling");
+        }
+        Err(other) => panic!("wrong oversize refusal class: {other:?}"),
+        Ok(_) => panic!("an oversized source produced store output"),
+    }
 }

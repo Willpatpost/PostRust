@@ -3418,22 +3418,20 @@ jobs:
           # g2/g3, shard aggregate 2225, heavy ignored 101, heavy results 103,
           # and census 91 are UNMOVED. Heavy pass sum 1650->1654 moves in the
           # selftest mirror in the SAME commit (lease-COMPLETENESS).
-          # (hub-kind-fix, 2026-12-23) Historical topic identity (parent/pre-commit only):
-          # 2d4c4efa97f46ffa36e8ea138b8bd4c99de73d2e /
-          # a88212cb567f6c4fae8ed7c680013514a1a0afb6; formatted witness
-          # SHA-256 144c8cb16b3d472a29221dd2b0075b39388cc0318f6cbee8a16e66c628d09da2.
-          # Measured evidence is indexed in the EXTERNAL integration handoff supplied
-          # with HUB-METADATA-PREP-001; no clean-clone evidence path is claimed.
-          # Actuals: g1 1294/0/80/69, g2 104/0/14/14, g3 260/0/7/20,
-          # heavy 1658/0/101/103, renderer debug/release 476/0/8/10, and
-          # shard 2227/0/11/49; scope/fmt/Clippy/docs/dependency/
-          # count-selftest and final-diff audits exit 0).
-          # Linux g1 moves
-          # 1290 -> 1294 (original kind integrity +3 and HUB-M1 +1).
-          # Ignored 80 and result lines 69 are unchanged.
-          # Windows expected=1284 below is
-          # UNMEASURED pending owner-desktop actuals; no Windows value is inferred.
-          expected=1294
+          # (store-composed-stage-b, 2026-12-23) Historical identities (parent/pre-commit only):
+          # HUB base 1c69cbb20f914ca5d796c45780a2fffa8d8234a9 /
+          # 439dc2693375fb79c701740ddd0e4598a12bb177;
+          # store topic ec4aa6670e375fdd9987ceefd5b2bb4d42094cb7 /
+          # 7840e615d43693dc2d59ac855e85a330bdf1f367.
+          # Measured evidence is indexed in the EXTERNAL integration handoff supplied with
+          # STORE-ART-COMPOSED-PREPARATION-RELEASE-001; no clean-clone evidence path is claimed.
+          # Stage-B measured Linux actuals:
+          # g1 1300/0/80/69, g2 105/0/14/15, g3 260/0/7/20,
+          # heavy 1665/0/101/104, target census 92;
+          # core 816/0/3/25, persist 935/0/0/14, renderer debug/release 476/0/8/10,
+          # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
+          # shared g2 candidate pins are not Windows actuals.
+          expected=1300
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3495,8 +3493,8 @@ jobs:
         with:
           name: input-math-protocol-${{ matrix.os }}
           path: input-math-protocol.log
-      # (bc11) GROUP g2 — the second measured-duration third: 14 of the
-      # 81 integration binaries, measured group test-time 136.96s
+      # (bc11) GROUP g2 — the second measured-duration third: 15 of the
+      # 82 integration binaries, measured group test-time 136.96s
       # (LPT-balanced; the slow history_retention battery — 86.34s
       # measured — rides here, with audit_f07_persistence). Pin
       # MEASURED at the base a7fbbb0 (Linux, --locked --offline,
@@ -3522,15 +3520,18 @@ jobs:
       # this group's binaries at this tree (the census at the
       # matrix comment above), so the macOS leg enforces the
       # identical literals — confirmed by this candidate's own run.
-      - name: Tests (heavy shard g2 — 14 integration binaries)
+      - name: Tests (heavy shard g2 — 15 integration binaries)
         if: matrix.group == 'g2'
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
-          expected=104
+          # (store-composed-stage-b) store_backed_art joins g2 name-sorted after
+          # skeletal_assets and before world_config_boundary; g2 has 15 integration
+          # binaries and the tree-wide integration-binary total is 82.
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test store_backed_art --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
+          expected=105
           expected_ignored=14
-          expected_results=14
+          expected_results=15
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g2.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g2.log)
           results=$(grep -o 'test result:' tests-heavy-g2.log | wc -l)
@@ -3539,7 +3540,7 @@ jobs:
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G2 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
           [ "$results" -eq "$expected_results" ] || { echo "HEAVY SHARD G2 RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
       # (bc11) GROUP g3 — the third measured-duration third: 18 of the
-      # 81 integration binaries, measured group test-time 136.96s
+      # 82 integration binaries, measured group test-time 136.96s
       # (LPT-balanced; the slow s6_soak battery — 76.01s measured —
       # and the child-twin pp_b3_reclaim battery ride here: 3
       # result lines = 1 parent + 2 counted crash-seam children).
