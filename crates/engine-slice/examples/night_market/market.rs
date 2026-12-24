@@ -120,7 +120,7 @@ impl Blocks {
         self.block([x, 0., -0.2], [7.65, 0.09, 0.96], TRIM);
         self.block([x, 0., -0.53], [7.8, 3., 0.16], IRON);
         for (bay, (bx, door)) in bays(lot).enumerate() {
-            if shops && !door && FOOD_LOTS.contains(&lot) {
+            if shops && !door {
                 self.block([bx - 0.91, 0., 0.], [0.095, 2.88, 0.28], IRON);
                 continue;
             }
@@ -203,14 +203,23 @@ impl Blocks {
 }
 
 pub fn program(shops: bool) -> SceneProgram {
+    furnished(shops, false)
+}
+
+pub fn furnished(shops: bool, orbit: bool) -> SceneProgram {
     let font = GlyphAtlas::new();
     with_signs(
         SHOPS.iter().enumerate().map(|(i, _)| paint::sign(&font, i)),
         shops,
+        orbit,
     )
 }
 
-pub fn with_signs(signs: impl ExactSizeIterator<Item = TextureAsset>, shops: bool) -> SceneProgram {
+pub fn with_signs(
+    signs: impl ExactSizeIterator<Item = TextureAsset>,
+    shops: bool,
+    orbit: bool,
+) -> SceneProgram {
     assert_eq!(signs.len(), SHOPS.len());
     let mut vertices = Vec::new();
     quad(
@@ -230,7 +239,12 @@ pub fn with_signs(signs: impl ExactSizeIterator<Item = TextureAsset>, shops: boo
     let mut blocks = Blocks::default();
     for (lot, (&(_, _, accent), sign)) in SHOPS.iter().zip(signs).enumerate() {
         let x = lot as f32 * 8.;
-        blocks.shop(lot, x, accent, shops);
+        blocks.shop(
+            lot,
+            x,
+            accent,
+            (shops && FOOD_LOTS.contains(&lot)) || (orbit && lot == 0),
+        );
         let start = vertices.len() as u32;
         quad(
             &mut vertices,
@@ -387,8 +401,22 @@ pub fn district_with_signs(
     signs: impl ExactSizeIterator<Item = TextureAsset>,
 ) -> SceneProgram {
     assert!(rows > 0, "the district needs at least one row");
-    let signs: Vec<TextureAsset> = signs.collect();
-    assert_eq!(signs.len(), rows * SHOPS.len());
+    let slots = (0..signs.len() as u32).collect::<Vec<_>>();
+    district_with_bindings(rows, 0..rows, signs.collect(), &slots)
+}
+
+/// Slots are assigned in first-use order. The ground and one shared
+/// building palette surround the unique sign textures in the table.
+#[cfg(any(feature = "sqlite", test))]
+pub fn district_with_bindings(
+    rows: usize,
+    active: std::ops::Range<usize>,
+    signs: Vec<TextureAsset>,
+    slots: &[u32],
+) -> SceneProgram {
+    assert!(!active.is_empty() && active.end <= rows);
+    assert_eq!(slots.len(), active.len() * SHOPS.len());
+    assert!(slots.iter().all(|&i| (i as usize) < signs.len()));
     let far = 24. + rows as f32 * 16.;
     let mut vertices = Vec::new();
     quad(
@@ -402,12 +430,14 @@ pub fn district_with_signs(
         [0., 1., 0.],
         [[0., 2.], [17., 2.], [17., 0.], [0., 0.]],
     );
-    let mut draws = Vec::with_capacity(1 + rows * SHOPS.len() * 2);
+    let mut draws = Vec::with_capacity(1 + slots.len() * 2);
     draws.push(0..6);
-    let mut textures = vec![paint::paving()];
+    let mut textures = Vec::with_capacity(signs.len() + 2);
+    textures.push(paint::paving());
+    textures.extend(signs);
     let mut blocks = Blocks::default();
-    let mut block_ranges = Vec::with_capacity(rows * SHOPS.len());
-    for row in 0..rows {
+    let mut block_ranges = Vec::with_capacity(slots.len());
+    for row in active {
         let z = row as f32 * 16.;
         for (lot, &(_, _, accent)) in SHOPS.iter().enumerate() {
             let x = lot as f32 * 8.;
@@ -430,7 +460,6 @@ pub fn district_with_signs(
                 [[0., 1.], [1., 1.], [1., 0.], [0., 0.]],
             );
             draws.push(start..vertices.len() as u32);
-            textures.push(signs[row * SHOPS.len() + lot].clone());
         }
     }
     let start = vertices.len() as u32;
@@ -449,8 +478,9 @@ pub fn district_with_signs(
     palette.role = TextureRole::PixelArt;
     for (first, last) in block_ranges {
         draws.push(start + first as u32..start + last as u32);
-        textures.push(palette.clone());
     }
+    let palette_slot = textures.len() as u32;
+    textures.push(palette);
     let mut roles = draws.iter().enumerate().map(|(i, range)| GroundRole {
         primitive: i as u32,
         range: range.clone(),
@@ -462,7 +492,9 @@ pub fn district_with_signs(
     });
     SceneProgram {
         indexed: None,
-        materials: (0..textures.len() as u32)
+        materials: std::iter::once(0)
+            .chain(slots.iter().map(|i| i + 1))
+            .chain(std::iter::repeat_n(palette_slot, slots.len()))
             .map(|texture| Material {
                 texture,
                 specular: [0.; 3],

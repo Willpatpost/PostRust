@@ -843,6 +843,11 @@ impl PlayerDriver {
         &self.world
     }
 
+    /// Refresh the same moving obstacle between scripted ticks.
+    pub fn set_moving_box(&mut self, collider: StaticCollider) {
+        self.world.set_moving_box(collider);
+    }
+
     pub fn trace(&self) -> &[TraceEntry] {
         &self.trace
     }
@@ -961,7 +966,7 @@ impl PlayerDriver {
         intent: MoveIntent,
         after_step: impl FnMut(&PlayerState, &CollisionWorld, u64) -> Option<CollisionWorld>,
     ) -> DriveStep {
-        self.advance_capped(elapsed, intent, u64::MAX, after_step)
+        self.advance_observed_with_world_within(elapsed, intent, u64::MAX, after_step)
     }
 
     /// Advances by elapsed monotonic time — IDENTICAL accounting to
@@ -984,20 +989,23 @@ impl PlayerDriver {
         elapsed: Duration,
         intent: MoveIntent,
         max_ticks: u64,
-        after_step: impl FnMut(&PlayerState, &CollisionWorld, u64) -> Option<CollisionWorld>,
+        mut after_step: impl FnMut(&PlayerState, &CollisionWorld, u64) -> Option<CollisionWorld>,
     ) -> DriveStep {
-        self.advance_capped(elapsed, intent, max_ticks, after_step)
+        self.advance_updating_world(elapsed, intent, max_ticks, |state, world, index| {
+            if let Some(replacement) = after_step(state, world, index) {
+                *world = replacement;
+            }
+        })
     }
 
-    /// The one shared advancement implementation (the capped and the
-    /// uncapped observers ride it; the uncapped form passes the
-    /// maximal budget).
-    fn advance_capped(
+    /// Mutable counterpart for interleaved physics. Changes take effect
+    /// before the next tick, including within the same catch-up batch.
+    pub fn advance_updating_world(
         &mut self,
         elapsed: Duration,
         intent: MoveIntent,
         max_ticks: u64,
-        mut after_step: impl FnMut(&PlayerState, &CollisionWorld, u64) -> Option<CollisionWorld>,
+        mut after_step: impl FnMut(&PlayerState, &mut CollisionWorld, u64),
     ) -> DriveStep {
         let requested = elapsed.as_nanos();
         let remaining = MAX_TOTAL_ADVANCE_NS - self.total_advanced_ns;
@@ -1027,9 +1035,7 @@ impl PlayerDriver {
                 ..intent
             };
             self.tick(tick_intent);
-            if let Some(world) = after_step(&self.state, &self.world, index as u64 + 1) {
-                self.world = world;
-            }
+            after_step(&self.state, &mut self.world, index as u64 + 1);
         }
         self.accumulator_ns -= executed * self.period_ns;
         if executed > 0 {

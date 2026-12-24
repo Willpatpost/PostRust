@@ -181,6 +181,13 @@ impl Encoder {
         Encoder { buf: Vec::new() }
     }
 
+    /// Reserve a known encoded size before writing a framed section.
+    pub fn with_capacity(bytes: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(bytes),
+        }
+    }
+
     /// The encoded bytes so far.
     pub fn as_bytes(&self) -> &[u8] {
         &self.buf

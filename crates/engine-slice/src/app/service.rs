@@ -756,19 +756,50 @@ impl ProjectService {
         }
     }
 
-    /// Derives the runtime play instance from a WORKING translation
-    /// (the hub passes the edit machine's value — the room the
-    /// author sees is the room that plays). The session owns its
-    /// derived world and holds no reference to this service or its
-    /// document: runtime changes cannot reach authored data.
+    /// Start from a working world position for the first object.
+    /// Use the durable hierarchy for its siblings.
     pub fn derive_play_instance(&self, working_translation: [f32; 3]) -> PlaySession {
-        PlaySession::start(working_translation)
+        self.derive_scene_play(self.object().id, working_translation, |id| {
+            scene::composed_world_translation(self.objects(), id)
+        })
     }
 
-    /// The same derivation from the durable document value — for
-    /// callers (CLI/tests) that play the saved scene.
+    /// One frozen collision snapshot for both the desktop and saved
+    /// project. Static meshes have no authored collision shape yet.
+    /// Never manufacture a unit blocker for arbitrary imported artwork.
+    pub(super) fn derive_scene_play(
+        &self,
+        held: u64,
+        position: [f32; 3],
+        pose: impl Fn(u64) -> Option<[f32; 3]>,
+    ) -> PlaySession {
+        let boxes = self.objects().iter().filter_map(|object| {
+            if object.id == held {
+                return None;
+            }
+            let shared = object
+                .definition
+                .and_then(|id| self.document.definition_with(id));
+            if object
+                .assets
+                .iter()
+                .chain(shared.into_iter().flat_map(|d| &d.assets))
+                .any(|asset| asset.kind == scene::AssetKind::StaticMesh)
+            {
+                return None;
+            }
+            pose(object.id)
+        });
+        PlaySession::with_boxes(position, boxes)
+    }
+
+    /// Use durable world coordinates for all objects.
     pub fn derive_saved_play_instance(&self) -> PlaySession {
-        PlaySession::start(self.object().translation)
+        let first = self.object();
+        self.derive_play_instance(
+            scene::composed_world_translation(self.objects(), first.id)
+                .unwrap_or(first.translation),
+        )
     }
 }
 

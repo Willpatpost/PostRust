@@ -1,5 +1,7 @@
 # Engineering index
 
+[Engine readiness](ENGINE-READINESS.md) maps the workspace to product entry points, verification and gaps. Start there for cross-system work.
+
 Read [AGENTS.md](../../AGENTS.md) before changing the engine. Consult the
 [engineering charter](DECISIONS.md#engineering-charter) for the original
 mandate, standards and acceptance criteria. The [original directive](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DIRECTIVE.md)
@@ -7,6 +9,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
+| How do I run ORBIT and compare bounded district loads? | [Guide](../../examples/night-counter/record_booth/INTEGRATION.md) and [desktop results](DECISIONS.md#orbit-and-districts) |
 | Where are the shared counter project, packing, HDR filter and visibility results? | [Marquee](DECISIONS.md#marquee) and [walkthrough](../../README.md#night-market) |
 | Where is the imported counter example? | [Asset source](../../examples/night-counter/README.md) and [desktop comparisons](DECISIONS.md#night-counter-asset-study) |
 | How do I walk or measure the optional After Rain street? | [Example and controls](DECISIONS.md#after-rain-and-desktop-review-corrections) and [compact pavement measurements](DECISIONS.md#compact-after-rain-pavement) |

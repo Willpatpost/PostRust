@@ -1,5 +1,7 @@
 # PostRust
 
+[Engine readiness and measured limits](docs/engineering-excellence/ENGINE-READINESS.md) covers project physics, F8 shadows and the headless route query.
+
 A deterministic game engine in Rust, built around one idea:
 **RollerCoaster-Tycoon-class CPU efficiency as a first-class
 architectural property** — a fixed-tick simulation core whose per-tick
@@ -154,6 +156,23 @@ commuter. Add `--shops` before an After Rain command for the
 [imported counter kit](examples/night-counter/README.md) and detailed
 rainwear. Combine with `--compact-road` in either order.
 This standalone Vulkan example uses a bounded camera and keeps all five lots resident.
+
+Try **ORBIT Records** for the furnished block, three listening booths
+and two original album sheets. Press **7** for the storefront or **8** for
+a close-up. Choose `full` or `mid` explicitly. The same choice must match
+a saved project's booths. The first command works without project files.
+
+```sh
+cargo run --locked --release -p engine-slice --example night_market -- --orbit-booth full --compact-road --cull --smooth --rain
+cargo run --locked --release -p engine-slice --example night_market -- --new-orbit-booth full records
+cargo run --locked --release -p engine-slice --example night_market -- --orbit-booth full --compact-road --cull --smooth --rain records
+```
+
+Use a fresh directory. Creation writes directly at the final path and
+can leave a partial project after failure. Keep that directory intact
+and choose a different name for another attempt. See the [project and
+district guide](examples/night-counter/record_booth/INTEGRATION.md)
+and [desktop results](docs/engineering-excellence/DECISIONS.md#orbit-and-districts).
 
 Try **Marquee** for a furnished block with three original Luna Cinema prints.
 Press **5** for the double bill and **6** for the mountain poster. The first

@@ -514,7 +514,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # 476/8/10; core 816/3/25, persist 935/0/14, g1 1290/80/69, g2 104/14/14,
 # g3 260/7/20 unchanged. Aggregate passed 2225 -> 2227 and ignored 9 -> 11;
 # result, heavy-sum, and census families unchanged.
-aggregate_passed=2227
+# ORBIT: 816 + 935 + 498, with 14 renderer ignores and 13 summaries.
+aggregate_passed=2249
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -541,7 +542,7 @@ aggregate_passed=2227
 # branch (MEASURED at 7accdd5e).
 # (rb hop completion, 2026-12-20) the shard ignored aggregate follows the renderer pin 1->6: core 3 + persist 0 + renderer 6 = 9 — caught at THIS gate on the first hop attempt (the family-completeness lesson applied to the orchestrator hop itself: the passed aggregate moved, the ignored and result aggregates must move WITH it — the selftest is the proof the gate works).
 # Renderer ignored 6 -> 8; aggregate ignored 9 -> 11 (core 3 + persist 0 + renderer 8).
-aggregate_ignored=11
+aggregate_ignored=17
 # (lane-0 fixup, 2026-12-20, the pr325 review's HIGH-1) The working branch's
 # renderer expected_ignored 0->1 (the ignored device test; measured three
 # ways — the desktop 465/1/9, the reviewer's pod lavapipe 465/0/1/9, the CI
@@ -549,7 +550,7 @@ aggregate_ignored=11
 # + renderer 1); the companion literal advanced in step — the lease law.
 # (deauth combined repair, 2026-12-19) The core shard's ignored +1: 2 -> 3.
 # (rb hop completion) the result-line aggregate follows the renderer pin 9->10 (the new residency_history binary adds one result line): 25 + 14 + 10 = 49.
-aggregate_results=49
+aggregate_results=52
 shard_sum_p=0
 shard_sum_i=0
 shard_sum_r=0
@@ -985,16 +986,29 @@ done
 # (desktop follow-up composed hop, 2026-12-21) g1 1286->1290 / Win 1280->1284;
 # heavy pass sum 1650->1654 in the SAME commit. Measured 1290/80/69 at 390fa3c3;
 # renderer shard/release 474/6/10 and all other families UNMOVED.
-[ "$heavy_sum_p" -eq 1654 ] && note "the three heavy-group passed pins sum to the current aggregate (1654)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1654"
+# (store-composed-stage-b, 2026-12-23) Historical identities (parent/pre-commit only):
+# HUB base 1c69cbb20f914ca5d796c45780a2fffa8d8234a9 /
+# 439dc2693375fb79c701740ddd0e4598a12bb177;
+# store topic ec4aa6670e375fdd9987ceefd5b2bb4d42094cb7 /
+# 7840e615d43693dc2d59ac855e85a330bdf1f367.
+# Measured evidence is indexed in the EXTERNAL integration handoff supplied with
+# STORE-ART-COMPOSED-PREPARATION-RELEASE-001; no clean-clone evidence path is claimed.
+# Stage-B measured Linux actuals:
+# g1 1300/0/80/69, g2 105/0/14/15, g3 260/0/7/20,
+# heavy 1665/0/101/104, target census 92;
+# core 816/0/3/25, persist 935/0/0/14, renderer debug/release 476/0/8/10,
+# shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
+# shared g2 candidate pins are not Windows actuals.
+[ "$heavy_sum_p" -eq 1669 ] && note "the three heavy-group passed pins sum to the current aggregate (1669)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1669"
 # (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
 # (exp experience-connect hop, 2026-12-20) composed at 2af0e8c1 (main 4d12dcce = landing #134 + the EXP lane c3369cee + the clean merge): g1 1281->1286 / Win 1275->1280 / ignored 76->77 (+1 the rsp device-leg ignore); heavy pass 1644->1650 (first-pass 1649 OMITTED the g3 +1 — the cli_corpus sixth leg rides the G3 list, invisible to the g1-only measurement; the completeness follower corrects with g3 259->260 in the same commit — LEASE-COMPLETENESS #2) + heavy ignored 97->98 (=77+14+7) IN THIS MIRROR-PAIR; heavy results 103 UNMOVED (=69+14+20 — g1's 69 measured a constant; existing-binary legs only); aggregate 2225 (shards 816+935+474) + ignore-9 + result-49 + census 91 UNMOVED (zero shard bytes). THE LANE'S +6 PROJECTION CORRECTED TO +5 BY THE RUN (one leg outside the measured composition — disclosed). Orchestrator tee-guarded chain (exp-evidence/orch-measure-compose.log). THE RUN IS THE PIN SOURCE.
 # (use measure hop, 2026-12-21) composed at e374b2f28a (single lane commit off #135): the IGNORED axis only — g1 expected_ignored 77->80 (+3 the harness legs) -> heavy ignored-sum 98->101 (=80+14+7) in the SAME commit; heavy pass-sum 1650 + heavy result-sum 103 + everything else UNMOVED (MEASURED 1286/80/69 FAILED 0 exit 0 — use-evidence/orch-g1-raw.log; THE RUN IS THE PIN SOURCE).
-[ "$heavy_sum_i" -eq 101 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (101)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 101"
+[ "$heavy_sum_i" -eq 101 ] && note "the three heavy-group ignored pins sum to the current aggregate (101)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the current aggregate pin is 101"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
-[ "$heavy_sum_r" -eq 103 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (103)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 103"
+[ "$heavy_sum_r" -eq 105 ] && note "the three heavy-group result-line pins sum to the current aggregate (105)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the current aggregate pin is 105"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -1026,7 +1040,9 @@ done
 
 # (street-product hop, 2026-12-19) street_product + render_street_product join g1 NAME-SORTED: the groups list 89 -> 91 = the tree enumeration (the E5 listing — the orchestrator's re-hop commit; the lane-head selftest's unlisted-binary class CLEARS with it; the note text's historic '88'-vs-check-89 drift corrected to match the check — cosmetic, the check value is the functional literal; the pins + the heavy mirrors move separately from the composed MEASUREMENT per the lease law).
 
-[ "$n" -eq 91 ] && note "the three groups list 91 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 91)"
+# (store-composed-stage-b) store_backed_art joins g2 name-sorted: the groups
+# list 91 -> 92 = the tree enumeration; the target is the only added binary.
+[ "$n" -eq 93 ] && note "the three groups list 93 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 93)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
@@ -1034,7 +1050,7 @@ else
   failed "test target(s) listed in more than one group: $dups"
 fi
 blk=$(sed -n "/- name: Tests (heavy shard g1 /,/RESULT-LINE MISMATCH/p" "$wf")
-if printf '%s\n' "$blk" | grep -qF -- '--lib --bins' && printf '%s\n' "$blk" | grep -qF -- '--doc'; then
+if grep -qF -- '--lib --bins' <<< "$blk" && grep -qF -- '--doc' <<< "$blk"; then
   note "g1 carries the lib/bins invocation plus the doc-tests leg"
 else
   failed "g1 lost the lib/bins/doc-tests invocation"

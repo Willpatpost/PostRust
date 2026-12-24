@@ -1,5 +1,7 @@
 //! The checking and timing paths are separate to keep readback out of timings.
 #[cfg(feature = "sqlite")]
+pub mod window;
+#[cfg(feature = "sqlite")]
 use super::project;
 use super::{ENTRY, SIZE, View, camera, draw, paint::SHOPS};
 use engine_renderer::{
@@ -160,7 +162,7 @@ pub fn check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
     println!("validation complete, wet return identical");
 }
 
-pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, marquee: bool) {
+pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, look: crate::Look) {
     use crate::rain::{ARCADE, ARRIVAL, CROSSING};
     std::fs::create_dir(dir).expect("provide a new capture directory");
     assert!(renderer.stats().validation_active);
@@ -203,7 +205,11 @@ pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, marqu
     ] {
         save(dir, name, &capture(pose, true));
     }
-    if marquee {
+    if look.orbit().is_some() {
+        save(dir, "vinyl", &capture(crate::record_booth::VINYL, true));
+        save(dir, "crates", &capture(crate::record_booth::CRATES, true));
+    }
+    if look.marquee() {
         save(
             dir,
             "premiere",
@@ -324,43 +330,79 @@ fn json_peak(peak: Option<u64>) -> String {
     peak.map_or_else(|| "null".to_owned(), |value| value.to_string())
 }
 
-/// CPU-side visibility for one attached mesh range. The ground range is
-/// always retained; other ranges use their world-space bounds and the
-/// renderer's conservative AABB/frustum test. In particular, this does not
-/// require an AABB corner to land inside the image: a range that straddles
-/// the frustum remains visible.
+/// The evidence rig needs the submission layout after upload. Keep
+/// one AABB per draw, never a second mesh, index stream or texture set.
 #[cfg(feature = "sqlite")]
-fn district_range_visible(
-    scene: &engine_renderer::SceneProgram,
-    frustum: &FrustumPlanes,
-    index: usize,
-) -> bool {
-    if index == 0 {
-        return true;
-    }
-    let range = &scene.mesh.draws[index];
-    if range.is_empty() {
-        return false;
-    }
-    let mut bounds = SceneBounds {
-        min: [f32::INFINITY; 3],
-        max: [f32::NEG_INFINITY; 3],
-    };
-    for vertex in &scene.mesh.vertices[range.start as usize..range.end as usize] {
-        for axis in 0..3 {
-            bounds.min[axis] = bounds.min[axis].min(vertex.pos[axis]);
-            bounds.max[axis] = bounds.max[axis].max(vertex.pos[axis]);
-        }
-    }
-    aabb_intersects_frustum(&bounds, frustum)
+pub struct DistrictPlan {
+    draws: Vec<std::ops::Range<u32>>,
+    groups: Vec<engine_renderer::PrimitiveGroup>,
+    ground: Option<engine_renderer::GroundPlan>,
+    culled: bool,
+    elements: usize,
 }
 
 #[cfg(feature = "sqlite")]
-fn district_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize, usize) {
+impl DistrictPlan {
+    pub fn new(scene: &engine_renderer::SceneProgram) -> Self {
+        let (draws, groups, elements) = if let Some(indexed) = &scene.indexed {
+            assert_eq!(indexed.groups.len(), indexed.draws.len());
+            assert!(
+                indexed
+                    .groups
+                    .iter()
+                    .zip(&indexed.draws)
+                    .all(|(g, d)| g.range == *d)
+            );
+            (
+                indexed.draws.clone(),
+                indexed.groups.clone(),
+                indexed.stream.len() as usize,
+            )
+        } else {
+            let draws = &scene.mesh.draws;
+            let groups = draws
+                .iter()
+                .map(|range| {
+                    let vertices = &scene.mesh.vertices[range.start as usize..range.end as usize];
+                    let mut bounds = SceneBounds {
+                        min: vertices[0].pos,
+                        max: vertices[0].pos,
+                    };
+                    for vertex in &vertices[1..] {
+                        for axis in 0..3 {
+                            bounds.min[axis] = bounds.min[axis].min(vertex.pos[axis]);
+                            bounds.max[axis] = bounds.max[axis].max(vertex.pos[axis]);
+                        }
+                    }
+                    engine_renderer::PrimitiveGroup {
+                        range: range.clone(),
+                        bounds,
+                    }
+                })
+                .collect();
+            (draws.clone(), groups, scene.mesh.vertices.len())
+        };
+        Self {
+            draws,
+            groups,
+            ground: scene.ground.clone(),
+            culled: scene.indexed.is_some(),
+            elements,
+        }
+    }
+}
+
+#[cfg(feature = "sqlite")]
+fn district_range_visible(scene: &DistrictPlan, frustum: &FrustumPlanes, index: usize) -> bool {
+    index == 0 || aabb_intersects_frustum(&scene.groups[index].bounds, frustum)
+}
+
+#[cfg(feature = "sqlite")]
+fn district_visible(scene: &DistrictPlan, view: View) -> (usize, usize) {
     let frustum = FrustumPlanes::from_view_proj(&camera(SIZE, view).view_proj);
     let mut visible_draws = 0;
     let mut visible_triangles = 0;
-    for (index, range) in scene.mesh.draws.iter().enumerate() {
+    for (index, range) in scene.draws.iter().enumerate() {
         if district_range_visible(scene, &frustum, index) {
             visible_draws += 1;
             visible_triangles += (range.end - range.start) as usize / 3;
@@ -370,32 +412,7 @@ fn district_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize
 }
 
 #[cfg(feature = "sqlite")]
-fn district_role_visible(
-    scene: &engine_renderer::SceneProgram,
-    frustum: &FrustumPlanes,
-    role: &engine_renderer::GroundRole,
-) -> bool {
-    if role.range.is_empty() {
-        return false;
-    }
-    let mut bounds = SceneBounds {
-        min: [f32::INFINITY; 3],
-        max: [f32::NEG_INFINITY; 3],
-    };
-    for vertex in &scene.mesh.vertices[role.range.start as usize..role.range.end as usize] {
-        for axis in 0..3 {
-            bounds.min[axis] = bounds.min[axis].min(vertex.pos[axis]);
-            bounds.max[axis] = bounds.max[axis].max(vertex.pos[axis]);
-        }
-    }
-    aabb_intersects_frustum(&bounds, frustum)
-}
-
-#[cfg(feature = "sqlite")]
-fn district_mirror_frustum(
-    scene: &engine_renderer::SceneProgram,
-    view: View,
-) -> Option<FrustumPlanes> {
+fn district_mirror_frustum(scene: &DistrictPlan, view: View) -> Option<FrustumPlanes> {
     let ground = scene.ground.as_ref()?;
     let mirrored = engine_renderer::planar::mirrored_view_projection(
         &camera(SIZE, view).view_proj,
@@ -405,7 +422,7 @@ fn district_mirror_frustum(
 }
 
 #[cfg(feature = "sqlite")]
-fn district_reflected_visible(scene: &engine_renderer::SceneProgram, view: View) -> (usize, usize) {
+fn district_reflected_visible(scene: &DistrictPlan, view: View) -> (usize, usize) {
     let Some(frustum) = district_mirror_frustum(scene, view) else {
         return (0, 0);
     };
@@ -413,7 +430,7 @@ fn district_reflected_visible(scene: &engine_renderer::SceneProgram, view: View)
     let mut visible_triangles = 0;
     if let Some(ground) = &scene.ground {
         for role in &ground.reflected {
-            if district_role_visible(scene, &frustum, role) {
+            if district_range_visible(scene, &frustum, role.primitive as usize) {
                 visible_draws += 1;
                 visible_triangles += (role.range.end - role.range.start) as usize / 3;
             }
@@ -422,57 +439,64 @@ fn district_reflected_visible(scene: &engine_renderer::SceneProgram, view: View)
     (visible_draws, visible_triangles)
 }
 
+/// CPU visibility-planner totals, not command-recording or queue-submission counts.
 #[cfg(feature = "sqlite")]
-fn district_submission_counts(
-    scene: &engine_renderer::SceneProgram,
+fn district_planned_counts(
+    scene: &DistrictPlan,
     view: View,
     wet: bool,
 ) -> (usize, usize, usize, usize) {
     let camera = camera(SIZE, view);
     let true_frustum = FrustumPlanes::from_view_proj(&camera.view_proj);
-    let (groups, table) = match &scene.indexed {
-        Some(indexed) => (indexed.groups.as_slice(), indexed.draws.as_slice()),
-        None => (
-            &[] as &[engine_renderer::PrimitiveGroup],
-            scene.mesh.draws.as_slice(),
-        ),
+    let groups = if scene.culled {
+        scene.groups.as_slice()
+    } else {
+        &[]
     };
+    let table = scene.draws.as_slice();
     let mut camera_buffers = PlanBuffers::default();
     let camera_plan = plan_visible_ranges(&mut camera_buffers, groups, table, &true_frustum);
-    let mut submitted_draws = camera_plan.lit.len();
-    let mut submitted_vertices = camera_plan
+    let mut planned_camera_draws = camera_plan.lit.len();
+    let mut planned_camera_vertices = camera_plan
         .lit
         .iter()
         .map(|(_, range)| (range.end - range.start) as usize)
         .sum::<usize>();
-    let mut reflected_draws = 0;
-    let mut reflected_vertices = 0;
+    let mut planned_mirror_draws = 0;
+    let mut planned_mirror_vertices = 0;
     if wet && let Some(ground) = &scene.ground {
         // The receiver is deliberately never culled; the reflection pass
         // uses the mirrored camera's independent surviving-span plan.
-        submitted_draws += 1;
-        submitted_vertices += (ground.receiver.range.end - ground.receiver.range.start) as usize;
+        planned_camera_draws += 1;
+        planned_camera_vertices +=
+            (ground.receiver.range.end - ground.receiver.range.start) as usize;
         if let Some(mirror_frustum) = district_mirror_frustum(scene, view) {
             let mut mirror_buffers = PlanBuffers::default();
             let mirror_plan =
                 plan_visible_ranges(&mut mirror_buffers, groups, table, &mirror_frustum);
             for role in &ground.reflected {
-                for span in mirror_plan.merged {
+                let first = mirror_plan
+                    .merged
+                    .partition_point(|r| r.end <= role.range.start);
+                for span in &mirror_plan.merged[first..] {
+                    if span.start >= role.range.end {
+                        break;
+                    }
                     let start = role.range.start.max(span.start);
                     let end = role.range.end.min(span.end);
                     if end > start {
-                        reflected_draws += 1;
-                        reflected_vertices += (end - start) as usize;
+                        planned_mirror_draws += 1;
+                        planned_mirror_vertices += (end - start) as usize;
                     }
                 }
             }
         }
     }
     (
-        submitted_draws,
-        submitted_vertices,
-        reflected_draws,
-        reflected_vertices,
+        planned_camera_draws,
+        planned_camera_vertices,
+        planned_mirror_draws,
+        planned_mirror_vertices,
     )
 }
 
@@ -487,7 +511,7 @@ fn district_sign_draw(row: usize, lot: usize) -> usize {
 /// change cannot silently turn the neighbour capture into a vacuous control.
 #[cfg(feature = "sqlite")]
 fn district_isolated_neighbour_view(
-    scene: &engine_renderer::SceneProgram,
+    scene: &DistrictPlan,
     edit_row: usize,
     edit_lot: usize,
     neighbour_lot: usize,
@@ -522,14 +546,14 @@ pub fn district(
     root: &Path,
     rows: usize,
     objects: &[u64],
-    scene: &engine_renderer::SceneProgram,
+    scene: &DistrictPlan,
 ) -> Result<Renderer, Box<dyn std::error::Error>> {
     let outcome = (|| -> Result<Renderer, Box<dyn std::error::Error>> {
         assert_eq!(objects.len(), rows * SHOPS.len());
         if rows == 1 {
             let reference = super::market::district(1);
             assert_eq!(reference.mesh.draws.len(), 7);
-            assert_ne!(reference.mesh.draws, scene.mesh.draws);
+            assert_ne!(reference.mesh.draws, scene.draws);
         }
         // The project-backed district is a separate fixture from the
         // original seven-draw program(), including at one row. The far
@@ -596,32 +620,51 @@ pub fn district(
             let (reflected_potential_draws, reflected_potential_triangles) =
                 district_reflected_visible(scene, view);
             let (
-                submitted_draw_calls,
-                submitted_vertices,
-                reflected_submitted_draws,
-                reflected_submitted_vertices,
-            ) = district_submission_counts(scene, view, DISTRICT_WET);
-            if scene.indexed.is_none() {
+                planned_camera_draws,
+                planned_camera_vertices,
+                planned_mirror_draws,
+                planned_mirror_vertices,
+            ) = district_planned_counts(scene, view, DISTRICT_WET);
+            assert_eq!(
+                geometry.recorded_camera_static_draws, planned_camera_draws as u64,
+                "{name} camera plan"
+            );
+            assert_eq!(
+                geometry.recorded_mirror_static_draws, planned_mirror_draws as u64,
+                "{name} mirror plan"
+            );
+            if scene.culled {
                 assert_eq!(
-                    submitted_draw_calls,
-                    scene.mesh.draws.len() + usize::from(DISTRICT_WET && scene.ground.is_some()),
-                    "flat district submission must include every authored range and the wet receiver"
+                    planned_camera_draws,
+                    visible_draws + 1,
+                    "{name} uncullable wet receiver"
                 );
                 assert_eq!(
-                    submitted_vertices,
-                    scene.mesh.vertices.len()
+                    planned_mirror_draws, reflected_potential_draws,
+                    "{name} reflected bodies"
+                );
+            }
+            if !scene.culled {
+                assert_eq!(
+                    planned_camera_draws,
+                    scene.draws.len() + usize::from(DISTRICT_WET && scene.ground.is_some()),
+                    "flat district plan must include every authored range and the wet receiver"
+                );
+                assert_eq!(
+                    planned_camera_vertices,
+                    scene.elements
                         + scene.ground.as_ref().map_or(0, |ground| {
                             (ground.receiver.range.end - ground.receiver.range.start) as usize
                         }),
-                    "flat district submission must include every authored vertex and the wet receiver"
+                    "flat district plan must include every authored vertex and the wet receiver"
                 );
                 assert_eq!(
-                    reflected_submitted_draws,
+                    planned_mirror_draws,
                     scene
                         .ground
                         .as_ref()
                         .map_or(0, |ground| ground.reflected.len()),
-                    "flat mirrored submission must include every reflected role"
+                    "flat mirrored plan must include every reflected role"
                 );
             }
             let signature = (visible_draws, visible_triangles);
@@ -632,34 +675,66 @@ pub fn district(
             if index > 0 {
                 view_records.push(',');
             }
+            // Keep the established JSON keys for evidence consumers. Their
+            // planner values are not actual recorder or queue-submission counts.
             view_records.push_str(&format!(
-                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_submitted_draw_calls\":{},\"dynamic_submitted_vertices\":{},\"reflected_authored_draws\":{},\"reflected_potentially_visible_draws\":{},\"reflected_potentially_visible_triangles\":{},\"reflected_submitted_draws\":{},\"reflected_submitted_vertices\":{},\"submission_basis\":\"wet post=false; renderer culling plan\",\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
-                scene.mesh.draws.len(),
-                scene.mesh.vertices.len() / 3,
+                "{{\"name\":\"{name}\",\"authored_draws\":{},\"authored_triangles\":{},\"visible_draws\":{},\"visible_triangles\":{},\"dynamic_submitted_draw_calls\":{},\"dynamic_submitted_vertices\":{},\"reflected_authored_draws\":{},\"reflected_potentially_visible_draws\":{},\"reflected_potentially_visible_triangles\":{},\"reflected_submitted_draws\":{},\"reflected_submitted_vertices\":{},\"submission_basis\":\"CPU visibility planner only; not command recording, queue submission, or presentation\",\"recorded_camera_draws\":{},\"recorded_mirror_draws\":{},\"dynamic_uploaded_bytes\":{},\"texture_bytes\":{},\"texture_memory\":{},\"upload_submits\":{},\"peak_rss_kib\":{}}}",
+                scene.draws.len(),
+                scene.elements / 3,
                 visible_draws,
                 visible_triangles,
-                submitted_draw_calls,
-                submitted_vertices,
+                planned_camera_draws,
+                planned_camera_vertices,
                 scene.ground.as_ref().map_or(0, |ground| ground.reflected.len()),
                 reflected_potential_draws,
                 reflected_potential_triangles,
-                reflected_submitted_draws,
-                reflected_submitted_vertices,
-                geometry.uploaded_bytes,
+                planned_mirror_draws,
+                planned_mirror_vertices,
+                geometry.recorded_camera_static_draws, geometry.recorded_mirror_static_draws,geometry.uploaded_bytes,
                 allocations.texture_bytes,
                 allocations.texture_memory,
                 allocations.upload_submits,
                 json_peak(peak_rss_kib())
             ));
+            println!(
+                "GEOMETRY_RECORDER_DISTRICT {{\"name\":\"{name}\",\"potential\":{{\"authored_camera_draws\":{},\"authored_reflected_roles\":{}}},\"planned\":{{\"camera_draws\":{},\"camera_vertices\":{},\"mirror_draws\":{},\"mirror_vertices\":{}}},\"recorded\":{{\"camera_static\":{},\"mirror_static\":{},\"shadow_static\":{},\"post_fullscreen\":{},\"overlay\":{}}},\"presented\":{},\"deferred\":{},\"present_out_of_date\":{},\"basis\":\"command-site recording; queue submission and presentation are separate\"}}",
+                scene.draws.len(),
+                scene
+                    .ground
+                    .as_ref()
+                    .map_or(0, |ground| ground.reflected.len()),
+                planned_camera_draws,
+                planned_camera_vertices,
+                planned_mirror_draws,
+                planned_mirror_vertices,
+                geometry.recorded_camera_static_draws,
+                geometry.recorded_mirror_static_draws,
+                geometry.recorded_shadow_static_draws,
+                geometry.recorded_post_draws,
+                geometry.recorded_overlay_draws,
+                result.presented,
+                result.deferred,
+                result.present_out_of_date
+            );
         }
         view_records.push(']');
 
+        if let Some(dir) = std::env::var_os("DISTRICT_EVIDENCE_DIR") {
+            window::reference(app, &mut renderer, rows, Path::new(&dir))?;
+        }
+        assert!(renderer.stats().validation_active);
+        assert_eq!(
+            renderer.stats().validation_errors,
+            0,
+            "{:?}",
+            renderer.stats().recent_validation
+        );
         let before = capture_district(app, &mut renderer, target_view)?;
         let before_neighbour = capture_district(app, &mut renderer, neighbour_view)?;
         let before_allocations = renderer.allocations();
         project.bind_sign(target, new_sign)?;
         project.close()?;
-        let program = project::load_district_root(root, rows, objects)?;
+        let program = project::load_district_root(root, rows, objects, scene.culled)?;
         let validation = engine_renderer::ValidationPreference::On;
         drop(renderer);
         renderer = super::open_renderer(
@@ -695,7 +770,7 @@ pub fn district(
 
         let validation = engine_renderer::ValidationPreference::On;
         drop(renderer);
-        let program = project::load_district_root(root, rows, objects)?;
+        let program = project::load_district_root(root, rows, objects, scene.culled)?;
         renderer = super::open_renderer(
             app,
             validation,
@@ -713,7 +788,7 @@ pub fn district(
         let mut project = ProjectService::open(root)?;
         project.bind_sign(target, old_sign)?;
         project.close()?;
-        let restored_program = project::load_district_root(root, rows, objects)?;
+        let restored_program = project::load_district_root(root, rows, objects, scene.culled)?;
         drop(renderer);
         renderer = super::open_renderer(
             app,
@@ -749,8 +824,9 @@ pub fn district(
             renderer.stats().validation_errors
         );
         let result = format!(
-            "{{\"fixture\":\"project-backed-district\",\"project_draws\":{},\"rows\":{rows},\"visibility_transitions\":{visibility_transitions},\"views\":{view_records},\"edit\":{edit_record}}}",
-            scene.mesh.draws.len()
+            "{{\"fixture\":\"project-backed-district\",\"project_draws\":{},\"rows\":{rows},\"culled\":{},\"visibility_transitions\":{visibility_transitions},\"views\":{view_records},\"edit\":{edit_record}}}",
+            scene.draws.len(),
+            scene.culled
         );
         if let Some(directory) = std::env::var_os("DISTRICT_EVIDENCE_DIR") {
             let directory = std::path::PathBuf::from(directory);

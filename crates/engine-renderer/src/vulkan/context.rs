@@ -62,6 +62,26 @@ fn layer_advertises_validation_features(advertised: &[String]) -> bool {
         .any(|name| name == VALIDATION_FEATURES_EXTENSION)
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecordedDrawCounts {
+    pub camera_static: u64,
+    pub mirror_static: u64,
+    pub shadow_static: u64,
+    pub shadow_world: u64,
+    pub post_fullscreen: u64,
+    pub overlay: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordedDrawFamily {
+    CameraStatic,
+    MirrorStatic,
+    ShadowStatic,
+    ShadowWorld,
+    PostFullscreen,
+    Overlay,
+}
+
 /// Core Vulkan objects. Created once; destroyed once in `destroy`.
 pub(crate) struct VulkanContext {
     pub(crate) post_filter: crate::post::PostFilter,
@@ -204,6 +224,10 @@ pub(crate) struct VulkanContext {
     /// like the allocation counters (frame deltas, not live
     /// counts; survives pipeline replacement).
     pub(super) indirect_draws_issued: Cell<u64>,
+    /// Direct-draw issuances by family since renderer construction. The
+    /// frame flow samples per-frame deltas; these are not planner or
+    /// GPU-completion counts.
+    recorded_draw_counts: Cell<RecordedDrawCounts>,
     /// P5 §1.6 (A11/R1): arena growth events since renderer
     /// construction — every RE-CREATION of a mapped carve at a
     /// larger size (the instance/pose/region arenas' overlay-style
@@ -1012,6 +1036,7 @@ impl VulkanContext {
             descriptor_sets: Cell::new(0),
             sampler_creations: Cell::new(0),
             indirect_draws_issued: Cell::new(0),
+            recorded_draw_counts: Cell::new(RecordedDrawCounts::default()),
             arena_growth_events: Cell::new(0),
             resource_epochs: Cell::new(0),
             target_fault: Cell::new(None),
@@ -1061,6 +1086,23 @@ impl VulkanContext {
         // `Renderer::attach_scene` on the consumer's side of the
         // boundary.
         Ok((context, validation_active, sync_validation))
+    }
+
+    pub(crate) fn note_recorded_draw(&self, family: RecordedDrawFamily) {
+        let mut counts = self.recorded_draw_counts();
+        match family {
+            RecordedDrawFamily::CameraStatic => counts.camera_static += 1,
+            RecordedDrawFamily::MirrorStatic => counts.mirror_static += 1,
+            RecordedDrawFamily::ShadowStatic => counts.shadow_static += 1,
+            RecordedDrawFamily::ShadowWorld => counts.shadow_world += 1,
+            RecordedDrawFamily::PostFullscreen => counts.post_fullscreen += 1,
+            RecordedDrawFamily::Overlay => counts.overlay += 1,
+        }
+        self.recorded_draw_counts.set(counts);
+    }
+
+    pub(crate) fn recorded_draw_counts(&self) -> RecordedDrawCounts {
+        self.recorded_draw_counts.get()
     }
 
     /// The hand-rolled device chain (design §9 — L3a's accessor): OUR

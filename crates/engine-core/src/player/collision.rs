@@ -192,16 +192,13 @@ impl StaticCollider {
 /// The static broad phase (P2 L5): `grid` holds the persistent
 /// uniform grid over both collider lists, activated when the total
 /// collider count reaches [`GRID_COLLIDER_GATE`]. It is maintained
-/// incrementally by the `with_*` builders (the write-once analysis:
-/// there is no post-construction collider-mutation API — colliders
-/// are only ever pushed, never removed or edited, and the game
-/// layer's `set_world` swaps whole worlds — so builder-time
-/// maintenance keeps the grid permanently consistent with the lists,
-/// with no dirty tracking and no query-time work). See the module
-/// docs for the bit-identity argument.
+/// incrementally by the static builders. One optional moving AABB
+/// lives in list order but outside the static index. Every grid
+/// query includes that slot, even across cell or domain boundaries.
 #[derive(Debug, Clone, Default)]
 pub struct CollisionWorld {
     colliders: Vec<StaticCollider>,
+    moving: Option<usize>,
     rotated: Vec<RotatedCollider>,
     bounds: Option<StaticCollider>,
     /// Whether a [`CollisionWorld::with_bounds`] call was refused by
@@ -302,9 +299,13 @@ struct StaticGrid {
 fn build_static_grid(
     colliders: &[StaticCollider],
     rotated: &[RotatedCollider],
+    moving: Option<usize>,
 ) -> Option<StaticGrid> {
     let mut grid = StaticGrid::default();
     for (index, col) in colliders.iter().enumerate() {
+        if moving == Some(index) {
+            continue;
+        }
         if !grid.insert(false, index as u32, col.min, col.max) {
             return None;
         }
@@ -389,6 +390,7 @@ impl CollisionWorld {
     pub fn new(ground_y: f32) -> CollisionWorld {
         CollisionWorld {
             colliders: Vec::new(),
+            moving: None,
             rotated: Vec::new(),
             bounds: None,
             bounds_refused: false,
@@ -457,15 +459,20 @@ impl CollisionWorld {
         self
     }
 
-    /// The broad-phase maintenance hook every collider push runs (the
-    /// write-once analysis: colliders are added only through the
-    /// consuming builders — there is no post-construction mutation
-    /// API, and the game layer's world swap replaces whole worlds —
-    /// so builder-time maintenance keeps the grid permanently
-    /// consistent with the lists, with no dirty tracking and no
-    /// query-time work). Below the gate this is a count check only;
-    /// AT the gate it builds the full grid once; past the gate each
-    /// push inserts just its own collider's covered cells.
+    /// Install or update the player world's single moving obstacle.
+    /// It keeps its original collision priority. Static builders may
+    /// still append geometry after installation.
+    pub fn set_moving_box(&mut self, collider: StaticCollider) {
+        if let Some(index) = self.moving {
+            self.colliders[index] = collider;
+        } else {
+            self.moving = Some(self.colliders.len());
+            self.colliders.push(collider);
+            self.grid_after_push(false);
+        }
+    }
+
+    /// At the gate build once. Beyond it insert only new static entries.
     fn grid_after_push(&mut self, pushed_rotated: bool) {
         let total = self.colliders.len() + self.rotated.len();
         // The pushed collider's entry data, read before any grid
@@ -483,6 +490,9 @@ impl CollisionWorld {
         // move; the grid is one HashMap move) so the arms can assign
         // the successor state without fighting the match borrow.
         match std::mem::take(&mut self.grid) {
+            BroadPhase::Grid(grid) if !pushed.0 && self.moving == Some(pushed.1 as usize) => {
+                self.grid = BroadPhase::Grid(grid);
+            }
             BroadPhase::Grid(mut grid) => {
                 let consistent = grid.insert(pushed.0, pushed.1, pushed.2, pushed.3);
                 self.grid = if consistent {
@@ -495,7 +505,7 @@ impl CollisionWorld {
             }
             BroadPhase::Off if total >= GRID_COLLIDER_GATE => {
                 // The gate crossing: one full build over both lists.
-                self.grid = match build_static_grid(&self.colliders, &self.rotated) {
+                self.grid = match build_static_grid(&self.colliders, &self.rotated, self.moving) {
                     Some(grid) => BroadPhase::Grid(grid),
                     None => BroadPhase::Unusable,
                 };
@@ -540,7 +550,35 @@ impl CollisionWorld {
         // indices never exceed the base indices' magnitude) — the
         // linear path as the fail-safe, never a skip.
         let coarse_spans = coarse_query_spans(extent_min, extent_max)?;
-        Some(grid.candidates(spans, coarse_spans))
+        let mut candidates = grid.candidates(spans, coarse_spans);
+        if let Some(index) = self.moving {
+            let key = (false, index as u32);
+            let at = candidates.partition_point(|entry| *entry < key);
+            candidates.insert(at, key);
+        }
+        Some(candidates)
+    }
+
+    /// Visit a conservative superset of axis-aligned contacts in
+    /// insertion order. The callback must not re-enter grid queries.
+    pub(crate) fn visit_static_boxes(
+        &self,
+        min: [f32; 3],
+        max: [f32; 3],
+        mut visit: impl FnMut(usize, &StaticCollider),
+    ) {
+        if let Some(entries) = self.grid_candidates(min, max) {
+            for &(rotated, index) in entries.iter() {
+                if rotated {
+                    break;
+                }
+                visit(index as usize, &self.colliders[index as usize]);
+            }
+        } else {
+            for (index, collider) in self.colliders.iter().enumerate() {
+                visit(index, collider);
+            }
+        }
     }
 
     /// The broad-phase candidates for one axis sweep: the SWEPT box

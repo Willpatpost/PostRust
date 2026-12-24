@@ -151,7 +151,7 @@ pub enum ProxyDrawMode {
     Indirect,
 }
 
-/// Actual dynamic uploads and draws recorded in this frame.
+/// Actual uploads and draw commands recorded in this frame.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct GeometryStats {
     /// World plus foreground vertices.
@@ -181,6 +181,23 @@ pub struct GeometryStats {
     /// kind in [`ProxyDrawMode::Indirect`], zero in every other
     /// mode.
     pub indirect_draws_issued: u32,
+    /// Static geometry commands recorded in the camera pass, including
+    /// attached materials, resident/demo statics, and the wet receiver.
+    /// Zero on deferred or otherwise unrecorded frames.
+    pub recorded_camera_static_draws: u64,
+    /// Reflected-role commands recorded in the mirror pass. Empty
+    /// role/span intersections are excluded by the recorder.
+    pub recorded_mirror_static_draws: u64,
+    /// Attached static-mesh commands recorded in the shadow depth pass,
+    /// excluding proxy casts.
+    pub recorded_shadow_static_draws: u64,
+    /// Depth draws from the opaque world layer, excluding foreground.
+    pub recorded_shadow_world_draws: u64,
+    /// Fullscreen bright/blur/composite commands recorded by the post chain.
+    /// Zero when the post recorder does not run.
+    pub recorded_post_draws: u64,
+    /// Overlay draw commands recorded in the main pass.
+    pub recorded_overlay_draws: u64,
     pub uploaded_bytes: u64,
 }
 
@@ -1175,6 +1192,20 @@ impl Renderer {
         self.attach_program_with_policy(program, ExperimentalScenePolicy::PerMaterialSamplers)
     }
 
+    /// Release a standalone shadow pass before changing preview content.
+    /// Waits for GPU idle only when a pass exists. The attached scene
+    /// remains usable and the next shadowed frame rebuilds lazily.
+    pub fn release_preview_shadows(&mut self) -> Result<(), RendererError> {
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
+        let result = self.pipes.release_preview_shadows(&self.ctx, &self.frames);
+        if let Err(error) = &result {
+            self.lifecycle.observe(error);
+        }
+        result
+    }
+
     /// The attach transaction both entries share (the experimental
     /// knob's only seam: the policy travels to the corner resource
     /// build, which derives binding 0's sampler policy from it —
@@ -1655,6 +1686,17 @@ impl Renderer {
                 ));
             }
         };
+        // The skinned and shadowed-proxy families still have fixed
+        // descriptor tables. Refuse before preparing or indexing them.
+        if material_table as usize != crate::scene_description::PASS_FAMILY_MATERIAL_COUNT
+            && submission
+                .scene
+                .is_some_and(|s| s.population.is_some() || s.population_snapshot.is_some())
+        {
+            return Err(RendererError::Vulkan(
+                "proxy populations require the three-material pass family".into(),
+            ));
+        }
         // The F-05 overlay-vertex rebuild (render_layers' own
         // discipline, verbatim): the glyph vertices are built into
         // the retained buffer — the capacity from the first frames is
@@ -2038,6 +2080,12 @@ impl Renderer {
                     + u32::from(outcome.overlay.drawn > 0),
                 proxy_draw_calls: outcome.proxy_draw_calls,
                 indirect_draws_issued: outcome.indirect_draws_issued,
+                recorded_camera_static_draws: outcome.recorded_camera_static_draws,
+                recorded_mirror_static_draws: outcome.recorded_mirror_static_draws,
+                recorded_shadow_static_draws: outcome.recorded_shadow_static_draws,
+                recorded_shadow_world_draws: outcome.recorded_shadow_world_draws,
+                recorded_post_draws: outcome.recorded_post_draws,
+                recorded_overlay_draws: outcome.recorded_overlay_draws,
                 uploaded_bytes: u64::from(outcome.region.drawn) * size_of::<SceneVertex>() as u64
                     + u64::from(outcome.overlay.drawn) * size_of::<OverlayVertex>() as u64,
             },

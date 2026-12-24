@@ -4355,6 +4355,23 @@ pub(super) mod tests {
                 panic!("the project stays open");
             };
             let play = state.play.as_mut().expect("the play session");
+            let saved = state.service.derive_saved_play_instance();
+            assert!(saved.driver_continuation().record_trace);
+            assert!(!play.driver_continuation().record_trace);
+            assert_eq!(
+                play.collision_world().colliders().len(),
+                6,
+                "walls, two authored boxes and one mirror"
+            );
+            assert_eq!(
+                saved.collision_world().colliders(),
+                play.collision_world().colliders()
+            );
+            assert!(
+                play.collision_world()
+                    .segment_hit([1.5, 2.0, 0.0], [1.5, 0.0, 0.0], 0.0)
+                    .is_some()
+            );
             for _ in 0..30 {
                 play.frame(
                     Duration::from_millis(16),

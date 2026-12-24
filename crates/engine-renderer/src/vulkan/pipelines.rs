@@ -976,6 +976,39 @@ impl PipelineState {
         Ok(())
     }
 
+    /// Cold edit boundary. The editor owns no dependent HDR or proxy
+    /// pipelines. Refuse a different graph or a live depth readback
+    /// before dropping any handles, including after an idle failure.
+    pub(crate) fn release_preview_shadows(
+        &mut self,
+        ctx: &VulkanContext,
+        frames: &super::FrameState,
+    ) -> Result<(), RendererError> {
+        if self.shadows.is_none() {
+            return Ok(());
+        }
+        if self.shadowed_proxy.is_some()
+            || self.post.is_some()
+            || self.reflection.is_some()
+            || self.skinned.is_some()
+            || ctx.skinned_retained.is_some()
+        {
+            return Err(RendererError::Vulkan(
+                "preview shadow release requires a standalone shadow pass".into(),
+            ));
+        }
+        if frames.shadow_readback.pending || frames.shadow_readback.ready {
+            return Err(RendererError::Vulkan(
+                "finish the shadow map capture before changing the preview".into(),
+            ));
+        }
+        super::device_idle(ctx)?;
+        if let Some(shadows) = self.shadows.take() {
+            shadows.destroy(ctx);
+        }
+        Ok(())
+    }
+
     /// Allocates the shadowed-populated proxy state on the first
     /// shadowed populated corner frame (one level deeper than the
     /// skinned state — the indirect-command precedent: the

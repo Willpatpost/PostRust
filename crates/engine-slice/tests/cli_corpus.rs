@@ -607,6 +607,40 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
         assert!(stdout.contains("object 1 \"Crate\" at [0.0, 0.0, 0.0]"));
     }
 
+    // A route is an inspection of the saved physics world. Across
+    // processes it must avoid the born crate and produce identical JSON.
+    let route = || run_binary(&["--app", "route", path, "0", "-2.5"]);
+    let detour = route();
+    assert!(
+        detour.status.success(),
+        "{}",
+        String::from_utf8_lossy(&detour.stderr)
+    );
+    assert_eq!(detour.stdout, route().stdout);
+    let json = String::from_utf8(detour.stdout).unwrap();
+    assert!(json.contains(r#""reachable":true"#));
+    assert!(json.contains("[0,2.5]") && json.contains("[0,-2.5]"));
+    let blocked = run_binary(&["--app", "route", path, "0", "0"]);
+    assert!(blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stdout).contains(r#""reason":"goal_blocked""#));
+    for value in ["nan", "0.11", "-4.25", "1e25"] {
+        let invalid = run_binary(&["--app", "route", path, value, "0"]);
+        assert_refusal(&invalid, "quarter-metre");
+    }
+
+    // A durable edit changes the answer and reopening restores it.
+    for (x, reachable) in [("2", true), ("0", false)] {
+        let moved = run_binary(&["--app", "move", path, "1", x, "0", "0"]);
+        assert!(moved.status.success());
+        let answer = run_binary(&["--app", "route", path, "0", "0"]);
+        assert!(answer.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&answer.stdout).contains(r#""reachable":true"#),
+            reachable
+        );
+    }
+    assert_eq!(String::from_utf8(route().stdout).unwrap(), json);
+
     let duplicate = run_binary(&["--app", "new", path]);
     assert_refusal(&duplicate, "create project directory");
 

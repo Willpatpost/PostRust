@@ -40,10 +40,14 @@
 //! the whole map against `shadows::texel_ray_origin` +
 //! `shadow_ray_hit`.
 
+use super::context::RecordedDrawFamily;
 use super::corner::CornerResources;
 use super::ffi::types as ftypes;
 use super::shader_layout_pins;
-use super::{RendererError, VulkanContext, create_mapped_buffer, descriptors::create_sets};
+use super::{
+    RendererError, VulkanContext, create_mapped_buffer,
+    descriptors::{create_sets, create_sets_sized},
+};
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::shadows::SHADOW_MAP_EXTENT;
 // The context's target-helper family takes the ffi info transcriptions
@@ -54,15 +58,6 @@ use std::mem::offset_of;
 // Sibling modules (same `vulkan` parent)
 use super::proxy_draw;
 use super::skinned_draw;
-
-/// The pass families' material-count shape — the attach-time
-/// contract's own constant (P4 S2: the lit/shadowed/skinned/
-/// reflection descriptor sets are compiled for the corner-era
-/// table; `SceneDescription::validate` refuses any other count at
-/// attach, so this belt check compares the attached table against
-/// the same single source). The shadowed sets' fixed count: one
-/// set per material × frame slot.
-const MATERIAL_COUNT: usize = crate::scene_description::PASS_FAMILY_MATERIAL_COUNT;
 
 /// The shadow map's depth format: D32_SFLOAT — one f32 per texel,
 /// exactly what the known-answer readback and `textureLoad`'s
@@ -160,6 +155,7 @@ pub(crate) struct ShadowResources {
     /// the light matrix; no color attachments).
     depth_pass: ftypes::RenderPass,
     depth_pipeline: ftypes::Pipeline,
+    world_depth_pipeline: ftypes::Pipeline,
     depth_layout: ftypes::PipelineLayout,
     depth_pool: ftypes::DescriptorPool,
     depth_set_layout: ftypes::DescriptorSetLayout,
@@ -171,7 +167,7 @@ pub(crate) struct ShadowResources {
     shadowed_set_layout: ftypes::DescriptorSetLayout,
     /// Per material × slot (binding 4 — the map view — differs per
     /// slot; the FrameParams dynamic offset selects the region).
-    shadowed_sets: [ftypes::DescriptorSet; MATERIAL_COUNT * 2],
+    shadowed_sets: Vec<ftypes::DescriptorSet>,
     /// The mapped extended-FrameParams uniform: per-slot regions
     /// (each holding the block plus the light matrix at the aligned
     /// `light_offset`) and the immutable material tail.
@@ -213,6 +209,7 @@ impl ShadowResources {
             framebuffers: Vec::new(),
             depth_pass: ftypes::RenderPass::null(),
             depth_pipeline: ftypes::Pipeline::null(),
+            world_depth_pipeline: ftypes::Pipeline::null(),
             depth_layout: ftypes::PipelineLayout::null(),
             depth_pool: ftypes::DescriptorPool::null(),
             depth_set_layout: ftypes::DescriptorSetLayout::null(),
@@ -221,7 +218,7 @@ impl ShadowResources {
             shadowed_layout: ftypes::PipelineLayout::null(),
             shadowed_pool: ftypes::DescriptorPool::null(),
             shadowed_set_layout: ftypes::DescriptorSetLayout::null(),
-            shadowed_sets: [ftypes::DescriptorSet::null(); MATERIAL_COUNT * 2],
+            shadowed_sets: Vec::new(),
             frame_buffer: ftypes::Buffer::null(),
             frame_memory: ftypes::DeviceMemory::null(),
             frame_mapped: core::ptr::null_mut(),
@@ -250,12 +247,10 @@ impl ShadowResources {
         // pinned equal to the reference table by the shim-equality
         // gate while both exist).
         let material_count = corner.materials().len();
-        if material_count != MATERIAL_COUNT {
-            return Err(RendererError::Vulkan(format!(
-                "the scene material table changed ({material_count} entries, \
-                 the shadowed sets are built for {MATERIAL_COUNT})"
-            )));
-        }
+        let set_count = material_count
+            .checked_mul(slots)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| RendererError::Vulkan("shadow descriptor count overflow".into()))?;
 
         // --- the per-slot shadow maps (image + memory + view) and
         // the depth-only render pass + framebuffers.
@@ -583,8 +578,6 @@ impl ShadowResources {
                 ..Default::default()
             },
         ];
-        let material_count = MATERIAL_COUNT as u32;
-        let set_count = material_count * slots as u32;
         let shadowed_sizes =
             [combined, dynamic, uniform, sampled].map(|ty| ftypes::DescriptorPoolSize {
                 ty,
@@ -595,15 +588,10 @@ impl ShadowResources {
         // module's currency and the returns are same-typed handoffs
         // (the L3j-era conversions DELETED, not accumulated).
         let (shadowed_pool, shadowed_set_layout, shadowed_sets) =
-            create_sets::<{ MATERIAL_COUNT * 2 }>(
-                ctx,
-                &shadowed_bindings,
-                &shadowed_sizes,
-                set_count,
-            )?;
+            create_sets_sized(ctx, &shadowed_bindings, &shadowed_sizes, set_count)?;
         self.shadowed_pool = shadowed_pool;
         self.shadowed_set_layout = shadowed_set_layout;
-        for material in 0..material_count as usize {
+        for material in 0..material_count {
             // L3c-5's designated collapse — the albedo view is the
             // same-typed handoff now (the era's round-trip DELETED).
             let view = corner
@@ -612,7 +600,7 @@ impl ShadowResources {
             let tail_offset =
                 slots as u64 * u64::from(frame_stride) + material as u64 * tail_stride;
             for slot in 0..slots {
-                let set = shadowed_sets[material * slots + slot];
+                let set = shadowed_sets[slot * material_count + material];
                 let image = [ftypes::DescriptorImageInfo {
                     image_view: view,
                     image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
@@ -862,15 +850,52 @@ impl ShadowResources {
             // created pipeline is `self`'s own — finding G); the
             // result rides the types::Result choke.
             let cache = ctx.pipeline_cache;
-            ctx.ffi_device()
+            // Publish each handle immediately so the shared cleanup
+            // path owns the first if the second creation fails.
+            self.depth_pipeline = ctx
+                .ffi_device()
                 .create_graphics_pipelines(cache, &info)
-                .map_err(|error| RendererError::vk(error, "shadow depth pipeline"))
+                .map_err(|error| RendererError::vk(error, "shadow depth pipeline"))?;
+
+            // The depth vertex entry reads only location 0. Retain its
+            // declared normal and UV inputs, both backed by the unused
+            // colour bytes, with no fetch past the 24-byte SceneVertex.
+            let world_bindings = [ftypes::VertexInputBindingDescription {
+                binding: 0,
+                stride: size_of::<crate::scene::SceneVertex>() as u32,
+                input_rate: ftypes::VertexInputRate::VERTEX,
+            }];
+            let mut world_attributes = attributes;
+            world_attributes[2].offset = 12;
+            let world_inputs = ftypes::PipelineVertexInputStateCreateInfo {
+                vertex_binding_description_count: world_bindings.len() as u32,
+                p_vertex_binding_descriptions: world_bindings.as_ptr(),
+                vertex_attribute_description_count: world_attributes.len() as u32,
+                p_vertex_attribute_descriptions: world_attributes.as_ptr(),
+                ..Default::default()
+            };
+            // SceneVertex uses the region pipeline's clockwise front,
+            // opposite the attached LitVertex mesh.
+            let world_rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+                front_face: ftypes::FrontFace::CLOCKWISE,
+                ..rasterizer
+            };
+            ctx.ffi_device()
+                .create_graphics_pipelines(
+                    cache,
+                    &ftypes::GraphicsPipelineCreateInfo {
+                        p_vertex_input_state: &world_inputs,
+                        p_rasterization_state: &world_rasterizer,
+                        ..info
+                    },
+                )
+                .map_err(|error| RendererError::vk(error, "world shadow depth pipeline"))
         })();
         // Consumed by the pipelines above (or failed with none
         // alive); destroyed exactly once (the wrapper carries the
         // unsafe inside).
         ctx.ffi_device().destroy_shader_module(module);
-        self.depth_pipeline = depth_result?;
+        self.world_depth_pipeline = depth_result?;
 
         // --- the shadowed lit pipeline (lit_scene's vertex input,
         // rasterizer, depth, and blend; the shadowed shader's
@@ -1078,6 +1103,8 @@ impl ShadowResources {
     /// issues `cmd_draw_indexed` (whole-stream or per-span).
     ///
     /// # Safety
+    /// `world` must describe this slot's uploaded vertex prefix,
+    /// excluding all foreground vertices.
     /// `cmd` must be recording (pre-main-pass); `slot`'s map is
     /// written here and read by the main pass that follows.
     /// `shadowed_proxy`, `proxy`, and `retained` must be the frame
@@ -1094,6 +1121,7 @@ impl ShadowResources {
         proxy: Option<&proxy_draw::ProxyResources>,
         retained: Option<&skinned_draw::SkinnedRetained>,
         upload: Option<&proxy_draw::ProxyFrameUpload<'_>>,
+        world: Option<(ftypes::Buffer, u64, u32)>,
         visible: Option<&crate::scene_culling::SurvivingRanges<'_>>,
     ) {
         // The whole attached stream, one draw on the flat default:
@@ -1187,9 +1215,11 @@ impl ShadowResources {
             None => match corner.index_binding() {
                 Some(_) => {
                     ctx.ffi_device().cmd_draw_indexed(cmd, total, 1, 0, 0, 0);
+                    ctx.note_recorded_draw(RecordedDrawFamily::ShadowStatic);
                 }
                 None => {
                     ctx.ffi_device().cmd_draw(cmd, total, 1, 0, 0);
+                    ctx.note_recorded_draw(RecordedDrawFamily::ShadowStatic);
                 }
             },
             // The light frustum's surviving spans: one draw per
@@ -1204,11 +1234,17 @@ impl ShadowResources {
                     if corner.index_binding().is_some() {
                         ctx.ffi_device()
                             .cmd_draw_indexed(cmd, count, 1, range.start, 0, 0);
+                        ctx.note_recorded_draw(RecordedDrawFamily::ShadowStatic);
                     } else {
                         ctx.ffi_device().cmd_draw(cmd, count, 1, range.start, 0);
+                        ctx.note_recorded_draw(RecordedDrawFamily::ShadowStatic);
                     }
                 }
             }
+        }
+
+        if let Some((buffer, offset, vertices)) = world {
+            self.record_world_depth(ctx, cmd, buffer, offset, vertices);
         }
 
         // The proxy casts (npc skins, vehicle plain) if the
@@ -1238,9 +1274,27 @@ impl ShadowResources {
         ctx.ffi_device().cmd_end_render_pass(cmd);
     }
 
-    /// The shadowed lit pipeline + the per-material sets for this
-    /// slot (the main pass's corner draws bind these instead of the
-    /// corner's own).
+    /// Reuse the light descriptor and dynamic viewport already bound
+    /// for the static depth pass, with the world layer's vertex stride.
+    fn record_world_depth(
+        &self,
+        ctx: &VulkanContext,
+        cmd: ftypes::CommandBuffer,
+        buffer: ftypes::Buffer,
+        offset: u64,
+        vertices: u32,
+    ) {
+        ctx.ffi_device().cmd_bind_pipeline(
+            cmd,
+            ftypes::PipelineBindPoint::GRAPHICS,
+            self.world_depth_pipeline,
+        );
+        ctx.ffi_device()
+            .cmd_bind_vertex_buffers(cmd, 0, &[buffer], &[offset]);
+        ctx.ffi_device().cmd_draw(cmd, vertices, 1, 0, 0);
+        ctx.note_recorded_draw(RecordedDrawFamily::ShadowWorld);
+    }
+
     /// The shadowed-proxy state's companions (the Era-2 stage-4b
     /// accessors — the populated shadowed path binds the shadow
     /// state's own resources through its sibling state in
@@ -1278,21 +1332,19 @@ impl ShadowResources {
         self.depth_set
     }
 
+    /// Slot-major storage keeps each frame's descriptors contiguous
+    /// for both indexed and expanded draws, without a per-frame copy.
     pub(super) fn shadowed(
         &self,
         slot: usize,
     ) -> (
         ftypes::Pipeline,
         ftypes::PipelineLayout,
-        [ftypes::DescriptorSet; 3],
+        &[ftypes::DescriptorSet],
         u32,
     ) {
-        let slots = FRAMES_IN_FLIGHT as usize;
-        let sets = [
-            self.shadowed_sets[slot],
-            self.shadowed_sets[slots + slot],
-            self.shadowed_sets[2 * slots + slot],
-        ];
+        let count = self.shadowed_sets.len() / FRAMES_IN_FLIGHT as usize;
+        let sets = &self.shadowed_sets[slot * count..(slot + 1) * count];
         (
             self.shadowed_pipeline,
             self.shadowed_layout,
@@ -1479,6 +1531,7 @@ impl ShadowResources {
         ctx.ffi_device().destroy_descriptor_pool(self.shadowed_pool);
         ctx.ffi_device()
             .destroy_descriptor_set_layout(self.shadowed_set_layout);
+        ctx.ffi_device().destroy_pipeline(self.world_depth_pipeline);
         ctx.ffi_device().destroy_pipeline(self.depth_pipeline);
         ctx.ffi_device().destroy_pipeline_layout(self.depth_layout);
         ctx.ffi_device().destroy_descriptor_pool(self.depth_pool);

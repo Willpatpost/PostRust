@@ -1,4 +1,8 @@
 * text=auto
+examples/night-counter/record_booth/build.py text eol=lf
+examples/night-counter/record_booth/generation_manifest.json text eol=lf
+*.rgba binary
+*.glb binary
 scripts/*postrust-completion.bash text eol=lf
 scripts/postrust-completion.txt text eol=lf
 

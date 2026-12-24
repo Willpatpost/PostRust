@@ -48,3 +48,43 @@ at Y = 0 and Z between 0 and 20 cm. Use `--marquee --rain DIR` to
 read these objects and the cinema art from storage. The example maps
 the two finishes by food lot. The general editor imports neutral mesh
 geometry and does not interpret the example's trim mapping.
+
+## ORBIT record listening booth
+
+`record_booth/build.py` authors an original ORBIT booth with a turntable,
+tilted sleeve bin, headphone stand and sliding display. Attribution and all
+coordinates are in the source and `generation_manifest.json`; no downloaded,
+paid, protected or third-party art is used. Verify every committed artifact
+byte-for-byte with:
+
+```sh
+python3 examples/night-counter/record_booth/build.py --check
+```
+
+Omit `--check` only after an intentional source edit. The full GLB has
+2,312 vertices and 1,130 triangles. Mid has 1,294 vertices and 622
+triangles. The first 92 triangles of the outer shell remain identical.
+The [manifest](record_booth/generation_manifest.json) records source and
+asset digests, byte counts and emitted geometry by group. The generator
+checks cap fans, outward disc faces, hardware clearance and trim allocation.
+
+One exported unit is one metre, Y points up and +Z faces the street. The pivot
+is on the pavement at the bay centre. Bounds are `[-0.85, 0.004, -0.38]` to
+`[0.85, 2.62, 1.121]`, leaving 9 cm below the existing canopy and a 0.379 m
+buffer to the authored 1.50 m walking-lane bound. The real ORBIT door map
+excludes bay 1; the three non-door centres are X = -2.73, 0.91 and 2.73 m.
+Nine contact stamps follow the stored booth/display pivot.
+
+Each 512-square RGBA print run has eight original 128-square album islands in
+its top half, with 8-texel padding. The bottom half carries the shared 64-texel
+trim cells with 5-texel padding. Trim bytes are identical between runs A and B;
+album bytes and large shapes differ. Placement rotates whole islands by
+`[0, 3, 6]` without rotating local UV axes, so placements do not receive
+identical art. UVs have a top-left origin: geometry bottoms map to higher V.
+Run B is selected through the existing stored active-sign reference, not a new
+material field. The general editor receives neutral typed mesh/texture assets;
+ORBIT layout, print meanings and UV rotation remain example semantics.
+
+The [example guide](record_booth/INTEGRATION.md) covers project creation,
+print selection, validation, saved captures and district experiments.
+See [ORBIT measurements](../../docs/engineering-excellence/DECISIONS.md#orbit-and-districts).

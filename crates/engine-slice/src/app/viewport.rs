@@ -249,7 +249,7 @@ fn push_box_faces(vertices: &mut Vec<LitVertex>, min: [f32; 3], max: [f32; 3]) {
 
 /// The room's world AABB over the four static boxes — the shadow
 /// cascade's projection domain in the submission contract. The dry
-/// viewport declares no shadow pass, but the bounds are authored
+/// base submission is dry. F8 uses the attached bounds, authored
 /// with the scene (the description's validated field).
 fn room_bounds() -> SceneBounds {
     let (min, max) = engine_renderer::shadows::scene_bounds(&ROOM_BOXES);

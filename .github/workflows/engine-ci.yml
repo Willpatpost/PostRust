@@ -18,6 +18,8 @@ on:
       - "sample/crate-mesh.glb"
       - "examples/night-counter/build.py"
       - "examples/night-counter/counter.glb"
+      - "examples/night-counter/record_booth/**"
+      - ".gitattributes"
   pull_request:
     paths:
       - "crates/**"
@@ -32,6 +34,8 @@ on:
       - "sample/crate-mesh.glb"
       - "examples/night-counter/build.py"
       - "examples/night-counter/counter.glb"
+      - "examples/night-counter/record_booth/**"
+      - ".gitattributes"
       # Docs-only PRs on the live entry documents need the required
       # checks too. This exact set mirrors ci-docs-gate.sh's ENTRY_DOCS;
       # the docs gate enforces set equality (the #230/#264 no-checks
@@ -143,6 +147,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python3 examples/night-counter/build.py --check
+          python3 examples/night-counter/record_booth/build.py --check
           cargo test --locked -p engine-slice --example night_market
       # T01 (2026-11-28): the count-gate control-plane regression
       # fixture — deterministic, cargo-free (bash/awk/grep only), runs
@@ -731,8 +736,9 @@ jobs:
           # (after-rain candidate b7f986a0, 2026-12-21) renderer debug and release
           # re-measured 476 passed / 8 ignored / 10 result lines, exit 0.
           # Renderer passed 474 -> 476 and ignored 6 -> 8; results unchanged.
-          expected=476
-          expected_results=10
+          # ORBIT desktop debug and release: 498/14/13 including recorder, scaling and command sites.
+          expected=498
+          expected_results=13
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
           # --locked --offline, this step's own awk, exit 0):
@@ -907,6 +913,26 @@ jobs:
           SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --check-rain "$RUNNER_TEMP/marquee-flat"
           SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --cull --capture-rain "$RUNNER_TEMP/marquee-project" "$RUNNER_TEMP/marquee-culled"
           diff -qr "$RUNNER_TEMP/marquee-flat" "$RUNNER_TEMP/marquee-culled"
+          for quality in full mid; do
+            base="$RUNNER_TEMP/orbit-$quality"
+            SDL_VIDEODRIVER=offscreen "${market[@]}" --new-orbit-booth "$quality" "$base-project"
+            opts=(--orbit-booth "$quality" --compact-road --smooth)
+            SDL_VIDEODRIVER=offscreen "${market[@]}" "${opts[@]}" --check-rain "$base-flat"
+            SDL_VIDEODRIVER=offscreen "${market[@]}" "${opts[@]}" --cull --capture-rain "$base-project" "$base-culled"
+            diff -qr "$base-flat" "$base-culled"
+          done
+          # Compare the unpartitioned district with both bounded cold
+          # stops and a fully resident packed scene. Nine rows cross the
+          # eight-row window at least once. Separate processes and stores.
+          for mode in district district-culled district-window; do
+            SDL_VIDEODRIVER=offscreen DISTRICT_EVIDENCE_DIR="$RUNNER_TEMP/$mode" "${market[@]}" "--$mode" 9
+          done
+          for step in 0 1 2 3 4; do
+            for mode in district-culled district-window; do
+              cmp "$RUNNER_TEMP/district/stop-$step.ppm" "$RUNNER_TEMP/$mode/stop-$step.ppm"
+            done
+          done
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-renderer --test geometry_recorder -- --ignored --skip timing_emits --nocapture --test-threads=1
           SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test cook_storage -- --ignored --nocapture --test-threads=1
           # (street-windows fix, 2026-12-20) The PRODUCT reports ride the
           # same evidence dir: the residency ladder (two passes), the
@@ -1542,7 +1568,11 @@ jobs:
           cargo test -p engine-slice --no-default-features --features sqlite \
             --lib --bins --test presentation_feature --test headless_surface
           a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
+          exe="${CARGO_TARGET_DIR:-target}/debug/engine-slice"
+          headless=$(python3 -X utf8 scripts/verify-foundations.py "$exe")
           b=$(cargo run -q -p engine-slice -- --fingerprint-selftest)
+          desktop=$(python3 -X utf8 scripts/verify-foundations.py "$exe")
+          diff -u <(printf '%s\n' "$headless") <(printf '%s\n' "$desktop")
           if [ "$a" != "$b" ]; then
             echo "the headless build's fingerprint selftest diverged from the default build"
             exit 1
@@ -2313,11 +2343,12 @@ jobs:
           # (d2a hop, 2026-12-20) renderer shard 472->474 (+2 lib; the orchestrator-measured 474/6/10 BOTH gates at deda50e1).
           # (after-rain candidate b7f986a0, 2026-12-21) renderer shard re-measured
           # 476 passed / 8 ignored / 10 result lines, exit 0.
-          expected=476
+          # ORBIT desktop debug and release: 498/14/13 including recorder, scaling and command sites.
+          expected=498
           # One explicit Vulkan draw of the legacy overlay pair. Desktop
           # cargo test -p engine-renderer measured 465 passed, 1 ignored, 9 summaries.
-          expected_ignored=8
-          expected_results=10
+          expected_ignored=14
+          expected_results=13
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           results=$(grep -o 'test result:' tests-shard-renderer.log | wc -l)
@@ -3418,7 +3449,20 @@ jobs:
           # g2/g3, shard aggregate 2225, heavy ignored 101, heavy results 103,
           # and census 91 are UNMOVED. Heavy pass sum 1650->1654 moves in the
           # selftest mirror in the SAME commit (lease-COMPLETENESS).
-          expected=1290
+          # (store-composed-stage-b, 2026-12-23) Historical identities (parent/pre-commit only):
+          # HUB base 1c69cbb20f914ca5d796c45780a2fffa8d8234a9 /
+          # 439dc2693375fb79c701740ddd0e4598a12bb177;
+          # store topic ec4aa6670e375fdd9987ceefd5b2bb4d42094cb7 /
+          # 7840e615d43693dc2d59ac855e85a330bdf1f367.
+          # Measured evidence is indexed in the EXTERNAL integration handoff supplied with
+          # STORE-ART-COMPOSED-PREPARATION-RELEASE-001; no clean-clone evidence path is claimed.
+          # Stage-B measured Linux actuals:
+          # g1 1300/0/80/69, g2 105/0/14/15, g3 260/0/7/20,
+          # heavy 1665/0/101/104, target census 92;
+          # core 816/0/3/25, persist 935/0/0/14, renderer debug/release 476/0/8/10,
+          # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
+          # shared g2 candidate pins are not Windows actuals.
+          expected=1300
           # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
           # runs 4 fewer: the platform-gated test census at this
           # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
@@ -3437,7 +3481,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1284 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1294 ;;  # Measured Windows g1 including hub and glTF.
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
@@ -3480,8 +3524,8 @@ jobs:
         with:
           name: input-math-protocol-${{ matrix.os }}
           path: input-math-protocol.log
-      # (bc11) GROUP g2 — the second measured-duration third: 14 of the
-      # 81 integration binaries, measured group test-time 136.96s
+      # (bc11) GROUP g2 — the second measured-duration third: 15 of the
+      # 82 integration binaries, measured group test-time 136.96s
       # (LPT-balanced; the slow history_retention battery — 86.34s
       # measured — rides here, with audit_f07_persistence). Pin
       # MEASURED at the base a7fbbb0 (Linux, --locked --offline,
@@ -3507,15 +3551,19 @@ jobs:
       # this group's binaries at this tree (the census at the
       # matrix comment above), so the macOS leg enforces the
       # identical literals — confirmed by this candidate's own run.
-      - name: Tests (heavy shard g2 — 14 integration binaries)
+      - name: Tests (heavy shard g2 — 16 integration binaries)
         if: matrix.group == 'g2'
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
-          expected=104
+          # (store-composed-stage-b) store_backed_art joins g2 name-sorted after
+          # skeletal_assets and before world_config_boundary; g2 has 15 integration
+          # binaries and the tree-wide integration-binary total is 82.
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test store_art_fault_max_001 --test store_backed_art --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
+          # Four creation fault tests run in a distinct integration binary.
+          expected=109
           expected_ignored=14
-          expected_results=14
+          expected_results=16
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g2.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g2.log)
           results=$(grep -o 'test result:' tests-heavy-g2.log | wc -l)
@@ -3524,7 +3572,7 @@ jobs:
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G2 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
           [ "$results" -eq "$expected_results" ] || { echo "HEAVY SHARD G2 RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
       # (bc11) GROUP g3 — the third measured-duration third: 18 of the
-      # 81 integration binaries, measured group test-time 136.96s
+      # 82 integration binaries, measured group test-time 136.96s
       # (LPT-balanced; the slow s6_soak battery — 76.01s measured —
       # and the child-twin pp_b3_reclaim battery ride here: 3
       # result lines = 1 parent + 2 counted crash-seam children).
