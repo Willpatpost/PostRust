@@ -384,6 +384,7 @@ enum ProjectAction {
         id: u64,
         sign: engine_slice::app::AssetRef,
     },
+    Route(engine_slice::app::play::RoomGoal),
     /// Read the durable active assignment without changing the project.
     ActiveSign {
         id: u64,
@@ -1012,6 +1013,15 @@ fn parse_app(args: &[String]) -> Result<Command, String> {
             let translation = [coordinate(x)?, coordinate(y)?, coordinate(z)?];
             (root, ProjectAction::Move { id, translation })
         }
+        [flag, action, _, x, z] if flag == "--app" && action == "route" => {
+            let root = engine_slice::soak_scenario::value_after("--app route", args, 1)?;
+            let coord = |text: &str| {
+                text.parse::<f32>()
+                    .map_err(|_| "expected a quarter-metre coordinate".to_owned())
+            };
+            let goal = engine_slice::app::play::RoomGoal::at(coord(x)?, coord(z)?)?;
+            (root, ProjectAction::Route(goal))
+        }
         [flag, action, _, id, hex] if flag == "--app" && action == "bind-sign" => {
             let root = engine_slice::soak_scenario::value_after("--app bind-sign", args, 1)?;
             let id = parse_u64("object ID", id)?;
@@ -1030,7 +1040,7 @@ fn parse_app(args: &[String]) -> Result<Command, String> {
         }
         _ => {
             return Err(
-                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z> or --app bind-sign <directory> <id> <sign-hex> or --app active-sign <directory> <id>"
+                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z> or --app bind-sign <directory> <id> <sign-hex> or --app active-sign <directory> <id> or --app route <directory> <x> <z>"
                     .to_owned(),
             );
         }
@@ -1832,6 +1842,8 @@ Project commands
   --app bind-sign <directory> <id> <sign-hex>
                                     Bind a registered cooked-texture sign identity to an
                                     object through the assignment door (SQLite)
+  --app route <directory> <x> <z>
+                                    Check a quarter-metre ground route from spawn (JSON)
   --app active-sign <directory> <id>
                                     Print the durable active assignment as JSON (SQLite)
 
@@ -2057,6 +2069,39 @@ fn main() {
                         );
                         project.close()?;
                         line
+                    }
+                    ProjectAction::Route(goal) => {
+                        use engine_core::navigation::RouteError;
+                        let project = ProjectService::open(&root)?;
+                        let result = if project.objects().is_empty() {
+                            Err("empty scene has no play instance".to_owned())
+                        } else {
+                            Ok(project.derive_saved_play_instance().route_from_spawn(goal))
+                        };
+                        project.close()?;
+                        match result? {
+                            Ok(path) => {
+                                use std::fmt::Write;
+                                let mut json = String::from(r#"{"reachable":true,"path":["#);
+                                for (index, [x, z]) in path.into_iter().enumerate() {
+                                    if index != 0 {
+                                        json.push(',');
+                                    }
+                                    write!(json, "[{x},{z}]").unwrap();
+                                }
+                                json.push_str("]}");
+                                json
+                            }
+                            Err(error) => {
+                                let reason = match error {
+                                    RouteError::StartBlocked => "start_blocked",
+                                    RouteError::GoalBlocked => "goal_blocked",
+                                    RouteError::Disconnected => "disconnected",
+                                    other => return Err(format!("invalid route query {other:?}")),
+                                };
+                                format!(r#"{{"reachable":false,"reason":"{reason}"}}"#)
+                            }
+                        }
                     }
                     ProjectAction::ActiveSign { id } => {
                         let project = ProjectService::open(&root)?;

@@ -1171,7 +1171,8 @@ impl Hub {
         state.play = Some(
             state
                 .service
-                .derive_scene_play(state.edit.held(), pose, |id| state.current_translation(id)),
+                .derive_scene_play(state.edit.held(), pose, |id| state.current_translation(id))
+                .into_live_preview(),
         );
     }
 

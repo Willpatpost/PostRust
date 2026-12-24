@@ -188,6 +188,24 @@ const ROOM_BOUNDS_MAX: [f32; 3] = [4.0, 3.0, 4.0];
 /// orientation).
 const PLAYER_SPAWN_FEET: [f32; 3] = [0.0, 0.0, 2.5];
 
+/// A room goal resolved onto the quarter-metre lattice before a
+/// command opens any project. Never round a requested destination.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomGoal([u16; 2]);
+
+impl RoomGoal {
+    pub fn at(x: f32, z: f32) -> Result<Self, &'static str> {
+        let mut cell = [0; 2];
+        for (index, value) in [x, z].into_iter().enumerate() {
+            if !(-4.0..=4.0).contains(&value) || (value * 4.0).fract() != 0.0 {
+                return Err("expected quarter-metre room coordinates in [-4,4]");
+            }
+            cell[index] = ((value + 4.0) * 4.0) as u16;
+        }
+        Ok(Self(cell))
+    }
+}
+
 /// The crate's authored dynamics material: 30 kg, dead (restitution
 /// 0 — the resting-contact material), Coulomb friction μ = 0.4 — a
 /// push moves it at the player's pace and a release slides it
@@ -611,6 +629,28 @@ impl PlaySession {
     /// The collision world used by movement, camera and gameplay rays.
     pub fn collision_world(&self) -> &CollisionWorld {
         self.driver.world()
+    }
+
+    /// Query from the room entrance against the current collision
+    /// snapshot. No player, clock, trace or project mutation.
+    pub fn route_from_spawn(
+        &self,
+        goal: RoomGoal,
+    ) -> Result<Vec<[f32; 2]>, engine_core::navigation::RouteError> {
+        let start = RoomGoal::at(PLAYER_SPAWN_FEET[0], PLAYER_SPAWN_FEET[2])
+            .expect("the room spawn is on the walking lattice");
+        let mut routes = engine_core::navigation::GroundRoutes::new([-4.0; 2], 0.25, [33; 2])?;
+        routes
+            .find(self.driver.world(), self.driver.config(), start.0, goal.0)
+            .map(<[_]>::to_vec)
+    }
+
+    /// The interactive hub displays live state only. Scripted and
+    /// checkpoint sessions keep their complete trace policy.
+    #[cfg(feature = "presentation")]
+    pub(super) fn into_live_preview(mut self) -> Self {
+        self.driver.set_trace_recording(false);
+        self
     }
 
     /// One live frame: RUNNING advances the driver on the full raw
@@ -1191,6 +1231,82 @@ mod tests {
         );
     }
 
+    fn walking_routes_obey_the_player_volume() {
+        use engine_core::collision::RotatedCollider;
+        use engine_core::navigation::{GroundRoutes, RouteError};
+        let session = PlaySession::start([0.0; 3]);
+        let world = session.collision_world();
+        let agent = session.config();
+        let mut routes = GroundRoutes::new([-4.0; 2], 0.25, [33; 2]).unwrap();
+        let start = [16, 26];
+        let goal = [16, 6];
+        let path = routes.find(world, &agent, start, goal).unwrap();
+        assert_eq!(
+            path.len(),
+            29,
+            "20 straight moves plus a four-cell detour each way"
+        );
+        assert_eq!(path.first(), Some(&[0.0, 2.5]));
+        assert_eq!(path.last(), Some(&[0.0, -2.5]));
+        assert!(path.contains(&[-1.0, 0.0]), "west wins the tie");
+        for pair in path.windows(2) {
+            let [x, z] = pair[0];
+            let [dx, dz] = [pair[1][0] - x, pair[1][1] - z];
+            assert_eq!(dx.abs() + dz.abs(), 0.25);
+            let (min, max) = player_box([x, 0.0, z], &agent);
+            for (axis, distance) in [(0, dx), (2, dz)] {
+                assert_eq!(
+                    world.sweep_axis(min, max, axis, distance),
+                    (distance, false)
+                );
+            }
+        }
+        let (events, bytes, _) = crate::test_allocations::measure(8, || {
+            std::hint::black_box(routes.find(world, &agent, start, goal).unwrap().len())
+        });
+        assert_eq!((events, bytes), (0, 0));
+        assert_eq!(
+            routes.find(world, &agent, start, start).unwrap(),
+            &[[0.0, 2.5]]
+        );
+        assert_eq!(routes.visited(), 1);
+        assert_eq!(
+            routes.find(world, &agent, [16, 16], goal),
+            Err(RouteError::StartBlocked)
+        );
+        assert_eq!(
+            routes.find(world, &agent, start, [16, 16]),
+            Err(RouteError::GoalBlocked)
+        );
+        assert_eq!(
+            routes.find(world, &agent, start, [33, 0]),
+            Err(RouteError::OutsideGrid)
+        );
+        assert_eq!(routes.visited(), 0);
+        assert!(GroundRoutes::new([0.0; 2], 1.0, [256; 2]).is_err());
+        assert!(GroundRoutes::new([f32::MAX; 2], 1.0, [2; 2]).is_err());
+        assert!(GroundRoutes::new([0.0; 2], f32::NAN, [1; 2]).is_err());
+        let mut lane = GroundRoutes::new([-1.0, 0.0], 2.0, [2, 1]).unwrap();
+        // Both endpoints are clear. The swept player cannot cross
+        // the thin rotated panel, or a panel at head height.
+        for wall in [
+            CollisionWorld::new(0.0).with_rotated_collider(RotatedCollider::new(
+                [0.0, 1.0, 0.0],
+                [0.01, 1.0, 1.0],
+                0.3,
+            )),
+            CollisionWorld::new(0.0).with_collider(StaticCollider {
+                min: [-0.01, 1.5, -1.0],
+                max: [0.01, 1.6, 1.0],
+            }),
+        ] {
+            assert_eq!(
+                lane.find(&wall, &agent, [0, 0], [1, 0]),
+                Err(RouteError::Disconnected)
+            );
+        }
+    }
+
     fn measure_warm_paired_ticks() {
         // Trace storage is a separate, explicitly enabled history cost.
         // Warm the paired solver and measure both advancement paths.
@@ -1235,6 +1351,7 @@ mod tests {
     /// frame budget.
     #[test]
     fn the_session_derives_the_room_from_the_authored_scene() {
+        walking_routes_obey_the_player_volume();
         measure_warm_paired_ticks();
         let translation = [1.25, 0.0, -1.5];
         let mut session = PlaySession::start(translation);

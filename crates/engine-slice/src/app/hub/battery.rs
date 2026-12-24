@@ -4356,6 +4356,8 @@ pub(super) mod tests {
             };
             let play = state.play.as_mut().expect("the play session");
             let saved = state.service.derive_saved_play_instance();
+            assert!(saved.driver_continuation().record_trace);
+            assert!(!play.driver_continuation().record_trace);
             assert_eq!(
                 play.collision_world().colliders().len(),
                 6,

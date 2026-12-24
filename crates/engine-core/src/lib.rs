@@ -62,6 +62,7 @@ pub mod event;
 pub mod fingerprint;
 pub mod interaction;
 pub mod lod;
+pub mod navigation;
 pub mod npc_behavior;
 pub mod npc_execution;
 pub mod npc_locomotion;

@@ -189,6 +189,17 @@ fn broad_phase_equivalence_battery() {
             );
             let label = format!("{aabb_count}+{rotated_count} @ {seed}");
 
+            // The same broad-phase decision must preserve complete
+            // paths, including any blocked endpoints and tie breaks.
+            let mut routes = crate::navigation::GroundRoutes::new([-6.0; 2], 1.0, [13; 2]).unwrap();
+            let expected = routes
+                .find(&linear, &config, [0, 0], [12, 12])
+                .map(<[_]>::to_vec);
+            let visited = routes.visited();
+            let actual = routes.find(&grid, &config, [0, 0], [12, 12]);
+            assert_eq!(actual, expected.as_deref().map_err(|e| *e), "{label}");
+            assert_eq!(routes.visited(), visited);
+
             // Pseudo-random street placements, player-sized boxes.
             let mut rng = FixtureRng(seed ^ 0x9E37_79B9_7F4A_7C15);
             for query in 0..48 {
