@@ -647,7 +647,7 @@ impl PlaySession {
 
     /// The interactive hub displays live state only. Scripted and
     /// checkpoint sessions keep their complete trace policy.
-    #[cfg(feature = "presentation")]
+    #[cfg(all(feature = "presentation", feature = "sqlite"))]
     pub(super) fn into_live_preview(mut self) -> Self {
         self.driver.set_trace_recording(false);
         self
