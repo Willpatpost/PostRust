@@ -11876,3 +11876,131 @@ materials and 5,108,296 packed buffer bytes. The measured texture
 allocation was 11,276,288 B on Radeon and 11,316,224 B on RTX.
 These results cover this scene and walk only. They exclude game
 simulation, large-city streaming and a general hardware tier verdict.
+
+## ORBIT and districts
+
+Review [#357](https://github.com/Willpatpost/PostRust/pull/357) integrates
+the pod snapshot `ebccdc25` (tree `f1b10469bb286a42ce6d72fd953d5b8d477865ab`).
+Use the [walkthrough](../../examples/night-counter/record_booth/INTEGRATION.md).
+Two measured Windows trees are distinguished below. Commands exited 0
+unless a refusal or earlier failure is stated. Neither tree changes a save
+format, a fingerprint, a sampler default or a dependency.
+
+### Asset and geometry choices
+
+On `c78eed1d` (tree `017bc72d36fa55900e1bdb563f7b911548a9902f`),
+`python examples/night-counter/record_booth/build.py --check` verified both
+meshes, two sheets and their manifest. Both hashed text files use LF. The
+previous artwork stamped the sign over four unrelated trim tiles, hid
+the sleeves inside the bin, and faced the turntable lids downwards.
+The revised generator reserves trim spans, checks radial lids, clears
+the headphone stand from the wall and exposes the sleeves. Select full
+or mid explicitly. Both retain the same shell. No automatic LOD.
+
+The example keeps the existing direct, no-overwrite creation contract.
+A staged rename conflicts with the journal's write-once location. Fault
+tests exercise 20, 38 and 58 example boundaries for basic, Marquee and
+ORBIT creation. Failure may leave a partial directory. Snapshots hash
+every entry, deriving empty content from length for the locked Windows
+sidecar. `cargo test --locked -p engine-slice --example night_market`
+and the same command with `--release` both passed 37, ignored 5. At
+the original snapshot three debug tests failed on Windows (exit 101).
+
+For non-finite plane allowance, preserve the archived f32 sign comparison.
+A wide tolerance had admitted a finite negative miss when extraction
+overflowed. The original negative-X test also failed another plane, hiding
+the difference. A positive-X control now isolates one plane with a single
+ulp miss, its exact tangent, and five retaining planes. Keep the capped
+allowance for finite scales and the strict containment check opt-in.
+`cargo test --locked -p engine-renderer --test geometry_scaling finite_overflow`
+failed with the new control before the fix (101) and passed afterward.
+
+### Measured desktop walk
+
+On the same tree build `cargo build --release --locked -p engine-slice
+--example night_market`. Run the binary with `--compact-road --smooth
+--cull --bench-rain`, prefixed by each table option. Three cyclic orderings
+per GPU, 1280 × 720, 48 warmups then 480 samples each dry and wet, fresh
+`NIGHT_MARKET_SAMPLES` directory per process. The table gives GPU ms,
+pooled median / nearest-rank p99 over 1,440 wet queries per cell. An earlier
+shell splat split the single Marquee argument into characters (exit 1).
+Only complete rotations with the corrected argument array are counted.
+
+| Option | Integrated Radeon | RTX 5070 Ti |
+| --- | --- | --- |
+| `--marquee` | 3.0309 / 3.3397 | 0.0703 / 0.0779 |
+| `--orbit-booth full` | 3.0515 / 3.3422 | 0.0707 / 0.0831 |
+| `--orbit-booth mid` | 3.0617 / 3.3429 | 0.0710 / 0.0812 |
+
+Mid removes 1,524 triangles across three placements. This trace supplies
+no speed case for making it the default. Concurrent desktop activity,
+presentation pacing and the small scene limit interpretation. These are
+GPU timestamps, not total frame times. Within each adapter the guide's
+flat embedded and packed culled project captures matched at all 13 views
+for each quality (52 comparisons). Against the pod snapshot's Marquee
+`--smooth --check-rain` with and without `--compact-road`, all 44 images
+matched. No cross-device identity claim.
+
+### Residency and recovery
+
+On `62e11e53` (tree `d7de7ba38fafb18c40f503233cfbcc11a9ea4694`), run
+the same release build and the district guide for 1, 8 and 16 rows, each
+on the two adapters with `SDL_VIDEODRIVER=windows` and `VK_DRIVER_FILES`
+selecting the ICD. For each size and device compare 12 flat versus culled
+PPMs including edits and restoration, plus 5 cold stops versus the flat
+reference. All 102 comparisons matched. The rig now retains draw bounds
+and ranges rather than cloning the whole scene for diagnostics. The
+district shares a single palette and each typed sign identity occupies
+one slot, in first-use order. Camera and mirror command counts must equal
+the independent planner in all four measured views.
+
+| 16 rows, far stop | Fully resident packed | Cold eight-row window |
+| --- | ---: | ---: |
+| Index and vertex payload B | 13,320,216 | 6,660,184 |
+| Radeon allocated texture B | 25,764,864 | 13,968,384 |
+| RTX allocated texture B | 30,298,624 | 16,228,864 |
+
+The eight-row Radeon stationary view recorded 82 camera and 80 mirror
+draws flat, 12 and 9 culled. Teleport recorded 78 and 73 culled. The
+forward-only window has 16 m row spacing and a 125 m far plane. The
+closest point of the eighth preceding row is at least 132 m away.
+The ground remains whole. The project, object IDs, creation and open
+costs still span all rows. The method rebuilds the renderer at each stop
+(224,210 µs init plus attach at the 16-row Radeon far stop). It is a cold
+residency proof. Continuous streaming, arbitrary camera motion, peak
+process memory and live wet replacement remain open.
+
+On this tree `cargo test --release --locked -p engine-renderer --test
+geometry_recorder -- --ignored --test-threads=1 --nocapture` passed five
+device cases per adapter. `cargo test --release --locked -p engine-slice
+--example night_market geometry_desktop_rerun -- --ignored --nocapture
+--test-threads=1` passed the sweep and 18 exact image comparisons per
+adapter. The old fault classifier accepted any validation error, including
+a missing Epic overlay manifest on the very first frame. An empty
+process-local `VK_IMPLICIT_LAYER_PATH` isolated the overlay. Explicit
+validation stayed active. Both clean adapters failed the old expect-error
+probe (101). The new check requires zero errors at warmup, failure,
+deferred validation drain and retries. No device wait policy changed.
+
+Using the guide's `bind-sign` command on the middle display, B to A
+changed four RTX views and dropped texture allocation from 14,115,840
+to 12,716,032 B. A to B restored all 13 images. Mid on a full project
+and repeated creation each refused (exit 1). The stored captures on
+both devices matched all 52 original embedded images.
+
+### Gate reconciliation
+
+Windows workflow g1 plus doc tests at the pod base measured 1,294/80/69
+(passed/ignored/summaries). G2 with the missing `store_art_fault_max_001`
+added measured 109/14/16 and g3 measured 260/7/20. Renderer debug and
+release measured 498/14/13 via `cargo test --locked -p engine-renderer`
+with and without `--release`. The count self-test initially refused the
+missing target. The new census is 93. See the [first hosted run](https://github.com/Willpatpost/PostRust/actions/runs/51504239693)
+for the failing Windows short-name and macOS alias restores and two
+unclassified trigger paths. The fixture now targets the exact root
+returned by ProjectService. With TEMP and TMP on the same Windows
+junction, the store_backed_art test executable failed before this fix
+(101) and passed after it. The engine still refuses relocation.
+The desktop `cargo fmt --check`, `cargo clippy --locked --workspace
+--all-targets -- -D warnings`, `bash scripts/ci-count-gate-selftest.sh`
+and `bash scripts/ci-docs-gate.sh` passed on the district code tree.
