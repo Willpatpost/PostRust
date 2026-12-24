@@ -2,23 +2,23 @@
   "assets": {
     "orbit_booth.glb": {
       "bytes": 81616,
-      "content_id": "sha256:bb91747a1d43b3b652e1e608e1969183b12147f70dbbce4655488e06402a2b15",
-      "sha256": "bb91747a1d43b3b652e1e608e1969183b12147f70dbbce4655488e06402a2b15"
+      "content_id": "sha256:136562fc6680326f18e16b9aa88a075b8200f13a9b43f0dc6b5fa735223d2635",
+      "sha256": "136562fc6680326f18e16b9aa88a075b8200f13a9b43f0dc6b5fa735223d2635"
     },
     "orbit_booth_mid.glb": {
       "bytes": 45992,
-      "content_id": "sha256:cc57cc74ef4d224c8aa119210dd7473c02781b62834ae91a4234241388253b1d",
-      "sha256": "cc57cc74ef4d224c8aa119210dd7473c02781b62834ae91a4234241388253b1d"
+      "content_id": "sha256:63ac3b2c7c8ce7bd198073412dec4fa3b26d1a2cfc7656e5aed1e181e119f3a5",
+      "sha256": "63ac3b2c7c8ce7bd198073412dec4fa3b26d1a2cfc7656e5aed1e181e119f3a5"
     },
     "orbit_sheet_a.rgba": {
       "bytes": 1048576,
-      "content_id": "sha256:0103ec587b19068ff4e0808dbb77ede0cccf739b24135de527b0e33cc5e94f40",
-      "sha256": "0103ec587b19068ff4e0808dbb77ede0cccf739b24135de527b0e33cc5e94f40"
+      "content_id": "sha256:792fc19699b015dadda760561f1841e1c9363a39f9b62ce5df78a123b797a292",
+      "sha256": "792fc19699b015dadda760561f1841e1c9363a39f9b62ce5df78a123b797a292"
     },
     "orbit_sheet_b.rgba": {
       "bytes": 1048576,
-      "content_id": "sha256:d14f5f487d9404abeba3bebefb868ea9f0c6b9cfab4ff52e0564e410b09e51b0",
-      "sha256": "d14f5f487d9404abeba3bebefb868ea9f0c6b9cfab4ff52e0564e410b09e51b0"
+      "content_id": "sha256:9fca82a07aac5c226bdac7c28e1c4556d92751d3b07818cc6e25081b83911b13",
+      "sha256": "9fca82a07aac5c226bdac7c28e1c4556d92751d3b07818cc6e25081b83911b13"
     }
   },
   "attribution": "Original procedural ORBIT booth and album art authored for PostRust by the record-booth lane, 2026-12-23; no acquired or third-party source art.",
@@ -190,7 +190,7 @@
     "selection": "existing ProjectService active sign reference; no material schema",
     "trim_bytes_identical": true
   },
-  "source_sha256": "75d270009ce13e7e0964e42b88a08464abb181a6747d8bb8b2bc01c5472ff8a9",
+  "source_sha256": "5945160d58c04c52a68f9a7d4ab62a4ab673ddee0ef6008be9057791e2653c09",
   "uv": {
     "album_island_px": [
       128,

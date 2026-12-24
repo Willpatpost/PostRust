@@ -260,11 +260,9 @@ impl FrustumPlanes {
 /// evaluation roundoff on the conservative (extra-draw) side at tangencies.
 /// Finite allowances are also capped to eight ulps of the distance and
 /// rounded-product magnitude (floored at one), so original-row scale cannot
-/// create an enormous absolute tolerance. If that scale overflows, an f64
-/// evaluation-only allowance is used; if the
-/// rounded products are also non-finite, the archived base sign test,
-/// including its NaN retain behavior, is the finite last resort. No infinity
-/// clamp or new cull-on-NaN policy is introduced.
+/// create an enormous absolute tolerance. If the scale is non-finite,
+/// use the original f32 sign decision: negative distances (including
+/// negative infinity) cull, positive infinity and NaN retain.
 /// Pure.
 pub fn aabb_intersects_frustum(bounds: &SceneBounds, frustum: &FrustumPlanes) -> bool {
     for (index, plane) in frustum.planes().iter().enumerate() {
@@ -317,36 +315,16 @@ pub fn aabb_intersects_frustum(bounds: &SceneBounds, frustum: &FrustumPlanes) ->
                     magnitude.max(product.abs())
                 })
                 .max(1.0);
-            let bounded_allowance =
-                allowance.min(8.0 * f32::EPSILON * evaluation_magnitude);
+            let bounded_allowance = allowance.min(8.0 * f32::EPSILON * evaluation_magnitude);
             if distance < -bounded_allowance {
                 // The support point is outside by more than the conservative
                 // extraction/evaluation allowance: no corner can be inside.
                 return false;
             }
-        } else {
-            // Finite inputs can overflow the original-row magnitude term.
-            // Rebuild an evaluation-only allowance in f64 from the rounded
-            // products instead of clamping the scale or retaining every draw.
-            // The fixed summation order is deterministic and uses no libm.
-            let wide_scale = products
-                .iter()
-                .fold(0.0f64, |total, product| total + f64::from(product.abs()));
-            let wide_allowance = 8.0 * f64::from(f32::EPSILON) * wide_scale;
-            if wide_allowance.is_finite() {
-                let wide_distance = products
-                    .iter()
-                    .fold(0.0f64, |total, product| total + f64::from(*product));
-                if wide_distance < -wide_allowance {
-                    return false;
-                }
-            } else if distance < 0.0 {
-                // The rounded products themselves are non-finite. Preserve the
-                // archived base sign decision as the finite last resort: negative
-                // infinity culls, while positive infinity and NaN follow the
-                // base retain comparison. No infinite allowance is manufactured.
-                return false;
-            }
+        } else if distance < 0.0 {
+            // No usable extraction bound. Preserve the original f32 sign
+            // comparison, including its retain decision for NaN.
+            return false;
         }
     }
     true

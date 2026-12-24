@@ -37,7 +37,7 @@ CONTACT_STAMPS = [
 
 IRON, BRASS, CEDAR, PAPER, CYAN, LIGHT, CHROME, INK = range(8)
 ACOUSTIC, FELT, CONSOLE, DISPLAY, SLEEVE, RUBBER, LABEL, FLOOR = range(8, 16)
-ORBIT_SIGN, RAIL, BIN, STATUS = 16, 20, 22, 24
+ORBIT_SIGN, RAIL, BIN, STATUS, AMP, STRIP, SIDE = 16, 20, 22, 24, 26, 30, 31
 
 RINGS = {
     4: [(1000, 0), (0, 1000), (-1000, 0), (0, -1000)],
@@ -138,7 +138,7 @@ class Mesh:
         self.records = []
         self.omitted = Counter()
 
-    def face(self, points, rect, group, padding=TRIM_PADDING, cover=None):
+    def face(self, points, rect, group, padding=TRIM_PADDING, cover=None, disc=None):
         if self.mid and cover is not None:
             self.omitted[f"{group}:{cover}"] += 1
             return
@@ -150,8 +150,13 @@ class Mesh:
         x, y, w, h = rect
         left, right = x + padding, x + w - padding
         top, bottom = y + padding, y + h - padding
-        if len(points) <= 4:
-            # Preserve the established triangle/quad bytes exactly.
+        if disc is not None:
+            # All fan triangles sample one record, with a shared UV at
+            # the spindle. A separate full island per wedge creates seams.
+            cx, cz, r = disc
+            uv = [(x + w / 2 + (px - cx) * (w / 2 - padding) / r,
+                   y + h / 2 + (pz - cz) * (h / 2 - padding) / r) for px, _, pz in points]
+        elif len(points) <= 4:
             uv = [(left, bottom), (right, bottom), (right, top), (left, top)][:len(points)]
         else:
             uv = polygon_uv(points, normal_vector, left, right, top, bottom)
@@ -228,7 +233,7 @@ class Mesh:
 
         def ring(height, r):
             return [
-                (x + round(u * r / 1000), height, z + round(v * r / 1000))
+                (x + round(u * r / 1000), height, z - round(v * r / 1000))
                 for u, v in ring_direction
             ]
 
@@ -244,7 +249,9 @@ class Mesh:
             lower = upper
         if lid is not None:
             for i in range(sides):
-                self.face([lower[i - 1], lower[i], (x, height, z)], trim_rect(lid), group)
+                self.face([lower[i - 1], lower[i], (x, height, z)], trim_rect(lid), group,
+                          disc=(x, z, next_radius))
+                assert self.records[-1]["normal"][1] > 0, "turntable lid faces down"
         if "bottom" in covered:
             # The base cap is never emitted in either quality; this records the
             # explicit mid-distance omission without a post-build triangle strip.
@@ -273,17 +280,19 @@ class Mesh:
             self.face(points, rect, "sleeve-bin", cover=name if name in ("bottom", "back") else None)
         # Dark inner well and a front lip make the tilt legible without a boolean.
         self.face([corners[4], corners[5], corners[6], corners[7]], trim_rect(INK), "sleeve-bin")
-        self.front(-560, 480, 806, 380, 80, trim_rect(BRASS, 2), "sleeve-bin")
+        self.front(-560, 480, 806, 380, 80, trim_rect(BRASS), "sleeve-bin")
         count = 3 if self.mid else 6
         for i in range(count):
-            x = -704 + i * (288 // max(1, count - 1))
+            # Stagger the sleeves above the lip. The previous stack was
+            # completely inside the closed bin and invisible from the street.
+            x = -580 + i * 40 // (count - 1)
             island = i % 8
-            # Thin sleeve cards follow the bin lean; no identical card artwork.
-            z0 = 858 - i * 3
-            z1 = 738 - i * 3
+            z0 = 756 - i * 51
+            z1 = z0 - 72
+            y = 460 + i * 14
             self.face(
-                [(x - 34, 150, z0), (x + 34, 150, z0),
-                 (x + 34, 510, z1), (x - 34, 510, z1)],
+                [(x - 152, y, z0), (x + 152, y, z0),
+                 (x + 152, y + 300, z1), (x - 152, y + 300, z1)],
                 album_rect(island), f"sleeve-{i}", ALBUM_PADDING,
             )
 
@@ -292,13 +301,13 @@ class Mesh:
         self.box(0, 4, 360, 1700, 76, 1480, FLOOR, "shell", cap=CEDAR)
         self.box(0, 80, -340, 1700, 2460, 80, IRON, "shell")
         for side in (-1, 1):
-            self.box(side * 806, 80, 360, 88, 2460, 1480, CEDAR, "shell")
-            self.front(side * 806, 140, 1101, 54, 2320, trim_rect(CYAN), "shell")
+            self.box(side * 806, 80, 360, 88, 2460, 1480, SIDE, "shell")
+            self.front(side * 806, 140, 1101, 54, 2320, trim_rect(STRIP), "shell")
         self.box(0, 2540, 360, 1700, 80, 1480, INK, "shell", cap=IRON)
         self.box(0, 2420, 1040, 1524, 140, 120, IRON, "shell")
         self.box(0, 2280, 1040, 1524, 120, 120, CEDAR, "shell")
         self.front(0, 2440, 1121, 1180, 100, trim_rect(ORBIT_SIGN, 4), "shell")
-        self.front(0, 2500, 1100, 1380, 18, trim_rect(LIGHT), "shell")
+        self.front(0, 2500, 1110, 1380, 18, trim_rect(LIGHT), "shell")
 
         # Rear acoustic bays and the explicit sliding-display rail/carriage.
         for x in (-560, 0, 560):
@@ -320,8 +329,8 @@ class Mesh:
         self.box(0, 80, 80, 1180, 720, 620, CONSOLE, "turntable", covered=("bottom",))
         self.box(0, 800, 80, 1240, 70, 680, CEDAR, "turntable", cap=INK,
                  covered=("bottom",))
-        self.front(0, 250, 391, 1040, 420, trim_rect(FELT, 4), "turntable")
-        self.front(0, 710, 421, 920, 24, trim_rect(CYAN, 4), "turntable")
+        self.front(0, 250, 391, 1040, 420, trim_rect(AMP, 4), "turntable")
+        self.front(0, 710, 421, 920, 24, trim_rect(STRIP), "turntable")
         self.lathe(-190, 80, 870, 270, [(900, 270, CHROME), (934, 270, RUBBER)],
                    "turntable", lid=INK, sides=24 if not self.mid else 12,
                    covered=("bottom",))
@@ -340,21 +349,22 @@ class Mesh:
         self.tilted_bin()
 
         # Headphone stand: fixed endpoints and arc extremes survive the mid LOD.
-        self.lathe(600, 720, 80, 180, [(112, 180, IRON), (142, 70, CHROME)],
+        self.lathe(550, 720, 80, 160, [(112, 160, IRON), (142, 70, CHROME)],
                    "headphones", lid=BRASS, sides=16 if not self.mid else 8,
                    covered=("bottom",))
-        self.beam((600, 142, 720), (600, 1390, 720), 24, CHROME, "headphones",
+        self.beam((550, 142, 720), (550, 1480, 720), 24, CHROME, "headphones",
                   sides=8 if not self.mid else 4)
         arc = [
             (420, 1240, 720), (432, 1330, 720), (470, 1410, 720),
             (528, 1470, 720), (600, 1500, 720), (672, 1470, 720),
             (730, 1410, 720), (768, 1330, 720), (780, 1240, 720),
         ]
+        arc = [(550 + (x - 600) * 4 // 5, y, z) for x, y, z in arc]
         # Nine points give eight full segments; the mid keeps every other point.
         points = arc if not self.mid else arc[::2]
         for a, b in zip(points, points[1:]):
             self.beam(a, b, 22, INK, "headphones", sides=6 if not self.mid else 4)
-        for x in (420, 780):
+        for x in (406, 694):
             self.box(x, 1130, 720, 100, 190, 140, RUBBER, "headphones",
                      covered=("bottom", "back"))
             self.box(x, 1170, 794, 74, 110, 24, CYAN, "headphones", covered=("bottom",))
@@ -363,6 +373,7 @@ class Mesh:
             (790, 880, 720), (750, 800, 720), (710, 720, 720),
             (690, 620, 720), (670, 520, 720), (630, 420, 720),
         ]
+        cable = [(550 + (x - 600) * 4 // 5, y, z) for x, y, z in cable]
         points = cable if not self.mid else [cable[0], cable[4], cable[-1]]
         for a, b in zip(points, points[1:]):
             self.beam(a, b, 8, INK, "cables", sides=4, covered=("start", "end"))
@@ -536,11 +547,61 @@ def paint_trim(sheet):
         elif tile == DISPLAY:
             sheet.rect(x0 + 9, y0 + 9, 46, 46, (8, 18, 29))
             sheet.rect(x0 + 12, y0 + 12, 40, 40, (22, 55, 72))
-    # Wide ORBIT sign occupies tiles 16–19; its lettering is original 5×7 ink.
-    sheet.rect(5, 261, 246, 54, (8, 18, 28))
-    sheet.text("ORBIT", 18, 270, 4, (64, 221, 232))
-    sheet.text("RECORDS", 154, 281, 1, (242, 196, 92))
-    sheet.rect(5, 325, 246, 3, (44, 205, 222))
+    # Reserve the complete padded rectangle of each wide trim island.
+    # Use tile coordinates for every mark, including lettering.
+    def panel(tile, span, color):
+        x, y, width, height = trim_rect(tile, span)
+        sheet.rect(x, y, width, height, color)
+        return x, y
+
+    dark = (10, 17, 27)
+    gold = (253, 182, 80)
+    aqua = (67, 214, 232)
+    edge = (67, 79, 88)
+    x, y = panel(ORBIT_SIGN, 4, dark)
+    sheet.text("ORBIT", x + 15, y + 18, 4, aqua)
+    sheet.text("RECORDS", x + 153, y + 21, 3, gold)
+    x, y = panel(RAIL, 2, (36, 52, 68))
+    sheet.rect(x + 6, y + 20, 116, 10, edge)
+    x, y = panel(STATUS, 2, dark)
+    sheet.text("PLAY", x + 17, y + 21, 3, aqua)
+    sheet.circle(x + 103, y + 31, 8, gold)
+
+    # Record crate, copper bands, product label.
+    x, y = panel(BIN, 2, (74, 39, 27))
+    for u in range(7, 121, 12):
+        sheet.rect(x + u, y + 6, 2, 52, (36, 22, 21))
+        sheet.rect(x + u + 2, y + 6, 1, 52, (130, 73, 44))
+    for v in (9, 49):
+        sheet.rect(x + 5, y + v, 118, 4, (165, 93, 49))
+    sheet.rect(x + 30, y + 20, 68, 24, dark)
+    sheet.text("45 RPM", x + 46, y + 29, 1, gold)
+
+    # Stereo receiver with two recessed speakers and vertical VU meters.
+    x, y = panel(AMP, 4, (36, 36, 42))
+    for side in (53, 203):
+        for r, color in [(26, dark), (23, edge), (22, dark), (18, (44, 48, 54)),
+                         (16, (20, 24, 35)), (8, (99, 57, 40)), (6, gold)]:
+            sheet.circle(x + side, y + 32, r, color)
+    sheet.rect(x + 90, y + 10, 76, 44, dark)
+    sheet.text("STEREO", x + 110, y + 15, 1, (192, 209, 213))
+    for i in range(16):
+        for v in range(1 + (i * 7 + i // 2) % 6):
+            sheet.rect(x + 97 + i * 4, y + 46 - v * 3, 3, 2, gold if v > 3 else aqua)
+    panel(STRIP, 1, (61, 173, 196))
+
+    # Ribbed timber with a baked falloff towards floor and canopy.
+    x, y = panel(SIDE, 1, dark)
+    for u in range(64):
+        for v in range(64):
+            glow = 44 + min(24, v, 63 - v) * 3
+            factor = [30, 125, 96, 84, 77, 71][u % 6]
+            sheet.pixel(x + u, y + v, tuple(c * factor * glow // 10000 for c in (116, 65, 43)))
+
+    # A grooved record. The centre label is a separate disc.
+    x, y = panel(LABEL, 1, (13, 17, 25))
+    for r in range(8, 27, 2):
+        sheet.circle(x + 32, y + 32, r, (42, 49, 61), r - 1)
 
 
 def paint_album(sheet, island, run):
@@ -705,11 +766,20 @@ def validate(mesh):
     assert b["min"][0] >= -0.85 and b["max"][0] <= 0.85
     assert b["min"][1] >= 0.0 and b["max"][1] <= 2.62
     assert b["max"][2] <= 1.121
+    # Wide trim allocations may never bleed onto another mesh surface.
+    for record in mesh.records:
+        rx, ry, rw, rh = record["rect"]
+        for tile, span in [(ORBIT_SIGN, 4), (RAIL, 2), (BIN, 2), (STATUS, 2), (AMP, 4)]:
+            x, y, w, h = trim_rect(tile, span)
+            if rx < x + w and x < rx + rw and ry < y + h and y < ry + rh:
+                assert record["rect"] == (x, y, w, h), record["group"]
     # The central entrance path is clear from the console to the street.
     for record in mesh.records:
         if record["group"] == "shell":
             continue
         for x, y, z in record["points"]:
+            if record["group"] in ("headphones", "cables"):
+                assert x < 762, "equipment intersects the side wall"
             if 420 < z <= 1120 and 80 < y < 2280:
                 assert abs(x) >= 350, f"entrance obstruction {record['group']} at {(x, y, z)}"
     return emission

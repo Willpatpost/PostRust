@@ -120,7 +120,7 @@ impl Blocks {
         self.block([x, 0., -0.2], [7.65, 0.09, 0.96], TRIM);
         self.block([x, 0., -0.53], [7.8, 3., 0.16], IRON);
         for (bay, (bx, door)) in bays(lot).enumerate() {
-            if shops && !door && FOOD_LOTS.contains(&lot) {
+            if shops && !door {
                 self.block([bx - 0.91, 0., 0.], [0.095, 2.88, 0.28], IRON);
                 continue;
             }
@@ -203,14 +203,23 @@ impl Blocks {
 }
 
 pub fn program(shops: bool) -> SceneProgram {
+    furnished(shops, false)
+}
+
+pub fn furnished(shops: bool, orbit: bool) -> SceneProgram {
     let font = GlyphAtlas::new();
     with_signs(
         SHOPS.iter().enumerate().map(|(i, _)| paint::sign(&font, i)),
         shops,
+        orbit,
     )
 }
 
-pub fn with_signs(signs: impl ExactSizeIterator<Item = TextureAsset>, shops: bool) -> SceneProgram {
+pub fn with_signs(
+    signs: impl ExactSizeIterator<Item = TextureAsset>,
+    shops: bool,
+    orbit: bool,
+) -> SceneProgram {
     assert_eq!(signs.len(), SHOPS.len());
     let mut vertices = Vec::new();
     quad(
@@ -230,7 +239,12 @@ pub fn with_signs(signs: impl ExactSizeIterator<Item = TextureAsset>, shops: boo
     let mut blocks = Blocks::default();
     for (lot, (&(_, _, accent), sign)) in SHOPS.iter().zip(signs).enumerate() {
         let x = lot as f32 * 8.;
-        blocks.shop(lot, x, accent, shops);
+        blocks.shop(
+            lot,
+            x,
+            accent,
+            (shops && FOOD_LOTS.contains(&lot)) || (orbit && lot == 0),
+        );
         let start = vertices.len() as u32;
         quad(
             &mut vertices,

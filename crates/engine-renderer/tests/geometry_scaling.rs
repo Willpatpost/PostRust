@@ -1178,6 +1178,28 @@ fn finite_overflow_fallback_matches_documented_base_policy() {
         "the fallback must restore the archived base-cull result"
     );
 
+    // Isolate the fallback. At positive x the other five planes all retain,
+    // while the left plane's two finite products cancel to one negative
+    // ulp. The row scale overflows. Re-evaluating with a wide tolerance
+    // would incorrectly turn this archived rejection into a draw.
+    let x = 1.0e6;
+    let rounded = (matrix[0][3] + matrix[0][0]) * x;
+    assert!(rounded.is_finite() && rounded > 0.);
+    matrix[3][3] = 0.;
+    matrix[3][0] = -rounded.next_up();
+    let point = SceneBounds {
+        min: [x, 0., 0.],
+        max: [x, 0., 0.],
+    };
+    let isolated = FrustumPlanes::from_view_proj(&matrix);
+    assert!(!archived_base_aabb_intersects(&point, &isolated));
+    assert!(!aabb_intersects_frustum(&point, &isolated));
+    matrix[3][0] = -rounded;
+    assert!(aabb_intersects_frustum(
+        &point,
+        &FrustumPlanes::from_view_proj(&matrix)
+    ));
+
     // A second finite input overflows the rounded products themselves. The
     // last-resort decision must remain the archived sign test, not retain-all.
     let mut product_overflow = [[0.0_f32; 4]; 4];
@@ -1244,8 +1266,8 @@ fn finite_overflow_fallback_matches_documented_base_policy() {
 #[test]
 fn finite_allowance_stays_within_evaluation_ulps() {
     let matrix = [
-        [0.0_f32, 1.0, -1.401298464324817e-45, -1.0],
-        [7.174648137343064e-43, 0.0, 3.4028235e38, -1e-38],
+        [0.0_f32, 1.0, -f32::from_bits(1), -1.0],
+        [f32::from_bits(512), 0.0, 3.4028235e38, -1e-38],
         [0.0, 0.0, -3.4028235e38, 0.0],
         [1e-38, 1e30, 0.0, 1e30],
     ];
@@ -1254,11 +1276,13 @@ fn finite_allowance_stays_within_evaluation_ulps() {
         max: [3.4028235e38, 0.0, -1.0],
     };
     assert!(matrix.iter().flatten().all(|value| value.is_finite()));
-    assert!(bounds
-        .min
-        .iter()
-        .chain(bounds.max.iter())
-        .all(|value| value.is_finite()));
+    assert!(
+        bounds
+            .min
+            .iter()
+            .chain(bounds.max.iter())
+            .all(|value| value.is_finite())
+    );
     let frustum = FrustumPlanes::from_view_proj(&matrix);
     let plane = &frustum.planes()[3];
     let support = [

@@ -1180,11 +1180,16 @@ fn validation_phase(renderer: &Renderer, label: &str) {
         stats.swapchain_images,
         stats.recent_validation
     );
+    assert_eq!(
+        stats.validation_errors, 0,
+        "{label}: {:?}",
+        stats.recent_validation
+    );
 }
 
 #[test]
 #[ignore = "requires SDL offscreen and a software Vulkan ICD; run under campaign/vulkan/env.sh"]
-fn fault_phase_probe_records_hazard_origin() {
+fn fault_phase_probe_requires_clean_release_and_retries() {
     let _guard = sdl_lock();
     let sdl = sdl3::init().expect("SDL initializes");
     let video = sdl.video().expect("SDL video initializes");
@@ -1224,10 +1229,7 @@ fn fault_phase_probe_records_hazard_origin() {
         assert!(result.presented);
         validation_phase(&renderer, &format!("retry-{retry}"));
     }
-    assert!(
-        renderer.stats().validation_errors > 0,
-        "the negative-control probe did not reproduce a hazard to classify"
-    );
+    assert_eq!(renderer.stats().frames_presented, 6);
 }
 
 fn region_statics() -> RegionStatics {

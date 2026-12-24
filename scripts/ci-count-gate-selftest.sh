@@ -514,7 +514,8 @@ n=$(grep -c 'expected_results=' "$wf")
 # 476/8/10; core 816/3/25, persist 935/0/14, g1 1290/80/69, g2 104/14/14,
 # g3 260/7/20 unchanged. Aggregate passed 2225 -> 2227 and ignored 9 -> 11;
 # result, heavy-sum, and census families unchanged.
-aggregate_passed=2227
+# ORBIT: 816 + 935 + 498, with 14 renderer ignores and 13 summaries.
+aggregate_passed=2249
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -541,7 +542,7 @@ aggregate_passed=2227
 # branch (MEASURED at 7accdd5e).
 # (rb hop completion, 2026-12-20) the shard ignored aggregate follows the renderer pin 1->6: core 3 + persist 0 + renderer 6 = 9 — caught at THIS gate on the first hop attempt (the family-completeness lesson applied to the orchestrator hop itself: the passed aggregate moved, the ignored and result aggregates must move WITH it — the selftest is the proof the gate works).
 # Renderer ignored 6 -> 8; aggregate ignored 9 -> 11 (core 3 + persist 0 + renderer 8).
-aggregate_ignored=11
+aggregate_ignored=17
 # (lane-0 fixup, 2026-12-20, the pr325 review's HIGH-1) The working branch's
 # renderer expected_ignored 0->1 (the ignored device test; measured three
 # ways — the desktop 465/1/9, the reviewer's pod lavapipe 465/0/1/9, the CI
@@ -549,7 +550,7 @@ aggregate_ignored=11
 # + renderer 1); the companion literal advanced in step — the lease law.
 # (deauth combined repair, 2026-12-19) The core shard's ignored +1: 2 -> 3.
 # (rb hop completion) the result-line aggregate follows the renderer pin 9->10 (the new residency_history binary adds one result line): 25 + 14 + 10 = 49.
-aggregate_results=49
+aggregate_results=52
 shard_sum_p=0
 shard_sum_i=0
 shard_sum_r=0
@@ -998,7 +999,7 @@ done
 # core 816/0/3/25, persist 935/0/0/14, renderer debug/release 476/0/8/10,
 # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
 # shared g2 candidate pins are not Windows actuals.
-[ "$heavy_sum_p" -eq 1665 ] && note "the three heavy-group passed pins sum to the current aggregate (1665)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1665"
+[ "$heavy_sum_p" -eq 1669 ] && note "the three heavy-group passed pins sum to the current aggregate (1669)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1669"
 # (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
@@ -1007,7 +1008,7 @@ done
 [ "$heavy_sum_i" -eq 101 ] && note "the three heavy-group ignored pins sum to the current aggregate (101)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the current aggregate pin is 101"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
-[ "$heavy_sum_r" -eq 104 ] && note "the three heavy-group result-line pins sum to the current aggregate (104)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the current aggregate pin is 104"
+[ "$heavy_sum_r" -eq 105 ] && note "the three heavy-group result-line pins sum to the current aggregate (105)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the current aggregate pin is 105"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -1041,7 +1042,7 @@ done
 
 # (store-composed-stage-b) store_backed_art joins g2 name-sorted: the groups
 # list 91 -> 92 = the tree enumeration; the target is the only added binary.
-[ "$n" -eq 92 ] && note "the three groups list 92 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 92)"
+[ "$n" -eq 93 ] && note "the three groups list 93 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 93)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"

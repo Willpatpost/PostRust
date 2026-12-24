@@ -18,6 +18,8 @@ on:
       - "sample/crate-mesh.glb"
       - "examples/night-counter/build.py"
       - "examples/night-counter/counter.glb"
+      - "examples/night-counter/record_booth/**"
+      - ".gitattributes"
   pull_request:
     paths:
       - "crates/**"
@@ -32,6 +34,8 @@ on:
       - "sample/crate-mesh.glb"
       - "examples/night-counter/build.py"
       - "examples/night-counter/counter.glb"
+      - "examples/night-counter/record_booth/**"
+      - ".gitattributes"
       # Docs-only PRs on the live entry documents need the required
       # checks too. This exact set mirrors ci-docs-gate.sh's ENTRY_DOCS;
       # the docs gate enforces set equality (the #230/#264 no-checks
@@ -143,6 +147,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python3 examples/night-counter/build.py --check
+          python3 examples/night-counter/record_booth/build.py --check
           cargo test --locked -p engine-slice --example night_market
       # T01 (2026-11-28): the count-gate control-plane regression
       # fixture — deterministic, cargo-free (bash/awk/grep only), runs
@@ -731,8 +736,9 @@ jobs:
           # (after-rain candidate b7f986a0, 2026-12-21) renderer debug and release
           # re-measured 476 passed / 8 ignored / 10 result lines, exit 0.
           # Renderer passed 474 -> 476 and ignored 6 -> 8; results unchanged.
-          expected=476
-          expected_results=10
+          # ORBIT desktop debug and release: 498/14/13 including recorder, scaling and command sites.
+          expected=498
+          expected_results=13
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
           # --locked --offline, this step's own awk, exit 0):
@@ -907,6 +913,15 @@ jobs:
           SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --check-rain "$RUNNER_TEMP/marquee-flat"
           SDL_VIDEODRIVER=offscreen "${market[@]}" --marquee --compact-road --smooth --cull --capture-rain "$RUNNER_TEMP/marquee-project" "$RUNNER_TEMP/marquee-culled"
           diff -qr "$RUNNER_TEMP/marquee-flat" "$RUNNER_TEMP/marquee-culled"
+          for quality in full mid; do
+            base="$RUNNER_TEMP/orbit-$quality"
+            SDL_VIDEODRIVER=offscreen "${market[@]}" --new-orbit-booth "$quality" "$base-project"
+            opts=(--orbit-booth "$quality" --compact-road --smooth)
+            SDL_VIDEODRIVER=offscreen "${market[@]}" "${opts[@]}" --check-rain "$base-flat"
+            SDL_VIDEODRIVER=offscreen "${market[@]}" "${opts[@]}" --cull --capture-rain "$base-project" "$base-culled"
+            diff -qr "$base-flat" "$base-culled"
+          done
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-renderer --test geometry_recorder -- --ignored --skip timing_emits --nocapture --test-threads=1
           SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test cook_storage -- --ignored --nocapture --test-threads=1
           # (street-windows fix, 2026-12-20) The PRODUCT reports ride the
           # same evidence dir: the residency ladder (two passes), the
@@ -2313,11 +2328,12 @@ jobs:
           # (d2a hop, 2026-12-20) renderer shard 472->474 (+2 lib; the orchestrator-measured 474/6/10 BOTH gates at deda50e1).
           # (after-rain candidate b7f986a0, 2026-12-21) renderer shard re-measured
           # 476 passed / 8 ignored / 10 result lines, exit 0.
-          expected=476
+          # ORBIT desktop debug and release: 498/14/13 including recorder, scaling and command sites.
+          expected=498
           # One explicit Vulkan draw of the legacy overlay pair. Desktop
           # cargo test -p engine-renderer measured 465 passed, 1 ignored, 9 summaries.
-          expected_ignored=8
-          expected_results=10
+          expected_ignored=14
+          expected_results=13
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           results=$(grep -o 'test result:' tests-shard-renderer.log | wc -l)
@@ -3450,7 +3466,7 @@ jobs:
           # corrected from actuals on any mismatch (the t01
           # discipline).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1284 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=1294 ;;  # Measured Windows g1 including hub and glTF.
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
@@ -3520,7 +3536,7 @@ jobs:
       # this group's binaries at this tree (the census at the
       # matrix comment above), so the macOS leg enforces the
       # identical literals — confirmed by this candidate's own run.
-      - name: Tests (heavy shard g2 — 15 integration binaries)
+      - name: Tests (heavy shard g2 — 16 integration binaries)
         if: matrix.group == 'g2'
         shell: bash
         run: |
@@ -3528,10 +3544,11 @@ jobs:
           # (store-composed-stage-b) store_backed_art joins g2 name-sorted after
           # skeletal_assets and before world_config_boundary; g2 has 15 integration
           # binaries and the tree-wide integration-binary total is 82.
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test store_backed_art --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
-          expected=105
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test store_art_fault_max_001 --test store_backed_art --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
+          # Four creation fault tests run in a distinct integration binary.
+          expected=109
           expected_ignored=14
-          expected_results=15
+          expected_results=16
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g2.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g2.log)
           results=$(grep -o 'test result:' tests-heavy-g2.log | wc -l)

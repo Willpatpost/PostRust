@@ -6,6 +6,7 @@ pub mod counter;
 mod coupe;
 mod crowd;
 mod rainwear;
+pub mod record_booth;
 mod street;
 
 use crate::{
@@ -189,26 +190,43 @@ fn append_draw(
 ) {
     let start = scene.mesh.vertices.len() as u32;
     scene.mesh.vertices.append(&mut vertices);
+    material.texture = scene.textures.len() as u32;
+    scene.textures.push(texture);
+    finish_draw(scene, start, material);
+}
+
+fn finish_draw(scene: &mut SceneProgram, start: u32, material: Material) {
     let range = start..scene.mesh.vertices.len() as u32;
     scene.ground.as_mut().unwrap().reflected.push(GroundRole {
         primitive: scene.mesh.draws.len() as u32,
         range: range.clone(),
     });
     scene.mesh.draws.push(range);
-    material.texture = scene.textures.len() as u32;
     scene.materials.push(material);
-    scene.textures.push(texture);
 }
 
 /// Apply only to the five-shop layout, after resolving the five active
 /// textures. This preserves the actual store contents on a project reload.
-pub fn dress(mut scene: SceneProgram, road: Road, kit: Option<counter::Kit>) -> SceneProgram {
+pub fn dress(scene: SceneProgram, road: Road, kit: Option<counter::Kit>) -> SceneProgram {
+    dress_with_booths(scene, road, kit, None)
+}
+
+pub fn dress_with_booths(
+    mut scene: SceneProgram,
+    road: Road,
+    kit: Option<counter::Kit>,
+    booths: Option<record_booth::Kit>,
+) -> SceneProgram {
     let mut street = Finish::default();
     street::build(
         &mut street,
         &mut scene,
         road,
         kit.as_ref().map(|k| &k.locations),
+        booths
+            .as_ref()
+            .map(record_booth::Kit::contact_stamps)
+            .as_ref(),
     );
     backdrop::bake(&mut scene);
     backdrop::towers(&mut street);
@@ -219,6 +237,9 @@ pub fn dress(mut scene: SceneProgram, road: Road, kit: Option<counter::Kit>) -> 
     metal.attach(&mut scene, [0.16, 0.23, 0.35]);
     if let Some(kit) = kit {
         kit.attach(&mut scene);
+    }
+    if let Some(booths) = booths {
+        booths.attach(&mut scene);
     }
     scene
 }

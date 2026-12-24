@@ -160,7 +160,7 @@ pub fn check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path) {
     println!("validation complete, wet return identical");
 }
 
-pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, marquee: bool) {
+pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, look: crate::Look) {
     use crate::rain::{ARCADE, ARRIVAL, CROSSING};
     std::fs::create_dir(dir).expect("provide a new capture directory");
     assert!(renderer.stats().validation_active);
@@ -203,7 +203,11 @@ pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, marqu
     ] {
         save(dir, name, &capture(pose, true));
     }
-    if marquee {
+    if look.orbit().is_some() {
+        save(dir, "vinyl", &capture(crate::record_booth::VINYL, true));
+        save(dir, "crates", &capture(crate::record_booth::CRATES, true));
+    }
+    if look.marquee() {
         save(
             dir,
             "premiere",

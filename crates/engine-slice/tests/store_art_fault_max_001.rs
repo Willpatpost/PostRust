@@ -108,7 +108,10 @@ impl Display for Failure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Injected { step, operation } => {
-                write!(formatter, "injected failure after step {step} ({operation})")
+                write!(
+                    formatter,
+                    "injected failure after step {step} ({operation})"
+                )
             }
             Self::Operation {
                 step,
@@ -154,20 +157,20 @@ impl PrefixOracle {
         );
         let document_hash = hash_object(&document);
         for asset in published {
-            let bytes = project.read_asset(&asset.reference).unwrap_or_else(|error| {
-                panic!(
-                    "read {} after {operation}: {error}",
-                    asset.reference.hash.hex()
-                )
-            });
+            let bytes = project
+                .read_asset(&asset.reference)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "read {} after {operation}: {error}",
+                        asset.reference.hash.hex()
+                    )
+                });
             assert_eq!(bytes, asset.bytes, "asset bytes changed after {operation}");
             assert_eq!(hash_object(&bytes), asset.reference.hash);
         }
         for reference in project.document().asset_table() {
             assert!(
-                published
-                    .iter()
-                    .any(|asset| asset.reference == reference),
+                published.iter().any(|asset| asset.reference == reference),
                 "document reference {} was not published after {operation}",
                 reference.hash.hex()
             );
@@ -200,12 +203,18 @@ impl BindingOracle {
         assert_eq!(self.founding, before.founding, "founding changed");
         assert_eq!(self.root_id, before.root_id, "journal root ID changed");
         assert_eq!(self.location, before.location, "journal location changed");
-        assert_eq!(self.record_id, before.record_id, "binding record ID changed");
+        assert_eq!(
+            self.record_id, before.record_id,
+            "binding record ID changed"
+        );
         assert_eq!(
             self.record_bytes, before.record_bytes,
             "binding record bytes changed"
         );
-        assert_eq!(self.object_id, before.object_id, "binding object ID changed");
+        assert_eq!(
+            self.object_id, before.object_id,
+            "binding object ID changed"
+        );
         assert_eq!(
             self.object_bytes, before.object_bytes,
             "binding object bytes changed"
@@ -388,13 +397,7 @@ fn populate_sample(
     envelope: Vec<u8>,
     published: &mut Vec<PublishedAsset>,
 ) -> Result<(), Failure> {
-    let reference = register_mesh(
-        matrix,
-        project,
-        envelope,
-        "register_asset",
-        published,
-    )?;
+    let reference = register_mesh(matrix, project, envelope, "register_asset", published)?;
     matrix.after("register_asset", project, published)?;
     let id = project.object().id;
     matrix.operation("attach_asset", project.attach_asset(id, reference))?;
@@ -444,10 +447,7 @@ fn populate_market(
             for (face, reference) in [("KITE", sign), ("PULSE", alternate)] {
                 let _ = matrix.operation(
                     "create_preset_definition",
-                    project.create_definition(
-                        format!("Market preset {face}"),
-                        vec![reference],
-                    ),
+                    project.create_definition(format!("Market preset {face}"), vec![reference]),
                 )?;
                 matrix.after("create_preset_definition", project, published)?;
             }
@@ -600,19 +600,16 @@ fn assert_asset_inventory(root: &Path, published: &[PublishedAsset]) {
     let entries = match std::fs::read_dir(root.join("assets")) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            assert!(published.is_empty(), "published assets need an asset directory");
+            assert!(
+                published.is_empty(),
+                "published assets need an asset directory"
+            );
             return;
         }
         Err(error) => panic!("read asset directory {}: {error}", root.display()),
     };
     let mut actual: Vec<String> = entries
-        .map(|entry| {
-            entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     actual.sort();
     let mut expected: Vec<String> = published
@@ -621,7 +618,12 @@ fn assert_asset_inventory(root: &Path, published: &[PublishedAsset]) {
         .collect();
     expected.sort();
     expected.dedup();
-    assert_eq!(actual, expected, "asset directory differs at {}", root.display());
+    assert_eq!(
+        actual,
+        expected,
+        "asset directory differs at {}",
+        root.display()
+    );
 }
 
 fn assert_prefix(root: &Path, project: &ProjectService, expected: &PrefixOracle) {
@@ -632,7 +634,11 @@ fn assert_prefix(root: &Path, project: &ProjectService, expected: &PrefixOracle)
     assert_eq!(document, expected.document, "document prefix differs");
     assert_eq!(hash_object(&document), expected.document_hash);
     assert_eq!(project.document().encode(), document);
-    assert_eq!(project.clock_tick(), expected.tick, "clock tick changed across reopen");
+    assert_eq!(
+        project.clock_tick(),
+        expected.tick,
+        "clock tick changed across reopen"
+    );
     for asset in &expected.published {
         let bytes = project.read_asset(&asset.reference).unwrap();
         assert_eq!(bytes, asset.bytes, "published asset bytes differ");
@@ -707,7 +713,10 @@ fn run_flow(flow: Flow) {
         .collect();
     assert_eq!(operations, expected_operations);
     if flow == Flow::Sample {
-        assert_eq!(reference.prefixes[2].document, reference.prefixes[3].document);
+        assert_eq!(
+            reference.prefixes[2].document,
+            reference.prefixes[3].document
+        );
         assert_eq!(reference.prefixes[2].tick, reference.prefixes[3].tick);
         println!("STORE_ART_FAULT_MAX_SAMPLE_NOOP document_unchanged=true tick_unchanged=true");
     }
@@ -732,11 +741,21 @@ fn run_flow(flow: Flow) {
         let failure = drive(&root, flow, Some(step), false)
             .expect_err("the injected boundary must fail direct creation");
         assert_injected(failure, step, expected_operations[step - 1]);
-        assert!(root.is_dir(), "step {step} left no partial-project evidence");
+        assert!(
+            root.is_dir(),
+            "step {step} left no partial-project evidence"
+        );
 
         let before_retry = tree_snapshot(&case);
-        assert!(ProjectService::create(&root).is_err(), "retry overwrote a partial project");
-        assert_eq!(tree_snapshot(&case), before_retry, "retry changed either side");
+        assert!(
+            ProjectService::create(&root).is_err(),
+            "retry overwrote a partial project"
+        );
+        assert_eq!(
+            tree_snapshot(&case),
+            before_retry,
+            "retry changed either side"
+        );
 
         let binding_before = binding_oracle(&root);
         let reopened = ProjectService::open(&root)
@@ -747,7 +766,10 @@ fn run_flow(flow: Flow) {
         binding_after.assert_unchanged(&binding_before);
 
         let before_second_retry = tree_snapshot(&case);
-        assert!(ProjectService::create(&root).is_err(), "post-reopen retry overwrote evidence");
+        assert!(
+            ProjectService::create(&root).is_err(),
+            "post-reopen retry overwrote evidence"
+        );
         assert_eq!(tree_snapshot(&case), before_second_retry);
         let expected = &reference.prefixes[step - 1];
         println!(
@@ -769,7 +791,10 @@ fn run_flow(flow: Flow) {
     std::fs::write(clean_case.join("user-sentinel"), b"preserve me").unwrap();
     let clean = drive(&clean_root, flow, Some(expected_steps + 1), false)
         .unwrap_or_else(|error| panic!("clean control failed: {error}"));
-    assert_eq!(clean.steps, expected_steps, "an unmodelled persisted boundary exists");
+    assert_eq!(
+        clean.steps, expected_steps,
+        "an unmodelled persisted boundary exists"
+    );
     let reopened = ProjectService::open(&clean_root).unwrap();
     assert_prefix(&clean_root, &reopened, &reference.final_prefix);
     reopened.close().unwrap();
@@ -842,7 +867,12 @@ fn collisions_nonempty_symlinks_and_retries_preserve_both_sides() {
         assert!(ProjectService::create(&dangling).is_err());
         assert_eq!(tree_snapshot(&case), before);
         assert!(std::fs::symlink_metadata(&missing).is_err());
-        assert!(std::fs::symlink_metadata(&dangling).unwrap().file_type().is_symlink());
+        assert!(
+            std::fs::symlink_metadata(&dangling)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 
     let complete_case = case.join("complete-control");

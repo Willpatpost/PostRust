@@ -2,7 +2,9 @@
 //! Standard projects supply signs. Marquee adds six shared counter instances,
 //! a stored mesh, cooked finishes and the Luna cinema artwork.
 mod marquee;
+mod record_booth;
 use super::{SIZE, View, draw, market, paint, rig};
+use crate::rain::record_booth::Quality;
 use engine_renderer::{
     CapturedFrame, Renderer, SceneProgram, TextureAsset, ValidationPreference,
     cook::{SourceIdentity, cook_asset},
@@ -137,10 +139,19 @@ fn publish(project: &ProjectService, source: TextureAsset, name: &str) -> Result
 }
 
 pub fn create(root: &Path, furnished: bool) -> Result<()> {
-    create_with_fault(root, furnished, None)
+    create_with_fault(root, furnished, None, None)
 }
 
-fn create_with_fault(root: &Path, furnished: bool, fail_after: Option<usize>) -> Result<()> {
+pub fn create_orbit(root: &Path, quality: Quality) -> Result<()> {
+    create_with_fault(root, true, Some(quality), None)
+}
+
+fn create_with_fault(
+    root: &Path,
+    furnished: bool,
+    orbit: Option<Quality>,
+    fail_after: Option<usize>,
+) -> Result<()> {
     if root.try_exists()? {
         return Err("Choose a new directory for the generated market.".into());
     }
@@ -174,12 +185,24 @@ fn create_with_fault(root: &Path, furnished: bool, fail_after: Option<usize>) ->
             }
         }
     }
-    let extra = if furnished {
+    let mut extra = if furnished {
         let (ids, cinema) = marquee::install(&mut project, &mut fault)?;
         format!(",\"counters\":{ids:?},\"cinema\":{cinema}")
     } else {
         String::new()
     };
+    if let Some(quality) = orbit {
+        let installed = record_booth::install(&mut project, quality, &mut fault)?;
+        extra.push_str(&format!(
+            r#","booths":{:?},"displays":{:?},"full":{},"mid":{},"print_a":"{}","print_b":"{}""#,
+            installed.booths,
+            installed.displays,
+            installed.full_definition,
+            installed.mid_definition,
+            installed.prints[0].hash.hex(),
+            installed.prints[1].hash.hex()
+        ));
+    }
     let row = Row::read(&project)?;
     project.close()?;
     fault.after("close")?;
@@ -260,26 +283,41 @@ impl Row {
         })
     }
 
-    fn program(&self, project: &ProjectService, shops: bool) -> Result<SceneProgram> {
+    fn program(&self, project: &ProjectService, look: super::Look) -> Result<SceneProgram> {
         let mut signs = Vec::with_capacity(N);
         for &id in &self.objects {
             let (_, reference) = project.active_sign(id).ok_or("missing or ambiguous sign")?;
             signs.push(project.read_cooked_texture(&reference)?.asset);
         }
-        Ok(market::with_signs(signs.into_iter(), shops))
+        Ok(market::with_signs(
+            signs.into_iter(),
+            look.shops(),
+            look.orbit().is_some(),
+        ))
     }
 }
 
 pub fn load(root: &Path, look: super::Look) -> Result<SceneProgram> {
     let project = ProjectService::open(root)?;
-    let result = Row::read(&project)?.program(&project, look.shops())?;
+    let result = Row::read(&project)?.program(&project, look)?;
     let kit = if look.marquee() {
         Some(marquee::read_with_diagnosis(&project)?)
     } else {
         look.shops().then(crate::rain::counter::Kit::embedded)
     };
+    let orbit = if let Some(quality) = look.orbit() {
+        let selection = record_booth::read(&project, quality)?;
+        println!(
+            "orbit={quality:?} mesh={} prints={:?}",
+            selection.mesh.hash.hex(),
+            selection.prints.map(|p| p.hash.hex())
+        );
+        Some(selection.kit)
+    } else {
+        None
+    };
     project.close()?;
-    Ok(look.apply(result, kit))
+    Ok(look.apply(result, kit, orbit))
 }
 
 // Reflections and the post chain bind scene resources for their lifetime.
@@ -1161,10 +1199,15 @@ mod tests {
                     rows.push((format!("{relative}/"), "directory".to_owned()));
                     walk(root, &path, rows);
                 } else {
-                    rows.push((
-                        relative,
-                        engine_persist::hash::hash_object(&std::fs::read(path).unwrap()).hex(),
-                    ));
+                    // A live journal holds an exclusive Windows byte-range lock
+                    // on its empty sidecar. Its exact contents are known from
+                    // length. Still include it and read every nonempty file.
+                    let bytes = if entry.metadata().unwrap().len() == 0 {
+                        Vec::new()
+                    } else {
+                        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+                    };
+                    rows.push((relative, engine_persist::hash::hash_object(&bytes).hex()));
                 }
             }
         }
@@ -1175,14 +1218,14 @@ mod tests {
 
     #[test]
     fn creation_faults_preserve_partial_evidence_and_refuse_retry() {
-        for furnished in [false, true] {
+        for (furnished, orbit) in [(false, None), (true, None), (true, Some(Quality::Full))] {
             let mut witnessed = 0;
             let mut completed = false;
             for step in 1..=64 {
                 let root = scratch();
                 std::fs::create_dir(&root).unwrap();
                 let project = root.join("project");
-                match create_with_fault(&project, furnished, Some(step)) {
+                match create_with_fault(&project, furnished, orbit, Some(step)) {
                     Err(error) => {
                         let message = error.to_string();
                         assert!(
@@ -1193,7 +1236,7 @@ mod tests {
                         assert!(project.exists(), "step {step} left no partial evidence");
                         std::fs::write(root.join("user-sentinel"), b"preserve me").unwrap();
                         let before_retry = tree_snapshot(&root);
-                        assert!(create(&project, furnished).is_err());
+                        assert!(create_with_fault(&project, furnished, orbit, None).is_err());
                         assert_eq!(
                             tree_snapshot(&root),
                             before_retry,
@@ -1203,7 +1246,10 @@ mod tests {
                     }
                     Ok(()) => {
                         assert_eq!(step, witnessed + 1);
-                        let expected = 3 * N + 5 + if furnished { 18 } else { 0 };
+                        let expected = 3 * N
+                            + 5
+                            + if furnished { 18 } else { 0 }
+                            + if orbit.is_some() { 20 } else { 0 };
                         assert_eq!(witnessed, expected);
                         std::fs::remove_dir_all(root).unwrap();
                         completed = true;
