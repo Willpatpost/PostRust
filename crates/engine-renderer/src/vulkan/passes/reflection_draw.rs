@@ -80,6 +80,7 @@
 //! population unreflected — a visual simplification, honestly
 //! labeled, never a correctness hole.
 
+use super::context::RecordedDrawFamily;
 use super::corner::{CornerResources, FrameParams};
 use super::ffi::types;
 use super::{RendererError, VulkanContext, create_mapped_buffer, find_memory_type};
@@ -1222,8 +1223,10 @@ impl ReflectionResources {
                 if corner.index_binding().is_some() {
                     ctx.ffi_device()
                         .cmd_draw_indexed(cmd, count, 1, start, 0, 0);
+                    ctx.note_recorded_draw(RecordedDrawFamily::MirrorStatic);
                 } else {
                     ctx.ffi_device().cmd_draw(cmd, count, 1, start, 0);
+                    ctx.note_recorded_draw(RecordedDrawFamily::MirrorStatic);
                 }
             }
         }
@@ -1445,9 +1448,11 @@ impl ReflectionResources {
                 0,
                 0,
             );
+            ctx.note_recorded_draw(RecordedDrawFamily::CameraStatic);
         } else {
             ctx.ffi_device()
                 .cmd_draw(cmd, receiver.end - receiver.start, 1, receiver.start, 0);
+            ctx.note_recorded_draw(RecordedDrawFamily::CameraStatic);
         }
     }
 

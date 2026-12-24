@@ -40,6 +40,7 @@
 //! the whole map against `shadows::texel_ray_origin` +
 //! `shadow_ray_hit`.
 
+use super::context::RecordedDrawFamily;
 use super::corner::CornerResources;
 use super::ffi::types as ftypes;
 use super::shader_layout_pins;
@@ -1187,9 +1188,11 @@ impl ShadowResources {
             None => match corner.index_binding() {
                 Some(_) => {
                     ctx.ffi_device().cmd_draw_indexed(cmd, total, 1, 0, 0, 0);
+                    ctx.note_recorded_draw(RecordedDrawFamily::ShadowStatic);
                 }
                 None => {
                     ctx.ffi_device().cmd_draw(cmd, total, 1, 0, 0);
+                    ctx.note_recorded_draw(RecordedDrawFamily::ShadowStatic);
                 }
             },
             // The light frustum's surviving spans: one draw per
@@ -1204,8 +1207,10 @@ impl ShadowResources {
                     if corner.index_binding().is_some() {
                         ctx.ffi_device()
                             .cmd_draw_indexed(cmd, count, 1, range.start, 0, 0);
+                        ctx.note_recorded_draw(RecordedDrawFamily::ShadowStatic);
                     } else {
                         ctx.ffi_device().cmd_draw(cmd, count, 1, range.start, 0);
+                        ctx.note_recorded_draw(RecordedDrawFamily::ShadowStatic);
                     }
                 }
             }
