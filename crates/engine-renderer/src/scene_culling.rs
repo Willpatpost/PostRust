@@ -258,7 +258,10 @@ impl FrustumPlanes {
 /// use [`crate::SceneProgram::validate_group_containment`] as the strict
 /// opt-in oracle. A scale-aware eight-ulp allowance keeps extraction and
 /// evaluation roundoff on the conservative (extra-draw) side at tangencies.
-/// If that scale overflows, an f64 evaluation-only allowance is used; if the
+/// Finite allowances are also capped to eight ulps of the distance and
+/// rounded-product magnitude (floored at one), so original-row scale cannot
+/// create an enormous absolute tolerance. If that scale overflows, an f64
+/// evaluation-only allowance is used; if the
 /// rounded products are also non-finite, the archived base sign test,
 /// including its NaN retain behavior, is the finite last resort. No infinity
 /// clamp or new cull-on-NaN policy is introduced.
@@ -304,7 +307,19 @@ pub fn aabb_intersects_frustum(bounds: &SceneBounds, frustum: &FrustumPlanes) ->
         }
         let allowance = 8.0 * f32::EPSILON * scale;
         if allowance.is_finite() {
-            if distance < -allowance {
+            // Keep the extraction/evaluation bound when it is smaller, but
+            // never let original-row scale turn a few-ulp tangent tolerance
+            // into an enormous absolute one. The floor preserves the ordinary
+            // near-zero tangent correction; non-finite fallbacks are unchanged.
+            let evaluation_magnitude = products
+                .iter()
+                .fold(distance.abs(), |magnitude, product| {
+                    magnitude.max(product.abs())
+                })
+                .max(1.0);
+            let bounded_allowance =
+                allowance.min(8.0 * f32::EPSILON * evaluation_magnitude);
+            if distance < -bounded_allowance {
                 // The support point is outside by more than the conservative
                 // extraction/evaluation allowance: no corner can be inside.
                 return false;
