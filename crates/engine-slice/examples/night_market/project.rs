@@ -594,16 +594,24 @@ pub fn check(
     Ok(renderer)
 }
 
+fn district_lots(rows: usize) -> Result<usize> {
+    // The generated project includes the starter object. Refuse before
+    // allocating a table or creating a directory for an impossible input.
+    let lots = rows
+        .checked_mul(paint::SHOPS.len())
+        .filter(|&n| n > 0 && n < (1 << 16))
+        .ok_or("district rows exceed the scene document object domain")?;
+    Ok(lots)
+}
+
 /// Author a disposable district project and return its stable object IDs.
 /// Every sign goes through the same registration and shared bind command
 /// used by the interactive and scripted sign flows.
 pub fn create_district(root: &Path, rows: usize) -> Result<(ProjectService, Vec<u64>)> {
-    if rows == 0 {
-        return Err("the district needs at least one row".into());
-    }
+    let lots = district_lots(rows)?;
     let mut project = ProjectService::create(root)?;
     let font = GlyphAtlas::new();
-    let mut objects = Vec::with_capacity(rows * paint::SHOPS.len());
+    let mut objects = Vec::with_capacity(lots);
     for row in 0..rows {
         for lot in 0..paint::SHOPS.len() {
             let object = project.create_object(
@@ -625,25 +633,62 @@ pub fn load_district(
     project: &ProjectService,
     rows: usize,
     objects: &[u64],
+    active: std::ops::Range<usize>,
 ) -> Result<SceneProgram> {
-    if objects.len() != rows * paint::SHOPS.len() {
+    if objects.len() != district_lots(rows)? {
         return Err("district object count does not match its rows".into());
     }
+    if active.is_empty() || active.end > rows {
+        return Err("district window outside project".into());
+    }
+    let objects = &objects[active.start * paint::SHOPS.len()..active.end * paint::SHOPS.len()];
+    // active_sign admits only CookedTexture. Reuse the first slot per
+    // exact identity, without depending on hash table traversal order.
+    let mut by_hash = std::collections::HashMap::with_capacity(objects.len());
     let mut signs = Vec::with_capacity(objects.len());
+    let mut slots = Vec::with_capacity(objects.len());
     for &object in objects {
         let (_, reference) = project
             .active_sign(object)
             .ok_or("missing or ambiguous district sign")?;
-        signs.push(project.read_cooked_texture(&reference)?.asset);
+        let slot = match by_hash.entry(reference.hash) {
+            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let slot = signs.len() as u32;
+                signs.push(project.read_cooked_texture(&reference)?.asset);
+                *entry.insert(slot)
+            }
+        };
+        slots.push(slot);
     }
-    Ok(market::district_with_signs(rows, signs.into_iter()))
+    Ok(market::district_with_bindings(rows, active, signs, &slots))
 }
 
-pub fn load_district_root(root: &Path, rows: usize, objects: &[u64]) -> Result<SceneProgram> {
+pub fn load_district_root(
+    root: &Path,
+    rows: usize,
+    objects: &[u64],
+    culled: bool,
+) -> Result<SceneProgram> {
     let project = ProjectService::open(root)?;
-    let result = load_district(&project, rows, objects);
+    let result = load_district(&project, rows, objects, 0..rows);
     project.close()?;
-    result
+    let mut scene = result?;
+    if culled {
+        pack_district(&mut scene)?;
+    }
+    Ok(scene)
+}
+
+pub fn pack_district(scene: &mut SceneProgram) -> Result<()> {
+    if !scene.pack_quad_runs()? {
+        return Err("district failed to pack".into());
+    }
+    // Sign quads and shop bodies are already separate draws. One
+    // exact bound per draw avoids splitting a visible shop into spans.
+    scene.partition_indexed_draws(std::num::NonZeroU32::MAX)?;
+    scene.validate_group_containment()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -665,6 +710,37 @@ mod tests {
             "postrust-market-row-{}-{sequence}-{nonce}",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn district_windows_read_only_active_signs_and_preserve_shared_bindings() {
+        let root = scratch();
+        for rows in [0, usize::MAX] {
+            assert!(create_district(&root, rows).is_err());
+            assert!(!root.exists());
+        }
+        let (mut project, objects) = create_district(&root, 2).unwrap();
+        let sign = project.active_sign(objects[0]).unwrap().1;
+        let last = project.active_sign(*objects.last().unwrap()).unwrap().1;
+        project.bind_sign(objects[1], sign).unwrap();
+        project.close().unwrap();
+        std::fs::remove_file(root.join("assets").join(last.hash.hex())).unwrap();
+        let project = ProjectService::open(&root).unwrap();
+        let mut first = load_district(&project, 2, &objects, 0..1).unwrap();
+        assert_eq!(first.textures.len(), 1 + N - 1 + 1);
+        assert_eq!(first.materials[1].texture, first.materials[2].texture);
+        assert!(
+            first.materials[1 + N..]
+                .iter()
+                .all(|m| m.texture == first.materials[1 + N].texture)
+        );
+        pack_district(&mut first).unwrap();
+        assert_eq!(first.indexed.unwrap().groups.len(), 1 + N * 2);
+        for invalid in [1..2, 0..2, 0..0, 2..3] {
+            assert!(load_district(&project, 2, &objects, invalid).is_err());
+        }
+        project.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn lookup_error(project: &ProjectService) -> String {

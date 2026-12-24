@@ -234,6 +234,10 @@ fn shared_art_service_cli_history_backup_and_exact_restore_manifest() {
 
     let (cli, cli_fixture) = create_fixture(&cli_root);
     assert_eq!(cli.document().encode(), service_baseline);
+    // Match the exact root bound by the service even when the caller
+    // entered through a short Windows name or the macOS /var alias.
+    let cli_root = cli.root().to_path_buf();
+    assert_eq!(cli_root, root.join("cli").canonicalize().unwrap());
     cli.close().unwrap();
 
     let mut service = ProjectService::open(&service_root).unwrap();

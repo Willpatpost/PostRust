@@ -2,12 +2,7 @@
 //!
 //! Potential work, independent CPU plans, actual recorded commands, queue
 //! presentation, and timing are separate observations. Device legs are ignored
-//! by default and run explicitly under `campaign/vulkan/env.sh`.
-//!
-//! The evidence script `make_base_variant.py` replaces only the two marked
-//! readout functions for an uninstrumented base capture run. Every rendering,
-//! capture, validation, and timing path remains shared. Base output labels the
-//! recorder column `uninstrumented`; it never presents zero as an actual count.
+//! by default. Run with an SDL Vulkan drawable and validation enabled.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -93,13 +88,6 @@ impl Counts {
     }
 }
 
-// BASE-VARIANT-BEGIN counts_are_observed
-fn counts_are_observed() -> bool {
-    true
-}
-// BASE-VARIANT-END counts_are_observed
-
-// BASE-VARIANT-BEGIN actual_counts
 fn actual_counts(result: &FrameResult) -> Counts {
     Counts {
         camera_static: result.geometry.recorded_camera_static_draws,
@@ -109,29 +97,24 @@ fn actual_counts(result: &FrameResult) -> Counts {
         overlay: result.geometry.recorded_overlay_draws,
     }
 }
-// BASE-VARIANT-END actual_counts
 
 fn assert_counts(result: &FrameResult, expected: Counts) {
-    if counts_are_observed() {
-        assert_eq!(actual_counts(result), expected, "actual recorder counts");
-    }
+    assert_eq!(actual_counts(result), expected, "actual recorder counts");
 }
 
 fn assert_not_double_counts(result: &FrameResult, expected: Counts) {
-    if counts_are_observed() {
-        let doubled = Counts {
-            camera_static: expected.camera_static * 2,
-            mirror_static: expected.mirror_static * 2,
-            shadow_static: expected.shadow_static * 2,
-            post_fullscreen: expected.post_fullscreen * 2,
-            overlay: expected.overlay * 2,
-        };
-        assert_ne!(
-            actual_counts(result),
-            doubled,
-            "a failed attempt's recorded commands leaked into the retry"
-        );
-    }
+    let doubled = Counts {
+        camera_static: expected.camera_static * 2,
+        mirror_static: expected.mirror_static * 2,
+        shadow_static: expected.shadow_static * 2,
+        post_fullscreen: expected.post_fullscreen * 2,
+        overlay: expected.overlay * 2,
+    };
+    assert_ne!(
+        actual_counts(result),
+        doubled,
+        "a failed attempt's recorded commands leaked into the retry"
+    );
 }
 
 fn boxes() -> [SceneBox; 2] {
@@ -727,11 +710,7 @@ fn emit_simple_case(
     measurement: &Measurement,
     validation_errors: u64,
 ) {
-    let recorded = if counts_are_observed() {
-        actual_counts(&measurement.result).json()
-    } else {
-        quoted("uninstrumented")
-    };
+    let recorded = actual_counts(&measurement.result).json();
     println!(
         "GEOMETRY_RECORDER_CASE {{\"case\":{},\"potential\":{},\"planned_counts\":{},\"expected_actual\":{},\"recorded\":{},\"presented\":{},\"deferred\":{},\"present_out_of_date\":{},\"capture_sha256\":{},\"validation_errors\":{},\"submit_ms\":{},\"gpu_ms\":{}}}",
         quoted(label),
@@ -811,11 +790,7 @@ fn run_program_case(
         "{:?}",
         renderer.stats().recent_validation
     );
-    let recorded = if counts_are_observed() {
-        actual_counts(&measurement.result).json()
-    } else {
-        quoted("uninstrumented")
-    };
+    let recorded = actual_counts(&measurement.result).json();
     println!(
         "GEOMETRY_RECORDER_CASE {{\"case\":{},\"potential\":{},\"planned_counts\":{},\"planned_camera_ranges\":{},\"planned_mirror_ranges\":{},\"planned_shadow_ranges\":{},\"role_intersections\":{},\"culled_roles\":{},\"max_role_intersections\":{},\"expected_actual\":{},\"recorded\":{},\"presented\":{},\"deferred\":{},\"present_out_of_date\":{},\"capture_sha256\":{},\"validation_errors\":{},\"submit_ms\":{},\"gpu_ms\":{}}}",
         quoted(&label),
@@ -980,7 +955,7 @@ fn actual_expectation_follows_post_and_overlay_branches() {
 }
 
 #[test]
-#[ignore = "requires SDL offscreen and a software Vulkan ICD; run under campaign/vulkan/env.sh"]
+#[ignore = "requires an SDL Vulkan drawable and validation layers"]
 fn flat_indexed_and_culled_dry_wet_matrix_preserves_presented_bytes() {
     let _guard = sdl_lock();
     let sdl = sdl3::init().expect("SDL initializes");
@@ -1059,7 +1034,7 @@ fn flat_indexed_and_culled_dry_wet_matrix_preserves_presented_bytes() {
 }
 
 #[test]
-#[ignore = "requires SDL offscreen and a software Vulkan ICD; run under campaign/vulkan/env.sh"]
+#[ignore = "requires an SDL Vulkan drawable and validation layers"]
 fn empty_deferred_and_failed_frames_do_not_leak_recorded_counts() {
     let _guard = sdl_lock();
     let sdl = sdl3::init().expect("SDL initializes");
@@ -1188,7 +1163,7 @@ fn validation_phase(renderer: &Renderer, label: &str) {
 }
 
 #[test]
-#[ignore = "requires SDL offscreen and a software Vulkan ICD; run under campaign/vulkan/env.sh"]
+#[ignore = "requires an SDL Vulkan drawable and validation layers"]
 fn fault_phase_probe_requires_clean_release_and_retries() {
     let _guard = sdl_lock();
     let sdl = sdl3::init().expect("SDL initializes");
@@ -1250,7 +1225,7 @@ fn region_statics() -> RegionStatics {
 }
 
 #[test]
-#[ignore = "requires SDL offscreen and a software Vulkan ICD; run under campaign/vulkan/env.sh"]
+#[ignore = "requires an SDL Vulkan drawable and validation layers"]
 fn direct_resident_demo_and_overlay_sites_are_counted_once() {
     let _guard = sdl_lock();
     let sdl = sdl3::init().expect("SDL initializes");
@@ -1332,7 +1307,7 @@ fn direct_resident_demo_and_overlay_sites_are_counted_once() {
 }
 
 #[test]
-#[ignore = "requires SDL offscreen and a software Vulkan ICD; run under campaign/vulkan/env.sh"]
+#[ignore = "requires an SDL Vulkan drawable and validation layers"]
 fn timing_emits_raw_samples_separately_from_counts() {
     let _guard = sdl_lock();
     let sdl = sdl3::init().expect("SDL initializes");

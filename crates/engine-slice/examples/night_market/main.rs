@@ -24,6 +24,7 @@ use rain::record_booth::{self, Quality};
 use std::time::{Duration, Instant};
 
 const SIZE: (u32, u32) = (1280, 720);
+const FAR: f32 = 125.;
 const ENTRY: View = View {
     x: 2.,
     z: 6.8,
@@ -41,7 +42,7 @@ struct View {
 
 fn camera(size: (u32, u32), view: View) -> FrameCamera {
     let eye = [view.x, 1.65, view.z];
-    let proj = perspective(1.0, size.0 as f32 / size.1 as f32, 0.07, 125.);
+    let proj = perspective(1.0, size.0 as f32 / size.1 as f32, 0.07, FAR);
     let view_proj = mul(&proj, &camera_view(eye, view.yaw, view.pitch, 0.));
     FrameCamera { eye, view_proj }
 }
@@ -356,7 +357,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             capture_output = Some(std::path::PathBuf::from(output));
             Some(std::path::PathBuf::from(project))
         }
-        [flag, rows] if flag == "--district" => {
+        [flag, rows]
+            if matches!(
+                flag.as_str(),
+                "--district" | "--district-culled" | "--district-window"
+            ) =>
+        {
             let rows = rows
                 .parse::<usize>()
                 .map_err(|_| "--district requires a positive row count")?;
@@ -373,7 +379,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ));
             let (project, objects) = project::create_district(&root, rows)?;
             project.close()?;
-            district_request = Some((root.clone(), rows, objects));
+            district_request = Some((root.clone(), rows, objects, flag == "--district-culled"));
             Some(root)
         }
         _ => None,
@@ -386,7 +392,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(feature = "sqlite")]
         [flag, _, _] if flag == "--capture" || flag == "--capture-rain" => ValidationPreference::On,
         #[cfg(feature = "sqlite")]
-        [flag, _] if flag == "--district" => ValidationPreference::On,
+        [flag, _]
+            if matches!(
+                flag.as_str(),
+                "--district" | "--district-culled" | "--district-window"
+            ) =>
+        {
+            ValidationPreference::On
+        }
         [flag] if flag == "--rain" => ValidationPreference::Auto,
         [flag] if flag == "--bench-rain" => ValidationPreference::Off,
         [flag, _] if flag == "--check-rain" => ValidationPreference::On,
@@ -399,7 +412,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             #[cfg(feature = "sqlite")]
             println!(
-                "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-orbit-booth full|mid NEW_DIR   create a Marquee project with three listening booths\n--new-marquee NEW_DIR   save signs, counter kit, placements and cinema prints\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district"
+                "--rain PROJECT          walk the detailed market, Tab changes the saved sign\n--capture-rain PROJECT NEW_DIR  verify and capture the detailed market\n--new-orbit-booth full|mid NEW_DIR   create a Marquee project with three listening booths\n--new-marquee NEW_DIR   save signs, counter kit, placements and cinema prints\n--new-market NEW_DIR    create a generated project and print the editable sign identities\n--project DIR           walk it and press Tab to save a change to stall 3\n--check-market NEW_DIR  create, edit, reopen and capture a disposable market\n--capture PROJECT NEW_DIR capture the current project sign as dry and wet PPMs\n--district ROWS         measure a deterministic multi-block project district\n--district-culled ROWS  repeat with packed geometry and per-shop visibility\n--district-window ROWS  load only the forward view at each scripted stop"
             );
             println!("--indexed               pack repeated quad corners in After Rain");
             println!(
@@ -456,10 +469,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .expect("SDL window");
 
     #[cfg(feature = "sqlite")]
+    if let (Some((root, rows, objects, _)), [flag, _]) = (&district_request, args)
+        && flag == "--district-window"
+    {
+        rig::window::run(&mut app, root, *rows, objects)?;
+        std::fs::remove_dir_all(root)?;
+        return Ok(());
+    }
+    #[cfg(feature = "sqlite")]
     let scene = match &project_path {
         Some(path) => {
-            if let Some((_, rows, objects)) = &district_request {
-                project::load_district_root(path, *rows, objects)?
+            if let Some((_, rows, objects, culled)) = &district_request {
+                project::load_district_root(path, *rows, objects, *culled)?
             } else {
                 project::load(path, look)?
             }
@@ -469,12 +490,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(feature = "sqlite"))]
     let scene = look.fixture();
     #[cfg(feature = "sqlite")]
-    let district_scene = district_request.as_ref().map(|_| scene.clone());
+    let district_scene = district_request
+        .as_ref()
+        .map(|_| rig::DistrictPlan::new(&scene));
     let mut renderer = open_renderer(&app, validation, scene, look.filter())?;
     match args {
         #[cfg(feature = "sqlite")]
-        [flag, _] if flag == "--district" => {
-            let (root, rows, objects) = district_request.as_ref().unwrap();
+        [flag, _] if flag == "--district" || flag == "--district-culled" => {
+            let (root, rows, objects, _) = district_request.as_ref().unwrap();
             renderer = rig::district(
                 &mut app,
                 renderer,

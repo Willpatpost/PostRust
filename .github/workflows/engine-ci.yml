@@ -921,6 +921,17 @@ jobs:
             SDL_VIDEODRIVER=offscreen "${market[@]}" "${opts[@]}" --cull --capture-rain "$base-project" "$base-culled"
             diff -qr "$base-flat" "$base-culled"
           done
+          # Compare the unpartitioned district with both bounded cold
+          # stops and a fully resident packed scene. Nine rows cross the
+          # eight-row window at least once. Separate processes and stores.
+          for mode in district district-culled district-window; do
+            SDL_VIDEODRIVER=offscreen DISTRICT_EVIDENCE_DIR="$RUNNER_TEMP/$mode" "${market[@]}" "--$mode" 9
+          done
+          for step in 0 1 2 3 4; do
+            for mode in district-culled district-window; do
+              cmp "$RUNNER_TEMP/district/stop-$step.ppm" "$RUNNER_TEMP/$mode/stop-$step.ppm"
+            done
+          done
           SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-renderer --test geometry_recorder -- --ignored --skip timing_emits --nocapture --test-threads=1
           SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test cook_storage -- --ignored --nocapture --test-threads=1
           # (street-windows fix, 2026-12-20) The PRODUCT reports ride the

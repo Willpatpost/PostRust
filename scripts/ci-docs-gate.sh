@@ -74,7 +74,9 @@ NON_ENTRY_TRIGGER_PATHS="crates/** build/** vendored/sqlite/** .cargo/** Cargo.t
 Cargo.lock rust-toolchain.toml .github/workflows/engine-ci.yml scripts/**
 sample/crate-mesh.glb
 examples/night-counter/build.py
-examples/night-counter/counter.glb"
+examples/night-counter/counter.glb
+examples/night-counter/record_booth/**
+.gitattributes"
 
 echo "entry-document link check:"
 for doc in $ENTRY_DOCS; do

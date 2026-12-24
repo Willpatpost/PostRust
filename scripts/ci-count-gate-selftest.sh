@@ -1050,7 +1050,7 @@ else
   failed "test target(s) listed in more than one group: $dups"
 fi
 blk=$(sed -n "/- name: Tests (heavy shard g1 /,/RESULT-LINE MISMATCH/p" "$wf")
-if printf '%s\n' "$blk" | grep -qF -- '--lib --bins' && printf '%s\n' "$blk" | grep -qF -- '--doc'; then
+if grep -qF -- '--lib --bins' <<< "$blk" && grep -qF -- '--doc' <<< "$blk"; then
   note "g1 carries the lib/bins invocation plus the doc-tests leg"
 else
   failed "g1 lost the lib/bins/doc-tests invocation"

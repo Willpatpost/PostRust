@@ -77,8 +77,6 @@ pub(crate) enum RecordedDrawFamily {
     MirrorStatic,
     ShadowStatic,
     PostFullscreen,
-    // Required for the separately owned overlay command-site integration.
-    #[allow(dead_code)]
     Overlay,
 }
 
