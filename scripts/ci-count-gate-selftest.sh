@@ -1046,7 +1046,8 @@ done
 
 # (store-composed-stage-b) store_backed_art joins g2 name-sorted: the groups
 # list 91 -> 92 = the tree enumeration; the target is the only added binary.
-[ "$n" -eq 93 ] && note "the three groups list 93 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 93)"
+# (ci-companion-candidate, 2026-12-25) collision_authoring, gameplay_editor, and play_performance join g1 at the reviewed positions; tree/listed census 93 -> 96. Count pins are measured separately after listing; no projected value is a pin.
+[ "$n" -eq 96 ] && note "the three groups list 96 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 96)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
