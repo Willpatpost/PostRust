@@ -51,14 +51,14 @@ a gated item.
 
 ## Live lanes
 
-**Engine foundations, PR #357 candidate.** [Evidence and remaining work](ENGINE-READINESS.md).
+**Engine foundations, PR #357 merged at `d586dc7c4b542cb24aa002d30074633c5217de64`; continuation active.** [Evidence and remaining work](ENGINE-READINESS.md).
 Play collision snapshots, shadow casters, room routes, P5 segment construction
 and public-command parity are implemented. Mesh shapes, multi-body Play,
 project replay and live streaming remain open. No release sign-off.
 
 | Lane | Item | Branch | PR | Status |
 |---|---|---|---|---|
-| ORBIT and districts | [Desktop evidence and limits](DECISIONS.md#orbit-and-districts) | `ee/marquee-neighbourhood` | [#357](https://github.com/Willpatpost/PostRust/pull/357) | Owner merge after CI. Look up the current review with `gh pr view 357`. |
+| ORBIT and districts | [Desktop evidence and limits](DECISIONS.md#orbit-and-districts) | `ee/marquee-neighbourhood` | [#357](https://github.com/Willpatpost/PostRust/pull/357) | **MERGED at `d586dc7c4b542cb24aa002d30074633c5217de64` (2026-12-24T05:47:41Z)** after 28/28 successful checks at `34b2e4a69c0e3bb0d5cd34b420b38d62b0c9385e`; normal merge parents `5b3bdc9891aca0fc48b9470e9934944bce99ed73` and `34b2e4a…`, tree `12901ba2f2decc6875d8bee124080971d11d0f0a` unchanged. Continuation work requires a new reviewed PR; Will owns subsequent merges. |
 | Desktop graphics | [Marquee](DECISIONS.md#marquee), [Night counter](DECISIONS.md#night-counter-asset-study) and [compact pavement](DECISIONS.md#compact-after-rain-pavement) | `codex/marquee` | #356 | Merged at `5b3bdc9891aca0fc48b9470e9934944bce99ed73` (tree `e4df3e19115985ee6ba968927ed1c892c8d1c856`, `git rev-parse '5b3bdc98^{tree}'` exit 0). |
 | Desktop | Sign safety, release tests and [After Rain](DECISIONS.md#after-rain-and-desktop-review-corrections) | `ee/after-rain-candidate` (includes `ee/desktop-followup-20261221` and `codex/rain-street`) | #351 | **MERGED #351 at `e1d25f8b9742f0a6eb8b1b5f8a0b0137eacc9b27` (2026-12-22, 02:16Z)** — exact head `a4c88b9abe5ea2683eeb4e1945d9f6a36fa76596`; fresh independent review (NANO-3) APPROVE; hosted CI run `50912633772` 28/28 success. The earlier `eb55377a` / `d5851b5e` candidate wording is historical. [Retain failed upload history](DECISIONS.md#failed-upload-history). Broader performance and visual qualification remain separate. |
 | Ten-priority review | [Acceptance criteria and measurements](DECISIONS.md#ten-priorities) | — | #250 | Merged at `4d0fd299` |

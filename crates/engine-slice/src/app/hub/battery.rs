@@ -7230,4 +7230,320 @@ pub(super) mod tests {
         hub.close_project().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn collision_authoring_selected_shared_mesh_is_refused() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Selected Shared Mesh");
+        let mesh = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let registered = state
+                .service
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    crate::app::hub::import::admitted_mesh_envelope(&fs::read(&mesh_path).unwrap()),
+                )
+                .unwrap();
+            let mesh = state
+                .service
+                .create_object("Shared mesh".to_owned(), [2.0, 0.0, 1.0])
+                .unwrap();
+            let definition = state
+                .service
+                .create_definition("Shared Mesh".to_owned(), vec![registered.reference])
+                .unwrap();
+            state
+                .service
+                .set_object_definition(mesh, Some(definition))
+                .unwrap();
+            state.composition.stale = true;
+            mesh
+        };
+        hub.project_press(None, Some(1), None, false);
+        let before = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.held(), mesh);
+            state.service.document().encode()
+        };
+
+        hub.apply(Action::Play);
+
+        let (playing, error, after) = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            (
+                state.play.is_some(),
+                hub.error.clone().unwrap_or_default(),
+                state.service.document().encode(),
+            )
+        };
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            !playing,
+            "a selected render mesh became a Play body: {error}"
+        );
+        assert!(
+            error.contains("StaticMesh") && error.contains(&mesh.to_string()),
+            "the refusal names the mesh kind and object id: {error}"
+        );
+        assert_eq!(after, before, "refusal leaves authored bytes unchanged");
+    }
+
+    #[test]
+    fn collision_authoring_blocked_spawn_preserves_pending_state() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Blocked Entrance");
+        let obstacle = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state.service.move_object(1, [3.0, 0.0, 0.0]).unwrap();
+            state.edit.restore([3.0, 0.0, 0.0]);
+            state.edit.mark_saved();
+            state
+                .service
+                .create_object("Entrance obstacle".to_owned(), [2.0, 0.0, 0.0])
+                .unwrap()
+        };
+        let before = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state
+                .edit
+                .upsert_pending(obstacle, [0.0, 0.0, 2.5], [0.0; 3], [1.0; 3]);
+            (
+                state.service.document().encode(),
+                state.edit.translation(),
+                state.edit.rotation(),
+                state.edit.scale(),
+                state.edit.pending_poses().to_vec(),
+            )
+        };
+
+        hub.apply(Action::Play);
+
+        let (playing, error, after) = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            (
+                state.play.is_some(),
+                hub.error.clone().unwrap_or_default(),
+                (
+                    state.service.document().encode(),
+                    state.edit.translation(),
+                    state.edit.rotation(),
+                    state.edit.scale(),
+                    state.edit.pending_poses().to_vec(),
+                ),
+            )
+        };
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            !playing,
+            "Play started inside the authored obstacle: {error}"
+        );
+        assert!(
+            error.contains("blocked") && error.contains(&obstacle.to_string()),
+            "the refusal names the blocked spawn and object id: {error}"
+        );
+        assert_eq!(
+            after, before,
+            "refusal preserves every working/pending byte"
+        );
+    }
+
+    #[test]
+    fn collision_authoring_selection_difference_and_stop_preserve_authorship() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Selection And Stop");
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let parent = state
+                .service
+                .create_object("Parent".to_owned(), [2.0, 0.0, 0.0])
+                .unwrap();
+            let child = state
+                .service
+                .create_object("Child".to_owned(), [0.0; 3])
+                .unwrap();
+            state
+                .service
+                .set_object_parent(child, Some(parent))
+                .unwrap();
+            state.service.move_object(child, [0.0; 3]).unwrap();
+
+            let registered = state
+                .service
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    crate::app::hub::import::admitted_mesh_envelope(&fs::read(&mesh_path).unwrap()),
+                )
+                .unwrap();
+            let mesh = state
+                .service
+                .create_object("Shared visual".to_owned(), [0.0, 0.0, -2.0])
+                .unwrap();
+            let definition = state
+                .service
+                .create_definition("Shared visual mesh".to_owned(), vec![registered.reference])
+                .unwrap();
+            state
+                .service
+                .set_object_definition(mesh, Some(definition))
+                .unwrap();
+            state.composition.stale = true;
+
+            // A committed parent/child edit and an unsaved independent edit
+            // coexist with the shared-definition artwork.
+            state.edit.restore([0.0, 0.0, 1.0]);
+        }
+        // Selecting the parent stashes object 1's pending edit and makes the
+        // parent the desktop dynamic body; saved derivation still uses object 1.
+        hub.project_press(None, Some(1), None, false);
+        let (saved, before) = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert_eq!(state.edit.held(), 2);
+            assert_eq!(state.edit.pending_translation_of(1), Some([0.0, 0.0, 1.0]));
+            (
+                state.service.derive_saved_play_instance(),
+                (
+                    state.service.document().encode(),
+                    state.edit.translation(),
+                    state.edit.rotation(),
+                    state.edit.scale(),
+                    state.edit.pending_poses().to_vec(),
+                    state.outliner.selected(),
+                ),
+            )
+        };
+
+        hub.apply(Action::Play);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            let play = state.play.as_mut().expect("the valid scene plays");
+            assert_ne!(
+                saved.collision_world().colliders(),
+                play.collision_world().colliders(),
+                "selection and pending pose deliberately change the derived world"
+            );
+            assert_eq!(
+                saved.collision_world().colliders().last().unwrap().min[0],
+                -0.5
+            );
+            assert_eq!(
+                play.collision_world().colliders().last().unwrap().min[0],
+                1.5
+            );
+            for _ in 0..30 {
+                play.frame(
+                    Duration::from_millis(16),
+                    engine_core::MoveIntent::default(),
+                );
+            }
+        }
+        hub.apply(Action::Stop);
+        let after = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            assert!(state.play.is_none());
+            (
+                state.service.document().encode(),
+                state.edit.translation(),
+                state.edit.rotation(),
+                state.edit.scale(),
+                state.edit.pending_poses().to_vec(),
+                state.outliner.selected(),
+            )
+        };
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            after, before,
+            "Stop preserves document and complete editor state"
+        );
+    }
+
+    #[test]
+    fn collision_authoring_ca002_pending_scale_is_refused() {
+        let root = scratch_root();
+        let (_project, mut hub) = p0e2_fresh_project(&root, "Pending Scale");
+        let obstacle = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state.service.move_object(1, [3.0, 0.0, 0.0]).unwrap();
+            state.edit.restore([3.0, 0.0, 0.0]);
+            state.edit.mark_saved();
+            state
+                .service
+                .create_object("Scaled obstacle".to_owned(), [2.0, 0.0, 0.0])
+                .unwrap()
+        };
+        let before = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the project stays open");
+            };
+            state
+                .edit
+                .upsert_pending(obstacle, [2.0, 0.0, 0.0], [0.0; 3], [2.0, 1.0, 1.0]);
+            (
+                state.service.document().encode(),
+                state.edit.translation(),
+                state.edit.rotation(),
+                state.edit.scale(),
+                state.edit.pending_poses().to_vec(),
+            )
+        };
+
+        hub.apply(Action::Play);
+
+        let (playing, error, after) = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the project stays open");
+            };
+            (
+                state.play.is_some(),
+                hub.error.clone().unwrap_or_default(),
+                (
+                    state.service.document().encode(),
+                    state.edit.translation(),
+                    state.edit.rotation(),
+                    state.edit.scale(),
+                    state.edit.pending_poses().to_vec(),
+                ),
+            )
+        };
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(
+            !playing,
+            "checked Play accepted a pending non-identity scale"
+        );
+        assert!(
+            error.contains("scale") && error.contains(&obstacle.to_string()),
+            "the transform refusal names the field and object id: {error}"
+        );
+        assert_eq!(after, before, "transform refusal preserves pending state");
+    }
 }

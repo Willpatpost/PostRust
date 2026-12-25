@@ -515,7 +515,9 @@ n=$(grep -c 'expected_results=' "$wf")
 # g3 260/7/20 unchanged. Aggregate passed 2225 -> 2227 and ignored 9 -> 11;
 # result, heavy-sum, and census families unchanged.
 # ORBIT: 816 + 935 + 498, with 14 renderer ignores and 13 summaries.
-aggregate_passed=2249
+# Foundations final-clamp increment de5b51ec: composed Linux core actual 817/3/26
+# (exit 0), so the Linux shard sums are 2250/17/53. Other platforms are not inferred.
+aggregate_passed=2250
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -550,7 +552,7 @@ aggregate_ignored=17
 # + renderer 1); the companion literal advanced in step — the lease law.
 # (deauth combined repair, 2026-12-19) The core shard's ignored +1: 2 -> 3.
 # (rb hop completion) the result-line aggregate follows the renderer pin 9->10 (the new residency_history binary adds one result line): 25 + 14 + 10 = 49.
-aggregate_results=52
+aggregate_results=53
 shard_sum_p=0
 shard_sum_i=0
 shard_sum_r=0
@@ -651,10 +653,12 @@ for lit in 'INPUT-MATH LEG COUNT MISMATCH: $legs != 6' 'INPUT-MATH PROTOCOL LEGS
   else failed "the E8 CI-leg literal ABSENT from the workflow: $lit"; fi
 done
 # (inputdet, 2026-12-18) The editor input-determinism witnesses +9: Darwin 736 -> 745 (MEASURED at 9ee202ef).
-for lit in 'expected=745' 'expected_ignored=2' 'expected_results=18'; do
+# Hosted run 51599633823 job 159484936250 measured Darwin core 746/2/19 at
+# 4ae1ddd2; the log is preserved and no value is inferred from Linux.
+for lit in 'expected=746' 'expected_ignored=2' 'expected_results=19'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 745/2/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 746/2/19 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 # COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
@@ -1042,7 +1046,8 @@ done
 
 # (store-composed-stage-b) store_backed_art joins g2 name-sorted: the groups
 # list 91 -> 92 = the tree enumeration; the target is the only added binary.
-[ "$n" -eq 93 ] && note "the three groups list 93 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 93)"
+# (ci-companion-candidate, 2026-12-25) collision_authoring, gameplay_editor, and play_performance join g1 at the reviewed positions; tree/listed census 93 -> 96. Count pins are measured separately after listing; no projected value is a pin.
+[ "$n" -eq 96 ] && note "the three groups list 96 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 96)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"

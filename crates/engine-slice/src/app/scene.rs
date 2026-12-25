@@ -614,6 +614,103 @@ impl AssetKind {
     }
 }
 
+/// A derived collision role for one object in the current Play session.
+/// This is presentation/derivation policy only, not a persisted authoring
+/// field or a new collision-format contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PlayCollisionRole {
+    /// The session's single dynamic unit crate.
+    DynamicBox,
+    /// A frozen static unit box in the player and dynamics worlds.
+    StaticBox,
+    /// Rendered artwork with no collision contribution.
+    VisualOnly,
+}
+
+/// Classify one object using the current format's explicit asset identities.
+/// Static meshes remain visual-only unless selected, which is refused rather
+/// than silently turning artwork into the dynamic crate. Skinned meshes have
+/// no supported proxy semantics and are refused wherever they appear. Cooked
+/// textures are material data and do not affect the object's box role.
+pub(in crate::app) fn play_collision_role(
+    document: &SceneDocument,
+    object: &SceneObject,
+    held: u64,
+) -> Result<PlayCollisionRole, String> {
+    let shared = object
+        .definition
+        .and_then(|id| document.definition_with(id));
+    let mut static_mesh = false;
+    let mut skinned_mesh = false;
+    for asset in object
+        .assets
+        .iter()
+        .chain(shared.into_iter().flat_map(|definition| &definition.assets))
+    {
+        match asset.kind {
+            AssetKind::StaticMesh => static_mesh = true,
+            AssetKind::SkinnedMesh => skinned_mesh = true,
+            AssetKind::CookedTexture => {}
+        }
+    }
+    if skinned_mesh {
+        return Err(format!(
+            "object {} ({}) uses SkinnedMesh, which has no authored collision shape; detach it from the Play scene",
+            object.id, object.name
+        ));
+    }
+    if object.id == held {
+        if static_mesh {
+            return Err(format!(
+                "object {} ({}) is a StaticMesh with no authored collision shape; select an assetless box object before Play",
+                object.id, object.name
+            ));
+        }
+        return Ok(PlayCollisionRole::DynamicBox);
+    }
+    if static_mesh {
+        Ok(PlayCollisionRole::VisualOnly)
+    } else {
+        Ok(PlayCollisionRole::StaticBox)
+    }
+}
+
+/// Validate one effective local transform for the NEW checked Play API.
+/// Every object, and therefore every ancestor, is checked by the caller.
+/// Non-identity rotation or scale is refused with the object's identity rather
+/// than being represented by an implied unit AABB. Legacy public derivation is
+/// unchanged and its unit-AABB fallback is explicitly unsupported, not full TRS.
+pub(in crate::app) fn validate_play_translation_only(
+    object: &SceneObject,
+    effective: ([f32; 3], [f32; 3], [f32; 3]),
+) -> Result<(), String> {
+    let (translation, rotation, scale) = effective;
+    if translation
+        .iter()
+        .chain(rotation.iter())
+        .chain(scale.iter())
+        .any(|value| !value.is_finite())
+    {
+        return Err(format!(
+            "object {} ({}) has a non-finite Play transform",
+            object.id, object.name
+        ));
+    }
+    if !rotation_is_identity(&rotation) {
+        return Err(format!(
+            "object {} ({}) has unsupported rotation {:?}; checked Play supports translation only",
+            object.id, object.name, rotation
+        ));
+    }
+    if !scale_is_identity(&scale) {
+        return Err(format!(
+            "object {} ({}) has unsupported scale {:?}; checked Play supports translation only",
+            object.id, object.name, scale
+        ));
+    }
+    Ok(())
+}
+
 /// One asset reference the versioned authored scene records: the
 /// asset's content identity — the EXISTING content `Hash` the
 /// persistence store already mints (SHA-256 over the admitted

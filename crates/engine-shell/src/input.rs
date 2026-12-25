@@ -723,6 +723,70 @@ impl InputState {
     }
 }
 
+/// One relative-pointer capture transition for an embedding consumer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureTransition {
+    /// The requested capture state did not change.
+    Unchanged,
+    /// Relative-pointer capture was requested.
+    Captured,
+    /// Relative-pointer capture was released.
+    Released,
+}
+
+/// Capture state shared by input consumers that need explicit focus transitions.
+///
+/// The caller supplies the final focused state for the current event batch, so
+/// opposite focus events in one batch cannot be reordered by this type.
+#[derive(Debug, Clone, Copy)]
+pub struct RelativeCapture {
+    focused: bool,
+    captured: bool,
+}
+
+impl Default for RelativeCapture {
+    fn default() -> Self {
+        Self {
+            focused: true,
+            captured: false,
+        }
+    }
+}
+
+impl RelativeCapture {
+    /// Computes the next transition from the consumer's active state, the final
+    /// focused state for this event batch, and the persistent minimized state.
+    /// Capture is requested only while active, focused, and not minimized.
+    pub fn update(
+        &mut self,
+        active: bool,
+        focused: bool,
+        snapshot: &InputSnapshot,
+    ) -> CaptureTransition {
+        self.focused = focused;
+        let requested = active && focused && !snapshot.window_minimized;
+        if requested == self.captured {
+            return CaptureTransition::Unchanged;
+        }
+        self.captured = requested;
+        if requested {
+            CaptureTransition::Captured
+        } else {
+            CaptureTransition::Released
+        }
+    }
+
+    /// The final focused state supplied to the most recent update.
+    pub const fn focused(&self) -> bool {
+        self.focused
+    }
+
+    /// The currently requested relative-pointer capture state.
+    pub const fn captured(&self) -> bool {
+        self.captured
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
