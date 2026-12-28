@@ -1,6 +1,6 @@
 // The bloom chain shader (Era-1 package 6 — see
 // docs/CYCLE6-ERA1-BRIEF.md) — the post.rs chain mirrored
-// term-for-term: the bright-passed 2×2 box downsample to the 1/4
+// term-for-term: the centre or full-coverage downsample to the 1/4
 // mip, then the separable [1,4,6,4,1]/16 blur. The composite
 // (tonemap + the bloom add-back) lives in post.wgsl, unchanged
 // from the scaffold.
@@ -96,6 +96,49 @@ fn fs_bright(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     // Fixed order: ((a + b) + c) + d, then the 0.25 scale.
     let avg = (a + b + c + d) * 0.25;
     return vec4<f32>(bright_pass(avg.r), bright_pass(avg.g), bright_pass(avg.b), 1.0);
+}
+
+// Measure intervals in units of 1/mip_size of a scene pixel. A mip cell
+// spans exactly scene_size units, even when the drawable has a remainder.
+// Keeping boundaries integral prevents dropped or doubled edge samples.
+fn coverage_weight(i: i32, scale: i32, lo: i32, hi: i32) -> f32 {
+    let overlap = min((i + 1) * scale, hi) - max(i * scale, lo);
+    let span = hi - lo;
+    return f32(overlap) / f32(span);
+}
+
+// The floor-sized mip leaves at most three scene pixels per axis.
+// Divide the accumulated remainder by scale with two integer comparisons
+// (the quotient is 0, 1 or 2). For sub-four sizes the only cell is zero.
+fn first_offset(remainder: i32, scale: i32) -> i32 {
+    return select(0, 1, remainder >= scale) + select(0, 1, remainder >= scale * 2);
+}
+
+// Threshold before reduction so a narrow emitter survives motion through
+// every phase of the downsample grid. The largest footprint is 7x7 (7x7
+// scene, 1x1 mip). A multiple of four needs exactly 4x4 source reads.
+@fragment
+fn fs_coverage(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let size = vec2<i32>(textureDimensions(src_tex));
+    let scale = max(vec2<i32>(vec2<f32>(size) * 0.25), vec2<i32>(1, 1));
+    let cell = frag_texel(frag);
+    let base = cell * 4;
+    // Local coordinates keep even very wide drawables in integer range.
+    let lo = cell * (size - scale * 4);
+    let hi = lo + size;
+    let first_x = first_offset(lo.x, scale.x);
+    let first_y = first_offset(lo.y, scale.y);
+    var sum = vec3<f32>(0.0, 0.0, 0.0);
+    for (var y = first_y; y * scale.y < hi.y; y = y + 1) {
+        var row = vec3<f32>(0.0, 0.0, 0.0);
+        for (var x = first_x; x * scale.x < hi.x; x = x + 1) {
+            let v = textureLoad(src_tex, base + vec2<i32>(x, y), 0).rgb;
+            let bright = vec3<f32>(bright_pass(v.r), bright_pass(v.g), bright_pass(v.b));
+            row = row + bright * coverage_weight(x, scale.x, lo.x, hi.x);
+        }
+        sum = sum + row * coverage_weight(y, scale.y, lo.y, hi.y);
+    }
+    return vec4<f32>(sum, 1.0);
 }
 
 @fragment

@@ -37,7 +37,8 @@
 use engine_core::ripple::{RippleField, RipplePolicy};
 use engine_renderer::RendererError;
 use engine_renderer::post::{
-    bloom_at_pixel, bloom_mip_from_hdr, bright_pass, post_pixel, tonemap, tonemap_rgb,
+    BloomFilter, PostFilter, PostFilters, bloom_at_pixel, bloom_mip_from_hdr,
+    bloom_mip_with_filter, bright_pass, post_pixel, tonemap, tonemap_rgb,
 };
 use engine_renderer::shadows::ShadowBias;
 use engine_renderer::sky::{atmosphere_at, sky_color};
@@ -1080,38 +1081,81 @@ fn post_discriminator_asymmetric_disc_and_bloom_lift() {
          the disc center off-center ({cx_pct:.2}, {cy_pct:.2}), bloom ring lifted ≥2/255"
     );
 
-    // Reuse the exact odd-sized reference. Only the HDR input to
-    // composition changes. Bloom is still computed from the native scene.
+    // Keep the odd drawable and off-axis camera for both filters.
     drop(renderer);
-    let mut smooth = Renderer::new_with_post_filter(
-        app.window(),
-        RenderConfig {
-            validation: ValidationPreference::On,
+    let capture = |filters, sky_frame| {
+        let mut variant = Renderer::new_with_post_filters(
+            app.window(),
+            RenderConfig {
+                validation: ValidationPreference::On,
+                ..Default::default()
+            },
+            filters,
+        )
+        .unwrap();
+        engine_slice::corner_scene::attach_corner_scene(&mut variant).unwrap();
+        variant.request_frame_capture().unwrap();
+        assert!(
+            variant
+                .submit_frame(corner_submission(
+                    &matrix,
+                    high_eye,
+                    day_preset(),
+                    None,
+                    corner_bounds(),
+                    None,
+                    sky_frame,
+                    true,
+                    None,
+                    size
+                ))
+                .unwrap()
+                .presented
+        );
+        let frame = variant.take_frame_capture().unwrap().unwrap();
+        assert_eq!(variant.stats().validation_errors, 0);
+        frame
+    };
+    let filtered = capture(
+        PostFilters {
+            scene: PostFilter::SmoothEdges,
             ..Default::default()
         },
-        engine_renderer::post::PostFilter::SmoothEdges,
-    )
-    .unwrap();
-    engine_slice::corner_scene::attach_corner_scene(&mut smooth).unwrap();
-    smooth.request_frame_capture().unwrap();
-    assert!(
-        smooth
-            .submit_frame(corner_submission(
-                &matrix,
-                high_eye,
-                day_preset(),
-                None,
-                corner_bounds(),
-                None,
-                sky_frame,
-                true,
-                None,
-                size
-            ))
-            .unwrap()
-            .presented
+        sky_frame,
     );
-    let filtered = smooth.take_frame_capture().unwrap().unwrap();
+
+    // The daylight background masks small differences after display transfer.
+    // Isolate the bright disc over dark sky, with a sub-threshold blue channel.
+    let beacon = engine_renderer::sky::SkyPalette {
+        horizon: [0.01; 3],
+        zenith: [0.01; 3],
+        disc: [1.99, 1.5, 0.75],
+    };
+    let beacon_frame = Some(SkyFrame {
+        palette: beacon,
+        disc_dir: sun_dir,
+    });
+    let central = capture(PostFilters::default(), beacon_frame);
+    let covered = capture(
+        PostFilters {
+            bloom: BloomFilter::Coverage,
+            ..Default::default()
+        },
+        beacon_frame,
+    );
+    let beacon_hdr: Vec<_> = (0..size.1)
+        .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            sky_color(
+                pixel_ray_aspected(forward, right, up, x, y, size),
+                &beacon,
+                sun_dir,
+            )
+        })
+        .collect();
+    let coverage_mip = bloom_mip_with_filter(&beacon_hdr, size, BloomFilter::Coverage);
+    let mut coverage_discriminators = 0;
+    let mut coverage_worst = 0;
     let mut discriminators = 0;
     let mut worst = 0;
     for y in 0..size.1 {
@@ -1135,25 +1179,41 @@ fn post_discriminator_asymmetric_disc_and_bloom_lift() {
             let expected = quantized(presentation_encoded(post_pixel(input, bloom)));
             let pixel = filtered.pixel_rgba(x, y);
             let original = posted.pixel_rgba(x, y);
-            let error = |actual: [u8; 4]| {
+            let error = |expected: [u8; 3], actual: [u8; 4]| {
                 (0..3)
                     .map(|i| expected[i].abs_diff(actual[i]))
                     .max()
                     .unwrap()
             };
-            worst = worst.max(error(pixel));
+            worst = worst.max(error(expected, pixel));
             assert!(
-                error(pixel) <= TOLERANCE,
+                error(expected, pixel) <= TOLERANCE,
                 "smooth ({x},{y}) expected {expected:?}, got {pixel:?}"
             );
-            discriminators += usize::from(error(original) > TOLERANCE);
+            discriminators += usize::from(error(expected, original) > TOLERANCE);
+
+            let full = bloom_at_pixel(&coverage_mip, size, (x, y));
+            let source = beacon_hdr[(y * size.0 + x) as usize];
+            let expected = quantized(presentation_encoded(post_pixel(source, full)));
+            let pixel = covered.pixel_rgba(x, y);
+            coverage_worst = coverage_worst.max(error(expected, pixel));
+            assert!(
+                error(expected, pixel) <= TOLERANCE,
+                "coverage ({x},{y}) expected {expected:?}, got {pixel:?}"
+            );
+            coverage_discriminators +=
+                usize::from(error(expected, central.pixel_rgba(x, y)) > TOLERANCE);
         }
     }
     assert!(
         discriminators > 0,
         "the native path must fail the filtered oracle"
     );
-    assert_eq!(smooth.stats().validation_errors, 0);
+    assert!(
+        coverage_discriminators > 0,
+        "centre samples must fail the coverage oracle"
+    );
+    println!("coverage sky discriminators={coverage_discriminators} worst={coverage_worst}/255");
     println!("smooth sky discriminators={discriminators} worst={worst}/255");
 }
 

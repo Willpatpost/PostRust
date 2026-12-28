@@ -2,7 +2,7 @@
 //! Fixed forward stops keep the far plane perpendicular to Z in both
 //! camera and mirror. This is not a free-camera streaming policy.
 use super::{Instant, Path, Renderer, ShellApp, View, capture_district, project, save};
-use engine_renderer::{ValidationPreference, post::PostFilter};
+use engine_renderer::ValidationPreference;
 use engine_slice::app::ProjectService;
 use std::ops::Range;
 
@@ -72,7 +72,7 @@ pub fn run(app: &mut ShellApp, root: &Path, rows: usize, objects: &[u64]) -> Res
             + scene.indexed.as_ref().unwrap().stream.byte_len() as u64;
         let attach = Instant::now();
         let mut renderer =
-            crate::open_renderer(app, ValidationPreference::On, scene, PostFilter::Native)?;
+            crate::open_renderer(app, ValidationPreference::On, scene, Default::default())?;
         let init_attach_us = attach.elapsed().as_micros();
         let draw = Instant::now();
         let image = capture_district(app, &mut renderer, pose(row))?;

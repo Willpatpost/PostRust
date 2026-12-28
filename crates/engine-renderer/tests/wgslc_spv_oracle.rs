@@ -3,10 +3,10 @@
 //!
 //! For every module build.rs emits, engine-wgslc emits it TWICE — the
 //! bytes must be identical (the determinism proof) — and the SHA-256
-//! digest must equal the recorded pin. The original twenty use naga-emitted
+//! digest must equal the recorded pin. Nineteen unchanged modules use naga-emitted
 //! build outputs at main `f16d55d3` (the E6-4 qualification proved the
 //! emitter byte-identical to the pinned naga 29.0.4's spv-out for the
-//! original corpus). The two smooth variants use engine-wgslc pins,
+//! original corpus). The coverage bloom module and both smooth variants use engine-wgslc pins,
 //! measured separately with spirv-val and physical presentation checks.
 //!
 //! (depelim E-6, phase E6-5) naga is REMOVED from the dependency
@@ -134,7 +134,7 @@ const PIN_DIGESTS: &[(&str, &str)] = &[
     ),
     (
         "bloom.wgsl",
-        "24228ea26c785da4ec5feff2562b8eacb6afe2b285902a10fd992dd11ad38a8b",
+        "bc89f33815f19a75ac0bbcf9f7c02c4eb774b56345c952681ce8da27d376f717",
     ),
     (
         "ground_reflect.wgsl",

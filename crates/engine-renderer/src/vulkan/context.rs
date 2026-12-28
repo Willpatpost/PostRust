@@ -84,7 +84,7 @@ pub(crate) enum RecordedDrawFamily {
 
 /// Core Vulkan objects. Created once; destroyed once in `destroy`.
 pub(crate) struct VulkanContext {
-    pub(crate) post_filter: crate::post::PostFilter,
+    pub(crate) post_filters: crate::post::PostFilters,
     // Load-bearing lifetime field (never read — the dead_code allow
     // is exactly this contract): the hand-rolled FFI entry owns the
     // loaded Vulkan loader (the `LibraryHandle` — its Drop closes the
@@ -435,7 +435,7 @@ impl VulkanContext {
         window: &SdlWindow,
         atlas: &crate::glyph_atlas::GlyphAtlas,
         config: &RenderConfig,
-        post_filter: crate::post::PostFilter,
+        post_filters: crate::post::PostFilters,
     ) -> Result<(VulkanContext, bool, bool), RendererError> {
         // The loader acquisition is one module's concern (the P2
         // ruling): both loader entry points — the hand-rolled FFI entry
@@ -1061,7 +1061,7 @@ impl VulkanContext {
             texture_staging_tail_bytes: Cell::new(0),
             staging: RefCell::new(StagingPool::new()),
             quarantined_scenes: Vec::new(),
-            post_filter,
+            post_filters,
             last_release_idle_failure: None,
             residency: match config.residency {
                 crate::residency::ResidencyPreference::Off => None,

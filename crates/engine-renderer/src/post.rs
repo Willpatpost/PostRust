@@ -1,16 +1,8 @@
-//! The post-processing deterministic core (the Era-1 scaffold — see
-//! `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable at
-//! `ba46501`): the tonemap curve and the bloom
-//! kernel, both pure fixed-order arithmetic. The post pass renders
-//! the scene to an offscreen HDR-capable target, then the shader
-//! mirrors these equations over it before presentation (the
-//! implementer wires the render-target chain — the architectural
-//! step this package exists for).
-//!
-//! DETERMINISM CONTRACT: the ACES-approximation tonemap is the
-//! Narkowicz rational polynomial (pure arithmetic, no libm); the
-//! bloom kernel is a fixed separable 5-tap Gaussian written as
-//! literal constants (never a runtime `exp`).
+//! Fixed-order CPU references for the HDR bright pass, separable bloom
+//! blur and ACES approximation. Renderer pipelines select the matching
+//! shader entry points once at construction.
+
+mod coverage;
 
 /// Spatial filter for the HDR scene before bloom composition and display
 /// transfer. Selected once at construction. Postless frames bypass it.
@@ -22,6 +14,24 @@ pub enum PostFilter {
     /// Blend a cross of five samples at high-contrast diagonal steps.
     /// Can soften fine details. Uses no previous frames or motion vectors.
     SmoothEdges,
+}
+
+/// How the HDR bright pass reduces the scene to the quarter-resolution mip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BloomFilter {
+    /// Threshold the average of the four central samples.
+    #[default]
+    Centre,
+    /// Threshold each source pixel first, then integrate over the entire cell.
+    /// Preserves thin lights at the cost of more scene reads.
+    Coverage,
+}
+
+/// Independent choices for the two HDR stages, fixed at pipeline creation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PostFilters {
+    pub scene: PostFilter,
+    pub bloom: BloomFilter,
 }
 
 /// The ACES approximation (Narkowicz 2015): a rational curve
@@ -208,10 +218,23 @@ pub fn blur_texel(
 /// then the vertical blur pass over THAT — the exact pass order
 /// the GPU chain records (bright → blur H → blur V).
 pub fn bloom_mip_from_hdr(hdr: &[[f32; 3]], scene_extent: (u32, u32)) -> Vec<[f32; 3]> {
+    bloom_mip_with_filter(hdr, scene_extent, BloomFilter::Centre)
+}
+
+/// CPU reference for the selected bright pass followed by the shared blur.
+/// The input is a nonempty row-major HDR image of the given extent.
+pub fn bloom_mip_with_filter(
+    hdr: &[[f32; 3]],
+    scene_extent: (u32, u32),
+    filter: BloomFilter,
+) -> Vec<[f32; 3]> {
     let mip_extent = bloom_extent(scene_extent);
     let bright = (0..mip_extent.1)
         .flat_map(|y| (0..mip_extent.0).map(move |x| (x, y)))
-        .map(|(x, y)| bright_pass_rgb(downsample_texel(hdr, scene_extent, (x, y))))
+        .map(|cell| match filter {
+            BloomFilter::Centre => bright_pass_rgb(downsample_texel(hdr, scene_extent, cell)),
+            BloomFilter::Coverage => coverage::bright_texel(hdr, scene_extent, cell),
+        })
         .collect::<Vec<_>>();
     let blurred_h = (0..mip_extent.1)
         .flat_map(|y| (0..mip_extent.0).map(move |x| (x, y)))
@@ -225,7 +248,8 @@ pub fn bloom_mip_from_hdr(hdr: &[[f32; 3]], scene_extent: (u32, u32)) -> Vec<[f3
 
 /// The bloom mip's BILINEAR value at one scene pixel — the post
 /// pass's upsample (`textureSample` with a linear, CLAMP_TO_EDGE
-/// sampler; post.wgsl's `bloom_mip` fetch). The weights are the
+/// sampler). Use the actual mip/scene ratio on each axis. For scene
+/// dimensions divisible by four the weights are the
 /// exact f32 fractions of the 1/4-res grid: a pixel's mip
 /// coordinate is `(pixel + 0.5) / 4 − 0.5`, so the fractional part
 /// is always one of {0.125, 0.375, 0.625, 0.875} (exact in f32,

@@ -740,7 +740,8 @@ jobs:
           # Renderer passed 474 -> 476 and ignored 6 -> 8; results unchanged.
           # Historical ORBIT desktop debug and release pin: 498/14/13 including recorder, scaling and command sites.
           # (final-ci-pins, 2026-12-24 EST) MEASURED renderer release 499/13 on the locked Linux matrix and hosted run 51726487716 on Ubuntu (job 159905241546) and Windows (job 159905241702); occurrence counts match both echoes. This job matrix has no macOS release leg.
-          expected=499
+          # Three coverage bloom tests. Debug and release both measured 502/14/13 on macOS.
+          expected=502
           expected_results=13
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2356,7 +2357,8 @@ jobs:
           # 476 passed / 8 ignored / 10 result lines, exit 0.
           # Historical ORBIT desktop debug and release pin: 498/14/13 including recorder, scaling and command sites.
           # (final-ci-pins, 2026-12-24 EST) MEASURED renderer shard 499/14/13 on the locked Linux matrix and hosted run 51726487716 on Ubuntu (job 159905242019), Windows (job 159905242245), and macOS (job 159905242130). All occurrence counts match; platform uniformity rests on those direct records.
-          expected=499
+          # Three coverage bloom tests. Debug and release both measured 502/14/13 on macOS.
+          expected=502
           # One explicit Vulkan draw of the legacy overlay pair. Desktop
           # cargo test -p engine-renderer measured 465 passed, 1 ignored, 9 summaries.
           expected_ignored=14
