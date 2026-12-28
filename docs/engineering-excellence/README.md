@@ -30,6 +30,13 @@ also preserves the historical setup and orchestration instructions.
 | How do we qualify a build? | [Portable distribution](ALPHA-PORTABLE.md) and [hardware checklist](ALPHA-PORTABLE.md#windows-and-gpu-checklist) |
 | How do I use the editor? | [Editor roadmap](../EDITOR-ROADMAP.md) and [user guides](../README.md) |
 
+## Foundations review
+
+[Checked Play and routing](ENGINE-READINESS.md#checked-play-and-routing) covers
+the saved-project contract, focus handling, and reproducible CPU measurements.
+[Decision record](DECISIONS.md#checked-play-consumers) explains the compatibility
+boundary. Use the [local commands](../../README.md#running) for macOS SDL isolation.
+
 ## Package DAG
 
 The [audit evidence](DECISIONS.md#ten-priorities) records the workspace graph

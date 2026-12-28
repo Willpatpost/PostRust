@@ -5,7 +5,53 @@ crates, plus focused runs below. A subsystem can have good unit coverage
 and still be missing from an authored game. No claim of release readiness,
 open-world scale, frame rate on a hardware tier, or complete human QA.
 
-## Where things work
+## Checked Play and routing
+
+[PR #358](https://github.com/Willpatpost/PostRust/pull/358) continues the
+baseline below. In `--app route`, the first saved object is the moving
+box. The editor uses the selected box and current edits. Both validate
+translation-only transforms, object roles, room bounds and spawn clearance.
+A non-selected static mesh is visual only. A held mesh or a skinned mesh
+refuses Play. Moving the starter crate to X = 8 reproduces the room-bound
+refusal. Move it back into the room to resume route queries. Invalid scenes
+exit 1 with an error on stderr. Valid but unreachable goals return JSON.
+
+In the desktop hub, pause, focus loss, minimize and a file picker release
+relative mouse capture. Running Play can reacquire it once the window is
+focused and restored. The automated cases exercise event ordering and
+state transitions. Physical pointer and GPU checks remain open.
+
+### Local verification
+
+macOS ARM64, Rust 1.99.1, revision `22bcfedc8b434c49c64d531b368f2268ed58d44e`,
+tree `abef23d2767d14fe034b0e0eb6bc09244b2fc644`. Each command exited 0.
+The release runs used four build jobs with incremental compilation disabled.
+Other tests ran concurrently on this host. The times describe these runs
+only. Each CPU row uses 101 samples, the median and nearest-rank p99.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+bash scripts/ci-count-gate-selftest.sh
+bash scripts/ci-docs-gate.sh
+bash scripts/dep-census.sh
+cargo test --locked --release -p engine-slice --lib app::hub:: -- --nocapture --test-threads=1
+cargo test --locked --release -p engine-slice --test play_performance -- --nocapture --test-threads=1
+```
+
+| Workload | Scope | Median (ns) | p99 (ns) | Allocation calls across 101 samples |
+| --- | --- | ---: | ---: | ---: |
+| checked-wide-128 | Saved Play startup, 128 objects | 33,917 | 44,583 | 23,634 |
+| checked-deep-032 | Saved Play startup, 32 nested objects | 17,041 | 17,917 | 1,313 |
+| pushed-body | Warm live box emission, 36 vertices | 84 | 125 | 0 |
+| pending-hierarchy | Warm live box emission, 108 vertices | 375 | 458 | 0 |
+
+Checked session observations include collision geometry, dynamics, player
+state and traces. The test compares bytes with the legacy session on the
+same valid layout. The hub compares every vertex byte with rebuilt boxes.
+The latter timing excludes simulation, HUD, GPU submission and presentation.
+
+## Where things work at the PR #357 baseline
 
 | Area | Working surface and evidence to inspect | Production gap or next acceptance |
 | --- | --- | --- |

@@ -1,4 +1,16 @@
-# PostRust Foundations — comprehensive WIP review and gate report
+# PostRust Foundations review
+
+The [current implementation and measurements](docs/engineering-excellence/ENGINE-READINESS.md#checked-play-and-routing)
+and [decision record](docs/engineering-excellence/DECISIONS.md#checked-play-consumers)
+cover the follow-up to the snapshot below on [PR #358](https://github.com/Willpatpost/PostRust/pull/358).
+
+The report below is frozen at [the December 24 snapshot](https://github.com/Willpatpost/PostRust/blob/97ceb77faded919a3f42e9a4df34a89592acf134/WIP-REVIEW-REPORT.md).
+Its checkout instructions, missing targets and failed count gate describe that snapshot.
+The subsequent [hosted run](https://github.com/Willpatpost/PostRust/actions/runs/52022214082)
+passed all 28 jobs at `62511a10` (tree `d2860777f810ae857218b8135a180a0ff4bf3956`).
+Use the PR checks for later revisions. Hardware qualification and merge approval remain separate.
+
+## Historical review and gate report
 
 Snapshot prepared: 2026-12-24T20:28:09Z
 Branch intended for inspection: `ee/foundations-wip`
