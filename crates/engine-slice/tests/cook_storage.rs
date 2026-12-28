@@ -32,10 +32,10 @@
 //! a TAMPERED asset file refuses typed while the drawn scene keeps
 //! drawing the last good byte-exactly, and the healed file reloads.
 //!
-//! This binary needs presentation for the renderer's cook types. Only
-//! the explicitly ignored case requires a drawable.
+//! The renderer supplies the cook types and SQLite supplies the project
+//! store and backup APIs. Only the ignored cases require a drawable.
 
-#![cfg(feature = "presentation")]
+#![cfg(all(feature = "presentation", feature = "sqlite"))]
 
 use std::fs;
 use std::path::{Path, PathBuf};

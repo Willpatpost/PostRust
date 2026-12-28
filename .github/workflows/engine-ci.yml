@@ -1597,15 +1597,14 @@ jobs:
         run: |
           set -o pipefail
           cargo clippy -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings
-      # With presentation enabled and SQLite off, lint the library and
-      # binaries. The local all-target check also compiles integration
-      # targets in this configuration. This step emits no test counts.
+      # Include integration targets so imports of SQLite-only project
+      # services cannot break the presentation-only build unnoticed.
       - name: Clippy on the presentation-without-sqlite composition (SHELL-15 seat — presentation on, sqlite off)
         if: matrix.leg == 'slice'
         shell: bash
         run: |
           set -o pipefail
-          cargo clippy -p engine-slice --no-default-features --features presentation --lib --bins -- -D warnings
+          cargo clippy --locked -p engine-slice --no-default-features --features presentation --all-targets -- -D warnings
       # (dec2 #163 seats, 2026-12-04 — the owner night relay's
       # residuals wave, first item) The composition matrix's
       # missing TEST leg: the clippy seat above proves the
