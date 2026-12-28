@@ -26,7 +26,14 @@ folded before every landing; the `engine-ci.yml` pen order for pin
 companions stands; rulings arrive as commits on main — pull before acting on
 a gated item.
 
-## Coverage bloom candidate
+## Marquee street candidate
+
+Based on #361 (`7845514a`). [Marquee street](DECISIONS.md#marquee-street)
+records the free look controls, fixed contact geometry, pavement lighting,
+4K evidence and the open MoltenVK comparison. The changes live in
+`crates/engine-slice/examples/night_market`.
+
+## Coverage bloom
 
 Based on #360 (`87d87aa0`). [Coverage bloom](DECISIONS.md#coverage-bloom)
 records the optional After Rain filter, shader and test pins, capture
