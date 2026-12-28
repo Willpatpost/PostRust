@@ -26,10 +26,16 @@ folded before every landing; the `engine-ci.yml` pen order for pin
 companions stands; rulings arrive as commits on main — pull before acting on
 a gated item.
 
+## Coverage bloom candidate
+
+Based on #360 (`87d87aa0`). [Coverage bloom](DECISIONS.md#coverage-bloom)
+records the optional After Rain filter, shader and test pins, capture
+comparisons and device timings. Existing projects keep centre sampling.
+
 ## Current status — 2026-12-28 (main `5e58d811`)
 
-- Current HEAD is the PR **#359** merge `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`), with parents `f59c8c67` (#358) and `d02207bc`. Git ancestry checks confirm #357, #358, `04d3ebf4`, and `86de0172` are ancestors of this HEAD.
-- E-6 is **complete**: #291 merged at `40c77918`, naga is removed, and `bash scripts/dep-census.sh` re-measured **4/4/0/12/18** at current main on 2026-12-28. The completion record is in [DECISIONS](DECISIONS.md#e-6-completion--the-hand-rolled-wgsl-shader-compiler-naga-deleted-2026-12-18-the-arc-e60e65-merged-40c77918-the-98th-landing) and [FUTURE-SCRIPTING-AND-DEPS](FUTURE-SCRIPTING-AND-DEPS.md#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918).
+- The PR **#359** baseline is merge `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`), with parents `f59c8c67` (#358) and `d02207bc`. Git ancestry checks confirm #357, #358, `04d3ebf4`, and `86de0172` are ancestors of this HEAD.
+- E-6 is **complete**: #291 merged at `40c77918`, naga is removed, and `bash scripts/dep-census.sh` re-measured **4/4/0/12/18** at #359 on 2026-12-28. The completion record is in [DECISIONS](DECISIONS.md#e-6-completion--the-hand-rolled-wgsl-shader-compiler-naga-deleted-2026-12-18-the-arc-e60e65-merged-40c77918-the-98th-landing) and [FUTURE-SCRIPTING-AND-DEPS](FUTURE-SCRIPTING-AND-DEPS.md#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918).
 - Ordinary attach selects `PerMaterialSamplers` (#332); PRCOOK02 is the experimental cooked format. The accepted AliasFlood bound is 64 total loose-parsable names, and Rotate/Scale have recoverable undo ops. D2-F-24 stage 2, L5(a)/L6(a), REBOUND, the E65 PASS, and the later legacy-overlay closure are all recorded below; older contrary text is dated history.
 - The lane table below is an append-only campaign record. Dated OPEN/CANDIDATE text is historical; the latest truth-up on each row and this current-status block govern present work.
 

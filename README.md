@@ -255,6 +255,15 @@ plans the camera and mirror separately. `--smooth` filters diagonal steps
 before HDR composition and can soften small features. Leave it off for
 native pixels. See [measurements and limits](docs/engineering-excellence/DECISIONS.md#marquee).
 
+For thin neon and lettering, try `--coverage-bloom`. It includes every
+bright pixel when reducing the HDR image for glow. This costs extra
+texture reads and works with or without `--smooth`. Press **5** to see the
+cinema signs. [Device comparison](docs/engineering-excellence/DECISIONS.md#coverage-bloom)
+
+```sh
+cargo run --locked --release -p engine-slice --example night_market -- --marquee --compact-road --cull --smooth --coverage-bloom --rain
+```
+
 ```sh
 cargo run --locked --release -p engine-slice --example night_market
 cargo run --locked --release -p engine-slice --example night_market -- --check market-captures
