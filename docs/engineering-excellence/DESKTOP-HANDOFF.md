@@ -1,5 +1,7 @@
 # PostRust · Remote pod handoff · 19 December 2026
 
+> **Historical handoff — not a current dispatch.** This December 19 package is preserved for its technical reproducers and evidence requirements. Many D1–D9 items subsequently merged or were superseded; use [PROGRAM-REGISTER](PROGRAM-REGISTER.md#current-status--2026-12-28-main-5e58d811) and [RULINGS](RULINGS.md) for current authority. The D8 model-routing preparation is explicitly superseded below and authorizes no routing change.
+
 Will adopted the D1–D9 desktop recommendations. Resume implementation under
 [AGENTS.md](../../AGENTS.md), the [rulings](RULINGS.md), the standing
 orchestration charter and existing review and merge authority. This replaces

@@ -5,6 +5,18 @@ Consult [owner rulings](RULINGS.md) for authorization and the
 records retain the scope and alternatives at the time of each decision.
 The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 
+**Current-status map — 2026-12-28 (main `5e58d811`, PR #359).** Use this map and the latest truth-up on each topic rather than treating an older PROPOSED/OPEN/default statement as current:
+
+- E-6 completed at #291/`40c77918`; current dependency census is **4/4/0/12/18**, re-measured at this HEAD. The completion record is in [FUTURE-SCRIPTING-AND-DEPS](FUTURE-SCRIPTING-AND-DEPS.md#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918).
+- Ordinary `Renderer::attach_program` selects `PerMaterialSamplers` (#332, `a0bd3ee2`; `renderer.rs:1192`). Earlier “direction only” or “default unchanged” sampler text is historical.
+- The experimental cooked format is **PRCOOK02**, not PRCOOK01. Public format compatibility, live project wiring, migrations, and valuable-project rollout remain owner-gated.
+- The accepted AliasFlood rule is 64 **total loose-parsable names**, including canonical names, with owned flood → alias flood → ambiguity ordering. Inspection is bounded; record and cleanup still perform their own full walks. Implementation preceded the later adoption, as disclosed in DESKTOP-WAVE-2-RECORDS §1.
+- `SceneOp::Rotate` and `SceneOp::Scale` are recoverable undo operations. Full live matrix-recompute/reparent semantics and the position-bound shape remain separate owner-gated decisions.
+- D2-F-24 stage 2 landed; L5(a) and L6(a) later landed, and REBOUND closed the checkpoint metadata/read TOCTOU with a one-handle capped read.
+- E65 signed **PASS** and #291 merged. The initially open legacy-overlay coverage item later closed on both physical adapters at main `5a89be96`; production text remains on the atlas.
+
+The archive below preserves the original decisions and their dated evidence, including superseded proposals and defaults.
+
 - [Follow-up on the five partial assessments](#follow-up-on-the-five-partial-assessments)
 - [Scheduler results and final audit](#scheduler-results-and-final-audit)
 - [Editor ownership and simulation costs](#editor-ownership-and-simulation-costs)
@@ -28,6 +40,15 @@ The project rules in [AGENTS.md](../../AGENTS.md) govern new work.
 - [T10 oversized objects](#t10-oversized-objects)
 - [CD-11 shape mapping](#cd-11-shape-mapping)
 - [Engineering charter](#engineering-charter)
+
+## Archive map
+
+The initial topic list above is not exhaustive. For later material, use the current-status map at the top and these entry points:
+
+- **Completion and dependencies:** [E-6 completion](#e-6-completion--the-hand-rolled-wgsl-shader-compiler-naga-deleted-2026-12-18-the-arc-e60e65-merged-40c77918-the-98th-landing), [engineering charter](#engineering-charter), and [FUTURE-SCRIPTING-AND-DEPS](FUTURE-SCRIPTING-AND-DEPS.md).
+- **Replay and cook designs:** [G01-COOK-BOUNDARY](G01-COOK-BOUNDARY.md), [L5L6-REPLAY-PACKAGE-LIMITS](L5L6-REPLAY-PACKAGE-LIMITS.md), and [C2-REPLAY-TIMELINE](C2-REPLAY-TIMELINE.md).
+- **Street and desktop evidence:** [STREET-PLANNING](STREET-PLANNING.md), [DESKTOP-HANDOFF](DESKTOP-HANDOFF.md), and [Night Market device checks](#night-market-device-checks).
+- **Latest market and foundations records:** [Marquee](#marquee), [ORBIT and districts](#orbit-and-districts), [Checked Play consumers](#checked-play-consumers), and [Saved object selection](#saved-object-selection).
 
 ## Follow-up on the five partial assessments
 
@@ -678,7 +699,7 @@ here (repository kept, formats, main merges, workflow edits).
 
 The owner ruled on the four pending decisions and added architectural
 authorization. Verbatim effect (the full text lives in the session
-record; this is the register摘要 with the operative clauses):
+record; this is the register summary with the operative clauses):
 
 1. **P5 resource architecture** — (A) render-target aliasing APPROVED
    CONDITIONALLY (the 10% threshold a heuristic not an eligibility
@@ -1169,6 +1190,8 @@ runtime-only, v1 migrated). The FA-07 acceptance suite passes unchanged
 untouched).
 
 
+
+## Editor preview budget
 
 [Original record](https://github.com/Willpatpost/PostRust/blob/4d0fd299029c55745345a6d52e1cba863f8639bb/docs/engineering-excellence/DECISION-EDITOR-PREVIEW-BUDGET.md)
 
@@ -1950,7 +1973,7 @@ prefixes and the intra-doc references (`crate::scene_description` and kin)
 are the original module-documentation form, preserved byte-for-byte — they
 resolved inside `engine-renderer` at the origin tree and are retained here
 as historical text, not live links. The implemented first step the record
-recommains remains live in `crates/engine-renderer/src/scene_description.rs`
+remains live in `crates/engine-renderer/src/scene_description.rs`
 (`TextureExtent`, `DrawTable`, `SceneMesh::admit_draws`).
 
 ## P5 rotation ledger
@@ -6477,7 +6500,7 @@ those stays owner-gated (the G01 §8/§9 law). The rulings:
    lengths/contiguous offsets/exact total/recomputed payload
    digest/manifest identity — the full refusal matrix witnessed,
    incl. the payload-tamper digest arm and the wrong-identity arm).
-4. **THE CROSS-PLATFORM MIPIP BYTES ARE PINNED, BOUNDARIES
+4. **THE CROSS-PLATFORM MIP BYTES ARE PINNED, BOUNDARIES
    INCLUDED.** The sRGB rounding-boundary byte pins (255/0→188,
    1/0→1, 10/11→11, 16/0→9, 200/100→160 — DERIVED from this pod's
    libm, each pair straddling the decode segment boundary
@@ -8952,8 +8975,8 @@ salted bytes) — content intentionally differs, so no byte comparison
 against the repeated form is made. This is the residency stress case,
 not a sharing claim.
 
-**Ruling 3 — the varied art is original, generated, and EDIT-ISOLATED.
-** Five storefronts authored per lot (silhouettes 2.7–3.6 m, parapets,
+**Ruling 3 — the varied art is original, generated, and EDIT-ISOLATED.**
+Five storefronts authored per lot (silhouettes 2.7–3.6 m, parapets,
 pilasters, awning shapes and stripe patterns, glyph-bearing sign faces
 at per-lot odd extents, single/double/transomed entrances, per-lot UV
 densities and material response) on the module's street half VERBATIM
@@ -9486,7 +9509,7 @@ this reparent — the breakage sits BELOW the rejected window's own floor,
 at least 100× past the ratified 1e-3 per-axis class.
 
 **The amplification law** (the grid;
-`trsexp_d3_the_amplification_grid_bounds_and_descendants`'): the world
+`trsexp_d3_the_amplification_grid_bounds_and_descendants`): the world
 reconstruction error tracks **x = shear × R** (R = the parent's own axis
 ratio), saturating at orientation x/√(1+x²) and scale √(1+x²)−1 —
 measured over ratio ∈ {10, 100, 1000} × shear ∈ {1e-4, 1e-3, 1e-2}:
@@ -10913,7 +10936,7 @@ CI-empirical). **Multi-selection audit (the brief's condition):** the scoped
 design EXISTS on main as a recorded scope — DESKTOP-HANDOFF "Editor
 follow-up" (stable IDs, mixed hierarchy transforms, selection order, gizmo
 cancellation, atomic history, equivalent agent commands), RULINGS D9,
-EDITOR-ROADMAP's future-work note, DECISIONS `#review218`'s affected-fields
+EDITOR-ROADMAP's future-work note, DECISIONS `E1-AUTHORED-WORK-REPAIR`'s affected-fields
 witness — so per the brief the lane STOPS at the audit: no strip-side
 multi-selection built (editor territory stays separate). No renderer bytes, no
 device legs (pure-CPU text), no new dependencies, generated disposable data,
@@ -11308,9 +11331,7 @@ threshold, pin and frozen witness exactly as the record found them.
 
 ---
 
-# LANE: experience-connect — bind one generated sign through the
-# assignment door; one command, two surfaces, a real fresh reopen,
-# and the pixels that prove it (2026-12-20, branch `ee/experience-connect`)
+## LANE: experience-connect — bind one generated sign through the assignment door; one command, two surfaces, a real fresh reopen, and the pixels that prove it (2026-12-20, branch `ee/experience-connect`)
 
 **The question this lane answers.** The SIG cold-start battery proved
 the recovery law (a reopened project alone names its active sign

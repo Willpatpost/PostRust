@@ -30,6 +30,7 @@ also preserves the historical setup and orchestration instructions.
 | Which dependencies may change? | [Elimination order, census and Vulkan migration](FUTURE-SCRIPTING-AND-DEPS.md) |
 | How do we qualify a build? | [Portable distribution](ALPHA-PORTABLE.md) and [hardware checklist](ALPHA-PORTABLE.md#windows-and-gpu-checklist) |
 | How do I use the editor? | [Editor roadmap](../EDITOR-ROADMAP.md) and [user guides](../README.md) |
+| How is historical evidence retained and retrieved? | [D2-S-07 evidence retention](EVIDENCE-RETENTION.md), including the absent-package manifest and fresh-reviewer procedure |
 
 ## Foundations review
 

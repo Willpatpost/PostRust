@@ -9,6 +9,8 @@ by being replaced, not by adopting a successor). The closing
 not "renders identically" — the owner's rig session across the corner routes
 on the physical GPU precedes the final merge).
 
+> **Completion pointer (2026-12-28):** this is the dispatch brief, not the final status. E-6 completed at #291/`40c77918` with the owner-signed E65 PASS and naga removed. See [FUTURE-SCRIPTING-AND-DEPS](engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918) and [DECISIONS](engineering-excellence/DECISIONS.md#e-6-completion--the-hand-rolled-wgsl-shader-compiler-naga-deleted-2026-12-18-the-arc-e60e65-merged-40c77918-the-98th-landing). Current census: **4/4/0/12/18**, re-measured at main `5e58d811`.
+
 ## 0. The corpus map (measured at f27d15e8)
 
 - **43 authored shader files, 1,675 lines**: 39 WGSL — the five root shaders

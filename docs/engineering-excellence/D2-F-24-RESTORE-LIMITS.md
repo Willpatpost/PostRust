@@ -5,10 +5,15 @@ choice (b); the full text preserved at
 `~/.local/state/opencode/owner-directive-2026-12-18.txt`). THE STAGE-2
 ENFORCEMENT HAS LANDED** for L1, L2, G, and the owner's Finding 3 (the
 follow-up PR on `ee/restore-limits-enforcement`, RED-first, per §4's
-ratified plan — see the DECISIONS enforcement record); L3 still binds the
-v2-anchor crossing landing; the L5/L6 follow-up inventory (the full-report
-reads, the asset reads, the checkpoint-dir growth — starting from §1 P5/P2's
-recorded observations) remains its own measured-proposal deliverable. Any
+ratified plan — see the DECISIONS enforcement record). L3 still binds the
+v2-anchor crossing landing.
+
+**Later reconciliation (current at 2026-12-28):** the L5/L6 follow-up
+inventory is delivered in `L5L6-REPLAY-PACKAGE-LIMITS.md`. L5(a) added the
+16 MiB report ceiling and L6(a) added streaming digests; the later AliasFlood
+rule bounds 64 total loose-parsable names, not merely owned names. REBOUND
+then replaced the metadata-versus-read sequence with a one-handle capped
+read, closing the allocation TOCTOU while preserving typed failures. Any
 future checkpoint format evolution stays EXPLICIT — a versioned contract,
 never a silent widening.
 

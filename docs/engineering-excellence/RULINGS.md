@@ -80,7 +80,7 @@ deviation is recorded here as process history.
 
 Ruled with the set: the pp1l HOLD is LIFTED — both hold conditions are met (the SDL
 backend-set build-requirements statement rode the composed #145 docs at
-`ALPHA-PORTABLE.md:385`; the lane branch was pushed), and the branch is verified
+`ALPHA-PORTABLE.md` (“The Linux build-requirements statement”); the lane branch was pushed), and the branch is verified
 contained in main. The merged-branch convention is RESTORED — delete-after-merge:
 by-SHA citations of merged lanes resolve from main (preservation is for unmerged
 content only; the nov29audit-pre-rat lesson). The lead swept the fifteen dec2 lane
@@ -187,7 +187,7 @@ written before the #163 and #167 events; #167's merge landed during this fold's
 own authoring, minutes after the lead had verified its final gates and ordered
 the merge — the ordered merge's abort-on-state-change held, no double merge.)
 Resolution (the post-hoc forensic review is the real gate; mechanical channel
-enforcement is theater under a shared account): all three proven ZERO-DELTA
+enforcement is theater under a shared account): all five proven ZERO-DELTA
 (merge tree = branch-head tree) and their content lead-verified line-by-line —
 #165 was exactly the GUARD-ordered CD-11 mapping table. None bad, none
 reverted; the lead's retrospective veto stands unused. Consequences on
@@ -561,3 +561,17 @@ and was not retried after GitHub reported that the PR was no longer open. No bra
 deleted. This ruling grants no production rollout, migration, dependency change,
 purchase, public compatibility promise, valuable-data action, or late-duplicate history-law
 ratification; those remain separate owner gates.
+
+---
+
+## Post-#351 merge-status annotations — record reconciliation, not new rulings
+
+The following entries reconcile the ruling log with later Git history. They record merge facts only; they do not infer a new owner directive, expand any earlier authorization, or convert a candidate into a public compatibility promise.
+
+- **#353 — session snapshot classification:** merged at `7e1a35cb`. Decoded domains share the slash-delimited predicate while the raw recovery recognizer intentionally retains its broader prefix and separate length checks. See [DECISIONS](DECISIONS.md#session-snapshot-classification).
+- **#356 — desktop graphics:** merged at `5b3bdc9891aca0fc48b9470e9934944bce99ed73` (tree `e4df3e19115985ee6ba968927ed1c892c8d1c856`). See [PROGRAM-REGISTER](PROGRAM-REGISTER.md#current-status--2026-12-28-main-5e58d811) and [DECISIONS](DECISIONS.md#marquee).
+- **#357 — ORBIT and districts:** merged at `d586dc7c4b542cb24aa002d30074633c5217de64` on 2026-12-24, preserving tree `12901ba2f2decc6875d8bee124080971d11d0f0a` after 28/28 successful checks at `34b2e4a69c0e3bb0d5cd34b420b38d62b0c9385e`.
+- **#358 — checked Play and pointer changes:** merged at `f59c8c67d077d8d412c03a282ed284409e2757c8` on 2026-12-27, tree `a589dcf508c653c9bd21977c593f099712266fc7`.
+- **#359 — scripted room editing and cross-build verification:** current main at `5e58d811dcb99f08fedda78cf0ad98317afde77c` on 2026-12-28, tree `494295b886722edbb14b32c16cde8f58e76d308d`, parents `f59c8c67d077d8d412c03a282ed284409e2757c8` and `d02207bc9a9b25feae17035f4776d0d4cec275cb`. See [ENGINE-READINESS](ENGINE-READINESS.md#current-status--pr-359-2026-12-28).
+
+These annotations do not close physical-device, release, migration, valuable-data, or public-compatibility gates.

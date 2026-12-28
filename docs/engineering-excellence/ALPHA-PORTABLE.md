@@ -30,6 +30,8 @@ becomes a filed owner decision when external testers arrive,
 post-alpha. **Distributing the alpha is a §4 hard stop** — this
 document PREPARES it; the owner executes the walkthrough and decides.
 
+> **Current-status reconciliation — 2026-12-28 (main `5e58d811`, PR #359).** The packaging conditions and owner-distribution gate remain separate, but the implementation references below are historical: E-5 removed ash/libloading at #266/`57fc375`, E-4 replaced rusqlite with the pinned vendored SQLite amalgamation and hand-rolled FFI, and E-6 replaced naga with `engine-wgslc` at #291/`40c77918`. Current census is **4/4/0/12/18**. References to ash `Entry::load`, rusqlite's bundled feature, or naga compilation describe the pinned measurement trees, not current main. R4-1a's Rust-native behavior seam has also since landed. See [FUTURE-SCRIPTING-AND-DEPS](FUTURE-SCRIPTING-AND-DEPS.md#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918) for completion records.
+
 ## The layout (the alpha directory)
 
 A plain directory the user copies (or unzips from a zip they were
@@ -939,8 +941,8 @@ the M4 shareable deterministic bug-report fixture EXISTS and is headless-clean
 controls, the sqlite-gated restart leg); the journal partial-replay machinery
 (`engine-persist/src/envelope.rs`, `recovery.rs`) and the staging replay log
 (`engine-renderer/src/vulkan/staging.rs`) are the persistence/renderer halves;
-the R4 1a scripting-seam replay fixture is FUTURE work this lane did NOT
-touch (its own register row, BLOCKED-ON-OWNER CD-11 adjacency). The gate's
+the R4 1a scripting-seam replay fixture was future work at this lane's
+baseline and has since landed; this lane did not implement it. The gate's
 "headless replay/sample checks" are therefore satisfied TODAY by the replay
 fixture battery + the sample identity pin + the headless campaign replay —
 all green above.
@@ -954,10 +956,10 @@ commands" and section 1.3's "which the tree pins headlessly — §0" resolve her
 
 ### 1. Owner leg 1 — the clean-Windows walkthrough (the exit demonstration)
 
-The M5 exit demonstration (`EDITOR-ROADMAP.md:85`), in its ratified current
+The M5 exit demonstration ([`EDITOR-ROADMAP.md`](../EDITOR-ROADMAP.md#m5--static-mesh-import-and-portable-alpha)), in its ratified current
 shape (the portable directory, §1e LAW — "install" = copy the directory; the
 installer question is owner-gated post-alpha). The authoritative checklist is
-`ALPHA-PORTABLE.md:221`–`:283` (items 1–7); this section is the R3-gate
+[`ALPHA-PORTABLE.md`](ALPHA-PORTABLE.md#the-owners-clean-machine-walkthrough-checklist-the-exit-demonstration) (items 1–7); this section is the R3-gate
 cut of it — what to build, what to run, what evidence to capture.
 
 #### 1.1 What to build (on the rig, before the clean machine)
@@ -966,12 +968,12 @@ cut of it — what to build, what to run, what evidence to capture.
    walkthrough report is meaningless without it (the replay fixture's own
    recipe discipline). The expected candidate is the pp chain's composed
    merge head; the Windows alpha's recorded definition pin is `5c9d9d9`
-   (`ALPHA-PORTABLE.md:13`–`:16`) — if the gate runs at a later head, the
+   (`ALPHA-PORTABLE.md`, status header) — if the gate runs at a later head, the
    report says so explicitly and the delta is named.
 2. `cargo build --release -p engine-slice` (exit 0; default features —
    `sqlite` + `presentation`, `crash-test-seams` stays OFF;
-   `ALPHA-PORTABLE.md:146`–`:156`). No `--features` flag.
-3. Assemble the alpha directory per `ALPHA-PORTABLE.md:158`–`:184`: the exe,
+   [`ALPHA-PORTABLE.md`](ALPHA-PORTABLE.md#the-build-command-the-exact-feature-set). No `--features` flag.
+3. Assemble the alpha directory per [`ALPHA-PORTABLE.md`](ALPHA-PORTABLE.md#the-assembly-recipe): the exe,
    `sample/crate-mesh.glb`, `sample/FIRST-RUN.txt` as `README.txt`, and
    `vcruntime140.dll` from the build machine's `System32` (Windows
    assemblies). NO sample-project step (the shipped default carries none —
@@ -984,7 +986,7 @@ cut of it — what to build, what to run, what evidence to capture.
 #### 1.2 What to run (on the clean Windows machine)
 
 The machine: clean Windows 10/11, a Vulkan-capable GPU driver, no dev tools
-(`ALPHA-PORTABLE.md:226`–`:228`, item 1). Then exactly FIRST-RUN.txt's flow —
+([`ALPHA-PORTABLE.md`](ALPHA-PORTABLE.md#the-owners-clean-machine-walkthrough-checklist-the-exit-demonstration), item 1). Then exactly FIRST-RUN.txt's flow —
 the guide shipped in the directory IS the walkthrough script:
 
 1. **First run**: run `engine-slice.exe` (double-click, no arguments). The
@@ -1027,7 +1029,7 @@ the guide shipped in the directory IS the walkthrough script:
 ### 2. Owner leg 2 — both semaphore-replacement branches on the physical GPU
 
 The frame-slot recovery's two replacement arms
-(`ALPHA-PORTABLE.md:267`–`:279`, item 6), all anchors at `39a22c2`:
+([`ALPHA-PORTABLE.md`](ALPHA-PORTABLE.md#the-owners-clean-machine-walkthrough-checklist-the-exit-demonstration), item 6), all anchors at `39a22c2`:
 
 - **The ACQUIRE branch** — `crates/engine-renderer/src/vulkan/frame.rs:1805`–`:1810`:
   `!semaphore_trusted` (a FAILED direct release present,
@@ -1071,7 +1073,7 @@ driver after a real rejected/failed release present, with the stale-handle
 retire order and validation cleanliness witnessed on-device rather than
 CPU-modeled. Until it is witnessed, the "renderer teardown handles failed
 replacement cleanly" row of the roadmap's RELEASE DECISIONS table stays the
-gate it is (`ALPHA-PORTABLE.md:276`–`:279`).
+gate it is ([`ALPHA-PORTABLE.md`](ALPHA-PORTABLE.md#the-owners-clean-machine-walkthrough-checklist-the-exit-demonstration), item 6).
 
 **The rig run form** (the E-8 discipline — release, serial, archived):
 
@@ -1106,9 +1108,9 @@ names what was reachable and how).
   distributing the alpha is owner-gated; everything in this doc PREPARES it.
   No installer tooling, no packaging dependencies (the §1e dependency-pillar
   line).
-- **The R4 1a scripting-seam replay fixture** — future work on its own
-  register row (BLOCKED-ON-OWNER CD-11 adjacency); this lane did not
-  implement it and no gameplay item is in scope here.
+- **The R4 1a scripting-seam replay fixture** — future work at this
+  baseline and subsequently landed; this lane did not implement it and no
+  gameplay item was in scope here.
 - **New dependencies of any kind** — CD-09/CD-10: an owner decision, never a
   lane's convenience; this prep adds none (docs-only lane, zero source
   changes).

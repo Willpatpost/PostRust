@@ -1,5 +1,7 @@
 # Editor reference room
 
+> **Status note:** the M2/M4/M5 labels below are historical milestone markers, not the current roadmap. Ordinary attach currently selects per-material samplers; use `ENGINE-READINESS.md` and `PROGRAM-REGISTER.md` for current capabilities and open work.
+
 `layout.json` is the development layout for the editor walkthrough. It uses metres
 and Y-up coordinates. Three walls enclose an 8 × 8 m room with a floor at
 `y = 0`. The open +Z side lets the editor camera see the crate and its translation
@@ -35,11 +37,11 @@ py -3 generate_textures.py --check
 At the lit-material integration, load the level-zero RGBA8 bytes into a
 `TextureAsset` with `TextureRole::WorldMaterial`. Each tile then has seven levels
 and accounts for 21,844 texel bytes. Use the two tiles together in a scene with
-trilinear filtering. The current Vulkan scene descriptor layout shares the
-first asset's sampler across materials, so a mixed filtering scene needs
-per-material sampler handling and a device check before adoption. M5 can
-replace the built-in cube mesh with an imported crate while keeping the same
-walkthrough.
+trilinear filtering. Ordinary attach now selects per-material samplers
+(`ExperimentalScenePolicy::PerMaterialSamplers`), rather than sharing the first
+asset's sampler across materials. A mixed filtering scene still needs a device
+check before adoption. M5 can replace the built-in cube mesh with an imported
+crate while keeping the same walkthrough.
 
 ## Rain and floor review
 

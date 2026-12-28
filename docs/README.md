@@ -12,11 +12,14 @@
 
 ## Entry-document inventory
 
-The thirteen live entry documents below are the complete maintained set:
+The eighteen live entry documents below are the complete maintained set:
 the ten guides produced by the post-#252 consolidation, the restored
 [development plan](engineering-excellence/DEVELOPMENT-PLAN.md), the root
-[contributor map](../README.md), and the owner-ratified
-[engineering law](../AGENTS.md). `scripts/ci-docs-gate.sh` checks their
+[contributor map](../README.md), the owner-ratified
+[engineering law](../AGENTS.md), and five later watched records covering
+register drift, the cook boundary, street planning, the E-6 brief, and
+evidence retention/retrieval.
+`scripts/ci-docs-gate.sh` checks their
 local links, enforces that the workflow's `pull_request` doc paths match
 this table's set exactly, and requires every other trigger to be a
 reviewed non-entry input. A doc-only change to any of them needs the
@@ -37,6 +40,11 @@ required checks; no other docs path should trigger them.
 | [docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md](engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md) | Yes | Yes | Yes | Dependency rulings and the live Vulkan migration record |
 | [docs/engineering-excellence/PROGRAM-REGISTER.md](engineering-excellence/PROGRAM-REGISTER.md) | Yes | Yes | Yes | Live lanes, audit inventory, campaign state |
 | [docs/engineering-excellence/RULINGS.md](engineering-excellence/RULINGS.md) | Yes | Yes | Yes | Owner authority and append-only rulings |
+| [docs/engineering-excellence/DRIFT-CHECK-PROPOSAL.md](engineering-excellence/DRIFT-CHECK-PROPOSAL.md) | Yes | Yes | Yes | Register-drift design and disclosed checker blind spots |
+| [docs/engineering-excellence/G01-COOK-BOUNDARY.md](engineering-excellence/G01-COOK-BOUNDARY.md) | Yes | Yes | Yes | Source → offline cook → runtime design and rendered fixture |
+| [docs/engineering-excellence/STREET-PLANNING.md](engineering-excellence/STREET-PLANNING.md) | Yes | Yes | Yes | 40 m street calibration, hypotheses, and measurement gates |
+| [docs/depelim-e6-brief.md](depelim-e6-brief.md) | Yes | Yes | Yes | E-6 corpus map and implementation brief; completion is recorded separately |
+| [docs/engineering-excellence/EVIDENCE-RETENTION.md](engineering-excellence/EVIDENCE-RETENTION.md) | Yes | Yes | Yes | D2-S-07 evidence manifest, custody, retention, and fresh-reviewer retrieval |
 
 At base `45d01f24` the docs-gate list contained the twelve guide/map
 files, but the `pull_request` filter watched only six of them and still

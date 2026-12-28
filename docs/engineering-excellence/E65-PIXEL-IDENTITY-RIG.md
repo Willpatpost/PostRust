@@ -1,17 +1,28 @@
 # E65 — THE PIXEL-IDENTITY RIG DOSSIER (depelim E-6's closing qualification — the owner's mandatory physical gate)
 
-**Status:** the execution protocol for the E6-5 owner-rig session (the E-6 arc's
-final gate). Written at the E6-5 lane head (`ee/depelim-e6`, base main `f30aeea0`
-— PR #290's merge, the E6-4 byte-equality qualification). Every file:line below
-was verified at `f30aeea0`; the cited files are byte-unchanged
-`8f4cb3d9..f30aeea0` (§2.1's delta audit — the line numbers hold on both trees
-of the pair). Companion records: `docs/depelim-e6-brief.md` §6 (the brief's
-gate clause), the E-6 sections of `FUTURE-SCRIPTING-AND-DEPS.md`, and the DE-4
-precedent (`~/.local/state/opencode/wave-e5-evidence/depelim-e5-de4-rig-plan-draft.md`
+**Status: COMPLETE — the owner signed E65 PIXEL-IDENTITY VERDICT: PASS on
+2026-12-18T16:56:43-05:00, and PR #291 merged at `40c77918`.** The original
+execution protocol below is preserved as the qualification record. The merge
+waited for that signed result; pod-side green alone was never treated as a
+substitute.
+
+**Legacy-overlay reconciliation (2026-12-20):** the initially open coverage
+item also closed when the focused `legacy_overlay_draws` leg passed on both
+physical adapters at main `5a89be96` (`rtx/legacy exit=0` and
+`amd/legacy exit=0`). Production text remains on the atlas, and the signed
+E65 scope was not expanded. See [RULINGS](RULINGS.md) and
+[FUTURE-SCRIPTING-AND-DEPS](FUTURE-SCRIPTING-AND-DEPS.md#the-e-6-completion-record-2026-12-18--the-arc-closed-at-40c77918)
+for the completion record.
+
+**Original protocol status:** written at the E6-5 lane head (`ee/depelim-e6`,
+base main `f30aeea0` — PR #290's merge, the E6-4 byte-equality qualification).
+Every file:line below was verified at `f30aeea0`; the cited files are
+byte-unchanged `8f4cb3d9..f30aeea0` (§2.1's delta audit — the line numbers hold
+on both trees of the pair). Companion records: `docs/depelim-e6-brief.md` §6
+(the brief's gate clause), the E-6 sections of `FUTURE-SCRIPTING-AND-DEPS.md`,
+and the DE-4 precedent (`~/.local/state/opencode/wave-e5-evidence/depelim-e5-de4-rig-plan-draft.md`
 + `de4-protocol-addendum.md` — the six owner rulings this protocol carries
-forward). **THE MERGE OF E6-5 DOES NOT EXECUTE UNTIL THE OWNER'S SIGNED-OFF
-RESULT RETURNS — no bypass, no merge on pod-side green alone (lavapipe is the
-middle oracle, NEVER the final arbiter).**
+forward).
 
 ## 0. What this gate proves (and what it does not)
 

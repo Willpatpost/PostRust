@@ -5,6 +5,10 @@ crates, plus focused runs below. A subsystem can have good unit coverage
 and still be missing from an authored game. No claim of release readiness,
 open-world scale, frame rate on a hardware tier, or complete human QA.
 
+## Current status — PR #359 (2026-12-28)
+
+Current main is the PR **#359** merge `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`). The scripted-editing revision `04d3ebf4`, presentation-only revision `86de0172`, PR #358 `f59c8c67`, and PR #357 `d586dc7c` are all confirmed ancestors of this HEAD. The sections below retain their original measurement baselines; they are not a claim that every historical test count or timing was re-run at #359.
+
 ## Checked Play and routing
 
 [PR #358](https://github.com/Willpatpost/PostRust/pull/358) merged at

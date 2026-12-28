@@ -5,6 +5,8 @@
 COMMITMENT, NO FINAL BUDGET — owner ruling 6 "choose B" (the handoff's §D5 brief),
 every enforcement step below RATIFICATION-GATED.**
 
+> **Current-status reconciliation — 2026-12-28 (main `5e58d811`).** PR #332 later merged at `a0bd3ee2`, and ordinary `Renderer::attach_program` now selects `ExperimentalScenePolicy::PerMaterialSamplers` (`renderer.rs:1192`). References below to B as only a direction or to promotion as pending are therefore historical. The experimental cooked format is **PRCOOK02**, not PRCOOK01; its layout, public compatibility, live project wiring, and valuable-project rollout remain owner-gated. The original design and E3 comparator text is preserved below as dated evidence.
+
 - The charter: `~/.local/state/opencode/g01-charter.md` (the owner's ruling 6).
 - The rendered fixture (this PR): `crates/engine-slice/tests/render_mip_levels.rs`
   — both orders, the exact clamped-regime oracles, the strand law at every sweep
@@ -161,24 +163,23 @@ The three shapes considered, with their trades:
 - **(b) Non-immutable samplers** — binding 0 a sampled image, the sampler
    bound per material at write time. Same capability, more descriptor writes
    per frame, the immutable-sampler optimization lost. **[E3 truth-up,
-   2026-12-19] THE OWNER'S CHOSEN DIRECTION (B — `PerMaterialSamplers`,
-   implemented as the experimental attach policy; the production default
-   promotion DEFERRED to a separate sign-off). The E3 validation battery
+   2026-12-19] THE OWNER'S CHOSEN DIRECTION at the time (B —
+   `PerMaterialSamplers`, implemented as the experimental attach policy).
+   #332 later made it the ordinary attach path. The E3 validation battery
    (DECISIONS `E3-SAMPLER-VALIDATION`) is its correctness + cost
    evidence.**
 - **(c) Role-split pass families** — world materials and pixel art in
    separate passes/layouts. The most structural change (a second scene pass
    family, census growth); buys nothing (a) does not.
 
-**Status (the owner's handoff-21814363 item-4 ruling, 2026-12-19): B is the
-implementation DIRECTION — the production default stays the landed
-first-asset design, and the promotion is a SEPARATE owner sign-off on the
-E3 validation's correctness AND physical evidence.** The original
-recommendation — (a), the natural fit for the manifest-declared policy — is
-preserved above as the design record; it was never implemented and never
-measured. The fixture remains the standing instrument (both orders stay in
-the battery; the strand law flips to a per-material law when a per-material
-boundary lands).
+**Status (post-#332, current at 2026-12-28): B is no longer merely the
+implementation DIRECTION.** #332 merged at `a0bd3ee2`, and ordinary attach
+now selects `PerMaterialSamplers`; earlier deferred-promotion statements
+elsewhere in this document are dated history. Option (a) was never implemented or
+measured. The fixture remains the standing instrument: both orders stay in
+the battery, and the strand law is evaluated against the per-material policy.
+Public compatibility and any new cooked-format rollout remain separate owner
+gates.
 
 ## 5. The rendered fixture (delivered in this PR)
 
@@ -334,3 +335,5 @@ default change or a public contract):
   captures green at the cook tree; the cross-platform sRGB
   rounding-boundary byte pins now ride the CI's every-platform
   batteries (the color_contract byte-pin class).
+
+**Post-#332 status:** the ordinary attach path now selects `PerMaterialSamplers`; `attach_program_experimental` remains available for explicit policy comparisons. PRCOOK02 and the tagged envelope remain experimental pending the owner gates named above.
