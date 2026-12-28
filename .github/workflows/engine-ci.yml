@@ -164,12 +164,7 @@ jobs:
       # gate parse/assert semantics on synthetic logs AND verifies
       # this workflow's shard echoes and assertions derive from the
       # same centralized expectation variables.
-      # (nov29audit DOCS-16, 2026-11-30) Linux-only: the fixture is
-      # bash/awk/grep over synthetic logs and the checked-in workflow
-      # file — OS-independent by construction, so the Windows leg
-      # re-ran an identical check. The step conditions to the Linux
-      # leg (the job/check count is unchanged; the STEP surface
-      # shifts — this gate now executes exactly once per run).
+      # Exercise GNU tools here and BSD tools in the macOS job.
       - name: CI count-gate self-test (the T01 control-plane fixture)
         if: runner.os == 'Linux'
         shell: bash
@@ -2418,6 +2413,9 @@ jobs:
           # is compared exactly, so partial matches are rejected as well.
           rustc_host=$(grep "^host:" <<< "$rustc_vv")
           [ "$rustc_host" = "host: aarch64-apple-darwin" ] || { echo "Rust host is not aarch64-apple-darwin (got: $rustc_host)"; exit 1; }
+      - name: CI count-gate self-test (BSD tools)
+        shell: bash
+        run: bash scripts/ci-count-gate-selftest.sh
       # (nov29audit DOCS-16 remainder, 2026-11-30 — the evening owner
       # directive §3) The macOS fmt leg is DROPPED: rustfmt output is
       # platform-deterministic for the same source, and the

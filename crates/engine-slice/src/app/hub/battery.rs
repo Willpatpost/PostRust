@@ -1655,6 +1655,42 @@ pub(super) mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Exercise the window's retained world buffer against independently
+    /// rebuilt boxes. The caller supplies the expected visible poses in order.
+    fn measure_play_world(state: &ProjectScreen, workload: &str, poses: &[[f32; 3]]) {
+        use engine_animation::pod::cast_slice;
+        use std::time::Instant;
+
+        let play = state.play.as_ref().unwrap();
+        assert!(!play.driver_continuation().record_trace);
+        let expected: Vec<_> = poses
+            .iter()
+            .copied()
+            .flat_map(viewport::crate_world_vertices)
+            .collect();
+        let mut world = Vec::new();
+        push_play_crate(&mut world, state, play);
+        let capacity = world.capacity();
+        let mut times = [0; 101];
+        let (calls, _, _) = crate::test_allocations::measure(1, || {
+            for time in &mut times {
+                let start = Instant::now();
+                push_play_crate(&mut world, state, play);
+                *time = start.elapsed().as_nanos();
+                assert_eq!(world.capacity(), capacity);
+                assert_eq!(cast_slice::<_, u8>(&world), cast_slice::<_, u8>(&expected));
+            }
+        });
+        assert_eq!(calls, 0, "warmed Play vertices allocated");
+        times.sort_unstable();
+        println!(
+            "PLAY_HUB workload={workload} vertices={} samples=101 median_ns={} p99_ns={} allocation_calls={calls}",
+            world.len(),
+            times[50],
+            times[99]
+        );
+    }
+
     /// R4-1c WITNESS (the hub fallback box): the playing frame's
     /// world layer renders the DYNAMIC crate — the session body's
     /// current box, pushed clear of the authored translation by the
@@ -1696,6 +1732,7 @@ pub(super) mod tests {
         let play = state.play.as_ref().unwrap();
         let authored = state.edit.translation();
         let dynamic = play.crate_translation();
+        measure_play_world(state, "pushed-body", &[dynamic]);
         assert!(
             dynamic[2] < authored[2] - 0.5,
             "the player pushed the crate clear of its authored \\
@@ -7439,7 +7476,7 @@ pub(super) mod tests {
             let Screen::Project(state) = &mut hub.screen else {
                 panic!("the project stays open");
             };
-            let play = state.play.as_mut().expect("the valid scene plays");
+            let play = state.play.as_ref().expect("the valid scene plays");
             assert_ne!(
                 saved.collision_world().colliders(),
                 play.collision_world().colliders(),
@@ -7453,6 +7490,14 @@ pub(super) mod tests {
                 play.collision_world().colliders().last().unwrap().min[0],
                 1.5
             );
+            // Held parent, stashed crate, composed child. The shared
+            // static mesh must never add a fourth box to the world layer.
+            measure_play_world(
+                state,
+                "pending-hierarchy",
+                &[[2.0, 0.0, 0.0], [0.0, 0.0, 1.0], [2.0, 0.0, 0.0]],
+            );
+            let play = state.play.as_mut().unwrap();
             for _ in 0..30 {
                 play.frame(
                     Duration::from_millis(16),

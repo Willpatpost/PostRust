@@ -2,6 +2,7 @@
 
 mod common;
 
+use engine_core::npc_locomotion::{RouteExecution, RouteExecutionOutcome};
 use engine_core::{Encoder, MoveIntent, StaticCollider};
 use engine_slice::admitted_skin::pusher_skin_source_bytes;
 use engine_slice::app::play::{PlaySession, RoomGoal};
@@ -101,10 +102,17 @@ fn checked_matches_legacy_for_supported_hierarchy_and_stop() {
     assert_eq!(legacy.fingerprint_hex(), checked.fingerprint_hex());
     assert_eq!(legacy.crate_translation(), checked.crate_translation());
     let goal = RoomGoal::at(0.0, -2.5).unwrap();
+    let path = checked.route_from_spawn(goal).unwrap();
+    assert_eq!(legacy.route_from_spawn(goal).unwrap(), path);
+    let start_walk = |session: &PlaySession| {
+        RouteExecution::new(&path, session.config(), 7, 1.0, 1.0, 0, 0, 0.125).unwrap()
+    };
+    let mut walk = start_walk(&checked);
     assert_eq!(
-        legacy.route_from_spawn(goal),
-        checked.route_from_spawn(goal)
+        walk.run(checked.collision_world(), 256),
+        RouteExecutionOutcome::Arrival
     );
+    assert_eq!(walk.position(), [0.0, -2.5]);
 
     let colliders = checked.collision_world().colliders();
     assert_eq!(
@@ -164,7 +172,7 @@ fn checked_matches_legacy_for_supported_hierarchy_and_stop() {
     assert!(!no_op.changed, "the follow-up save is an honest no-op");
     service.close().unwrap();
 
-    let reopened = ProjectService::open(&project_root).unwrap();
+    let mut reopened = ProjectService::open(&project_root).unwrap();
     assert_eq!(reopened.document().encode(), authored);
     let reopened_legacy = reopened.derive_saved_play_instance();
     let reopened_checked = reopened.derive_saved_play_instance_checked().unwrap();
@@ -172,6 +180,28 @@ fn checked_matches_legacy_for_supported_hierarchy_and_stop() {
         reopened_legacy.collision_world().colliders(),
         reopened_checked.collision_world().colliders()
     );
+    assert_eq!(reopened_checked.route_from_spawn(goal).unwrap(), path);
+    let mut stale = start_walk(&reopened_checked);
+    assert_eq!(
+        stale.step(reopened_checked.collision_world()),
+        RouteExecutionOutcome::Progress
+    );
+    // Change the actual project after planning. The held snapshot stays
+    // usable, while both a fresh query and the old walker see the new box.
+    reopened
+        .create_object("Blocked goal".to_owned(), [0.0, 0.0, -2.5])
+        .unwrap();
+    let changed = reopened.derive_saved_play_instance_checked().unwrap();
+    assert_eq!(
+        changed.route_from_spawn(goal),
+        Err(engine_core::navigation::RouteError::GoalBlocked)
+    );
+    assert_eq!(
+        stale.run(changed.collision_world(), 256),
+        RouteExecutionOutcome::Obstruction
+    );
+    assert_ne!(stale.position(), walk.position());
+    assert_eq!(reopened_checked.route_from_spawn(goal).unwrap(), path);
     close(reopened, &root);
 }
 

@@ -3083,6 +3083,24 @@ mod tests {
         }
     }
 
+    fn assert_same_locomotion(actual: &NpcLocomotion, expected: &NpcLocomotion) {
+        assert_eq!(actual, expected);
+        // PartialEq equates signed zero. Compare every floating field by bits too.
+        let bits = |state: &NpcLocomotion| {
+            [
+                state.position[0],
+                state.position[1],
+                state.leg_distance,
+                state.speed,
+                state.speed_scale,
+                state.lateral,
+                state.stride_phase,
+            ]
+            .map(f32::to_bits)
+        };
+        assert_eq!(bits(actual), bits(expected));
+    }
+
     #[test]
     fn ground_route_execution_moves_around_blockers_without_teleporting() {
         let agent = PlayerConfig::default();
@@ -3140,11 +3158,7 @@ mod tests {
         let ticks = execution.ticks();
         let mut second = make_execution(&path, 7);
         assert_eq!(second.run(&world, 64), RouteExecutionOutcome::Arrival);
-        assert_eq!(
-            second.state(),
-            &expected,
-            "identical inputs are bit-identical"
-        );
+        assert_same_locomotion(second.state(), &expected);
         assert_eq!(second.ticks(), ticks);
     }
 
@@ -3279,14 +3293,14 @@ mod tests {
         paused.pause();
         assert_eq!(paused.outcome(), RouteExecutionOutcome::Paused);
         assert_eq!(paused.step(&world), RouteExecutionOutcome::Paused);
-        assert_eq!(paused.state(), &before);
+        assert_same_locomotion(paused.state(), &before);
         assert_eq!(paused.ticks(), ticks);
         paused.resume();
         assert_eq!(paused.run(&world, 64), RouteExecutionOutcome::Arrival);
 
         let mut control = make_execution(&path, 11);
         assert_eq!(control.run(&world, 64), RouteExecutionOutcome::Arrival);
-        assert_eq!(paused.state(), control.state());
+        assert_same_locomotion(paused.state(), control.state());
         assert_eq!(paused.ticks(), control.ticks());
 
         let mut zero = make_execution(&path, 11);
@@ -3409,7 +3423,7 @@ mod tests {
                 }
             }
             for (actor, expected) in actors.iter().zip(control.iter()) {
-                assert_eq!(actor.state(), expected.state());
+                assert_same_locomotion(actor.state(), expected.state());
             }
             for (actor, expected) in actors.iter().zip(capacities.iter()) {
                 let route = actor.route.as_ref().unwrap();

@@ -162,6 +162,9 @@ parse_counts() { # $1 = log path; sets P (passed) IG (ignored) R (result lines)
   # field-scan already sums every entry on a merged line — this
   # now agrees with it.
   R=$(grep -o 'test result:' "$1" | wc -l)
+  # BSD wc pads stdin counts. Keep the same pipeline and normalize only
+  # its decimal output before comparing the synthetic fixtures as strings.
+  R=${R//[[:space:]]/}
 }
 
 # The gate shape, verbatim from the workflow's assertion structure.
@@ -227,10 +230,13 @@ gate "$P" "$IG" "$R" 8 0 2 && note "the merged-line counts pass their gate" || f
 # when the log content would satisfy the parser.
 set -o pipefail
 printf 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n' > "$tmp/one.log"
-if bash -c 'set -o pipefail; printf "x\n" | tee /dev/null; exit 3' > "$tmp/pipe.out" 2>&1; then
+if (cat "$tmp/one.log"; exit 3) | tee "$tmp/pipe.out" >/dev/null; then
   failed "pipefail did not propagate the nonzero exit"
+elif [ "$?" -ne 3 ]; then
+  failed "pipefail did not preserve the producer exit code"
 else
-  note "pipefail propagates a nonzero cargo exit through tee"
+  parse_counts "$tmp/pipe.out"
+  gate "$P" "$IG" "$R" 1 0 1 && note "pipefail propagates a nonzero cargo exit through tee" || failed "tee lost the passing summary"
 fi
 set +o pipefail
 

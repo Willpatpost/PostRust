@@ -61,6 +61,13 @@ def exercise(binary, root):
     require(blocked == {"reachable": False, "reason": "goal_blocked"}, blocked)
     run("--app", "move", room, "1", "2", "0", "0")
     route(21)
+    run("--app", "move", room, "1", "8", "0", "0")
+    refused = run("--app", "route", room, "0", "-2.5", expected=1)
+    require("object 1 lies outside the Play room bounds" in refused
+            and '"reachable"' not in refused, refused)
+    run("--app", "move", room, "1", "0", "0", "0")
+    require(json.loads(run("--app", "route", room, "0", "0")) == blocked,
+            "route refusal did not preserve a recoverable project")
 
     report = root / "Replay check"
     run("--replay-record", report)

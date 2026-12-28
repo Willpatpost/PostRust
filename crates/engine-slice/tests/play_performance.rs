@@ -1,12 +1,9 @@
 #![cfg(feature = "sqlite")]
 
-//! Current-head CPU measurements through the public project/play APIs.
-//!
-//! These are derivation and session/presentation measurements, not hub vertex
-//! measurements. The private `push_play_crate` path and its suppression and
-//! moving-proxy vertex bytes require the later shared-hub handoff. Trace
-//! recording remains enabled because the public session has no trace-off
-//! switch; running-frame allocation rows therefore include trace storage.
+//! Compare checked saved Play with the legacy derivation on identical in-room
+//! scenes, retaining the original out-of-room stress workloads separately.
+//! Public sessions record traces, so frame allocations include trace storage.
+//! The hub battery measures the live preview and its world vertices separately.
 
 use std::{
     hint::black_box,
@@ -43,11 +40,20 @@ struct Workload {
     root: PathBuf,
     service: Option<ProjectService>,
     authored: Vec<u8>,
+    checked: bool,
 }
 
 impl Workload {
     fn service(&self) -> &ProjectService {
         self.service.as_ref().expect("workload service is open")
+    }
+
+    fn start(&self) -> PlaySession {
+        if self.checked {
+            self.service().derive_saved_play_instance_checked().unwrap()
+        } else {
+            self.service().derive_saved_play_instance()
+        }
     }
 
     fn service_mut(&mut self) -> &mut ProjectService {
@@ -64,39 +70,32 @@ impl Drop for Workload {
     }
 }
 
-fn wide(name: &str, objects: usize) -> Workload {
+// Six columns of unit boxes, eight rows and three levels. The central
+// two-metre aisle stays free for the player and the moving crate.
+fn room_slot(index: usize) -> [f32; 3] {
+    let x = [-3.5, -2.5, -1.5, 1.5, 2.5, 3.5][index % 6];
+    [x, (index / 48) as f32, (index / 6 % 8) as f32 - 3.5]
+}
+
+fn workload(name: &str, objects: usize, deep: bool, checked: bool) -> Workload {
     let root = common::temp_root(&format!("play-performance-{name}"));
     let mut service = ProjectService::create(&root.join("project")).unwrap();
-    let first = service.object().id;
-    service.move_object(first, [0.0, 0.0, -1.0]).unwrap();
+    let mut parent = service.object().id;
+    service.move_object(parent, [0.0, 0.0, -1.0]).unwrap();
     for index in 1..objects {
-        let x = 8.0 + (index - 1) as f32 * 0.25;
-        service
-            .create_object(format!("wide-{index}"), [x, 0.0, 0.0])
-            .unwrap();
-    }
-    let authored = service.document().encode();
-    Workload {
-        name: name.to_owned(),
-        root,
-        service: Some(service),
-        authored,
-    }
-}
-
-fn deep(name: &str, depth: usize) -> Workload {
-    let root = common::temp_root(&format!("play-performance-{name}"));
-    let mut service = ProjectService::create(&root.join("project")).unwrap();
-    let first = service.object().id;
-    service.move_object(first, [0.0, 0.0, -1.0]).unwrap();
-    let mut parent = first;
-    for index in 1..depth {
-        let x = 8.0 + (index - 1) as f32 * 0.25;
+        let position = if checked {
+            room_slot(index - 1)
+        } else {
+            [8.0 + (index - 1) as f32 * 0.25, 0.0, 0.0]
+        };
         let id = service
-            .create_object(format!("deep-{index}"), [x, 0.0, 0.0])
+            .create_object(format!("{name}-{index}"), position)
             .unwrap();
-        service.set_object_parent(id, Some(parent)).unwrap();
-        parent = id;
+        if deep {
+            // Reparenting preserves the world position.
+            service.set_object_parent(id, Some(parent)).unwrap();
+            parent = id;
+        }
     }
     let authored = service.document().encode();
     Workload {
@@ -104,19 +103,8 @@ fn deep(name: &str, depth: usize) -> Workload {
         root,
         service: Some(service),
         authored,
+        checked,
     }
-}
-
-fn workloads() -> Vec<Workload> {
-    vec![
-        wide("wide-008", 8),
-        wide("wide-032", 32),
-        wide("wide-124", 124),
-        wide("wide-125", 125),
-        wide("wide-128", 128),
-        deep("deep-008", 8),
-        deep("deep-032", 32),
-    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,7 +326,7 @@ fn measure_startup(workload: &Workload) {
     for index in 0..SAMPLE_COUNT {
         let scope = common::PeakBytesScope::new();
         let start = Instant::now();
-        let session = workload.service().derive_saved_play_instance();
+        let session = workload.start();
         let ns = start.elapsed().as_nanos();
         let calls = scope.calls();
         let peak = scope.peak();
@@ -369,7 +357,7 @@ fn measure_first_frame(workload: &Workload) {
     let mut report = PhaseReport::default();
     let mut oracle = None;
     for index in 0..SAMPLE_COUNT {
-        let mut session = workload.service().derive_saved_play_instance();
+        let mut session = workload.start();
         let mut reference = workload.service().derive_saved_play_instance();
         let (sample, actual_observation) = timed_observation(&mut session, MoveIntent::default());
         let expected_observation = observe_frame(&mut reference, MoveIntent::default());
@@ -392,7 +380,7 @@ fn measure_first_frame(workload: &Workload) {
 }
 
 fn measure_steady(workload: &Workload) {
-    let mut session = workload.service().derive_saved_play_instance();
+    let mut session = workload.start();
     let mut reference = workload.service().derive_saved_play_instance();
     session.toggle_camera();
     reference.toggle_camera();
@@ -425,7 +413,7 @@ fn measure_steady(workload: &Workload) {
 }
 
 fn measure_paused(workload: &Workload) {
-    let mut session = workload.service().derive_saved_play_instance();
+    let mut session = workload.start();
     let mut reference = workload.service().derive_saved_play_instance();
     session.toggle_camera();
     reference.toggle_camera();
@@ -485,7 +473,7 @@ fn measure_stop_restart(workload: &Workload) {
     let mut report = PhaseReport::default();
     let mut oracle = None;
     for index in 0..SAMPLE_COUNT {
-        let mut previous = workload.service().derive_saved_play_instance();
+        let mut previous = workload.start();
         for _ in 0..4 {
             let _ = observe_frame(&mut previous, forward_intent());
         }
@@ -493,7 +481,7 @@ fn measure_stop_restart(workload: &Workload) {
         let scope = common::PeakBytesScope::new();
         let start = Instant::now();
         drop(previous);
-        let mut restarted = workload.service().derive_saved_play_instance();
+        let mut restarted = workload.start();
         let actual_observation = observe_frame(&mut restarted, MoveIntent::default());
         let ns = start.elapsed().as_nanos();
         let calls = scope.calls();
@@ -529,20 +517,29 @@ fn measure_stop_restart(workload: &Workload) {
 
 #[test]
 fn public_measurements_are_repeatable_and_report_samples() {
-    let workloads = workloads();
-    for workload in &workloads {
-        measure_startup(workload);
-        measure_first_frame(workload);
-        measure_steady(workload);
-        measure_paused(workload);
-        measure_stop_restart(workload);
+    for checked in [false, true] {
+        let prefix = if checked { "checked-" } else { "" };
+        for (shape, sizes) in [
+            ("wide", &[8, 32, 124, 125, 128][..]),
+            ("deep", &[8, 32][..]),
+        ] {
+            for &size in sizes {
+                let name = format!("{prefix}{shape}-{size:03}");
+                let scene = workload(&name, size, shape == "deep", checked);
+                measure_startup(&scene);
+                measure_first_frame(&scene);
+                measure_steady(&scene);
+                measure_paused(&scene);
+                measure_stop_restart(&scene);
+            }
+        }
     }
 }
 
 #[test]
 fn changed_input_and_signed_zero_are_visible_to_the_oracles() {
-    let mut changed = wide("negative-changed-input", 2);
-    let session = changed.service().derive_saved_play_instance();
+    let mut changed = workload("negative-changed-input", 2, false, true);
+    let session = changed.start();
     let observation = startup_observation(&session);
     let before = capture_behavior(&session, &observation);
     let before_authored = changed.service().document().encode();
@@ -551,7 +548,7 @@ fn changed_input_and_signed_zero_are_visible_to_the_oracles() {
         .service_mut()
         .move_object(first, [0.5, 0.0, -1.0])
         .unwrap();
-    let changed_session = changed.service().derive_saved_play_instance();
+    let changed_session = changed.start();
     let changed_observation = startup_observation(&changed_session);
     let after = capture_behavior(&changed_session, &changed_observation);
     let after_authored = changed.service().document().encode();
@@ -561,7 +558,7 @@ fn changed_input_and_signed_zero_are_visible_to_the_oracles() {
         "changed authored input must change document bytes"
     );
 
-    let mut signed = wide("negative-signed-zero", 1);
+    let mut signed = workload("negative-signed-zero", 1, false, true);
     let first = signed.service().object().id;
     let before = signed.service().document().encode();
     signed

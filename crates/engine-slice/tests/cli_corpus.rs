@@ -629,6 +629,12 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
     }
 
     // A durable edit changes the answer and reopening restores it.
+    // Failed Play admission must not produce a route or retain the writer.
+    let outside = run_binary(&["--app", "move", path, "1", "8", "0", "0"]);
+    assert!(outside.status.success());
+    let refused = route();
+    assert_refusal(&refused, "object 1 lies outside the Play room bounds");
+    assert!(refused.stdout.is_empty());
     for (x, reachable) in [("2", true), ("0", false)] {
         let moved = run_binary(&["--app", "move", path, "1", x, "0", "0"]);
         assert!(moved.status.success());
@@ -707,6 +713,9 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
         service.close().unwrap();
         let opened = run_binary(&["--app", "open", legacy_path]);
         assert!(opened.status.success());
+        let invalid = run_binary(&["--app", "route", legacy_path, "0", "-2.5"]);
+        assert_refusal(&invalid, "unsupported scale");
+        assert!(invalid.stdout.is_empty());
         let stdout = String::from_utf8_lossy(&opened.stdout);
         assert!(
             stdout.contains("warning: 1 object(s) carry a zero scale axis"),

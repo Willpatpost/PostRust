@@ -47,7 +47,7 @@
 #                     the docs gate's crate inventory already covers
 #                     crate existence) — the drift class this owns
 #                     is the REGISTRY classification (the retired
-#                     `ash`, the dev-only `naga`, the unix-gated
+#                     `ash` and `naga`, the unix-gated
 #                     `sdl3-sys`).
 #   crate-table       the marked Markdown table in the engineering
 #                     index: the "direct normal registry
@@ -321,6 +321,9 @@ else
       BEGIN {
         while ((getline line < memfile) > 0) { is_member[line] = 1; members[++nm] = line }
         while ((getline line < extfile) > 0) { is_external[line] = 1 }
+        # Retired dependencies disappear from Cargo.lock. Keep detecting a
+        # stale claim in the current graph even after the last edge is gone.
+        is_external["ash"] = is_external["naga"] = 1
         while ((getline line < depfile) > 0) {
           split(line, f, " ")
           derived[f[1], f[2], f[3]] = 1
@@ -356,7 +359,7 @@ else
             word = words[w]
             if (word == "") continue
             if (is_external[word]) {
-              if (!derived[crate, kind, word]) {
+              if (!((crate, kind, word) in derived)) {
                 printf "DRIFT MISMATCH: the graph line for %s mentions registry crate %s in a %s segment the manifests do not derive (phantom or misclassified)\n", crate, word, kind
               } else {
                 found[crate, kind, word] = 1

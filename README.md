@@ -27,7 +27,7 @@ work, with Vulkan presentation on top.
   statically linked) — build-time shader compilation through the in-tree
   WGSL compiler, GPU timestamps,
   p50/p95/p99 frame statistics as first-class output.
-- **Exact-count CI gates** — five jobs (Linux, Windows, macOS ARM64)
+- **Exact-count CI gates** — Linux, Windows and macOS ARM64 jobs
   with pinned test counts; a count move is an investigation, never a
   silent repin.
 
@@ -75,7 +75,7 @@ dependencies, production / build / dev distinguished:
 engine-core            no dependencies (the zero-registry-dep spine)
 ├─ engine-animation    no dependencies (the SkinnedVertex byte boundary's pod module is in-tree)
 ├─ engine-persist      core + vendored SQLite 3.54.1 (C, zero registry deps)
-├─ engine-renderer     core + animation + sdl3, sdl3-sys (production); engine-wgslc (build — the shader compiler); naga 29.0.4 (dev only — the byte-identity oracle)
+├─ engine-renderer     core + animation + sdl3, sdl3-sys (production); engine-wgslc (build and dev — the shader compiler)
 ├─ engine-shell        core + sdl3, sdl3-sys (production)
 └─ engine-slice        all five engine crates (the integration driver)
 engine-wasm            no dependencies (the WebAssembly 1.0 interpreter, standalone until the post-alpha host)
@@ -113,14 +113,55 @@ and the workspace now lives at the repository root.
 The pinned toolchain installs automatically via `rust-toolchain.toml`;
 the vendored SDL builds through the normal `cargo build` flow.
 
-The test workspace is sharded exactly as CI runs it — three per-crate
-main shards plus engine-slice's three heavy groups:
+Run these checks from the repository root. SDL needs CMake and a C
+toolchain for the default build. The SQLite-only command below builds
+the headless application without SDL or Vulkan.
 
 ```bash
-cargo test -p engine-core -p engine-animation -p engine-shell                    # the core shard
-cargo test -p engine-persist --features engine-persist/composite-test-fixture   # the persist shard
-cargo test -p engine-renderer                                                   # the renderer shard
-cargo test -p engine-slice --features engine-slice/crash-test-seams --lib --bins --doc   # heavy g1's lib/bins/doc leg + its --test list
+cargo build --locked -p engine-slice --no-default-features --features sqlite
+python3 -X utf8 scripts/verify-foundations.py target/debug/engine-slice
+cargo fmt --all -- --check && cargo clippy --locked --workspace --all-targets -- -D warnings
+bash scripts/ci-count-gate-selftest.sh
+bash scripts/ci-docs-gate.sh
+bash scripts/dep-census.sh
+```
+
+The main test groups can be run independently. Cargo requires a separate
+invocation for documentation tests.
+
+```bash
+cargo test --locked -p engine-core -p engine-animation
+cargo test --locked -p engine-persist --features engine-persist/composite-test-fixture
+cargo test --locked -p engine-renderer
+cargo test --locked -p engine-wasm -p engine-wgslc
+cargo test --locked -p engine-slice --features crash-test-seams,test-support --lib --bins
+cargo test --locked -p engine-slice --features crash-test-seams,test-support --doc
+```
+
+For the shell, run `cargo test --locked -p engine-shell` on Linux or Windows.
+On macOS SDL requires video initialization to stay on the same thread.
+Even serial Rust tests can switch threads. Run the following in Bash to
+give each integration test its own process, as the macOS CI job does.
+
+```bash
+(
+  set -e
+  cargo test --locked -p engine-shell --lib
+  for file in crates/engine-shell/tests/*.rs; do
+    suite=$(basename "$file" .rs)
+    list=$(cargo test --locked -q -p engine-shell --test "$suite" -- --list --format terse)
+    count=0
+    while IFS= read -r line; do
+      case "$line" in
+        *": test") name=${line%": test"} ;;
+        *) continue ;;
+      esac
+      cargo test --locked -q -p engine-shell --test "$suite" -- --exact "$name"
+      count=$((count + 1))
+    done <<< "$list"
+    test "$count" -gt 0
+  done
+)
 ```
 
 CI additionally splits engine-slice's integration battery into three explicit
