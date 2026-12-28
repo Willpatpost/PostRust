@@ -195,8 +195,69 @@ pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, look:
         pitch: 0.1,
     };
     save(dir, "kiosk", &capture(kiosk, true));
+    // Look up from just inside the first brim. A missing lining exposes
+    // the sky and the shop above it instead of the red fabric.
+    let lining = capture(
+        View {
+            x: 2.525,
+            z: 2.56,
+            yaw: 0.,
+            pitch: 1.06,
+        },
+        true,
+    );
+    let fabric = (0..lining.height)
+        .step_by(8)
+        .flat_map(|y| (0..lining.width).step_by(8).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let [r, g, b, _] = lining.pixel_rgba(x, y);
+            r > 60 && r > g.saturating_add(40) && r > b.saturating_add(40)
+        })
+        .count();
+    assert!(fabric > 10_800, "umbrella lost its lining ({fabric}/14400)");
+    save(dir, "lining", &lining);
+    // Aim down at the road below each lens. With the mirror disabled the
+    // blue channel must still rise above the near unlit lane.
+    for x in [4.35, 19.65, 28.4] {
+        let frame = capture(
+            View {
+                x,
+                z: 9.,
+                yaw: 0.,
+                pitch: -0.33,
+            },
+            false,
+        );
+        let blue = |y| {
+            (600..680)
+                .map(|i| u32::from(frame.pixel_rgba(i, y)[2]))
+                .sum::<u32>()
+                / 80
+        };
+        let (lit, edge) = (blue(360), blue(660));
+        println!("lamp x={x} blue={lit} edge={edge}");
+        assert!(lit > edge + 30, "missing dry pavement light at x={x}");
+    }
     for (name, pose) in [
         ("crossing", CROSSING),
+        (
+            "lamps",
+            View {
+                x: 21.5,
+                z: 10.8,
+                yaw: -0.32,
+                pitch: 0.015,
+            },
+        ),
+        (
+            "return",
+            View {
+                x: 14.,
+                z: 2.8,
+                yaw: std::f32::consts::PI,
+                pitch: 0.08,
+            },
+        ),
         ("arcade", ARCADE),
         ("entry", ENTRY),
         ("miso", crate::rain::counter::MISO),
@@ -224,11 +285,24 @@ pub fn rain_check(app: &mut ShellApp, renderer: &mut Renderer, dir: &Path, look:
     println!("RAIN_CHECK wet return identical");
 }
 
-pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
+pub fn bench(app: &mut ShellApp, renderer: &mut Renderer, size: (u32, u32)) {
+    // Verify the real swapchain image once outside the timing loop.
+    renderer.request_frame_capture().unwrap();
+    assert!(draw(renderer, size, ENTRY, true).presented);
+    let frame = renderer.take_frame_capture().unwrap().unwrap();
+    assert_eq!(
+        (frame.width, frame.height),
+        size,
+        "benchmark drawable was resized"
+    );
+    drop(frame);
+    println!("drawable={}x{}", size.0, size.1);
     let mut input = engine_shell::InputSnapshot::default();
     for wet in [false, true] {
         let mut cpu = Vec::with_capacity(480);
         let mut gpu = Vec::with_capacity(480);
+        let mut intervals = Vec::with_capacity(480);
+        let mut previous = Instant::now();
         for i in 0..528_i32 {
             let view = View {
                 x: 0.15 * (240 - (i - 288).abs()).max(0) as f32 - 2.,
@@ -242,17 +316,20 @@ pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
             }
             assert_eq!(
                 app.window_size(),
-                SIZE,
+                size,
                 "benchmark requires a fixed drawable"
             );
             let start = Instant::now();
-            let result = draw(renderer, SIZE, view, wet);
-            let submit_ms = start.elapsed().as_secs_f64() * 1000.;
+            let result = draw(renderer, size, view, wet);
+            let returned = Instant::now();
+            let submit_ms = (returned - start).as_secs_f64() * 1000.;
             assert!(result.presented);
             if i >= 48 {
                 cpu.push(submit_ms);
                 gpu.extend(result.gpu_render_ms);
+                intervals.push((returned - previous).as_secs_f64() * 1000.);
             }
+            previous = returned;
         }
         // Queries retire asynchronously. Keep their sequence separate
         // from CPU submission order, and write only after measurement.
@@ -262,14 +339,14 @@ pub fn bench(app: &mut ShellApp, renderer: &mut Renderer) {
                 std::fs::File::create_new(Path::new(&path).join(name)).unwrap(),
             );
             writeln!(file, "counter,sample,ms").unwrap();
-            for (label, data) in [("submit", &cpu), ("gpu", &gpu)] {
+            for (label, data) in [("submit", &cpu), ("gpu", &gpu), ("interval", &intervals)] {
                 for (index, value) in data.iter().enumerate() {
                     writeln!(file, "{label},{index},{value}").unwrap();
                 }
             }
             file.flush().unwrap();
         }
-        for (label, data) in [("submit", &cpu), ("gpu", &gpu)] {
+        for (label, data) in [("submit", &cpu), ("gpu", &gpu), ("interval", &intervals)] {
             if data.is_empty() {
                 println!("{label} unsupported");
                 continue;

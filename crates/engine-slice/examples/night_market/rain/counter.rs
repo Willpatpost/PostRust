@@ -15,7 +15,7 @@ pub(crate) const MODEL: &[u8] = include_bytes!(concat!(
 
 pub const MISO: View = View {
     x: 9.74,
-    z: 3.36,
+    z: 2.88,
     yaw: 0.49,
     pitch: -0.07,
 };

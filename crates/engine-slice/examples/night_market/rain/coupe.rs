@@ -1,6 +1,7 @@
 //! Hand-shaped electric fastback. The body runs along +X. Each station
 //! gives half-width, shoulder height and crown height in metres.
 use super::*;
+pub(super) const ORIGIN: P = [10.5, 0., 4.25];
 const BODY: Rgb = [114, 172, 201];
 const PEARL: Rgb = [186, 219, 229];
 const GLASS: Rgb = [37, 64, 93];
@@ -280,7 +281,7 @@ pub(super) fn build(mesh: &mut Finish) {
     );
     mesh.rod([-2.29, 1.024, -0.825], [-2.29, 1.024, 0.825], 0.017, BLACK);
     for v in &mut mesh.vertices[start..] {
-        v.pos = plus(v.pos, [10.5, 0., 4.25]);
+        v.pos = plus(v.pos, ORIGIN);
     }
 }
 

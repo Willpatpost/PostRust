@@ -81,21 +81,48 @@ fn draw_with_post(
         .expect("market frame")
 }
 
+fn turn(view: &mut View, yaw: f32, pitch: f32) {
+    use std::f32::consts::{PI, TAU};
+    view.yaw = (view.yaw + yaw) % TAU;
+    if view.yaw > PI {
+        view.yaw -= TAU;
+    }
+    if view.yaw < -PI {
+        view.yaw += TAU;
+    }
+    view.pitch = (view.pitch + pitch).clamp(-1.5, 1.5);
+}
+
 fn walk(
     app: &mut ShellApp,
     mut renderer: Renderer,
     start: View,
+    look: Look,
     mut toggle: impl FnMut(&ShellApp, Renderer) -> Result<Renderer, Box<dyn std::error::Error>>,
 ) -> Result<Renderer, Box<dyn std::error::Error>> {
     let mut input = InputSnapshot::default();
     let mut view = start;
+    let world = matches!(look, Look::AfterRain { .. }).then(rain::walk::world);
     let mut wet = true;
+    let mut high_refresh = false;
     let mut last = Instant::now();
     loop {
         app.frame_into(&mut input);
         if input.quit_requested || input.keys_pressed.contains(&Keycode::Escape) {
             break;
         }
+        let mouse = if input.focus_lost || input.window_minimized {
+            app.set_relative_mouse(false);
+            (0., 0.)
+        } else if input
+            .mouse_pressed
+            .contains(&engine_shell::MouseButton::Left)
+        {
+            app.set_relative_mouse(!app.relative_mouse());
+            (0., 0.)
+        } else {
+            input.look_delta
+        };
         let size = app.window_size();
         if input.window_minimized || size.0 == 0 || size.1 == 0 {
             std::thread::sleep(Duration::from_millis(32));
@@ -106,14 +133,21 @@ fn walk(
         let dt = (now - last).as_secs_f32().min(0.05);
         last = now;
         let axis = |a, b| f32::from(i8::from(app.is_held(a)) - i8::from(app.is_held(b)));
-        view.yaw = (view.yaw + dt * 1.4 * axis(Keycode::Left, Keycode::Right)).clamp(-1.25, 1.25);
-        view.pitch = (view.pitch + dt * axis(Keycode::Up, Keycode::Down)).clamp(-0.45, 0.42);
+        turn(
+            &mut view,
+            dt * 1.4 * axis(Keycode::Left, Keycode::Right) - mouse.0 * 0.0025,
+            dt * axis(Keycode::Up, Keycode::Down) - mouse.1 * 0.0025,
+        );
         let (s, c) = engine_core::sin_cos(view.yaw);
         let f = f32::from(input.move_forward);
         let r = f32::from(input.move_strafe);
         let step = 4.5 * dt / (r * r + f * f).max(1.).sqrt();
-        view.x = (view.x + (r * c - f * s) * step).clamp(-3.8, 35.8);
-        view.z = (view.z - (f * c + r * s) * step).clamp(1.5, 11.5);
+        rain::walk::step(
+            &mut view,
+            (r * c - f * s) * step,
+            -(f * c + r * s) * step,
+            world.as_ref(),
+        );
         for (key, pose) in [
             (Keycode::_1, rain::counter::MISO),
             (Keycode::_2, rain::counter::HACHI),
@@ -137,9 +171,15 @@ fn walk(
         if input.keys_pressed.contains(&Keycode::Tab) {
             renderer = toggle(app, renderer)?;
         }
+        if input.keys_pressed.contains(&Keycode::V) {
+            high_refresh = !high_refresh;
+            println!("walk target {} fps", if high_refresh { 120 } else { 60 });
+        }
         draw(&mut renderer, size, view, wet);
-        engine_shell::app::pace_until(now + Duration::from_secs_f64(1. / 60.));
+        let fps = if high_refresh { 120. } else { 60. };
+        engine_shell::app::pace_until(now + Duration::from_secs_f64(1. / fps));
     }
+    app.set_relative_mouse(false);
     Ok(renderer)
 }
 
@@ -284,37 +324,37 @@ impl Look {
             return Err("After Rain options must precede the command".into());
         }
         let look = match input.first().map(String::as_str) {
-            Some("--rain" | "--check-rain" | "--bench-rain" | "--capture-rain") => {
-                Self::AfterRain {
-                    geometry: if cull {
-                        Geometry::Culled
-                    } else if indexed {
-                        Geometry::Indexed
+            Some(
+                "--rain" | "--check-rain" | "--bench-rain" | "--bench-rain-4k" | "--capture-rain",
+            ) => Self::AfterRain {
+                geometry: if cull {
+                    Geometry::Culled
+                } else if indexed {
+                    Geometry::Indexed
+                } else {
+                    Geometry::Flat
+                },
+                shops: shops || marquee || orbit.is_some(),
+                marquee: marquee || orbit.is_some(),
+                orbit,
+                filters: PostFilters {
+                    scene: if smooth {
+                        PostFilter::SmoothEdges
                     } else {
-                        Geometry::Flat
+                        PostFilter::Native
                     },
-                    shops: shops || marquee || orbit.is_some(),
-                    marquee: marquee || orbit.is_some(),
-                    orbit,
-                    filters: PostFilters {
-                        scene: if smooth {
-                            PostFilter::SmoothEdges
-                        } else {
-                            PostFilter::Native
-                        },
-                        bloom: if coverage {
-                            BloomFilter::Coverage
-                        } else {
-                            BloomFilter::Centre
-                        },
-                    },
-                    road: if compact {
-                        rain::Road::Compact
+                    bloom: if coverage {
+                        BloomFilter::Coverage
                     } else {
-                        rain::Road::Full
+                        BloomFilter::Centre
                     },
-                }
-            }
+                },
+                road: if compact {
+                    rain::Road::Compact
+                } else {
+                    rain::Road::Full
+                },
+            },
             _ if input.len() != args.len() => {
                 return Err("Street options require an After Rain mode".into());
             }
@@ -412,14 +452,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ValidationPreference::On
         }
         [flag] if flag == "--rain" => ValidationPreference::Auto,
-        [flag] if flag == "--bench-rain" => ValidationPreference::Off,
+        [flag] if flag == "--bench-rain" || flag == "--bench-rain-4k" => ValidationPreference::Off,
         [flag, _] if flag == "--check-rain" => ValidationPreference::On,
         [] => ValidationPreference::Auto,
         [b] if b == "--bench" => ValidationPreference::Off,
         [c, _] if c == "--check" => ValidationPreference::On,
         _ => {
             println!(
-                "Night Market  |  WASD move, arrows look, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on\n--shops                 prefix an After Rain command to import the counter kit\n--compact-road          prefix an After Rain command for 1024x320 pavement\n--rain                  walk the After Rain street study\n--check-rain NEW_DIR    capture the street and verify dry/wet views\n--bench-rain            time the same walk with the street detail"
+                "Night Market  |  WASD move, click to toggle mouse look or use arrows, V 60/120 fps target, Space reflections, Home reset, Esc exit\n--check NEW_DIRECTORY   validate and export PPMs\n--bench                 time the same walk with reflections off and on\n--shops                 prefix an After Rain command to import the counter kit\n--compact-road          prefix an After Rain command for 1024x320 pavement\n--rain                  walk the After Rain street study\n--check-rain NEW_DIR    capture the street and verify dry/wet views\n--bench-rain            time the same walk with the street detail\n--bench-rain-4k         require a 3840x2160 drawable for the same timing"
             );
             #[cfg(feature = "sqlite")]
             println!(
@@ -443,17 +483,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
     };
-    let title =
-        "Night Market    WASD move    Arrows look    Space reflections    Home reset    Esc exit";
+    let title = "Night Market    WASD move    Click for mouse look / arrows    V 60/120    Space reflections    Home reset    Esc exit";
     #[cfg(feature = "sqlite")]
     let title = if matches!(look, Look::AfterRain { .. }) && project_path.is_some() {
-        "After Rain    Tab change & save sign    Home arrival    WASD move    Arrows look    Space reflections    Esc exit"
+        "After Rain    Tab change & save sign    Home arrival    WASD move    Click for mouse look / arrows    V 60/120    Space reflections    Esc exit"
     } else if district_request.is_some() {
         "Night Market    deterministic district measurement    Esc exit"
     } else if capture_output.is_some() {
         "Night Market    capture current project sign    Esc exit"
     } else if project_path.is_some() {
-        "Night Market    Tab change & save sign    Home stall 3    WASD move    Arrows look    Space reflections    Esc exit"
+        "Night Market    Tab change & save sign    Home stall 3    WASD move    Click for mouse look / arrows    V 60/120    Space reflections    Esc exit"
     } else {
         title
     };
@@ -471,14 +510,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         title
     };
+    let size = if args == ["--bench-rain-4k"] {
+        (3840, 2160)
+    } else {
+        SIZE
+    };
     let mut app = ShellApp::new(ShellConfig {
         title,
-        width: SIZE.0,
-        height: SIZE.1,
+        width: size.0,
+        height: size.1,
         target_fps: 60,
         driver: DriverPreference::Real,
     })
     .expect("SDL window");
+    // A decorated window can be confined to the desktop work area on macOS.
+    if size != SIZE && app.window_size() != size {
+        let mut window = app.window().clone();
+        window.set_bordered(false);
+        window.set_size(size.0, size.1)?;
+        window.sync();
+        let _ = app.frame();
+        if app.window_size() != size {
+            return Err(format!(
+                "requested {size:?}, got {:?}. No benchmark recorded",
+                app.window_size()
+            )
+            .into());
+        }
+    }
 
     #[cfg(feature = "sqlite")]
     if let (Some((root, rows, objects, _)), [flag, _]) = (&district_request, args)
@@ -544,7 +603,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 project::STALL
             };
-            renderer = walk(&mut app, renderer, start, |app, renderer| {
+            renderer = walk(&mut app, renderer, start, look, |app, renderer| {
                 project::switch(dir.as_ref(), app, renderer, look)
             })?
         }
@@ -556,11 +615,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rig::rain_check(&mut app, &mut renderer, dir.as_ref(), look)
         }
         [flag] if flag == "--rain" => {
-            renderer = walk(&mut app, renderer, rain::ARRIVAL, |_, r| Ok(r))?
+            renderer = walk(&mut app, renderer, rain::ARRIVAL, look, |_, r| Ok(r))?
         }
         [_, dir] => rig::check(&mut app, &mut renderer, dir.as_ref()),
-        [_] => rig::bench(&mut app, &mut renderer),
-        _ => renderer = walk(&mut app, renderer, ENTRY, |_, r| Ok(r))?,
+        [_] => rig::bench(&mut app, &mut renderer, size),
+        _ => renderer = walk(&mut app, renderer, ENTRY, look, |_, r| Ok(r))?,
     }
     let stats = renderer.stats();
     assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
@@ -683,4 +742,17 @@ mod options {
             PostFilters::default()
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn free_look_wraps_in_both_directions_and_never_flips() {
+    use std::f32::consts::{PI, TAU};
+    let mut v = ENTRY;
+    turn(&mut v, -TAU * 3. - PI, 4.);
+    assert!((v.yaw - ENTRY.yaw - PI).abs() < 0.00001);
+    assert_eq!(v.pitch, 1.5);
+    turn(&mut v, PI + TAU, -4.);
+    assert!((v.yaw - ENTRY.yaw).abs() < 0.00001);
+    assert_eq!(v.pitch, -1.5);
 }
