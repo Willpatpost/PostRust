@@ -12051,7 +12051,7 @@ from `22bcfedc`. A saved route query used to synthesize a world even for a
 scene the editor would refuse. Keep the public compatibility constructors
 for existing callers and use checked admission at the CLI. This preserves
 the editor’s selection and unsaved edits as editor-local inputs. A saved
-query uses the first object and committed transforms. Invalid scenes fail
+query defaults to the first object and uses committed transforms. Invalid scenes fail
 before a route is returned. A blocked goal in a valid scene still returns
 a successful JSON query result.
 
@@ -12065,3 +12065,18 @@ Measure checked sessions on valid layouts and compare their observable
 bytes to legacy sessions on those same layouts. Measure live vertex
 emission separately because the editor disables trace recording. These
 measurements do not establish a GPU frame budget or justify a new cache.
+
+## Saved object selection
+
+A project can start with imported artwork. Picking the first eligible box
+automatically would change the simulated body when artwork or definitions
+change. Keep the existing first-object default and accept an explicit
+stable ID for a single route query. Resolve the saved parent chain and run
+the editor’s full admission checks. Never persist the selection.
+
+Report local transforms and geometry separately from admission. A broken
+layout still needs to be inspectable, and geometry alone cannot establish
+room bounds or spawn clearance. Share the direct and inherited asset rules
+with Play. Use the existing creation journal for new boxes so scripts
+receive the same durable IDs as the editor. See the
+[verification record](ENGINE-READINESS.md#scripted-scene-editing).

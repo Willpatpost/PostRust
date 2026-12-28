@@ -53,10 +53,14 @@ a gated item.
 
 **Engine foundations.** [PR #357](https://github.com/Willpatpost/PostRust/pull/357)
 merged at `d586dc7c4b542cb24aa002d30074633c5217de64`.
-[PR #358](https://github.com/Willpatpost/PostRust/pull/358) continues on
-`ee/marquee-neighbourhood`. See [checked Play evidence](ENGINE-READINESS.md#checked-play-and-routing)
-for the route, pointer and measurement changes at `22bcfedc`.
-Physical pointer recovery, GPU validation and merge approval remain separate.
+[PR #358](https://github.com/Willpatpost/PostRust/pull/358) merged at
+`f59c8c67d077d8d412c03a282ed284409e2757c8` with the
+[checked Play and pointer changes](ENGINE-READINESS.md#checked-play-and-routing).
+On `ee/marquee-neighbourhood`, [scripted scene editing](ENGINE-READINESS.md#scripted-scene-editing)
+at `04d3ebf4` adds saved object inspection, box creation and route selection.
+[Presentation-only verification](ENGINE-READINESS.md#presentation-without-sqlite)
+at `86de0172` extends Clippy to integration targets.
+Physical pointer recovery and GPU validation remain open.
 Play collision snapshots, shadow casters, room routes, P5 segment construction
 and public-command parity are implemented. Mesh shapes, multi-body Play,
 project replay and live streaming remain open. No release sign-off.

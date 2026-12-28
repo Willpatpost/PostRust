@@ -7,9 +7,12 @@ open-world scale, frame rate on a hardware tier, or complete human QA.
 
 ## Checked Play and routing
 
-[PR #358](https://github.com/Willpatpost/PostRust/pull/358) continues the
-baseline below. In `--app route`, the first saved object is the moving
-box. The editor uses the selected box and current edits. Both validate
+[PR #358](https://github.com/Willpatpost/PostRust/pull/358) merged at
+`f59c8c67d077d8d412c03a282ed284409e2757c8` (tree
+`a589dcf508c653c9bd21977c593f099712266fc7`, verified with
+`git log -1 --format='%H %T %s' f59c8c67`, exit 0).
+In `--app route`, the moving box defaults to the first saved object.
+The editor uses the selected box and current edits. Both validate
 translation-only transforms, object roles, room bounds and spawn clearance.
 A non-selected static mesh is visual only. A held mesh or a skinned mesh
 refuses Play. Moving the starter crate to X = 8 reproduces the room-bound
@@ -21,7 +24,84 @@ relative mouse capture. Running Play can reacquire it once the window is
 focused and restored. The automated cases exercise event ordering and
 state transitions. Physical pointer and GPU checks remain open.
 
+### Scripted scene editing
+
+Use the [two-box room example](../../README.md#build-and-check-a-room-from-the-command-line)
+with a closed project. Each command opens the project exclusively and closes
+it before printing a result.
+
+- `--app objects <directory>` returns a JSON array in ascending ID order.
+  Each row includes a numeric `id`, a `name`, a nullable `parent` ID and
+  a `geometry` label. Local `translation`, `rotation` (radians) and `scale`
+  are XYZ triples.
+  Use a parser that preserves unsigned 64-bit IDs. An empty scene returns
+  `[]` and `open` reports `empty scene`.
+- `--app add-box <directory> <name> <x> <y> <z>` creates a root box
+  through the editor journal and returns its saved row. A blank name,
+  a name over 256 UTF-8 bytes or a non-finite coordinate fails. The next
+  successful creation still gets the next unused ID.
+- `--app route <directory> <x> <z> [object-id]` checks a path from the
+  player spawn with that box as the moving body. Parent translations
+  compose before collision checks. Only `box` is selectable. A
+  `static_mesh` can remain as scenery. Any `skinned_mesh` prevents Play.
+  Geometry includes inherited mesh references. The list remains available
+  when the scene fails Play validation. An unknown ID fails without fallback.
+
+The [selection decision](DECISIONS.md#saved-object-selection) covers the
+editor boundary. The CLI and collision tests exercise a mesh parent with
+a selectable child, an entrance blocked by a sibling, deletion to empty,
+and reopening after a rejected edit. The foundations probe checks JSON
+escaping and compares the route before and after explicit selection.
+
+On macOS ARM64 with Rust 1.99.1, revision `04d3ebf4b97df3b3045b6c93fb352e9ce33493ca`,
+tree `ee0dae8e6ce1939c297b81a5814055acdb6828a5`, each command below exited 0.
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked -p engine-slice --features crash-test-seams,test-support --lib --bins --test collision_authoring --test cli_corpus --test gameplay_editor --test play_performance --test replay_seek
+cargo clippy --locked -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings
+cargo test --locked -p engine-slice --no-default-features --features sqlite --lib --bins --test presentation_feature --test headless_surface --test cli_corpus --test collision_authoring
+python3 -X utf8 scripts/verify-foundations.py target/debug/engine-slice > headless.txt
+bash scripts/test-postrust-completion.bash
+pwsh -NoProfile -NonInteractive -File scripts/Test-PostRustCompletion.ps1
+bash scripts/ci-count-gate-selftest.sh
+bash scripts/dep-census.sh
+bash scripts/ci-docs-gate.sh
+```
+
+### Presentation without SQLite
+
+On the same host, `cargo clippy --locked -p engine-slice --no-default-features --features presentation --all-targets -- -D warnings`
+exited 101 on the scene-editing tree above. The street and cooked texture
+integration targets referenced project services that require SQLite.
+The existing CI step only linted the library and binaries.
+
+Revision `86de01726387558f449c4aaf642b779582b0ae6a`, tree
+`0b40cf34c028db14ec437255fb7c31426e69c4d6`, keeps the storage cases in the default
+build and checks every presentation-only target with Clippy. The device
+cases still require a separate run with a Vulkan drawable. Each command
+below exited 0. The headless output is from the preceding block.
+The two probe outputs matched byte for byte. The state fingerprint was
+`937bd3b6f56f07e0` and the save checksum was `c6c1b46c7d21843b`.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --no-default-features --features presentation --all-targets -- -D warnings
+cargo test --locked -p engine-slice --no-default-features --features presentation --bins --test render_street_product --test cook_storage --test presentation_feature
+cargo check --locked -p engine-slice --no-default-features --all-targets
+cargo test --locked -p engine-slice --test render_street_product --test cook_storage
+cargo build --locked -p engine-slice
+python3 -X utf8 scripts/verify-foundations.py target/debug/engine-slice > desktop.txt
+cmp headless.txt desktop.txt
+bash scripts/ci-count-gate-selftest.sh
+bash scripts/dep-census.sh
+bash scripts/ci-docs-gate.sh
+```
+
 ### Local verification
+
+The following results cover the earlier PR #358 workloads.
 
 macOS ARM64, Rust 1.99.1, revision `22bcfedc8b434c49c64d531b368f2268ed58d44e`,
 tree `abef23d2767d14fe034b0e0eb6bc09244b2fc644`. Each command exited 0.
