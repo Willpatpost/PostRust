@@ -1,35 +1,12 @@
-// The bloom chain shader (Era-1 package 6 — see
-// docs/CYCLE6-ERA1-BRIEF.md) — the post.rs chain mirrored
-// term-for-term: the centre or full-coverage downsample to the 1/4
-// mip, then the separable [1,4,6,4,1]/16 blur. The composite
-// (tonemap + the bloom add-back) lives in post.wgsl, unchanged
-// from the scaffold.
+// Quarter-resolution bloom. Both bright passes read the HDR scene at
+// binding 0 with exact textureLoad fetches. Select one at pipeline build.
+//   fs_bright    thresholds the central 2x2 average, zero-filling tiny extents.
+//   fs_coverage averages thresholded pixels by their area in the mip cell.
+// The CPU references live in post.rs and post/coverage.rs.
 //
-// THE EQUATIONS (post.rs):
-//   downsample(i,j) = bright((a + b + c + d) · 0.25) over scene
-//                    texels (4i+1, 4j+1)..(4i+2, 4j+2) — exactly
-//                    the four texels a bilinear 1/4 downsample
-//                    would weight 0.25 each
-//   blur(texel)     = Σ_k w_k · mip[clamp(texel + off_k)] with
-//                    w = [1,4,6,4,1]/16 (bit-equal to
-//                    post.rs's BLOOM_WEIGHTS — power-of-two
-//                    fractions) and off = −2..+2 on ONE axis
-//
-// EXACTNESS: every fetch is a textureLoad (an exact texel read —
-// the CPU oracle reads the same texels; no filter ambiguity).
-// The edge taps clamp to the mip range (the CLAMP_TO_EDGE
-// convention post.rs's blur_texel mirrors); the accumulation
-// order is fixed tap order (left to right), the CPU's order.
-//
-// FINDING 17(b) correction: For extents of 1 or 2 texels, the
-// 4i+1 / 4i+2 taps fall outside the image. The CPU zero-fills
-// OOB fetches; the shader now mirrors this explicitly.
-//
-// BINDINGS: 0 = the source image (the HDR scene target for the
-// downsample pass, the previous mip for the blur passes). No
-// sampler (nothing is filtered) and no uniforms (the extents come
-// from textureDimensions) — the binding layout post.wgsl's map
-// covers, finalized and documented by this package.
+// Both feed the same separable [1,4,6,4,1]/16 blur. Blur taps read
+// binding 0 from the previous pass, clamped to the mip border. The
+// composite samples the final mip through a linear sampler.
 
 @group(0) @binding(0)
 var src_tex: texture_2d<f32>;
@@ -114,6 +91,21 @@ fn first_offset(remainder: i32, scale: i32) -> i32 {
     return select(0, 1, remainder >= scale) + select(0, 1, remainder >= scale * 2);
 }
 
+fn bright_at(pos: vec2<i32>) -> vec3<f32> {
+    let v = textureLoad(src_tex, pos, 0).rgb;
+    return vec3<f32>(bright_pass(v.r), bright_pass(v.g), bright_pass(v.b));
+}
+
+// Four equal quarters, in the same row-major order as the area loop.
+// Each read is in bounds when the scene width is divisible by four.
+fn aligned_row(p: vec2<i32>) -> vec3<f32> {
+    let a = bright_at(p);
+    let b = bright_at(p + vec2<i32>(1, 0));
+    let c = bright_at(p + vec2<i32>(2, 0));
+    let d = bright_at(p + vec2<i32>(3, 0));
+    return a * 0.25 + b * 0.25 + c * 0.25 + d * 0.25;
+}
+
 // Threshold before reduction so a narrow emitter survives motion through
 // every phase of the downsample grid. The largest footprint is 7x7 (7x7
 // scene, 1x1 mip). A multiple of four needs exactly 4x4 source reads.
@@ -131,10 +123,13 @@ fn fs_coverage(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     var sum = vec3<f32>(0.0, 0.0, 0.0);
     for (var y = first_y; y * scale.y < hi.y; y = y + 1) {
         var row = vec3<f32>(0.0, 0.0, 0.0);
-        for (var x = first_x; x * scale.x < hi.x; x = x + 1) {
-            let v = textureLoad(src_tex, base + vec2<i32>(x, y), 0).rgb;
-            let bright = vec3<f32>(bright_pass(v.r), bright_pass(v.g), bright_pass(v.b));
-            row = row + bright * coverage_weight(x, scale.x, lo.x, hi.x);
+        if (size.x == scale.x * 4) {
+            row = aligned_row(base + vec2<i32>(0, y));
+        } else {
+            for (var x = first_x; x * scale.x < hi.x; x = x + 1) {
+                let bright = bright_at(base + vec2<i32>(x, y));
+                row = row + bright * coverage_weight(x, scale.x, lo.x, hi.x);
+            }
         }
         sum = sum + row * coverage_weight(y, scale.y, lo.y, hi.y);
     }

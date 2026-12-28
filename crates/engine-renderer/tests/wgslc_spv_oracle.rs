@@ -3,11 +3,11 @@
 //!
 //! For every module build.rs emits, engine-wgslc emits it TWICE — the
 //! bytes must be identical (the determinism proof) — and the SHA-256
-//! digest must equal the recorded pin. Nineteen unchanged modules use naga-emitted
+//! digest must equal the recorded pin. Nineteen modules use naga-emitted
 //! build outputs at main `f16d55d3` (the E6-4 qualification proved the
 //! emitter byte-identical to the pinned naga 29.0.4's spv-out for the
-//! original corpus). The coverage bloom module and both smooth variants use engine-wgslc pins,
-//! measured separately with spirv-val and physical presentation checks.
+//! original corpus). Coverage bloom and the two smooth variants use
+//! engine-wgslc pins with spirv-val and physical presentation checks.
 //!
 //! (depelim E-6, phase E6-5) naga is REMOVED from the dependency
 //! graph: the oracle's former naga-consuming arms — the live
@@ -94,15 +94,9 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-/// The original E6-4 digest pins: the SHA-256 of each original module's
-/// `.spv`, captured from the naga-emitted build outputs at main
-/// `f16d55d3` (the last naga-path build before the E6-4 switch; the
-/// four ported shaders' digests cross-check the E6-0 ledger). The
-/// build has emitted through engine-wgslc since E6-4 — byte-identical
-/// by that qualification — and these pins hold the identity at every
-/// head. A digest move is legitimate ONLY from a measured actual with
-/// a rationale on a reviewed lane (a corpus source change moves its
-/// module's pin); it is NEVER a way to make a divergence pass.
+/// Only move a digest after measuring the emitted module and recording
+/// the source change and rationale. The original qualification at
+/// `f16d55d3` still applies to every unchanged module.
 const PIN_DIGESTS: &[(&str, &str)] = &[
     (
         "scene.vert.wgsl",
@@ -134,7 +128,7 @@ const PIN_DIGESTS: &[(&str, &str)] = &[
     ),
     (
         "bloom.wgsl",
-        "bc89f33815f19a75ac0bbcf9f7c02c4eb774b56345c952681ce8da27d376f717",
+        "4ace36ff701bc9d822355252723079d35e175166bea68f205228fc0fae83bfff",
     ),
     (
         "ground_reflect.wgsl",

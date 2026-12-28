@@ -37,8 +37,8 @@
 use engine_core::ripple::{RippleField, RipplePolicy};
 use engine_renderer::RendererError;
 use engine_renderer::post::{
-    BloomFilter, PostFilter, PostFilters, bloom_at_pixel, bloom_mip_from_hdr,
-    bloom_mip_with_filter, bright_pass, post_pixel, tonemap, tonemap_rgb,
+    BloomFilter, PostFilters, bloom_at_pixel, bloom_mip_from_hdr, bloom_mip_with_filter,
+    bright_pass, post_pixel, tonemap, tonemap_rgb,
 };
 use engine_renderer::shadows::ShadowBias;
 use engine_renderer::sky::{atmosphere_at, sky_color};
@@ -682,6 +682,12 @@ fn post_pixels_match_post_rs_and_the_disc_blooms() {
          the bloom ring lifted ≥2/255, the postless path byte-identical, the post state paid once, \
          every corner-family composition clean"
     );
+    drop(renderer);
+    // Aim along a 3-4-5 triangle without yaw. The bright disc straddles
+    // both central mip boundaries on this divisible-by-four drawable.
+    let direction = [0., 0.8, -0.6];
+    let aim = std::array::from_fn(|i| high_eye[i] + direction[i]);
+    check_coverage_bloom(&app, high_eye, aim, direction);
 }
 
 /// Item 1 — Finding 16's asymmetric discriminator (the review's check:
@@ -1081,8 +1087,91 @@ fn post_discriminator_asymmetric_disc_and_bloom_lift() {
          the disc center off-center ({cx_pct:.2}, {cy_pct:.2}), bloom ring lifted ≥2/255"
     );
 
-    // Keep the odd drawable and off-axis camera for both filters.
+    // Reuse the exact odd-sized reference. Only the HDR input to
+    // composition changes. Bloom is still computed from the native scene.
     drop(renderer);
+    let mut smooth = Renderer::new_with_post_filter(
+        app.window(),
+        RenderConfig {
+            validation: ValidationPreference::On,
+            ..Default::default()
+        },
+        engine_renderer::post::PostFilter::SmoothEdges,
+    )
+    .unwrap();
+    engine_slice::corner_scene::attach_corner_scene(&mut smooth).unwrap();
+    smooth.request_frame_capture().unwrap();
+    assert!(
+        smooth
+            .submit_frame(corner_submission(
+                &matrix,
+                high_eye,
+                day_preset(),
+                None,
+                corner_bounds(),
+                None,
+                sky_frame,
+                true,
+                None,
+                size
+            ))
+            .unwrap()
+            .presented
+    );
+    let filtered = smooth.take_frame_capture().unwrap().unwrap();
+    let mut discriminators = 0;
+    let mut worst = 0;
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            let at = |u: u32, v: u32| hdr[(v * size.0 + u) as usize];
+            let center = at(x, y);
+            let west = at(x.saturating_sub(1), y);
+            let east = at((x + 1).min(size.0 - 1), y);
+            let north = at(x, y.saturating_sub(1));
+            let south = at(x, (y + 1).min(size.1 - 1));
+            let luma = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let dx = (luma(west) - luma(east)).abs();
+            let dy = (luma(north) - luma(south)).abs();
+            let t = ((dx.min(dy) - 0.035) / 0.145).clamp(0., 1.);
+            let weight = 0.49 * t * t * (3. - 2. * t) * dx.min(dy) / dx.max(dy).max(0.001);
+            let input = std::array::from_fn(|i| {
+                let mean = (north[i] + south[i] + east[i] + west[i]) * 0.25;
+                center[i] * (1. - weight) + mean * weight
+            });
+            let bloom = bloom_at_pixel(&mip, size, (x, y));
+            let expected = quantized(presentation_encoded(post_pixel(input, bloom)));
+            let pixel = filtered.pixel_rgba(x, y);
+            let original = posted.pixel_rgba(x, y);
+            let error = |actual: [u8; 4]| {
+                (0..3)
+                    .map(|i| expected[i].abs_diff(actual[i]))
+                    .max()
+                    .unwrap()
+            };
+            worst = worst.max(error(pixel));
+            assert!(
+                error(pixel) <= TOLERANCE,
+                "smooth ({x},{y}) expected {expected:?}, got {pixel:?}"
+            );
+            discriminators += usize::from(error(original) > TOLERANCE);
+        }
+    }
+    assert!(
+        discriminators > 0,
+        "the native path must fail the filtered oracle"
+    );
+    assert_eq!(smooth.stats().validation_errors, 0);
+    println!("smooth sky discriminators={discriminators} worst={worst}/255");
+    drop(smooth);
+    check_coverage_bloom(&app, high_eye, toward, sun_dir);
+}
+
+/// Exercise both the aligned and fractional footprints through real HDR
+/// targets. The centre-sampled capture must fail this same oracle.
+fn check_coverage_bloom(app: &ShellApp, high_eye: [f32; 3], toward: [f32; 3], sun_dir: [f32; 3]) {
+    let size = app.window().size_in_pixels();
+    let matrix = aimed_at_aspect(high_eye, toward, size.0 as f32 / size.1 as f32);
+    let (forward, right, up) = basis(high_eye, toward);
     let capture = |filters, sky_frame| {
         let mut variant = Renderer::new_with_post_filters(
             app.window(),
@@ -1116,14 +1205,6 @@ fn post_discriminator_asymmetric_disc_and_bloom_lift() {
         assert_eq!(variant.stats().validation_errors, 0);
         frame
     };
-    let filtered = capture(
-        PostFilters {
-            scene: PostFilter::SmoothEdges,
-            ..Default::default()
-        },
-        sky_frame,
-    );
-
     // The daylight background masks small differences after display transfer.
     // Isolate the bright disc over dark sky, with a sub-threshold blue channel.
     let beacon = engine_renderer::sky::SkyPalette {
@@ -1156,65 +1237,33 @@ fn post_discriminator_asymmetric_disc_and_bloom_lift() {
     let coverage_mip = bloom_mip_with_filter(&beacon_hdr, size, BloomFilter::Coverage);
     let mut coverage_discriminators = 0;
     let mut coverage_worst = 0;
-    let mut discriminators = 0;
-    let mut worst = 0;
     for y in 0..size.1 {
         for x in 0..size.0 {
-            let at = |u: u32, v: u32| hdr[(v * size.0 + u) as usize];
-            let center = at(x, y);
-            let west = at(x.saturating_sub(1), y);
-            let east = at((x + 1).min(size.0 - 1), y);
-            let north = at(x, y.saturating_sub(1));
-            let south = at(x, (y + 1).min(size.1 - 1));
-            let luma = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            let dx = (luma(west) - luma(east)).abs();
-            let dy = (luma(north) - luma(south)).abs();
-            let t = ((dx.min(dy) - 0.035) / 0.145).clamp(0., 1.);
-            let weight = 0.49 * t * t * (3. - 2. * t) * dx.min(dy) / dx.max(dy).max(0.001);
-            let input = std::array::from_fn(|i| {
-                let mean = (north[i] + south[i] + east[i] + west[i]) * 0.25;
-                center[i] * (1. - weight) + mean * weight
-            });
-            let bloom = bloom_at_pixel(&mip, size, (x, y));
-            let expected = quantized(presentation_encoded(post_pixel(input, bloom)));
-            let pixel = filtered.pixel_rgba(x, y);
-            let original = posted.pixel_rgba(x, y);
-            let error = |expected: [u8; 3], actual: [u8; 4]| {
+            let full = bloom_at_pixel(&coverage_mip, size, (x, y));
+            let source = beacon_hdr[(y * size.0 + x) as usize];
+            let expected = quantized(presentation_encoded(post_pixel(source, full)));
+            let error = |actual: [u8; 4]| {
                 (0..3)
                     .map(|i| expected[i].abs_diff(actual[i]))
                     .max()
                     .unwrap()
             };
-            worst = worst.max(error(expected, pixel));
-            assert!(
-                error(expected, pixel) <= TOLERANCE,
-                "smooth ({x},{y}) expected {expected:?}, got {pixel:?}"
-            );
-            discriminators += usize::from(error(expected, original) > TOLERANCE);
-
-            let full = bloom_at_pixel(&coverage_mip, size, (x, y));
-            let source = beacon_hdr[(y * size.0 + x) as usize];
-            let expected = quantized(presentation_encoded(post_pixel(source, full)));
             let pixel = covered.pixel_rgba(x, y);
-            coverage_worst = coverage_worst.max(error(expected, pixel));
+            coverage_worst = coverage_worst.max(error(pixel));
             assert!(
-                error(expected, pixel) <= TOLERANCE,
-                "coverage ({x},{y}) expected {expected:?}, got {pixel:?}"
+                error(pixel) <= TOLERANCE,
+                "coverage {size:?} ({x},{y}) expected {expected:?}, got {pixel:?}"
             );
-            coverage_discriminators +=
-                usize::from(error(expected, central.pixel_rgba(x, y)) > TOLERANCE);
+            coverage_discriminators += usize::from(error(central.pixel_rgba(x, y)) > TOLERANCE);
         }
     }
-    assert!(
-        discriminators > 0,
-        "the native path must fail the filtered oracle"
-    );
     assert!(
         coverage_discriminators > 0,
         "centre samples must fail the coverage oracle"
     );
-    println!("coverage sky discriminators={coverage_discriminators} worst={coverage_worst}/255");
-    println!("smooth sky discriminators={discriminators} worst={worst}/255");
+    println!(
+        "coverage {size:?} discriminators={coverage_discriminators} worst={coverage_worst}/255"
+    );
 }
 
 /// Item 2 — Finding 17's GPU-side edge feed (the review's check:
