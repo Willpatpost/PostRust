@@ -9,6 +9,7 @@ also preserves the historical setup and orchestration instructions.
 
 | Question | Record |
 | --- | --- |
+| What is the active pusher MVP and how do I capture the M1 baseline? | [MVP pusher integration](../MVP-PUSHER-INTEGRATION.md) |
 | How do I inspect the street lights, walk collision and 4K frame times? | [Marquee street](DECISIONS.md#marquee-street) |
 | How does bloom handle thin lights and odd-sized windows? | [Coverage filter and GPU timings](DECISIONS.md#coverage-bloom) |
 | How can a script add a box, inspect saved objects and check a route? | [Room example](../../README.md#build-and-check-a-room-from-the-command-line), [contract and verification](ENGINE-READINESS.md#scripted-scene-editing) |

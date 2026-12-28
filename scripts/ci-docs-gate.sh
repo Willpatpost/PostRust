@@ -71,7 +71,7 @@ docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md docs/engineering-excell
 docs/engineering-excellence/PROGRAM-REGISTER.md docs/engineering-excellence/RULINGS.md
 docs/engineering-excellence/STREET-PLANNING.md
 docs/depelim-e6-brief.md
-docs/engineering-excellence/EVIDENCE-RETENTION.md"
+docs/engineering-excellence/EVIDENCE-RETENTION.md docs/MVP-PUSHER-INTEGRATION.md"
 # Reviewed NON-ENTRY pull_request triggers (code, build, and fixture
 # inputs). Every path outside ENTRY_DOCS must appear here or the
 # trigger check fails closed.

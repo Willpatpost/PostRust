@@ -39,6 +39,15 @@ Based on #360 (`87d87aa0`). [Coverage bloom](DECISIONS.md#coverage-bloom)
 records the optional After Rain filter, shader and test pins, capture
 comparisons and device timings. Existing projects keep centre sampling.
 
+## MVP pusher integration
+
+Based on `0c7e6c72ac710c649bb766569095e48bc15e4556` (`origin/main` at branch
+creation). [The MVP plan](../MVP-PUSHER-INTEGRATION.md) records the pusher
+walking skeleton, renderer correctness work, subsystem MVP order, orchestrator
+rules, and M1 baseline runbook. Branch: `mvp/pusher-integration`. Status:
+**ACTIVE PLAN / ORCHESTRATOR HANDOFF**; no implementation is claimed beyond the
+plan and its registration.
+
 ## Current status — 2026-12-28 (main `5e58d811`)
 
 - The PR **#359** baseline is merge `5e58d811dcb99f08fedda78cf0ad98317afde77c` (tree `494295b886722edbb14b32c16cde8f58e76d308d`), with parents `f59c8c67` (#358) and `d02207bc`. Git ancestry checks confirm #357, #358, `04d3ebf4`, and `86de0172` are ancestors of this HEAD.

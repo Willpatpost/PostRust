@@ -63,6 +63,7 @@ on:
       - "docs/engineering-excellence/STREET-PLANNING.md"
       - "docs/depelim-e6-brief.md"
       - "docs/engineering-excellence/EVIDENCE-RETENTION.md"
+      - "docs/MVP-PUSHER-INTEGRATION.md"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
