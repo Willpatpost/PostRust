@@ -162,6 +162,9 @@ parse_counts() { # $1 = log path; sets P (passed) IG (ignored) R (result lines)
   # field-scan already sums every entry on a merged line — this
   # now agrees with it.
   R=$(grep -o 'test result:' "$1" | wc -l)
+  # BSD wc pads stdin counts. Keep the same pipeline and normalize only
+  # its decimal output before comparing the synthetic fixtures as strings.
+  R=${R//[[:space:]]/}
 }
 
 # The gate shape, verbatim from the workflow's assertion structure.
@@ -227,15 +230,101 @@ gate "$P" "$IG" "$R" 8 0 2 && note "the merged-line counts pass their gate" || f
 # when the log content would satisfy the parser.
 set -o pipefail
 printf 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n' > "$tmp/one.log"
-if bash -c 'set -o pipefail; printf "x\n" | tee /dev/null; exit 3' > "$tmp/pipe.out" 2>&1; then
+if (cat "$tmp/one.log"; exit 3) | tee "$tmp/pipe.out" >/dev/null; then
   failed "pipefail did not propagate the nonzero exit"
+elif [ "$?" -ne 3 ]; then
+  failed "pipefail did not preserve the producer exit code"
 else
-  note "pipefail propagates a nonzero cargo exit through tee"
+  parse_counts "$tmp/pipe.out"
+  gate "$P" "$IG" "$R" 1 0 1 && note "pipefail propagates a nonzero cargo exit through tee" || failed "tee lost the passing summary"
 fi
 set +o pipefail
 
 echo "workflow agreement (engine-ci.yml):"
 wf=.github/workflows/engine-ci.yml
+
+# (ci-repair, 2026-12-26 EST) Every active Cargo test occurrence must use the
+# lockfile. Pin the occurrence count as well as the token so command removal
+# cannot false-pass, and require the bounded env at top-level YAML scope.
+locked_command_census() { # $1 = workflow file; prints occurrence count; 0 iff every occurrence is locked
+  awk '
+    /^[[:space:]]*#/ { next }
+    {
+      line = $0
+      while (match(line, /cargo test /)) {
+        total++
+        line = substr(line, RSTART + RLENGTH)
+        if (line !~ /^--locked([[:space:]]|$)/) bad++
+      }
+    }
+    END {
+      print total + 0
+      if (total == 0) exit 2
+      exit (bad > 0 ? 1 : 0)
+    }
+  ' "$1"
+}
+locked_command_gate() { # $1 = workflow file; 0 iff exactly 43 occurrences are all locked
+  local result status
+  result=$(locked_command_census "$1")
+  status=$?
+  [ "$status" -eq 0 ] && [ "$result" = 43 ]
+}
+if locked_command_gate "$wf"; then
+  note "all 43 active workflow cargo test occurrences use --locked"
+else
+  failed "the 43-occurrence locked-command gate failed"
+fi
+locked_doctor="$tmp/unlocked-command-doctored.yml"
+awk '{ if (!done && /cargo test --locked /) { sub(/cargo test --locked /, "cargo test "); done=1 } print }' "$wf" > "$locked_doctor"
+if [ "$(cat "$wf")" = "$(cat "$locked_doctor")" ]; then
+  failed "the unlocked-command negative control was a no-op"
+elif locked_command_gate "$locked_doctor"; then
+  failed "a workflow with one unlocked cargo test occurrence passed the locked-command control"
+else
+  note "one unlocked cargo test occurrence breaks the locked-command control"
+fi
+same_line_doctor="$tmp/same-line-unlocked-command-doctored.yml"
+awk '{ if (!done && /cargo test --locked /) { print $0 "; cargo test -p engine-core"; done=1; next } print }' "$wf" > "$same_line_doctor"
+if [ "$(cat "$wf")" = "$(cat "$same_line_doctor")" ]; then
+  failed "the same-line negative control was a no-op"
+elif locked_command_gate "$same_line_doctor"; then
+  failed "a second unlocked occurrence on an already locked line passed the locked-command control"
+else
+  note "a same-line second unlocked occurrence breaks the locked-command control"
+fi
+removed_command_doctor="$tmp/removed-command-doctored.yml"
+awk '{ if (!done && /cargo test --locked /) { done=1; next } print }' "$wf" > "$removed_command_doctor"
+if [ "$(cat "$wf")" = "$(cat "$removed_command_doctor")" ]; then
+  failed "the command-removal negative control was a no-op"
+elif locked_command_gate "$removed_command_doctor"; then
+  failed "removing one cargo test occurrence passed the 43-occurrence control"
+else
+  note "removing one cargo test occurrence breaks the 43-occurrence control"
+fi
+hosted_env_census() { # $1 = workflow file; 0 iff one top-level env block has both exact values
+  awk '
+    /^env:$/ { env_blocks++; in_env=1; next }
+    in_env && /^[^[:space:]#]/ { in_env=0 }
+    in_env && /^  CARGO_BUILD_JOBS: "4"[[:space:]]*$/ { jobs++ }
+    in_env && /^  CARGO_INCREMENTAL: "0"[[:space:]]*$/ { incremental++ }
+    END { exit !(env_blocks == 1 && jobs == 1 && incremental == 1) }
+  ' "$1"
+}
+if hosted_env_census "$wf"; then
+  note "one top-level YAML env block bounds hosted Cargo jobs and incremental artifacts"
+else
+  failed "the top-level bounded hosted Cargo environment is incomplete"
+fi
+env_doctor="$tmp/misplaced-env-doctored.yml"
+awk '{ if (!done && /^env:$/) { sub(/^env:$/, "  env:"); done=1 } print }' "$wf" > "$env_doctor"
+if [ "$(cat "$wf")" = "$(cat "$env_doctor")" ]; then
+  failed "the environment-location negative control was a no-op"
+elif hosted_env_census "$env_doctor"; then
+  failed "a misplaced environment block passed the top-level YAML location control"
+else
+  note "a misplaced environment block breaks the top-level YAML location control"
+fi
 
 # (depelim E-6 E6-1) The workspace inventory guard's mirror: the
 # package set is the sharding coverage contract, so the guard's
@@ -309,6 +398,12 @@ if grep -q 'echo "renderer release: \$passed passed, \$results test-result lines
 else
   failed "renderer-release echo no longer derives from the centralized variables"
 fi
+# (final-ci-pins, 2026-12-24 EST) Pin the measured release value as well as its variable wiring.
+blk=$(sed -n "/- name: Isolated release engine-renderer battery/,/RENDERER RELEASE RESULT-LINE MISMATCH/p" "$wf")
+for lit in 'expected=499' 'expected_results=13'; do
+  if printf '%s\n' "$blk" | grep -qF "$lit"; then note "renderer-release measured pin literal present: $lit"
+  else failed "renderer-release measured pin literal ABSENT: $lit"; fi
+done
 n=$(grep -c '\[ "\$passed" -eq "\$expected" \]' "$wf")
 [ "$n" -eq 7 ] && note "all seven passed gates enforce \$expected (three bc11 heavy groups/renderer-release/three bc9 shards)" || failed "expected 7 passed gates on \$expected (three bc11 heavy groups/renderer-release/three bc9 shards), found $n"
 
@@ -514,8 +609,11 @@ n=$(grep -c 'expected_results=' "$wf")
 # 476/8/10; core 816/3/25, persist 935/0/14, g1 1290/80/69, g2 104/14/14,
 # g3 260/7/20 unchanged. Aggregate passed 2225 -> 2227 and ignored 9 -> 11;
 # result, heavy-sum, and census families unchanged.
-# ORBIT: 816 + 935 + 498, with 14 renderer ignores and 13 summaries.
-aggregate_passed=2249
+# Historical ORBIT shard composition: 816 + 935 + 498, with 14 renderer ignores and 13 summaries.
+# Historical Foundations final-clamp increment de5b51ec: composed Linux core actual 817/3/26
+# (exit 0), at that increment the Linux shard sums were 2250/17/53. Other platforms were not inferred.
+# (final-ci-pins, 2026-12-24 EST) MEASURED Linux shard actuals: core 831/3/26, persist 935/0/14, renderer 499/14/13. Locked Linux and hosted Ubuntu agree; mirror sums are 2265/17/53. No other platform aggregate is inferred.
+aggregate_passed=2265
 # (d2r re-hop-3 completion, 2026-12-20) the D2's renderer +3 composed on main 175894c5: 816 + 935 + 468 = 2219 — the CI actual across all three OSes (run 50590878305) + the lane postfix renderer gate green + the D2CONF fix directive; the release + shard sites move 465 -> 468 in the SAME commit (the lease law; core 816/3/25 + persist 935/0/14 + the renderer ignored 1 + results 9 all UNMOVED — the ignored aggregate 4 + the results aggregate 48 stand).
 # (cook-storage B2+B7 phase 1, 2026-12-19) The overnight hardening
 # controls renderer +4 composed on post-#318 main: 816 + 935 + 465 = 2216
@@ -542,6 +640,7 @@ aggregate_passed=2249
 # branch (MEASURED at 7accdd5e).
 # (rb hop completion, 2026-12-20) the shard ignored aggregate follows the renderer pin 1->6: core 3 + persist 0 + renderer 6 = 9 — caught at THIS gate on the first hop attempt (the family-completeness lesson applied to the orchestrator hop itself: the passed aggregate moved, the ignored and result aggregates must move WITH it — the selftest is the proof the gate works).
 # Renderer ignored 6 -> 8; aggregate ignored 9 -> 11 (core 3 + persist 0 + renderer 8).
+# Current measured Linux ignored mirror: 3 + 0 + 14 = 17.
 aggregate_ignored=17
 # (lane-0 fixup, 2026-12-20, the pr325 review's HIGH-1) The working branch's
 # renderer expected_ignored 0->1 (the ignored device test; measured three
@@ -550,7 +649,8 @@ aggregate_ignored=17
 # + renderer 1); the companion literal advanced in step — the lease law.
 # (deauth combined repair, 2026-12-19) The core shard's ignored +1: 2 -> 3.
 # (rb hop completion) the result-line aggregate follows the renderer pin 9->10 (the new residency_history binary adds one result line): 25 + 14 + 10 = 49.
-aggregate_results=52
+# Current measured Linux result-line mirror: 26 + 14 + 13 = 53.
+aggregate_results=53
 shard_sum_p=0
 shard_sum_i=0
 shard_sum_r=0
@@ -651,10 +751,13 @@ for lit in 'INPUT-MATH LEG COUNT MISMATCH: $legs != 6' 'INPUT-MATH PROTOCOL LEGS
   else failed "the E8 CI-leg literal ABSENT from the workflow: $lit"; fi
 done
 # (inputdet, 2026-12-18) The editor input-determinism witnesses +9: Darwin 736 -> 745 (MEASURED at 9ee202ef).
-for lit in 'expected=745' 'expected_ignored=2' 'expected_results=18'; do
+# Historical hosted run 51599633823 job 159484936250 measured Darwin core 746/2/19 at
+# 4ae1ddd2; the log is preserved and no value is inferred from Linux.
+# (final-ci-pins, 2026-12-24 EST) Hosted run 51726487716 job 159905242158 measured Darwin core 757/2/19 with matching occurrence counts.
+for lit in 'expected=757' 'expected_ignored=2' 'expected_results=19'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 745/2/18 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 757/2/19 present" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 # COMPOSED (2026-12-13, corrected from the CI actual): core 789 + persist 935 + renderer 455 = 2179.
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
@@ -772,7 +875,7 @@ if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'cargo check -p engine-slice
 else
   failed "the integration-tier threading clause missing from the slice leg"
 fi
-if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'cargo test -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature'; then
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'cargo test --locked -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature'; then
   note "the fail-visible refusal rides the slice leg"
 else
   failed "the fail-visible refusal missing from the slice leg"
@@ -786,7 +889,7 @@ fi
 # must be GONE everywhere; the shell-lib and E4 discovery steps
 # must REMAIN (engine-shell's macOS coverage never leaves this
 # job); the E4 accounting reads the shell logs only.
-if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log' "$wf"; then
+if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log' "$wf" || grep -qF 'cargo test --locked -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log' "$wf"; then
   failed "the retired macos-arm64 whole-battery heavy command still appears"
 else
   note "the macos-arm64 whole-battery heavy command is gone (the bc11 transfer)"
@@ -889,6 +992,36 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
+# (final-ci-pins, 2026-12-24 EST) The step title must agree with the actual group enumeration; the stale 49-vs-59 title drift was not covered by the census alone.
+title_list_mismatch() { # $1 = workflow; $2 = group; returns 0 iff title/list disagree
+  tc_blk=$(sed -n "/- name: Tests (heavy shard $2 /,/RESULT-LINE MISMATCH/p" "$1")
+  tc_title=$(printf '%s\n' "$tc_blk" | grep -oE '[0-9]+ integration binaries' | head -1 | grep -oE '^[0-9]+' || true)
+  tc_count=$(printf '%s\n' "$tc_blk" | grep -o -- '--test [A-Za-z0-9_-]*' | wc -l)
+  if [ -z "$tc_title" ]; then return 0; fi
+  [ "$tc_title" -ne "$tc_count" ]
+}
+for g in g1 g2 g3; do
+  if title_list_mismatch "$wf" "$g"; then
+    failed "heavy-shard $g title/list mismatch (title '$tc_title', listed $tc_count)"
+  else
+    note "heavy-shard $g title matches $tc_count listed integration binaries"
+  fi
+  if [ "$g" = g1 ]; then tc_g1_title=$tc_title; tc_g1_count=$tc_count; fi
+done
+sed "s/+ $tc_g1_title integration binaries/+ $((tc_g1_title + 1)) integration binaries/" "$wf" > "$tmp/title-doctored.yml"
+if [ "$(cat "$wf")" = "$(cat "$tmp/title-doctored.yml")" ]; then
+  failed "the g1 title negative control was a no-op"
+elif title_list_mismatch "$tmp/title-doctored.yml" g1; then
+  note "a stale g1 title breaks the title/list control ($tc_g1_count listed versus $((tc_g1_title + 1)) in the fixture)"
+else
+  failed "a stale g1 title passed the title/list control"
+fi
+# (final-ci-pins, 2026-12-24 EST) Directly mirror the measured shared-base and Windows g1 pins.
+blk=$(sed -n "/- name: Tests (heavy shard g1 /,/RESULT-LINE MISMATCH/p" "$wf")
+for lit in 'expected=1326' 'MINGW*|MSYS*|CYGWIN*) expected=1318 ;;' 'expected_results=72'; do
+  if printf '%s\n' "$blk" | grep -qF "$lit"; then note "g1 measured platform pin present: $lit"
+  else failed "g1 measured platform pin ABSENT: $lit"; fi
+done
 # (dec2 flake corrective, 2026-12-04) +1 g1 passed: the slice
 # lib's concurrent-mint witness (the persist twin) — the heavy
 # sum moves 1008 -> 1009 in step with the g1 pin (647 -> 648,
@@ -961,7 +1094,7 @@ done
 # (rebound chain hop, 2026-12-18) The #305 merge composition on main 43942a54: the drift-check +1 composed with the rebound +9 — the heavy sum 1442 + 9 = 1451 (g1 1088 / Win 1082), MEASURED at the merged tree (the log retained at rebound-evidence/g1-measured-at-chainhop.log).
 # (trsexp hop, 2026-12-18) The items-2+3 witnesses +4 (slice-lib, platform-uniform) composed onto post-#306 main at the hop aba98aee: g1 1088 -> 1092 / Win 1082 -> 1086; the heavy sum 1451 -> 1455 (MEASURED 1092/55/64 at the merged tree, the workflow's verbatim command + awk, the log retained at p0e2-evidence/trsexp-g1-at-merged-tree.log; the core shard + renderer unmoved).
 # (inputdet chain hop, 2026-12-18) The editor input-determinism witnesses +9 composed onto post-#308 main 877c1353 at this hop: g1 1092 -> 1101 / Win 1086 -> 1095; the heavy sum 1455 -> 1464 (the lease-law MEASUREMENT at the merged tree, the command from the MERGED workflow file; the log retained at inputdet-evidence/g1-measured-at-chainhop.log); the core shard composes UNCHANGED at 816/745 (the shard aggregate 2190); renderer unmoved.
-# (cook further hop, 2026-12-18) The graphics-B first slice composed on post-#309 main 76ce2c4b: +2 passed / +3 ignored (the lease MEASURED at base, head AND the first hop — 1090/58/64 exactly the composed prediction, the logs retained) — the heavy sum 1464 + 2 = 1466, the ignored sum 76 + 3 = 79 (g1 1103 / Win 1097, ignored 58) — PENDING THE MEASUREMENT at the merged tree per the lease law.
+# (cook further hop, 2026-12-18) The graphics-B first slice composed on post-#309 main 76ce2c4b: +2 passed / +3 ignored (the lease MEASURED at base, head AND the first hop — 1090/58/64 exactly the composed prediction, the logs retained) — the heavy sum 1464 + 2 = 1466, the ignored sum 76 + 3 = 79 (g1 1103 / Win 1097, ignored 58) — measurement pending at that hop; later measured hops below supersede it (historical narrative).
 # (e1 authored-repair, 2026-12-18) The three blockers' witnesses +14 platform-uniform: g1 1103 -> 1117 / Win 1097 -> 1111; the heavy sum 1466 -> 1480 (MEASURED 1117/58/64 at 64490447 off main 21814363; the core shard + renderer unmoved).
 # (e6 reparent-redo, 2026-12-19) The redo witnesses +4: g1 1117 -> 1121 / Win 1111 -> 1115; the heavy sum 1480 -> 1484 (MEASURED 1121/58/64 at 3c5d3a02; the sqlite +3 rides the unpinned E10 leg).
 # (cook2-p2, 2026-12-19) cook_storage joins g1 (+3p/+1i/+1r): g1 1133 -> 1136 / Win 1123 -> 1127; the heavy sum 1495 -> 1496; the ignored-sum 83 -> 84; the result-sum 99 -> 100; the census 87 -> 88 (MEASURED 1136/64/66 by the orchestrator at the list-edited tree).
@@ -999,7 +1132,8 @@ done
 # core 816/0/3/25, persist 935/0/0/14, renderer debug/release 476/0/8/10,
 # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
 # shared g2 candidate pins are not Windows actuals.
-[ "$heavy_sum_p" -eq 1669 ] && note "the three heavy-group passed pins sum to the current aggregate (1669)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1669"
+# (final-ci-pins, 2026-12-24 EST) MEASURED post-listing Linux groups: g1+doc 1326/80/72, g2 109/14/16, g3 260/7/20. Heavy mirrors are 1695/101/108; hosted Ubuntu agrees and every new target passes on every OS.
+[ "$heavy_sum_p" -eq 1695 ] && note "the three heavy-group passed pins sum to the current aggregate (1695)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1695"
 # (d2 storage hop, 2026-12-19) the +2 slice lib witnesses (the A1 registration-boundary refusal + the A2 bound/parse batteries; platform-uniform; ignored + result lines unmoved): g1 1150 -> 1152 / Win 1144 -> 1146; the heavy sum 1513 -> 1515 (MEASURED 1152/67/67 at 7bba86b9 by the lane's verbatim pair, Chain/Doc EXIT 0, ZERO FAILED-lines — raw log + summary retained at d2-evidence/; the orchestrator re-parsed at intake — digit-exact; the pin commit moves the workflow mirrors in the SAME commit per the lease law; CI + the review re-derive).
 # (persist-race, 2026-12-13) The seam-gated witnesses +2: g1 906 -> 908 / Win 903 -> 905; the heavy sum control 1269 -> 1271 in step (MEASURED at f1d10888).
 # (g01, 2026-12-19) g1's ignored +2 (the device tests): 74 -> 76.
@@ -1008,7 +1142,7 @@ done
 [ "$heavy_sum_i" -eq 101 ] && note "the three heavy-group ignored pins sum to the current aggregate (101)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the current aggregate pin is 101"
 # (replay2, 2026-12-16) g1's result lines 62 -> 63 (the replay_seek entry): the heavy-group sum 96 -> 97.
 # (g01, 2026-12-19) g1's result lines +1: 97 -> 98.
-[ "$heavy_sum_r" -eq 105 ] && note "the three heavy-group result-line pins sum to the current aggregate (105)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the current aggregate pin is 105"
+[ "$heavy_sum_r" -eq 108 ] && note "the three heavy-group result-line pins sum to the current aggregate (108)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the current aggregate pin is 108"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
@@ -1042,7 +1176,8 @@ done
 
 # (store-composed-stage-b) store_backed_art joins g2 name-sorted: the groups
 # list 91 -> 92 = the tree enumeration; the target is the only added binary.
-[ "$n" -eq 93 ] && note "the three groups list 93 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 93)"
+# (ci-companion-candidate, 2026-12-24 EST) collision_authoring, gameplay_editor, and play_performance join g1 at the reviewed positions; tree/listed census 93 -> 96. Final count pins derive from the locked Linux matrix and hosted run 51726487716 occurrence-validated actuals; no projected value is a pin.
+[ "$n" -eq 96 ] && note "the three groups list 96 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 96)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"

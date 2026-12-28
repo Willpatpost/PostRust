@@ -11879,6 +11879,8 @@ simulation, large-city streaming and a general hardware tier verdict.
 
 ## ORBIT and districts
 
+PR [#357](https://github.com/Willpatpost/PostRust/pull/357) merged at `d586dc7c4b542cb24aa002d30074633c5217de64` on 2026-12-24T05:47:41Z after 28/28 successful checks at `34b2e4a69c0e3bb0d5cd34b420b38d62b0c9385e`. The normal merge commit has parents `5b3bdc9891aca0fc48b9470e9934944bce99ed73` and `34b2e4a…` and preserves tree `12901ba2f2decc6875d8bee124080971d11d0f0a`. Subsequent Foundations work requires a continuation PR; Will owns subsequent merges.
+
 Review [#357](https://github.com/Willpatpost/PostRust/pull/357) integrates
 the pod snapshot `ebccdc25` (tree `f1b10469bb286a42ce6d72fd953d5b8d477865ab`).
 Use the [walkthrough](../../examples/night-counter/record_booth/INTEGRATION.md).
@@ -12040,3 +12042,26 @@ These decisions leave project, replay and save encodings intact.
 * **Integration.** Compare two real builds via observable command outcomes,
   including a deliberately damaged replay input, in the existing headless
   job. This complements the established byte and count pins.
+
+## Checked Play consumers
+
+For [PR #358](https://github.com/Willpatpost/PostRust/pull/358), use the
+[checked derivation and evidence](ENGINE-READINESS.md#checked-play-and-routing)
+from `22bcfedc`. A saved route query used to synthesize a world even for a
+scene the editor would refuse. Keep the public compatibility constructors
+for existing callers and use checked admission at the CLI. This preserves
+the editor’s selection and unsaved edits as editor-local inputs. A saved
+query uses the first object and committed transforms. Invalid scenes fail
+before a route is returned. A blocked goal in a valid scene still returns
+a successful JSON query result.
+
+Resolve pointer capture after the event batch. A pair of focus flags loses
+the order of opposite events. The router observes the last window event
+that changed focus and retains that state across empty polls. Minimize,
+pause and a native picker can independently release the pointer.
+
+Keep the original large out-of-room session workloads for comparison.
+Measure checked sessions on valid layouts and compare their observable
+bytes to legacy sessions on those same layouts. Measure live vertex
+emission separately because the editor disables trace recording. These
+measurements do not establish a GPU frame budget or justify a new cache.

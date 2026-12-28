@@ -72,6 +72,12 @@ on:
 permissions:
   contents: read
 
+# Bound hosted Cargo concurrency and disable incremental artifacts. Local heavy
+# legs additionally serialize through the campaign's external build lock.
+env:
+  CARGO_BUILD_JOBS: "4"
+  CARGO_INCREMENTAL: "0"
+
 # (nov29audit DOCS-09, 2026-11-30 — approved by the evening owner
 # directive §2, which IS the "owner confirm first" the finding
 # required; campaign record OWNER-DIRECTIVE-2026-11-30-evening.md)
@@ -158,12 +164,7 @@ jobs:
       # gate parse/assert semantics on synthetic logs AND verifies
       # this workflow's shard echoes and assertions derive from the
       # same centralized expectation variables.
-      # (nov29audit DOCS-16, 2026-11-30) Linux-only: the fixture is
-      # bash/awk/grep over synthetic logs and the checked-in workflow
-      # file — OS-independent by construction, so the Windows leg
-      # re-ran an identical check. The step conditions to the Linux
-      # leg (the job/check count is unchanged; the STEP surface
-      # shifts — this gate now executes exactly once per run).
+      # Exercise GNU tools here and BSD tools in the macOS job.
       - name: CI count-gate self-test (the T01 control-plane fixture)
         if: runner.os == 'Linux'
         shell: bash
@@ -409,7 +410,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-renderer --release 2>&1 | tee tests-renderer-release.log
+          cargo test --locked -p engine-renderer --release 2>&1 | tee tests-renderer-release.log
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-renderer-release.log)
           results=$(grep -o 'test result:' tests-renderer-release.log | wc -l)
           # Cycle 6-E scaffold: the renderer release battery
@@ -736,8 +737,9 @@ jobs:
           # (after-rain candidate b7f986a0, 2026-12-21) renderer debug and release
           # re-measured 476 passed / 8 ignored / 10 result lines, exit 0.
           # Renderer passed 474 -> 476 and ignored 6 -> 8; results unchanged.
-          # ORBIT desktop debug and release: 498/14/13 including recorder, scaling and command sites.
-          expected=498
+          # Historical ORBIT desktop debug and release pin: 498/14/13 including recorder, scaling and command sites.
+          # (final-ci-pins, 2026-12-24 EST) MEASURED renderer release 499/13 on the locked Linux matrix and hosted run 51726487716 on Ubuntu (job 159905241546) and Windows (job 159905241702); occurrence counts match both echoes. This job matrix has no macOS release leg.
+          expected=499
           expected_results=13
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -860,7 +862,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_overflow -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_overflow -- --ignored --nocapture
       # (The 2026-11-17 orientation corrective) The ENFORCED visual-
       # orientation regression: the real renderer with pixel readback
       # under the offscreen software ICD — ground colors in the LOWER
@@ -874,27 +876,27 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_orientation -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_orientation -- --ignored --nocapture
       - name: Atlas RGBA equivalence and allocation regression (Linux Vulkan)
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_glyph_atlas -- --ignored --nocapture
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-renderer --lib legacy_overlay_draws -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_glyph_atlas -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-renderer --lib legacy_overlay_draws -- --ignored --nocapture
       - name: Corner lighting oracle and warmed allocations (lavapipe)
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_corner -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_corner -- --ignored --nocapture
           # (g01, 2026-12-19) The mip fixture's two device tests on
           # the CI lavapipe legs (the render_corner shape).
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_mip_levels -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_mip_levels -- --ignored --nocapture
       - name: Parse the GPU street and product reports (lavapipe)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           export STREET_EVIDENCE_DIR="$(mktemp -d)"
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_street_scene -- --ignored --test-threads=1
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_street_scene -- --ignored --test-threads=1
           python3 - <<'PY'
           import json, os, pathlib
           root = pathlib.Path(os.environ["STREET_EVIDENCE_DIR"])
@@ -1038,7 +1040,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_instanced -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_instanced -- --ignored --nocapture
       # (Cycle 6-F, the shadow gates) The shadow map's known-answer
       # (every texel vs the deterministic core's CPU raycaster — the
       # depth-only pass's map at float-epsilon) and the pixel
@@ -1069,7 +1071,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_shadows -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_shadows -- --ignored --nocapture
       # (Era 1 package 3, the sky gates) The sky's known-answer
       # pixels (the gradient extremes and the disc center vs the CPU
       # sky_color, per-pixel rays), the composition proof (a
@@ -1081,7 +1083,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_sky -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_sky -- --ignored --nocapture
       # (Era 1 package 6, the post gates) The HDR chain's
       # known-answer pixels vs post.rs's full-chain reference
       # through the real render path (MEASURED 0/255 on the dev
@@ -1133,7 +1135,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_post -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_post -- --ignored --nocapture
       # (Era 2 package C stage 5, the weather gates) THE RAIN
       # ACCEPTANCE on lavapipe: the ink-count visual gate (the
       # rain visible in the corner capture — MEASURED 492
@@ -1150,7 +1152,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_weather -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_weather -- --ignored --nocapture
       # (Era 1 package 7, the wet-ground reflection gates) The
       # mirror chain's known-answer pixels vs planar.rs through the
       # real render path (MEASURED 1/255 on the dev pod's lavapipe —
@@ -1170,7 +1172,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_reflection -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_reflection -- --ignored --nocapture
       - name: Full day and night route measurements (lavapipe)
         if: runner.os == 'Linux'
         shell: bash
@@ -1285,7 +1287,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_scene_separation --test render_encounter -- --ignored --nocapture
+          SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_scene_separation --test render_encounter -- --ignored --nocapture
       # (Cycle-2 corrective integration, N1 at integrator discretion) The
       # playable-world presentation smoke: the interactive demo's render
       # path under the offscreen software ICD with validation on — the
@@ -1418,8 +1420,8 @@ jobs:
       - name: Feature-disabled production-path tests (B-P1, B-R1a2)
         if: matrix.leg == 'persist'
         run: |
-          cargo test -p engine-persist --lib bp1_production_tests
-          cargo test -p engine-persist --lib r1a2_production_tests
+          cargo test --locked -p engine-persist --lib bp1_production_tests
+          cargo test --locked -p engine-persist --lib r1a2_production_tests
       # (D-EE-10 item 4, the owner APPROVED 2026-11-27/28) The
       # LOCAL-ONLY configuration gate: engine-persist built
       # --no-default-features excludes the SQLite provider entirely —
@@ -1459,9 +1461,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-persist 2>&1 | tee tests-plain.log
+          cargo test --locked -p engine-persist 2>&1 | tee tests-plain.log
           plain=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-plain.log)
-          cargo test -p engine-persist --no-default-features 2>&1 | tee tests-nodefault.log
+          cargo test --locked -p engine-persist --no-default-features 2>&1 | tee tests-nodefault.log
           nodefault=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-nodefault.log)
           results=$(grep -o 'test result:' tests-nodefault.log | wc -l)
           excluded=$((plain - nodefault))
@@ -1539,7 +1541,7 @@ jobs:
           # driver must COMPILE (its own sqlite feature OFF).
           cargo check -p engine-slice --no-default-features
           # The fail-visible refusal: the typed, loud NO.
-          cargo test -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature
+          cargo test --locked -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature
       # E10 (project-review, lane-review-x6): the HEADLESS composition
       # gate — simulation, persistence, replay with the default-on
       # `presentation` feature OFF and sqlite ON. Three clauses: the
@@ -1565,7 +1567,7 @@ jobs:
             cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite
             exit 1
           fi
-          cargo test -p engine-slice --no-default-features --features sqlite \
+          cargo test --locked -p engine-slice --no-default-features --features sqlite \
             --lib --bins --test presentation_feature --test headless_surface
           a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
           exe="${CARGO_TARGET_DIR:-target}/debug/engine-slice"
@@ -1638,7 +1640,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --no-default-features --features presentation --bins presentation_without_sqlite_zero_arguments_refuse_typed_naming_the_missing_backend
+          cargo test --locked -p engine-slice --no-default-features --features presentation --bins presentation_without_sqlite_zero_arguments_refuse_typed_naming_the_missing_backend
 
   # Per-crate suites run in parallel on Linux, Windows, and macOS.
   # The sharding rollout and baseline counts are recorded at
@@ -1705,7 +1707,7 @@ jobs:
           else
             shard_packages="-p engine-core -p engine-animation -p engine-shell"
           fi
-          cargo test $shard_packages 2>&1 | tee tests-shard-core.log
+          cargo test --locked $shard_packages 2>&1 | tee tests-shard-core.log
           # (m2b) The M2 shell-input extensions add eight engine-shell cases
           # (six lib + two input_dispatch, MEASURED 687/2/25 at 78615b8
           # with this step awk verbatim; the Darwin leg is UNCHANGED at
@@ -1907,18 +1909,27 @@ jobs:
           # +6 passed / +1 ignored platform-uniform (the exhaustive
           # protocol leg #[ignore]d): MEASURED 807/3/25 Linux,
           # 736/2/18 Darwin at 0e4dbb08.
-          expected=816
+          # Foundations final-clamp increment de5b51ec: composed Linux core actual
+          # 817/3/26 from `cargo test --locked -p engine-core -p engine-animation
+          # -p engine-shell` (exit 0); +1 passed/+1 result line, ignored unchanged.
+          # At that increment, Windows values were not inferred from this Linux measurement.
+          # (final-ci-pins, 2026-12-24 EST) MEASURED core 831/3/26 on the locked Linux matrix and hosted run 51726487716 on Ubuntu (job 159905242324) and Windows (job 159905242169). The shared base rests on those direct measurements, not inference.
+          expected=831
           expected_ignored=3
-          expected_results=25
+          expected_results=26
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=745
+            # Hosted run 51599633823 job 159484936250 measured Darwin core
+            # 746/2/19 at 4ae1ddd2 (log preserved); +1 passed/+1 result line,
+            # ignored unchanged. This is a platform measurement, not an inference.
+            # Hosted run 51726487716 job 159905242158 measured Darwin core 757/2/19 with matching occurrence counts.
+            expected=757
           # COMPOSED (2026-12-13, corrected from the CI measured actual 789:
           # main's post-#260 core 782 ALREADY includes fa26's +5 — the
           # branch's 783/784 figures were computed on the pre-fa26 base;
           # the true compose = 782 + FA-08's 7 = 789; core 789 + persist
           # 935 + renderer 455 = shard sum 2179.
             expected_ignored=2
-            expected_results=18
+            expected_results=19
           fi
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-core.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-core.log)
@@ -1995,7 +2006,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-persist --features engine-persist/composite-test-fixture 2>&1 | tee tests-shard-persist.log
+          cargo test --locked -p engine-persist --features engine-persist/composite-test-fixture 2>&1 | tee tests-shard-persist.log
           # (nov29audit order 1, 2026-11-30, the na1 lane) +1
           # platform-uniform passed: the PERSIST-01 envelope
           # in-module witness (the out-of-layout region refusal at
@@ -2201,7 +2212,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-renderer 2>&1 | tee tests-shard-renderer.log
+          cargo test --locked -p engine-renderer 2>&1 | tee tests-shard-renderer.log
           # (the astra integration merge, 2026-11-29) +2 passed: the
           # out-of-date-presentation + semaphore-ownership renderer
           # unit tests (189c755, platform-independent) - 369 -> 371
@@ -2343,8 +2354,9 @@ jobs:
           # (d2a hop, 2026-12-20) renderer shard 472->474 (+2 lib; the orchestrator-measured 474/6/10 BOTH gates at deda50e1).
           # (after-rain candidate b7f986a0, 2026-12-21) renderer shard re-measured
           # 476 passed / 8 ignored / 10 result lines, exit 0.
-          # ORBIT desktop debug and release: 498/14/13 including recorder, scaling and command sites.
-          expected=498
+          # Historical ORBIT desktop debug and release pin: 498/14/13 including recorder, scaling and command sites.
+          # (final-ci-pins, 2026-12-24 EST) MEASURED renderer shard 499/14/13 on the locked Linux matrix and hosted run 51726487716 on Ubuntu (job 159905242019), Windows (job 159905242245), and macOS (job 159905242130). All occurrence counts match; platform uniformity rests on those direct records.
+          expected=499
           # One explicit Vulkan draw of the legacy overlay pair. Desktop
           # cargo test -p engine-renderer measured 465 passed, 1 ignored, 9 summaries.
           expected_ignored=14
@@ -2401,6 +2413,9 @@ jobs:
           # is compared exactly, so partial matches are rejected as well.
           rustc_host=$(grep "^host:" <<< "$rustc_vv")
           [ "$rustc_host" = "host: aarch64-apple-darwin" ] || { echo "Rust host is not aarch64-apple-darwin (got: $rustc_host)"; exit 1; }
+      - name: CI count-gate self-test (BSD tools)
+        shell: bash
+        run: bash scripts/ci-count-gate-selftest.sh
       # (nov29audit DOCS-16 remainder, 2026-11-30 — the evening owner
       # directive §3) The macOS fmt leg is DROPPED: rustfmt output is
       # platform-deterministic for the same source, and the
@@ -2466,15 +2481,15 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-shell --lib 2>&1 | tee macos-shell-lib.log
+          cargo test --locked -p engine-shell --lib 2>&1 | tee macos-shell-lib.log
       # (V2X-CP3-B-P1 F3, extended to B-R1a2) The feature-disabled
       # production-path regression on macOS ARM64, identical to the
       # matrix job's step: the B-P1 and B-R1a2 production tests run
       # WITHOUT composite-test-fixture on every platform.
       - name: Feature-disabled production-path tests (B-P1, B-R1a2)
         run: |
-          cargo test -p engine-persist --lib bp1_production_tests
-          cargo test -p engine-persist --lib r1a2_production_tests
+          cargo test --locked -p engine-persist --lib bp1_production_tests
+          cargo test --locked -p engine-persist --lib r1a2_production_tests
       - name: Tests (engine-shell integration — one test per process, metadata-discovered)
         shell: bash
         run: |
@@ -2494,7 +2509,7 @@ jobs:
           rm -f macos-shell-integration.log
           for suite in $suites; do
             suite_total=$((suite_total + 1))
-            list=$(cargo test -q -p engine-shell --test "$suite" -- --list --format terse)
+            list=$(cargo test --locked -q -p engine-shell --test "$suite" -- --list --format terse)
             suite_count=0
             while IFS= read -r line; do
               case "$line" in
@@ -2503,7 +2518,7 @@ jobs:
               esac
               suite_count=$((suite_count + 1))
               echo "== $suite :: $name"
-              cargo test -q -p engine-shell --test "$suite" -- --exact "$name" 2>&1 | tee -a macos-shell-integration.log
+              cargo test --locked -q -p engine-shell --test "$suite" -- --exact "$name" 2>&1 | tee -a macos-shell-integration.log
               executed_tests=$((executed_tests + 1))
             done <<< "$list"
             [ "$suite_count" -gt 0 ] || { echo "UNEXPECTED EMPTY SUITE: $suite listed zero tests"; exit 1; }
@@ -2737,14 +2752,14 @@ jobs:
           done
           echo "inventory guard: exactly the eight authorized packages"
       # (dec2 F-37, 2026-12-05) Provenance moved verbatim (1138 lines) to https://github.com/Willpatpost/PostRust/blob/a4ed3fbf706e6159b6d555faa66875a865a1cf90/docs/engineering-excellence/ENGINE-CI-NARRATIVE-ARCHIVE-2026-12-05.md#the-heavy-shard-narrative
-      - name: Tests (heavy shard g1 — lib/bins/doc-tests + 49 integration binaries)
+      - name: Tests (heavy shard g1 — lib/bins/doc-tests + 62 integration binaries)
         if: matrix.group == 'g1'
         shell: bash
         run: |
           set -o pipefail
 
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test cook_storage --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_mip_levels --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_skin_admission --test render_sky --test render_street_module --test render_street_product --test render_street_scene --test replay_fixture --test replay_seek --test replay_transfer --test sample_alpha --test session --test sim_determinism --test skin_admission --test street_product --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --doc 2>&1 | tee -a tests-heavy-g1.log
+          cargo test --locked -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test collision_authoring --test combat_world --test cook_storage --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test gameplay_editor --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test play_performance --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_mip_levels --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_skin_admission --test render_sky --test render_street_module --test render_street_product --test render_street_scene --test replay_fixture --test replay_seek --test replay_transfer --test sample_alpha --test session --test sim_determinism --test skin_admission --test street_product --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
+          cargo test --locked -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --doc 2>&1 | tee -a tests-heavy-g1.log
           # (the astra integration merge, 2026-11-29) +1 passed: the
           # pp_b1_backup backup-source refusal test (189c755,
           # platform-independent) rides this group - 509 -> 510; the
@@ -3376,8 +3391,8 @@ jobs:
           # exactly the composed prediction, the logs retained at
           # cook-evidence/g1-measured-at-*); composing main's
           # 1101 -> 1103 / Win 1095 -> 1097 / heavy 1464 -> 1466,
-          # the ignored sum 76 -> 79 — PENDING THE MEASUREMENT at
-          # the merged tree per the lease law.
+          # the ignored sum 76 -> 79 — measurement pending at that hop;
+          # later measured hops below supersede it (historical narrative).
           # (e1 authored-repair, 2026-12-18) The three handoff-21814363
           # blockers' witnesses +14 platform-uniform (presentation-
           # gated slice-lib: 3 RED + 4 hub battery + 7 service,
@@ -3462,33 +3477,19 @@ jobs:
           # core 816/0/3/25, persist 935/0/0/14, renderer debug/release 476/0/8/10,
           # shard 2227/0/11/49 unchanged. Windows and macOS remain UNMEASURED;
           # shared g2 candidate pins are not Windows actuals.
-          expected=1300
-          # (wave-1b, 2026-12-09; cp2 truth-up 2026-12-15) Windows
-          # runs 4 fewer: the platform-gated test census at this
-          # tree is 7 unix-gated test functions (pp_b1_backup's 5 +
-          # replay_transfer's 1 + the lib readers witness — ON for
-          # Linux and macOS, OFF for Windows) minus 3 windows-gated
-          # (pp_b1_backup's 2 + the lib backup twin — ON for Windows
-          # only): (g01+deauth composition) 1078 - 7 + 3 = 1074. Linux is the canonical count,
-          # the heavy sum keys on it (the selftest runs on the Linux
-          # leg only).
-          # (bc11 transfer, 2026-12-15 — cp2) macOS needs NO case
-          # entry: it resolves unix=true/windows=false identically
-          # to Linux (the census above; the bc10-era divergence
-          # sites, crossing.rs and sustained_load.rs, carry no
-          # platform cfg at this tree), so the base pin IS the macOS
-          # pin — to be confirmed by this candidate's own CI run,
-          # corrected from actuals on any mismatch (the t01
-          # discipline).
+          # (final-ci-pins, 2026-12-24 EST) MEASURED post-listing g1+doc 1326/80/72 on locked Linux and hosted Ubuntu/macOS; Windows measured 1318/80/72. Every new target passes on every OS and every occurrence count matches its echo.
+          expected=1326
+          # (wave-1b/bc11, historical) Windows previously ran 4 fewer and macOS previously rode the base pin at that tree.
+          # (final-ci-pins, 2026-12-24 EST) Hosted run 51726487716 measured Ubuntu job 159905241608 and macOS job 159905242115 at 1326/80/72, so the shared base is directly measured on both. Windows job 159905242343 measured 1318/80/72; its 8-pass delta from the shared base is measured, not the older census inference. All three platforms measured 72 result occurrences. The Linux selftest sum keys on the base.
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=1294 ;;  # Measured Windows g1 including hub and glTF.
+            MINGW*|MSYS*|CYGWIN*) expected=1318 ;;  # Measured Windows g1 including the three new targets, hosted run 51726487716.
           esac
           # (e3 sampler-validation, 2026-12-19) The negative controls +3 ignored.
           # (e3 chain hop, 2026-12-19) composed onto post-#317 main 52850895: the ignored 60 (E4's device ladder +1) + the +3 = 63.
           # (a3 joined-path hop, 2026-12-19) the ignored +1 (the matrix's device leg) platform-uniform: 67 -> 68; the result lines unmoved at 67.
           # (use measure-representative-use hop, 2026-12-21) the composed-head measurement at e374b2f28a (the SINGLE lane commit off main c32a3336 = landing #135 — head IS the composed head, zero behind; the tee-guarded verbatim pair, CARGO_TARGET_DIR=/tmp/opencode/target-orch; raw + script at use-evidence/orch-g1-raw.log): **MEASURED 1286/80/69 FAILED 0 exit 0** — passed 1286 UNMOVED + results 69 UNMOVED (no new binaries — every new leg rides the LISTED render_street_product binary's existing result line); **EXPECTED_IGNORED 77->80** (+3 the lane's #[ignore]d presentation-gated harness legs — warm pass / cold pass / correctness; Linux/Win/mac platform-uniform by zero-platform-cfg construction by the lane). THE MOVEMENT MAP (the new lease procedure's first lane report, BOTH-sides enumerated): touched-tests-files = {render_street_product.rs} -> g1-LISTED -> the ignored axis ONLY; passed/Win/results/g2/g3/shards/renderer/aggregate/heavy-P-1650/heavy-R-103/census-91 ALL UNMOVED by literal-read + this run; the heavy ignored-sum 98->101 moves in the selftest SAME-COMMIT (lease-COMPLETENESS: 80+14+7=101). The lane's projection was DIGIT-EXACT against the run. THE RUN IS THE PIN SOURCE.
           expected_ignored=80
-          expected_results=69
+          expected_results=72
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           results=$(grep -o 'test result:' tests-heavy-g1.log | wc -l)
@@ -3514,7 +3515,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib input_math -- --nocapture 2>&1 | tee input-math-protocol.log
+          cargo test --locked -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib input_math -- --nocapture 2>&1 | tee input-math-protocol.log
           legs=$(grep -c "PROTOCOL LEG:" input-math-protocol.log)
           echo "input-math protocol legs: $legs leg lines (expected 6)"
           [ "$legs" -eq 6 ] || { echo "INPUT-MATH LEG COUNT MISMATCH: $legs != 6"; exit 1; }
@@ -3559,7 +3560,7 @@ jobs:
           # (store-composed-stage-b) store_backed_art joins g2 name-sorted after
           # skeletal_assets and before world_config_boundary; g2 has 15 integration
           # binaries and the tree-wide integration-binary total is 82.
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test store_art_fault_max_001 --test store_backed_art --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
+          cargo test --locked -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test store_art_fault_max_001 --test store_backed_art --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
           # Four creation fault tests run in a distinct integration binary.
           expected=109
           expected_ignored=14
@@ -3605,7 +3606,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test b4_process --test cli_corpus --test composite_corrective --test crossing_locality --test encounter_static_range --test encounter_world --test integration_demo --test k1_chunks --test k2b_reader --test playable_world --test pp_b1_sqlite_lifecycle --test pp_b3_reclaim --test pp_b4_pending --test region_render --test region_save --test render_shadows --test s6_burst --test s6_soak 2>&1 | tee tests-heavy-g3.log
+          cargo test --locked -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test b4_process --test cli_corpus --test composite_corrective --test crossing_locality --test encounter_static_range --test encounter_world --test integration_demo --test k1_chunks --test k2b_reader --test playable_world --test pp_b1_sqlite_lifecycle --test pp_b3_reclaim --test pp_b4_pending --test region_render --test region_save --test render_shadows --test s6_burst --test s6_soak 2>&1 | tee tests-heavy-g3.log
           # (the astra integration merge, 2026-11-29) +1 passed: the
           # cli_corpus CLI project lifecycle test (189c755,
           # platform-independent) rides this group - 245 -> 246; the

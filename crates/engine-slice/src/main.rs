@@ -1844,6 +1844,7 @@ Project commands
                                     object through the assignment door (SQLite)
   --app route <directory> <x> <z>
                                     Check a quarter-metre ground route from spawn (JSON)
+                                    Saved Play must admit the first object as the moving box
   --app active-sign <directory> <id>
                                     Print the durable active assignment as JSON (SQLite)
 
@@ -2073,13 +2074,11 @@ fn main() {
                     ProjectAction::Route(goal) => {
                         use engine_core::navigation::RouteError;
                         let project = ProjectService::open(&root)?;
-                        let result = if project.objects().is_empty() {
-                            Err("empty scene has no play instance".to_owned())
-                        } else {
-                            Ok(project.derive_saved_play_instance().route_from_spawn(goal))
-                        };
+                        // Validate the saved scene under the editor's Play rules.
+                        // Release the writer even when admission refuses the scene.
+                        let session = project.derive_saved_play_instance_checked();
                         project.close()?;
-                        match result? {
+                        match session?.route_from_spawn(goal) {
                             Ok(path) => {
                                 use std::fmt::Write;
                                 let mut json = String::from(r#"{"reachable":true,"path":["#);
@@ -2179,9 +2178,9 @@ fn main() {
                     println!("replay-batch: targets {}", ticks.len());
                     let mut exit = 0i32;
                     for target in &ticks {
+                        println!("replay-batch: target {target}");
                         match session.seek(*target) {
                             Ok(verdict) => {
-                                println!("replay-batch: target {target}");
                                 for line in verdict.output_lines() {
                                     println!("replay-verify: {line}");
                                 }
@@ -2191,8 +2190,12 @@ fn main() {
                                 }
                             }
                             Err(error) => {
-                                eprintln!("error: reading the package failed: {error}");
-                                std::process::exit(1);
+                                eprintln!(
+                                    "error: reading the package failed for target {target}: {error}"
+                                );
+                                if exit == 0 {
+                                    exit = 1;
+                                }
                             }
                         }
                     }

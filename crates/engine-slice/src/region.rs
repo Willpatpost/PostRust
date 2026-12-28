@@ -150,10 +150,30 @@ pub enum ApplyError {
 }
 
 impl CaptureLedger {
-    /// Captures a keyed delta as pending. Idempotent: a duplicate id is
-    /// a no-op returning `false`.
+    /// Whether the compacted summary already covers this identity.
+    ///
+    /// Out-of-domain IDs return false: this lookup does not certify them and
+    /// capture keeps its existing behavior. Later summarization and
+    /// fingerprint paths retain their pre-existing bounds.
+    fn below_summary_boundary(&self, id: ConsequenceId) -> bool {
+        if id.region as usize >= REGION_COUNT || id.npc as usize >= NPC_COUNT {
+            return false;
+        }
+        self.summarized.as_ref().is_some_and(|summary| {
+            summary
+                .boundary
+                .get(id.region as usize)
+                .is_some_and(|boundary| id.episode <= *boundary)
+        })
+    }
+
+    /// Captures a keyed delta as pending. Idempotent: a duplicate id or an id
+    /// already covered by the compacted summary is a no-op returning `false`.
     pub fn capture(&mut self, id: ConsequenceId, delta: u64) -> bool {
-        if self.pending.contains_key(&id) || self.applied.contains_key(&id) {
+        if self.pending.contains_key(&id)
+            || self.applied.contains_key(&id)
+            || self.below_summary_boundary(id)
+        {
             return false;
         }
         self.pending.insert(id, delta);
@@ -1847,9 +1867,13 @@ pub(crate) fn lod_byte(level: LodLevel) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crossing::SessionCrossing;
     use crate::math::percentile;
     use crate::npc::NpcConfig;
     use crate::sim::{SimConfig, SimDriver};
+    use engine_persist::T1Journal;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     /// E12 at the wired director — the differential oracle over the
     /// director's OWN latency windows, plus the sort count: the
@@ -1990,6 +2014,355 @@ mod tests {
                 .sorts_performed(),
             sorts_before + 1,
             "exactly one sort per activation (the new sample), not per read"
+        );
+    }
+
+    struct FrontierDir(PathBuf);
+
+    impl FrontierDir {
+        fn new() -> Self {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = SEQ.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir()
+                .join(format!("s7-region-frontier-{}-{seq}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create the frontier fixture root");
+            FrontierDir(path)
+        }
+
+        fn store(&self) -> PathBuf {
+            self.0.join("store")
+        }
+
+        fn journal(&self) -> PathBuf {
+            self.0.join("journal.t1")
+        }
+    }
+
+    impl Drop for FrontierDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn frontier_durable_boundary(
+        crossing: &mut SessionCrossing,
+        spine: &mut Spine<NpcWorld>,
+        director: &mut RegionDirector,
+        presence: &PresenceSample,
+    ) {
+        let now = spine.clock();
+        for region in 0..REGION_COUNT {
+            let current = director.levels()[region];
+            let next = director.target_level(region, std::slice::from_ref(presence));
+            if next == current {
+                continue;
+            }
+            if next == LodLevel::Dormant {
+                let _journaled = crossing
+                    .deactivate(spine, director, region, now)
+                    .expect("the frontier deactivation commits");
+            } else if current == LodLevel::Dormant {
+                crossing
+                    .activate(spine, director, region, next, now)
+                    .expect("the frontier activation installs");
+            } else {
+                director.transition_region(spine, region, next, now);
+            }
+        }
+    }
+
+    fn frontier_prefix(dir: &FrontierDir) -> (Spine<NpcWorld>, RegionDirector, SessionCrossing) {
+        let near = PresenceSample {
+            position: (-100.0, 0.0),
+            velocity: (0.0, 0.0),
+        };
+        let far = PresenceSample {
+            position: (100.0, 0.0),
+            velocity: (0.0, 0.0),
+        };
+        let (mut spine, mut director) = crate::benchmark::scenario_pair(150, &near);
+        let journal = T1Journal::open(dir.journal()).expect("open the frontier journal");
+        let mut crossing = SessionCrossing::open(&dir.store(), journal, "region-frontier")
+            .expect("open the frontier crossing");
+        frontier_durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+        crossing
+            .commit_canonical()
+            .expect("confirm the frontier captures");
+        let (pending_id, pending_delta) = director
+            .ledger()
+            .pending_entries()
+            .next()
+            .expect("the deactivation has a pending identity");
+        assert!(!director.ledger.capture(pending_id, 999));
+        assert_eq!(
+            director.ledger().status(pending_id),
+            CaptureStatus::Pending(pending_delta)
+        );
+        frontier_durable_boundary(&mut crossing, &mut spine, &mut director, &near);
+        (spine, director, crossing)
+    }
+
+    fn frontier_bytes(director: &RegionDirector) -> Vec<u8> {
+        let mut enc = Encoder::new();
+        director.save(&mut enc);
+        enc.into_bytes()
+    }
+
+    fn frontier_restore(bytes: &[u8]) -> RegionDirector {
+        RegionDirector::restore(&mut Decoder::new(bytes)).expect("restore the frontier director")
+    }
+
+    fn frontier_fingerprint(director: &RegionDirector) -> u64 {
+        let mut fp = Fingerprinter::new();
+        director.region_fingerprint(&mut fp);
+        fp.finish()
+    }
+
+    #[test]
+    fn summarized_frontier_refuses_stale_capture_and_activation() {
+        let dir = FrontierDir::new();
+        let (mut spine, mut director, mut crossing) = frontier_prefix(&dir);
+        let region = 4usize;
+        let stale_id = director
+            .ledger()
+            .applied_entries()
+            .find(|(id, amount)| id.region as usize == region && *amount > 0)
+            .map(|(id, _)| id)
+            .expect("the real prefix has an applied identity");
+
+        // Pre-compaction duplicate behavior is unchanged.
+        assert!(!director.ledger.capture(stale_id, 999));
+        assert_eq!(
+            director.ledger.apply(stale_id),
+            Ok(ApplyOutcome::AlreadyApplied)
+        );
+        assert_eq!(director.ledger().status(stale_id), CaptureStatus::Applied);
+        let v3 = frontier_bytes(&director);
+        let v3_restored = frontier_restore(&v3);
+        assert_eq!(frontier_bytes(&v3_restored), v3);
+        assert_eq!(
+            frontier_fingerprint(&v3_restored),
+            frontier_fingerprint(&director)
+        );
+
+        let credits_before_compaction = spine.world().credits().to_vec();
+        assert!(credits_before_compaction.iter().any(|credit| *credit > 0));
+        let compaction = crossing
+            .compact_session(&mut spine, &mut director, 10)
+            .expect("compact the real crossing");
+        assert!(compaction.summarized_identities > 0);
+        for (region, state) in director.states().iter().enumerate() {
+            assert!(
+                director
+                    .ledger()
+                    .summarized()
+                    .expect("the compacted summary exists")
+                    .boundary[region]
+                    <= state.episode,
+                "summary boundary exceeds current episode in region {region}"
+            );
+        }
+
+        // Publication and recovery, not ledger-only application, establish the
+        // chain-backed summary composition and real world-credit conservation.
+        crossing
+            .publish_snapshot(&spine, &director)
+            .expect("publish the compacted frontier snapshot");
+        drop(crossing);
+        let (mut spine, mut director, _recovered) =
+            SessionCrossing::recover(&dir.store(), &dir.journal(), "region-frontier")
+                .expect("recover the compacted frontier");
+        assert_eq!(
+            spine.world().credits(),
+            credits_before_compaction.as_slice()
+        );
+        let summary = director
+            .ledger()
+            .summarized()
+            .expect("the recovered summary exists")
+            .clone();
+        for npc in 0..NPC_COUNT {
+            let retained: u64 = director
+                .ledger()
+                .applied_entries()
+                .filter(|(id, _)| id.npc as usize == npc)
+                .map(|(_, amount)| amount)
+                .sum();
+            assert_eq!(
+                retained + summary.applied_totals[npc],
+                spine.world().credits()[npc],
+                "retained + summarized credits differ for npc {npc}"
+            );
+        }
+        assert!(stale_id.episode <= summary.boundary[region]);
+        assert_eq!(director.states()[region].episode, stale_id.episode);
+
+        let v4 = frontier_bytes(&director);
+        let restored = frontier_restore(&v4);
+        assert_eq!(frontier_bytes(&restored), v4);
+        assert_eq!(
+            frontier_fingerprint(&restored),
+            frontier_fingerprint(&director)
+        );
+        director = restored;
+
+        let pending_count = director.ledger().pending_count();
+        let applied_count = director.ledger().applied_count();
+        let pending_total = director.ledger().pending_total();
+        let summary_totals = summary.applied_totals.clone();
+        let fingerprint = frontier_fingerprint(&director);
+        let credits = spine.world().credits().to_vec();
+
+        let below_id = ConsequenceId::new(
+            stale_id.region,
+            stale_id
+                .episode
+                .checked_sub(1)
+                .expect("the prefix has a strictly-below episode"),
+            stale_id.npc.wrapping_add(1) % NPC_COUNT as u32,
+        );
+        let exact_accepted = director.ledger.capture(stale_id, 99);
+        let below_accepted = director.ledger.capture(below_id, 98);
+        let old_status = director.ledger().status(stale_id);
+        let refused_state_unchanged = director.ledger().pending_count() == pending_count
+            && director.ledger().applied_count() == applied_count
+            && director.ledger().pending_total() == pending_total
+            && director
+                .ledger()
+                .summarized()
+                .expect("the summary remains present")
+                .applied_totals
+                .as_slice()
+                == summary_totals.as_slice()
+            && frontier_fingerprint(&director) == fingerprint
+            && frontier_bytes(&director) == v4
+            && spine.world().credits() == credits.as_slice();
+
+        // Apply is probed independently so the activation below still exercises
+        // the real world-credit path rather than a direct ledger materialization.
+        let mut apply_probe = frontier_restore(&v4);
+        apply_probe.ledger.capture(stale_id, 99);
+        let apply_outcome = apply_probe.ledger.apply(stale_id);
+
+        let newer_episode = summary.boundary[region] + 1;
+        let mut newer = frontier_restore(&v4);
+        let newer_id = (0..NPC_COUNT as u32)
+            .map(|npc| ConsequenceId::new(stale_id.region, newer_episode, npc))
+            .find(|id| newer.ledger().status(*id) == CaptureStatus::Unknown)
+            .expect("an absent boundary+1 identity");
+        assert!(newer.ledger.capture(newer_id, 7));
+        assert_eq!(newer.ledger.apply(newer_id), Ok(ApplyOutcome::Applied(7)));
+        assert_eq!(
+            newer
+                .ledger()
+                .summarized()
+                .expect("the newer summary remains present")
+                .applied_totals
+                .as_slice(),
+            summary_totals.as_slice()
+        );
+
+        let other_region = (region + 1) % REGION_COUNT;
+        assert!(summary.boundary[other_region] < stale_id.episode);
+        let mut other = frontier_restore(&v4);
+        let other_id = (0..NPC_COUNT as u32)
+            .map(|npc| ConsequenceId::new(other_region as u32, stale_id.episode, npc))
+            .find(|id| other.ledger().status(*id) == CaptureStatus::Unknown)
+            .expect("an absent identity in the lower-boundary region");
+        assert!(other.ledger.capture(other_id, 5));
+        assert_eq!(other.ledger.apply(other_id), Ok(ApplyOutcome::Applied(5)));
+        assert_eq!(
+            other
+                .ledger()
+                .summarized()
+                .expect("the other summary remains present")
+                .boundary,
+            summary.boundary
+        );
+
+        // Disposition 001: no new invalid-public-input refusal. The lookup must
+        // be no-panic and preserve existing capture behavior; later paths are
+        // deliberately not certified by this control.
+        let mut invalid_region = frontier_restore(&v4);
+        let invalid_region_id = ConsequenceId::new(REGION_COUNT as u32, 0, 0);
+        let invalid_region_accepted = invalid_region.ledger.capture(invalid_region_id, 1);
+        assert_eq!(
+            invalid_region.ledger().status(invalid_region_id),
+            CaptureStatus::Pending(1)
+        );
+        let mut invalid_npc = frontier_restore(&v4);
+        let invalid_npc_id = ConsequenceId::new(stale_id.region, 0, NPC_COUNT as u32);
+        let invalid_npc_accepted = invalid_npc.ledger.capture(invalid_npc_id, 1);
+        assert_eq!(
+            invalid_npc.ledger().status(invalid_npc_id),
+            CaptureStatus::Pending(1)
+        );
+
+        // A real director activation consumes the old signal. Before the fix,
+        // the stale pending capture can promote and materialize its new delta;
+        // afterward, the existing Unknown check must refuse before mutation.
+        let npc = stale_id.npc as usize;
+        let now = spine.clock();
+        let checkpoint = RegionCheckpoint {
+            dormant_since: now,
+            from_level: director.states()[region].level,
+            entries: vec![RegionEntry {
+                npc,
+                event: EventId { seq: 0 },
+                represented_through: now,
+                cursor: spine.world().routine_cursor()[npc],
+                position: spine.world().positions()[npc],
+                has_signal: true,
+            }],
+        };
+        director.install_deactivated(region, stale_id.episode, checkpoint);
+        let activation_credits = spine.world().credits().to_vec();
+        let activation_fingerprint = frontier_fingerprint(&director);
+        let invalid_before = director.diagnostics().invalid_transitions;
+        let promoted = director.transition_region(&mut spine, region, LodLevel::Full, now);
+        let activation_credits_unchanged = spine.world().credits() == activation_credits.as_slice();
+        let activation_fingerprint_unchanged =
+            frontier_fingerprint(&director) == activation_fingerprint;
+
+        println!(
+            "FRONTIER exact={exact_accepted} below={below_accepted} old_status={old_status:?} \
+             apply={apply_outcome:?} invalid_region={invalid_region_accepted} \
+             invalid_npc={invalid_npc_accepted} promoted={promoted} \
+             refused_state_unchanged={refused_state_unchanged} \
+             activation_credits_unchanged={activation_credits_unchanged} \
+             activation_fingerprint_unchanged={activation_fingerprint_unchanged}"
+        );
+
+        assert!(
+            !exact_accepted,
+            "a capture at the summary frontier was accepted"
+        );
+        assert!(
+            !below_accepted,
+            "a capture below the summary frontier was accepted"
+        );
+        assert_eq!(old_status, CaptureStatus::Unknown);
+        assert_eq!(apply_outcome, Err(ApplyError::Unknown));
+        assert!(
+            refused_state_unchanged,
+            "a refused stale capture changed counts, totals, summary, fingerprint, bytes, or credits"
+        );
+        assert!(invalid_region_accepted && invalid_npc_accepted);
+        assert!(!promoted, "the stale checkpoint activated");
+        assert_eq!(director.levels()[region], LodLevel::Dormant);
+        assert!(
+            activation_credits_unchanged,
+            "activation changed world credits"
+        );
+        assert!(
+            activation_fingerprint_unchanged,
+            "the refused activation changed the authoritative fingerprint"
+        );
+        assert_eq!(
+            director.diagnostics().invalid_transitions,
+            invalid_before + 1,
+            "the refused activation was not reported"
         );
     }
 

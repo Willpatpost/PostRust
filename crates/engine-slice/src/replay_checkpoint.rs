@@ -1502,7 +1502,11 @@ impl ReplaySession {
             let state = match read_checkpoint_file(&path, boundary, &file) {
                 Ok(Ok(bytes)) => HeldCheckpoint::Bytes(bytes),
                 Ok(Err(refusal)) => HeldCheckpoint::Refused(refusal),
-                Err(error) => HeldCheckpoint::Unreadable(error.kind(), error.to_string()),
+                // Fresh-door errors keep their original object and raw OS
+                // code. Only the held kind/string gains the base name;
+                // generation hashing this message intentionally attributes
+                // corrupt generations to that diagnostic.
+                Err(error) => HeldCheckpoint::Unreadable(error.kind(), format!("{file}: {error}")),
             };
             held.insert(boundary, state);
         }
@@ -3944,6 +3948,57 @@ mod tests {
         );
     }
 
+    /// The fresh door keeps its original error object and raw OS code;
+    /// only the held reconstruction adds the checkpoint base name. Valid
+    /// seeks after that error remain honest, and generation is stable
+    /// within one session and across repeated opens of the same bytes.
+    #[cfg(unix)]
+    #[test]
+    fn the_fresh_door_preserves_raw_os_error_and_the_held_diagnostic_names_the_checkpoint() {
+        let root = fresh_dir("b4-fresh-raw-os");
+        crate::replay_report::record_canonical_package(&root).unwrap();
+        assert_eq!(
+            verify_seek(&root, 90).unwrap().exit_code(),
+            0,
+            "the honest package matches before the dangling fixture"
+        );
+
+        let path = checkpoint_path(&root, 90);
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("missing-checkpoint-target", &path).unwrap();
+        let direct = std::fs::File::open(&path).unwrap_err();
+        let fresh = verify_seek(&root, 90).unwrap_err();
+        assert_eq!(fresh.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(fresh.raw_os_error(), Some(2));
+        assert_eq!(fresh.kind(), direct.kind());
+        assert_eq!(fresh.raw_os_error(), direct.raw_os_error());
+        assert_eq!(fresh.to_string(), direct.to_string());
+
+        let session = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the dangling checkpoint is held as an open-time I/O failure");
+        let generation = session.generation_hex().to_owned();
+        let held = session.seek(90).unwrap_err();
+        assert_eq!(held.kind(), fresh.kind());
+        assert_eq!(
+            held.to_string(),
+            format!("checkpoint-90.bin: {fresh}"),
+            "only the held reconstruction adds checkpoint context"
+        );
+        for target in [120, 45, 120, 210] {
+            assert_eq!(
+                session.seek(target).unwrap().exit_code(),
+                0,
+                "the valid out-of-order/duplicate seek to {target} continues after the error"
+            );
+        }
+        assert_eq!(session.generation_hex(), generation.as_str());
+        let reopened = ReplaySession::open(&root)
+            .unwrap()
+            .expect("the same candidate bytes reopen");
+        assert_eq!(reopened.generation_hex(), generation.as_str());
+    }
+
     /// THE DOOR-PARITY LAW on a directory standing where a checkpoint
     /// belongs — platform-invariant form (the CI portability fold, run
     /// 50551262080): the two observation paths differ per platform —
@@ -3951,11 +4006,12 @@ mod tests {
     /// ceiling (Linux's block-sized directory), the L2 fast refusal
     /// catches it BEFORE any read and both doors answer the same typed
     /// verdict; where it does not (macOS/Windows), the read's
-    /// EISDIR-class / the open's access-class surfaces as the SAME io
-    /// error from both (the session replays the open-time failure
-    /// verbatim). Either way THE LAW is the agreement — parity, never
-    /// a silent pass — and the windows anchoring above it are
-    /// untouched Match on every platform.
+    /// EISDIR-class / the open's access-class surfaces as the same io
+    /// kind from both; the held message additionally names the checkpoint
+    /// base while the fresh-door object and raw code stay untouched.
+    /// Either way THE LAW is the agreement — parity, never a silent
+    /// pass — and the windows anchoring above it are untouched Match on
+    /// every platform.
     #[test]
     fn the_session_matches_the_door_on_a_directory_standing_for_a_checkpoint() {
         let root = fresh_dir("b4-directory-anchor");
@@ -3967,8 +4023,9 @@ mod tests {
             .unwrap()
             .expect("the open stands (the directory's failure defers to the anchor)");
         // Anchoring on it: the doors AGREE — the typed over-budget
-        // verdict (the stat path) or the same io class from both (the
-        // read/open path); the disagreement is the failure.
+        // verdict (the stat path) or the same io kind from both, with
+        // only the held diagnostic's checkpoint prefix added (the
+        // read/open path); any other disagreement is the failure.
         for target in [90u64, 95, 100] {
             match (verify_seek(&root, target), session.seek(target)) {
                 (Ok(door), Ok(held)) => {
@@ -3996,10 +4053,11 @@ mod tests {
                         held_err.kind(),
                         "the io classes agree at target {target}"
                     );
+                    let door_message = door_err.to_string();
                     assert_eq!(
-                        door_err.to_string(),
                         held_err.to_string(),
-                        "the session replays the open-time failure verbatim at target {target}"
+                        format!("checkpoint-90.bin: {door_message}"),
+                        "the held diagnostic adds only the checkpoint base name at target {target}"
                     );
                 }
                 (Ok(_), Err(_)) | (Err(_), Ok(_)) => {

@@ -13,6 +13,7 @@ mod host_alloc;
 
 use std::time::Duration;
 
+use engine_shell::input::{CaptureTransition, RelativeCapture};
 use engine_shell::{InputEdge, InputSnapshot, QuitReason, ShellApp};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::{Keycode, Mod, Scancode};
@@ -110,6 +111,20 @@ fn button_up(button: MouseButton) -> Event {
 fn dispatch(app: &mut ShellApp, event: Event) -> InputSnapshot {
     app.push_event(event).expect("synthetic push");
     app.frame()
+}
+
+fn drive_capture(
+    app: &mut ShellApp,
+    capture: &mut RelativeCapture,
+    active: bool,
+    focused: bool,
+    snapshot: &InputSnapshot,
+) -> CaptureTransition {
+    let transition = capture.update(active, focused, snapshot);
+    if transition != CaptureTransition::Unchanged {
+        app.set_relative_mouse(capture.captured());
+    }
+    transition
 }
 
 #[test]
@@ -639,4 +654,202 @@ fn reusing_an_edited_snapshot_preserves_event_order_and_frame_boundaries() {
     }
     assert_eq!(retained.keys_pressed, [Keycode::W]);
     assert_eq!(retained.move_forward, 1);
+}
+
+#[test]
+fn relative_capture_tracks_focus_minimize_and_play_transitions() {
+    let _guard = lock();
+    let mut app = common::dummy_app("relative-capture-transitions");
+    let mut capture = RelativeCapture::default();
+    let idle = InputSnapshot::default();
+
+    assert!(!app.relative_mouse());
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &idle),
+        CaptureTransition::Captured
+    );
+    assert!(app.relative_mouse());
+    assert!(capture.focused() && capture.captured());
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &idle),
+        CaptureTransition::Unchanged
+    );
+
+    let resized = InputSnapshot {
+        resized: Some((1920, 1080)),
+        ..InputSnapshot::default()
+    };
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &resized),
+        CaptureTransition::Unchanged,
+        "resize alone does not change capture"
+    );
+
+    let lost = InputSnapshot {
+        focus_lost: true,
+        ..InputSnapshot::default()
+    };
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, false, &lost),
+        CaptureTransition::Released,
+        "focus loss releases capture even while Play is active"
+    );
+    assert!(!app.relative_mouse());
+    assert!(!capture.focused() && !capture.captured());
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, false, &idle),
+        CaptureTransition::Unchanged,
+        "an empty unfocused poll must not recapture"
+    );
+    assert!(!app.relative_mouse());
+
+    let gained = InputSnapshot {
+        focus_gained: true,
+        ..InputSnapshot::default()
+    };
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &gained),
+        CaptureTransition::Captured
+    );
+    assert!(app.relative_mouse());
+
+    let minimized = InputSnapshot {
+        minimized: true,
+        window_minimized: true,
+        ..InputSnapshot::default()
+    };
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &minimized),
+        CaptureTransition::Released
+    );
+    assert!(!app.relative_mouse());
+    let still_minimized = InputSnapshot {
+        window_minimized: true,
+        ..InputSnapshot::default()
+    };
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &still_minimized),
+        CaptureTransition::Unchanged,
+        "persistent minimization keeps capture released"
+    );
+    assert!(!app.relative_mouse());
+
+    let restored = InputSnapshot {
+        restored: true,
+        window_minimized: false,
+        ..InputSnapshot::default()
+    };
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &restored),
+        CaptureTransition::Captured
+    );
+    assert!(app.relative_mouse());
+
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, false, true, &idle),
+        CaptureTransition::Released,
+        "pause releases capture"
+    );
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, false, true, &idle),
+        CaptureTransition::Unchanged,
+        "a paused step keeps capture released"
+    );
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &idle),
+        CaptureTransition::Captured,
+        "resume recaptures while focused"
+    );
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, false, true, &idle),
+        CaptureTransition::Released,
+        "stop releases capture"
+    );
+    assert!(!app.relative_mouse());
+}
+
+#[test]
+fn relative_capture_lost_releases_do_not_rearm_or_stick() {
+    let _guard = lock();
+    let mut app = common::dummy_app("relative-capture-lost-releases");
+    let mut capture = RelativeCapture::default();
+    let idle = InputSnapshot::default();
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &idle),
+        CaptureTransition::Captured
+    );
+
+    let pressed = dispatch(&mut app, key_down(Keycode::W, false));
+    assert_eq!(pressed.move_forward, 1);
+    let button = dispatch(&mut app, button_down(MouseButton::Left));
+    assert_eq!(button.mouse_pressed, vec![MouseButton::Left]);
+
+    let lost = dispatch(&mut app, window_event(WindowEvent::FocusLost));
+    assert!(lost.focus_lost);
+    assert_eq!(lost.move_forward, 0);
+    assert!(!app.is_held(Keycode::W));
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, false, &lost),
+        CaptureTransition::Released
+    );
+    assert!(!app.relative_mouse());
+
+    let key_release = dispatch(&mut app, key_up(Keycode::W));
+    assert!(
+        key_release.keys_released.is_empty(),
+        "the focus reset already cleared the held key"
+    );
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, false, &key_release),
+        CaptureTransition::Unchanged,
+        "a lost key release cannot recapture"
+    );
+    assert!(!app.relative_mouse());
+
+    let mouse_release = dispatch(&mut app, button_up(MouseButton::Left));
+    assert_eq!(mouse_release.mouse_released, vec![MouseButton::Left]);
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, false, &mouse_release),
+        CaptureTransition::Unchanged,
+        "a lost button release cannot recapture or stick a held button"
+    );
+    assert!(!app.relative_mouse());
+
+    let gained = dispatch(&mut app, window_event(WindowEvent::FocusGained));
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &gained),
+        CaptureTransition::Captured
+    );
+    assert!(app.relative_mouse());
+    assert_eq!(app.frame().move_forward, 0, "regain needs a fresh press");
+    let fresh = dispatch(&mut app, key_down(Keycode::W, false));
+    assert_eq!(fresh.move_forward, 1, "a fresh press works after regain");
+}
+
+#[test]
+fn relative_capture_uses_the_callers_final_focus_for_opposite_event_orders() {
+    let _guard = lock();
+    let mut app = common::dummy_app("relative-capture-event-order");
+    let mut capture = RelativeCapture::default();
+    let idle = InputSnapshot::default();
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &idle),
+        CaptureTransition::Captured
+    );
+
+    let both = InputSnapshot {
+        focus_lost: true,
+        focus_gained: true,
+        ..InputSnapshot::default()
+    };
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, false, &both),
+        CaptureTransition::Released,
+        "the caller's final lost state wins without inferring event order"
+    );
+    assert_eq!(
+        drive_capture(&mut app, &mut capture, true, true, &both),
+        CaptureTransition::Captured,
+        "the caller's final gained state wins without inferring event order"
+    );
 }

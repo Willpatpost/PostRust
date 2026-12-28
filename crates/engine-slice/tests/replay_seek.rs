@@ -1096,6 +1096,242 @@ fn the_batch_door_stops_when_the_open_refuses() {
     );
 }
 
+/// One package entry captured without following symlinks.
+#[derive(Debug, PartialEq, Eq)]
+enum PackageEntry {
+    File(Vec<u8>),
+    Directory,
+    Symlink(PathBuf),
+    Other,
+}
+
+/// A complete package snapshot: relative paths, entry kinds, regular-file
+/// bytes, and symlink targets. `symlink_metadata` decides the kind before
+/// any read, so a dangling link is recorded rather than followed.
+fn package_snapshot(root: &Path) -> Vec<(PathBuf, PackageEntry)> {
+    fn walk(root: &Path, directory: &Path, entries: &mut Vec<(PathBuf, PackageEntry)>) {
+        let mut children: Vec<_> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect();
+        children.sort_by_key(|entry| entry.file_name());
+        for child in children {
+            let path = child.path();
+            let relative = path.strip_prefix(root).unwrap().to_path_buf();
+            let metadata = std::fs::symlink_metadata(&path).unwrap();
+            let file_type = metadata.file_type();
+            if file_type.is_symlink() {
+                entries.push((
+                    relative,
+                    PackageEntry::Symlink(std::fs::read_link(&path).unwrap()),
+                ));
+            } else if file_type.is_dir() {
+                entries.push((relative, PackageEntry::Directory));
+                walk(root, &path, entries);
+            } else if file_type.is_file() {
+                entries.push((relative, PackageEntry::File(std::fs::read(&path).unwrap())));
+            } else {
+                entries.push((relative, PackageEntry::Other));
+            }
+        }
+    }
+
+    let mut entries = Vec::new();
+    walk(root, root, &mut entries);
+    entries
+}
+
+fn run_batch(package: &Path, targets: &[u64]) -> Output {
+    let target_strings: Vec<String> = targets.iter().map(u64::to_string).collect();
+    let mut args = vec!["--replay-batch", package.to_str().unwrap()];
+    args.extend(target_strings.iter().map(String::as_str));
+    run_binary(&args)
+}
+
+/// Assert one batch's complete target order, valid matches, exit, and
+/// failure-class diagnostics. The returned generation is kept distinct
+/// from the package snapshot and from baseline/candidate compatibility.
+fn assert_batch(
+    output: &Output,
+    targets: &[u64],
+    valid: &[u64],
+    expected_exit: i32,
+    failure: Option<&str>,
+) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(expected_exit),
+        "unexpected batch exit (stdout:\n{stdout}\nstderr:\n{stderr})"
+    );
+    assert_eq!(
+        stdout.matches("replay-batch: generation ").count(),
+        1,
+        "one generation prints per open:\n{stdout}"
+    );
+
+    let actual_banners: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("replay-batch: target "))
+        .map(str::to_owned)
+        .collect();
+    let expected_banners: Vec<String> = targets.iter().map(u64::to_string).collect();
+    assert_eq!(
+        actual_banners, expected_banners,
+        "every target banner appears in caller order, including duplicates:\n{stdout}"
+    );
+
+    let mut current = None;
+    let mut actual_matches = Vec::new();
+    for line in stdout.lines() {
+        if let Some(target) = line.strip_prefix("replay-batch: target ") {
+            current = Some(target);
+        } else if line == "replay-verify: verdict match" {
+            actual_matches.push(
+                current
+                    .expect("a match follows its target banner")
+                    .to_owned(),
+            );
+        }
+    }
+    let expected_matches: Vec<String> = valid.iter().map(u64::to_string).collect();
+    assert_eq!(
+        actual_matches, expected_matches,
+        "exactly the honest targets match, in order:\n{stdout}"
+    );
+
+    match failure {
+        Some("unreadable") => {
+            assert_eq!(
+                stderr
+                    .matches("error: reading the package failed for target 90:")
+                    .count(),
+                2,
+                "both I/O failures name their target without pinning the OS suffix:\n{stderr}"
+            );
+            assert_eq!(
+                stderr.matches("checkpoint-90.bin").count(),
+                2,
+                "each I/O failure names the checkpoint exactly once:\n{stderr}"
+            );
+        }
+        Some("typed") => {
+            assert_eq!(
+                stdout
+                    .matches("divergence checkpoint-malformed checkpoint-90.bin")
+                    .count(),
+                2,
+                "both typed failures keep their exact existing diagnostic:\n{stdout}"
+            );
+            assert!(
+                stderr.is_empty(),
+                "typed refusals stay on stdout:\n{stderr}"
+            );
+        }
+        None => assert!(
+            stderr.is_empty(),
+            "an honest batch has no stderr:\n{stderr}"
+        ),
+        Some(other) => panic!("unknown failure class {other}"),
+    }
+
+    stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("replay-batch: generation "))
+        .expect("the generation line was counted above")
+        .to_owned()
+}
+
+/// Run a batch twice over one package. Generation and the complete
+/// symlink-aware snapshot are independent oracles. Stdout is compared on
+/// every arm; stderr is compared except for the OS-supplied I/O suffix.
+fn assert_repeatable_batch(
+    package: &Path,
+    targets: &[u64],
+    valid: &[u64],
+    expected_exit: i32,
+    failure: Option<&str>,
+) {
+    let before = package_snapshot(package);
+    let first = run_batch(package, targets);
+    let first_generation = assert_batch(&first, targets, valid, expected_exit, failure);
+    assert_eq!(
+        before,
+        package_snapshot(package),
+        "the first batch leaves every package entry unchanged"
+    );
+
+    let second = run_batch(package, targets);
+    let second_generation = assert_batch(&second, targets, valid, expected_exit, failure);
+    assert_eq!(
+        first_generation, second_generation,
+        "repeated opens of identical candidate bytes share generation"
+    );
+    assert_eq!(first.stdout, second.stdout, "repeated stdout is identical");
+    if failure != Some("unreadable") {
+        assert_eq!(first.stderr, second.stderr, "repeated stderr is identical");
+    }
+    assert_eq!(
+        first.status.code(),
+        second.status.code(),
+        "repeated exits are identical"
+    );
+    assert_eq!(
+        before,
+        package_snapshot(package),
+        "the second batch also leaves every package entry unchanged"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_batch_preserves_first_nonzero_and_continues_after_held_io_failures() {
+    let cases: &[(&str, &[u64], &[u64], i32)] = &[
+        (
+            "batch-verdict-first",
+            &[211, 120, 90, 45, 120, 90, 210],
+            &[120, 45, 120, 210],
+            3,
+        ),
+        ("batch-io-first", &[90, 211, 120, 90, 45], &[120, 45], 1),
+    ];
+    for &(label, targets, valid, expected_exit) in cases {
+        let package = record_canonical(label);
+        let checkpoint = checkpoint_path(&package, 90);
+        std::fs::remove_file(&checkpoint).unwrap();
+        std::os::unix::fs::symlink("missing-checkpoint-target", &checkpoint).unwrap();
+        assert_repeatable_batch(&package, targets, valid, expected_exit, Some("unreadable"));
+    }
+}
+
+#[test]
+fn the_batch_typed_refusal_preserves_continuation_generation_and_package_bytes() {
+    let package = record_canonical("batch-typed-mixed");
+    let checkpoint = checkpoint_path(&package, 90);
+    let bytes = std::fs::read(&checkpoint).unwrap();
+    std::fs::write(&checkpoint, &bytes[..bytes.len() / 2]).unwrap();
+    assert_repeatable_batch(
+        &package,
+        &[211, 120, 90, 45, 120, 90, 210],
+        &[120, 45, 120, 210],
+        3,
+        Some("typed"),
+    );
+}
+
+#[test]
+fn the_batch_honest_out_of_order_duplicates_preserve_output_generation_and_package_bytes() {
+    let package = record_canonical("batch-honest-mixed");
+    assert_repeatable_batch(
+        &package,
+        &[120, 90, 45, 120, 90, 210],
+        &[120, 90, 45, 120, 90, 210],
+        0,
+        None,
+    );
+}
+
 /// The timeline door's spawn: the binary reads its key script from
 /// stdin (the D5 ruling's B6 — the keyboard timeline on the one
 /// verdict path, capture-shaped).

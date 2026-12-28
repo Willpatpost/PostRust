@@ -8,11 +8,12 @@ use std::time::{Duration, Instant};
 use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, RenderConfig,
-    Renderer, SceneProgram,
+    Renderer, SceneBounds, SceneProgram,
 };
+use engine_shell::input::{CaptureTransition, RelativeCapture};
 use engine_shell::{
     DriverPreference, Event, InputSnapshot, InputState, KeyModifiers, Keycode, MouseButton,
-    ShellApp, ShellConfig, pace_until,
+    ShellApp, ShellConfig, WindowEvent, pace_until,
 };
 
 use crate::app::edit;
@@ -43,12 +44,30 @@ const FRAME_RATE: u32 = 60;
 struct NavRouter {
     editor_input: EditorInput,
     nav: EditorNav,
+    capture: RelativeCapture,
+    // The two snapshot focus edges cannot say which arrived last.
+    window_unfocused: bool,
     /// The project-screen transition tracker (the reset-on-open
     /// rule's own state — see [`Self::observe_screen`]).
     was_project: bool,
 }
 
 impl NavRouter {
+    fn update_capture(
+        &mut self,
+        hub: &Hub,
+        snapshot: &InputSnapshot,
+        picker_open: bool,
+    ) -> CaptureTransition {
+        let active = hub.play_running()
+            && !hub.quit
+            && !snapshot.quit_requested
+            && !picker_open
+            && !hub.browse_requested;
+        self.capture
+            .update(active, !self.window_unfocused, snapshot)
+    }
+
     /// One frame's input batch begins (the editor router's own
     /// begin, unchanged).
     fn begin(&mut self, hub: &mut Hub) {
@@ -116,6 +135,13 @@ impl NavRouter {
         clipboard_text: &impl Fn() -> Result<String, String>,
         picker_open: bool,
     ) -> Geometry {
+        if let Event::Window { win_event, .. } = event {
+            match win_event {
+                WindowEvent::FocusLost => self.window_unfocused = true,
+                WindowEvent::FocusGained => self.window_unfocused = false,
+                _ => {}
+            }
+        }
         self.nav.observe(
             event,
             &Self::gates(event, input, geometry, hub, picker_open),
@@ -322,13 +348,33 @@ pub(super) fn update_scene(
     Ok(())
 }
 
-/// Both edit and play use the attached program's bounds. The default
-/// dry frame stays identical until the author requests a preview.
+/// The attached bounds expanded only by this frame's dynamic-world casters.
+/// Strict comparisons keep empty and contained worlds bit-identical,
+/// including signed-zero endpoints; foreground and HUD never participate.
+fn preview_bounds(program: &SceneProgram, world: &[SceneVertex]) -> SceneBounds {
+    let mut bounds = program.bounds;
+    for vertex in world {
+        for axis in 0..3 {
+            if vertex.pos[axis] < bounds.min[axis] {
+                bounds.min[axis] = vertex.pos[axis];
+            }
+            if vertex.pos[axis] > bounds.max[axis] {
+                bounds.max[axis] = vertex.pos[axis];
+            }
+        }
+    }
+    bounds
+}
+
+/// Both edit and play use the attached bounds expanded by the current
+/// dynamic world. The default dry frame stays identical until the author
+/// requests a preview.
 fn preview_lighting(frame: &mut FrameSubmission<'_>, program: &SceneProgram) {
+    let bounds = preview_bounds(program, frame.layers.world);
     if let Some(scene) = frame.scene.as_mut() {
         scene.shadows = Some(engine_renderer::ShadowFrame {
             bias: crate::corner_demo::demo_bias(),
-            bounds: program.bounds,
+            bounds,
         });
     }
 }
@@ -358,9 +404,6 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     // advances on the full raw frame interval (the demos' discipline
     // — rendering never gates the tick; minimized periods accrue).
     let mut timing = crate::frame_timing::FrameTiming::new();
-    // The relative-mouse capture follows the play session (mouse
-    // look while playing; the editor's pointer when not).
-    let mut captured = false;
     let text_input = app.window().subsystem().text_input();
     let clipboard = app.window().subsystem().clipboard();
     let clipboard_text = || {
@@ -385,7 +428,10 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         logical: app.window_size(),
         content_scale: read_content_scale(),
     };
-    let mut router = NavRouter::default();
+    let mut router = NavRouter {
+        window_unfocused: !app.window().has_input_focus(),
+        ..NavRouter::default()
+    };
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(FRAME_RATE));
     let mut picker: Option<Receiver<engine_shell::dialog::PathSelection>> = None;
     let mut quit_requested = false;
@@ -415,6 +461,12 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 geometry = router.route(event, input, geometry, hub, &clipboard_text, browse_open);
             }
         });
+        // Apply the final batch decision even on a picker or minimized frame.
+        match router.update_capture(hub, &snapshot, browse_open) {
+            CaptureTransition::Captured => app.set_relative_mouse(true),
+            CaptureTransition::Released => app.set_relative_mouse(false),
+            CaptureTransition::Unchanged => {}
+        }
         quit_requested |= snapshot.quit_requested;
         let picker_finished = if let Some(receiver) = picker.as_ref() {
             let selection = match receiver.try_recv() {
@@ -483,20 +535,20 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         if let Screen::Project(state) = &mut hub.screen
             && let Some(play) = state.play.as_mut()
         {
-            let mapped = crate::player_demo::map_intent(&snapshot, app.is_held(Keycode::LShift));
-            if snapshot.focus_lost || snapshot.window_minimized {
+            let mapped = if snapshot.focus_lost
+                || snapshot.minimized
+                || router.window_unfocused
+                || snapshot.window_minimized
+            {
                 play.clear_pending_input();
-            }
+                crate::player_demo::MappedInput::default()
+            } else {
+                crate::player_demo::map_intent(&snapshot, app.is_held(Keycode::LShift))
+            };
             if mapped.toggle_camera {
                 play.toggle_camera();
             }
             play.frame(split.sim_advance, mapped.intent);
-        }
-        // While paused the pointer can operate the visible preview controls.
-        let capture = hub.play_running();
-        if capture != captured {
-            app.set_relative_mouse(capture);
-            captured = capture;
         }
         if snapshot.window_minimized || extent.0 == 0 || extent.1 == 0 {
             // Preserve pending visual updates through any number of minimized polls.
@@ -1185,6 +1237,84 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn la01_outside_world_expands_only_world_bounds() {
+        let program = viewport::room_description().into_program();
+        let mut world = Vec::new();
+        engine_renderer::scene::push_box(&mut world, [100.0, 0.0, 0.0], 2.0, 3.0, [0.5; 3]);
+        let mut foreground = Vec::new();
+        engine_renderer::scene::push_box(&mut foreground, [10_000.0, 0.0, 0.0], 2.0, 3.0, [1.0; 3]);
+        let hud = [engine_renderer::overlay::OverlayVertex {
+            pos: [10_000.0, 10_000.0],
+            col: [1.0; 4],
+            uv: [0.0; 2],
+        }];
+        let mut frame =
+            viewport::project_submission(NavCamera::default(), 1.0, (512, 512), &world, &hud);
+        let view_proj = frame.camera.view_proj;
+        frame.layers.foreground = Some(engine_renderer::SceneLayer {
+            vertices: &foreground,
+            view_proj: &view_proj,
+        });
+
+        preview_lighting(&mut frame, &program);
+
+        let bounds = frame.scene.unwrap().shadows.unwrap().bounds;
+        assert_eq!(bounds.min, program.bounds.min);
+        assert_eq!(
+            bounds.max,
+            [101.0, 3.0, 4.0],
+            "only the dynamic world may expand the F8 cascade; foreground/HUD stay excluded"
+        );
+    }
+
+    #[test]
+    fn la01_empty_contained_and_signed_zero_bounds_are_bit_identical() {
+        let program = viewport::room_description().into_program();
+        let mut empty =
+            viewport::project_submission(NavCamera::default(), 1.0, (512, 512), &[], &[]);
+        preview_lighting(&mut empty, &program);
+        assert_eq!(
+            empty.scene.unwrap().shadows.unwrap().bounds,
+            program.bounds,
+            "the existing empty-world contract is unchanged"
+        );
+
+        let mut contained_world = Vec::new();
+        engine_renderer::scene::push_box(&mut contained_world, [0.0; 3], 1.0, 1.0, [0.5; 3]);
+        let mut contained = viewport::project_submission(
+            NavCamera::default(),
+            1.0,
+            (512, 512),
+            &contained_world,
+            &[],
+        );
+        preview_lighting(&mut contained, &program);
+        let contained_bounds = contained.scene.unwrap().shadows.unwrap().bounds;
+        assert_eq!(bits(contained_bounds.min), bits(program.bounds.min));
+        assert_eq!(bits(contained_bounds.max), bits(program.bounds.max));
+
+        let mut signed = program.clone();
+        signed.bounds.min = [-0.0, -0.0, -0.0];
+        signed.bounds.max = [0.0, 0.0, 0.0];
+        let zero_world = [
+            SceneVertex {
+                pos: [-0.0, 0.0, -0.0],
+                col: [0.0; 3],
+            },
+            SceneVertex {
+                pos: [0.0, -0.0, 0.0],
+                col: [0.0; 3],
+            },
+        ];
+        let mut zero =
+            viewport::project_submission(NavCamera::default(), 1.0, (512, 512), &zero_world, &[]);
+        preview_lighting(&mut zero, &signed);
+        let zero_bounds = zero.scene.unwrap().shadows.unwrap().bounds;
+        assert_eq!(bits(zero_bounds.min), bits(signed.bounds.min));
+        assert_eq!(bits(zero_bounds.max), bits(signed.bounds.max));
+    }
+
     /// THE AUTHORING-STATE PRESERVATION WITNESS (the charter's
     /// Phase-3 preservation shape): the navigated camera, the
     /// selection, and the working translation survive play, pause,
@@ -1234,6 +1364,36 @@ mod tests {
         // the play surface owns input while it lives.
         hub.apply(Action::Play);
         assert!(hub.playing());
+        // Drive the same per-event route and post-poll capture decision as
+        // the window, including opposite focus events within a single poll.
+        use CaptureTransition::{Captured, Released, Unchanged};
+        use WindowEvent::{FocusGained, FocusLost, Minimized, Restored};
+        for (events, expected) in [
+            (&[][..], Captured),
+            (&[FocusGained, FocusLost], Released),
+            (&[], Unchanged),
+            (&[FocusLost, FocusGained], Captured),
+            (&[Minimized], Released),
+            (&[], Unchanged),
+            (&[Restored], Captured),
+        ] {
+            router.begin(&mut hub);
+            for &win_event in events {
+                let event = Event::Window {
+                    timestamp: 0,
+                    window_id: 1,
+                    win_event,
+                };
+                pump(&mut router, &mut input, &mut geometry, &mut hub, event);
+            }
+            assert_eq!(
+                router.update_capture(&hub, &input.poll(), false),
+                expected,
+                "{events:?}"
+            );
+        }
+        assert_eq!(router.update_capture(&hub, &input.poll(), true), Released);
+        assert_eq!(router.update_capture(&hub, &input.poll(), false), Captured);
         let Screen::Project(state) = &hub.screen else {
             panic!()
         };
@@ -1262,6 +1422,11 @@ mod tests {
         // Pause (the session still owns input — not the editor), one
         // paused step, then stop: the authored state returns exactly.
         hub.apply(Action::Pause);
+        assert_eq!(router.update_capture(&hub, &input.poll(), false), Released);
+        hub.apply(Action::Pause);
+        assert_eq!(router.update_capture(&hub, &input.poll(), false), Captured);
+        hub.apply(Action::Pause);
+        assert_eq!(router.update_capture(&hub, &input.poll(), false), Released);
         for event in [middle(true), motion(200.0, 0.0), middle(false)] {
             pump(&mut router, &mut input, &mut geometry, &mut hub, event);
         }
@@ -1271,7 +1436,9 @@ mod tests {
             "the paused session still owns input"
         );
         hub.apply(Action::Step);
+        assert_eq!(router.update_capture(&hub, &input.poll(), false), Unchanged);
         hub.apply(Action::Stop);
+        assert_eq!(router.update_capture(&hub, &input.poll(), false), Unchanged);
         let Screen::Project(state) = &hub.screen else {
             panic!("stop returns the project screen");
         };
@@ -1291,6 +1458,10 @@ mod tests {
             "the navigated camera survived the session bit-identically"
         );
         // The editor surface resumes: the orbit works again.
+        hub.apply(Action::Play);
+        assert_eq!(router.update_capture(&hub, &input.poll(), false), Captured);
+        hub.apply(Action::Stop);
+        assert_eq!(router.update_capture(&hub, &input.poll(), false), Released);
         for event in [middle(true), motion(60.0, 0.0), middle(false)] {
             pump(&mut router, &mut input, &mut geometry, &mut hub, event);
         }

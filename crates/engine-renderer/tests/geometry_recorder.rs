@@ -1224,6 +1224,68 @@ fn region_statics() -> RegionStatics {
     RegionStatics { vertices }
 }
 
+fn la01_ndc(cascade: &engine_renderer::shadows::ShadowCascade, point: [f32; 3]) -> [f32; 3] {
+    let clip: [f32; 4] = std::array::from_fn(|index| {
+        cascade.matrix[0][index] * point[0]
+            + cascade.matrix[1][index] * point[1]
+            + cascade.matrix[2][index] * point[2]
+            + cascade.matrix[3][index]
+    });
+    [clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]]
+}
+
+#[test]
+fn la01_expanded_world_bounds_restore_cascade_coverage_and_depth() {
+    let program = flat_program();
+    let bounds = program.bounds;
+    let light = day_preset().dir_toward_light;
+    let attached = try_cascade_for(light, bounds.min, bounds.max).unwrap();
+    let world = SceneBox {
+        min: [98.0, 0.0, -2.0],
+        max: [102.0, 5.0, 2.0],
+        material: 0,
+    };
+    let expanded_bounds = SceneBounds {
+        min: bounds.min,
+        max: [102.0, bounds.max[1], bounds.max[2]],
+    };
+    let expanded = try_cascade_for(light, expanded_bounds.min, expanded_bounds.max).unwrap();
+    let point = [100.0, 5.0, 0.0];
+    let old_ndc = la01_ndc(&attached, point);
+    let new_ndc = la01_ndc(&expanded, point);
+
+    assert!(
+        old_ndc[0] < -1.0 || old_ndc[0] > 1.0,
+        "negative control: the attached-only cascade must clip the outside world point, got {old_ndc:?}"
+    );
+    assert!(
+        (-1.0..=1.0).contains(&new_ndc[0])
+            && (-1.0..=1.0).contains(&new_ndc[1])
+            && (0.0..=1.0).contains(&new_ndc[2]),
+        "the strict world union must cover the same point, got {new_ndc:?}"
+    );
+
+    let extent = 1024;
+    let fx = (new_ndc[0] + 1.0) * 0.5 * extent as f32;
+    let fy = (1.0 - (new_ndc[1] + 1.0) * 0.5) * extent as f32;
+    let x = (fx as u32).min(extent - 1);
+    let y = (fy as u32).min(extent - 1);
+    let expected = engine_renderer::shadows::map_texel_depth(&expanded, &[world], x, y, extent);
+    assert_eq!(
+        expected.box_index,
+        Some(0),
+        "the expanded map hits the world box"
+    );
+    let hit = expected.hit.expect("the world-box depth oracle has a hit");
+    let hit_ndc = la01_ndc(&expanded, hit);
+    assert!(
+        (hit_ndc[2] - expected.depth).abs() < 0.0001,
+        "matrix depth {} and raycaster depth {} disagree at {x},{y}",
+        hit_ndc[2],
+        expected.depth
+    );
+}
+
 // Follow a moving world box through the actual depth image. A separate
 // foreground box shares the VBO but must never occlude the world.
 fn world_shadow_probe(video: &sdl3::VideoSubsystem, view: &View) {
@@ -1294,6 +1356,89 @@ fn world_shadow_probe(video: &sdl3::VideoSubsystem, view: &View) {
         assert_eq!(capture(&vertices, false).depths, map.depths);
         assert_eq!(capture(&[], false).depths, base.depths);
     }
+    // LA-01: an outside-AABB caster needs the expanded per-frame bounds.
+    // This extends the existing ignored probe; it is not a new test target.
+    let center = 100.0;
+    let mut vertices = Vec::new();
+    engine_renderer::scene::push_box(&mut vertices, [center, 0.0, 0.0], 4.0, 5.0, [0.5; 3]);
+    let expanded_bounds = SceneBounds {
+        min: bounds.min,
+        max: [102.0, bounds.max[1], bounds.max[2]],
+    };
+    let expanded_cascade =
+        try_cascade_for(light, expanded_bounds.min, expanded_bounds.max).unwrap();
+    let mut expanded_frame = frame;
+    expanded_frame
+        .scene
+        .as_mut()
+        .unwrap()
+        .shadows
+        .as_mut()
+        .unwrap()
+        .bounds = expanded_bounds;
+    let mut capture_expanded = |vertices: &[_], near: bool, overlay: bool| {
+        let mut submitted = expanded_frame;
+        submitted.layers.world = vertices;
+        submitted.layers.foreground = near.then_some(engine_renderer::SceneLayer {
+            vertices: &foreground,
+            view_proj: &view.view_proj,
+        });
+        submitted.layers.debug_text = overlay.then_some("A");
+        renderer.request_shadow_map_capture().unwrap();
+        let result = renderer.submit_frame(submitted).unwrap();
+        assert_eq!(
+            result.geometry.recorded_shadow_world_draws,
+            u64::from(!vertices.is_empty())
+        );
+        assert_eq!(result.geometry.recorded_shadow_static_draws, 1);
+        assert!(result.presented);
+        renderer.take_shadow_map_capture().unwrap().unwrap()
+    };
+    let expanded_base = capture_expanded(&[], false, false);
+    let map = capture_expanded(&vertices, true, false);
+    let [a, b] = boxes();
+    let expected = [
+        a,
+        b,
+        SceneBox {
+            min: [center - 2.0, 0.0, -2.0],
+            max: [center + 2.0, 5.0, 2.0],
+            material: 0,
+        },
+    ];
+    let mut checked = 0;
+    for y in (0..map.extent).step_by(4) {
+        for x in (0..map.extent).step_by(4) {
+            let texel = map_texel_depth(&expanded_cascade, &expected, x, y, map.extent);
+            if let Some([hx, hy, hz]) = texel.hit
+                && texel.box_index == Some(2)
+                && (hy - 5.0).abs() < 0.0001
+                && (hx - center).abs() < 1.9
+                && hz.abs() < 1.9
+            {
+                let index = (y * map.extent + x) as usize;
+                assert!(
+                    (map.depths[index] - texel.depth).abs() < 0.0001,
+                    "outside world depth at {x},{y}"
+                );
+                assert!(map.depths[index] < expanded_base.depths[index]);
+                checked += 1;
+            }
+        }
+    }
+    eprintln!("LA-01 outside world caster known top texels={checked}");
+    assert!(checked > 50);
+    assert_eq!(capture_expanded(&vertices, false, false).depths, map.depths);
+    assert_eq!(
+        capture_expanded(&vertices, true, true).depths,
+        map.depths,
+        "foreground and HUD must not change the outside world's shadow map"
+    );
+    assert_eq!(
+        capture_expanded(&[], false, false).depths,
+        expanded_base.depths
+    );
+
     // Pending and completed-but-unread captures keep the pass alive.
     renderer.request_shadow_map_capture().unwrap();
     assert!(renderer.release_preview_shadows().is_err());
