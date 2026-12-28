@@ -125,3 +125,137 @@ pub(super) fn towers(m: &mut Finish) {
         }
     }
 }
+
+/// Looking back across the road. Staggered office fronts and the nearer
+/// elevated line move at different rates during a walk along the shops.
+pub(super) fn opposite(m: &mut Finish) {
+    let front = [0., 0., -1.];
+    let rect = |z, x, right, y, top| [[x, y, z], [right, y, z], [right, top, z], [x, top, z]];
+    m.face(
+        rect(35., -28., 60., 0., 45.),
+        front,
+        [91, 92, 164],
+        [1., 1., 0.06, 0.06],
+    );
+    for i in 0..16 {
+        let x = -23. + 5. * i as f32;
+        let n = paint::noise(i, 29);
+        let z = 24. + (n % 8) as f32;
+        let floors = 4 + (n >> 5) % 12;
+        let roof = 2. * floors as f32 + 0.78;
+        let trim = [[210, 77, 101], [64, 148, 203], [179, 124, 69]][i as usize % 3];
+        m.face(
+            rect(z, x, x + 4.94, 0., roof),
+            front,
+            [44, 65, 101],
+            [1., 1., 0.22, 0.22],
+        );
+        m.panel(
+            rect(z - 0.02, x, x + 4.94, roof - 0.22, roof - 0.16),
+            front,
+            trim,
+        );
+        m.panel(
+            rect(z - 0.02, x + 0.14, x + 0.21, 1., roof - 0.22),
+            front,
+            trim,
+        );
+        if floors >= 10 {
+            m.panel(
+                rect(z, x + 0.69, x + 3.44, roof, roof + 1.05),
+                front,
+                GUNMETAL,
+            );
+            m.panel(
+                rect(z, x + 1.19, x + 1.27, roof + 1.05, roof + 3.8),
+                front,
+                BLACK,
+            );
+            m.panel(
+                rect(z, x + 1.16, x + 1.30, roof + 3.8, roof + 3.95),
+                front,
+                RED,
+            );
+        }
+        for j in 0..floors {
+            let y = 2. * j as f32 + 0.56;
+            let warm = paint::noise(i, j).is_multiple_of(3);
+            for bay in 0..5 {
+                let start = x + 0.42 + 0.875 * bay as f32;
+                let c = match paint::noise(i * 5 + bay, j) % 8 {
+                    0 | 1 if warm => [221, 146, 83],
+                    0 | 1 => [111, 163, 214],
+                    2 | 3 => [46, 80, 124],
+                    _ => [14, 22, 42],
+                };
+                m.face(
+                    rect(z - 0.03, start, start + 0.77, y, y + 1.34),
+                    front,
+                    c,
+                    [0.31, 0.31, 1., 1.],
+                );
+            }
+        }
+    }
+    // Steel box girder on flared piers, with a pair of overhead lines.
+    m.face(
+        rect(17., -16., 48., 3.85, 5.15),
+        front,
+        GUNMETAL,
+        [0.16, 0.16, 1., 1.],
+    );
+    for (y, h, c) in [
+        (3.89, 0.08, STEEL),
+        (4.88, 0.09, ICE),
+        (5.03, 0.045, WARM),
+        (6.94, 0.045, BLACK),
+        (7.28, 0.03, BLACK),
+    ] {
+        m.panel(rect(16.94, -16., 48., y, y + h), front, c);
+    }
+    for i in 0..8 {
+        let x = -12. + i as f32 * 8.;
+        m.panel(rect(17., x - 0.46, x + 0.46, 0., 2.7), front, GUNMETAL);
+        m.face(
+            [
+                [x - 0.46, 2.7, 17.],
+                [x + 0.46, 2.7, 17.],
+                [x + 1.7, 3.85, 17.],
+                [x - 1.7, 3.85, 17.],
+            ],
+            front,
+            GUNMETAL,
+            [1., 1., 0.21, 0.21],
+        );
+        m.panel(rect(17., x - 0.05, x + 0.05, 5.15, 7.5), front, BLACK);
+        for j in 0..8 {
+            let u = x - 4. + j as f32;
+            m.panel(rect(16.97, u, u + 0.054, 4., 4.83), front, BLACK);
+        }
+    }
+    // Concrete parapet obscures the far edge of the playable road.
+    m.face(
+        rect(11.98, -11., 43., 0., 0.84),
+        front,
+        [55, 74, 98],
+        [0.17, 0.17, 1., 1.],
+    );
+    m.panel(
+        [
+            [-11., 0.84, 11.98],
+            [43., 0.84, 11.98],
+            [43., 0.84, 12.28],
+            [-11., 0.84, 12.28],
+        ],
+        [0., 1., 0.],
+        GUNMETAL,
+    );
+    for y in [0.85, 1.15] {
+        m.rod([-11., y, 12.], [43., y, 12.], 0.04, STEEL);
+    }
+    for i in 0..27 {
+        let x = -10. + i as f32 * 2.;
+        m.rod([x, 0.83, 12.], [x, 1.18, 12.], 0.038, GUNMETAL);
+        m.panel(rect(11.97, x - 0.14, x + 0.14, 0.64, 0.71), front, WARM);
+    }
+}

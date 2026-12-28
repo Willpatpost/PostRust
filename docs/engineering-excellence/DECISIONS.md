@@ -12186,3 +12186,103 @@ The coverage captures differed from the CPU reference by at most 1/255
 at both 256×256 and 121×75. The centre controls missed the 2/255 budget
 at 440 and 320 pixels respectively. The existing Linux device job runs
 these tests through `SDL_VIDEODRIVER=offscreen cargo test --locked -p engine-slice --test render_post -- --ignored --nocapture`.
+
+## Marquee street
+
+Code tree `f1f922a246c005fc8e1e80dfdab711664d2854c6` on #361. Commands
+below exited 0 on Apple M1 unless marked otherwise. Timings are single
+walks on the fixed five-lot scene. No new engine or project format.
+
+**Walk.** The former yaw clamp restricted the view to the shopfronts. The new
+walk wraps yaw, limits pitch short of vertical and uses the shell's
+relative mouse mode on left click. Focus loss releases the pointer.
+The reverse view adds staggered office fronts, an elevated line and a
+parapet. V selects a 60 or 120 fps pacing target. Preset and capture
+cameras remain explicit. The Miso and Commute shortcuts moved clear of
+the new collision volumes.
+
+**Contact.** The pedestrians are posed meshes. Moving their authored
+positions and testing the canopy envelopes keeps them clear of poles
+and lanterns without introducing a simulation clock. Separate inward
+faces close the fabric while preserving back-face culling elsewhere.
+The After Rain walk builds a static engine-core collision world once
+and sweeps X then Z. The boxes around canopies and the car are
+conservative. A person can stop short of the rounded edge. The walk
+bounds leave clearance for counters. No NPC steering, cloth or vehicle
+dynamics are implied.
+
+**Light.** As the fixtures stay fixed, the example bakes bounded
+footprints into two rows of scratch space at a time. This keeps the
+existing pavement texture and draw path. A moving light would need
+another solution. The three overhead fixtures share anchors with
+their lenses, and paper lanterns share positions with the mesh. Accent
+spill represents shop groups, including signs, blades and bay lights.
+The counter and booth pools follow placements. The coupe projects two
+front and two rear footprints. The bake uses artistic squared intensity
+and contact masks. It cannot cast changing shadows or illuminate a
+moving character. Compact pavement still matches every retained mip.
+
+**Verification.** Run in the repository root with the Vulkan loader
+on the library path. Use fresh output directories.
+
+```sh
+cargo fmt --all -- --check && cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p engine-slice --no-default-features --features presentation --all-targets -- -D warnings
+cargo test --locked --release -p engine-slice --example night_market
+cargo build --locked --release -p engine-slice --example night_market
+market=target/release/examples/night_market
+export VK_DRIVER_FILES=/usr/local/share/vulkan/icd.d/MoltenVK_icd.json
+"$market" --marquee --compact-road --smooth --cull --check-rain "$out/gpu"
+"$market" --marquee --compact-road --cull --smooth --bench-rain-4k
+"$market" --marquee --compact-road --cull --bench-rain-4k
+```
+
+45 tests passed and five opt-in measurements were ignored. The rendered
+check verifies red lining coverage, a wet return and dry pavement light.
+Mean blue under each lamp versus the near lane was 203/74, 206/84 and
+205/78 (80 pixels per sample). The culled scene reported 70,734 triangles,
+11 authored draws, 78 groups and 11,056,896 texture bytes.
+
+The benchmark checks a readback before timing, then warms up for 48
+frames per mode and collects 480 samples. Intervals measure the time
+between successive returns from frame submission, including event
+processing and waits. GPU timestamps retire asynchronously. Neither
+measures panel scanout. A 120 Hz budget is 8.33 ms.
+
+| 3840×2160 | Reflections | GPU p50 / p99 ms | Interval p50 / p99 ms |
+| --- | --- | --- | --- |
+| Smooth | Off | 6.1543 / 9.0952 | 8.4960 / 10.3451 |
+| Smooth | On | 5.9100 / 8.2897 | 8.4388 / 10.5775 |
+| Native | Off | 5.4440 / 7.9041 | 8.4041 / 10.1702 |
+| Native | On | 5.7048 / 7.9740 | 8.3812 / 9.6798 |
+
+**Capture equality by driver.** With
+`VK_DRIVER_FILES=/usr/local/share/vulkan/icd.d/libkosmickrisp_icd.json`,
+the following Bash commands matched all 14 Marquee and 16 per ORBIT
+quality PPMs. Each comparison includes the lining, lamps and reverse view.
+
+```bash
+for q in marquee full mid; do
+  if [[ $q == marquee ]]; then
+    "$market" --new-marquee "$out/$q-project"
+    opts=(--marquee --compact-road --smooth)
+  else
+    "$market" --new-orbit-booth "$q" "$out/$q-project"
+    opts=(--orbit-booth "$q" --compact-road --smooth)
+  fi
+  "$market" "${opts[@]}" --check-rain "$out/$q-flat"
+  "$market" "${opts[@]}" --cull --capture-rain "$out/$q-project" "$out/$q-culled"
+  diff -qr "$out/$q-flat" "$out/$q-culled"
+done
+```
+
+On MoltenVK, the same Marquee comparison returned 1 (10 of 14 views
+differed). Comparing the two culled paths with
+`diff -qr "$out/gpu" "$out/marquee-culled"` returned 0. For the baseline,
+build the Night Market sources from #361 (tree
+`52b2f332c351923ac89e0efe707e5174d6b7dbfb`) in release and run
+`--marquee --compact-road --smooth --check-rain` with and without
+`--cull` into separate directories. That comparison also differs
+(9 of 11 views, measured by comparing PPM bytes with Python).
+The cause of the MoltenVK divergence remains open. The existing exact
+CI comparison is unchanged.

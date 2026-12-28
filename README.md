@@ -212,13 +212,17 @@ from `objects` or the record returned by `add-box`. See the
 
 ### Night Market
 
-Walk the five generated storefronts with WASD, look with the arrow keys,
-toggle wet reflections with Space, reset with Home and exit with Esc.
+Walk the five storefronts with WASD. Left-click to capture the mouse for
+360° look and click again to release it. The arrow keys also work. Space
+toggles wet reflections, Home resets the view and Esc exits. V switches
+the pacing target between 60 and 120 fps. Actual cadence depends on the
+device and presentation. The After Rain walk slides along solid street
+props. The people hold fixed poses.
 Use 1 for the noodle bar, 2 for the café, 3 for the street and 4 for the
 commuter. Add `--shops` before an After Rain command for the
 [imported counter kit](examples/night-counter/README.md) and detailed
 rainwear. Combine with `--compact-road` in either order.
-This standalone Vulkan example uses a bounded camera and keeps all five lots resident.
+This standalone Vulkan example bounds walking to the block and keeps all five lots resident.
 
 Try **ORBIT Records** for the furnished block, three listening booths
 and two original album sheets. Press **7** for the storefront or **8** for
@@ -248,6 +252,13 @@ cargo run --locked --release -p engine-slice --example night_market -- --marquee
 cargo run --locked --release -p engine-slice --example night_market -- --new-marquee luna
 cargo run --locked --release -p engine-slice --example night_market -- --marquee --compact-road --cull --smooth --rain luna
 ```
+
+Walk past the umbrellas and look up under the brim. Turn around to see the
+elevated line. Switch reflections off to isolate the light pools under each
+streetlamp. These lights are baked into the paving when the scene loads.
+Use `--bench-rain-4k` in place of `--rain` in the first command for a
+verified 3840×2160 benchmark. It can open a window larger than the display.
+See [street lighting, capture checks and M1 timings](docs/engineering-excellence/DECISIONS.md#marquee-street).
 
 All switches precede the After Rain command. `--marquee` includes `--shops`.
 `--indexed` packs exact triangle pairs. `--cull` includes indexing and

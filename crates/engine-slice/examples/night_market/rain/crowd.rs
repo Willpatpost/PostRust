@@ -2,10 +2,13 @@
 //! a hand grip, so the silhouette reads even in reflection.
 use super::*;
 
+pub(super) const HUB: P = [0.045, 2.081, 0.];
+const RADIUS: f32 = 0.679;
+pub(super) const RIM: f32 = RADIUS + 0.009;
 type Pose = (P, f32, f32, Rgb, Option<Rgb>);
 pub(super) const WALKERS: [Pose; 8] = [
-    ([4.4, 0., 1.83], 1., 1., STEEL, Some(RED)),
-    ([7.23, 0., 1.85], -1., 0.98, GUNMETAL, Some([248, 88, 38])),
+    ([2.48, 0., 2.07], 1., 1., STEEL, Some(RED)),
+    ([7.23, 0., 2.14], -1., 0.98, GUNMETAL, Some([248, 88, 38])),
     ([13.55, 0., 1.58], 1., 1.05, [137, 64, 53], None),
     (
         [15.7, 0., 2.03],
@@ -17,7 +20,7 @@ pub(super) const WALKERS: [Pose; 8] = [
     ([18.8, 0., 1.45], 1., 1., GUNMETAL, None),
     ([22.5, 0., 1.96], -1., 0.93, STEEL, Some([201, 60, 91])),
     ([23.5, 0., 1.42], -1., 1.04, [68, 64, 101], None),
-    ([28.6, 0., 1.76], 1., 1., GUNMETAL, Some(WARM)),
+    ([29.58, 0., 2.15], 1., 1., GUNMETAL, Some(WARM)),
 ];
 
 pub(super) fn build(mesh: &mut Finish, shops: bool) {
@@ -92,7 +95,7 @@ fn pedestrian(m: &mut Finish, coat: Rgb, canopy: Option<Rgb>, shopper: Option<us
     }
     let Some(color) = canopy else { return };
     let pole = [0.204, 1.14, 0.166];
-    let hub = [0.045, 2.081, 0.];
+    let hub = HUB;
     if shopper.is_some() {
         m.rod(
             plus(pole, [0., -0.11, 0.]),
@@ -109,9 +112,9 @@ fn pedestrian(m: &mut Finish, coat: Rgb, canopy: Option<Rgb>, shopper: Option<us
             plus(
                 hub,
                 [
-                    c * r * 0.679,
+                    c * r * RADIUS,
                     -0.305 * r * r - 0.074 * r * c - if j % 3 == 0 { 0.045 * r * r } else { 0. },
-                    s * r * 0.679,
+                    s * r * RADIUS,
                 ],
             )
         };
@@ -120,14 +123,28 @@ fn pedestrian(m: &mut Finish, coat: Rgb, canopy: Option<Rgb>, shopper: Option<us
             let q = (band + 1) as f32 * 0.25;
             let rim = point(i, q);
             let other = point(i + 1, q);
+            let points = [point(i, r), rim, other, point(i + 1, r)];
             m.face(
-                [point(i, r), rim, other, point(i + 1, r)],
+                points,
                 [0., 1., 0.],
                 color,
                 [1. - r * 0.45, 1. - q * 0.45, 1. - q * 0.45, 1. - r * 0.45],
             );
+            // Separate inward winding for the lining. Both views keep
+            // back-face culling and the same diagonal through each panel.
+            let lining = |t: f32| 0.34 + 0.42 * t;
+            m.face(
+                points,
+                [0., -1., 0.],
+                color,
+                [lining(r), lining(q), lining(q), lining(r)],
+            );
             if i % 3 == 0 {
                 m.rod(point(i, r), rim, 0.006, GUNMETAL);
+                if band == 1 {
+                    let runner = plus(hub, scale(diff(pole, hub), 0.25));
+                    m.rod(runner, rim, 0.005, STEEL);
+                }
             }
             if band == 3 {
                 m.rod(rim, other, 0.009, color);
@@ -200,4 +217,64 @@ fn coat_and_pack(m: &mut Finish, coat: Rgb, skin: Rgb) {
         10,
     );
     m.rod([-0.292, 1.15, -0.064], [-0.292, 1.15, 0.064], 0.012, WARM);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn posed_canopies_clear_every_post_and_lantern() {
+        for ([x, _, z], dir, size, _, canopy) in WALKERS {
+            if canopy.is_none() {
+                continue;
+            }
+            let center = x + dir * size * HUB[0];
+            for post in street::POSTS {
+                let dx = post - center;
+                let dz = street::POST_Z - z;
+                let clearance = RIM * size + 0.076;
+                assert!(
+                    dx * dx + dz * dz > clearance * clearance,
+                    "umbrella at {x} intersects post {post}"
+                );
+            }
+            for lot in crate::market::FOOD_LOTS {
+                for cx in street::lanterns(lot) {
+                    let dx = cx - center;
+                    let dz = street::LANTERN_Z - z;
+                    let clearance = RIM * size + 0.196;
+                    assert!(
+                        dx * dx + dz * dz > clearance * clearance,
+                        "umbrella at {x} touches lantern at {cx}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_panel_has_a_darker_inward_face_with_the_same_seam() {
+        let mut mesh = Finish::default();
+        pedestrian(&mut mesh, STEEL, Some(RED), None);
+        let red = mesh.colors.iter().position(|&c| c == RED).unwrap() as f32 + 0.5;
+        let mut count = 0;
+        for pair in mesh.vertices.as_chunks::<6>().0.windows(2) {
+            let [a, b] = pair else { unreachable!() };
+            if a[0].uv[1] != red
+                || a[0].normal[1] <= 0.
+                || a[0].pos != b[0].pos
+                || a[2].pos != b[2].pos
+            {
+                continue;
+            }
+            assert_eq!(b[0].normal, scale(a[0].normal, -1.));
+            for (i, j) in [0, 5, 2, 3, 4, 1].into_iter().enumerate() {
+                assert_eq!(a[i].pos, b[j].pos);
+            }
+            assert!(b[0].uv[0] < a[0].uv[0]);
+            count += 1;
+        }
+        assert_eq!(count, 24 * 4);
+    }
 }

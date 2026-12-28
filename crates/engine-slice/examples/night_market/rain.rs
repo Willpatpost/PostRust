@@ -8,6 +8,7 @@ mod crowd;
 mod rainwear;
 pub mod record_booth;
 mod street;
+pub(super) mod walk;
 
 use crate::{
     View,
@@ -31,7 +32,7 @@ pub const CROSSING: View = View {
 };
 pub const COMMUTE: View = View {
     x: 15.1,
-    z: 2.93,
+    z: 3.06,
     yaw: 0.87,
     pitch: -0.23,
 };
@@ -230,6 +231,7 @@ pub fn dress_with_booths(
     );
     backdrop::bake(&mut scene);
     backdrop::towers(&mut street);
+    backdrop::opposite(&mut street);
     crowd::build(&mut street, kit.is_some());
     street.attach(&mut scene, [0.; 3]);
     let mut metal = Finish::default();
